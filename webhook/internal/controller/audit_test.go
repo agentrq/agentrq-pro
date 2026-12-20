@@ -76,8 +76,8 @@ func TestChangesAreAuditedAsTheirClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []struct{ action, actor, source string }{
-		{"webhook.create", "user", "api"}, {"webhook.update", "agent", "coremcp"}, {"webhook.secret_reveal", "user", "api"},
-		{"webhook.secret_rotate", "user", "api"}, {"webhook.delete", "agent", "coremcp"},
+		{"workspace.webhook.create", "user", "api"}, {"workspace.webhook.update", "agent", "coremcp"}, {"workspace.webhook.secret.reveal", "user", "api"},
+		{"workspace.webhook.secret.rotate", "user", "api"}, {"workspace.webhook.delete", "agent", "coremcp"},
 	}
 	lines := logged.audit()
 	if len(lines) != len(want) {
