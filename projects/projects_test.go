@@ -425,8 +425,20 @@ func TestBuild(t *testing.T) {
 			t.Errorf("checking %s: %v, want %v", what, err, c.want)
 		}
 	}
-	if err := tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 20}, "Deploy failed", "on main"); err != nil {
+	var trail bytes.Buffer
+	oldLog := zlog.Logger
+	zlog.Logger = zerolog.New(&trail)
+	err = tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 20}, "Deploy failed", "on main")
+	zlog.Logger = oldLog
+	if err != nil {
 		t.Fatal(err)
+	}
+	// Its audit line names the trigger that fired and the event it heard.
+	for _, field := range []string{`"action":"issue.trigger_create"`, `"project_id":"` + monoflake.ID(20).String() + `"`,
+		`"event_id":"` + monoflake.ID(30).String() + `"`, `"event_trigger_id":"` + monoflake.ID(7).String() + `"`} {
+		if !strings.Contains(trail.String(), field) {
+			t.Errorf("the triggered issue's audit line has no %s: %s", field, trail.String())
+		}
 	}
 	if err := tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 21}, "Deploy failed", ""); err == nil {
 		t.Error("an archived project took a triggered issue")

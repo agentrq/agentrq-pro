@@ -22,6 +22,8 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // receiver is an endpoint that records what it is sent and answers with
@@ -169,6 +171,10 @@ func TestAFailingDeliveryIsRetriedOnTheScheduleWithTheSameMessage(t *testing.T) 
 }
 
 func TestAWebhookFailingForADayIsTurnedOffOnce(t *testing.T) {
+	logged := &syncBuffer{}
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(logged)
 	f, ctx := setup(t), context.Background()
 	rcv := newReceiver(t, 503)
 	w := f.create(t, rcv.URL, "*")
@@ -189,6 +195,18 @@ func TestAWebhookFailingForADayIsTurnedOffOnce(t *testing.T) {
 	f.c.Wait() // the email goes out in the background
 	if n := f.host.counted(ActionDisable); n != 1 {
 		t.Errorf("disabled %d times: %v", n, f.host.counts)
+	}
+	// The server turning it off is in the audit trail, once.
+	var lines []map[string]any
+	for _, l := range logged.audit() {
+		if l["action"] == "webhook.disable" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 1 || lines[0]["actor"] != "system" ||
+		lines[0]["request_source"] != "internal" || lines[0]["user_id"] != idString(owner) || lines[0]["workspace_id"] != idString(wsID) ||
+		lines[0]["webhook_id"] != idString(w.ID) {
+		t.Errorf("audit lines = %v", lines)
 	}
 	if sent := f.host.sent(); len(sent) != 1 || sent[0].userID != owner || sent[0].subject != webhookDisabledSubject ||
 		!strings.Contains(sent[0].body, "Last answer: HTTP 503 Service Unavailable") {

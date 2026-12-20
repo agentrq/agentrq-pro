@@ -105,6 +105,10 @@ type Event struct {
 	ResourceID  int64
 	// Actor is human or agent.
 	Actor string
+	// ProjectID, EventID and EventTriggerID name, for an issue a trigger
+	// made, the project, the event and the trigger, so its audit line
+	// follows from the trigger's firing; zero otherwise.
+	ProjectID, EventID, EventTriggerID int64
 }
 
 // Publisher counts a change and tells the team's open pages of it.

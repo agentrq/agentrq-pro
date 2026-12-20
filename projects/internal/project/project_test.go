@@ -5,6 +5,7 @@
 package project
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -455,9 +458,17 @@ func TestProjectLifecycle(t *testing.T) {
 	// Alice links her doc by its link on this server: it is shared with the
 	// team as it is.
 	doc := projectentity.AddProjectLinkRequest{Ref: projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}, URL: origin + "/pano/" + monoflake.ID(plan).String()}
+	var logged bytes.Buffer
+	oldLog := zlog.Logger
+	zlog.Logger = zerolog.New(&logged)
 	l, err = f.c.AddLink(f.ctx, doc)
+	zlog.Logger = oldLog
 	if err != nil || l.Kind != projectentity.LinkKindPano || l.DocID != plan || l.Title != "plan" || l.URL != "" {
 		t.Fatalf("a doc by its link: %+v, %v", l, err)
+	}
+	// The share is audited as AgentRQ's own share is.
+	if s := logged.String(); !strings.Contains(s, `"action":"pano.share"`) || !strings.Contains(s, `"pano_doc_id":"`+monoflake.ID(plan).String()+`"`) {
+		t.Errorf("the share was not audited: %s", s)
 	}
 	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[project_link_add team_project:%d human]", p.ID) {
 		t.Errorf("published %v", got)

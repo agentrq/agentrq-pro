@@ -386,11 +386,14 @@ type CreateIssueRequest struct {
 // trigger, as its owner, UserID: TriggerID is the event's id, as a
 // triggered task's is.
 type TriggeredIssueRequest struct {
-	UserID      int64
-	ProjectID   int64
-	TriggerID   int64
-	Title       string
-	Description string
+	UserID    int64
+	ProjectID int64
+	// TriggerID is the event that fired the trigger, as the issue keeps it.
+	TriggerID int64
+	// EventTriggerID is the trigger itself, for the audit line.
+	EventTriggerID int64
+	Title          string
+	Description    string
 }
 
 // UpdateIssueRequest changes an issue from Version.

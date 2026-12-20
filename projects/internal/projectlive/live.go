@@ -72,6 +72,7 @@ var teamIssueEvents = map[projectevent.Action]string{
 func (p *Publisher) Publish(ctx context.Context, ev projectevent.Event) {
 	if ev.Action.Counted() {
 		p.h.Count(ctx, addon.Count{Action: ev.Action.String(), UserID: ev.UserID, WorkspaceID: ev.WorkspaceID, Actor: ev.Actor})
+		auditChange(ctx, ev)
 	}
 	payload := map[string]string{"action": ev.Action.String()}
 	var name string
