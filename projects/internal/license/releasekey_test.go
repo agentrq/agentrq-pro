@@ -14,3 +14,11 @@ func TestABuildWithoutTheQATagVerifiesWithTheRealKey(t *testing.T) {
 		t.Fatal("key is not the add-ons' public key")
 	}
 }
+
+// A release names its key as the published key's line ends, which a log
+// reader compares.
+func TestAReleaseNamesThePublishedKey(t *testing.T) {
+	if got := PublicKey(); got != "3nRoXeRq1SyPoKMKAyCv28CNkN6kp802wXncZMCM1mw=" {
+		t.Fatalf("PublicKey() = %q", got)
+	}
+}
