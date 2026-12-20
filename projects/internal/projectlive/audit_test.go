@@ -44,8 +44,8 @@ func auditLines(t *testing.T) func() []map[string]any {
 // fails when one comes back.
 func TestOnlyAProjectsWorkspacesAreAudited(t *testing.T) {
 	want := map[projectevent.Action]audit.Action{
-		projectevent.ActionProjectWorkspaceAdd:    "project.workspace_add",
-		projectevent.ActionProjectWorkspaceRemove: "project.workspace_remove",
+		projectevent.ActionProjectWorkspaceAdd:    "team.project.workspace.add",
+		projectevent.ActionProjectWorkspaceRemove: "team.project.workspace.remove",
 	}
 	if len(auditActions) != len(want) {
 		t.Errorf("audited %v, want only %v", auditActions, want)
@@ -82,8 +82,8 @@ func TestAProjectsWorkspacesAreAuditedAsTheirClients(t *testing.T) {
 
 	got := lines()
 	want := []map[string]any{
-		{"action": "project.workspace_add", "actor": "user", "request_source": "api", "user_id": id(10), "team_id": id(1), "project_id": id(7), "workspace_id": id(4), "ip": "203.0.113.7"},
-		{"action": "project.workspace_remove", "actor": "system", "request_source": "internal", "user_id": id(10), "team_id": id(1), "project_id": id(7), "workspace_id": id(4)},
+		{"action": "team.project.workspace.add", "actor": "user", "request_source": "api", "user_id": id(10), "team_id": id(1), "project_id": id(7), "workspace_id": id(4), "ip": "203.0.113.7"},
+		{"action": "team.project.workspace.remove", "actor": "system", "request_source": "internal", "user_id": id(10), "team_id": id(1), "project_id": id(7), "workspace_id": id(4)},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%d audit lines, want %d: %v", len(got), len(want), got)

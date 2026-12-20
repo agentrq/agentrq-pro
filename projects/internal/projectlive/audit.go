@@ -20,8 +20,8 @@ import (
 // milestones, issues and their links are work, and the audit trail records
 // what changes how the system behaves or protects its users, never the work.
 var auditActions = map[projectevent.Action]audit.Action{
-	projectevent.ActionProjectWorkspaceAdd:    "project.workspace_add",
-	projectevent.ActionProjectWorkspaceRemove: "project.workspace_remove",
+	projectevent.ActionProjectWorkspaceAdd:    "team.project.workspace.add",
+	projectevent.ActionProjectWorkspaceRemove: "team.project.workspace.remove",
 }
 
 // triggeredAction names an issue an event's trigger made on its ordinary

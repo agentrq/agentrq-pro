@@ -199,7 +199,7 @@ func TestAWebhookFailingForADayIsTurnedOffOnce(t *testing.T) {
 	// The server turning it off is in the audit trail, once.
 	var lines []map[string]any
 	for _, l := range logged.audit() {
-		if l["action"] == "webhook.disable" {
+		if l["action"] == "workspace.webhook.disable" {
 			lines = append(lines, l)
 		}
 	}

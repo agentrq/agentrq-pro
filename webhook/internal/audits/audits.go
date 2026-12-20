@@ -10,10 +10,10 @@ import "github.com/agentrq/agentrq/backend/audit"
 // A webhook is a credential and a destination for an account's data: its
 // changes, its secret's, and the server turning it off are audited.
 const (
-	Create       audit.Action = "webhook.create"
-	Update       audit.Action = "webhook.update"
-	Delete       audit.Action = "webhook.delete"
-	SecretReveal audit.Action = "webhook.secret_reveal"
-	SecretRotate audit.Action = "webhook.secret_rotate"
-	Disable      audit.Action = "webhook.disable"
+	Create       audit.Action = "workspace.webhook.create"
+	Update       audit.Action = "workspace.webhook.update"
+	Delete       audit.Action = "workspace.webhook.delete"
+	SecretReveal audit.Action = "workspace.webhook.secret.reveal"
+	SecretRotate audit.Action = "workspace.webhook.secret.rotate"
+	Disable      audit.Action = "workspace.webhook.disable"
 )
