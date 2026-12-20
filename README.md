@@ -145,8 +145,9 @@ v0.1.0. The image is tagged `v<version>-<agentrq commit>`, the short sha of
 the agentrq release the submodule pins (`agentrq-pro:v0.1.0-0302e84` is Pro
 v0.1.0 on agentrq v0.24.0), and `latest` moves to it. The release's notes
 and the image's labels name the agentrq version too. The server's log lines
-carry agentrq's as `version` and, when the server starts under a licensed
-edition, this one as `pro_version`.
+carry all three in one `service.version`: this version when the server
+starts under a licensed edition, agentrq's, and the agentrq commit, as
+`v0.1.0-0.24.0-0302e84`.
 
 - **The `automerge` label merges a pull request once CI is green**
   (`automerge.yml`), squashed, and deletes its branch. Only mustafaturan can

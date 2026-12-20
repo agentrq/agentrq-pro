@@ -132,6 +132,7 @@ jobs:
           push: true
           build-args: |
             PRO_VERSION=${{ steps.version.outputs.tag }}
+            AGENTRQ_COMMIT=${{ steps.version.outputs.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

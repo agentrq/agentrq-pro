@@ -62,6 +62,7 @@ func (c *controller) CreateTriggeredIssue(ctx context.Context, req projectentity
 	c.events.Publish(ctx, projectevent.Event{
 		Action: projectevent.ActionIssueTriggered, UserID: req.UserID, TeamID: row.TeamID, Resource: projectevent.ResourceTeamIssue,
 		ResourceID: row.ID, Actor: projectevent.ActorAgent,
+		ProjectID: req.ProjectID, EventID: req.TriggerID, EventTriggerID: req.EventTriggerID,
 	})
 	return issueEntity(row), nil
 }

@@ -5,6 +5,7 @@
 package issue
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -53,9 +56,17 @@ func TestIssueLinksByHand(t *testing.T) {
 		t.Errorf("a task: %+v %v", task, err)
 	}
 	// Her own doc, by its link, is shared with the team as it is linked.
+	var logged bytes.Buffer
+	oldLog := zlog.Logger
+	zlog.Logger = zerolog.New(&logged)
 	plan, err := f.c.AddLink(f.ctx, linkReq(iss.ID, origin+"/pano/"+monoflake.ID(70).String()))
+	zlog.Logger = oldLog
 	if err != nil || plan.DocID != 70 || plan.Title != "plan" || plan.URL != "" {
 		t.Errorf("her doc: %+v %v", plan, err)
+	}
+	// The share is audited as AgentRQ's own share is.
+	if s := logged.String(); !strings.Contains(s, `"action":"pano.share"`) || !strings.Contains(s, `"pano_doc_id":"`+monoflake.ID(70).String()+`"`) {
+		t.Errorf("the share was not audited: %s", s)
 	}
 	if got := f.events.take(); got != "issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0,issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0,issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0" {
 		t.Errorf("events %q", got)

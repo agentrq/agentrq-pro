@@ -200,7 +200,7 @@ func triggerTarget(repo triggerChecker, issues issue.Triggers) *addon.TriggerTar
 		},
 		Fire: func(ctx context.Context, t addon.Trigger, title, body string) error {
 			_, err := issues.CreateTriggeredIssue(ctx, projectentity.TriggeredIssueRequest{
-				UserID: t.UserID, ProjectID: t.TargetID, TriggerID: t.EventID, Title: title, Description: body,
+				UserID: t.UserID, ProjectID: t.TargetID, TriggerID: t.EventID, EventTriggerID: t.ID, Title: title, Description: body,
 			})
 			if errors.Is(err, projectentity.ErrNotFound) {
 				// Its project went, or its owner left the team, since it was

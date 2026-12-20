@@ -68,11 +68,15 @@ func TestIssueTriggeredByAnEventIsCreatedOutsideTheCreationLimit(t *testing.T) {
 func TestIssueTriggeredPublishesAsAnAgent(t *testing.T) {
 	f := newFixture(t)
 	c, ev := f.triggered(caps())
-	if _, err := c.CreateTriggeredIssue(f.ctx, projectentity.TriggeredIssueRequest{UserID: bob, ProjectID: project, TriggerID: 5, Title: "x"}); err != nil {
+	if _, err := c.CreateTriggeredIssue(f.ctx, projectentity.TriggeredIssueRequest{UserID: bob, ProjectID: project, TriggerID: 5, EventTriggerID: 8, Title: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ev.seen) != 1 || ev.seen[0].Actor != projectevent.ActorAgent || ev.seen[0].UserID != bob {
 		t.Errorf("published %+v", ev.seen)
+	}
+	// Named for its audit line: the project, the event, and the trigger.
+	if e := ev.seen[0]; e.ProjectID != project || e.EventID != 5 || e.EventTriggerID != 8 {
+		t.Errorf("published %+v, want project %d, event 5, trigger 8", e, project)
 	}
 }
 

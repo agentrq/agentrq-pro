@@ -48,12 +48,14 @@ ENV GOOS=${TARGETOS}
 ENV GOARCH=${TARGETARCH}
 ENV CGO_ENABLED=0
 
-# This release's version, which the server's logs carry as pro_version. A
-# build given none logs agentrq's version alone.
+# This release's version and the agentrq commit it is built from, which the
+# server's logs carry in service.version with agentrq's own version:
+# v0.3.5-0.27.13-1a2b3c4. A build given none leaves each out.
 ARG PRO_VERSION=
+ARG AGENTRQ_COMMIT=
 
 # From this module, so the add-ons resolve: see scripts/link.sh.
-RUN go build -v -ldflags="-w -s -X github.com/agentrq/agentrq/backend/internal/service/config.ProVersion=${PRO_VERSION}" -o /agentrq github.com/agentrq/agentrq/backend/cmd/server
+RUN go build -v -ldflags="-w -s -X github.com/agentrq/agentrq/backend/internal/service/config.ProVersion=${PRO_VERSION} -X github.com/agentrq/agentrq/backend/internal/service/config.Commit=${AGENTRQ_COMMIT}" -o /agentrq github.com/agentrq/agentrq/backend/cmd/server
 # Never a QA build: -tags agentrq_qa verifies license keys with a published
 # key, so anyone could sign one.
 RUN ! go version -m /agentrq | grep -q agentrq_qa

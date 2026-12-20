@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
 	"net/url"
 	"slices"
 	"strings"
@@ -273,6 +274,7 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	}
 	c.cache.forget(wsID)
 	c.count(ctx, ActionCreate, w, "human")
+	audited(ctx, audits.Create, w).Msg("webhook created")
 	out := toEntity(w)
 	out.Secret = secret
 	return out, nil
@@ -315,6 +317,7 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 	}
 	c.cache.forget(w.WorkspaceID)
 	c.count(ctx, ActionUpdate, w, "human")
+	audited(ctx, audits.Update, w).Msg("webhook changed")
 	return toEntity(w), nil
 }
 
@@ -406,6 +409,7 @@ func (c *controller) Delete(ctx context.Context, userID, workspaceID, id int64) 
 	}
 	c.cache.forget(w.WorkspaceID)
 	c.count(ctx, ActionDelete, w, "human")
+	audited(ctx, audits.Delete, w).Msg("webhook deleted")
 	return nil
 }
 
@@ -418,6 +422,7 @@ func (c *controller) RevealSecret(ctx context.Context, userID, workspaceID, id i
 	if out.Secret, err = c.open(w.Secret); err != nil {
 		return entity.Webhook{}, err
 	}
+	audited(ctx, audits.SecretReveal, w).Msg("webhook secret revealed")
 	return out, nil
 }
 
@@ -438,6 +443,7 @@ func (c *controller) RotateSecret(ctx context.Context, userID, workspaceID, id i
 	}
 	w.PrevSecret, w.PrevSecretUntil, w.Secret, w.UpdatedAt = w.Secret, &until, sealed, now
 	c.count(ctx, ActionUpdate, w, "human")
+	audited(ctx, audits.SecretRotate, w).Msg("webhook secret rotated")
 	out := toEntity(w)
 	out.Secret = secret
 	return out, nil

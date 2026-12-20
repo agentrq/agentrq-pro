@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
@@ -366,6 +367,8 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 		done = c.retry(ctx, j, at)
 	}
 	if disabled {
+		// The server turns it off: no client in ctx, so the line is its own.
+		audited(ctx, audits.Disable, w).Msg("webhook turned off after a day failing")
 		c.cache.forget(w.WorkspaceID)
 		c.count(ctx, ActionDisable, w, "system")
 		c.wg.Add(1)
