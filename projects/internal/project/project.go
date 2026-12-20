@@ -845,14 +845,9 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddProjectLi
 	l.CreatedAt, l.ByWorkspaceID = now, c.caller(ctx).WorkspaceID
 	share := coremodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
 	act := coremodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
-	// A doc shared with the team on the way is told as AgentRQ's own share
-	// is not: the add-on sends no event of AgentRQ's.
-	row, shared, err := c.repo.AddProjectLink(ctx, l, int64(c.caps.MaxLinksPerProject), share, act, now)
+	row, _, err := c.repo.AddProjectLink(ctx, l, int64(c.caps.MaxLinksPerProject), share, act, now)
 	if err != nil {
 		return projectentity.ProjectLink{}, fromRepo(err)
-	}
-	if shared {
-		projectevent.AuditPanoShare(ctx, req.Ref.TeamID, l.TargetID)
 	}
 	c.emit(ctx, projectevent.ActionProjectLinkAdd, req.Ref.UserID, req.Ref.TeamID, req.Ref.ProjectID, 0)
 	return projectmapper.FromProjectLinkModelToEntity(row.ProjectLink, row.AdderName, row.AdderPicture), nil

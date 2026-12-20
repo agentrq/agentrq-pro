@@ -8,46 +8,49 @@ import (
 	"context"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
-// auditActions name each counted change, every write the add-on makes, in
-// AgentRQ's audit trail. A counted action missing here fails a test.
+// auditActions are the changes that go in AgentRQ's audit trail: which
+// workspaces' agents work a project's issues, which is access. Projects,
+// milestones, issues and their links are work, and the audit trail records
+// what changes how the system behaves or protects its users, never the work.
 var auditActions = map[projectevent.Action]audit.Action{
-	projectevent.ActionProjectCreate:          "project.create",
-	projectevent.ActionProjectUpdate:          "project.update",
-	projectevent.ActionProjectDelete:          "project.delete",
-	projectevent.ActionProjectMilestoneCreate: "project_milestone.create",
-	projectevent.ActionProjectMilestoneUpdate: "project_milestone.update",
-	projectevent.ActionProjectMilestoneDelete: "project_milestone.delete",
-	projectevent.ActionProjectLinkAdd:         "project_link.add",
-	projectevent.ActionProjectLinkRemove:      "project_link.remove",
-	projectevent.ActionProjectWorkspaceAdd:    "project_workspace.add",
-	projectevent.ActionProjectWorkspaceRemove: "project_workspace.remove",
-	projectevent.ActionTeamIssueKeySet:        "team.issue_key_update",
-	projectevent.ActionIssueCreate:            "issue.create",
-	projectevent.ActionIssueUpdate:            "issue.update",
-	projectevent.ActionIssueDelete:            "issue.delete",
-	projectevent.ActionIssueWorkOn:            "issue.work_on",
-	projectevent.ActionIssueTaskUnlink:        "issue.task_unlink",
-	projectevent.ActionIssueLinkAdd:           "issue_link.add",
-	projectevent.ActionIssueLinkRemove:        "issue_link.remove",
-	projectevent.ActionIssueLinkCopy:          "issue_link.copy",
-	projectevent.ActionIssueTriggered:         "issue.trigger_create",
-	projectevent.ActionIssueBlockerAdd:        "issue_blocker.add",
-	projectevent.ActionIssueBlockerRemove:     "issue_blocker.remove",
+	projectevent.ActionProjectWorkspaceAdd:    "project.workspace_add",
+	projectevent.ActionProjectWorkspaceRemove: "project.workspace_remove",
 }
 
-// auditChange writes the audit line of a write: by the client ctx carries
-// (the person, the agent, or the event that fired a trigger), or, with none,
-// the server's own work for the account the change is under.
+// triggeredAction names an issue an event's trigger made on its ordinary
+// log line: not an audit line, but the last step a delivery is traced by.
+const triggeredAction = "issue.trigger_create"
+
+// auditChange writes the audit line of a change that has one: by the client
+// ctx carries (the person, or the agent), or, with none, the server's own
+// work for the account the change is under. An issue a trigger made gets an
+// ordinary line with the same ids instead.
 func auditChange(ctx context.Context, ev projectevent.Event) {
-	e := audit.SuccessFromContext(ctx, auditActions[ev.Action]).Str("team_id", monoflake.ID(ev.TeamID).String())
-	if _, ok := audit.ClientFromContext(ctx); !ok {
-		e = e.Str("user_id", monoflake.ID(ev.UserID).String())
+	if a, ok := auditActions[ev.Action]; ok {
+		e := audit.SuccessFromContext(ctx, a)
+		if _, ok := audit.ClientFromContext(ctx); !ok {
+			e = e.Str("user_id", monoflake.ID(ev.UserID).String())
+		}
+		changeFields(e, ev).Msg("project change")
+		return
 	}
+	if ev.Action == projectevent.ActionIssueTriggered {
+		e := zlog.Debug().Str("action", triggeredAction).Str("user_id", monoflake.ID(ev.UserID).String())
+		changeFields(e, ev).Msg("issue created by a trigger")
+	}
+}
+
+// changeFields are the ids a change's line names, to join it to the lines
+// before it.
+func changeFields(e *zerolog.Event, ev projectevent.Event) *zerolog.Event {
+	e = e.Str("team_id", monoflake.ID(ev.TeamID).String())
 	switch ev.Resource {
 	case projectevent.ResourceTeamProject:
 		e = e.Str("project_id", monoflake.ID(ev.ResourceID).String())
@@ -61,5 +64,5 @@ func auditChange(ctx context.Context, ev projectevent.Event) {
 		e = e.Str("project_id", monoflake.ID(ev.ProjectID).String()).Str("event_id", monoflake.ID(ev.EventID).String()).
 			Str("event_trigger_id", monoflake.ID(ev.EventTriggerID).String())
 	}
-	e.Msg("project change")
+	return e
 }
