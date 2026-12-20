@@ -878,12 +878,9 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 	l.ByWorkspaceID = c.caller(ctx).WorkspaceID
 	share := coremodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
 	act := coremodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
-	row, shared, err := c.repo.AddIssueLink(ctx, l, int64(c.caps.MaxLinksPerIssue), share, act, now)
+	row, _, err := c.repo.AddIssueLink(ctx, l, int64(c.caps.MaxLinksPerIssue), share, act, now)
 	if err != nil {
 		return projectentity.IssueLink{}, fromRepo(err, "")
-	}
-	if shared {
-		projectevent.AuditPanoShare(ctx, req.Ref.TeamID, l.TargetID)
 	}
 	c.emit(ctx, projectevent.ActionIssueLinkAdd, req.Ref.UserID, req.Ref.TeamID, r.ID, 0)
 	return issueLinkEntity(row), nil

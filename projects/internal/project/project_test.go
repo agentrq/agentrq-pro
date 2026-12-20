@@ -466,9 +466,9 @@ func TestProjectLifecycle(t *testing.T) {
 	if err != nil || l.Kind != projectentity.LinkKindPano || l.DocID != plan || l.Title != "plan" || l.URL != "" {
 		t.Fatalf("a doc by its link: %+v, %v", l, err)
 	}
-	// The share is audited as AgentRQ's own share is.
-	if s := logged.String(); !strings.Contains(s, `"action":"pano.share"`) || !strings.Contains(s, `"pano_doc_id":"`+monoflake.ID(plan).String()+`"`) {
-		t.Errorf("the share was not audited: %s", s)
+	// Sharing a doc is a person's choice, as AgentRQ's own share is: not audited.
+	if s := logged.String(); strings.Contains(s, `"audit":1`) {
+		t.Errorf("the share was audited: %s", s)
 	}
 	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[project_link_add team_project:%d human]", p.ID) {
 		t.Errorf("published %v", got)

@@ -64,9 +64,9 @@ func TestIssueLinksByHand(t *testing.T) {
 	if err != nil || plan.DocID != 70 || plan.Title != "plan" || plan.URL != "" {
 		t.Errorf("her doc: %+v %v", plan, err)
 	}
-	// The share is audited as AgentRQ's own share is.
-	if s := logged.String(); !strings.Contains(s, `"action":"pano.share"`) || !strings.Contains(s, `"pano_doc_id":"`+monoflake.ID(70).String()+`"`) {
-		t.Errorf("the share was not audited: %s", s)
+	// Sharing a doc is a person's choice, as AgentRQ's own share is: not audited.
+	if s := logged.String(); strings.Contains(s, `"audit":1`) {
+		t.Errorf("the share was audited: %s", s)
 	}
 	if got := f.events.take(); got != "issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0,issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0,issue_link_add team_issue:"+itoa(iss.ID)+" team:1 ws:0" {
 		t.Errorf("events %q", got)
