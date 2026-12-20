@@ -99,11 +99,11 @@ func licensed(h addon.Host, own string) error {
 			continue
 		}
 		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
-			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).
+			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).Str("public_key", license.PublicKey()).
 				Msg("[projects] the license key has ended: renew it, or the add-on is off at the first start after its grace")
 			return nil
 		}
-		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type)
+		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type).Str("public_key", license.PublicKey())
 		if !l.ExpiresAt.IsZero() {
 			ev = ev.Time("until", l.ExpiresAt)
 		}

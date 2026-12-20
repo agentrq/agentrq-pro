@@ -10,6 +10,7 @@ package license
 import (
 	"crypto/ed25519"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -67,6 +68,12 @@ const (
 )
 
 var key = mustPublicKey(publicKey)
+
+// PublicKey is the key licenses are verified with, in base64 (how its PEM
+// line ends), for the line the add-on writes once at start: a cracked build
+// verifies with another. Worked out on each call, since a QA build's init
+// swaps key.
+func PublicKey() string { return base64.StdEncoding.EncodeToString(key) }
 
 func mustPublicKey(s string) ed25519.PublicKey {
 	k, e := parsePublicKey(s)

@@ -234,6 +234,10 @@ func TestLicensedInARegion(t *testing.T) {
 		if strings.Contains(buf.String(), "another server") {
 			t.Errorf("%s: logged %s", c.name, buf)
 		}
+		// The licensed line names the key this build verifies with.
+		if !strings.Contains(buf.String(), `"public_key":"`+license.PublicKey()+`"`) || !strings.Contains(buf.String(), "[projects] licensed") {
+			t.Errorf("%s: no public key in %s", c.name, buf)
+		}
 	}
 	for _, c := range []struct {
 		name string
