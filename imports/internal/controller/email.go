@@ -36,6 +36,10 @@ var (
 
 type doneData struct {
 	Counts []string
+	// Unchanged and Skipped are what was left as it was, and what was left
+	// out and why.
+	Unchanged int
+	Skipped   []string
 }
 
 type refusedData struct {

@@ -19,7 +19,9 @@ var ErrNotFound = addon.ErrNotFound
 type JobStatus int
 
 const (
-	JobQueued JobStatus = iota + 1
+	// JobChecked is a file checked and not yet approved: no job.
+	JobChecked JobStatus = iota
+	JobQueued
 	JobRunning
 	JobDone
 	JobFailed

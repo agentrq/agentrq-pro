@@ -8,6 +8,14 @@ Hi,
 Your data import into AgentRQ is done. It brought in:
 {{range .Counts}}
   {{.}}{{end}}
+{{if .Unchanged}}
+{{.Unchanged}} records were left as they were: they are older than the file you imported last, or already in your account.
+{{end}}{{if .Skipped}}
+These were left out:
+{{range .Skipped}}
+  - {{.}}{{end}}
+{{end}}
+Each task comes in once. What this import left out cannot be imported later: a later file brings in only what was made after this one was exported.
 
 Tasks that were still open came in blocked, so no agent takes old work up by itself. Unblock those you want worked on.
 

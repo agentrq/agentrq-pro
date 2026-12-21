@@ -20,19 +20,26 @@ checked at once and imported in the background into their account.
   Its checks run in this order, and a test pins each: gzip magic, the gzip
   itself, 64 MiB unpacked (read through a `LimitReader` of the cap + 1, so a
   gzip bomb is never inflated past it), one active job per account (409),
-  the daily cap (429 with `Retry-After`), then core's check. Only then is a
-  row written.
+  the daily cap (429 with `Retry-After`), then core's check. Without
+  `?confirm=true` that is all: 200 with core's plan (counts, `unchanged`,
+  `skipped`), status `checked`, no id, nothing kept, no telemetry. The page
+  shows the plan for the person to approve, then sends the same file again
+  with `confirm=true`: checked again, and only then is a row written (202).
+  Keeping nothing before approval is why the file travels twice.
+- **What is eligible is core's rule** (the account's cutoff, ids kept, what is
+  left out and why): the page, the README and the done email only say it.
+  Keep their words in step with core's `ImportAccountData` doc.
+- **The job's id names the run** (`Host.ImportAccount`'s key, in decimal):
+  core keeps it with the account's cutoff, so an attempt after one that
+  committed is answered with that one's counts and writes nothing.
 - **Validation is synchronous; the write is not.** The request never runs
   the import: a 4 MB upload can unpack to 64 MiB, and one transaction that
   size must not hold a request open.
 - **The row keeps the upload as it came, gzipped**, never the unpacked JSON,
   and drops it (`file` nil) once the job is done or failed. Reads that do not
   run a job omit `file`.
-- **Two uploads at once:** both pass the 409 check, both insert, then each
-  reads the account's active jobs again; one whose id is not the smallest
-  deletes its own row and answers 409.
 - **Statuses are ints in the model and entity, words on the API**
-  (`queued`, `running`, `done`, `failed`), through switch mappers in
+  (`checked`, which is no job, `queued`, `running`, `done`, `failed`), through switch mappers in
   `mapper`. The ints are stored: never renumber or reuse one. The words are
   the API's: never change one.
 - **The worker is cluster safe and survives restarts.** `Parts.Start` runs a

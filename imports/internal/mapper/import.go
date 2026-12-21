@@ -19,6 +19,7 @@ import (
 
 // The statuses as the API names them: these words never change.
 const (
+	StatusChecked = "checked"
 	StatusQueued  = "queued"
 	StatusRunning = "running"
 	StatusDone    = "done"
@@ -42,6 +43,8 @@ func FromJobStatusModelToEntity(s int16) entity.JobStatus {
 // FromJobStatusEntityToAPI names a status as the API does.
 func FromJobStatusEntityToAPI(s entity.JobStatus) string {
 	switch s {
+	case entity.JobChecked:
+		return StatusChecked
 	case entity.JobQueued:
 		return StatusQueued
 	case entity.JobRunning:
@@ -55,7 +58,8 @@ func FromJobStatusEntityToAPI(s entity.JobStatus) string {
 func fromCountsEntityToView(c entity.Counts) view.Counts {
 	return view.Counts{
 		Workspaces: c.Workspaces, Tasks: c.Tasks, Messages: c.Messages, Memories: c.Memories,
-		Presets: c.Presets, PanoDocs: c.PanoDocs, Settings: c.Settings,
+		Presets: c.Presets, PanoDocs: c.PanoDocs, Settings: c.Settings, Unchanged: c.Unchanged,
+		Skipped: append([]string{}, c.Skipped...),
 	}
 }
 
@@ -68,9 +72,11 @@ func FromCountsEntityToJSON(c entity.Counts) string {
 
 // FromImportEntityToHTTPResponse answers an upload the server took.
 func FromImportEntityToHTTPResponse(i entity.Import) []byte {
-	b, _ := json.Marshal(view.ImportResponse{
-		ID: monoflake.ID(i.ID).String(), Status: FromJobStatusEntityToAPI(i.Status), Counts: fromCountsEntityToView(i.Counts),
-	})
+	out := view.ImportResponse{Status: FromJobStatusEntityToAPI(i.Status), Counts: fromCountsEntityToView(i.Counts)}
+	if i.ID != 0 {
+		out.ID = monoflake.ID(i.ID).String()
+	}
+	b, _ := json.Marshal(out)
 	return b
 }
 

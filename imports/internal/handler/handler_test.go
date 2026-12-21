@@ -23,17 +23,21 @@ import (
 // fakeImports records what reaches the controller and answers with err.
 type fakeImports struct {
 	importsctrl.Controller
-	err   error
-	user  int64
-	body  []byte
-	calls int
+	err     error
+	user    int64
+	body    []byte
+	confirm bool
+	calls   int
 }
 
-func (f *fakeImports) Import(_ context.Context, user int64, gz []byte) (entity.Import, error) {
+func (f *fakeImports) Import(_ context.Context, user int64, gz []byte, confirm bool) (entity.Import, error) {
 	f.calls++
-	f.user, f.body = user, gz
+	f.user, f.body, f.confirm = user, gz, confirm
 	if f.err != nil {
 		return entity.Import{}, f.err
+	}
+	if !confirm {
+		return entity.Import{Status: entity.JobChecked, Counts: entity.Counts{Tasks: 1, Unchanged: 3, Skipped: []string{"a task is left out"}}}, nil
 	}
 	return entity.Import{ID: 9, Status: entity.JobQueued, Counts: entity.Counts{Workspaces: 1, Tasks: 2}}, nil
 }
@@ -57,7 +61,12 @@ func importApp(f *fakeImports, user string) *fiber.App {
 
 func post(t *testing.T, app *fiber.App, body []byte) (*http.Response, string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/account/import", bytes.NewReader(body))
+	return postTo(t, app, "/api/v1/account/import?confirm=true", body)
+}
+
+func postTo(t *testing.T, app *fiber.App, path string, body []byte) (*http.Response, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/gzip")
 	resp, err := app.Test(req)
 	if err != nil {
@@ -73,12 +82,25 @@ func TestAnUploadIsAccepted(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted || resp.Header.Get("Content-Type") != "application/json" {
 		t.Errorf("status %d, %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	want := `{"id":"` + monoflake.ID(9).String() + `","status":"queued","counts":{"workspaces":1,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0}}`
+	want := `{"id":"` + monoflake.ID(9).String() + `","status":"queued","counts":{"workspaces":1,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"unchanged":0,"skipped":[]}}`
 	if body != want {
 		t.Errorf("body = %s", body)
 	}
-	if f.user != 42 || !bytes.Equal(f.body, []byte{0x1f, 0x8b, 1}) {
-		t.Errorf("controller got %d, %v", f.user, f.body)
+	if f.user != 42 || !bytes.Equal(f.body, []byte{0x1f, 0x8b, 1}) || !f.confirm {
+		t.Errorf("controller got %d, %v, confirm %v", f.user, f.body, f.confirm)
+	}
+}
+
+// Without ?confirm=true an upload is only checked, for the person to approve.
+func TestAnUploadIsCheckedFirst(t *testing.T) {
+	f := &fakeImports{}
+	app := importApp(f, userText)
+	for _, path := range []string{"/api/v1/account/import", "/api/v1/account/import?confirm=yes"} {
+		resp, body := postTo(t, app, path, []byte{0x1f, 0x8b, 1})
+		want := `{"status":"checked","counts":{"workspaces":0,"tasks":1,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"unchanged":3,"skipped":["a task is left out"]}}`
+		if resp.StatusCode != http.StatusOK || body != want || f.confirm {
+			t.Errorf("%s: %d %s, confirm %v", path, resp.StatusCode, body, f.confirm)
+		}
 	}
 }
 

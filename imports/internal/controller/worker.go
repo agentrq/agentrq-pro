@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,7 +124,7 @@ func (c *controller) run(ctx context.Context, j model.Job) bool {
 	case err == nil:
 		if c.finish(wctx, j, model.JobDone, mapper.FromCountsEntityToJSON(counts)) {
 			c.count(wctx, ActionImported, j.UserID, "")
-			c.email(wctx, j, doneSubject, doneTemplate, doneData{Counts: countLines(counts)})
+			c.email(wctx, j, doneSubject, doneTemplate, doneData{Counts: countLines(counts), Unchanged: counts.Unchanged, Skipped: counts.Skipped})
 		}
 	case errors.As(err, &refusal):
 		if c.finish(wctx, j, model.JobFailed, strings.Join(refusal.Reasons, "\n")) {
@@ -189,7 +190,8 @@ func (c *controller) importJob(ctx context.Context, j model.Job) (entity.Counts,
 		ie := err.(*entity.ImportError)
 		return entity.Counts{}, &entity.ImportError{Status: ie.Status, Message: ie.Message, Reasons: []string{ie.Message}}
 	}
-	counts, err := c.host.ImportAccount(ctx, j.UserID, file)
+	// The job's id names the run: a retry of one that committed is told so.
+	counts, err := c.host.ImportAccount(ctx, j.UserID, strconv.FormatInt(j.ID, 10), file)
 	var refusal *addon.Refusal
 	if errors.As(err, &refusal) {
 		reasons := refusal.Reasons

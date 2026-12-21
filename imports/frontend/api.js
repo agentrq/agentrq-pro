@@ -13,13 +13,17 @@ export const MAX_UPLOAD = 4 * 1024 * 1024
 
 export const TOO_LARGE = 'Imports take up to 4 MB; this file is larger'
 
-// Sends file, the .json.gz Export my data downloads, as it is. The server
-// checks it at once and imports it in the background: `{ id, status, counts }`.
+// Sends file, the .json.gz Export my data downloads, as it is, for the server
+// to check at once: `{ status: 'checked', counts }`, where counts says what it
+// would bring in, how many records it leaves as they are (`unchanged`) and why
+// it leaves out each of `skipped`. With confirm, once the person approved
+// that, the server checks it again and imports it in the background:
+// `{ id, status: 'queued', counts }`.
 // A refusal throws the server's sentence with its status, every reason the
 // file has (`reasons`), and, past the daily cap, when to try again
 // (`retryAt`).
-export async function importAccountData(file) {
-  const res = await apiFetch(`${API_BASE_URL}/account/import`, {
+export async function importAccountData(file, { confirm = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/account/import${confirm ? '?confirm=true' : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/gzip' },
     body: file,

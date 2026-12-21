@@ -27,7 +27,8 @@ var (
 	t0      = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	errDown = errors.New("database down")
 	export  = []byte(`{"version":1,"workspaces":[]}`)
-	counts  = addon.AccountImport{Workspaces: 2, Tasks: 3, Messages: 4, Memories: 1, Presets: 1, PanoDocs: 1, Settings: 1}
+	counts  = addon.AccountImport{Workspaces: 2, Tasks: 3, Messages: 4, Memories: 1, Presets: 1, PanoDocs: 1, Settings: 1,
+		Unchanged: 5, Skipped: []string{`task "Fix" is left out: another account holds its id`}}
 )
 
 // gz is b gzipped, as Export my data downloads it.
@@ -169,6 +170,7 @@ type server struct {
 	checkErr  error
 	importErr []error // one per import, then nil
 	imported  [][]byte
+	keys      []string
 	mails     []mail
 	mailErr   error
 	counted   []addon.Count
@@ -192,7 +194,7 @@ func (s *server) host() addon.Host {
 			}
 			return counts, nil
 		},
-		ImportAccount: func(ctx context.Context, userID int64, file []byte) (addon.AccountImport, error) {
+		ImportAccount: func(ctx context.Context, userID int64, key string, file []byte) (addon.AccountImport, error) {
 			s.mu.Lock()
 			importing := s.importing
 			s.mu.Unlock()
@@ -202,6 +204,7 @@ func (s *server) host() addon.Host {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.imported = append(s.imported, file)
+			s.keys = append(s.keys, key)
 			if len(s.importErr) > 0 {
 				err := s.importErr[0]
 				s.importErr = s.importErr[1:]

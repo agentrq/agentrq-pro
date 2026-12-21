@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ import (
 // queued is an upload checked and queued, as the endpoint leaves it.
 func (r *rig) queued(t *testing.T) int64 {
 	t.Helper()
-	imp, err := r.Import(context.Background(), owner, gz(t, export))
+	imp, err := r.Import(context.Background(), owner, gz(t, export), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,18 +38,20 @@ func TestAJobIsImportedAndItsOwnerEmailed(t *testing.T) {
 
 	j := r.repo.job(t, id)
 	if j.Status != model.JobDone || j.File != nil || j.Attempts != 1 || !j.FinishedAt.Equal(t0.Add(time.Minute)) ||
-		j.Result != `{"workspaces":2,"tasks":3,"messages":4,"memories":1,"presets":1,"panoDocs":1,"settings":1}` {
+		j.Result != `{"workspaces":2,"tasks":3,"messages":4,"memories":1,"presets":1,"panoDocs":1,"settings":1,"unchanged":5,"skipped":["task \"Fix\" is left out: another account holds its id"]}` {
 		t.Errorf("job = %+v", j)
 	}
-	// The server is given the file unpacked.
-	if len(r.server.imported) != 1 || !bytes.Equal(r.server.imported[0], export) {
-		t.Errorf("imported %q", r.server.imported)
+	// The server is given the file unpacked, and the job's id to name the
+	// run by.
+	if len(r.server.imported) != 1 || !bytes.Equal(r.server.imported[0], export) || !slices.Equal(r.server.keys, []string{strconv.FormatInt(id, 10)}) {
+		t.Errorf("imported %q as %v", r.server.imported, r.server.keys)
 	}
 	mails := r.server.sent()
 	if len(mails) != 1 || mails[0].userID != owner || mails[0].subject != "Your AgentRQ import is done" {
 		t.Fatalf("mails = %+v", mails)
 	}
-	for _, line := range []string{"  Workspaces: 2\n", "  Tasks: 3\n", "  Messages: 4\n", "  Memories: 1\n", "  Presets: 1\n", "  Pano docs: 1\n", "  Settings: 1\n"} {
+	for _, line := range []string{"  Workspaces: 2\n", "  Tasks: 3\n", "  Messages: 4\n", "  Memories: 1\n", "  Presets: 1\n", "  Pano docs: 1\n", "  Settings: 1\n",
+		"5 records were left as they were", "  - task \"Fix\" is left out: another account holds its id\n", "Each task comes in once"} {
 		if !strings.Contains(mails[0].body, line) {
 			t.Errorf("no %q in %s", line, mails[0].body)
 		}

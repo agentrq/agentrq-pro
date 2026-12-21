@@ -35,6 +35,14 @@ describe('the imports API', () => {
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/gzip')
   })
 
+  it('asks the server to import only with confirm', async () => {
+    fetch.mockResolvedValue(answer(202, { id: 'j1', status: 'queued', counts: {} }))
+    await importAccountData(new Blob(), { confirm: true })
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/account/import?confirm=true')
+    await importAccountData(new Blob(), { confirm: false })
+    expect(fetch.mock.calls[1][0]).toBe('/api/v1/account/import')
+  })
+
   it('takes 4 MB at most, as the server does', () => {
     expect(MAX_UPLOAD).toBe(4 * 1024 * 1024)
   })

@@ -349,7 +349,7 @@ func host(t *testing.T, c addon.Config) addon.Host {
 		CheckAccountImport: func(_ context.Context, _ int64, f []byte) (addon.AccountImport, error) {
 			return counted(f)
 		},
-		ImportAccount: func(_ context.Context, _ int64, f []byte) (addon.AccountImport, error) {
+		ImportAccount: func(_ context.Context, _ int64, _ string, f []byte) (addon.AccountImport, error) {
 			return counted(f)
 		},
 		Email: func(context.Context, int64, string, string) error { return nil },
@@ -379,7 +379,7 @@ func TestBuild(t *testing.T) {
 	_, _ = zw.Write([]byte(`{"version":1}`))
 	_ = zw.Close()
 	post := func(body []byte) (int, string) {
-		resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/v1/account/import", bytes.NewReader(body)))
+		resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/v1/account/import?confirm=true", bytes.NewReader(body)))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -16,12 +16,18 @@ type Counts struct {
 	Presets    int `json:"presets"`
 	PanoDocs   int `json:"panoDocs"`
 	Settings   int `json:"settings"`
+	// Unchanged counts the records left as they are: older than the file
+	// the account imported last, or the account's already.
+	Unchanged int `json:"unchanged"`
+	// Skipped says why of each record left out the person should know of.
+	Skipped []string `json:"skipped"`
 }
 
-// ImportResponse answers an upload the server took: its job, queued, and
-// what it will bring in.
+// ImportResponse answers an upload the server took: checked, for the person
+// to approve, with no id; or approved, its job queued. Counts are what it
+// will bring in.
 type ImportResponse struct {
-	ID     string `json:"id"`
+	ID     string `json:"id,omitempty"`
 	Status string `json:"status"`
 	Counts Counts `json:"counts"`
 }

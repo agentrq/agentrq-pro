@@ -44,14 +44,17 @@ func Routes(imports importsctrl.Controller, userID func(c fiber.Ctx) string) fun
 }
 
 // importAccount takes the body, the .json.gz file Export my data downloads,
-// checks it at once and queues it: 202 with what it will bring in.
+// and checks it at once: 200 with what it would bring in, leave as it is and
+// leave out, for the person to approve. With ?confirm=true, which they send
+// once they have, it is checked again and queued: 202.
 func (h *handler) importAccount() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), requestTimeout)
 		defer cancel()
 		// The body's buffer is the server's again once the handler returns.
 		user := monoflake.IDFromBase62(h.userID(c)).Int64()
-		imp, err := h.imports.Import(ctx, user, bytes.Clone(c.Body()))
+		confirm := c.Query("confirm") == "true"
+		imp, err := h.imports.Import(ctx, user, bytes.Clone(c.Body()), confirm)
 		c.Set(_headerContentType, _mimeJSON)
 		if err != nil {
 			b, status := mapper.FromErrorToHTTPResponse(err)
@@ -64,6 +67,10 @@ func (h *handler) importAccount() fiber.Handler {
 			}
 			return c.Status(status).Send(b)
 		}
-		return c.Status(fiber.StatusAccepted).Send(mapper.FromImportEntityToHTTPResponse(imp))
+		status := fiber.StatusOK
+		if confirm {
+			status = fiber.StatusAccepted
+		}
+		return c.Status(status).Send(mapper.FromImportEntityToHTTPResponse(imp))
 	}
 }

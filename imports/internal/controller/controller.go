@@ -47,10 +47,12 @@ var gzipMagic = []byte{0x1f, 0x8b}
 // Controller takes imports and runs them.
 type Controller interface {
 	// Import checks gz, an account's data export as Export my data
-	// downloads it, against userID's account and queues it: the import
+	// downloads it, against userID's account: what it would bring in, what
+	// it leaves as it is, and what it leaves out and why, for the person to
+	// approve. Only once confirm says they did is it queued: the import
 	// itself runs later, on whichever node claims it. A file or account
 	// that cannot take it now is an *entity.ImportError.
-	Import(ctx context.Context, userID int64, gz []byte) (entity.Import, error)
+	Import(ctx context.Context, userID int64, gz []byte, confirm bool) (entity.Import, error)
 	// Start runs the worker until ctx ends or Stop.
 	Start(ctx context.Context) error
 	// Stop ends the worker and waits for it, within ctx.
@@ -128,7 +130,7 @@ func New(p Params) Controller {
 	return c
 }
 
-func (c *controller) Import(ctx context.Context, userID int64, gz []byte) (entity.Import, error) {
+func (c *controller) Import(ctx context.Context, userID int64, gz []byte, confirm bool) (entity.Import, error) {
 	if userID == 0 {
 		return entity.Import{}, entity.ErrNotFound
 	}
@@ -154,6 +156,10 @@ func (c *controller) Import(ctx context.Context, userID int64, gz []byte) (entit
 			return entity.Import{}, &entity.ImportError{Status: refusal.Status, Message: refusal.Message, Reasons: refusal.Reasons}
 		}
 		return entity.Import{}, err
+	}
+	if !confirm {
+		// Nothing is kept of a file not yet approved.
+		return entity.Import{Counts: counts}, nil
 	}
 	j := model.Job{ID: c.host.NextID(), UserID: userID, CreatedAt: now, UpdatedAt: now, Status: model.JobQueued, File: gz}
 	if err := c.repo.CreateJob(ctx, j); err != nil {

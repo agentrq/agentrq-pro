@@ -24,20 +24,28 @@ func TestStatuses(t *testing.T) {
 			t.Errorf("%d = %q, want %q", stored, got, want)
 		}
 	}
-	if got := FromJobStatusEntityToAPI(entity.JobStatus(0)); got != "failed" {
-		t.Errorf("no status = %q", got)
+	if got := FromJobStatusEntityToAPI(entity.JobChecked); got != "checked" {
+		t.Errorf("checked = %q", got)
+	}
+	if got := FromJobStatusEntityToAPI(entity.JobStatus(99)); got != "failed" {
+		t.Errorf("an unknown status = %q", got)
 	}
 }
 
 func TestCounts(t *testing.T) {
-	c := entity.Counts{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7}
-	want := `{"workspaces":1,"tasks":2,"messages":3,"memories":4,"presets":5,"panoDocs":6,"settings":7}`
+	c := entity.Counts{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7, Unchanged: 8, Skipped: []string{"x"}}
+	want := `{"workspaces":1,"tasks":2,"messages":3,"memories":4,"presets":5,"panoDocs":6,"settings":7,"unchanged":8,"skipped":["x"]}`
 	if got := FromCountsEntityToJSON(c); got != want {
 		t.Errorf("counts = %s", got)
 	}
 	got := string(FromImportEntityToHTTPResponse(entity.Import{ID: 42, Status: entity.JobQueued, Counts: c}))
 	if want := `{"id":"` + monoflake.ID(42).String() + `","status":"queued","counts":` + want + `}`; got != want {
 		t.Errorf("import = %s, want %s", got, want)
+	}
+	// A file only checked has no job, so no id; none skipped is a list.
+	got = string(FromImportEntityToHTTPResponse(entity.Import{Status: entity.JobChecked}))
+	if want := `{"status":"checked","counts":{"workspaces":0,"tasks":0,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0,"unchanged":0,"skipped":[]}}`; got != want {
+		t.Errorf("checked = %s", got)
 	}
 }
 

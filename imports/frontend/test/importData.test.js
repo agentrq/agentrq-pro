@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
- * Import data on the account page: a picked file is sent at once, unless it
- * is past what the server takes; the page then says the import started, or
+ * Import data on the account page: a picked file is sent at once to be
+ * checked, unless it is past what the server takes; the page then shows what
+ * it would bring in, leave as it is and leave out, for the person to approve,
+ * and only then sends it again to import. It says the import started, or
  * lists every reason the file was refused, or toasts any other error.
  */
 
@@ -59,29 +61,93 @@ describe('Import data', () => {
     expect(q('import-file').getAttribute('accept')).toBe('.gz,application/gzip')
     expect(q('import-file').classList.contains('hidden')).toBe(true)
     expect(el.textContent).toContain('Imports take up to 4 MB')
+    expect(q('import-rules').textContent).toContain('Each task comes in once, keeping its id.')
+    expect(q('import-rules').textContent).toContain('only what was made after the file you imported last was exported')
     expect(q('import-data').textContent.trim()).toBe('Import data')
     q('import-data').click()
     expect(click).toHaveBeenCalledTimes(1)
   })
 
-  it('checks the file, then says the import started', async () => {
+  const checked = {
+    status: 'checked',
+    counts: { workspaces: 1, tasks: 2, messages: 3, memories: 1, presets: 0, panoDocs: 1, settings: 0, unchanged: 4, skipped: ['task "Fix" is left out: another account holds its id'] },
+  }
+
+  it('checks the file, shows what it would do, and imports it once approved', async () => {
     let answer
     api.importAccountData.mockReturnValue(new Promise((r) => { answer = r }))
     const { q, pick } = mount()
     const file = gzFile()
     await pick(file)
-    expect(api.importAccountData).toHaveBeenCalledWith(file)
+    expect(api.importAccountData).toHaveBeenCalledWith(file, { confirm: false })
     expect(q('import-data').disabled).toBe(true)
     expect(q('import-data').textContent.trim()).toBe('Checking…')
     // Picking again takes the same file again.
     expect(q('import-file').value).toBe('')
-    answer({ id: 'j1', status: 'queued', counts: {} })
+    answer(checked)
     await settle()
-    expect(q('import-data').disabled).toBe(false)
+    expect(q('import-data')).toBeNull()
+    expect([...q('import-counts').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      '1 workspace', '2 tasks', '3 messages', '1 memory', '0 presets', '1 Pano doc', '0 settings',
+    ])
+    expect(q('import-unchanged').textContent.trim()).toBe('4 records stay as they are: older than the file you imported last, or already in your account.')
+    expect(q('import-skipped').querySelector('li').textContent).toBe('task "Fix" is left out: another account holds its id')
+    expect(q('import-once').textContent.trim()).toBe('Each task comes in once: what this import leaves out cannot be imported later.')
+    expect(q('import-started')).toBeNull()
+
+    api.importAccountData.mockReturnValue(new Promise((r) => { answer = r }))
+    q('import-confirm').click()
+    await nextTick()
+    expect(api.importAccountData).toHaveBeenLastCalledWith(file, { confirm: true })
+    expect(q('import-confirm').disabled).toBe(true)
+    expect(q('import-confirm').textContent.trim()).toBe('Starting…')
+    answer({ id: 'j1', status: 'queued', counts: checked.counts })
+    await settle()
+    expect(q('import-plan')).toBeNull()
     expect(q('import-data').textContent.trim()).toBe('Import data')
     expect(q('import-started').textContent.trim()).toBe('Your import has started. We\'ll email you when it\'s done.')
     expect(q('import-reasons')).toBeNull()
     expect(toasts.value).toEqual([])
+  })
+
+  it('leaves out what has nothing to say, and counts left out are optional', async () => {
+    api.importAccountData.mockResolvedValue({ status: 'checked', counts: { tasks: 1, unchanged: 1 } })
+    const { q, pick } = mount()
+    await pick(gzFile())
+    await settle()
+    expect(q('import-counts').textContent).toContain('1 task')
+    expect(q('import-counts').textContent).toContain('0 workspaces')
+    expect(q('import-unchanged').textContent.trim()).toMatch(/^1 record stay/)
+    expect(q('import-skipped')).toBeNull()
+    api.importAccountData.mockResolvedValue({ status: 'checked', counts: { tasks: 1, unchanged: 0, skipped: [] } })
+    await pick(gzFile())
+    await settle()
+    expect(q('import-unchanged')).toBeNull()
+    expect(q('import-skipped')).toBeNull()
+  })
+
+  it('imports nothing when cancelled', async () => {
+    api.importAccountData.mockResolvedValue(checked)
+    const { q, pick } = mount()
+    await pick(gzFile())
+    await settle()
+    q('import-cancel').click()
+    await nextTick()
+    expect(q('import-plan')).toBeNull()
+    expect(q('import-data')).not.toBeNull()
+    expect(api.importAccountData).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists the reasons when the approved file is refused on its second check', async () => {
+    api.importAccountData.mockResolvedValueOnce(checked).mockRejectedValueOnce(Object.assign(new Error('An import is already running'), { status: 409, reasons: [] }))
+    const { q, pick } = mount()
+    await pick(gzFile())
+    await settle()
+    q('import-confirm').click()
+    await settle()
+    expect(q('import-plan')).toBeNull()
+    expect(q('import-started')).toBeNull()
+    expect(toasts.value.map((t) => t.message)).toEqual(['An import is already running'])
   })
 
   it('lists every reason the server refused the file for', async () => {
@@ -97,11 +163,11 @@ describe('Import data', () => {
     expect(q('import-started')).toBeNull()
 
     // A file then taken clears them.
-    api.importAccountData.mockResolvedValue({ id: 'j2' })
+    api.importAccountData.mockResolvedValue(checked)
     await pick(gzFile())
     expect(q('import-reasons')).toBeNull()
     await settle()
-    expect(q('import-started')).not.toBeNull()
+    expect(q('import-plan')).not.toBeNull()
   })
 
   it('toasts any other refusal, and when to try again past the daily cap', async () => {
@@ -135,7 +201,7 @@ describe('Import data', () => {
     expect(toasts.value.map((t) => [t.type, t.message])).toEqual([['error', TOO_LARGE]])
     expect(q('import-data').disabled).toBe(false)
 
-    api.importAccountData.mockResolvedValue({ id: 'j1' })
+    api.importAccountData.mockResolvedValue(checked)
     await pick(gzFile(MAX_UPLOAD))
     expect(api.importAccountData).toHaveBeenCalledTimes(1)
   })
