@@ -260,17 +260,38 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:${{ steps.rp.outputs.pro_version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:latest
 
-      # ECR_ENABLED=true (a repository variable) also copies the image just
-      # pushed, by digest, to the agentrq-rp-pro repository of AWS_REGION's
-      # ECR, as agentrq-rp's release does. AWS is signed in to by OIDC as
-      # AWS_ROLE_ARN, a role that trusts this repository's tags and may push
-      # there: no AWS key is stored here.
+      - name: Install cosign
+        if: steps.rp.outputs.skip != 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # AWS is signed in to by OIDC as AWS_ROLE_ARN, a role that trusts this
+      # repository's main: no AWS key is stored here. It is needed for the
+      # ECR copy (ECR_ENABLED=true) and for the KMS key (COSIGN_KMS_KEY).
       - name: Sign in to AWS
-        if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
+        if: steps.rp.outputs.skip != 'true' && (vars.ECR_ENABLED == 'true' || vars.COSIGN_KMS_KEY != '')
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+
+      # Keyless, as agentrq-rp's release signs it: the job's OIDC token gets a
+      # short-lived certificate naming this workflow on main, and the
+      # signature goes beside the image. COSIGN_KMS_KEY (a repository
+      # variable, awskms:///alias/<name>) adds a second signature with that
+      # key, which KMS holds and never hands out. agentrq-rp's README says how
+      # to verify both.
+      - name: Sign
+        if: steps.rp.outputs.skip != 'true'
+        env:
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro@${{ steps.push.outputs.digest }}
+          KMS_KEY: ${{ vars.COSIGN_KMS_KEY }}
+        run: |
+          cosign sign --yes "$IMAGE"
+          if [ -n "$KMS_KEY" ]; then cosign sign --yes --key "$KMS_KEY" "$IMAGE"; fi
+
+      # ECR_ENABLED=true (a repository variable) also copies the image just
+      # pushed, by digest, to the agentrq/agentrq-rp-pro repository of
+      # AWS_REGION's ECR, as agentrq-rp's release does; the role may push there.
 
       - name: Log in to ECR
         if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
@@ -281,11 +302,15 @@ jobs:
         if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
         env:
           FROM: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro@${{ steps.push.outputs.digest }}
-          TO: ${{ steps.ecr.outputs.registry }}/agentrq-rp-pro
+          TO: ${{ steps.ecr.outputs.registry }}/agentrq/agentrq-rp-pro
           VERSION: ${{ steps.rp.outputs.version }}
           PRO_VERSION: ${{ steps.rp.outputs.pro_version }}
+          KMS_KEY: ${{ vars.COSIGN_KMS_KEY }}
         run: |
           docker buildx imagetools create -t "$TO:$VERSION" -t "$TO:$PRO_VERSION" -t "$TO:latest" "$FROM"
+          # The copy leaves the signatures behind: sign the same digest there.
+          cosign sign --yes "$TO@${FROM#*@}"
+          if [ -n "$KMS_KEY" ]; then cosign sign --yes --key "$KMS_KEY" "$TO@${FROM#*@}"; fi
 
       - name: Say what shipped
         if: steps.rp.outputs.skip != 'true'
