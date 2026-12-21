@@ -86,7 +86,11 @@ them, which a member's task works on.
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.
-- **Off, the add-on is not built, but its hooks still run**: they are on
-  `AddOn`, since its tables are there either way and its rows must follow
-  AgentRQ's. What they tell goes through the `HookSlot` Build sets: off,
-  they tell nobody and name no agent in an issue's history.
+- **Off, the add-on is not built, but its hooks still run**: AgentRQ's
+  are on `AddOn` and run whatever the settings, since its tables are there
+  either way and its rows must follow AgentRQ's. Its part in Teams' own
+  changes (`TeamHooks`: a team deleted, a member leaving, a workspace or
+  doc unshared) is on Teams' hook list through `teams.AddHooks`, and runs
+  while Teams is on, the only time a team changes. What they tell goes
+  through the `HookSlot` Build sets: off, they tell nobody and name no
+  agent in an issue's history.
