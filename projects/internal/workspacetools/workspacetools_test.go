@@ -33,6 +33,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // The workspace's project and issue tools on the real controllers and a
@@ -151,8 +152,8 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 	if err := db.AutoMigrate(projectmodel.Models()...); err != nil {
 		t.Fatal(err)
 	}
-	share := func(id, team, ws, user int64, hide bool) *coremodel.WorkspaceShare {
-		return &coremodel.WorkspaceShare{ID: id, TeamID: team, WorkspaceID: ws, UserID: user, TeamWorkspaceID: 50 + id, HideTasks: hide}
+	share := func(id, team, ws, user int64, hide bool) *teammodel.WorkspaceShare {
+		return &teammodel.WorkspaceShare{ID: id, TeamID: team, WorkspaceID: ws, UserID: user, TeamWorkspaceID: 50 + id, HideTasks: hide}
 	}
 	on := func(id, team, p, ws, user int64) *projectmodel.ProjectWorkspace {
 		return &projectmodel.ProjectWorkspace{ID: id, TeamID: team, ProjectID: p, WorkspaceID: ws, UserID: user, CreatedAt: wpT0}
@@ -162,15 +163,15 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 		&coremodel.User{ID: wpAlice, Email: "a@x.io", Name: "Alice"},
 		&coremodel.User{ID: wpBob, Email: "b@x.io", Name: "Bob"},
 		&coremodel.User{ID: wpCarol, Email: "c@x.io", Name: "Carol"},
-		&coremodel.Team{ID: wpCore, Name: "core", Version: 1, CreatedAt: wpT0},
-		&coremodel.Team{ID: wpWeb, Name: "web", Version: 1, CreatedAt: wpT0},
-		&coremodel.Team{ID: wpOps, Name: "ops", Version: 1, CreatedAt: wpT0},
-		&coremodel.Team{ID: wpNew, Name: "new", Version: 4, CreatedAt: wpT0},
-		&coremodel.TeamMember{ID: 1, TeamID: wpCore, UserID: wpAlice},
-		&coremodel.TeamMember{ID: 2, TeamID: wpCore, UserID: wpBob},
-		&coremodel.TeamMember{ID: 3, TeamID: wpWeb, UserID: wpAlice},
-		&coremodel.TeamMember{ID: 4, TeamID: wpOps, UserID: wpCarol},
-		&coremodel.TeamMember{ID: 5, TeamID: wpNew, UserID: wpAlice},
+		&teammodel.Team{ID: wpCore, Name: "core", Version: 1, CreatedAt: wpT0},
+		&teammodel.Team{ID: wpWeb, Name: "web", Version: 1, CreatedAt: wpT0},
+		&teammodel.Team{ID: wpOps, Name: "ops", Version: 1, CreatedAt: wpT0},
+		&teammodel.Team{ID: wpNew, Name: "new", Version: 4, CreatedAt: wpT0},
+		&teammodel.TeamMember{ID: 1, TeamID: wpCore, UserID: wpAlice},
+		&teammodel.TeamMember{ID: 2, TeamID: wpCore, UserID: wpBob},
+		&teammodel.TeamMember{ID: 3, TeamID: wpWeb, UserID: wpAlice},
+		&teammodel.TeamMember{ID: 4, TeamID: wpOps, UserID: wpCarol},
+		&teammodel.TeamMember{ID: 5, TeamID: wpNew, UserID: wpAlice},
 		&coremodel.Workspace{ID: wpBackend, UserID: wpAlice, Name: "backend"},
 		&coremodel.Workspace{ID: wpDocs, UserID: wpBob, Name: "docs"},
 		&coremodel.Workspace{ID: wpFork, UserID: wpAlice, Name: "backend-fork", ForkOfID: wpBackend},
@@ -413,7 +414,7 @@ func TestWorkspaceProjects_AProjectTheWorkspaceIsNotOnIsNotFound(t *testing.T) {
 	// A fork reaches its parent's.
 	wpOK(t, g.server(wpFork), "project", "get", map[string]any{"projectId": wpID(wpLaunch)})
 	// Unshared, the mapping row's projects are gone at once.
-	g.db.Exec("DELETE FROM workspace_shares WHERE id = 1")
+	g.db.Exec("DELETE FROM addon_teams_workspace_shares WHERE id = 1")
 	wpRefused(t, backend, "project", "get", map[string]any{"projectId": wpID(wpLaunch)}, "shared with no team")
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"gorm.io/gorm"
 )
 
@@ -44,27 +45,27 @@ func projectSeed(t *testing.T, db *gorm.DB, key string) {
 		&coremodel.User{ID: pjAlice, Email: "alice@x.io", Name: "Alice", Picture: "a.png"},
 		&coremodel.User{ID: pjBob, Email: "bob@x.io", Name: "Bob"},
 		&coremodel.User{ID: pjCarol, Email: "carol@x.io", Name: "Carol"},
-		&coremodel.TeamMember{ID: 2, TeamID: 1, UserID: pjBob, CreatedAt: teamT0},
-		&coremodel.Team{ID: 2, Name: "ops", Version: 1, CreatedAt: teamT0},
+		&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: pjBob, CreatedAt: teamT0},
+		&teammodel.Team{ID: 2, Name: "ops", Version: 1, CreatedAt: teamT0},
 		&projectmodel.TeamKey{TeamID: 2, IssueKey: "OPS"},
-		&coremodel.TeamMember{ID: 3, TeamID: 2, UserID: pjCarol, CreatedAt: teamT0},
+		&teammodel.TeamMember{ID: 3, TeamID: 2, UserID: pjCarol, CreatedAt: teamT0},
 		&coremodel.Workspace{ID: pjBackend, UserID: pjAlice, Name: "backend"},
 		&coremodel.Workspace{ID: pjFork, UserID: pjAlice, Name: "backend-fork", ForkOfID: pjBackend},
 		&coremodel.Workspace{ID: pjPrivate, UserID: pjAlice, Name: "private"},
 		&coremodel.Workspace{ID: pjHidden, UserID: pjAlice, Name: "hidden"},
 		&coremodel.Workspace{ID: pjArchived, UserID: pjAlice, Name: "archived", ArchivedAt: &archived},
 		&coremodel.Workspace{ID: pjBobs, UserID: pjBob, Name: "docs"},
-		&coremodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
-		&coremodel.TeamWorkspace{ID: 52, TeamID: 1, Name: "Docs", NameKey: "docs"},
-		&coremodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 50},
-		&coremodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: pjHidden, UserID: pjAlice, TeamWorkspaceID: 50, HideTasks: true},
-		&coremodel.WorkspaceShare{ID: 3, TeamID: 1, WorkspaceID: pjArchived, UserID: pjAlice, TeamWorkspaceID: 50},
-		&coremodel.WorkspaceShare{ID: 4, TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, TeamWorkspaceID: 52},
+		&teammodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
+		&teammodel.TeamWorkspace{ID: 52, TeamID: 1, Name: "Docs", NameKey: "docs"},
+		&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 50},
+		&teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: pjHidden, UserID: pjAlice, TeamWorkspaceID: 50, HideTasks: true},
+		&teammodel.WorkspaceShare{ID: 3, TeamID: 1, WorkspaceID: pjArchived, UserID: pjAlice, TeamWorkspaceID: 50},
+		&teammodel.WorkspaceShare{ID: 4, TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, TeamWorkspaceID: 52},
 		&coremodel.PanoDoc{ID: pjPlan, UserID: pjAlice, Title: "plan", ExpiresAt: teamT0.Add(time.Hour)},
 		&coremodel.PanoDoc{ID: pjSpec, UserID: pjBob, Title: "spec", ExpiresAt: teamT0.Add(time.Hour)},
 		&coremodel.PanoDoc{ID: pjSecret, UserID: pjBob, Title: "secret", ExpiresAt: teamT0.Add(time.Hour)},
 		&coremodel.PanoDoc{ID: pjOld, UserID: pjAlice, Title: "old", ExpiresAt: teamT0.Add(-time.Hour)},
-		&coremodel.PanoDocShare{ID: 1, TeamID: 1, DocID: pjSpec, UserID: pjBob, CreatedAt: teamT0},
+		&teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: pjSpec, UserID: pjBob, CreatedAt: teamT0},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
@@ -133,8 +134,8 @@ func TestProjectIssueKeyIsSetOnce(t *testing.T) {
 			t.Errorf("the team moved to %d, log %v", teamVersion(db, 1), activities(db, 1))
 		}
 		// A counter row an issue number left has no key yet, and takes one.
-		for _, row := range []any{&coremodel.Team{ID: 3, Name: "qa", Version: 1}, &projectmodel.TeamKey{TeamID: 3, LastNumber: 4},
-			&coremodel.TeamMember{ID: 40, TeamID: 3, UserID: pjAlice}} {
+		for _, row := range []any{&teammodel.Team{ID: 3, Name: "qa", Version: 1}, &projectmodel.TeamKey{TeamID: 3, LastNumber: 4},
+			&teammodel.TeamMember{ID: 40, TeamID: 3, UserID: pjAlice}} {
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -343,7 +344,7 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 			if _, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: id, Name: "m", CreatedAt: teamT0}, pjAlice, 0); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: id, Kind: projectmodel.LinkKindExternal, URL: "https://x.io", KeyHash: 1, UserID: pjAlice, CreatedAt: teamT0}, 0, coremodel.PanoDocShare{}, act(), teamT0); err != nil {
+			if _, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: id, Kind: projectmodel.LinkKindExternal, URL: "https://x.io", KeyHash: 1, UserID: pjAlice, CreatedAt: teamT0}, 0, teammodel.PanoDocShare{}, act(), teamT0); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: id, WorkspaceID: pjBackend, UserID: pjAlice, CreatedAt: teamT0}, 0); err != nil {
@@ -445,7 +446,7 @@ func TestProjectLinks(t *testing.T) {
 			if kind != projectmodel.LinkKindPano {
 				l.URL, l.Title, l.Provider = "https://github.com/o/r/pull/1", "o/r#1", projectmodel.LinkProviderGitHub
 			}
-			return r.AddProjectLink(ctx, l, max, coremodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+			return r.AddProjectLink(ctx, l, max, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		}
 		pr, shared, err := link(p.ID, pjAlice, projectmodel.LinkKindPullRequest, 0, 1, 3)
 		if err != nil || shared || pr.Title != "o/r#1" || pr.AdderName != "Alice" || pr.SortOrder != 1 {
@@ -467,11 +468,11 @@ func TestProjectLinks(t *testing.T) {
 		if err != nil || !shared || plan.Title != "plan" || plan.TargetID != pjPlan {
 			t.Fatalf("Alice's doc: %+v, %v, %v", plan, shared, err)
 		}
-		var share coremodel.PanoDocShare
+		var share teammodel.PanoDocShare
 		if err := db.Where("team_id = 1 AND doc_id = ?", pjPlan).First(&share).Error; err != nil || share.UserID != pjAlice {
 			t.Errorf("the doc is not shared with the team: %+v, %v", share, err)
 		}
-		if acts := activities(db, 1); len(acts) != before+1 || !strings.HasPrefix(acts[len(acts)-1], coremodel.TeamActivityPanoShared+" 10") {
+		if acts := activities(db, 1); len(acts) != before+1 || !strings.HasPrefix(acts[len(acts)-1], teammodel.TeamActivityPanoShared+" 10") {
 			t.Errorf("the share was recorded as %v", acts[before:])
 		}
 		if _, shared, err := link(q.ID, pjAlice, projectmodel.LinkKindPano, pjPlan, pjPlan, 3); err != nil || shared {
@@ -512,7 +513,7 @@ func TestProjectLinks(t *testing.T) {
 		}
 		// Removing the link does not unshare the doc.
 		var n int64
-		db.Model(&coremodel.PanoDocShare{}).Where("team_id = 1 AND doc_id = ?", pjPlan).Count(&n)
+		db.Model(&teammodel.PanoDocShare{}).Where("team_id = 1 AND doc_id = ?", pjPlan).Count(&n)
 		if n != 1 {
 			t.Error("removing a link unshared its doc")
 		}
@@ -611,7 +612,7 @@ func projectWithParts(t *testing.T, r testRepo) ProjectRow {
 	}
 	for _, doc := range []int64{pjPlan, pjSpec} {
 		l := projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: doc, KeyHash: doc, UserID: pjAlice}
-		if _, _, err := r.AddProjectLink(ctx, l, 0, coremodel.PanoDocShare{ID: testIDs()}, act(), teamT0); err != nil {
+		if _, _, err := r.AddProjectLink(ctx, l, 0, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -627,7 +628,7 @@ func freshProjectRig(t *testing.T) (*gorm.DB, testRepo, ProjectRow) {
 	t.Helper()
 	db, p := projectRigFile.db(t, func(t *testing.T, db *gorm.DB) ProjectRow {
 		r := newTestRepo(db)
-		if err := r.CreateTeam(context.Background(), coremodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, coremodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
+		if err := r.CreateTeam(context.Background(), teammodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, teammodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
 			t.Fatal(err)
 		}
 		projectSeed(t, db, "ENG")
@@ -653,12 +654,12 @@ func TestProjectPartsGoWithWhatTheyRestOn(t *testing.T) {
 			return err
 		}, [3]int64{1, 1, 2}},
 		"Bob's workspace holds its tasks back": {func(t *testing.T, db *gorm.DB, r testRepo) error {
-			s := coremodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideTasks: true, CreatedAt: teamT0}
+			s := teammodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideTasks: true, CreatedAt: teamT0}
 			err := r.SetWorkspaceShare(ctx, s)
 			return err
 		}, [3]int64{1, 1, 2}},
 		"Bob's workspace shares its memory only": {func(t *testing.T, db *gorm.DB, r testRepo) error {
-			s := coremodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideMemory: true, CreatedAt: teamT0}
+			s := teammodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideMemory: true, CreatedAt: teamT0}
 			err := r.SetWorkspaceShare(ctx, s)
 			return err
 		}, [3]int64{1, 2, 2}},
@@ -746,7 +747,7 @@ func TestProjectQueriesUseAnIndex(t *testing.T) {
 	ctx := context.Background()
 	db := teamDBs(t)["sqlite"]
 	r := newTestRepo(db)
-	if err := r.CreateTeam(ctx, coremodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, coremodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
+	if err := r.CreateTeam(ctx, teammodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, teammodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
 		t.Fatal(err)
 	}
 	projectSeed(t, db, "ENG")
@@ -757,6 +758,10 @@ func TestProjectQueriesUseAnIndex(t *testing.T) {
 	}
 	var sent []statement
 	capture := func(tx *gorm.DB) {
+		// A subquery built into its statement is planned with it.
+		if tx.DryRun {
+			return
+		}
 		sent = append(sent, statement{tx.Statement.SQL.String(), append([]any(nil), tx.Statement.Vars...)})
 	}
 	for _, cb := range []func() error{
@@ -879,9 +884,9 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 			cap    string
 			limit  int64
 		}{
-			{"addon_projects_projects", "teams", 1, project(projectmodel.ProjectStatusArchived), create(3, 0), CapProjects, 3},
-			{"active projects", "teams", 1, project(projectmodel.ProjectStatusOngoing), create(9, 2), CapActiveProjects, 2},
-			{"active projects, reopening", "teams", 1, project(projectmodel.ProjectStatusOngoing), func() error {
+			{"addon_projects_projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusArchived), create(3, 0), CapProjects, 3},
+			{"active projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), create(9, 2), CapActiveProjects, 2},
+			{"active projects, reopening", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), func() error {
 				_, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 3)
 				return err
 			}, CapActiveProjects, 3},
@@ -890,7 +895,7 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 				return err
 			}, CapProjectMilestones, 1},
 			{"links", "addon_projects_projects", p.ID, &projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 1}, func() error {
-				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 2, UserID: pjAlice}, 1, coremodel.PanoDocShare{}, act(), teamT0)
+				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 2, UserID: pjAlice}, 1, teammodel.PanoDocShare{}, act(), teamT0)
 				return err
 			}, CapProjectLinks, 1},
 			{"workspaces", "addon_projects_projects", p.ID, &projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBobs, UserID: pjBob}, func() error {
@@ -920,13 +925,13 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 		"a doc deleted": {"pano_docs", pjSpec, func(tx *gorm.DB) error {
 			return tx.Delete(&coremodel.PanoDoc{}, pjSpec).Error
 		}, func(r testRepo, projectID int64) error {
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, coremodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		}},
-		"a doc unshared": {"teams", 1, func(tx *gorm.DB) error {
-			return tx.Where("team_id = 1 AND doc_id = ?", pjSpec).Delete(&coremodel.PanoDocShare{}).Error
+		"a doc unshared": {"addon_teams_teams", 1, func(tx *gorm.DB) error {
+			return tx.Where("team_id = 1 AND doc_id = ?", pjSpec).Delete(&teammodel.PanoDocShare{}).Error
 		}, func(r testRepo, projectID int64) error {
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, coremodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		}},
 		"a workspace archived": {"workspaces", pjBackend, func(tx *gorm.DB) error {
@@ -935,8 +940,8 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
 			return err
 		}},
-		"a workspace unshared": {"teams", 1, func(tx *gorm.DB) error {
-			return tx.Where("team_id = 1 AND workspace_id = ?", pjBackend).Delete(&coremodel.WorkspaceShare{}).Error
+		"a workspace unshared": {"addon_teams_teams", 1, func(tx *gorm.DB) error {
+			return tx.Where("team_id = 1 AND workspace_id = ?", pjBackend).Delete(&teammodel.WorkspaceShare{}).Error
 		}, func(r testRepo, projectID int64) error {
 			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
 			return err
@@ -992,12 +997,12 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 5, UserID: pjCarol}, 0, coremodel.PanoDocShare{}, act(), teamT0)
+		l, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 5, UserID: pjCarol}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		// Alice's private workspace, shared with team 2 only.
-		if err := db.Create(&coremodel.WorkspaceShare{ID: 9, TeamID: 2, WorkspaceID: pjPrivate, UserID: pjAlice}).Error; err != nil {
+		if err := db.Create(&teammodel.WorkspaceShare{ID: 9, TeamID: 2, WorkspaceID: pjPrivate, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
 		for name, call := range map[string]func() error{
@@ -1006,7 +1011,7 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 				return err
 			},
 			"a link on their project": func() error {
-				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 6, UserID: pjAlice}, 0, coremodel.PanoDocShare{}, act(), teamT0)
+				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 6, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 				return err
 			},
 			"a workspace on their project": func() error {
@@ -1259,16 +1264,16 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 			return r.DeleteProjectMilestone(ctx, projectChange(p.ID, 77, 2))
 		},
 		"link a doc of your own": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
-			db.Where("doc_id = ?", pjPlan).Delete(&coremodel.PanoDocShare{})
+			db.Where("doc_id = ?", pjPlan).Delete(&teammodel.PanoDocShare{})
 			db.Where("target_id = ?", pjPlan).Delete(&projectmodel.ProjectLink{})
 			arm()
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjPlan, KeyHash: pjPlan, UserID: pjAlice}, 9, coremodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
+			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjPlan, KeyHash: pjPlan, UserID: pjAlice}, 9, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
 			return err
 		},
 		"link a shared doc": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			db.Where("target_id = ?", pjSpec).Delete(&projectmodel.ProjectLink{})
 			arm()
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 9, coremodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 9, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		},
 		"links listed and removed": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
@@ -1351,7 +1356,7 @@ func TestProjectCleanUpFailuresFailTheChange(t *testing.T) {
 			return err
 		}},
 		"a workspace holding its tasks back": {"delete", "addon_projects_project_workspaces", func(db *gorm.DB, r testRepo) error {
-			s := coremodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideTasks: true, CreatedAt: teamT0}
+			s := teammodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideTasks: true, CreatedAt: teamT0}
 			err := r.SetWorkspaceShare(ctx, s)
 			return err
 		}},
@@ -1496,7 +1501,7 @@ func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
 			il := links[name]
 			l := projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: il.Kind, Provider: il.Provider, URL: il.URL, TargetID: il.TargetID,
 				KeyHash: il.KeyHash, Title: il.Title, UserID: pjAlice, CreatedAt: teamT0}
-			row, _, err := r.AddProjectLink(ctx, l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
+			row, _, err := r.AddProjectLink(ctx, l, 0, teammodel.PanoDocShare{}, teammodel.TeamManagementActivity{}, teamT0)
 			if want := map[string]string{"fork": "fork", "hidden": il.Title}[name]; err != nil || row.Title != want {
 				t.Errorf("%s: %q, %v; want %q", name, row.Title, err, want)
 			}

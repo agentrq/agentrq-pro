@@ -13,6 +13,11 @@ const serverOrigin = vi.fn();
 const fetchUser = vi.fn();
 vi.mock('../api', () => ({ serverOrigin: (...args) => serverOrigin(...args), fetchUser: (...args) => fetchUser(...args) }));
 
+// Teams' page mode, as the app adds it: a page under a team is the page without it.
+const { addPageModes } = await import('../../../agentrq/frontend/src/pageModes');
+const { default: teamPageMode } = await import('../../../agentrq/frontend/addons/teams/pageMode');
+addPageModes([{ ...teamPageMode, addOn: 'teams' }]);
+
 const { default: LinkGroups } = await import('../components/projects/LinkGroups.vue');
 const { LINK_MARKS, groupLinks } = await import('../../../agentrq/frontend/src/composables/useTaskLinks');
 

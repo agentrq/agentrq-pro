@@ -66,7 +66,7 @@ import { fetchUser, serverOrigin } from '../../api';
 import { useServerOrigins } from '../../../../agentrq/frontend/src/composables/useServerOrigins';
 import { LINK_ICON, LINK_MARKS, classifyLink, groupLinks } from '../../../../agentrq/frontend/src/composables/useTaskLinks';
 import { ISSUE_LINK_PATH, agentLabel } from '../../utils/projects';
-import { withTeam } from '../../../../agentrq/frontend/src/composables/useTeamMode';
+import { withTeam } from '../../../../agentrq/frontend/addons/teams/useTeamMode';
 
 const props = defineProps({
   // [{ id, kind: 'pano' | 'url', url, targetId, title, removedAt, agent, workspace, addedBy,

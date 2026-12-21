@@ -4,7 +4,8 @@
 
 // The `projects` block of the server's config on the admin pages: its
 // settings in sections, and a line of help for each. It names no feature, so
-// the sidebar lists it under Add-ons, with the other add-ons.
+// the sidebar lists it under Add-ons, with the other add-ons. Its line of help
+// at the top says they need Teams on too: every project is a team's.
 export const adminConfig = {
   sections: {
     projects: {
@@ -18,7 +19,7 @@ export const adminConfig = {
     },
   },
   help: {
-    projects: 'Projects, milestones and issues for teams. Caps are counted in the database, so across all instances, and lowering one leaves what exists as it is; the creation rate is counted by each instance on its own.',
+    projects: 'Projects, milestones and issues for teams. Projects need Teams: turn Teams on too. Caps are counted in the database, so across all instances, and lowering one leaves what exists as it is; the creation rate is counted by each instance on its own.',
     'projects.enabled': 'Turns the projects add-on on: teams get projects and issues. Off, the server has no projects routes and teams no Projects entry; nothing stored is deleted. Takes effect at the next start. Off by default.',
     'projects.licenseKey': 'A commercial license key for the add-on, which the page checks. Without one it still works, for noncommercial use only.',
     'projects.maxPerTeam': 'The most projects one team may have, archived ones included. 0 is no cap.',
