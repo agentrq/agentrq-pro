@@ -51,48 +51,22 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
-func TestRows(t *testing.T) {
+func TestFirst(t *testing.T) {
 	db := openDB(t)
-	if err := db.Create(&coremodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
+	if err := db.Create(&coremodel.User{ID: 10, Name: "Ada", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&coremodel.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
-		t.Fatal(err)
+	if u, err := First[coremodel.User](db.Where("id = ?", 10)); err != nil || u.Name != "Ada" {
+		t.Errorf("First = %+v, %v", u, err)
 	}
-	if err := LockTeam(db, 1); err != nil {
-		t.Errorf("LockTeam: %v", err)
-	}
-	if err := LockTeam(db, 2); !errors.Is(err, ErrNotFound) {
-		t.Errorf("LockTeam of no team: %v", err)
-	}
-	if m, err := TeamMember(db, 1, 10); err != nil || m.ID != 1 {
-		t.Errorf("TeamMember = %+v, %v", m, err)
-	}
-	if _, err := TeamMember(db, 1, 11); !errors.Is(err, ErrNotFound) {
-		t.Errorf("TeamMember of no member: %v", err)
-	}
-	if err := RecordTeamActivity(db, coremodel.TeamManagementActivity{ID: 5, TeamID: 1, ActorUserID: 10, Action: "pano.shared", CreatedAt: t0}); err != nil {
-		t.Fatal(err)
-	}
-	a, err := First[coremodel.TeamManagementActivity](db.Where("id = ?", 5))
-	if err != nil || a.Details != "{}" {
-		t.Errorf("activity = %+v, %v", a, err)
-	}
-	if err := RecordTeamActivity(db, coremodel.TeamManagementActivity{ID: 6, TeamID: 1, Details: `{"a":"b"}`, CreatedAt: t0}); err != nil {
-		t.Fatal(err)
-	}
-	if a, _ := First[coremodel.TeamManagementActivity](db.Where("id = ?", 6)); a.Details != `{"a":"b"}` {
-		t.Errorf("details = %q", a.Details)
+	if _, err := First[coremodel.User](db.Where("id = ?", 11)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("First of no row: %v", err)
 	}
 
-	// A failing statement is First's error, and LockTeam's.
+	// A failing statement is First's error.
 	bad := db.Session(&gorm.Session{NewDB: true})
 	_ = bad.Callback().Query().Before("gorm:query").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(errors.New("down")) })
-	_ = bad.Callback().Raw().Before("gorm:raw").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(errors.New("down")) })
-	if _, err := First[coremodel.Team](bad.Where("id = ?", 1)); err == nil || errors.Is(err, ErrNotFound) {
+	if _, err := First[coremodel.User](bad.Where("id = ?", 10)); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("First on a failing database: %v", err)
-	}
-	if err := LockTeam(bad, 1); err == nil || errors.Is(err, ErrNotFound) {
-		t.Errorf("LockTeam on a failing database: %v", err)
 	}
 }

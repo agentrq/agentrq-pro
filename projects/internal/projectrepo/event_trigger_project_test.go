@@ -206,6 +206,10 @@ func TestProjectEventTriggerQueriesUseIndexes(t *testing.T) {
 		}
 		var sent []stmt
 		capture := func(tx *gorm.DB) {
+			// A subquery built into its statement is planned with it.
+			if tx.DryRun {
+				return
+			}
 			sent = append(sent, stmt{tx.Statement.SQL.String(), append([]any(nil), tx.Statement.Vars...)})
 		}
 		if err := g.db.Callback().Query().After("gorm:query").Register("test:plan", capture); err != nil {

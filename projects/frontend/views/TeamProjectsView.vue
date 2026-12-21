@@ -121,7 +121,7 @@ import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, projectProgre
 import { debounced } from '../composables/useIssues';
 import { loadIssueKey } from '../composables/useIssueKey';
 import { useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
-import { lostTeam, useTeamMode } from '../../../agentrq/frontend/src/composables/useTeamMode';
+import { lostTeam, useTeamMode } from '../../../agentrq/frontend/addons/teams/useTeamMode';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';

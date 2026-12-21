@@ -11,6 +11,11 @@ import { describe, it, expect } from 'vitest';
 import fixture from '../../internal/linkclass/testdata/classify.json';
 import { classifyLink } from '../../../agentrq/frontend/src/composables/useTaskLinks';
 import { ISSUE_LINK_PATH } from '../utils/projects';
+import { addPageModes } from '../../../agentrq/frontend/src/pageModes';
+import teamPageMode from '../../../agentrq/frontend/addons/teams/pageMode';
+
+// Teams' page mode, as the app adds it: a page under a team is the page without it.
+addPageModes([{ ...teamPageMode, addOn: 'teams' }]);
 
 describe('classify.json', () => {
   it.each(fixture.cases.map((c) => [c.href, c]))('%s', (_, c) => {

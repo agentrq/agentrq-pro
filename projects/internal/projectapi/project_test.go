@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // noEvents drops the changes' events.
@@ -58,12 +59,12 @@ func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
 		&coremodel.User{ID: 2, Name: "Bob", Email: "bob@example.com"},
 		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
-		&coremodel.Team{ID: 10, Name: "core", Version: 1},
-		&coremodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
-		&coremodel.TeamMember{ID: 2, TeamID: 10, UserID: 2},
+		&teammodel.Team{ID: 10, Name: "core", Version: 1},
+		&teammodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
+		&teammodel.TeamMember{ID: 2, TeamID: 10, UserID: 2},
 		&coremodel.Workspace{ID: 100, UserID: 1, Name: "backend"},
-		&coremodel.TeamWorkspace{ID: 50, TeamID: 10, Name: "Backend", NameKey: "backend"},
-		&coremodel.WorkspaceShare{ID: 1, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 50},
+		&teammodel.TeamWorkspace{ID: 50, TeamID: 10, Name: "Backend", NameKey: "backend"},
+		&teammodel.WorkspaceShare{ID: 1, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 50},
 		&coremodel.PanoDoc{ID: 7, UserID: 1, Title: "plan", ExpiresAt: time.Now().Add(time.Hour)},
 	} {
 		if err := db.Create(row).Error; err != nil {

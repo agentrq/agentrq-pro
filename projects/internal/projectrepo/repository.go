@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package projectrepo stores teams' projects and issues. It shares
-// AgentRQ's database, reading AgentRQ's own tables through coremodel's rows,
-// and adds to AgentRQ's own changes through its hooks (hooks.go), in their
+// AgentRQ's database, reading AgentRQ's own tables through coremodel's rows
+// and the Teams add-on's through its API (package teams), and adds to
+// AgentRQ's own changes and Teams' through its hooks (hooks.go), in their
 // transactions.
 package projectrepo
 
@@ -14,14 +15,14 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Repository is the projects' and issues' store.
 type Repository interface {
-	GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error)
+	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	TaskIssue(ctx context.Context, taskID int64) (int64, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
@@ -41,7 +42,7 @@ type Repository interface {
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
 	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
 	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
@@ -66,7 +67,7 @@ type Repository interface {
 	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]projectmodel.Issue, error)
 	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
 	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
-	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
+	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
 	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error

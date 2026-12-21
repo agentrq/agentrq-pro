@@ -33,6 +33,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Alice and Bob are in team 1; Carol is in no team.
@@ -170,12 +171,12 @@ func newFixture(t *testing.T) *fixture {
 		&coremodel.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
 		&coremodel.User{ID: bob, Email: "b@x.io", Name: "Bob"},
 		&coremodel.User{ID: carol, Email: "c@x.io", Name: "Carol"},
-		&coremodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
-		&coremodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
-		&coremodel.TeamMember{ID: 2, TeamID: 1, UserID: bob},
+		&teammodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
+		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
+		&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: bob},
 		&coremodel.Workspace{ID: backend, UserID: alice, Name: "backend"},
-		&coremodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
-		&coremodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: backend, UserID: alice, TeamWorkspaceID: 50},
+		&teammodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
+		&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: backend, UserID: alice, TeamWorkspaceID: 50},
 		&coremodel.PanoDoc{ID: plan, UserID: alice, Title: "plan", ExpiresAt: t0.Add(time.Hour)},
 	} {
 		if err := db.Create(row).Error; err != nil {
@@ -592,20 +593,20 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		call   func(c Controller) error
 	}{
 		"search, the member": {func(r *MockRepository) {
-			r.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, errDB)
+			r.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, errDB)
 		}, func(c Controller) error {
 			_, err := c.SearchProjects(ctx, projectentity.SearchProjectsRequest{})
 			return err
 		}},
 		"search, the rows": {func(r *MockRepository) {
-			r.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+			r.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 			r.EXPECT().SearchProjects(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.SearchProjects(ctx, projectentity.SearchProjectsRequest{})
 			return err
 		}},
 		"search, the counts": {func(r *MockRepository) {
-			r.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+			r.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 			r.EXPECT().SearchProjects(any, any).Return(nil, nil)
 			r.EXPECT().CountTeamProjects(any, any).Return(int64(0), int64(0), errDB)
 		}, func(c Controller) error {
@@ -655,7 +656,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"search, its issues counted": {func(r *MockRepository) {
-			r.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+			r.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 			r.EXPECT().SearchProjects(any, any).Return([]projectrepo.ProjectRow{row}, nil)
 			r.EXPECT().CountTeamProjects(any, any).Return(int64(1), int64(1), nil)
 			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
@@ -956,7 +957,7 @@ func TestProjectCreatedFromAWorkspace(t *testing.T) {
 	}
 	f.events.take()
 	// Held back from the team, it has none.
-	f.db.Model(&coremodel.WorkspaceShare{}).Where("id = 1").UpdateColumn("hide_tasks", true)
+	f.db.Model(&teammodel.WorkspaceShare{}).Where("id = 1").UpdateColumn("hide_tasks", true)
 	if got, err := f.c.WorkspaceProjects(f.ctx, alice, backend, true); err != nil || len(got) != 0 {
 		t.Errorf("held back: %+v, %v", got, err)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"gorm.io/gorm"
 )
 
@@ -357,7 +358,7 @@ func TestIssueOneOpenTaskAtATime(t *testing.T) {
 			t.Errorf("setting the status by hand with no task open: %+v, %v", row, err)
 		}
 		// A workspace Bob's tasks are hidden from the team cannot take one.
-		g.db.Model(&coremodel.WorkspaceShare{}).Where("workspace_id = ?", pjBobs).UpdateColumn("hide_tasks", true)
+		g.db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", pjBobs).UpdateColumn("hide_tasks", true)
 		g.db.Where("workspace_id = ?", pjBobs).Delete(&projectmodel.ProjectWorkspace{})
 		if _, err := g.workOn(ctx, iss.ID, pjBobs, pjBob); !errors.Is(err, ErrWorkspaceTasksHidden) {
 			t.Errorf("in a workspace whose tasks are hidden: %v", err)
@@ -475,7 +476,7 @@ func TestIssueCleanUps(t *testing.T) {
 			return err
 		}, false},
 		"the share hiding its tasks": {func(t *testing.T, g issueRig, task coremodel.Task) error {
-			err := g.r.SetWorkspaceShare(ctx, coremodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBackend, UserID: pjAlice,
+			err := g.r.SetWorkspaceShare(ctx, teammodel.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBackend, UserID: pjAlice,
 				HideTasks: true, CreatedAt: teamT0, UpdatedAt: teamT0})
 			return err
 		}, false},
@@ -928,6 +929,10 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 		}
 		var sent []stmt
 		capture := func(tx *gorm.DB) {
+			// A subquery built into its statement is planned with it.
+			if tx.DryRun {
+				return
+			}
 			sent = append(sent, stmt{tx.Statement.SQL.String(), append([]any(nil), tx.Statement.Vars...)})
 		}
 		for _, cb := range []func() error{
@@ -1202,7 +1207,7 @@ func freshIssueRig(t *testing.T) issueRig {
 	t.Helper()
 	db, p := issueRigFile.db(t, func(t *testing.T, db *gorm.DB) ProjectRow {
 		r := newTestRepo(db)
-		if err := r.CreateTeam(context.Background(), coremodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, coremodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
+		if err := r.CreateTeam(context.Background(), teammodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, teammodel.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
 			t.Fatal(err)
 		}
 		return newIssueRig(t, db, r).p
@@ -1509,7 +1514,7 @@ func TestIssueHistoryNamesTheAgent(t *testing.T) {
 		}
 		l := urlLink("https://github.com/o/r/pull/1")
 		l.TeamID, l.IssueID = 1, iss.ID
-		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, coremodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}

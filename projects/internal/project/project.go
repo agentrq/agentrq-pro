@@ -31,7 +31,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
-	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
@@ -39,6 +38,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Limits on a project's text, in characters (a description in bytes).
@@ -90,7 +90,7 @@ type Controller interface {
 
 // Repository is what the controller reads and writes.
 type Repository interface {
-	GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error)
+	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
 	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (projectrepo.ProjectRow, bool, error)
@@ -107,7 +107,7 @@ type Repository interface {
 	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]projectrepo.MilestoneIssueCount, error)
 	UpdateProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange) error
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (projectrepo.ProjectLinkRow, bool, error)
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (projectrepo.ProjectLinkRow, bool, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]projectrepo.ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch projectrepo.ProjectChange) error
 	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (projectrepo.ProjectWorkspaceRow, error)
@@ -843,8 +843,8 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddProjectLi
 	}
 	now := c.now()
 	l.CreatedAt, l.ByWorkspaceID = now, c.caller(ctx).WorkspaceID
-	share := coremodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
-	act := coremodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
+	share := teammodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
+	act := teammodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
 	row, _, err := c.repo.AddProjectLink(ctx, l, int64(c.caps.MaxLinksPerProject), share, act, now)
 	if err != nil {
 		return projectentity.ProjectLink{}, fromRepo(err)
