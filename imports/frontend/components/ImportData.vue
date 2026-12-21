@@ -50,7 +50,8 @@
     </p>
     <div v-if="refusal" data-test="import-reasons" role="alert" class="text-xs text-red-600 dark:text-red-400 max-w-prose space-y-1">
       <p class="font-bold">{{ refusal.message }}</p>
-      <ul class="list-disc pl-4 space-y-0.5">
+      <!-- One reason is the message's already. -->
+      <ul v-if="refusal.reasons.length > 1" class="list-disc pl-4 space-y-0.5">
         <li v-for="(reason, i) in refusal.reasons" :key="i">{{ reason }}</li>
       </ul>
     </div>

@@ -168,6 +168,13 @@ describe('Import data', () => {
     expect(q('import-reasons')).toBeNull()
     await settle()
     expect(q('import-plan')).not.toBeNull()
+
+    // One reason is said once: the message names it.
+    api.importAccountData.mockRejectedValue(Object.assign(new Error('This file cannot be imported: too old'), { status: 422, reasons: ['too old'] }))
+    await pick(gzFile())
+    await settle()
+    expect(q('import-reasons').querySelector('p').textContent).toBe('This file cannot be imported: too old')
+    expect(q('import-reasons').querySelector('ul')).toBeNull()
   })
 
   it('toasts any other refusal, and when to try again past the daily cap', async () => {
