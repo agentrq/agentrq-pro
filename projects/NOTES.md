@@ -16,6 +16,13 @@ them, which a member's task works on.
   schema with `addontest.Migrate`, and `coremodel`'s drift test fails when a
   column read here is renamed or dropped there. SQL on AgentRQ's tables is
   in `projectrepo` and `coredb` only.
+- **The Teams add-on's rows are read and written through its Go API only**
+  (package `teams`, `agentrq/backend/addons/teams/api.go`), in the add-on's
+  own transactions: `teams.Member`, `teams.LockTeam`, `teams.SharePanoDoc`,
+  and its queries (`Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces`,
+  `PanoDocShares`) joined as derived tables, `(?) AS workspace_shares`. No
+  SQL here names an `addon_teams_*` table. Tests seed team rows with
+  `teammodel`, which `addontest.Migrate` makes.
 - **A team or project the caller can't see is 404**, never 403 or 409.
   Membership is read inside each write's own transaction.
 - **Every write names the version it read.** A mismatch answers 409
@@ -44,15 +51,19 @@ them, which a member's task works on.
   it commits. AgentRQ's refusal, a task limit say, is an `addon.Refusal`:
   REST answers its status and message, a tool its message, never a 500.
 - **A part goes in the same transaction as what it rests on**, through the
-  hooks: task delete, workspace archive, delete and id reset, team delete, a
-  member leaving, an unshare or tasks held back, a doc unshared or deleted.
+  hooks: task delete, workspace archive, delete and id reset and a doc
+  deleted are AgentRQ's (`addon.Hooks`, `Hooks`); team delete, a member
+  leaving, an unshare or tasks held back and a doc unshared are Teams'
+  (`teams.AddHooks` from `init`, `TeamHooks`). A deleted doc's links go
+  through `PanoDocDeleted`, so they go while Teams is off too.
   A trigger into a project goes with the project, the team and its owner
   leaving; AgentRQ's own sweep never deletes it. Archiving keeps it.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.
 - **Open pages are told on AgentRQ's live stream** as `team.project.*` and
-  `team.issue.*`, `{id, action}`, to members with a page open; nobody
+  `team.issue.*`, `{id, action}`, scoped to the team (`LiveEvent.Scope`),
+  to members with a page open; nobody
   listening reads nothing. A change naming no project (a part dropped, a key
   set, an owner's workspace or doc changed) sends `team.project.updated`
   with no id. A task's events, followed from `Host.Events`, tell its issue.
@@ -72,6 +83,9 @@ them, which a member's task works on.
   supervisor's (`projectmcp`) and a workspace's (`workspacetools`). A
   workspace's agent reaches only the projects its workspace is on, read again
   on every call.
+- **Without Teams built in the start, `Build` answers
+  `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
+  server starts without the add-on; `Check` never refuses for it.
 - **Off, the add-on is not built, but its hooks still run**: they are on
   `AddOn`, since its tables are there either way and its rows must follow
   AgentRQ's. What they tell goes through the `HookSlot` Build sets: off,

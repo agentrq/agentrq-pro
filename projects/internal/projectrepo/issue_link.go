@@ -14,6 +14,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addons/teams"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -67,11 +69,11 @@ type IssueLinkCopy struct {
 
 // issueLinkTask joins a task link's task, lt, with lts, its workspace's
 // share with the link's team while the team may read its tasks (a fork's
-// by its parent's), as core's CanReadTasksInTeam reads it. Its arguments
-// are LinkKindTask and false.
+// by its parent's), as Teams' CanReadTasksInTeam reads it. Its arguments
+// are LinkKindTask, Teams' workspace shares and false.
 const issueLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.target_id <> 0 AND addon_projects_issue_links.kind = ? " +
 	"LEFT JOIN workspaces AS ltw ON ltw.id = lt.workspace_id AND ltw.archived_at IS NULL " +
-	"LEFT JOIN workspace_shares AS lts ON lts.team_id = addon_projects_issue_links.team_id AND lts.hide_tasks = ? AND " +
+	"LEFT JOIN (?) AS lts ON lts.team_id = addon_projects_issue_links.team_id AND lts.hide_tasks = ? AND " +
 	"lts.workspace_id = CASE WHEN ltw.fork_of_id <> 0 THEN ltw.fork_of_id ELSE ltw.id END " +
 	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
 
@@ -91,13 +93,13 @@ func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 			"COALESCE(agents.name, '') AS agent_name, COALESCE(btw.name, '') AS workspace_name, "+
 			"COALESCE(ft.title, '') AS from_task_title").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.kind = ?", projectmodel.LinkKindPano).
-		Joins(issueLinkTask, projectmodel.LinkKindTask, false).
+		Joins(issueLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
 		Joins("LEFT JOIN users ON users.id = addon_projects_issue_links.added_by_user_id").
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issue_links.agent_id AND addon_projects_issue_links.agent_id <> 0").
 		Joins("LEFT JOIN workspaces AS bw ON bw.id = addon_projects_issue_links.by_workspace_id AND addon_projects_issue_links.by_workspace_id <> 0").
-		Joins("LEFT JOIN workspace_shares AS bws ON bws.team_id = addon_projects_issue_links.team_id AND "+
-			"bws.workspace_id = CASE WHEN bw.fork_of_id <> 0 THEN bw.fork_of_id ELSE bw.id END").
-		Joins("LEFT JOIN team_workspaces AS btw ON btw.id = bws.team_workspace_id").
+		Joins("LEFT JOIN (?) AS bws ON bws.team_id = addon_projects_issue_links.team_id AND "+
+			"bws.workspace_id = CASE WHEN bw.fork_of_id <> 0 THEN bw.fork_of_id ELSE bw.id END", teams.WorkspaceShares(tx)).
+		Joins("LEFT JOIN (?) AS btw ON btw.id = bws.team_workspace_id", teams.TeamWorkspaces(tx)).
 		Joins("LEFT JOIN addon_projects_issue_tasks AS fit ON fit.task_id = addon_projects_issue_links.from_task_id AND addon_projects_issue_links.from_task_id <> 0 AND fit.issue_id = addon_projects_issue_links.issue_id").
 		Joins("LEFT JOIN tasks AS ft ON ft.id = fit.task_id").
 		Where("addon_projects_issue_links.removed_at IS NULL AND (addon_projects_issue_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
@@ -143,7 +145,7 @@ func sharedDocs(tx *gorm.DB, teamID int64, links []projectmodel.IssueLink, now t
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	if err := coredb.LockTeam(tx, teamID); err != nil {
+	if err := teams.LockTeam(tx, teamID); err != nil {
 		return nil, err
 	}
 	if err := tx.Model(&coremodel.PanoDoc{}).Where("id IN ? AND expires_at > ?", ids, now).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
@@ -153,7 +155,7 @@ func sharedDocs(tx *gorm.DB, teamID int64, links []projectmodel.IssueLink, now t
 		ID    int64
 		Title string
 	}
-	if err := tx.Model(&coremodel.PanoDocShare{}).Select("pano_docs.id, pano_docs.title").
+	if err := tx.Table("(?) AS pano_doc_shares", teams.PanoDocShares(tx)).Select("pano_docs.id, pano_docs.title").
 		Joins("JOIN pano_docs ON pano_docs.id = pano_doc_shares.doc_id AND pano_docs.expires_at > ?", now).
 		Where("pano_doc_shares.team_id = ? AND pano_doc_shares.doc_id IN ?", teamID, ids).Scan(&rows).Error; err != nil {
 		return nil, err
@@ -241,7 +243,7 @@ func (r *repository) CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (teamI
 // own is shared with the team in the same change (shareAct; shared reports
 // a share made), anyone else's must be shared already. A history row
 // records it.
-func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (out IssueLinkRow, shared bool, err error) {
+func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out IssueLinkRow, shared bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if l.Kind == projectmodel.LinkKindPano {
 			title, made, err := linkPanoDoc(tx, l.TeamID, l.AddedByUserID, l.TargetID, now, share, shareAct)
@@ -252,7 +254,7 @@ func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink,
 				l.Title = title
 			}
 			shared = made
-		} else if _, err := coredb.TeamMember(tx, l.TeamID, l.AddedByUserID); err != nil {
+		} else if _, err := teams.Member(tx, l.TeamID, l.AddedByUserID); err != nil {
 			return err
 		}
 		iss, err := lockIssue(tx, l.IssueID)
@@ -315,7 +317,7 @@ func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink,
 // row records it. ErrNotFound for a link the issue does not show.
 func (r *repository) RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		iss, err := lockIssue(tx, ch.IssueID)

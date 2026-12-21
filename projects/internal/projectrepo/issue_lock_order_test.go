@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"gorm.io/gorm"
 )
 
@@ -57,8 +58,8 @@ func TestIssueLockOrderUnderConcurrency(t *testing.T) {
 		// team: a member leaving meanwhile is no longer one.
 		"work on it, the team": func(t *testing.T, g issueRig) error {
 			iss := g.issue(t, g.p.ID, "Leaving", nil)
-			err := holdIssueLock(t, g.db, "teams", 1, func(tx *gorm.DB) error {
-				return tx.Where("team_id = ? AND user_id = ?", 1, pjBob).Delete(&coremodel.TeamMember{}).Error
+			err := holdIssueLock(t, g.db, "addon_teams_teams", 1, func(tx *gorm.DB) error {
+				return tx.Where("team_id = ? AND user_id = ?", 1, pjBob).Delete(&teammodel.TeamMember{}).Error
 			}, func() error { _, err := g.workOn(ctx, iss.ID, pjBobs, pjBob); return err })
 			if !errors.Is(err, coredb.ErrNotFound) {
 				return fmt.Errorf("got %v, want ErrNotFound", err)

@@ -3,15 +3,18 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
- * The add-on as the app registers it: its name, its team pages and the
- * section they make, the team's issue key on its settings page, its
- * shortcuts, and where an event's trigger may create an issue.
+ * The add-on as the app registers it: its name, its part of a team in
+ * Teams' registry (its team pages and the section they make, the team's
+ * issue key on its settings page, its team tools), its shortcuts, and where
+ * an event's trigger may create an issue.
  */
 
 import { describe, it, expect } from 'vitest'
 import projects from '../index.js'
 import * as projectApi from '../projectApi'
 import { adminConfig } from '../adminConfig'
+import { projectTeamTools, projectTriggerTools } from '../webmcp'
+import { teamPageRoutes, teamSections, teamSettingsParts } from '../../../agentrq/frontend/addons/teams/registry'
 import { TIMELINE } from '../utils/projectGlyphs'
 import { ISSUE_LINK_PATH, PROJECT_LINK_PATH } from '../utils/projects'
 import { classifyLink, taskLinks } from '../../../agentrq/frontend/src/composables/useTaskLinks'
@@ -31,19 +34,23 @@ describe('the projects add-on', () => {
     expect(adminConfig.features).toBeUndefined()
   })
 
+  it('says on its config block that it needs Teams on', () => {
+    expect(adminConfig.help.projects).toContain('Projects need Teams: turn Teams on too.')
+  })
+
   it('has a team\'s projects, one project and one issue as team pages, loaded when opened', async () => {
-    expect(projects.teamPages.map((p) => [p.path, p.meta])).toEqual([
+    expect(projects.teams.pages.map((p) => [p.path, p.meta])).toEqual([
       ['/projects', undefined],
       ['/projects/:projectId', { remount: true }],
       ['/issues/:issueRef', { remount: true }],
     ])
-    const loaded = await Promise.all(projects.teamPages.map((p) => p.component()))
+    const loaded = await Promise.all(projects.teams.pages.map((p) => p.component()))
     expect(loaded.map((m) => m.default)).toEqual([TeamProjectsView, TeamProjectView, TeamIssueView])
   })
 
   it('makes its pages one editable section, with Projects in the team\'s sidebar', () => {
-    const [section] = projects.teamSections
-    expect(projects.teamSections).toHaveLength(1)
+    const [section] = projects.teams.sections
+    expect(projects.teams.sections).toHaveLength(1)
     expect(['/projects', '/projects/p1', '/issues/PLT-12'].every((path) => section.pattern.test(path))).toBe(true)
     expect(['/projectsx', '/kanban', '/pano/projects'].some((path) => section.pattern.test(path))).toBe(false)
     expect(section).toMatchObject({ landing: '/projects', editable: true })
@@ -51,7 +58,19 @@ describe('the projects add-on', () => {
   })
 
   it('shows the team\'s issue key on its settings page', () => {
-    expect(projects.teamSettingsParts).toEqual([TeamIssueKey])
+    expect(projects.teams.settingsParts).toEqual([TeamIssueKey])
+  })
+
+  it('is read by Teams\' registry: its pages under a team, drawn while it is on, its section and its settings part', async () => {
+    const routes = teamPageRoutes([projects], async (name) => name === 'projects')
+    expect(routes.map((r) => [r.path, r.meta])).toEqual([
+      ['/teams/:teamId/projects', { addOn: 'projects' }],
+      ['/teams/:teamId/projects/:projectId', { remount: true, addOn: 'projects' }],
+      ['/teams/:teamId/issues/:issueRef', { remount: true, addOn: 'projects' }],
+    ])
+    expect(await routes[0].component()).toBe(TeamProjectsView)
+    expect(teamSections([projects])).toEqual(projects.teams.sections)
+    expect(teamSettingsParts([projects])).toEqual([TeamIssueKey])
   })
 
   it('gives `C` and `/` to each of its screens, in scopes of its own', () => {
@@ -100,7 +119,8 @@ describe('the projects add-on', () => {
     expect(projects.textLinks.map((l) => l.pattern.source)).toEqual(['[A-Z]{3}-\\d+', '[0-9A-Za-z]{11}'])
   })
 
-  it('adds its tools to the app\'s WebMCP catalog', () => {
-    expect(typeof projects.webmcp).toBe('function')
+  it('adds its team tools to Teams\' and what a trigger may create to the app\'s WebMCP catalog', () => {
+    expect(projects.teams.webmcp).toBe(projectTeamTools)
+    expect(projects.webmcp).toBe(projectTriggerTools)
   })
 })

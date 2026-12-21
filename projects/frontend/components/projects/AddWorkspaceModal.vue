@@ -46,9 +46,10 @@ import FieldError from '../../../../agentrq/frontend/src/components/FieldError.v
 import LoadingState from '../../../../agentrq/frontend/src/components/LoadingState.vue';
 import ModalShell from '../../../../agentrq/frontend/src/components/ModalShell.vue';
 import { addProjectWorkspace } from '../../api';
-import { WORKSPACE_ICON, teamSettings } from '../../../../agentrq/frontend/src/composables/useTeamMode';
+import { teamSettings } from '../../../../agentrq/frontend/addons/teams/useTeamMode';
+import { WORKSPACE_ICON } from '../../../../agentrq/frontend/src/utils/icons';
 import { projectProblem, workspaceCandidates } from '../../composables/useProjects';
-import { useTeamStore } from '../../../../agentrq/frontend/src/stores/teamStore';
+import { useTeamStore } from '../../../../agentrq/frontend/addons/teams/teamStore';
 import { SECONDARY_BUTTON } from '../../../../agentrq/frontend/src/utils/formStyles';
 
 const props = defineProps({

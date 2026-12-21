@@ -5,7 +5,7 @@
 /**
  * The projects calls on the wire, as the server's routes take them:
  * method, path and body, same-origin. A refusal reads as every team call's
- * does, since they go through the app's teamCall.
+ * does, since they go through the app's apiCall.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
