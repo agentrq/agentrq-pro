@@ -6,12 +6,12 @@
 # (the agentrq-rp proxy with one agentrq-pro beside it, on loopback), the
 # certificate renewer from the same image, and the database this host keeps,
 # if any: a Postgres leader, a Postgres follower of a leader on another host,
-# or none, with an external database (through a TLS pooler when it needs TLS).
+# or none, with an external database, which agentrq-pro reaches itself.
 #
 # setup.sh writes every file this reads into its folder (.env, *.env, pg/,
-# pgbouncer/, licence.key, acme-ca.pem) and runs it; ctl.sh runs it after.
+# licence.key, acme-ca.pem, db-ca.pem) and runs it; ctl.sh runs it after.
 # Never by hand on a fresh host. In .env, COMPOSE_PROFILES says what runs
-# here: app (the image and its renewer), leader, follower, dbtls; and
+# here: app (the image and its renewer), leader, follower; and
 # COMPOSE_FILE adds db-publish.yaml on a leader with a follower, and
 # tuning.yaml, the app's own TCP settings, unless setup.sh --no-tuning.
 #
@@ -95,31 +95,6 @@ services:
     entrypoint: ["/bin/sh", "/etc/agentrq/postgres/follower-entrypoint.sh"]
     command: *postgres-command
 
-  # The way to an external database that needs TLS: agentrq always
-  # connects with sslmode=disable, so it reaches this pooler on the bridge,
-  # and the pooler reaches the database over TLS. Session pooling: agentrq
-  # LISTENs on its connections.
-  db-tls:
-    image: ${PGBOUNCER_IMAGE:?run setup.sh}
-    profiles: [dbtls]
-    restart: unless-stopped
-    <<: [*logging, *nofile]
-    entrypoint: ["/usr/bin/pgbouncer"]
-    command: ["/etc/agentrq/pgbouncer/pgbouncer.ini"]
-    volumes:
-      - type: bind
-        source: ./pgbouncer
-        target: /etc/agentrq/pgbouncer
-        read_only: true
-    healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "5432"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    networks:
-      data:
-        aliases: [db]
-
   # The agentrq-rp proxy, PID 1, with agentrq-pro as its child on loopback.
   # Only the proxy's ports are published; agentrq-pro's never are. Its
   # image's HEALTHCHECK is `agentrq-rp health`.
@@ -147,14 +122,16 @@ services:
         source: ./licence.key
         target: /run/agentrq/licence.key
         read_only: true
+      # The external database's CA, when it has one (pro.env names it).
+      - type: bind
+        source: ./db-ca.pem
+        target: /run/agentrq/db-ca.pem
+        read_only: true
     depends_on:
       postgres:
         condition: service_healthy
         required: false
       postgres-follower:
-        condition: service_healthy
-        required: false
-      db-tls:
         condition: service_healthy
         required: false
     networks: [data]

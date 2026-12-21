@@ -22,7 +22,7 @@
 #   external   no Postgres here: --postgres-host, --postgres-port,
 #              --postgres-user, --postgres-password-file, --postgres-db.
 #              --postgres-tls require|verify-full (with --postgres-ca-file)
-#              reaches it over TLS, through a pooler.
+#              reaches it over TLS: agentrq-pro connects with TLS itself.
 #
 # The encrypted volume (LUKS2), mounted on /srv/agentrq-rp-pro, holds the
 # database, every file with a secret, and Docker's own state. It unlocks at
@@ -88,7 +88,6 @@ umask 077
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 POSTGRES_IMAGE=postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
-PGBOUNCER_IMAGE=edoburu/pgbouncer:latest@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
 DEFAULT_IMAGE=docker.io/agentrq/agentrq-rp-pro:latest
 LETS_ENCRYPT=https://acme-v02.api.letsencrypt.org/directory
 # The uids the images run as: agentrq-rp-pro's nobody, Postgres's and
@@ -495,7 +494,9 @@ ACME_CA_SRC=$(opt acme-ca-certs)
 [ -n "$ACME_CA_SRC" ] || [ -z "$BUNDLE_DIR" ] || [ ! -s "$BUNDLE_DIR/acme-ca.pem" ] || ACME_CA_SRC=$BUNDLE_DIR/acme-ca.pem
 [ -z "$ACME_CA_SRC" ] || is_file "$ACME_CA_SRC" || die "--acme-ca-certs: $ACME_CA_SRC $(is_file_why)"
 PG_CA_SRC=$(opt postgres-ca-file)
-if [ "$DB" = external ] && [ "$PG_TLS" = verify-full ] && [ -z "$PG_CA_SRC" ] && [ ! -s "$DIR/pgbouncer/ca.crt" ]; then
+# The CA a kit before this one kept for PgBouncer is agentrq-pro's now.
+[ -n "$PG_CA_SRC" ] || [ -s "$DIR/db-ca.pem" ] || [ ! -s "$DIR/pgbouncer/ca.crt" ] || PG_CA_SRC=$DIR/pgbouncer/ca.crt
+if [ "$DB" = external ] && [ "$PG_TLS" = verify-full ] && [ -z "$PG_CA_SRC" ] && [ ! -s "$DIR/db-ca.pem" ]; then
 	die "--postgres-ca-file is needed with --postgres-tls verify-full"
 fi
 [ -z "$PG_CA_SRC" ] || is_file "$PG_CA_SRC" || die "--postgres-ca-file: $PG_CA_SRC $(is_file_why)"
@@ -860,8 +861,8 @@ envline() { printf '%s=%s\n' "$1" "$2"; }
 
 # Readable folders, so the containers' users reach the files in them; each
 # file says who reads it.
-mkdir -p "$DIR" "$DIR/pg" "$DIR/pgbouncer"
-chmod 0755 "$DIR" "$DIR/pg" "$DIR/pgbouncer"
+mkdir -p "$DIR" "$DIR/pg"
+chmod 0755 "$DIR" "$DIR/pg"
 
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
@@ -886,6 +887,13 @@ if [ -n "$ACME_CA_SRC" ]; then
 elif [ ! -f "$DIR/acme-ca.pem" ]; then
 	: | writef "$DIR/acme-ca.pem" 0644
 fi
+# The CA agentrq-pro checks an external database's certificate against;
+# empty, and unread, when there is none.
+if [ -n "$PG_CA_SRC" ]; then
+	writef "$DIR/db-ca.pem" 0644 <"$PG_CA_SRC"
+elif [ ! -f "$DIR/db-ca.pem" ]; then
+	: | writef "$DIR/db-ca.pem" 0644
+fi
 
 # What runs here, and the files compose reads.
 case $DB in
@@ -894,7 +902,7 @@ follower)
 	# agentrq-rp-pro only once promoted: ctl.sh promote adds it.
 	if [ "$(saved PROMOTED)" = yes ]; then profiles=follower,app; else profiles=follower; fi
 	;;
-external) if [ "$PG_TLS" = off ]; then profiles=app; else profiles=dbtls,app; fi ;;
+external) profiles=app ;;
 esac
 compose_files=compose.yaml
 [ -z "$FOLLOWER_ADDR" ] || compose_files=$compose_files:db-publish.yaml
@@ -906,7 +914,6 @@ compose_files=compose.yaml
 	envline COMPOSE_FILE "$compose_files"
 	envline RP_PRO_IMAGE "$IMAGE"
 	envline POSTGRES_IMAGE "$POSTGRES_IMAGE"
-	envline PGBOUNCER_IMAGE "$PGBOUNCER_IMAGE"
 	envline DATA_DIR "$DATA"
 	envline PUBLIC_BIND "$PUBLIC_BIND"
 	envline NOFILE "$NOFILE"
@@ -977,7 +984,7 @@ path_style=true
 pg_password=${SEC[POSTGRES_PASSWORD]}
 [ "$DB" != external ] || pg_password=${SEC[EXTERNAL_PG_PASSWORD]}
 pg_host=db pg_port=5432
-if [ "$DB" = external ] && [ "$PG_TLS" = off ]; then pg_host=$PG_HOST pg_port=$PG_PORT; fi
+[ "$DB" != external ] || pg_host=$PG_HOST pg_port=$PG_PORT
 {
 	envline ENV production
 	[ -n "$REGION" ] || envline AGENTRQ_BASE_URL "https://app.$DOMAIN"
@@ -995,6 +1002,12 @@ if [ "$DB" = external ] && [ "$PG_TLS" = off ]; then pg_host=$PG_HOST pg_port=$P
 	envline AGENTRQ_POSTGRES_USER "$PG_USER"
 	envline AGENTRQ_POSTGRES_PASSWORD "$pg_password"
 	envline AGENTRQ_POSTGRES_DBNAME "$PG_DB"
+	# TLS to an external database: agentrq-pro's own, checked against
+	# db-ca.pem when there is one (with require, that makes it verify-ca).
+	if [ "$DB" = external ] && [ "$PG_TLS" != off ]; then
+		envline AGENTRQ_POSTGRES_SSL_MODE "$PG_TLS"
+		[ ! -s "$DIR/db-ca.pem" ] || envline AGENTRQ_POSTGRES_SSL_ROOT_CERT /run/agentrq/db-ca.pem
+	fi
 	envline AGENTRQ_S3_ENDPOINT "$S3_ENDPOINT"
 	envline AGENTRQ_S3_REGION "$S3_REGION"
 	envline AGENTRQ_S3_BUCKET "$S3_BUCKET"
@@ -1051,31 +1064,9 @@ else
 	rm -f "$DIR/postgres.env"
 fi
 
-# The pooler to an external database over TLS.
-if [ "$DB" = external ] && [ "$PG_TLS" != off ]; then
-	if [ -n "$PG_CA_SRC" ]; then writef "$DIR/pgbouncer/ca.crt" 0644 <"$PG_CA_SRC"; fi
-	{
-		echo "; Written by setup.sh: agentrq connects with sslmode=disable, so it reaches"
-		echo "; this pooler on the bridge, and the pooler reaches the database over TLS."
-		echo "[databases]"
-		echo "$PG_DB = host=$PG_HOST port=$PG_PORT dbname=$PG_DB"
-		echo
-		echo "[pgbouncer]"
-		echo "listen_addr = 0.0.0.0"
-		echo "listen_port = 5432"
-		echo "unix_socket_dir ="
-		echo "auth_type = scram-sha-256"
-		echo "auth_file = /etc/agentrq/pgbouncer/userlist.txt"
-		echo "pool_mode = session"
-		echo "max_client_conn = 2000"
-		echo "default_pool_size = 500"
-		echo "server_tls_sslmode = $PG_TLS"
-		[ "$PG_TLS" != verify-full ] || echo "server_tls_ca_file = /etc/agentrq/pgbouncer/ca.crt"
-		echo "ignore_startup_parameters = extra_float_digits"
-	} | writef "$DIR/pgbouncer/pgbouncer.ini" 0644
-	printf '"%s" "%s"\n' "$PG_USER" "${SEC[EXTERNAL_PG_PASSWORD]//\"/\"\"}" |
-		writef "$DIR/pgbouncer/userlist.txt" 0600 "$PG_UID:$PG_UID"
-fi
+# PgBouncer, which kits before this one ran for TLS to an external database,
+# with that database's password: agentrq-pro does TLS itself now.
+rm -rf "$DIR/pgbouncer"
 
 say "wrote $DIR (database: $DB, profiles: $profiles)"
 if [ -n "$RENDER" ]; then
