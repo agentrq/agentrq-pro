@@ -1,0 +1,645 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  agentrq-rp-pro on AWS, as is: one ECS Fargate task behind a Network Load
+  Balancer, RDS for PostgreSQL, a private S3 bucket and Secrets Manager. No
+  host to log in to. deploy/aws/README.md says what each part is for.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Deployment }
+        Parameters: [Domain, AdminEmail, Image, RpLicenseKey, ProLicenseKey, ProLicenseEdition]
+      - Label: { default: Network }
+        Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId]
+      - Label: { default: Sizes }
+        Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
+      - Label: { default: Advanced }
+        Parameters: [AcmeDirectory]
+
+Parameters:
+  Domain:
+    Type: String
+    Description: The deployment's domain. It serves https://app.<domain> and https://mcp.<domain>.
+    AllowedPattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$"
+  AdminEmail:
+    Type: String
+    Description: The contact for the TLS certificate's ACME account.
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+$"
+  Image:
+    Type: String
+    Description: >-
+      The agentrq-rp-pro image, best by digest (docker.io/agentrq/agentrq-rp-pro@sha256:...),
+      or your own ECR copy of it. Verify it with cosign first (deploy/aws/README.md).
+    Default: docker.io/agentrq/agentrq-rp-pro:latest
+  RpLicenseKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+    Description: The agentrq-rp licence key. Kept in Secrets Manager.
+  ProLicenseKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: agentrq-pro's own licence key, if any. Kept in Secrets Manager.
+  ProLicenseEdition:
+    Type: String
+    Default: ""
+    Description: The edition of agentrq-pro's licence key, with ProLicenseKey.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Two or more public subnets, in different zones, for the load balancer.
+  PrivateSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: >-
+      Two or more private subnets, in different zones, with a route out (NAT), for
+      the task and the database. The task reaches Let's Encrypt, the image's
+      registry, S3 and Secrets Manager.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Empty to point DNS at the load balancer yourself.
+  CpuArchitecture:
+    Type: String
+    Default: ARM64
+    AllowedValues: [ARM64, X86_64]
+  TaskCpu:
+    Type: Number
+    Default: 2048
+    AllowedValues: [1024, 2048, 4096, 8192, 16384]
+  TaskMemory:
+    Type: Number
+    Default: 4096
+    Description: MiB, within what Fargate allows for TaskCpu.
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.medium
+  DbAllocatedStorage:
+    Type: Number
+    Default: 50
+    MinValue: 20
+    Description: GiB, gp3, to begin with.
+  DbMaxAllocatedStorage:
+    Type: Number
+    Default: 500
+    Description: GiB the database's storage may grow to by itself.
+  DbEngineVersion:
+    Type: String
+    Default: "16"
+    Description: PostgreSQL 14 or later.
+  LogRetentionDays:
+    Type: Number
+    Default: 365
+    AllowedValues: [90, 180, 365, 400, 545, 731, 1827, 3653]
+  AcmeDirectory:
+    Type: String
+    Default: https://acme-v02.api.letsencrypt.org/directory
+    Description: The CA's ACME directory. Let's Encrypt's staging one to try the stack.
+
+Conditions:
+  HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
+  HasProEdition: !Not [!Equals [!Ref ProLicenseEdition, ""]]
+  HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
+
+Resources:
+  # ---- one key for everything at rest: the bucket, the database, the
+  # secrets and the logs.
+  Key:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "agentrq-rp-pro ${AWS::StackName}: the bucket, the database, the secrets, the logs"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TheAccountsIAMPolicies
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root" }
+            Action: kms:*
+            Resource: "*"
+          - Sid: TheLogGroup
+            Effect: Allow
+            Principal: { Service: !Sub "logs.${AWS::Region}.amazonaws.com" }
+            Action: [kms:Encrypt*, kms:Decrypt*, kms:ReEncrypt*, kms:GenerateDataKey*, kms:Describe*]
+            Resource: "*"
+            Condition:
+              ArnLike:
+                kms:EncryptionContext:aws:logs:arn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/agentrq/${AWS::StackName}"
+
+  KeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/agentrq-${AWS::StackName}"
+      TargetKeyId: !Ref Key
+
+  # ---- the bucket: private, every link to a file is the server's, which
+  # redirects to one signed for the moment.
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt Key.Arn
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # ---- the secrets: the licence keys given, the rest made here. agentrq
+  # keeps its own in its database from the first start: change one later on
+  # /admin/config, not here.
+  RpLicenseSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: The agentrq-rp licence key.
+      KmsKeyId: !Ref Key
+      SecretString: !Ref RpLicenseKey
+
+  ProLicenseSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: HasProLicense
+    Properties:
+      Description: agentrq-pro's licence key.
+      KmsKeyId: !Ref Key
+      SecretString: !Ref ProLicenseKey
+
+  # Not RDS's managed password: that rotates, and agentrq-pro reads its
+  # password at start only.
+  DbPasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: The database's password.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
+
+  JwtSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: agentrq-pro's JWT secret.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true }
+
+  # Exactly 32 bytes: agentrq encrypts its settings with it.
+  WorkspaceTokenKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: agentrq-pro's workspace token key.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }
+
+  RootAccessTokenSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: The admin console's root access token (https://app.<domain>/admin/login).
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
+
+  # Exactly 32 characters: the proxy refuses another length.
+  PrometheusTokenSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: The token for the /metrics/ paths.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }
+
+  # ---- the network: the load balancer is the only way in. Its security
+  # group stands for the clients, as AWS honours it with their addresses
+  # preserved.
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: agentrq-rp-pro load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: "ACME HTTP-01 challenges, and a redirect to HTTPS" }
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: agentrq-rp-pro task
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: "ACME, the registry, S3, Secrets Manager, the database" }
+
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: agentrq-rp-pro database
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref TaskSecurityGroup, Description: the task }
+
+  LoadBalancerToTask:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref LoadBalancerSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8081
+      DestinationSecurityGroupId: !Ref TaskSecurityGroup
+      Description: the proxy
+
+  LoadBalancerToProbes:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref LoadBalancerSecurityGroup
+      IpProtocol: tcp
+      FromPort: 9090
+      ToPort: 9090
+      DestinationSecurityGroupId: !Ref TaskSecurityGroup
+      Description: the proxy /readyz
+
+  TaskFromLoadBalancer:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8081
+      SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+      Description: "clients, through the load balancer: TLS on 8080, plain HTTP on 8081"
+
+  TaskProbesFromLoadBalancer:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: 9090
+      ToPort: 9090
+      SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+      Description: "health checks from the load balancer; never clients"
+
+  # ---- the database
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: agentrq-rp-pro database
+      SubnetIds: !Ref PrivateSubnetIds
+
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: agentrq-rp-pro's database
+      Family: !Sub "postgres${DbEngineVersion}"
+      Parameters:
+        rds.force_ssl: "1"
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: !Ref DbEngineVersion
+      DBInstanceClass: !Ref DbInstanceClass
+      DBName: agentrq
+      MasterUsername: agentrq
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DbPasswordSecret}}}"
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
+      PubliclyAccessible: false
+      MultiAZ: true
+      StorageType: gp3
+      AllocatedStorage: !Ref DbAllocatedStorage
+      MaxAllocatedStorage: !Ref DbMaxAllocatedStorage
+      StorageEncrypted: true
+      KmsKeyId: !Ref Key
+      BackupRetentionPeriod: 35
+      CopyTagsToSnapshot: true
+      DeletionProtection: true
+      AutoMinorVersionUpgrade: true
+      EnableCloudwatchLogsExports: [postgresql]
+
+  # ---- the task
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/agentrq/${AWS::StackName}"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !GetAtt Key.Arn
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterSettings: [{ Name: containerInsights, Value: enabled }]
+
+  # Starts the task: pulls the image, writes its logs, reads its secrets.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      Policies:
+        - PolicyName: secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref RpLicenseSecret
+                  - !If [HasProLicense, !Ref ProLicenseSecret, !Ref RpLicenseSecret]
+                  - !Ref DbPasswordSecret
+                  - !Ref JwtSecret
+                  - !Ref WorkspaceTokenKeySecret
+                  - !Ref RootAccessTokenSecret
+                  - !Ref PrometheusTokenSecret
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt Key.Arn
+
+  # What the proxy and agentrq-pro do as themselves: the bucket, and no more.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: bucket
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "${Bucket.Arn}/*"
+              # So a missing object is a 404, not a 403.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Bucket.Arn
+              - Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: !GetAtt Key.Arn
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "agentrq-${AWS::StackName}"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: !Ref CpuArchitecture }
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: agentrq
+          Image: !Ref Image
+          Essential: true
+          # The proxy drains (about 35 s), then agentrq-pro stops (about 15 s).
+          StopTimeout: 120
+          PortMappings:
+            - { ContainerPort: 8080, Protocol: tcp, Name: https }
+            - { ContainerPort: 8081, Protocol: tcp, Name: http }
+            - { ContainerPort: 9090, Protocol: tcp, Name: probes }
+          HealthCheck:
+            Command: [CMD, /agentrq-rp, health]
+            Interval: 10
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 120
+          Ulimits:
+            - { Name: nofile, SoftLimit: 1048576, HardLimit: 1048576 }
+          # The deploy kit's tuning.yaml: many long-lived connections, and a
+          # reconnect of every client at once after a restart.
+          SystemControls:
+            - { Namespace: net.core.somaxconn, Value: "8192" }
+            - { Namespace: net.ipv4.tcp_max_syn_backlog, Value: "8192" }
+            - { Namespace: net.ipv4.ip_local_port_range, Value: "10240 65535" }
+            - { Namespace: net.ipv4.tcp_tw_reuse, Value: "1" }
+            - { Namespace: net.ipv4.tcp_fin_timeout, Value: "15" }
+            - { Namespace: net.ipv4.tcp_keepalive_time, Value: "120" }
+            - { Namespace: net.ipv4.tcp_keepalive_intvl, Value: "15" }
+            - { Namespace: net.ipv4.tcp_keepalive_probes, Value: "4" }
+          Environment:
+            # The proxy
+            - { Name: AGENTRQ_RP_DOMAIN, Value: !Ref Domain }
+            - { Name: AGENTRQ_RP_HTTP_ADDR, Value: ":8081" }
+            - { Name: AGENTRQ_RP_CERT_SOURCE, Value: !Sub "s3://${Bucket}" }
+            - { Name: AGENTRQ_RP_S3_REGION, Value: !Ref AWS::Region }
+            - { Name: AGENTRQ_RP_ACME_EMAIL, Value: !Ref AdminEmail }
+            - { Name: AGENTRQ_RP_ACME_DIRECTORY, Value: !Ref AcmeDirectory }
+            # agentrq-pro: the proxy sets its port, cluster mode, SSL off and
+            # the trusted proxy itself.
+            - { Name: ENV, Value: production }
+            - { Name: AGENTRQ_BASE_URL, Value: !Sub "https://app.${Domain}" }
+            - { Name: AGENTRQ_COOKIE_SECURE, Value: "true" }
+            - { Name: AGENTRQ_STORAGE_DIR, Value: /_storage }
+            - { Name: AGENTRQ_AUTH_ROOT_LOGIN_ENABLED, Value: "true" }
+            - { Name: AGENTRQ_PROMETHEUS_ENABLED, Value: "true" }
+            - { Name: AGENTRQ_SQLITE_ENABLED, Value: "false" }
+            - { Name: AGENTRQ_POSTGRES_ENABLED, Value: "true" }
+            - { Name: AGENTRQ_POSTGRES_HOST, Value: !GetAtt Database.Endpoint.Address }
+            - { Name: AGENTRQ_POSTGRES_PORT, Value: !GetAtt Database.Endpoint.Port }
+            - { Name: AGENTRQ_POSTGRES_USER, Value: agentrq }
+            - { Name: AGENTRQ_POSTGRES_DBNAME, Value: agentrq }
+            - { Name: AGENTRQ_POSTGRES_SSL_MODE, Value: verify-full }
+            - { Name: AGENTRQ_POSTGRES_SSL_ROOT_CERT, Value: /etc/ssl/certs/aws-rds-global-bundle.pem }
+            # S3 at AWS's own endpoint, with the task role's credentials.
+            - { Name: AGENTRQ_S3_REGION, Value: !Ref AWS::Region }
+            - { Name: AGENTRQ_S3_BUCKET, Value: !Ref Bucket }
+            - { Name: AGENTRQ_SKILLS_STORAGE, Value: s3 }
+            - { Name: AGENTRQ_ARTIFACTS_STORAGE, Value: s3 }
+            - { Name: AGENTRQ_PANO_STORAGE, Value: s3 }
+            - { Name: AGENTRQ_HOOKS_STORAGE, Value: s3 }
+            - !If
+              - HasProEdition
+              - { Name: AGENTRQ_LICENSE_EDITION, Value: !Ref ProLicenseEdition }
+              - !Ref AWS::NoValue
+          Secrets:
+            - { Name: AGENTRQ_RP_LICENSE_KEY, ValueFrom: !Ref RpLicenseSecret }
+            - !If
+              - HasProLicense
+              - { Name: AGENTRQ_LICENSE_KEY, ValueFrom: !Ref ProLicenseSecret }
+              - !Ref AWS::NoValue
+            - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
+            - { Name: AGENTRQ_AUTH_JWT_SECRET, ValueFrom: !Ref JwtSecret }
+            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
+            - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
+            - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: agentrq
+
+  # ---- the load balancer: TCP through, the client's address kept.
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: network
+      Scheme: internet-facing
+      Subnets: !Ref PublicSubnetIds
+      SecurityGroups: [!Ref LoadBalancerSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: load_balancing.cross_zone.enabled, Value: "true" }
+
+  HttpsTargets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      TargetType: ip
+      Protocol: TCP
+      Port: 8080
+      VpcId: !Ref VpcId
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "9090"
+      HealthCheckPath: /readyz
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: preserve_client_ip.enabled, Value: "true" }
+        - { Key: deregistration_delay.timeout_seconds, Value: "60" }
+
+  HttpTargets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      TargetType: ip
+      Protocol: TCP
+      Port: 8081
+      VpcId: !Ref VpcId
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "9090"
+      HealthCheckPath: /readyz
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: preserve_client_ip.enabled, Value: "true" }
+        - { Key: deregistration_delay.timeout_seconds, Value: "60" }
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: TCP
+      Port: 443
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref HttpsTargets }]
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: TCP
+      Port: 80
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref HttpTargets }]
+
+  # One task, never two: a second agentrq-pro on the database is one its
+  # proxy cannot reach, and neither is ready. An update stops the old task
+  # before it starts the new one.
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn: [HttpsListener, HttpListener]
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref TaskDefinition
+      LaunchType: FARGATE
+      PlatformVersion: LATEST
+      DesiredCount: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      HealthCheckGracePeriodSeconds: 300
+      EnableExecuteCommand: false
+      PropagateTags: SERVICE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets: !Ref PrivateSubnetIds
+          SecurityGroups: [!Ref TaskSecurityGroup]
+      LoadBalancers:
+        - { ContainerName: agentrq, ContainerPort: 8080, TargetGroupArn: !Ref HttpsTargets }
+        - { ContainerName: agentrq, ContainerPort: 8081, TargetGroupArn: !Ref HttpTargets }
+
+  # ---- DNS, given a hosted zone
+  AppRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub "app.${Domain}"
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt LoadBalancer.DNSName
+        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
+
+  McpRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasZone
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub "mcp.${Domain}"
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt LoadBalancer.DNSName
+        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
+
+Outputs:
+  LoadBalancerDNSName:
+    Description: Point app.<domain> and mcp.<domain> here (CNAME, or an alias in Route 53).
+    Value: !GetAtt LoadBalancer.DNSName
+  AppURL:
+    Value: !Sub "https://app.${Domain}"
+  AdminConsole:
+    Description: Sign in with the root access token.
+    Value: !Sub "https://app.${Domain}/admin/login"
+  RootAccessTokenSecret:
+    Description: The root access token, in Secrets Manager.
+    Value: !Ref RootAccessTokenSecret
+  Bucket:
+    Value: !Ref Bucket
+  LogGroup:
+    Value: !Ref LogGroup
