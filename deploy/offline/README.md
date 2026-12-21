@@ -14,8 +14,9 @@ per architecture:
 agentrq-rp-pro-offline-<version>-<amd64|arm64>.tar.gz
 ```
 
-The image only. The deploy kit's other images, Postgres and PgBouncer, are
-not in it: bring them in as you bring in any upstream image.
+The image only. Postgres, which the deploy kit runs beside it when the
+server keeps its own database, is not in it: bring it in as you bring in any
+upstream image.
 
 ## What is in it
 

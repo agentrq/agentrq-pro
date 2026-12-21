@@ -186,6 +186,7 @@ check "external: the image alone" test "$(kv "$D/.env" COMPOSE_PROFILES)" = app
 check "external: straight to it" bash -c "grep -q '^AGENTRQ_POSTGRES_HOST=pg.internal.test$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_PORT=6432$' '$D/pro.env'"
 check "external: its user, database and password" bash -c "grep -q '^AGENTRQ_POSTGRES_USER=app_user$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_DBNAME=app_db$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_PASSWORD=extern pass \"quoted\"$' '$D/pro.env'"
 check "external: no Postgres here" test ! -e "$D/postgres.env"
+check "external: no TLS settings" hasnt "$D/pro.env" AGENTRQ_POSTGRES_SSL_MODE
 check "external: compose reads it" compose_ok "$D"
 
 # ---- an external database over TLS
@@ -194,13 +195,39 @@ R=$T/external-tls
 	--postgres-password-file "$T/pg-pw" --postgres-tls verify-full --postgres-ca-file "$T/ca.crt" </dev/null >/dev/null 2>&1 ||
 	fail "external-tls: setup.sh failed"
 D=$R/deploy
-check "external-tls: the pooler too" test "$(kv "$D/.env" COMPOSE_PROFILES)" = dbtls,app
-check "external-tls: agentrq-pro reaches the pooler" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_HOST)" = db
-check "external-tls: the pooler checks the database" bash -c "grep -q '^server_tls_sslmode = verify-full$' '$D/pgbouncer/pgbouncer.ini' && grep -q '^server_tls_ca_file = /etc/agentrq/pgbouncer/ca.crt$' '$D/pgbouncer/pgbouncer.ini' && cmp -s '$D/pgbouncer/ca.crt' '$T/ca.crt'"
-check "external-tls: the database by name" has "$D/pgbouncer/pgbouncer.ini" '^agentrq = host=pg.internal.test port=5432 dbname=agentrq$'
-check "external-tls: the pooler's password, quoted" test "$(cat "$D/pgbouncer/userlist.txt")" = '"agentrq" "extern pass ""quoted"""'
-check "external-tls: userlist.txt is 0600" mode "$D/pgbouncer/userlist.txt" 600
+check "external-tls: no pooler, agentrq-pro alone" test "$(kv "$D/.env" COMPOSE_PROFILES)" = app
+check "external-tls: no PgBouncer image" hasnt "$D/.env" PGBOUNCER_IMAGE
+check "external-tls: straight to the database" bash -c "grep -q '^AGENTRQ_POSTGRES_HOST=pg.internal.test$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_PORT=5432$' '$D/pro.env'"
+check "external-tls: agentrq-pro checks its certificate" bash -c "grep -q '^AGENTRQ_POSTGRES_SSL_MODE=verify-full$' '$D/pro.env' && grep -q '^AGENTRQ_POSTGRES_SSL_ROOT_CERT=/run/agentrq/db-ca.pem$' '$D/pro.env'"
+check "external-tls: against the CA given" cmp -s "$D/db-ca.pem" "$T/ca.crt"
+check "external-tls: db-ca.pem is readable" mode "$D/db-ca.pem" 644
+check "external-tls: compose mounts it" has "$D/compose.yaml" 'target: /run/agentrq/db-ca.pem'
 check "external-tls: compose reads it" compose_ok "$D"
+
+# ---- the same server, from a kit that ran PgBouncer: its CA carries over,
+# and the pooler's files, its password among them, are gone.
+R=$T/external-tls-old
+mkdir -p "$R/deploy/pgbouncer"
+cp "$T/ca.crt" "$R/deploy/pgbouncer/ca.crt"
+printf '"agentrq" "old pass"\n' >"$R/deploy/pgbouncer/userlist.txt"
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test \
+	--postgres-password-file "$T/pg-pw" --postgres-tls verify-full </dev/null >/dev/null 2>&1 ||
+	fail "external-tls-old: setup.sh failed"
+D=$R/deploy
+check "external-tls-old: PgBouncer's CA is agentrq-pro's" cmp -s "$D/db-ca.pem" "$T/ca.crt"
+check "external-tls-old: and named" has "$D/pro.env" '^AGENTRQ_POSTGRES_SSL_ROOT_CERT=/run/agentrq/db-ca.pem$'
+check "external-tls-old: pgbouncer/ is gone" test ! -e "$D/pgbouncer"
+
+# ---- require, with no CA: TLS, and no certificate named
+R=$T/external-require
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test \
+	--postgres-password-file "$T/pg-pw" --postgres-tls require </dev/null >/dev/null 2>&1 ||
+	fail "external-require: setup.sh failed"
+D=$R/deploy
+check "external-require: TLS" has "$D/pro.env" '^AGENTRQ_POSTGRES_SSL_MODE=require$'
+check "external-require: no CA named" hasnt "$D/pro.env" AGENTRQ_POSTGRES_SSL_ROOT_CERT
+check "external-require: db-ca.pem still there, empty, for compose" test -f "$D/db-ca.pem" -a ! -s "$D/db-ca.pem"
+check "external-require: compose reads it" compose_ok "$D"
 
 # ---- secrets from an existing deployment, and a region
 printf 'JWT_SECRET=jwt-from-before\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN=root-from-before\n' >"$T/import.env"

@@ -21,7 +21,7 @@ keep a hot copy (the **follower**), ready to take over with one command.
 |---|---|---|
 | One server | `--db leader`: agentrq-rp-pro, Postgres | |
 | With a hot standby | `--db leader --follower-addr B`: agentrq-rp-pro, Postgres | `--db follower`: Postgres following server 1; agentrq-rp-pro starts on `promote` |
-| External database | `--db external`: agentrq-rp-pro, plus a TLS pooler when the database needs TLS | |
+| External database | `--db external`: agentrq-rp-pro | |
 
 ## What you need
 
@@ -113,11 +113,18 @@ sudo ./setup.sh --db external --postgres-host db.internal --postgres-port 5432 \
   --postgres-tls verify-full --postgres-ca-file ./db-ca.pem   # with the answers above
 ```
 
-agentrq-pro connects to Postgres without TLS. With `--postgres-tls`
-(`require` or `verify-full`), it connects to a PgBouncer on the server's
-private bridge instead, and PgBouncer connects to the database over TLS.
-Without that flag, agentrq-pro connects to the database directly. The
-database needs Postgres 14 or later.
+agentrq-pro connects to the database itself. With `--postgres-tls verify-full`
+it does so over TLS and checks the database's certificate against
+`--postgres-ca-file`; with `require`, over TLS, checking the certificate only
+when a CA file is given. The file is mounted read-only as `db-ca.pem`. For
+AWS RDS, it is AWS's bundle,
+[`global-bundle.pem`](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem):
+RDS's CAs are not among the image's public roots. The database needs
+Postgres 14 or later.
+
+A server set up by a kit that ran PgBouncer for this moves to the direct
+connection when setup.sh runs again: it keeps the CA it was given, and
+removes PgBouncer and its files.
 
 ## The server
 
@@ -225,7 +232,7 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 
 | Where | What |
 |---|---|
-| `/srv/agentrq-rp-pro/deploy/` | the compose project: `compose.yaml`, `tuning.yaml` (the app's TCP settings), `.env`, `rp.env` (the proxy's), `pro.env` (agentrq-pro's), `cert.env` (the renewer's), `postgres.env`, `setup.env` (your answers), `secrets.env` (the secrets setup.sh made), `licence.key`, `pg/`, `pgbouncer/`, `ctl.sh` |
+| `/srv/agentrq-rp-pro/deploy/` | the compose project: `compose.yaml`, `tuning.yaml` (the app's TCP settings), `.env`, `rp.env` (the proxy's), `pro.env` (agentrq-pro's), `cert.env` (the renewer's), `postgres.env`, `setup.env` (your answers), `secrets.env` (the secrets setup.sh made), `licence.key`, `acme-ca.pem`, `db-ca.pem` (an external database's CA), `pg/`, `ctl.sh` |
 | `/srv/agentrq-rp-pro/data/postgres` | the database |
 | `/usr/local/sbin/agentrq-rp-pro` | `ctl.sh` |
 | `/usr/local/sbin/agentrq-rp-pro-volume` | opens and closes the volume (`volume.sh`) |
