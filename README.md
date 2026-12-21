@@ -8,6 +8,7 @@ turns on from the admin config page.
 |---|---|
 | [Webhooks](webhook/README.md) | Sends a workspace's events to endpoints it registers, signed as Standard Webhooks signs them. |
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
+| [Imports](imports/README.md) | Brings the file Export my data downloads into an account, from this server or another: checked at once, imported in the background. |
 
 ## Running it
 
@@ -97,8 +98,9 @@ The same key licenses AgentRQ itself, as the server's license key
 (`AGENTRQ_LICENSE_KEY`, or the admin's License tab), and an add-on with no
 key of its own uses that one; one with a key of its own
 (`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`,
-or its block on the admin config page) uses that. `-type` is the server's
-edition, `commercial` or `polyform-noncommercial`; `-max-users` and
+`AGENTRQ_ADDONS_IMPORTS_LICENSE_KEY`, or its block on the admin config page)
+uses that. `-type` is the server's edition, `commercial` or
+`polyform-noncommercial`; `-max-users` and
 `-max-running-agents-per-user` limit the server's accounts and the agents one
 account runs at once (0, or left out, is no limit).
 

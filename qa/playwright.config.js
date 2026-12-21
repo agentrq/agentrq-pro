@@ -31,7 +31,7 @@ const { default: agentrq } = await import('../agentrq/qa/playwright.config.js')
 function qaLicense() {
   const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url')
   const body = `${b64({ alg: 'EdDSA', typ: 'JWT' })}.${b64({
-    license: { type: 'polyform-noncommercial', serverName: 'localhost', addons: ['projects', 'webhook'] },
+    license: { type: 'polyform-noncommercial', serverName: 'localhost', addons: ['imports', 'projects', 'webhook'] },
     iat: Math.floor(Date.now() / 1000),
   })}`
   const key = createPrivateKey(readFileSync(join(import.meta.dirname, 'license-qa.key')))
@@ -43,6 +43,7 @@ function qaLicense() {
 const addOns = {
   AGENTRQ_LICENSE_EDITION: 'polyform-noncommercial',
   AGENTRQ_LICENSE_KEY: qaLicense(),
+  AGENTRQ_IMPORTS_ENABLED: 'true',
   AGENTRQ_PROJECTS_ENABLED: 'true',
   // Low, so team-projects.spec.js reaches a team's project cap.
   AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',
