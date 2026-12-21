@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 )
@@ -125,8 +126,8 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 		g.db.Create(&coremodel.Agent{ID: 77, Name: "coder"})
 		// The workspace is shared with another team too, under a name this
 		// team must not see.
-		g.db.Create(&coremodel.TeamWorkspace{ID: 90, TeamID: 2, Name: "Elsewhere", NameKey: "elsewhere"})
-		g.db.Create(&coremodel.WorkspaceShare{ID: 90, TeamID: 2, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 90})
+		g.db.Create(&teammodel.TeamWorkspace{ID: 90, TeamID: 2, Name: "Elsewhere", NameKey: "elsewhere"})
+		g.db.Create(&teammodel.WorkspaceShare{ID: 90, TeamID: 2, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 90})
 		l := urlLink("https://github.com/o/r/pull/9")
 		l.ByWorkspaceID, l.AgentID, l.FromTaskID = pjFork, 77, task.ID
 		g.copyLinks(t, iss.ID, 0, l)
@@ -172,7 +173,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		iss := g.issue(t, g.p.ID, "Hand", nil)
 		add := func(l projectmodel.IssueLink, max int64) (IssueLinkRow, bool, error) {
 			l.TeamID, l.IssueID = 1, iss.ID
-			return g.r.AddIssueLink(ctx, l, max, coremodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+			return g.r.AddIssueLink(ctx, l, max, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		}
 		pr := urlLink("https://github.com/o/r/pull/1")
 		pr.Title = "Fix it"
@@ -230,7 +231,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		}
 		other := urlLink("https://github.com/o/r/pull/4")
 		other.TeamID, other.IssueID, other.AddedByUserID = 2, iss.ID, pjCarol
-		if _, _, err := g.r.AddIssueLink(ctx, other, 0, coremodel.PanoDocShare{}, act(), teamT0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, _, err := g.r.AddIssueLink(ctx, other, 0, teammodel.PanoDocShare{}, act(), teamT0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("another team's: %v", err)
 		}
 		if err := g.r.RemoveIssueLink(ctx, IssueChange{TeamID: 2, UserID: pjCarol, IssueID: iss.ID, At: teamT0}, row.ID); !errors.Is(err, coredb.ErrNotFound) {
@@ -255,7 +256,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		}
 		missing := urlLink("https://github.com/o/r/pull/5")
 		missing.TeamID, missing.IssueID = 1, 999
-		if _, _, err := g.r.AddIssueLink(ctx, missing, 0, coremodel.PanoDocShare{}, act(), teamT0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, _, err := g.r.AddIssueLink(ctx, missing, 0, teammodel.PanoDocShare{}, act(), teamT0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("no issue: %v", err)
 		}
 		if h := g.history(iss.ID); len(h) != 7 {
@@ -356,7 +357,7 @@ func TestIssueLinkQueriesUseIndexes(t *testing.T) {
 			}},
 			{"a member's doc links", func(tx *gorm.DB) *gorm.DB {
 				return tx.Where("target_id <> 0 AND team_id = ? AND kind = ? AND target_id IN (?)", 1, projectmodel.LinkKindPano,
-					tx.Model(&coremodel.PanoDocShare{}).Select("doc_id").Where("team_id = ? AND user_id = ?", 1, pjBob)).Delete(&projectmodel.IssueLink{})
+					tx.Model(&teammodel.PanoDocShare{}).Select("doc_id").Where("team_id = ? AND user_id = ?", 1, pjBob)).Delete(&projectmodel.IssueLink{})
 			}},
 			{"an issue's link by key", func(tx *gorm.DB) *gorm.DB {
 				var l projectmodel.IssueLink
@@ -415,7 +416,7 @@ func TestIssueLinksWaitForTheIssueLock(t *testing.T) {
 			err := holdIssueLock(t, g.db, "addon_projects_issues", iss.ID, another(iss.ID), func() error {
 				l := urlLink("https://github.com/o/r/pull/1")
 				l.TeamID, l.IssueID = 1, iss.ID
-				_, _, err := g.r.AddIssueLink(ctx, l, 1, coremodel.PanoDocShare{}, act(), teamT0)
+				_, _, err := g.r.AddIssueLink(ctx, l, 1, teammodel.PanoDocShare{}, act(), teamT0)
 				return err
 			})
 			if !capReached(err, CapIssueLinks, 1) {
@@ -453,7 +454,7 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 			l := urlLink("https://github.com/o/r/pull/1")
 			l.TeamID, l.IssueID = 1, iss.ID
 			arm()
-			_, _, err := g.r.AddIssueLink(ctx, l, 9, coremodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := g.r.AddIssueLink(ctx, l, 9, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		},
 		"a doc added": func(t *testing.T, g issueRig, arm func()) error {
@@ -461,14 +462,14 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 			l := docLink(pjPlan)
 			l.TeamID, l.IssueID = 1, iss.ID
 			arm()
-			_, _, err := g.r.AddIssueLink(ctx, l, 9, coremodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
+			_, _, err := g.r.AddIssueLink(ctx, l, 9, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
 			return err
 		},
 		"one added back": func(t *testing.T, g issueRig, arm func()) error {
 			iss := g.issue(t, g.p.ID, "Back", nil)
 			l := urlLink("https://github.com/o/r/pull/1")
 			l.TeamID, l.IssueID = 1, iss.ID
-			row, _, err := g.r.AddIssueLink(ctx, l, 0, coremodel.PanoDocShare{}, act(), teamT0)
+			row, _, err := g.r.AddIssueLink(ctx, l, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -477,14 +478,14 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 			}
 			l.ID = testIDs()
 			arm()
-			_, _, err = g.r.AddIssueLink(ctx, l, 0, coremodel.PanoDocShare{}, act(), teamT0)
+			_, _, err = g.r.AddIssueLink(ctx, l, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		},
 		"a remove and the list": func(t *testing.T, g issueRig, arm func()) error {
 			iss := g.issue(t, g.p.ID, "Remove", nil)
 			l := urlLink("https://github.com/o/r/pull/1")
 			l.TeamID, l.IssueID = 1, iss.ID
-			row, _, err := g.r.AddIssueLink(ctx, l, 0, coremodel.PanoDocShare{}, act(), teamT0)
+			row, _, err := g.r.AddIssueLink(ctx, l, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -572,7 +573,7 @@ func TestIssueLinksShowTheirTasksTitles(t *testing.T) {
 		} {
 			l := links["shared"]
 			l.ID, l.IssueID, l.TeamID, l.KeyHash, l.Title = testIDs(), other.ID, 1, int64(i+1), tc.title
-			row, _, err := g.r.AddIssueLink(context.Background(), l, 0, coremodel.PanoDocShare{}, coremodel.TeamManagementActivity{}, teamT0)
+			row, _, err := g.r.AddIssueLink(context.Background(), l, 0, teammodel.PanoDocShare{}, teammodel.TeamManagementActivity{}, teamT0)
 			if err != nil || row.Title != tc.want {
 				t.Errorf("added by hand as %q: %q, %v; want %q", tc.title, row.Title, err, tc.want)
 			}

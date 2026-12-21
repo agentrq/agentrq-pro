@@ -13,10 +13,10 @@ import (
 	reflect "reflect"
 	time "time"
 
-	coremodel "github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	projectmodel "github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	projectrepo "github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	addon "github.com/agentrq/agentrq/backend/addon"
+	teammodel "github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	gomock "github.com/golang/mock/gomock"
 	gorm "gorm.io/gorm"
 )
@@ -59,7 +59,7 @@ func (mr *MockRepositoryMockRecorder) AddIssueBlocker(arg0, arg1, arg2, arg3 int
 }
 
 // AddIssueLink mocks base method.
-func (m *MockRepository) AddIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink, arg2 int64, arg3 coremodel.PanoDocShare, arg4 coremodel.TeamManagementActivity, arg5 time.Time) (projectrepo.IssueLinkRow, bool, error) {
+func (m *MockRepository) AddIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink, arg2 int64, arg3 teammodel.PanoDocShare, arg4 teammodel.TeamManagementActivity, arg5 time.Time) (projectrepo.IssueLinkRow, bool, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "AddIssueLink", arg0, arg1, arg2, arg3, arg4, arg5)
 	ret0, _ := ret[0].(projectrepo.IssueLinkRow)
@@ -179,10 +179,10 @@ func (mr *MockRepositoryMockRecorder) GetIssueByNumber(arg0, arg1, arg2, arg3 in
 }
 
 // GetTeamMember mocks base method.
-func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (coremodel.TeamMember, error) {
+func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (teammodel.TeamMember, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetTeamMember", arg0, arg1, arg2)
-	ret0, _ := ret[0].(coremodel.TeamMember)
+	ret0, _ := ret[0].(teammodel.TeamMember)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }

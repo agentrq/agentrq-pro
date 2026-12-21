@@ -4,15 +4,17 @@
 
 /**
  * The projects add-on's WebMCP tools, as the app's catalog offers them
- * while the add-on is on: each action is the API call the UI makes, and each
- * change shows on its page. Parity with the API is checked by the app's
- * catalog test, over an add-on's calls too.
+ * while the add-on is on, with Teams, whose registry its team tools are
+ * given through: each action is the API call the UI makes, and each change
+ * shows on its page. Parity with the API is checked by the app's catalog
+ * test, over an add-on's calls too.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createToolCatalogue } from '../../../agentrq/frontend/src/webmcp/tools';
+import teams from '../../../agentrq/frontend/addons/teams/index.js';
 import projects from '../index.js';
 
-const addOns = [projects];
+const addOns = [teams, projects];
 
 /** An API stand-in that records what the catalog asked of it. */
 function recordingApi() {
@@ -111,7 +113,6 @@ describe('the grouped projects tools', () => {
     expect(after({ action: 'delete', teamId: 'tm1', issueId: 'i1' })).toBe('/teams/tm1/projects');
     expect(after({ action: 'get' })).toBe('/');
   });
-
 });
 
 describe('what the add-on adds to the app\'s tools', () => {
@@ -133,5 +134,13 @@ describe('what the add-on adds to the app\'s tools', () => {
     expect(find('createEventTrigger').inputSchema.properties.title.description).toMatch(/^Task or issue title/);
     expect(find('updateEventTrigger').description).toBe('Change what a trigger creates, and where: workspaceId for a task, or targetKind "project" and targetId for an issue, never both.');
     expect(find('listEventTasks').description).toBe('Tasks that were spawned by an event, and under made.issues the issues it created in projects.');
+  });
+
+  it('adds no team tools without Teams, only what an event\'s trigger may create', () => {
+    const tools = createToolCatalogue({ api: recordingApi().stub, navigate: vi.fn(), currentPage: () => ({}), addOns: [projects] });
+    const names = tools.map((t) => t.name);
+
+    expect(['readTeams', 'readTeamProjects', 'manageTeamIssues'].some((name) => names.includes(name))).toBe(false);
+    expect(tools.find((t) => t.name === 'createEventTrigger').description).toContain('or an issue in a team\'s project');
   });
 });

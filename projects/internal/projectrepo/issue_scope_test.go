@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // theirIssue is team 2's project and issue, with Alice a member of team 2
@@ -24,9 +25,9 @@ func theirIssue(t *testing.T, g issueRig) (projectmodel.Project, projectmodel.Is
 	p := projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "Ops", NameKey: "ops", Status: projectmodel.ProjectStatusOngoing, Version: 1}
 	iss := projectmodel.Issue{ID: testIDs(), TeamID: 2, ProjectID: p.ID, Number: 1, Title: "Theirs", TitleKey: "theirs", Version: 1}
 	task := coremodel.Task{ID: testIDs(), UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "ongoing", CreatedAt: teamT0, UpdatedAt: teamT0}
-	for _, row := range []any{&coremodel.TeamMember{ID: 9, TeamID: 2, UserID: pjAlice, CreatedAt: teamT0}, &p, &iss, &task,
+	for _, row := range []any{&teammodel.TeamMember{ID: 9, TeamID: 2, UserID: pjAlice, CreatedAt: teamT0}, &p, &iss, &task,
 		&projectmodel.IssueTask{TaskID: task.ID, IssueID: iss.ID},
-		&coremodel.WorkspaceShare{ID: 9, TeamID: 2, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 59}} {
+		&teammodel.WorkspaceShare{ID: 9, TeamID: 2, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 59}} {
 		if err := g.db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +111,7 @@ func TestIssueWorkOnItShareCheck(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		ctx := context.Background()
 		iss := g.issue(t, g.p.ID, "Work", nil)
-		g.db.Create(&coremodel.WorkspaceShare{ID: 8, TeamID: 2, WorkspaceID: pjPrivate, UserID: pjAlice, TeamWorkspaceID: 59})
+		g.db.Create(&teammodel.WorkspaceShare{ID: 8, TeamID: 2, WorkspaceID: pjPrivate, UserID: pjAlice, TeamWorkspaceID: 59})
 		g.db.Create(&projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: g.p.ID, WorkspaceID: pjArchived, UserID: pjAlice, CreatedAt: teamT0})
 		for name, ws := range map[string]int64{"shared by someone else": pjBobs, "shared with another team": pjPrivate, "archived, on the project": pjArchived} {
 			if _, err := g.workOn(ctx, iss.ID, ws, pjAlice); !errors.Is(err, ErrWorkspaceTasksHidden) {

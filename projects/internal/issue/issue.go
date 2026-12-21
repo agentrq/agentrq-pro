@@ -33,7 +33,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
-	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -41,6 +40,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Limits on an issue's text, in characters (a description in bytes), and on
@@ -82,7 +82,7 @@ type Controller interface {
 
 // Repository is what the controller reads and writes.
 type Repository interface {
-	GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error)
+	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	CreateIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (projectrepo.IssueRow, error)
 	CreateTriggeredIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (projectrepo.IssueRow, error)
 	ListEventIssues(ctx context.Context, userID, eventID int64) ([]projectrepo.IssueRow, error)
@@ -97,7 +97,7 @@ type Repository interface {
 	UnlinkIssueTask(ctx context.Context, ch projectrepo.IssueChange, taskID int64) error
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (projectrepo.TeamWorkspaceRow, error)
 	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]projectrepo.IssueLinkRow, error)
-	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (projectrepo.IssueLinkRow, bool, error)
+	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (projectrepo.IssueLinkRow, bool, error)
 	RemoveIssueLink(ctx context.Context, ch projectrepo.IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID int64) error
@@ -876,8 +876,8 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 	}
 	now := c.now()
 	l.ByWorkspaceID = c.caller(ctx).WorkspaceID
-	share := coremodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
-	act := coremodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
+	share := teammodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
+	act := teammodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
 	row, _, err := c.repo.AddIssueLink(ctx, l, int64(c.caps.MaxLinksPerIssue), share, act, now)
 	if err != nil {
 		return projectentity.IssueLink{}, fromRepo(err, "")

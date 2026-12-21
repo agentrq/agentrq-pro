@@ -3,13 +3,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
- * The projects add-on's WebMCP tools, and what they add to the app's: the
- * app's catalog (src/webmcp/tools.js) asks for these through src/addons.js
- * and hands over its own building blocks, `kit`, so this module imports none
- * of it. As in the app's catalog, each action is one function of the API
- * client the app passes in: here, projectApi.js's.
+ * The projects add-on's WebMCP tools, and what they add to the app's. Its
+ * team tools, and its actions on Teams' readTeams and manageTeam, are its
+ * part of Teams' registry (`teams.webmcp`, the Teams add-on's README.md),
+ * which hands over the kit with TEAM_ID; what an event's trigger may create
+ * is its part of the app's catalog (src/webmcp/tools.js), through
+ * src/addons.js. Each is given the catalog's building blocks, `kit`, so this
+ * module imports none of it. As in the app's catalog, each action is one
+ * function of the API client the app passes in: here, projectApi.js's.
  */
-export function projectTools(kit) {
+export function projectTeamTools(kit) {
   const { str, int, tool, seg, dispatch, after, WORKSPACE_ID, TEAM_ID } = kit
   const PROJECT_ID = str('A project\'s ID, as readTeamProjects search reports it.')
 
@@ -73,44 +76,30 @@ export function projectTools(kit) {
   const projectPage = ({ teamId, projectId } = {}) => (teamId ? `/teams/${seg(teamId)}/projects${projectId ? `/${seg(projectId)}` : ''}` : '/')
 
   return {
-    // The team pages the navigate tool names, after the Pano.
-    teamPages: ['projects', 'issues'],
+    // The team pages Teams' navigate names, after the Pano.
+    pages: ['projects', 'issues'],
 
     // readTeams: the team's issue key, and a page of projects, for an event
     // trigger's targetId.
-    teamReads: (api) => ({
+    reads: (api) => ({
       issueKey: ({ teamId }) => api.getTeamIssueKey(teamId),
       projects: ({ teamId, q = '', status = '', limit = 0, cursor = '' }) => api.searchProjects(teamId, { q, status, limit, cursor }),
     }),
-    teamReadsText: ' issueKey (the team\'s issue key, "" until set). projects (a page of them; q, status, limit, cursor): ' +
+    readsText: ' issueKey (the team\'s issue key, "" until set). projects (a page of them; q, status, limit, cursor): ' +
       'an event trigger\'s targetId.',
-    teamReadFields: {
+    readFields: {
       status: str('Comma-separated task statuses to keep, e.g. "ongoing,blocked". For projects: statuses, "active" or "all"; archived ones only when named.'),
       q: str('For projects: words in the name.'),
       cursor: str('For projects: nextCursor of the page before.'),
     },
 
     // manageTeam: the team's issue key, set once.
-    teamWrites: (api) => ({
+    writes: (api) => ({
       setIssueKey: ({ teamId, issueKey }) => api.setTeamIssueKey(teamId, issueKey),
     }),
-    teamWritesText: 'setIssueKey (issueKey: 3 capital letters, once), ',
-    teamWriteFields: {
+    writesText: 'setIssueKey (issueKey: 3 capital letters, once), ',
+    writeFields: {
       issueKey: str('For setIssueKey: 3 capital letters, like ENG; it can never be changed.'),
-    },
-
-    // An event's trigger may create an issue in a project instead of a task.
-    triggerCreateText: ', or an issue in a team\'s project: name workspaceId, or targetKind "project" and targetId, never both. ' +
-      'An issue takes no assignee, cronSchedule, allowAllCommands or emitEventId.',
-    triggerUpdateText: ', or targetKind "project" and targetId for an issue, never both',
-    triggerTasksText: ', and under made.issues the issues it created in projects',
-    triggerFields: {
-      targetKind: str('"project" to create an issue in a team\'s project instead, named by targetId.'),
-      targetId: str('With targetKind "project": a team\'s project, from readTeams projects.'),
-    },
-    triggerCreateFields: {
-      title: str('Task or issue title, which may use {{EVENT_SUBJECT}}; nothing else is substituted.'),
-      body: str('Task body or issue description, which may use {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}.'),
     },
 
     tools: (api) => [
@@ -246,5 +235,23 @@ export function projectTools(kit) {
         run: dispatch(TEAM_ISSUE_WRITES(api), 'manageTeamIssues'),
       }),
     ],
+  }
+}
+
+/** What it adds to the app's tools: an event's trigger may create an issue in a project instead of a task. */
+export function projectTriggerTools({ str }) {
+  return {
+    triggerCreateText: ', or an issue in a team\'s project: name workspaceId, or targetKind "project" and targetId, never both. ' +
+      'An issue takes no assignee, cronSchedule, allowAllCommands or emitEventId.',
+    triggerUpdateText: ', or targetKind "project" and targetId for an issue, never both',
+    triggerTasksText: ', and under made.issues the issues it created in projects',
+    triggerFields: {
+      targetKind: str('"project" to create an issue in a team\'s project instead, named by targetId.'),
+      targetId: str('With targetKind "project": a team\'s project, from readTeams projects.'),
+    },
+    triggerCreateFields: {
+      title: str('Task or issue title, which may use {{EVENT_SUBJECT}}; nothing else is substituted.'),
+      body: str('Task body or issue description, which may use {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}.'),
+    },
   }
 }
