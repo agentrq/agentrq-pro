@@ -43,6 +43,9 @@ function qaLicense() {
 const addOns = {
   AGENTRQ_LICENSE_EDITION: 'polyform-noncommercial',
   AGENTRQ_LICENSE_KEY: qaLicense(),
+  // Projects need Teams, an add-on off by default: on here whatever
+  // AgentRQ's own rig sets.
+  AGENTRQ_TEAMS_ENABLED: 'true',
   AGENTRQ_PROJECTS_ENABLED: 'true',
   // Low, so team-projects.spec.js reaches a team's project cap.
   AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',

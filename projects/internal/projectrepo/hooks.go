@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams"
 )
 
 // Notifier tells the teams' open pages of what AgentRQ's changes did to
@@ -64,10 +65,10 @@ func (h hooks) tell(tx *gorm.DB, f func(ctx context.Context, n Notifier)) {
 }
 
 // Hooks are what projects and issues add to AgentRQ's own changes, in
-// their transactions: an issue follows its tasks, and a task, workspace,
-// member, share or doc that goes takes its part of the projects with it.
-// The issues worked out again on the way, and the teams whose projects lost
-// a part, are told through slot once the change commits.
+// their transactions: an issue follows its tasks, and a task, workspace or
+// Pano doc that goes takes its part of the projects with it. The issues
+// worked out again on the way are told through slot once the change
+// commits. Teams' own changes are TeamHooks'.
 func Hooks(slot *HookSlot) addon.Hooks {
 	h := hooks{slot: slot}
 	return addon.Hooks{
@@ -111,7 +112,24 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// added before that is deleted here, and none can be after.
 		WorkspaceDeleted: deleteWorkspaceProjects,
 		WorkspaceIDReset: resetWorkspaceID,
-		TeamDeleting:     deleteTeamProjects,
+		// After the doc's row, whose lock a link's add waits on: its links in
+		// every team go, Teams on or off. Its owner's teams are told from its
+		// pano.deleted event, the shares that named them gone.
+		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
+			return h.touch(tx, func(tx *gorm.DB) error { return dropPanoDocLinks(tx, 0, docID) })
+		},
+	}
+}
+
+// TeamHooks are what projects and issues add to Teams' own changes, in
+// their transactions: a team, member or share that goes takes its part of
+// the team's projects with it, and a doc unshared its links there. The
+// issues worked out again on the way, and the teams whose projects lost a
+// part, are told through slot once the change commits.
+func TeamHooks(slot *HookSlot) teams.Hooks {
+	h := hooks{slot: slot}
+	return teams.Hooks{
+		TeamDeleting: deleteTeamProjects,
 		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropMemberProjects(tx, teamID, callerID, userID, at) })
 		},
@@ -119,8 +137,6 @@ func Hooks(slot *HookSlot) addon.Hooks {
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropWorkspaceProjects(tx, teamID, workspaceID, userID, at) })
 		},
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
-			// A doc deleted (teamID 0) is told to its owner's teams from
-			// its pano.deleted event, the shares that named them gone.
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropPanoDocLinks(tx, teamID, docID) })
 		},
 	}
@@ -152,9 +168,7 @@ func (h hooks) dropping(tx *gorm.DB, teamID int64, fn func(tx *gorm.DB) error) e
 	if err := h.touch(tx, fn); err != nil {
 		return err
 	}
-	if teamID != 0 {
-		h.tell(tx, func(ctx context.Context, n Notifier) { n.PartsDropped(ctx, teamID) })
-	}
+	h.tell(tx, func(ctx context.Context, n Notifier) { n.PartsDropped(ctx, teamID) })
 	return nil
 }
 

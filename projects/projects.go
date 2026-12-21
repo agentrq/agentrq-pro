@@ -33,6 +33,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
 	"github.com/agentrq/agentrq-pro/projects/internal/workspacetools"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams"
 )
 
 // AddOn is the add-on as it registers.
@@ -56,15 +57,27 @@ var AddOn = addon.AddOn{
 // add-on is off too, and tell nobody until Build sets it.
 var hookSlot = &projectrepo.HookSlot{}
 
-func init() { addon.Register(AddOn) }
+// init registers the add-on, and its part in Teams' own changes on Teams'
+// hook list: Teams, which this package imports, registered first.
+func init() {
+	addon.Register(AddOn)
+	teams.AddHooks(projectrepo.TeamHooks(hookSlot))
+}
 
 // now is the clock license keys are checked by, checkLicense the check a
-// save makes, and cover the one the start makes; tests replace them.
+// save makes, cover the one the start makes, and teamsBuilt whether Teams
+// was built in this start; tests replace them.
 var (
 	now          = time.Now
 	checkLicense = license.Check
 	cover        = license.Cover
+	teamsBuilt   = teams.Built
 )
+
+// errTeamsOff is Build's answer when Teams was not built in this start: a
+// team's projects need its teams, members and shares, so the add-on stays
+// off, and the server starts without it. Its hooks still run.
+var errTeamsOff = fmt.Errorf("projects: the Teams add-on is off; turn Teams on (teams.enabled) for projects: %w", addon.ErrDependencyOff)
 
 // check refuses a block an admin may not save: a negative cap, or a license
 // key that is set and is not genuine, or not for this add-on. AgentRQ runs
@@ -134,7 +147,12 @@ func keysFor(own, server string) []string {
 	return keys
 }
 
+// build makes the add-on's parts once Teams is built and the license
+// covers it.
 func build(h addon.Host) (addon.Parts, error) {
+	if !teamsBuilt() {
+		return addon.Parts{}, errTeamsOff
+	}
 	cfg, err := projectconfig.Load(h.Config)
 	if err != nil {
 		return addon.Parts{}, err

@@ -96,7 +96,7 @@ func (p *Publisher) Publish(ctx context.Context, ev projectevent.Event) {
 		// The team's own, as its issue key: its projects show it.
 		name = "project.updated"
 	}
-	p.sendToTeam(ctx, ev.TeamID, addon.LiveEvent{Type: teamEventPrefix + name, TeamID: ev.TeamID, Payload: payload})
+	p.sendToTeam(ctx, ev.TeamID, addon.LiveEvent{Type: teamEventPrefix + name, Scope: ev.TeamID, Payload: payload})
 }
 
 // IssuesChanged tells each issue's team that it changed: one that moved
@@ -120,7 +120,7 @@ func (p *Publisher) IssuesChanged(ctx context.Context, issueIDs []int64) {
 			}
 			members[iss.TeamID] = ms
 		}
-		p.sendTo(ms, addon.LiveEvent{Type: teamEventPrefix + "issue.updated", TeamID: iss.TeamID,
+		p.sendTo(ms, addon.LiveEvent{Type: teamEventPrefix + "issue.updated", Scope: iss.TeamID,
 			Payload: map[string]string{"id": monoflake.ID(iss.ID).String(), "action": projectevent.ActionIssueUpdate.String()}})
 	}
 }
@@ -129,7 +129,7 @@ func (p *Publisher) IssuesChanged(ctx context.Context, issueIDs []int64) {
 // change naming no project, which every open project page of the team
 // reads again for.
 func (p *Publisher) PartsDropped(ctx context.Context, teamID int64) {
-	p.sendToTeam(ctx, teamID, addon.LiveEvent{Type: teamEventPrefix + "project.updated", TeamID: teamID,
+	p.sendToTeam(ctx, teamID, addon.LiveEvent{Type: teamEventPrefix + "project.updated", Scope: teamID,
 		Payload: map[string]string{"action": projectevent.ActionProjectPartsDrop.String()}})
 }
 
@@ -190,7 +190,7 @@ func (p *Publisher) ownerTeamsChanged(ctx context.Context, e addon.Event) {
 		return
 	}
 	for _, t := range teams {
-		p.sendToTeam(ctx, t.ID, addon.LiveEvent{Type: teamEventPrefix + "project.updated", TeamID: t.ID,
+		p.sendToTeam(ctx, t.ID, addon.LiveEvent{Type: teamEventPrefix + "project.updated", Scope: t.ID,
 			Payload: map[string]string{"action": e.Type}})
 	}
 }

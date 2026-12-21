@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addons/teams"
 	"gorm.io/gorm"
 )
 
@@ -133,7 +134,7 @@ func shortestPath(edges []projectmodel.IssueBlocker, from, to int64) []int64 {
 // row, as a member of the issue's team: ErrNotFound for an issue not in
 // it, ErrIssueBlockerTeam for a blocker not in it.
 func lockEdge(tx *gorm.DB, ch IssueChange, blockerID int64) (map[int64]projectmodel.Issue, error) {
-	if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+	if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 		return nil, err
 	}
 	if ch.IssueID == blockerID {

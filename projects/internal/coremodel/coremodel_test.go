@@ -45,7 +45,7 @@ func TestRowsMatchAgentRQsSchema(t *testing.T) {
 }
 
 func TestNames(t *testing.T) {
-	if (EventTrigger{}).TableName() != addon.TriggersTable || TriggerKind != "project" || TeamActivityPanoShared != "pano.shared" {
+	if (EventTrigger{}).TableName() != addon.TriggersTable || TriggerKind != "project" {
 		t.Error("a name moved")
 	}
 }
