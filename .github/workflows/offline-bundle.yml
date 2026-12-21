@@ -1,0 +1,150 @@
+name: Offline bundle
+
+# The offline bundle of agentrq-rp-pro (deploy/offline/README.md), for each
+# architecture, kept in ECR's agentrq/agentrq-rp-pro-offline: one tag per
+# version, holding both bundles. Built after this repository's release,
+# daily, and by hand. The daily run bundles agentrq-rp-pro:latest when its
+# version has no bundle yet, which also catches the images agentrq-rp's
+# releases build, with no token between the two repositories.
+#
+# It needs ECR_ENABLED, COSIGN_KMS_KEY and the AWS variables the release
+# uses. The job runs in the release environment, which only main may use:
+# its GPG_PRIVATE_KEY secret (and GPG_PASSPHRASE, if the key has one) adds a
+# GPG signature beside the cosign one.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The agentrq-rp-pro tag to bundle
+        default: latest
+      rebuild:
+        description: Build it again even if its version has a bundle
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-bundle
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  bundle:
+    name: Offline bundle
+    if: >-
+      vars.ECR_ENABLED == 'true' && vars.COSIGN_KMS_KEY != '' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pulls by digest: logged in, so Docker Hub's anonymous limit never
+      # stops one.
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Set up oras
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+
+      - name: Install skopeo
+        run: command -v skopeo >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q skopeo; }
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      # By digest from here on: :latest may move while this runs.
+      - name: Resolve the image
+        id: image
+        env:
+          TAG: ${{ inputs.tag || 'latest' }}
+          REBUILD: ${{ inputs.rebuild }}
+          TO: ${{ steps.ecr.outputs.registry }}/agentrq/agentrq-rp-pro-offline
+        run: |
+          [[ $TAG =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || { echo "::error::not a tag: $TAG"; exit 1; }
+          digest=$(docker buildx imagetools inspect "docker.io/agentrq/agentrq-rp-pro:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          from=docker://docker.io/agentrq/agentrq-rp-pro@$digest
+          version=$(skopeo inspect --override-os linux --override-arch amd64 "$from" | jq -r '.Labels["org.opencontainers.image.version"] // empty')
+          [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || { echo "::error::agentrq-rp-pro:$TAG has no version label"; exit 1; }
+          skip=false
+          if [ "$REBUILD" != true ] && oras manifest fetch --descriptor "$TO:$version" >/dev/null 2>&1; then
+            skip=true
+            echo "::notice::agentrq-rp-pro $version already has its offline bundle"
+          fi
+          printf 'from=%s\nversion=%s\nskip=%s\n' "$from" "$version" "$skip" >>"$GITHUB_OUTPUT"
+
+      - name: Import the GPG key
+        id: gpg
+        if: steps.image.outputs.skip != 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
+            echo "::warning::no GPG_PRIVATE_KEY in the release environment: the bundle is signed with cosign only"
+            exit 0
+          fi
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+          fpr=$(gpg --batch --with-colons --list-secret-keys 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+          echo "fpr=$fpr" >>"$GITHUB_OUTPUT"
+
+      # build.sh checks the image's signature with the KMS key first.
+      - name: Build
+        if: steps.image.outputs.skip != 'true'
+        env:
+          FROM: ${{ steps.image.outputs.from }}
+          KMS_KEY: ${{ vars.COSIGN_KMS_KEY }}
+          FPR: ${{ steps.gpg.outputs.fpr }}
+          BUILD_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          for arch in amd64 arm64; do
+            deploy/offline/build.sh --from "$FROM" --arch "$arch" --out dist --cosign-key "$KMS_KEY" ${FPR:+--gpg-key "$FPR"}
+          done
+
+      - name: Push to ECR
+        if: steps.image.outputs.skip != 'true'
+        env:
+          TO: ${{ steps.ecr.outputs.registry }}/agentrq/agentrq-rp-pro-offline
+          VERSION: ${{ steps.image.outputs.version }}
+          FROM: ${{ steps.image.outputs.from }}
+        run: |
+          cd dist
+          oras push "$TO:$VERSION" --artifact-type application/vnd.agentrq.offline-bundle.v1 \
+            --annotation "org.opencontainers.image.source=${FROM#docker://}" \
+            "agentrq-rp-pro-offline-$VERSION-amd64.tar.gz:application/gzip" \
+            "agentrq-rp-pro-offline-$VERSION-arm64.tar.gz:application/gzip"
+          {
+            echo "agentrq-rp-pro $VERSION offline bundles, from ${FROM#docker://}:"
+            echo '```'
+            cat ./*.sha256
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

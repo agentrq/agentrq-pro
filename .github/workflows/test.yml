@@ -42,10 +42,23 @@ jobs:
       # layout. The end-to-end run (deploy/test/e2e.sh) needs privileged
       # containers and a licence key, so it is run by hand.
       - name: shellcheck
-        run: shellcheck -x deploy/*.sh deploy/test/*.sh
+        run: shellcheck -x deploy/*.sh deploy/offline/*.sh deploy/test/*.sh
 
       - name: setup.sh in every layout
         run: deploy/test/render-test.sh
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install skopeo and podman
+        run: command -v skopeo >/dev/null && command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q skopeo podman; }
+
+      # Builds a bundle from an image made in the test, tampers with it in
+      # every way install.sh must refuse, and loads it into Podman.
+      - name: The offline bundle
+        run: deploy/test/offline-test.sh
+        env:
+          OFFLINE_TEST_ENGINE: podman
 
   test:
     name: Test and build

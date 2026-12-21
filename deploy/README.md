@@ -239,8 +239,18 @@ be read. To run an existing database under this kit, give its secrets with
 `--import-secrets FILE` (`JWT_SECRET`, `WORKSPACE_TOKEN_KEY`,
 `ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
 
+## With no internet access
+
+[`offline/`](offline/README.md) is the agentrq-rp-pro image as one signed
+file per architecture: `install.sh` checks its signature and every layer's
+SHA256, then loads it into Podman or Docker with nothing fetched. Give
+setup.sh the image it names with `--image`.
+
 ## Tests
 
+- `test/offline-test.sh` builds an offline bundle, tampers with it in every
+  way `install.sh` must refuse, and loads it. CI runs it on every pull
+  request.
 - `test/render-test.sh` runs setup.sh `--render` in every layout, as any
   user, and checks the files it writes and the answers it refuses. Where
   Docker's compose plugin is installed, it also checks that compose reads
