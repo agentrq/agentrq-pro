@@ -1,0 +1,122 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package handler
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	importsctrl "github.com/agentrq/agentrq-pro/imports/internal/controller"
+	"github.com/agentrq/agentrq-pro/imports/internal/entity"
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+)
+
+// fakeImports records what reaches the controller and answers with err.
+type fakeImports struct {
+	importsctrl.Controller
+	err   error
+	user  int64
+	body  []byte
+	calls int
+}
+
+func (f *fakeImports) Import(_ context.Context, user int64, gz []byte) (entity.Import, error) {
+	f.calls++
+	f.user, f.body = user, gz
+	if f.err != nil {
+		return entity.Import{}, f.err
+	}
+	return entity.Import{ID: 9, Status: entity.JobQueued, Counts: entity.Counts{Workspaces: 1, Tasks: 2}}, nil
+}
+
+var userText = monoflake.ID(42).String()
+
+// importApp mounts the add-on's routes on /api/v1, behind a stand-in for
+// the auth middleware, which the host's UserID reads.
+func importApp(f *fakeImports, user string) *fiber.App {
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("user_id", user)
+		return c.Next()
+	})
+	Routes(f, func(c fiber.Ctx) string {
+		id, _ := c.Locals("user_id").(string)
+		return id
+	})(app.Group("/api/v1"))
+	return app
+}
+
+func post(t *testing.T, app *fiber.App, body []byte) (*http.Response, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/account/import", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/gzip")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return resp, string(b)
+}
+
+func TestAnUploadIsAccepted(t *testing.T) {
+	f := &fakeImports{}
+	resp, body := post(t, importApp(f, userText), []byte{0x1f, 0x8b, 1})
+	if resp.StatusCode != http.StatusAccepted || resp.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("status %d, %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	want := `{"id":"` + monoflake.ID(9).String() + `","status":"queued","counts":{"workspaces":1,"tasks":2,"messages":0,"memories":0,"presets":0,"panoDocs":0,"settings":0}}`
+	if body != want {
+		t.Errorf("body = %s", body)
+	}
+	if f.user != 42 || !bytes.Equal(f.body, []byte{0x1f, 0x8b, 1}) {
+		t.Errorf("controller got %d, %v", f.user, f.body)
+	}
+}
+
+func TestNoSignedInPersonOwnsNothing(t *testing.T) {
+	f := &fakeImports{}
+	post(t, importApp(f, ""), nil)
+	if f.calls != 1 || f.user != 0 {
+		t.Errorf("calls %d as %d", f.calls, f.user)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	f := &fakeImports{err: &entity.ImportError{Status: 422, Message: "This file cannot be imported: a", Reasons: []string{"a"}}}
+	app := importApp(f, userText)
+	resp, body := post(t, app, nil)
+	if resp.StatusCode != 422 || body != `{"error":"This file cannot be imported: a","reasons":["a"]}` || resp.Header.Get("Retry-After") != "" {
+		t.Errorf("refused: %d %s", resp.StatusCode, body)
+	}
+
+	f.err = errors.New("database down")
+	if resp, body := post(t, app, nil); resp.StatusCode != 500 || body != `{"error":"Something went wrong on our side; try again later","reasons":[]}` {
+		t.Errorf("failing: %d %s", resp.StatusCode, body)
+	}
+	f.err = entity.ErrNotFound
+	if resp, _ := post(t, app, nil); resp.StatusCode != 404 {
+		t.Errorf("no account: %d", resp.StatusCode)
+	}
+}
+
+// Past the daily cap, Retry-After says when the next is taken.
+func TestTheDailyCapSaysWhenToRetry(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	f := &fakeImports{err: &entity.ImportError{Status: 429, Message: "You can import 2 times a day", RetryAt: now.Add(90 * time.Minute)}}
+	app := fiber.New()
+	h := &handler{imports: f, userID: func(fiber.Ctx) string { return userText }, now: func() time.Time { return now }}
+	app.Post("/api/v1/account/import", h.importAccount())
+	resp, body := post(t, app, nil)
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "5400" || body != `{"error":"You can import 2 times a day","reasons":[]}` {
+		t.Errorf("capped: %d %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), body)
+	}
+}

@@ -1,0 +1,62 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+-->
+
+# Imports: notes for maintainers
+
+> Read before changing the import endpoint, its jobs or its worker.
+
+A person uploads the `.json.gz` file core's Export my data downloads; it is
+checked at once and imported in the background into their account.
+
+- **Imports are an add-on**, using only AgentRQ's public `backend/addon`
+  package: its one table is `addon_imports_jobs`, its web part a component
+  in core's `accountDataParts` slot. Core owns every rule of what comes in:
+  `Host.CheckAccountImport` and `Host.ImportAccount`. Never check the file's
+  content here; hand it to core.
+- **One route, `POST /api/v1/account/import`**, whose body is the raw gzip.
+  Its checks run in this order, and a test pins each: gzip magic, the gzip
+  itself, 64 MiB unpacked (read through a `LimitReader` of the cap + 1, so a
+  gzip bomb is never inflated past it), one active job per account (409),
+  the daily cap (429 with `Retry-After`), then core's check. Only then is a
+  row written.
+- **Validation is synchronous; the write is not.** The request never runs
+  the import: a 4 MB upload can unpack to 64 MiB, and one transaction that
+  size must not hold a request open.
+- **The row keeps the upload as it came, gzipped**, never the unpacked JSON,
+  and drops it (`file` nil) once the job is done or failed. Reads that do not
+  run a job omit `file`.
+- **Two uploads at once:** both pass the 409 check, both insert, then each
+  reads the account's active jobs again; one whose id is not the smallest
+  deletes its own row and answers 409.
+- **Statuses are ints in the model and entity, words on the API**
+  (`queued`, `running`, `done`, `failed`), through switch mappers in
+  `mapper`. The ints are stored: never renumber or reuse one. The words are
+  the API's: never change one.
+- **The worker is cluster safe and survives restarts.** `Parts.Start` runs a
+  loop on every node, woken by a ticker of a few seconds and by a kick from
+  the node that queued a job. A claim takes the oldest job that is queued, or
+  running with `claimed_at` over 10 minutes old (its node died), by an
+  `UPDATE … WHERE id AND status AND attempts` as read: of nodes claiming at
+  once, one wins. Every write that ends a run is guarded the same way, so a
+  node whose claim was taken over writes nothing and emails nobody.
+- **`attempts` counts claims**, a crashed node's included. A failure of the
+  server's own goes back to `queued` while `attempts` is under 3, and waits
+  for the next tick; at 3 the job fails and the account is emailed. A run
+  cut short by a stop is queued again whatever its attempts.
+- **Endings:** done (counts JSON in `result`, an email with the counts),
+  refused (every reason in `result`, an email listing them and saying
+  nothing was imported), the account gone (`ErrNotFound`: failed, no email),
+  failed for good (an email saying nothing was imported). `result` is capped
+  by characters, not bytes.
+- **Telemetry:** `queued` at the endpoint; `imported`, `refused` and
+  `failed` as a job ends; a refusal by core's check at the endpoint counts
+  as `refused` too. Uploads refused before core's check count nothing.
+- **No hooks.** A job names only its account; core deletes nothing it
+  points at. Imported data never touches Teams or Projects.
+- **The daily cap counts job rows**, finished or not, made in the last 24
+  hours. Rows are never deleted, apart from a lost race's.
+- **The web part refuses a file over 4 MB before sending it**, the server's
+  body limit; the server's 413 is worded the same.

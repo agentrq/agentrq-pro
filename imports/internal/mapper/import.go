@@ -1,0 +1,94 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package mapper turns the imports add-on's entities into its API's JSON,
+// and its stored statuses into theirs.
+package mapper
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/agentrq/agentrq-pro/imports/internal/entity"
+	"github.com/agentrq/agentrq-pro/imports/internal/model"
+	"github.com/agentrq/agentrq-pro/imports/internal/view"
+	"github.com/mustafaturan/monoflake"
+)
+
+// The statuses as the API names them: these words never change.
+const (
+	StatusQueued  = "queued"
+	StatusRunning = "running"
+	StatusDone    = "done"
+	StatusFailed  = "failed"
+)
+
+// FromJobStatusModelToEntity reads a stored status. One it does not know,
+// which no release writes, reads as failed: the job is over for it.
+func FromJobStatusModelToEntity(s int16) entity.JobStatus {
+	switch s {
+	case model.JobQueued:
+		return entity.JobQueued
+	case model.JobRunning:
+		return entity.JobRunning
+	case model.JobDone:
+		return entity.JobDone
+	}
+	return entity.JobFailed
+}
+
+// FromJobStatusEntityToAPI names a status as the API does.
+func FromJobStatusEntityToAPI(s entity.JobStatus) string {
+	switch s {
+	case entity.JobQueued:
+		return StatusQueued
+	case entity.JobRunning:
+		return StatusRunning
+	case entity.JobDone:
+		return StatusDone
+	}
+	return StatusFailed
+}
+
+func fromCountsEntityToView(c entity.Counts) view.Counts {
+	return view.Counts{
+		Workspaces: c.Workspaces, Tasks: c.Tasks, Messages: c.Messages, Memories: c.Memories,
+		Presets: c.Presets, PanoDocs: c.PanoDocs, Settings: c.Settings,
+	}
+}
+
+// FromCountsEntityToJSON is what an import brought in, as a finished job
+// keeps it.
+func FromCountsEntityToJSON(c entity.Counts) string {
+	b, _ := json.Marshal(fromCountsEntityToView(c)) // ints only: it cannot fail
+	return string(b)
+}
+
+// FromImportEntityToHTTPResponse answers an upload the server took.
+func FromImportEntityToHTTPResponse(i entity.Import) []byte {
+	b, _ := json.Marshal(view.ImportResponse{
+		ID: monoflake.ID(i.ID).String(), Status: FromJobStatusEntityToAPI(i.Status), Counts: fromCountsEntityToView(i.Counts),
+	})
+	return b
+}
+
+// FromErrorToHTTPResponse answers an upload the server refused: an
+// *entity.ImportError with its status, message and reasons, an account that
+// is not there 404, and anything else 500, saying nothing of it.
+func FromErrorToHTTPResponse(err error) ([]byte, int) {
+	out, status := view.ErrorResponse{Error: "Something went wrong on our side; try again later", Reasons: []string{}}, http.StatusInternalServerError
+	var ie *entity.ImportError
+	switch {
+	case errors.As(err, &ie):
+		out.Error, status = ie.Message, ie.Status
+		if len(ie.Reasons) > 0 {
+			out.Reasons = ie.Reasons
+		}
+	case errors.Is(err, entity.ErrNotFound):
+		out.Error, status = "Your account was not found", http.StatusNotFound
+	}
+	b, _ := json.Marshal(out) // strings only: it cannot fail
+	return b, status
+}
