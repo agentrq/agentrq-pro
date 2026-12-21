@@ -23,6 +23,10 @@ keep a hot copy (the **follower**), ready to take over with one command.
 | With a hot standby | `--db leader --follower-addr B`: agentrq-rp-pro, Postgres | `--db follower`: Postgres following server 1; agentrq-rp-pro starts on `promote` |
 | External database | `--db external`: agentrq-rp-pro | |
 
+**On AWS**, run the image as is instead, with no server to set up: ECS on
+Fargate, RDS, S3 and Secrets Manager, from one CloudFormation stack or a
+Terraform module ([aws/README.md](aws/README.md)).
+
 ## What you need
 
 - A server with **Ubuntu** (or another apt-based system) and systemd, and

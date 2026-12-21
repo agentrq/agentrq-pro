@@ -1,0 +1,47 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+# An example deployment. Copy it, set the values, and keep the state in an
+# encrypted backend (S3 with SSE-KMS, say): no secret is in it, but the
+# names of every resource are.
+#
+#   export TF_VAR_rp_licence_key=$(cat agentrq-rp.key)
+#   terraform init && terraform apply
+
+terraform {
+  required_version = ">= 1.11"
+}
+
+provider "aws" {
+  region = "eu-west-1"
+}
+
+variable "rp_licence_key" {
+  type      = string
+  ephemeral = true
+}
+
+module "agentrq" {
+  # From GitHub, pinned to a release:
+  # source = "github.com/agentrq/agentrq-pro//deploy/aws/terraform?ref=v0.27.16"
+  source = "../"
+
+  domain         = "agentrq.example.com"
+  admin_email    = "admin@example.com"
+  image          = "docker.io/agentrq/agentrq-rp-pro:latest"
+  rp_licence_key = var.rp_licence_key
+
+  vpc_id             = "vpc-0123456789abcdef0"
+  public_subnet_ids  = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]
+  private_subnet_ids = ["subnet-0bbbbbbbbbbbbbbb1", "subnet-0bbbbbbbbbbbbbbb2"]
+  hosted_zone_id     = "Z0123456789ABCDEFGHIJ"
+}
+
+output "admin_console" {
+  value = module.agentrq.admin_console
+}
+
+output "load_balancer_dns_name" {
+  value = module.agentrq.load_balancer_dns_name
+}

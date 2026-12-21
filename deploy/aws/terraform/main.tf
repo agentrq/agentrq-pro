@@ -1,0 +1,695 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+# agentrq-rp-pro on AWS, as is: one ECS Fargate task behind a Network Load
+# Balancer, RDS for PostgreSQL, a private S3 bucket and Secrets Manager, the
+# same as ../cloudformation/agentrq-rp-pro.yaml. ../README.md says what each
+# part is for.
+
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  account      = data.aws_caller_identity.current.account_id
+  partition    = data.aws_partition.current.partition
+  region       = data.aws_region.current.region
+  log_group    = "/agentrq/${var.name}"
+  pro_licensed = var.pro_licence_edition != ""
+}
+
+# ---- one key for everything at rest: the bucket, the database, the secrets
+# and the logs.
+resource "aws_kms_key" "this" {
+  description         = "agentrq-rp-pro ${var.name}: the bucket, the database, the secrets, the logs"
+  enable_key_rotation = true
+  tags                = var.tags
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "TheAccountsIAMPolicies"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "TheLogGroup"
+        Effect    = "Allow"
+        Principal = { Service = "logs.${local.region}.amazonaws.com" }
+        Action    = ["kms:Encrypt*", "kms:Decrypt*", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"]
+        Resource  = "*"
+        Condition = {
+          ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:${local.partition}:logs:${local.region}:${local.account}:log-group:${local.log_group}" }
+        }
+      },
+    ]
+  })
+}
+
+resource "aws_kms_alias" "this" {
+  name          = "alias/agentrq-${var.name}"
+  target_key_id = aws_kms_key.this.key_id
+}
+
+# ---- the bucket: private, every link to a file is the server's, which
+# redirects to one signed for the moment.
+resource "aws_s3_bucket" "this" {
+  bucket_prefix = "${var.name}-"
+  tags          = var.tags
+}
+
+resource "aws_s3_bucket_public_access_block" "this" {
+  bucket                  = aws_s3_bucket.this.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_ownership_controls" "this" {
+  bucket = aws_s3_bucket.this.id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
+  bucket = aws_s3_bucket.this.id
+  rule {
+    bucket_key_enabled = true
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.this.arn
+    }
+  }
+}
+
+resource "aws_s3_bucket_versioning" "this" {
+  bucket = aws_s3_bucket.this.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "this" {
+  bucket = aws_s3_bucket.this.id
+  rule {
+    id     = "old-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "this" {
+  bucket = aws_s3_bucket.this.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "TLSOnly"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = [aws_s3_bucket.this.arn, "${aws_s3_bucket.this.arn}/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }]
+  })
+  depends_on = [aws_s3_bucket_public_access_block.this]
+}
+
+# ---- the secrets: the licence keys given, the rest made here. Each is
+# written once, as a write-only value: none is in the state or a plan.
+# agentrq keeps its own in its database from the first start: change one
+# later on /admin/config, not here.
+ephemeral "random_password" "db" {
+  length  = 40
+  special = false
+}
+
+ephemeral "random_password" "jwt" {
+  length  = 48
+  special = false
+}
+
+# Exactly 32 bytes: agentrq encrypts its settings with it.
+ephemeral "random_password" "workspace_token_key" {
+  length  = 32
+  special = false
+}
+
+ephemeral "random_password" "root_access_token" {
+  length  = 40
+  special = false
+}
+
+# Exactly 32 characters: the proxy refuses another length.
+ephemeral "random_password" "prometheus_token" {
+  length  = 32
+  special = false
+}
+
+locals {
+  secrets = {
+    rp-licence          = { description = "The agentrq-rp licence key.", env = "AGENTRQ_RP_LICENSE_KEY" }
+    db-password         = { description = "The database's password.", env = "AGENTRQ_POSTGRES_PASSWORD" }
+    jwt                 = { description = "agentrq-pro's JWT secret.", env = "AGENTRQ_AUTH_JWT_SECRET" }
+    workspace-token-key = { description = "agentrq-pro's workspace token key.", env = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY" }
+    root-access-token   = { description = "The admin console's root access token (https://app.<domain>/admin/login).", env = "AGENTRQ_AUTH_ROOT_ACCESS_TOKEN" }
+    prometheus-token    = { description = "The token for the /metrics/ paths.", env = "AGENTRQ_PROMETHEUS_TOKEN" }
+  }
+}
+
+resource "aws_secretsmanager_secret" "this" {
+  for_each    = local.secrets
+  name_prefix = "${var.name}/${each.key}-"
+  description = each.value.description
+  kms_key_id  = aws_kms_key.this.arn
+  tags        = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "rp_licence" {
+  secret_id                = aws_secretsmanager_secret.this["rp-licence"].id
+  secret_string_wo         = var.rp_licence_key
+  secret_string_wo_version = var.licence_version
+}
+
+# Not RDS's managed password: that rotates, and agentrq-pro reads its
+# password at start only.
+resource "aws_secretsmanager_secret_version" "db_password" {
+  secret_id                = aws_secretsmanager_secret.this["db-password"].id
+  secret_string_wo         = ephemeral.random_password.db.result
+  secret_string_wo_version = 1
+}
+
+resource "aws_secretsmanager_secret_version" "jwt" {
+  secret_id                = aws_secretsmanager_secret.this["jwt"].id
+  secret_string_wo         = ephemeral.random_password.jwt.result
+  secret_string_wo_version = 1
+}
+
+resource "aws_secretsmanager_secret_version" "workspace_token_key" {
+  secret_id                = aws_secretsmanager_secret.this["workspace-token-key"].id
+  secret_string_wo         = ephemeral.random_password.workspace_token_key.result
+  secret_string_wo_version = 1
+}
+
+resource "aws_secretsmanager_secret_version" "root_access_token" {
+  secret_id                = aws_secretsmanager_secret.this["root-access-token"].id
+  secret_string_wo         = ephemeral.random_password.root_access_token.result
+  secret_string_wo_version = 1
+}
+
+resource "aws_secretsmanager_secret_version" "prometheus_token" {
+  secret_id                = aws_secretsmanager_secret.this["prometheus-token"].id
+  secret_string_wo         = ephemeral.random_password.prometheus_token.result
+  secret_string_wo_version = 1
+}
+
+# With pro_licence_edition set: agentrq-pro's own licence key.
+resource "aws_secretsmanager_secret" "pro_licence" {
+  count       = local.pro_licensed ? 1 : 0
+  name_prefix = "${var.name}/pro-licence-"
+  description = "agentrq-pro's licence key."
+  kms_key_id  = aws_kms_key.this.arn
+  tags        = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "pro_licence" {
+  count                    = local.pro_licensed ? 1 : 0
+  secret_id                = aws_secretsmanager_secret.pro_licence[0].id
+  secret_string_wo         = var.pro_licence_key
+  secret_string_wo_version = var.licence_version
+}
+
+# ---- the network: the load balancer is the only way in. Its security group
+# stands for the clients, as AWS honours it with their addresses preserved.
+resource "aws_security_group" "load_balancer" {
+  name_prefix = "${var.name}-lb-"
+  description = "agentrq-rp-pro load balancer"
+  vpc_id      = var.vpc_id
+  tags        = var.tags
+}
+
+resource "aws_security_group" "task" {
+  name_prefix = "${var.name}-task-"
+  description = "agentrq-rp-pro task"
+  vpc_id      = var.vpc_id
+  tags        = var.tags
+}
+
+resource "aws_security_group" "database" {
+  name_prefix = "${var.name}-db-"
+  description = "agentrq-rp-pro database"
+  vpc_id      = var.vpc_id
+  tags        = var.tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "lb_https" {
+  security_group_id = aws_security_group.load_balancer.id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+  description       = "HTTPS"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "lb_http" {
+  security_group_id = aws_security_group.load_balancer.id
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  cidr_ipv4         = "0.0.0.0/0"
+  description       = "ACME HTTP-01 challenges, and a redirect to HTTPS"
+}
+
+resource "aws_vpc_security_group_egress_rule" "lb_to_task" {
+  security_group_id            = aws_security_group.load_balancer.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8081
+  referenced_security_group_id = aws_security_group.task.id
+  description                  = "the proxy"
+}
+
+resource "aws_vpc_security_group_egress_rule" "lb_to_probes" {
+  security_group_id            = aws_security_group.load_balancer.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9090
+  to_port                      = 9090
+  referenced_security_group_id = aws_security_group.task.id
+  description                  = "the proxy /readyz"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "task_from_lb" {
+  security_group_id            = aws_security_group.task.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8081
+  referenced_security_group_id = aws_security_group.load_balancer.id
+  description                  = "clients, through the load balancer: TLS on 8080, plain HTTP on 8081"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "task_probes_from_lb" {
+  security_group_id            = aws_security_group.task.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9090
+  to_port                      = 9090
+  referenced_security_group_id = aws_security_group.load_balancer.id
+  description                  = "health checks from the load balancer; never clients"
+}
+
+resource "aws_vpc_security_group_egress_rule" "task_out" {
+  security_group_id = aws_security_group.task.id
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+  description       = "ACME, the registry, S3, Secrets Manager, the database"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "database_from_task" {
+  security_group_id            = aws_security_group.database.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = aws_security_group.task.id
+  description                  = "the task"
+}
+
+# ---- the database
+resource "aws_db_subnet_group" "this" {
+  name_prefix = "${var.name}-"
+  description = "agentrq-rp-pro database"
+  subnet_ids  = var.private_subnet_ids
+  tags        = var.tags
+}
+
+resource "aws_db_parameter_group" "this" {
+  name_prefix = "${var.name}-"
+  description = "agentrq-rp-pro database"
+  family      = "postgres${var.db_engine_version}"
+  tags        = var.tags
+
+  parameter {
+    name  = "rds.force_ssl"
+    value = "1"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_db_instance" "this" {
+  identifier_prefix                   = "${var.name}-"
+  engine                              = "postgres"
+  engine_version                      = var.db_engine_version
+  instance_class                      = var.db_instance_class
+  db_name                             = "agentrq"
+  username                            = "agentrq"
+  password_wo                         = ephemeral.random_password.db.result
+  password_wo_version                 = 1
+  db_subnet_group_name                = aws_db_subnet_group.this.name
+  parameter_group_name                = aws_db_parameter_group.this.name
+  vpc_security_group_ids              = [aws_security_group.database.id]
+  publicly_accessible                 = false
+  multi_az                            = true
+  storage_type                        = "gp3"
+  allocated_storage                   = var.db_allocated_storage
+  max_allocated_storage               = var.db_max_allocated_storage
+  storage_encrypted                   = true
+  kms_key_id                          = aws_kms_key.this.arn
+  backup_retention_period             = 35
+  copy_tags_to_snapshot               = true
+  deletion_protection                 = true
+  auto_minor_version_upgrade          = true
+  enabled_cloudwatch_logs_exports     = ["postgresql"]
+  final_snapshot_identifier           = "${var.name}-final"
+  skip_final_snapshot                 = false
+  iam_database_authentication_enabled = false
+  tags                                = var.tags
+}
+
+# ---- the task
+resource "aws_cloudwatch_log_group" "this" {
+  name              = local.log_group
+  retention_in_days = var.log_retention_days
+  kms_key_id        = aws_kms_key.this.arn
+  tags              = var.tags
+}
+
+resource "aws_ecs_cluster" "this" {
+  name = var.name
+  tags = var.tags
+
+  setting {
+    name  = "containerInsights"
+    value = "enabled"
+  }
+}
+
+data "aws_iam_policy_document" "ecs_tasks" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account]
+    }
+  }
+}
+
+# Starts the task: pulls the image, writes its logs, reads its secrets.
+resource "aws_iam_role" "execution" {
+  name_prefix        = "${var.name}-exec-"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  tags               = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "execution_secrets" {
+  name = "secrets"
+  role = aws_iam_role.execution.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = concat([for s in aws_secretsmanager_secret.this : s.arn], aws_secretsmanager_secret.pro_licence[*].arn)
+      },
+      {
+        Effect   = "Allow"
+        Action   = "kms:Decrypt"
+        Resource = aws_kms_key.this.arn
+      },
+    ]
+  })
+}
+
+# What the proxy and agentrq-pro do as themselves: the bucket, and no more.
+resource "aws_iam_role" "task" {
+  name_prefix        = "${var.name}-task-"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+  tags               = var.tags
+}
+
+resource "aws_iam_role_policy" "task_bucket" {
+  name = "bucket"
+  role = aws_iam_role.task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = "${aws_s3_bucket.this.arn}/*"
+      },
+      # So a missing object is a 404, not a 403.
+      {
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = aws_s3_bucket.this.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource = aws_kms_key.this.arn
+      },
+    ]
+  })
+}
+
+locals {
+  environment = concat([
+    # The proxy
+    { name = "AGENTRQ_RP_DOMAIN", value = var.domain },
+    { name = "AGENTRQ_RP_HTTP_ADDR", value = ":8081" },
+    { name = "AGENTRQ_RP_CERT_SOURCE", value = "s3://${aws_s3_bucket.this.id}" },
+    { name = "AGENTRQ_RP_S3_REGION", value = local.region },
+    { name = "AGENTRQ_RP_ACME_EMAIL", value = var.admin_email },
+    { name = "AGENTRQ_RP_ACME_DIRECTORY", value = var.acme_directory },
+    # agentrq-pro: the proxy sets its port, cluster mode, SSL off and the
+    # trusted proxy itself.
+    { name = "ENV", value = "production" },
+    { name = "AGENTRQ_BASE_URL", value = "https://app.${var.domain}" },
+    { name = "AGENTRQ_COOKIE_SECURE", value = "true" },
+    { name = "AGENTRQ_STORAGE_DIR", value = "/_storage" },
+    { name = "AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", value = "true" },
+    { name = "AGENTRQ_PROMETHEUS_ENABLED", value = "true" },
+    { name = "AGENTRQ_SQLITE_ENABLED", value = "false" },
+    { name = "AGENTRQ_POSTGRES_ENABLED", value = "true" },
+    { name = "AGENTRQ_POSTGRES_HOST", value = aws_db_instance.this.address },
+    { name = "AGENTRQ_POSTGRES_PORT", value = tostring(aws_db_instance.this.port) },
+    { name = "AGENTRQ_POSTGRES_USER", value = "agentrq" },
+    { name = "AGENTRQ_POSTGRES_DBNAME", value = "agentrq" },
+    { name = "AGENTRQ_POSTGRES_SSL_MODE", value = "verify-full" },
+    { name = "AGENTRQ_POSTGRES_SSL_ROOT_CERT", value = "/etc/ssl/certs/aws-rds-global-bundle.pem" },
+    # S3 at AWS's own endpoint, with the task role's credentials.
+    { name = "AGENTRQ_S3_REGION", value = local.region },
+    { name = "AGENTRQ_S3_BUCKET", value = aws_s3_bucket.this.id },
+    { name = "AGENTRQ_SKILLS_STORAGE", value = "s3" },
+    { name = "AGENTRQ_ARTIFACTS_STORAGE", value = "s3" },
+    { name = "AGENTRQ_PANO_STORAGE", value = "s3" },
+    { name = "AGENTRQ_HOOKS_STORAGE", value = "s3" },
+    ], local.pro_licensed ? [
+    { name = "AGENTRQ_LICENSE_EDITION", value = var.pro_licence_edition },
+  ] : [])
+
+  container_secrets = concat(
+    [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = s.arn }],
+    [for s in aws_secretsmanager_secret.pro_licence : { name = "AGENTRQ_LICENSE_KEY", valueFrom = s.arn }],
+  )
+}
+
+resource "aws_ecs_task_definition" "this" {
+  family                   = var.name
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.task_cpu
+  memory                   = var.task_memory
+  execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.task.arn
+  tags                     = var.tags
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = var.cpu_architecture
+  }
+
+  container_definitions = jsonencode([{
+    name      = "agentrq"
+    image     = var.image
+    essential = true
+    # The proxy drains (about 35 s), then agentrq-pro stops (about 15 s).
+    stopTimeout = 120
+    portMappings = [
+      { containerPort = 8080, protocol = "tcp", name = "https" },
+      { containerPort = 8081, protocol = "tcp", name = "http" },
+      { containerPort = 9090, protocol = "tcp", name = "probes" },
+    ]
+    healthCheck = {
+      command     = ["CMD", "/agentrq-rp", "health"]
+      interval    = 10
+      timeout     = 5
+      retries     = 3
+      startPeriod = 120
+    }
+    ulimits = [{ name = "nofile", softLimit = 1048576, hardLimit = 1048576 }]
+    # The deploy kit's tuning.yaml: many long-lived connections, and a
+    # reconnect of every client at once after a restart.
+    systemControls = [
+      { namespace = "net.core.somaxconn", value = "8192" },
+      { namespace = "net.ipv4.tcp_max_syn_backlog", value = "8192" },
+      { namespace = "net.ipv4.ip_local_port_range", value = "10240 65535" },
+      { namespace = "net.ipv4.tcp_tw_reuse", value = "1" },
+      { namespace = "net.ipv4.tcp_fin_timeout", value = "15" },
+      { namespace = "net.ipv4.tcp_keepalive_time", value = "120" },
+      { namespace = "net.ipv4.tcp_keepalive_intvl", value = "15" },
+      { namespace = "net.ipv4.tcp_keepalive_probes", value = "4" },
+    ]
+    environment = local.environment
+    secrets     = local.container_secrets
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.this.name
+        awslogs-region        = local.region
+        awslogs-stream-prefix = "agentrq"
+      }
+    }
+  }])
+
+  # The secrets have their values before the task can read them.
+  depends_on = [
+    aws_secretsmanager_secret_version.rp_licence,
+    aws_secretsmanager_secret_version.pro_licence,
+    aws_secretsmanager_secret_version.db_password,
+    aws_secretsmanager_secret_version.jwt,
+    aws_secretsmanager_secret_version.workspace_token_key,
+    aws_secretsmanager_secret_version.root_access_token,
+    aws_secretsmanager_secret_version.prometheus_token,
+  ]
+}
+
+# ---- the load balancer: TCP through, the client's address kept.
+resource "aws_lb" "this" {
+  name_prefix                      = substr(var.name, 0, 6)
+  load_balancer_type               = "network"
+  internal                         = false
+  subnets                          = var.public_subnet_ids
+  security_groups                  = [aws_security_group.load_balancer.id]
+  enable_cross_zone_load_balancing = true
+  tags                             = var.tags
+}
+
+locals {
+  target_ports = { https = 8080, http = 8081 }
+  listen_ports = { https = 443, http = 80 }
+}
+
+resource "aws_lb_target_group" "this" {
+  for_each             = local.target_ports
+  name_prefix          = substr("${each.key}-", 0, 6)
+  target_type          = "ip"
+  protocol             = "TCP"
+  port                 = each.value
+  vpc_id               = var.vpc_id
+  preserve_client_ip   = "true"
+  deregistration_delay = 60
+  tags                 = var.tags
+
+  health_check {
+    protocol            = "HTTP"
+    port                = "9090"
+    path                = "/readyz"
+    interval            = 10
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_lb_listener" "this" {
+  for_each          = local.listen_ports
+  load_balancer_arn = aws_lb.this.arn
+  protocol          = "TCP"
+  port              = each.value
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.this[each.key].arn
+  }
+}
+
+# One task, never two: a second agentrq-pro on the database is one its proxy
+# cannot reach, and neither is ready. An update stops the old task before it
+# starts the new one.
+resource "aws_ecs_service" "this" {
+  name                               = var.name
+  cluster                            = aws_ecs_cluster.this.id
+  task_definition                    = aws_ecs_task_definition.this.arn
+  launch_type                        = "FARGATE"
+  platform_version                   = "LATEST"
+  desired_count                      = 1
+  deployment_minimum_healthy_percent = 0
+  deployment_maximum_percent         = 100
+  health_check_grace_period_seconds  = 300
+  enable_execute_command             = false
+  propagate_tags                     = "SERVICE"
+  tags                               = var.tags
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  network_configuration {
+    assign_public_ip = false
+    subnets          = var.private_subnet_ids
+    security_groups  = [aws_security_group.task.id]
+  }
+
+  dynamic "load_balancer" {
+    for_each = local.target_ports
+    content {
+      container_name   = "agentrq"
+      container_port   = load_balancer.value
+      target_group_arn = aws_lb_target_group.this[load_balancer.key].arn
+    }
+  }
+
+  depends_on = [aws_lb_listener.this]
+}
+
+# ---- DNS, given a hosted zone
+resource "aws_route53_record" "this" {
+  for_each = var.hosted_zone_id == null ? toset([]) : toset(["app", "mcp"])
+  zone_id  = var.hosted_zone_id
+  name     = "${each.key}.${var.domain}"
+  type     = "A"
+
+  alias {
+    name                   = aws_lb.this.dns_name
+    zone_id                = aws_lb.this.zone_id
+    evaluate_target_health = false
+  }
+}
