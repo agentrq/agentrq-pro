@@ -187,6 +187,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -239,6 +240,7 @@ jobs:
 
       - name: Build and push
         if: steps.rp.outputs.skip != 'true'
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: rp-pro
@@ -257,6 +259,33 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:${{ steps.rp.outputs.version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:${{ steps.rp.outputs.pro_version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro:latest
+
+      # ECR_ENABLED=true (a repository variable) also copies the image just
+      # pushed, by digest, to the agentrq-rp-pro repository of AWS_REGION's
+      # ECR, as agentrq-rp's release does. AWS is signed in to by OIDC as
+      # AWS_ROLE_ARN, a role that trusts this repository's tags and may push
+      # there: no AWS key is stored here.
+      - name: Sign in to AWS
+        if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to ECR
+        if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Copy to ECR
+        if: steps.rp.outputs.skip != 'true' && vars.ECR_ENABLED == 'true'
+        env:
+          FROM: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/agentrq-rp-pro@${{ steps.push.outputs.digest }}
+          TO: ${{ steps.ecr.outputs.registry }}/agentrq-rp-pro
+          VERSION: ${{ steps.rp.outputs.version }}
+          PRO_VERSION: ${{ steps.rp.outputs.pro_version }}
+        run: |
+          docker buildx imagetools create -t "$TO:$VERSION" -t "$TO:$PRO_VERSION" -t "$TO:latest" "$FROM"
 
       - name: Say what shipped
         if: steps.rp.outputs.skip != 'true'
