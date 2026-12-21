@@ -512,8 +512,8 @@ func TestIssueBlockerQueryPlans(t *testing.T) {
 			name, index, sql string
 			vars             []any
 		}{
-			{"blocks", "idx_issue_blockers_blocker_id", "SELECT issue_id FROM addon_projects_issue_blockers WHERE blocker_id = ?", []any{is[3]}},
-			{"a page's open blockers", "issue_blockers_pkey", openBlockerRows,
+			{"blocks", "idx_addon_projects_issue_blockers_blocker_id", "SELECT issue_id FROM addon_projects_issue_blockers WHERE blocker_id = ?", []any{is[3]}},
+			{"a page's open blockers", "addon_projects_issue_blockers_pkey", openBlockerRows,
 				[]any{[]int64{is[1], is[2], is[3]}, projectmodel.OpenIssueStatuses, MaxOpenBlockerNumbers}},
 		} {
 			// A few rows make any plan a scan: with scans priced out, the
