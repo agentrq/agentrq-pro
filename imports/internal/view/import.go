@@ -28,7 +28,15 @@ type ImportResponse struct {
 
 // ErrorResponse answers an upload the server refused: why, and every
 // problem the file has.
+// It has the shape of every refusal of the server's API, with the reasons
+// beside it.
 type ErrorResponse struct {
-	Error   string   `json:"error"`
-	Reasons []string `json:"reasons"`
+	Error   ErrorBody `json:"error"`
+	Reasons []string  `json:"reasons"`
+}
+
+// ErrorBody is the server's sentence for the person, and its HTTP status.
+type ErrorBody struct {
+	Message string `json:"message"`
+	Code    int    `json:"code"`
 }

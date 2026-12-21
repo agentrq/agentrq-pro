@@ -48,10 +48,10 @@ func TestErrors(t *testing.T) {
 		body   string
 	}{
 		{&entity.ImportError{Status: 422, Message: "This file cannot be imported", Reasons: []string{"a", "b"}}, 422,
-			`{"error":"This file cannot be imported","reasons":["a","b"]}`},
-		{fmt.Errorf("wrapped: %w", &entity.ImportError{Status: 409, Message: "busy"}), 409, `{"error":"busy","reasons":[]}`},
-		{entity.ErrNotFound, 404, `{"error":"Your account was not found","reasons":[]}`},
-		{errors.New("database down"), 500, `{"error":"Something went wrong on our side; try again later","reasons":[]}`},
+			`{"error":{"message":"This file cannot be imported","code":422},"reasons":["a","b"]}`},
+		{fmt.Errorf("wrapped: %w", &entity.ImportError{Status: 409, Message: "busy"}), 409, `{"error":{"message":"busy","code":409},"reasons":[]}`},
+		{entity.ErrNotFound, 404, `{"error":{"message":"Your account was not found","code":404},"reasons":[]}`},
+		{errors.New("database down"), 500, `{"error":{"message":"Something went wrong on our side; try again later","code":500},"reasons":[]}`},
 	} {
 		b, status := FromErrorToHTTPResponse(c.err)
 		if status != c.status || string(b) != c.body {

@@ -16,6 +16,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,6 +66,7 @@ type Repository interface {
 	ClaimJob(ctx context.Context, now, staleBefore time.Time) (model.Job, bool, error)
 	FinishJob(ctx context.Context, id int64, attempts int, status int16, result string, now time.Time) (bool, error)
 	RequeueJob(ctx context.Context, id int64, attempts int, now time.Time) (bool, error)
+	HeartbeatJob(ctx context.Context, id int64, attempts int, now time.Time) error
 }
 
 // The add-on's telemetry actions.
@@ -132,6 +134,7 @@ func (c *controller) Import(ctx context.Context, userID int64, gz []byte) (entit
 	}
 	file, err := unpack(gz)
 	if err != nil {
+		c.count(ctx, ActionRefused, userID, "human")
 		return entity.Import{}, err
 	}
 	if active, err := c.repo.ActiveJobIDs(ctx, userID); err != nil {
@@ -156,10 +159,12 @@ func (c *controller) Import(ctx context.Context, userID int64, gz []byte) (entit
 	if err := c.repo.CreateJob(ctx, j); err != nil {
 		return entity.Import{}, err
 	}
-	// Two uploads at once both found no active job: the one with the
-	// smaller id stays, and this one goes.
+	// Two uploads at once both found no active job. This one goes when
+	// any other is there now: at worst both go, and the person tries
+	// again; a file is never imported twice. Ids alone cannot decide, as
+	// the nodes' clocks may differ.
 	active, err := c.repo.ActiveJobIDs(ctx, userID)
-	if err == nil && len(active) > 0 && active[0] < j.ID {
+	if err == nil && slices.ContainsFunc(active, func(id int64) bool { return id != j.ID }) {
 		err = busy()
 	}
 	if err != nil {

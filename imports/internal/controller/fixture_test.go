@@ -130,6 +130,13 @@ func (r *repo) RequeueJob(ctx context.Context, id int64, attempts int, now time.
 	return r.Repository.RequeueJob(ctx, id, attempts, now)
 }
 
+func (r *repo) HeartbeatJob(ctx context.Context, id int64, attempts int, now time.Time) error {
+	if err := r.err("HeartbeatJob"); err != nil {
+		return err
+	}
+	return r.Repository.HeartbeatJob(ctx, id, attempts, now)
+}
+
 func (r *repo) job(t *testing.T, id int64) model.Job {
 	t.Helper()
 	var j model.Job

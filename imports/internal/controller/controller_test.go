@@ -71,7 +71,7 @@ func TestAnUploadThatIsNotAnExportGzipIsRefused(t *testing.T) {
 			t.Errorf("%s: %+v", name, ie)
 		}
 	}
-	if js := r.repo.jobs(t); len(js) != 0 || len(r.server.actions()) != 0 {
+	if js := r.repo.jobs(t); len(js) != 0 || !slices.Equal(r.server.actions(), slices.Repeat([]string{"refused/human"}, 5)) {
 		t.Errorf("stored %v, counted %v", js, r.server.actions())
 	}
 }
@@ -145,13 +145,25 @@ func TestTwoUploadsAtOnce(t *testing.T) {
 		t.Errorf("counted %v", r.server.actions())
 	}
 
-	// The one with the smaller id stays.
+	// Ids cannot say which came first, as the nodes' clocks may differ:
+	// the earlier steps back too when it sees the later, and both go.
 	if err := r.repo.db.Model(&model.Job{}).Where("id = 5").Update("id", 50).Error; err != nil {
 		t.Fatal(err)
 	}
 	r.repo.active = [][]int64{nil}
-	if imp, err := r.Import(ctx, owner, gz(t, export)); err != nil || imp.ID != 12 {
-		t.Errorf("the earlier = %+v, %v", imp, err)
+	if _, err := r.Import(ctx, owner, gz(t, export)); importError(t, err).Status != 409 {
+		t.Errorf("the earlier = %v", err)
+	}
+	if js := r.repo.jobs(t); len(js) != 1 || js[0].ID != 50 {
+		t.Errorf("jobs = %+v", js)
+	}
+	// Alone, it stays.
+	if err := r.repo.DeleteJob(ctx, 50); err != nil {
+		t.Fatal(err)
+	}
+	r.repo.active = [][]int64{nil}
+	if imp, err := r.Import(ctx, owner, gz(t, export)); err != nil || imp.ID == 0 {
+		t.Errorf("alone = %+v, %v", imp, err)
 	}
 
 	// The second read failing drops the row it made too, and says so if
@@ -161,7 +173,7 @@ func TestTwoUploadsAtOnce(t *testing.T) {
 	if _, err := r.Import(ctx, owner+1, gz(t, export)); !errors.Is(err, errDown) {
 		t.Errorf("unreadable = %v", err)
 	}
-	if n := len(r.repo.jobs(t)); n != 2 {
+	if n := len(r.repo.jobs(t)); n != 1 {
 		t.Errorf("%d jobs", n)
 	}
 	r.repo.active = [][]int64{nil}

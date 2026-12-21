@@ -27,7 +27,7 @@ export async function importAccountData(file) {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
     const fallback = res.status === 413 ? TOO_LARGE : 'Failed to import your data'
-    const err = new Error(typeof body?.error === 'string' ? body.error : fallback)
+    const err = new Error(body?.error?.message || fallback)
     err.status = res.status
     err.reasons = Array.isArray(body?.reasons) ? body.reasons : []
     const wait = Number(res.headers.get('Retry-After'))

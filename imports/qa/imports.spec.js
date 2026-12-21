@@ -43,7 +43,7 @@ test('an account\'s export comes into another account', async ({ page, browser, 
   // A plain JSON file is refused at once, saying what to upload.
   const plain = await other.request.post(`${API}/account/import`, { data: '{"version":1}', headers: { 'Content-Type': 'application/json' } })
   expect(plain.status()).toBe(422)
-  expect((await plain.json()).error).toBe('Upload the .json.gz file that Export my data downloads')
+  expect((await plain.json()).error.message).toBe('Upload the .json.gz file that Export my data downloads')
 
   // And on the page, under Export my data.
   await other.goto('/settings?tab=profile')

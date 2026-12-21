@@ -38,7 +38,8 @@ checked at once and imported in the background into their account.
 - **The worker is cluster safe and survives restarts.** `Parts.Start` runs a
   loop on every node, woken by a ticker of a few seconds and by a kick from
   the node that queued a job. A claim takes the oldest job that is queued, or
-  running with `claimed_at` over 10 minutes old (its node died), by an
+  running with `claimed_at` over 5 minutes old (its node died: a running
+  job's node moves `claimed_at` every minute), by an
   `UPDATE … WHERE id AND status AND attempts` as read: of nodes claiming at
   once, one wins. Every write that ends a run is guarded the same way, so a
   node whose claim was taken over writes nothing and emails nobody.
@@ -53,10 +54,14 @@ checked at once and imported in the background into their account.
   by characters, not bytes.
 - **Telemetry:** `queued` at the endpoint; `imported`, `refused` and
   `failed` as a job ends; a refusal by core's check at the endpoint counts
-  as `refused` too. Uploads refused before core's check count nothing.
+  as `refused` too, as does an upload that is not gzip or unpacks too large.
 - **No hooks.** A job names only its account; core deletes nothing it
   points at. Imported data never touches Teams or Projects.
 - **The daily cap counts job rows**, finished or not, made in the last 24
   hours. Rows are never deleted, apart from a lost race's.
+- **Two uploads at once:** each inserts its row, then reads the account's
+  active jobs, and drops its own when any other is there. Ids cannot pick
+  a winner, since nodes' clocks differ: at worst both are refused, never
+  both imported.
 - **The web part refuses a file over 4 MB before sending it**, the server's
   body limit; the server's 413 is worded the same.

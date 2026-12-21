@@ -52,19 +52,19 @@ Content-Type: application/gzip
 | Status | Body | When |
 |---|---|---|
 | `202` | `{"id", "status": "queued", "counts": {"workspaces", "tasks", "messages", "memories", "presets", "panoDocs", "settings"}}` | Checked and queued; `counts` is what it will bring in. |
-| `422` | `{"error", "reasons": []}` | Not gzip, a corrupt gzip, or more than 64 MiB unpacked. |
-| `422` | `{"error", "reasons": ["…", …]}` | The file, or the account, has problems: `reasons` lists every one. |
-| `409` | `{"error", "reasons": []}` | The account has an import queued or running. |
-| `429` | `{"error", "reasons": []}`, `Retry-After` | The account reached `maxImportsPerDay`; `Retry-After` is the seconds until the next is taken. |
-| `404` | `{"error", "reasons": []}` | The account is gone. |
+| `422` | `{"error": {"message", "code"}, "reasons": []}` | Not gzip, a corrupt gzip, or more than 64 MiB unpacked. |
+| `422` | `{"error": {"message", "code"}, "reasons": ["…", …]}` | The file, or the account, has problems: `reasons` lists every one. |
+| `409` | `{"error": {"message", "code"}, "reasons": []}` | The account has an import queued or running. |
+| `429` | `{"error": {"message", "code"}, "reasons": []}`, `Retry-After` | The account reached `maxImportsPerDay`; `Retry-After` is the seconds until the next is taken. |
+| `404` | `{"error": {"message", "code"}, "reasons": []}` | The account is gone. |
 
 A job's `status` is `queued`, `running`, `done` or `failed`; these words never change.
 
 ## Behaviour
 
-- **One import at a time per account.** A second upload while one is queued or running is refused with 409. Two uploads at the very same moment are both checked, and the later is dropped and refused.
+- **One import at a time per account.** A second upload while one is queued or running is refused with 409. Two uploads at the very same moment are both checked; each steps back when it sees the other, so at worst both are refused and the person tries again. A file is never imported twice.
 - **The daily cap** counts the imports an account started in the last 24 hours, finished or not. An upload refused at once is not counted.
-- **The work survives restarts, and any instance does it.** Each instance looks for queued imports every few seconds, and the one that took the upload is woken at once. Of instances reaching for the same import, one gets it. An import whose instance stopped mid-way is taken by another after 10 minutes.
+- **The work survives restarts, and any instance does it.** Each instance looks for queued imports every few seconds, and the one that took the upload is woken at once. Of instances reaching for the same import, one gets it. A running import is kept by its instance's heartbeat every minute; one whose instance stopped mid-way is taken by another 5 minutes after its last heartbeat. Nothing of it was written, as an import is one transaction.
 - **A failure of the server's own is tried 3 times** in all, a few seconds apart. Then the import fails, and the account is emailed that nothing was imported.
 - **Emails** are plain text: done, with the counts; refused, with every reason and that nothing was imported; failed, saying nothing was imported. They are sent when the server sends email. An account deleted before its import ran is sent nothing.
 - **The upload is kept only until its import ends**, done or failed; the job's row stays, with what came in or why it failed, so the daily cap can count it.

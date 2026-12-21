@@ -94,12 +94,12 @@ func TestRefusals(t *testing.T) {
 	f := &fakeImports{err: &entity.ImportError{Status: 422, Message: "This file cannot be imported: a", Reasons: []string{"a"}}}
 	app := importApp(f, userText)
 	resp, body := post(t, app, nil)
-	if resp.StatusCode != 422 || body != `{"error":"This file cannot be imported: a","reasons":["a"]}` || resp.Header.Get("Retry-After") != "" {
+	if resp.StatusCode != 422 || body != `{"error":{"message":"This file cannot be imported: a","code":422},"reasons":["a"]}` || resp.Header.Get("Retry-After") != "" {
 		t.Errorf("refused: %d %s", resp.StatusCode, body)
 	}
 
 	f.err = errors.New("database down")
-	if resp, body := post(t, app, nil); resp.StatusCode != 500 || body != `{"error":"Something went wrong on our side; try again later","reasons":[]}` {
+	if resp, body := post(t, app, nil); resp.StatusCode != 500 || body != `{"error":{"message":"Something went wrong on our side; try again later","code":500},"reasons":[]}` {
 		t.Errorf("failing: %d %s", resp.StatusCode, body)
 	}
 	f.err = entity.ErrNotFound
@@ -116,7 +116,7 @@ func TestTheDailyCapSaysWhenToRetry(t *testing.T) {
 	h := &handler{imports: f, userID: func(fiber.Ctx) string { return userText }, now: func() time.Time { return now }}
 	app.Post("/api/v1/account/import", h.importAccount())
 	resp, body := post(t, app, nil)
-	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "5400" || body != `{"error":"You can import 2 times a day","reasons":[]}` {
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "5400" || body != `{"error":{"message":"You can import 2 times a day","code":429},"reasons":[]}` {
 		t.Errorf("capped: %d %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), body)
 	}
 }

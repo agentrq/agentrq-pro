@@ -114,6 +114,13 @@ func (r *repository) RequeueJob(ctx context.Context, id int64, attempts int, now
 }
 
 // claimed writes set on a job still running under the claim attempts names.
+// HeartbeatJob says j's node is still running it, while j is still its
+// claim.
+func (r *repository) HeartbeatJob(ctx context.Context, id int64, attempts int, now time.Time) error {
+	_, err := r.claimed(ctx, id, attempts, map[string]any{"claimed_at": now})
+	return err
+}
+
 func (r *repository) claimed(ctx context.Context, id int64, attempts int, set map[string]any) (bool, error) {
 	res := r.conn(ctx).Model(&model.Job{}).Where("id = ? AND status = ? AND attempts = ?", id, model.JobRunning, attempts).Updates(set)
 	return res.RowsAffected > 0, res.Error

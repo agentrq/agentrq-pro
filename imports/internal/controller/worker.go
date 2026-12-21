@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -22,9 +23,10 @@ const (
 	// tick is how often the worker looks for a job by default: one queued
 	// on another node, or left behind by a node that died.
 	tick = 5 * time.Second
-	// staleAfter is how long a running job may go before another node
-	// takes it: its node died.
-	staleAfter = 10 * time.Minute
+	// staleAfter is how long a running job may go without its node's
+	// heartbeat before another node takes it: its node died, and with it
+	// the import's transaction, so nothing of it was written.
+	staleAfter = 5 * time.Minute
 	// maxAttempts is how many times a job is run before it fails for good.
 	maxAttempts = 3
 	// maxResultChars caps a finished job's result.
@@ -151,9 +153,37 @@ func (c *controller) run(ctx context.Context, j model.Job) bool {
 	return true
 }
 
-// importJob unpacks j's file and brings it in. A refusal, the server's or
-// the file's own, is an *entity.ImportError with every reason.
+// heartbeat is how often a running job's node says it is still at it, well
+// inside staleAfter, so no other node runs it again meanwhile.
+var heartbeat = time.Minute
+
+// beat keeps j claimed until done is closed.
+func (c *controller) beat(ctx context.Context, j model.Job, done <-chan struct{}) {
+	t := time.NewTicker(heartbeat)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if err := c.repo.HeartbeatJob(ctx, j.ID, j.Attempts, c.now().UTC()); err != nil {
+				zlog.Warn().Err(err).Int64("jobID", j.ID).Msg("[imports] failed to keep an import claimed")
+			}
+		}
+	}
+}
+
+// importJob unpacks j's file and brings it in, keeping it claimed while it
+// runs. A refusal, the server's or the file's own, is an
+// *entity.ImportError with every reason.
 func (c *controller) importJob(ctx context.Context, j model.Job) (entity.Counts, error) {
+	done := make(chan struct{})
+	var beating sync.WaitGroup
+	beating.Go(func() { c.beat(context.WithoutCancel(ctx), j, done) })
+	defer func() {
+		close(done)
+		beating.Wait()
+	}()
 	file, err := unpack(j.File)
 	if err != nil {
 		ie := err.(*entity.ImportError)

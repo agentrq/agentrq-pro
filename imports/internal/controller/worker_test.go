@@ -168,6 +168,31 @@ func TestAStopRequeuesTheJob(t *testing.T) {
 	}
 }
 
+// A long import keeps its job claimed, so no other node takes it as one a
+// dead node left; a heartbeat that fails is logged and the import goes on.
+func TestALongImportKeepsItsJobClaimed(t *testing.T) {
+	defer func(d time.Duration) { heartbeat = d }(heartbeat)
+	heartbeat = time.Millisecond
+	r := newRig(t, Settings{})
+	j := model.Job{ID: 9, UserID: owner, Status: model.JobQueued, File: gz(t, export), CreatedAt: t0, UpdatedAt: t0}
+	if err := r.repo.CreateJob(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	r.server.importing = func(context.Context) {
+		r.clock.add(time.Hour)
+		later := r.clock.now().UTC()
+		for r.repo.job(t, 9).ClaimedAt == nil || !r.repo.job(t, 9).ClaimedAt.Equal(later) {
+			time.Sleep(time.Millisecond)
+		}
+		r.repo.failOn("HeartbeatJob", errDown)
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.work(context.Background())
+	if j := r.repo.job(t, 9); j.Status != model.JobDone {
+		t.Errorf("job = %+v", j)
+	}
+}
+
 func TestWritesThatFail(t *testing.T) {
 	r := newRig(t, Settings{})
 	id := r.queued(t)

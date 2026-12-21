@@ -243,3 +243,29 @@ func TestFinishAndRequeue(t *testing.T) {
 		t.Errorf("a failing write = %v", err)
 	}
 }
+
+// A heartbeat moves the claim's time while the claim is still the job's,
+// so the job is not stale; an older claim's heartbeat moves nothing.
+func TestHeartbeat(t *testing.T) {
+	db, r := jobRepo(t)
+	ctx := context.Background()
+	create(t, r, job(1, 1, model.JobQueued, t0))
+	j, _, _ := r.ClaimJob(ctx, t0, t0)
+	beat := t0.Add(time.Hour)
+	if err := r.HeartbeatJob(ctx, 1, j.Attempts, beat); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, db, 1); !got.ClaimedAt.Equal(beat) || got.Status != model.JobRunning {
+		t.Errorf("after a beat = %+v", got)
+	}
+	if _, ok, _ := r.ClaimJob(ctx, beat, beat.Add(-time.Minute)); ok {
+		t.Error("a job with a fresh beat was taken")
+	}
+	if err := r.HeartbeatJob(ctx, 1, j.Attempts-1, beat.Add(time.Hour)); err != nil || !get(t, db, 1).ClaimedAt.Equal(beat) {
+		t.Errorf("an older claim's beat = %v", err)
+	}
+	failOn(t, db, "update", always)
+	if err := r.HeartbeatJob(ctx, 1, j.Attempts, beat); !errors.Is(err, errDown) {
+		t.Errorf("a failing beat = %v", err)
+	}
+}

@@ -40,28 +40,28 @@ describe('the imports API', () => {
   })
 
   it('throws the server\'s sentence with its status and every reason', async () => {
-    fetch.mockResolvedValue(answer(422, { error: 'This file cannot be imported: a (and 1 more)', reasons: ['a', 'b'] }))
+    fetch.mockResolvedValue(answer(422, { error: { message: 'This file cannot be imported: a (and 1 more)', code: 422 }, reasons: ['a', 'b'] }))
     await expect(importAccountData(new Blob())).rejects.toMatchObject({
       message: 'This file cannot be imported: a (and 1 more)', status: 422, reasons: ['a', 'b'],
     })
-    fetch.mockResolvedValue(answer(409, { error: 'An import is already running' }))
+    fetch.mockResolvedValue(answer(409, { error: { message: 'An import is already running', code: 409 } }))
     const busy = await importAccountData(new Blob()).catch((e) => e)
     expect([busy.message, busy.status, busy.reasons, busy.retryAt]).toEqual(['An import is already running', 409, [], undefined])
   })
 
   it('says when to try again past the daily cap', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-21T10:00:00Z') })
-    fetch.mockResolvedValue(answer(429, { error: 'You can import 2 times a day', reasons: [] }, { 'Retry-After': '90' }))
+    fetch.mockResolvedValue(answer(429, { error: { message: 'You can import 2 times a day', code: 429 }, reasons: [] }, { 'Retry-After': '90' }))
     const err = await importAccountData(new Blob()).catch((e) => e)
     expect(err.retryAt).toEqual(new Date('2026-12-21T10:01:30Z'))
-    fetch.mockResolvedValue(answer(429, { error: 'Slow down' }))
+    fetch.mockResolvedValue(answer(429, { error: { message: 'Slow down', code: 429 } }))
     expect((await importAccountData(new Blob()).catch((e) => e)).retryAt).toBeUndefined()
   })
 
   it('says what failed when the answer is not the server\'s JSON', async () => {
     fetch.mockResolvedValue(answer(413))
     await expect(importAccountData(new Blob())).rejects.toMatchObject({ message: TOO_LARGE, status: 413, reasons: [] })
-    fetch.mockResolvedValue(answer(500, { error: { message: 'core shape' } }))
+    fetch.mockResolvedValue(answer(500, { error: 'not the server\'s shape' }))
     await expect(importAccountData(new Blob())).rejects.toMatchObject({ message: 'Failed to import your data', status: 500 })
   })
 })

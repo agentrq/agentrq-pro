@@ -78,17 +78,17 @@ func FromImportEntityToHTTPResponse(i entity.Import) []byte {
 // *entity.ImportError with its status, message and reasons, an account that
 // is not there 404, and anything else 500, saying nothing of it.
 func FromErrorToHTTPResponse(err error) ([]byte, int) {
-	out, status := view.ErrorResponse{Error: "Something went wrong on our side; try again later", Reasons: []string{}}, http.StatusInternalServerError
+	msg, status, reasons := "Something went wrong on our side; try again later", http.StatusInternalServerError, []string{}
 	var ie *entity.ImportError
 	switch {
 	case errors.As(err, &ie):
-		out.Error, status = ie.Message, ie.Status
+		msg, status = ie.Message, ie.Status
 		if len(ie.Reasons) > 0 {
-			out.Reasons = ie.Reasons
+			reasons = ie.Reasons
 		}
 	case errors.Is(err, entity.ErrNotFound):
-		out.Error, status = "Your account was not found", http.StatusNotFound
+		msg, status = "Your account was not found", http.StatusNotFound
 	}
-	b, _ := json.Marshal(out) // strings only: it cannot fail
+	b, _ := json.Marshal(view.ErrorResponse{Error: view.ErrorBody{Message: msg, Code: status}, Reasons: reasons}) // strings only: it cannot fail
 	return b, status
 }
