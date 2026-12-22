@@ -111,6 +111,7 @@ func serve(t *testing.T, o serving) *served {
 			s.mu.Unlock()
 			count(ctx, c)
 		}
+		h.LicenseEdition, h.LicenseKey, h.LicenseNames = "commercial", "good", []string{"agentrq.example"}
 		if o.host != nil {
 			o.host(&h)
 		}

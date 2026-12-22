@@ -77,7 +77,7 @@ var (
 // errTeamsOff is Build's answer when Teams was not built in this start: a
 // team's projects need its teams, members and shares, so the add-on stays
 // off, and the server starts without it. Its hooks still run.
-var errTeamsOff = fmt.Errorf("projects: the Teams add-on is off; turn Teams on (teams.enabled) for projects: %w", addon.ErrDependencyOff)
+var errTeamsOff = fmt.Errorf("projects: the Teams add-on is off; turn Teams on (teams.enabled), with a license that covers it, for projects: %w", addon.ErrDependencyOff)
 
 // check refuses a block an admin may not save: a negative cap, or a license
 // key that is set and is not genuine, or not for this add-on. AgentRQ runs

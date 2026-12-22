@@ -31,6 +31,7 @@ const { default: agentrq } = await import('../agentrq/qa/playwright.config.js')
 function qaLicense() {
   const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url')
   const body = `${b64({ alg: 'EdDSA', typ: 'JWT' })}.${b64({
+    // Not Teams by name: a key for Projects covers it.
     license: { type: 'polyform-noncommercial', serverName: 'localhost', addons: ['projects', 'webhook'] },
     iat: Math.floor(Date.now() / 1000),
   })}`

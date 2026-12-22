@@ -24,13 +24,15 @@ const Block = "teams"
 // it keeps its teams; 0 is no cap. emailInvites emails each invitation when
 // the server sends email; off, the inviter shares the link by hand. A team
 // workspace holds at most maxSkillsPerWorkspace skills; 0 is the default,
-// 100.
+// 100. licenseKey is the add-on's license key: without one, it runs on the
+// server's, or on Projects' own (licensed).
 const Defaults = `enabled: ${AGENTRQ_TEAMS_ENABLED:false}
 maxInvitesPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_DAY:10}
 maxInvitesPerUserPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY:20}
 maxTeamsPerUser: ${AGENTRQ_TEAMS_MAX_TEAMS_PER_USER:0}
 emailInvites: ${AGENTRQ_TEAMS_EMAIL_INVITES:true}
 maxSkillsPerWorkspace: ${AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE:100}
+licenseKey: ${AGENTRQ_ADDONS_TEAMS_LICENSE_KEY:}
 `
 
 // Config is the teams block.
@@ -50,6 +52,8 @@ type Config struct {
 	// EmailInvites is whether invitations are emailed when the server sends
 	// email; off, the inviter shares the link by hand.
 	EmailInvites bool `yaml:"emailInvites"`
+	// LicenseKey is the add-on's own license key, tried before the server's.
+	LicenseKey string `yaml:"licenseKey"`
 }
 
 // load reads the teams block, refusing a negative limit.
@@ -64,11 +68,16 @@ func load(c addon.Config) (Config, error) {
 	return cfg, nil
 }
 
-// check refuses a teams block the add-on would not start with. The server
-// runs it on every save and at every start, on or off.
+// check refuses a teams block an admin may not save: a negative limit, or a
+// license key that is set and is not genuine, or does not cover Teams. The
+// server runs it on every save and at every start, on or off, so a key that
+// has merely ended passes: it must not stop the server, and the start logs it.
 func check(c addon.Config) error {
-	_, err := load(c)
-	return err
+	cfg, err := load(c)
+	if err != nil {
+		return err
+	}
+	return checkOwnKey(cfg.LicenseKey)
 }
 
 // checkLimits refuses a negative limit, naming its key.

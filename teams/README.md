@@ -12,6 +12,25 @@ Teams are an AgentRQ add-on, under the
 use. For a commercial license, email hi@agentrq.com with the subject
 "Commercial License for Teams Add-on".
 
+## License key
+
+Teams run only on a server under a licensed edition, `polyform-noncommercial`
+or `commercial`, chosen on the admin's License tab, with a license key that
+covers them: one that names `teams`, or `projects`, since Projects need Teams.
+It may be the server's own key, one pasted into **licenseKey** in the teams
+block of the admin config page (or set as `AGENTRQ_ADDONS_TEAMS_LICENSE_KEY`
+before the first start of a release that has the setting; the page's value
+wins after it), or the one set for Projects alone
+(`AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`).
+They are tried in the order: Teams' own, the server's, Projects'.
+
+The page refuses a key that is forged or does not cover Teams. At each start
+Teams check the edition, and that a key covers them, names the server's host,
+and is current or no more than 7 days past its end (the log warns through
+those days). When none does, Teams stay off, the server starts without them,
+and its log says why. Nothing is deleted: the teams are back at the next
+start with a key that covers them. Projects stay off meanwhile too.
+
 ## Turning teams on
 
 A server built with this repository's add-ons (its `agentrq-pro` image, or a

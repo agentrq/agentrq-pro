@@ -79,6 +79,7 @@ var teamsEnv = map[string]string{
 	"maxTeamsPerUser":         "AGENTRQ_TEAMS_MAX_TEAMS_PER_USER",
 	"emailInvites":            "AGENTRQ_TEAMS_EMAIL_INVITES",
 	"maxSkillsPerWorkspace":   "AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE",
+	"licenseKey":              "AGENTRQ_ADDONS_TEAMS_LICENSE_KEY",
 }
 
 // unsetEnv unsets every setting's env var for the test.
@@ -145,6 +146,7 @@ func TestDefaultsComeFromTheEnv(t *testing.T) {
 		{"maxTeamsPerUser", "3", func(c Config) any { return c.MaxTeamsPerUser }, 3},
 		{"emailInvites", "false", func(c Config) any { return c.EmailInvites }, false},
 		{"emailInvites", "true", func(c Config) any { return c.EmailInvites }, true},
+		{"licenseKey", "a-key", func(c Config) any { return c.LicenseKey }, "a-key"},
 		{"maxSkillsPerWorkspace", "7", func(c Config) any { return c.maxSkills() }, 7},
 		// 0 is the default cap.
 		{"maxSkillsPerWorkspace", "0", func(c Config) any { return c.maxSkills() }, teamskill.DefaultSkillsPerWorkspace},

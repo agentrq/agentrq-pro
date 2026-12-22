@@ -51,11 +51,14 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
-// build makes the team code on the host: the team rows' store, the
+// build makes the team code on the host, once the license covers it: the team rows' store, the
 // controllers over it, their routes, and the parts the server reads.
 func build(h addon.Host) (addon.Parts, error) {
 	cfg, err := load(h.Config)
 	if err != nil {
+		return addon.Parts{}, err
+	}
+	if err := licensed(h, cfg.LicenseKey); err != nil {
 		return addon.Parts{}, err
 	}
 	// Teams' changes run the hooks other add-ons added to Teams' own list

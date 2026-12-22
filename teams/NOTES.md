@@ -54,8 +54,9 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 
-- **Another add-on reads and writes Teams' rows through `api.go` only, in its own transaction**: `Member`, `LockTeam` (the team's row, version unmoved), `SharePanoDoc`, and the queries `Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces` and `PanoDocShares`, each selecting the columns it names. Its SQL names none of the `addon_teams_*` tables, so a change to them changes these and nothing of the other add-on's. Name nothing of that add-on's here.
+- **Another add-on reads and writes Teams' rows through `api.go` only, in its own transaction**: `Member`, `LockTeam` (the team's row, version unmoved), `SharePanoDoc`, and the queries `Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces` and `PanoDocShares`, each selecting the columns it names. Its SQL names none of the `addon_teams_*` tables, so a change to them changes these and nothing of the other add-on's. Name nothing of that add-on's here, but its license key.
 - **Teams' changes run the hooks other add-ons add with `AddHooks`** (from their init): team deleting, a member leaving, a workspace unshared or its tasks held back, a Pano doc unshared, in the change's transaction, in the order added. A deleted Pano doc is the server's `addon.Hooks.PanoDocDeleted`.
+- **Teams' license is checked by its own copy of the checker** (`internal/license`, `licensed.go`), as each add-on's is. Keys are tried in turn: Teams' own, the server's, then `projects.licenseKey`; a key naming `teams` or `projects` covers. The one place Teams reads another add-on's block.
 - **`Built` is whether Teams was built in this start.** An add-on that needs Teams answers `addon.ErrDependencyOff` from its Build when it is not, and the server starts without it.
 
 ## The REST API's description
