@@ -69,7 +69,7 @@ describe('groupLinks', () => {
       ['external', 'External', ['a', 'c']],
     ]);
     expect(groupLinks([])).toEqual({ total: 0, groups: [] });
-    expect(Object.keys(LINK_MARKS)).toEqual(['github', 'gitlab', 'agentrq']);
+    expect(Object.keys(LINK_MARKS)).toEqual(['github', 'gitlab', 'agentrq', 'jira', 'linear', 'sentry', 'slack']);
   });
 });
 
