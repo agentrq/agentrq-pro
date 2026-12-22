@@ -32,8 +32,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // Alice and Bob are in team 1; Carol is in no team.
@@ -127,7 +127,7 @@ var template = sync.OnceValues(func() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = addontest.Migrate(db); err == nil {
+	if err = teamtest.Migrate(db); err == nil {
 		err = db.AutoMigrate(projectmodel.Models()...)
 	}
 	if sqlDB, derr := db.DB(); derr == nil {
