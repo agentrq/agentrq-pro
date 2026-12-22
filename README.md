@@ -88,23 +88,25 @@ repository. To issue one:
 
 ```sh
 go run ./scripts/sign-license -key agentrq-pro-license.key \
-  -server agentrq.example.com -addons webhook,projects -days 365 -subject "Acme"
+  -server agentrq.example.com -addons webhook,teams,projects -days 365 -subject "Acme"
 ```
 
 `-server` is the host the customer's server runs on, `-addons` the add-ons
-bought, `-days 0` a key that never expires. It prints the key.
+bought, `-days 0` a key that never expires. It prints the key. A key that
+names `projects` covers Teams too, which Projects need.
 
 The same key licenses AgentRQ itself, as the server's license key
 (`AGENTRQ_LICENSE_KEY`, or the admin's License tab), and an add-on with no
 key of its own uses that one; one with a key of its own
-(`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`,
-or its block on the admin config page) uses that. `-type` is the server's
+(`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_TEAMS_LICENSE_KEY`,
+`AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`, or its block on the admin config page)
+uses that. Teams, with neither, use the key set for Projects. `-type` is the server's
 edition, `commercial` or `polyform-noncommercial`; `-max-users` and
 `-max-running-agents-per-user` limit the server's accounts and the agents one
 account runs at once (0, or left out, is no limit).
 
 At each start an add-on checks the server's edition, and the key: genuine,
-naming the add-on and the server's host, and current or no more than 7 days
+covering the add-on and naming the server's host, and current or no more than 7 days
 past its end, as AgentRQ allows its own key before it locks. The add-on's own
 key comes first and the server's second. The server's key is always of the
 server's edition, since AgentRQ refuses any other. An add-on's own key may

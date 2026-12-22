@@ -61,6 +61,7 @@ export default {
     features: ['teams'],
     help: {
       teams: 'Teams let accounts read the workspaces their members share with them. Limits here are counted across all instances.',
+      'teams.licenseKey': 'A license key for Teams, which the page checks. Without one, Teams runs on the server\'s own key or the one Projects has: a key that names Projects covers Teams too. With none that covers it, Teams stays off and its data is kept.',
       'teams.maxInvitesPerDay': 'The invitations one team may create in any 24 hours, revoked ones included. 0 turns invitations off.',
       'teams.maxInvitesPerUserPerDay': 'The invitations one account may create in any 24 hours, across all its teams. 0 is no such cap.',
       'teams.maxTeamsPerUser': 'The teams one account may be in. Past it, creating or joining a team is refused; an account already past it keeps its teams. 0 is no cap.',
