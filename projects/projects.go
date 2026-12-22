@@ -32,8 +32,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
 	"github.com/agentrq/agentrq-pro/projects/internal/workspacetools"
+	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams"
 )
 
 // AddOn is the add-on as it registers.

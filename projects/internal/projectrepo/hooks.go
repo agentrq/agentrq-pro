@@ -12,8 +12,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams"
 )
 
 // Notifier tells the teams' open pages of what AgentRQ's changes did to

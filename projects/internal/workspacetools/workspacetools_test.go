@@ -31,9 +31,9 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The workspace's project and issue tools on the real controllers and a

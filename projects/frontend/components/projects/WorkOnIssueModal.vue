@@ -86,10 +86,10 @@ import OwnerAvatar from '../../../../agentrq/frontend/src/components/OwnerAvatar
 import SegmentedControl from '../../../../agentrq/frontend/src/components/SegmentedControl.vue';
 import * as api from '../../api';
 import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../../agentrq/frontend/src/utils/formStyles';
-import { teamSettings } from '../../../../agentrq/frontend/addons/teams/useTeamMode';
+import { teamSettings } from '../../../../teams/frontend/useTeamMode';
 import { WORKSPACE_ICON } from '../../../../agentrq/frontend/src/utils/icons';
 import { issueProblem, workBody, workChoices } from '../../composables/useIssues';
-import { useTeamStore } from '../../../../agentrq/frontend/addons/teams/teamStore';
+import { useTeamStore } from '../../../../teams/frontend/teamStore';
 import { useWorkspaceStore } from '../../../../agentrq/frontend/src/stores/workspaceStore';
 import { waitsOnNote } from '../../utils/projects';
 import { enrolOrigin } from '../../../../agentrq/frontend/src/utils/regions';

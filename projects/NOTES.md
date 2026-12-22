@@ -17,7 +17,7 @@ them, which a member's task works on.
   column read here is renamed or dropped there. SQL on AgentRQ's tables is
   in `projectrepo` and `coredb` only.
 - **The Teams add-on's rows are read and written through its Go API only**
-  (package `teams`, `agentrq/backend/addons/teams/api.go`), in the add-on's
+  (package `teams`, `teams/api.go`), in the add-on's
   own transactions: `teams.Member`, `teams.LockTeam`, `teams.SharePanoDoc`,
   and its queries (`Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces`,
   `PanoDocShares`) joined as derived tables, `(?) AS workspace_shares`. No

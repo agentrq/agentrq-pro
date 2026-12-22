@@ -9,7 +9,7 @@
 
 import { onMounted, onUnmounted, watch } from 'vue';
 import { useEventBus } from '../../../agentrq/frontend/src/useEventBus';
-import { teamEvent } from '../../../agentrq/frontend/addons/teams/useTeamMode';
+import { teamEvent } from '../../../teams/frontend/useTeamMode';
 import { isPast, progressOf } from '../utils/projects';
 
 /** A team's issue key: exactly 3 capital letters. */

@@ -29,9 +29,13 @@ fi
 module=$(sed -n 's/^module //p' go.mod)
 backends=""
 frontends=""
-for dir in */; do
+# Teams first: Projects builds on it, and the web app lists the add-ons' pages,
+# tabs and tools in this order. The server's register in the order they import
+# one another.
+for dir in teams/ */; do
 	name=${dir%/}
 	case $name in agentrq | node_modules | scripts | coverage) continue ;; esac
+	case " $backends $frontends " in *" $name "*) continue ;; esac
 	if ls "$name"/*.go >/dev/null 2>&1; then
 		backends="$backends $name"
 	fi

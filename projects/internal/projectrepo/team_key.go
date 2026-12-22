@@ -12,7 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq/backend/addons/teams"
+	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // A team's issue key is the add-on's, set once by any member: it never
