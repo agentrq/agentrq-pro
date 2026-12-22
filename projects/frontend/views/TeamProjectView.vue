@@ -217,7 +217,7 @@ import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, projectProgress, useProjectEvents, workingPeople, workspaceGroups } from '../composables/useProjects';
 import { debounced } from '../composables/useIssues';
-import { useTeamMode } from '../../../agentrq/frontend/addons/teams/useTeamMode';
+import { useTeamMode } from '../../../teams/frontend/useTeamMode';
 import { WORKSPACE_ICON } from '../../../agentrq/frontend/src/utils/icons';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';

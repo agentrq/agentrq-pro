@@ -16,8 +16,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Repository is the projects' and issues' store.

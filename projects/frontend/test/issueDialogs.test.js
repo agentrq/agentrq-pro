@@ -28,7 +28,7 @@ const { stubs, only } = vi.hoisted(() => ({
   only: (original, stubs) => ({ ...original, ...Object.fromEntries(Object.entries(stubs).filter(([name]) => name in original)) }),
 }));
 vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => only(await importOriginal(), stubs));
-vi.mock('../../../agentrq/frontend/addons/teams/api', async (importOriginal) => only(await importOriginal(), stubs));
+vi.mock('../../../teams/frontend/api', async (importOriginal) => only(await importOriginal(), stubs));
 vi.mock('../projectApi', async (importOriginal) => only(await importOriginal(), stubs));
 
 // The agent picker reads the agents attached to a workspace; here it is a
@@ -78,7 +78,7 @@ vi.mock('../../../agentrq/frontend/src/composables/useAutoTitle', async () => {
 });
 
 import * as api from '../api';
-import { useTeamStore } from '../../../agentrq/frontend/addons/teams/teamStore';
+import { useTeamStore } from '../../../teams/frontend/teamStore';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
 import { CHANGED_ELSEWHERE } from '../composables/useProjects';

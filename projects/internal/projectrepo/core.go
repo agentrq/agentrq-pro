@@ -11,8 +11,8 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
-	"github.com/agentrq/agentrq/backend/addons/teams"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 // What the add-on reads of the Teams add-on's teams, through its API

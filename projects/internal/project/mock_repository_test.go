@@ -15,7 +15,7 @@ import (
 
 	projectmodel "github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	projectrepo "github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
-	teammodel "github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	teammodel "github.com/agentrq/agentrq-pro/teams/teammodel"
 	gomock "github.com/golang/mock/gomock"
 )
 

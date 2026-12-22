@@ -12,7 +12,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq/backend/addons/teams"
+	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // Event triggers into a team's project: AgentRQ keeps them, as rows of its

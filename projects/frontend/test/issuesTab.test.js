@@ -24,7 +24,7 @@ const { stubs, only } = vi.hoisted(() => ({
   only: (original, stubs) => ({ ...original, ...Object.fromEntries(Object.entries(stubs).filter(([name]) => name in original)) }),
 }));
 vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => only(await importOriginal(), stubs));
-vi.mock('../../../agentrq/frontend/addons/teams/api', async (importOriginal) => only(await importOriginal(), stubs));
+vi.mock('../../../teams/frontend/api', async (importOriginal) => only(await importOriginal(), stubs));
 vi.mock('../projectApi', async (importOriginal) => only(await importOriginal(), stubs));
 
 const standIn = vi.hoisted(() => async (name, props, { draw = () => null } = {}) => {

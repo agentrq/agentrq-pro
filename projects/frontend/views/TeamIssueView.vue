@@ -282,7 +282,7 @@ import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents } from 
 import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
 import { isTypingTarget, useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
 import { useEscapeKey } from '../../../agentrq/frontend/src/composables/useEscapeKey';
-import { useTeamMode } from '../../../agentrq/frontend/addons/teams/useTeamMode';
+import { useTeamMode } from '../../../teams/frontend/useTeamMode';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';

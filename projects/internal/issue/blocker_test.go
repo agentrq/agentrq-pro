@@ -18,7 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 func blockerReq(issueID int64, blocker projectentity.IssueRef) projectentity.IssueBlockerRequest {
