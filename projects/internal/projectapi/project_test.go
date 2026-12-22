@@ -24,8 +24,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // noEvents drops the changes' events.
@@ -49,7 +49,7 @@ func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := addontest.Migrate(db); err != nil {
+	if err := teamtest.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(projectmodel.Models()...); err != nil {

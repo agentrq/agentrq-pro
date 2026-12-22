@@ -32,8 +32,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The workspace's project and issue tools on the real controllers and a
@@ -146,7 +146,7 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := addontest.Migrate(db); err != nil {
+	if err := teamtest.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(projectmodel.Models()...); err != nil {
