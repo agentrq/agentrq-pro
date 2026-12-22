@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teamskill is a team workspace's skills: read and written by the
 // agents of the workspaces shared into it that are opted in, opted into or
@@ -23,9 +23,9 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	entity "github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 // Controller is the team skills' reads and writes, and the keeping of them

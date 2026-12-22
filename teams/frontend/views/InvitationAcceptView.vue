@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- An invitation link, /invite#<token> (§3 of the flows). Public, since it
@@ -76,9 +76,9 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { BUTTON_ROW, CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import { BUTTON_ROW, CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchUser } from '../../../src/api';
+import { fetchUser } from '../../../agentrq/frontend/src/api';
 import { acceptInvitation, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { invitationState, joinedHome } from '../useTeamMode';

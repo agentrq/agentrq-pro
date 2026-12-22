@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Invitations addressed to you (§3 of the flows). Accepting one switches
@@ -42,11 +42,11 @@
 
 <script setup>
 import { onMounted, ref } from 'vue';
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../src/utils/formStyles';
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRouter } from 'vue-router';
 import { acceptInvitationById, declineInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { expiresIn, joinedHome } from '../useTeamMode';
 import { PRO_LINK_LABEL, isTeamLimit, proLimitsMailto } from '../proLimits';
 

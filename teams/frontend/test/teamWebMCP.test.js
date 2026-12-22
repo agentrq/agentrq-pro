@@ -1,20 +1,20 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Teams' part of the WebMCP catalogue (addons/teams/webmcp.js): its tools,
-// its actions on core's Git Sync tools, the pages they show, and the part of
-// a team another add-on adds through Teams' registry (addOnFixture.js's
-// "boards"). There only while Teams is on. Its parity with its own api.js is
-// test/webmcpTools.test.js's, with every bundled add-on's.
+// Teams' part of the WebMCP catalogue (webmcp.js): its tools, its actions on
+// core's Git Sync tools, the pages they show, and the part of a team another
+// add-on adds through Teams' registry (boardsFixture.js's "boards"). There
+// only while Teams is on. Its parity with its own api.js is
+// webmcpCatalogue.test.js's, with every add-on's here.
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { createToolCatalogue } from '../../../src/webmcp/tools';
+import { createToolCatalogue } from '../../../agentrq/frontend/src/webmcp/tools';
 import { createRouter, createMemoryHistory } from 'vue-router';
-import { routes } from '../../../src/app';
+import { routes } from '../../../agentrq/frontend/src/app';
 import teams from '../index.js';
-import { boards } from '../../../test/addOnFixture.js';
+import { boards } from './boardsFixture.js';
 
 /** An API stand-in that records what the catalogue asked of it. */
 function recordingApi() {

@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A sticky footer under every page in team mode: whose work this is, so
@@ -35,7 +35,7 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { rememberTeam } from '../teamStore';
 import { mePath, switchTarget, teamSectionAt, teamSettings, useTeamMode } from '../useTeamMode';
-import { useWorkspaceStore } from '../../../src/stores/workspaceStore';
+import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
 import TeamNameEditor from './TeamNameEditor.vue';
 
 defineProps({ name: { type: String, default: 'Team' } });

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * A workspace's settings page says when its agent gets a team workspace's
@@ -17,7 +17,7 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 const WORKSPACE = { id: 'w1', name: 'api', description: 'Own mission.', selfLearningLoopNote: 'Own note.', notificationSettings: {} }
 let loaded = WORKSPACE
 const saved = vi.hoisted(() => [])
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   // Teams is on: its notices are drawn.
   fetchUser: () => Promise.resolve({ id: 'me', addons: ['teams'] }),
@@ -29,8 +29,8 @@ vi.mock('../../../src/api', async (importOriginal) => ({
   fetchTaskCounts: () => Promise.resolve({}),
 }))
 
-const { default: WorkspaceSettingsView } = await import('../../../src/views/WorkspaceSettingsView.vue')
-const { useWorkspaceStore } = await import('../../../src/stores/workspaceStore')
+const { default: WorkspaceSettingsView } = await import('../../../agentrq/frontend/src/views/WorkspaceSettingsView.vue')
+const { useWorkspaceStore } = await import('../../../agentrq/frontend/src/stores/workspaceStore')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 const text = (n) => (n?.textContent ?? '').replace(/\s+/g, ' ').trim()

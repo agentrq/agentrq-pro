@@ -1,19 +1,20 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamrepo
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // A start is never recorded until the first is; then the latest start
@@ -67,4 +68,42 @@ func TestStartsFailWithTheirStatements(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The resets move the team rows in the order given, once: moving them again,
+// or by none, changes nothing.
+func TestMovingTheTeamRowsByTheResets(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		ctx := context.Background()
+		if err := db.Create(&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := r.MoveWorkspaceIDs(ctx, nil); err != nil || countTeamRows(db, &teammodel.WorkspaceShare{}, "workspace_id = 100") != 1 {
+			t.Errorf("no reset moved the share, or failed: %v", err)
+		}
+		resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}, {OldID: 101, NewID: 102, UserID: 10}}
+		for range 2 {
+			if err := r.MoveWorkspaceIDs(ctx, resets); err != nil || countTeamRows(db, &teammodel.WorkspaceShare{}, "workspace_id = 102") != 1 {
+				t.Errorf("the share is not on the last id: %v", err)
+			}
+		}
+	})
+}
+
+// Whoever shares a workspace is named once, however many they share.
+func TestTheOwnersOfSharedWorkspaces(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		ctx := context.Background()
+		if ids, err := r.SharedWorkspaceOwners(ctx); err != nil || ids == nil || len(ids) != 0 {
+			t.Errorf("with nothing shared: %v %v", ids, err)
+		}
+		for i, s := range [][2]int64{{200, 11}, {100, 10}, {101, 10}} {
+			if err := db.Create(&teammodel.WorkspaceShare{ID: int64(i + 1), TeamID: 1, WorkspaceID: s[0], UserID: s[1]}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ids, err := r.SharedWorkspaceOwners(ctx); err != nil || !slices.Equal(ids, []int64{10, 11}) {
+			t.Errorf("owners are %v (%v), want 10 and 11", ids, err)
+		}
+	})
 }

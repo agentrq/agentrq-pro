@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Sharing a Pano doc of yours with your teams, one switch per team, as
@@ -26,12 +26,12 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import ToggleSwitch from '../../../src/components/ToggleSwitch.vue';
+import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
 import { listPanoShares, sharePanoDoc, unsharePanoDoc } from '../api';
 import { useTeamStore } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTeamMode } from '../useTeamMode';
-import DeleteModal from '../../../src/components/DeleteModal.vue';
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
 
 const props = defineProps({
   docId: { type: String, required: true },

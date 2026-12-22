@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- Whose memory a workspace's memory page reads, in a team workspace: yours,
      or a teammate's, read-only, the way their agent wrote it; and whether
@@ -32,10 +32,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { listTeammateMemories, setTeammateMemory } from '../api';
-import { useToasts } from '../../../src/composables/useToasts';
-import { onWebMCPChange } from '../../../src/composables/useWebMCPChanges';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
-import ToggleSwitch from '../../../src/components/ToggleSwitch.vue';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
 
 const props = defineProps({
   workspaceId: { type: String, required: true },

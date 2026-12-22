@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * The team's board (/teams/<id>/kanban), mounted with Teams on: the team's
@@ -23,16 +23,16 @@ vi.mock('vue-router', () => ({
 
 const events = ref([])
 const isConnected = ref(false)
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }),
 }))
 
-vi.mock('../../../src/composables/useCachedTasks', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useCachedTasks', () => ({
   cacheTasks: () => {},
   sharedCache: () => null,
 }))
 const readAllCachedTasks = vi.fn(() => Promise.resolve([]))
-vi.mock('../../../src/composables/useCachedReads', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useCachedReads', () => ({
   readCachedTasks: () => Promise.resolve([]),
   readAllCachedTasks: (...args) => readAllCachedTasks(...args),
   shouldPaintCache: () => false,
@@ -53,7 +53,7 @@ const fetchWorkspaces = vi.fn(() => Promise.resolve({ workspaces: workspaceList 
 const fetchTeamTasks = vi.fn((_team, { status }) => Promise.resolve({ tasks: byStatus[status] || [] }))
 const fetchTeamWorkspaces = vi.fn(() => Promise.resolve({ workspaces: [{ id: 'theirs', name: 'api', sharedName: 'Backend' }] }))
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchTasks: (...args) => fetchTasks(...args),
   fetchGlobalTasks: (...args) => fetchGlobalTasks(...args),
@@ -77,10 +77,10 @@ vi.mock('../api', async (importOriginal) => ({
 }))
 
 // The bundle's add-ons, registered as the app registers them: team mode with them.
-await import('../../../src/addons')
-const { default: KanbanBoardView } = await import('../../../src/views/KanbanBoardView.vue')
-const { default: KanbanView } = await import('../../../src/views/KanbanView.vue')
-const { useWorkspaceStore } = await import('../../../src/stores/workspaceStore')
+await import('../../../agentrq/frontend/src/addons')
+const { default: KanbanBoardView } = await import('../../../agentrq/frontend/src/views/KanbanBoardView.vue')
+const { default: KanbanView } = await import('../../../agentrq/frontend/src/views/KanbanView.vue')
+const { useWorkspaceStore } = await import('../../../agentrq/frontend/src/stores/workspaceStore')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 

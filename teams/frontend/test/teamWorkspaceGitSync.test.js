@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * A team workspace's Git Sync tab: where its skills are pushed, read and
@@ -23,11 +23,11 @@ const api = vi.hoisted(() => ({
   deleteTeamGitSync: vi.fn(),
   getTeam: vi.fn(),
 }));
-vi.mock('../../../src/api', () => api);
+vi.mock('../../../agentrq/frontend/src/api', () => api);
 vi.mock('../api', () => api);
 
 const { default: TeamWorkspaceGitSync } = await import('../components/TeamWorkspaceGitSync.vue');
-const { toasts } = (await import('../../../src/composables/useToasts')).useToasts();
+const { toasts } = (await import('../../../agentrq/frontend/src/composables/useToasts')).useToasts();
 const { useTeamStore } = await import('../teamStore');
 
 const settle = () => new Promise((r) => setTimeout(r, 20));

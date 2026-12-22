@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Team mode's two filters, on the task list and the board: whose tasks
@@ -20,7 +20,7 @@
 <script setup>
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import ItemPicker from '../../../src/components/ItemPicker.vue';
+import ItemPicker from '../../../agentrq/frontend/src/components/ItemPicker.vue';
 import { useTeamStore } from '../teamStore';
 import { memberChoices, teamOwners, teamWorkspaceList, useTeamMode, workspaceChoices } from '../useTeamMode';
 

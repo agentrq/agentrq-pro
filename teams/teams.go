@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teams is the Teams add-on: teams of accounts, their invitations
 // and activity, the workspaces and Pano docs their members share with them,
@@ -15,17 +15,17 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/team"
+	"github.com/agentrq/agentrq-pro/teams/teamapi"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teamgit"
+	"github.com/agentrq/agentrq-pro/teams/teamlive"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamparts"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq-pro/teams/teamskill"
+	"github.com/agentrq/agentrq-pro/teams/teamview"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 )
 
 // AddOn is the add-on as it registers. Its team skills' files are kept like
@@ -41,6 +41,12 @@ var AddOn = addon.AddOn{
 	Build:     build,
 	Telemetry: telemetry(),
 	FilesLike: "skills",
+
+	License:    "PolyForm Noncommercial License 1.0.0",
+	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
+	// Whom to ask for a commercial license.
+	LicenseEmail:   "hi@agentrq.com",
+	LicenseSubject: "Commercial License for Teams Add-on",
 }
 
 func init() { addon.Register(AddOn) }
@@ -53,9 +59,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	// Teams' changes run the hooks other add-ons added to Teams' own list
-	// (AddHooks), then the server's addon.Hooks fields for them, until those
-	// are removed.
-	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser, h.Hooks))
+	// (AddHooks).
+	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser))
 	live := teamlive.Live{Live: h.Live, Listening: h.Listening, AnyListening: h.AnyListening, LiveTask: h.LiveTask}
 	reads := hostReads{h}
 	skills := teamskill.New(teamskill.Params{

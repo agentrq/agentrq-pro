@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamskill
 
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
 
 // A member manages the team workspace's skills from the team's page: a

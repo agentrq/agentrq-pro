@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * The Memories tab with Teams on: a teammate's memory, read-only, chosen
@@ -26,12 +26,12 @@ const api = vi.hoisted(() => ({
   setTeammateMemory: vi.fn(),
   fetchUser: vi.fn(async () => ({ id: 'me', addons: ['teams'] })),
 }));
-vi.mock('../../../src/api', () => api);
+vi.mock('../../../agentrq/frontend/src/api', () => api);
 vi.mock('../api', () => api);
 
-const { default: WorkspaceMemoryPage } = await import('../../../src/components/WorkspaceMemoryPage.vue');
-const { useToasts } = await import('../../../src/composables/useToasts');
-const { notifyWebMCPChange } = await import('../../../src/composables/useWebMCPChanges');
+const { default: WorkspaceMemoryPage } = await import('../../../agentrq/frontend/src/components/WorkspaceMemoryPage.vue');
+const { useToasts } = await import('../../../agentrq/frontend/src/composables/useToasts');
+const { notifyWebMCPChange } = await import('../../../agentrq/frontend/src/composables/useWebMCPChanges');
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const apps = [];

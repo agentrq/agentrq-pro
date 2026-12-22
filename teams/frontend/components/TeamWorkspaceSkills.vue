@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- The skills a team workspace owns, on the team's Skills page
@@ -159,17 +159,17 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { BUTTON_ROW, CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import { BUTTON_ROW, CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { createTeamWorkspaceSkill, deleteTeamWorkspaceSkill, deleteTeamWorkspaceSkillFile, fetchTeamWorkspaces, getTeamWorkspaceSkill, getTeamWorkspaceSkillFile, importTeamWorkspaceSkills, listTeamWorkspaceSkills, saveTeamWorkspaceSkillFile } from '../api';
-import DeleteModal from '../../../src/components/DeleteModal.vue';
-import SkillImportForm from '../../../src/components/SkillImportForm.vue';
-import { SKILL_FILE, formatSkillSize } from '../../../src/composables/useSkills';
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
+import SkillImportForm from '../../../agentrq/frontend/src/components/SkillImportForm.vue';
+import { SKILL_FILE, formatSkillSize } from '../../../agentrq/frontend/src/composables/useSkills';
 import { lostTeam, sameSharedName, sharedNameOf, useTeamMode } from '../useTeamMode';
-import { useToasts } from '../../../src/composables/useToasts';
-import { onWebMCPChange } from '../../../src/composables/useWebMCPChanges';
-import { useEventBus } from '../../../src/useEventBus';
-import { useStreamReconnect } from '../../../src/composables/useStreamReconnect';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
+import { useEventBus } from '../../../agentrq/frontend/src/useEventBus';
+import { useStreamReconnect } from '../../../agentrq/frontend/src/composables/useStreamReconnect';
 
 const props = defineProps({
   // The one team workspace to show; else the route's ?workspace=, with a picker.

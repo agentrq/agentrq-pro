@@ -1,11 +1,11 @@
 # Teams
 
-Teams' web app code: the add-on `teams` (`index.js`), listed in
-`../index.js`. The app shows it only while the server has it on, in the
+Teams' web app code: the add-on `teams` (`index.js`), which
+`scripts/link.sh` links into the app. The app shows it only while the server has it on, in the
 signed-in user's `addons`; while it is off, its pages and the pages under a
 team (`/teams/<id>/…`) show what an unknown path does, and none of its parts
-are drawn. Core reads it through the slots in `src/addons.js`, as any
-add-on's; its tests are in `test/`.
+are drawn. Core reads it through the slots in its
+`src/addons.js`, as any add-on's; its tests are in `test/`.
 
 | File | What it is |
 | --- | --- |

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teams
 
@@ -8,8 +8,8 @@ import (
 	"cmp"
 	"fmt"
 
+	"github.com/agentrq/agentrq-pro/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 )
 
 // Block is the config block Teams reads.

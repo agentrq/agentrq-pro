@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team workspace's settings, laid out like a workspace's: General, its
@@ -52,8 +52,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { useTeamStore } from '../teamStore';
 import { lostTeam, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
-import { gitHosts } from '../../../src/composables/useGitHosts';
-import SettingsTabs from '../../../src/components/SettingsTabs.vue';
+import { gitHosts } from '../../../agentrq/frontend/src/composables/useGitHosts';
+import SettingsTabs from '../../../agentrq/frontend/src/components/SettingsTabs.vue';
 import TeamWorkspaceSkills from '../components/TeamWorkspaceSkills.vue';
 import TeamWorkspaceTexts from '../components/TeamWorkspaceTexts.vue';
 import TeamWorkspaceGitSync from '../components/TeamWorkspaceGitSync.vue';

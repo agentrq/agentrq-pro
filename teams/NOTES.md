@@ -4,9 +4,9 @@
 > team memory. What admins and members see is in [README.md](README.md).
 
 Teams is an add-on, registered from `teams.go` and using AgentRQ's public
-`backend/addon` package; its web app code is `frontend/addons/teams`
-([README](../../../frontend/addons/teams/README.md)). Its tables are
-`addon_teams_*`.
+`backend/addon` package; its web app code is `frontend/`
+([README](frontend/README.md)). Its tables are `addon_teams_*`. "Core" here is
+AgentRQ, the `agentrq` submodule.
 
 ## Teams (`team`, `teamrepo`)
 
@@ -15,7 +15,7 @@ Teams is an add-on, registered from `teams.go` and using AgentRQ's public
 - **Every team change starts with `changeTeam`** (`UPDATE teams SET version = version + 1 WHERE id = ? AND version = ?`), the version the client loaded. A mismatch is 409 `{conflict, version}`. The UPDATE also holds the row (Postgres's row lock, SQLite's write lock) until the transaction ends, so the membership and caps read after it see every change committed before. Accept and decline name no version (the invitee never loaded one) and use `bumpTeam`, which locks the same way.
 - **Membership a write depends on is read in the repository, after the lock, never only in the controller.** `whileLocked` in `team_rules_test.go` proves each check sees a change committed while it waited.
 - **Every change writes its `addon_teams_management_activities` row in the change's own transaction**, so a refused or rolled-back change leaves none. Rows outlive the team on purpose: they are the record an outside permission system audits.
-- **Teams' audit actions are its own (`teamentity/audit.go`), named by the server's convention** ([docs/agents/audit.md](../../../docs/agents/audit.md)): `team.create`, `team.rename`, `team.delete`, `team.member.remove`, `team.leave`, `team.invitation.create`/`.revoke`/`.accept`/`.decline`/`.expire`, `team.workspace.update`, `team.workspace.skill.give`/`.import`/`.delete`, `team.workspace.skill.file.save`/`.delete`, `workspace.team_skill.update`, `team.workspace.git_sync.save`/`.delete`; each constant is `Audit` and every word in CamelCase. Sharing a workspace or a doc with a team, leaving a teammate's memory out and copying a teammate's task are a person's own choices: not audited. `teamentity/audit_test.go` holds the names and keeps the old ones and the dropped ones gone; core's `backend/audit` declares no team action.
+- **Teams' audit actions are its own (`teamentity/audit.go`), named by the server's convention** ([docs/agents/audit.md](https://github.com/agentrq/agentrq/blob/main/docs/agents/audit.md)): `team.create`, `team.rename`, `team.delete`, `team.member.remove`, `team.leave`, `team.invitation.create`/`.revoke`/`.accept`/`.decline`/`.expire`, `team.workspace.update`, `team.workspace.skill.give`/`.import`/`.delete`, `team.workspace.skill.file.save`/`.delete`, `workspace.team_skill.update`, `team.workspace.git_sync.save`/`.delete`; each constant is `Audit` and every word in CamelCase. Sharing a workspace or a doc with a team, leaving a teammate's memory out and copying a teammate's task are a person's own choices: not audited. `teamentity/audit_test.go` holds the names and keeps the old ones and the dropped ones gone; core's `backend/audit` declares no team action.
 - **An invitation is accepted only while its inviter is still in the team.** Checked at accept, so a removed inviter's invitations die without being revoked.
 - **The daily cap counts every invitation created in the last 24 hours, revoked and declined ones included.** Otherwise revoking would reset it.
 - **The per-account cap locks the inviter's `users` row too (`lockUser`, after `changeTeam`).** The team lock alone lets one account's parallel invites to two teams both pass it on Postgres.
@@ -33,19 +33,19 @@ Teams is an add-on, registered from `teams.go` and using AgentRQ's public
 - **A teammate sees only the Pano docs shared with the team** (`addon_teams_pano_doc_shares`), never through a task: `GetTask` drops `panoDocs`. A shared doc is read as its owner after `PanoDocOwnerInTeam`, without comments, tasks or writing workspaces, which name the owner's workspaces; its files go on the team's route, like a task's.
 - **A team's skills are the ones its team workspaces own; teammates' own skills are never listed to the team** (links and their listing were retired). There is no list across the team: team mode reaches them from a team workspace's task list. See [Team skills](#team-skills).
 - **A team has no memory of its own.** In a workspace shared with a team, the workspace MCP's `memory.md` is an index built at each load (`controller/agentworkspace/memory.go`), and `<workspaceId>/<name>` reads a member's memory, read-only, after `CanReadWorkspaceInTeam`. Never store the index: it must follow every share and removal. It loads at `mcp.BuiltMemoryVersion`, offering no version, and a plain `memory.md` save there is refused with the agent's own `<id>/memory.md`: else a version-0 save conflicts and "load it again" shows the index again.
-- **Each owner chooses whose memory their own workspace's index lists (`addon_teams_memory_exclusions`, no row = included).** `teamview.MemoryPeers` is the one filter, for the index and for `<workspaceId>/<name>` alike, given to the memory tool and Git Sync as the Teams add-on's parts' `WorkspaceMemory` (`addons/teams/teamparts`); a row never touches the teammate's side. A row outlives an unshare, but leaving, a removal and a team's deletion drop every row between two people who no longer share a team (`dropStaleExclusions`), so a teammate who comes back starts included.
+- **Each owner chooses whose memory their own workspace's index lists (`addon_teams_memory_exclusions`, no row = included).** `teamview.MemoryPeers` is the one filter, for the index and for `<workspaceId>/<name>` alike, given to the memory tool and Git Sync as the Teams add-on's parts' `WorkspaceMemory` (`teamparts`); a row never touches the teammate's side. A row outlives an unshare, but leaving, a removal and a team's deletion drop every row between two people who no longer share a team (`dropStaleExclusions`), so a teammate who comes back starts included.
 - **A person reads a teammate's memory from their own workspace (`teammateWorkspace`): its `TeamPeers`, then `CanReadWorkspaceInTeam`, then the owner's own `ListMemories`/`GetMemory`.** Not `MemoryPeers`: a row in `addon_teams_memory_exclusions` is what your agent reads, never what you may.
 - **A share can hold its tasks or memory back (`hide_*`, stored negated so an old row shares both; a `default:true` would drop a false on INSERT).** Tasks: `CanReadTasksInTeam`, `ListTeamReaders` and the task list; memory: `ListTeamPeerWorkspaces`, which keeps the workspace itself. `CanReadWorkspaceInTeam` ignores them, since the memory read uses it. `hide_skills` is no longer set: only the startup link conversion reads it, so a share change leaves it as it was.
 - **A file's link in team mode is the team's route** (`/api/v1/teams/:teamId/tasks/:taskId/attachments/:id`), in every response and event. The public `/storage` link has no session, so a teammate would keep the file after the share ends.
 - **Team task events go on the account stream as `team.<type>` with `teamId`.** The plain type would land in the Me pages, which list and cache the account's own tasks. Readers are queried at every event, never cached, so an unshare, a removal or an archive stops them at once. They are the readers of the task's current workspace: an event for a task that has moved since goes to no team.
 - **A team workspace's skills write activity only for create, delete, give and opt changes**: each writes a management activity and a `team.skill.*` event; a file save writes neither, or an agent's edits flood both. See [Team skills](#team-skills).
-- **The team REST routes are the add-on's (`addons/teams/teamapi`, `teamapi.Routes`), added on the signed-in `/api/v1` router after every core route, as an add-on's `Parts.Routes` are.** Core's handler has no team route: `TestNoCoreRouteTakesATeamRoute` (`internal/app`, which builds the server with Teams) fails when a core route would answer a team route's method and path first. A team error is answered by `teamErrorBody` with the status and body core answered it with when the routes were its own (`teamapi/errors_test.go` pins them); core's error mapping no longer knows team errors.
-- **Every change that ends shares goes through `keeping` in `addons/teams/team`** with the copies `teamskill`'s `KeepTeamSkills` planned; a new path that ends a share without it drops the person's team skills. The team's own skills are deleted with the team, blobs purged after the commit.
+- **The team REST routes are the add-on's (`teamapi.Routes`), added on the signed-in `/api/v1` router after every core route, as an add-on's `Parts.Routes` are.** Core's handler has no team route: `TestServer_NoRouteOfTheServersTakesATeamRoute` (`server_api_test.go`) fails when a core route would answer a team route's method and path first. A team error is answered by `teamErrorBody` with the status and body core answered it with when the routes were its own (`teamapi/errors_test.go` pins them); core's error mapping no longer knows team errors.
+- **Every change that ends shares goes through `keeping` in `team`** with the copies `teamskill`'s `KeepTeamSkills` planned; a new path that ends a share without it drops the person's team skills. The team's own skills are deleted with the team, blobs purged after the commit.
 
 ## Team skills
 
 `teamskill`, and `teamparts/skills.go` for what the skills tool says. Core's
-account skills are in [AgentRQ's notes on skills](../../../docs/agents/skills.md).
+account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/agentrq/blob/main/docs/agents/skills.md).
 
 - **A team skill's file is replaced only on the version its writer read.** `UpsertTeamSkillFile` updates `WHERE version = ?`, so a race is a conflict, not a lost write; without a version it may only create.
 - **A team workspace owns skills of its own**, in the Teams add-on's tables (`addon_teams_skills`, `addon_teams_skill_files`) and its own file store (kept like skills: `<storage.dir>/addon-files/teams/` on disk, `addon-teams` on S3; keys `t-<team workspace>/skill-<id>/<blob>`, never served publicly): they belong to no member, so they outlive any of them. Team skills that are still in core's `skills` table (rows with a `team_workspace_id`) are moved into those tables, ids and versions kept, by the migration step `handOverTeamSkills` (`internal/app/team_skill_handover.go`), which lists their files' keys in `team_skill_file_moves`; at start, `moveTeamSkillFiles` copies each from the skill store to the add-on's under the same key, then deletes it from the skill store. A key leaves the list only once moved or when the skill store answers `fs.ErrNotExist` (`addon.Files`' not-found, S3's `NoSuchKey` too); any other read error keeps it for the next start, or a store down for a moment loses the file for good. A deleted team's files are purged from the add-on's store (`PurgeTeamSkillBlobs`); a kept copy's, which are the account's, from the skill store (`PurgeSkillBlobs`). Giving a skill to a team moves it the same way: the account's skill is deleted through `addon.AccountSkills.Delete` in the same transaction. A shared workspace is opted in to all of them while its share's `auto_opt_in_skills` is on; a `TeamSkillChoice` row records an opt-out (or an opt-in that wins a name clash), and an update never clears it. `skillStore` merges them into search with the own skill winning a clash, and opted in means readable *and* writable by the agent. They reach it as the Teams add-on's parts' `WorkspaceSkills` (`addons/teams/teamparts/skills.go`), which also places a new skill (`team`/`teamWorkspace`, added to `skills save` as `SaveFields`) and words every team sentence the tool says; `skillStore` and `controller/mcp/skill.go` name no team.
@@ -55,24 +55,23 @@ account skills are in [AgentRQ's notes on skills](../../../docs/agents/skills.md
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 
 - **Another add-on reads and writes Teams' rows through `api.go` only, in its own transaction**: `Member`, `LockTeam` (the team's row, version unmoved), `SharePanoDoc`, and the queries `Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces` and `PanoDocShares`, each selecting the columns it names. Its SQL names none of the `addon_teams_*` tables, so a change to them changes these and nothing of the other add-on's. Name nothing of that add-on's here.
-- **Teams' changes run the hooks other add-ons add with `AddHooks`** (from their init), where they ran the server's `addon.Hooks` team fields before: team deleting, a member leaving, a workspace unshared or its tasks held back, a Pano doc unshared, in the change's transaction, in the order added. Then, until a later release removes them, the server's four `addon.Hooks` fields of the same names (`Host.Hooks`, every registered add-on's), so an add-on not yet moved to `AddHooks` is still heard; a deleted Pano doc is the server's `PanoDocDeleted`.
+- **Teams' changes run the hooks other add-ons add with `AddHooks`** (from their init): team deleting, a member leaving, a workspace unshared or its tasks held back, a Pano doc unshared, in the change's transaction, in the order added. A deleted Pano doc is the server's `addon.Hooks.PanoDocDeleted`.
 - **`Built` is whether Teams was built in this start.** An add-on that needs Teams answers `addon.ErrDependencyOff` from its Build when it is not, and the server starts without it.
 
 ## The REST API's description
 
 `openapi.yaml` here describes the add-on's routes: a fragment of the server's
 `backend/openapi.yaml`, of the same OpenAPI version, whose `$ref`s name either
-document's components. `internal/apispec` merges it into the server's for the
-tests that check the document against the server (`internal/app`): a route
-the add-on adds must be described here, and a path or component the server's
-document already has is refused. The server's document describes no team
-route, and stands on its own.
+document's components. AgentRQ's `backend/addon/apitest` merges the two, and
+refuses a path or component both give. `server_contract_test.go` calls every
+operation here on the released server and holds each answer to the merged
+document, and `TestOpenAPIDescribesTheRoutes` each route to a description.
 
 ## End-to-end checks
 
-The browser specs in `qa/` run with AgentRQ's own (`qa/README.md` at the
-repository's root), against its servers with Teams on, importing its
-`qa/lib` by relative path.
+The browser specs in `qa/` run on AgentRQ's own Playwright rig (this
+repository's README, "End-to-end checks"), importing its `qa/lib` by relative
+path.
 
 | Spec | Checks |
 | --- | --- |

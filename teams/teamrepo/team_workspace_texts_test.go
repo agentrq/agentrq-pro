@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamrepo
 
@@ -11,8 +11,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // setTexts gives a team workspace its mission and note.
@@ -294,4 +294,31 @@ func TestTextDetailsLeaveOthersAlone(t *testing.T) {
 			t.Errorf("%q became %q", d, got)
 		}
 	}
+}
+
+// Details of a share say whether it uses each of the team's texts.
+func TestTextDetailsSayWhichTeamTextsAreUsed(t *testing.T) {
+	got := TextDetails(`{"name":"api","teamMission":"on"}`, teammodel.WorkspaceShare{OwnMission: true})
+	if want := TeamActivityDetails(map[string]string{"name": "api", "teamMission": "off", "teamSelfLearningNote": "on"}); got != want {
+		t.Errorf("details are %s, want %s", got, want)
+	}
+}
+
+// A teammate's workspace that keeps both texts for its own agent gives the
+// team neither, and is not found.
+func TestATeammatesOwnTextsAreNotCopied(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedTeamSkills(t, db)
+		setTexts(t, db, tsBackend, "Ship.", "Learn.")
+		if err := db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = 200 AND team_workspace_id = ?", tsBackend).
+			Updates(map[string]any{"own_mission": true, "own_self_learning_note": true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := r.SetTeamWorkspaceTexts(context.Background(), teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1}, tsAlice, 1, 200, act()); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("Alice copying what Bob keeps gave %v", err)
+		}
+		if tw, err := r.GetTeamWorkspace(context.Background(), tsAlice, 1, tsBackend); err != nil || tw.Mission != "Ship." || teamVersion(db, 1) != 1 {
+			t.Errorf("the refused copy left %+v at version %d (%v)", tw, teamVersion(db, 1), err)
+		}
+	})
 }

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The team-mode pieces outside the Manage team dialog and the invitation
 // pages: the switch, renaming in place, the sidebar and bar, the pickers,
@@ -14,7 +14,7 @@ import { createRouter, createMemoryHistory } from 'vue-router';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchWorkspaces: vi.fn(),
   searchSkills: vi.fn(),
@@ -35,12 +35,12 @@ vi.mock('../api', async (importOriginal) => ({
 }));
 
 // No stream in a test: the team skills page only listens to it.
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {} }),
 }));
 
 // The panels' own drawing is tested with them; here, only what they emit.
-vi.mock('../../../src/components/StatsPanels.vue', async () => {
+vi.mock('../../../agentrq/frontend/src/components/StatsPanels.vue', async () => {
   const { defineComponent: dc, h: hh } = await import('vue');
   return {
     default: dc({
@@ -57,30 +57,30 @@ vi.mock('../../../src/components/StatsPanels.vue', async () => {
   };
 });
 
-import * as api from '../../../src/api';
+import * as api from '../../../agentrq/frontend/src/api';
 import * as teamApi from '../api';
 // The bundle's add-ons, registered as the app registers them: Teams' page mode with them.
-import '../../../src/addons';
+import '../../../agentrq/frontend/src/addons';
 import { useTeamStore, rememberedTeam, rememberTeam } from '../teamStore';
-import { useWorkspaceStore } from '../../../src/stores/workspaceStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { inviterName, joinedHome, teamOwners, teamLanding } from '../useTeamMode';
-import { SEARCH_THRESHOLD, filterPickerItems, isTypeaheadKey, stepIndex, typeaheadIndex } from '../../../src/composables/usePicker';
+import { SEARCH_THRESHOLD, filterPickerItems, isTypeaheadKey, stepIndex, typeaheadIndex } from '../../../agentrq/frontend/src/composables/usePicker';
 import TeamSwitcher from '../components/TeamSwitcher.vue';
 import TeamSidebar from '../components/TeamSidebar.vue';
 import TeamModeBar from '../components/TeamModeBar.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
 import TeamEmptyList from '../components/TeamEmptyList.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
-import TaskViewSwitcher from '../../../src/components/TaskViewSwitcher.vue';
-import ItemPicker from '../../../src/components/ItemPicker.vue';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
+import TaskViewSwitcher from '../../../agentrq/frontend/src/components/TaskViewSwitcher.vue';
+import ItemPicker from '../../../agentrq/frontend/src/components/ItemPicker.vue';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 import CloneTaskModal from '../components/CloneTaskModal.vue';
 import TeamAnalyticsView from '../views/TeamAnalyticsView.vue';
 import SkillsView from '../views/SkillsView.vue';
 import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
-import { useTaskView } from '../../../src/composables/useTaskView';
+import { useTaskView } from '../../../agentrq/frontend/src/composables/useTaskView';
 
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png' };
 const bob = { userId: 'u2', name: 'Bob' };
@@ -630,7 +630,7 @@ describe('the team-mode bar', () => {
   // A sticky footer under the page on desktop; on a phone the bottom is the
   // Menu pill's, so there it is the first thing in the card.
   it('follows the page as a sticky footer, and leads it on a phone', async () => {
-    const app = readFileSync(resolve(__dirname, '../../../src/App.vue'), 'utf-8');
+    const app = readFileSync(resolve(__dirname, '../../../agentrq/frontend/src/App.vue'), 'utf-8');
     // The page mode's bar (team mode's is this one), below the page.
     expect(app.indexOf(':is="modeParts.bar"')).toBeGreaterThan(app.indexOf('data-terminal-launch-area class'));
     const { default: teamPageMode } = await import('../pageMode');

@@ -7,13 +7,16 @@ workspaces own skills of their own, which the members' agents read and
 improve; and Pano docs are shared with the team one by one. Every member is
 equal: there are no roles.
 
-Teams are an AgentRQ add-on, linked into every server built from this
-repository and under AgentRQ's own license. They need no license key.
+Teams are an AgentRQ add-on, under the
+[PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial
+use. For a commercial license, email hi@agentrq.com with the subject
+"Commercial License for Teams Add-on".
 
 ## Turning teams on
 
-The admin config page lists the **teams** block under **Add-ons**. Turn on
-**enabled** and restart the server, or set `AGENTRQ_TEAMS_ENABLED=true`
+A server built with this repository's add-ons (its `agentrq-pro` image, or a
+build after `scripts/link.sh`) lists the **teams** block under **Add-ons** on
+the admin config page. Turn on **enabled** and restart the server, or set `AGENTRQ_TEAMS_ENABLED=true`
 before the block is first created (after the first start the stored config
 wins over env vars).
 
@@ -52,7 +55,7 @@ first created. The server refuses to start on a negative value.
 A team workspace has its own settings page: the cog beside it in the team
 sidebar, or **Team settings → Workspaces**. **General** holds its mission and
 self-learning strategy, **Skills** the skills it owns, and **Git Sync** pushes
-those skills as a workspace's Git Sync does ([Skills](../../../docs/SKILLS.md#git-sync)).
+those skills as a workspace's Git Sync does ([Skills](https://github.com/agentrq/agentrq/blob/main/docs/SKILLS.md#git-sync)).
 Any member can start, change or stop it, and the push goes through that
 member's own GitHub App installation or GitLab connection, to
 `.agentrq/skills/<teamWorkspaceId>/<name>/`, so team workspaces whose skills
@@ -79,9 +82,9 @@ first. Adding a new file needs no version.
 ## More
 
 - What a teammate reads of a shared workspace, team mode and its pages, and
-  sharing a Pano doc: [Pano](../../../docs/PANO.md) and the app's own pages.
+  sharing a Pano doc: [Pano](https://github.com/agentrq/agentrq/blob/main/docs/PANO.md) and the app's own pages.
 - For developers: [NOTES.md](NOTES.md), the REST API's team routes in
   [openapi.yaml](openapi.yaml) (a fragment of the server's
-  [`backend/openapi.yaml`](../../openapi.yaml)), the browser specs in
-  [`qa/`](qa), and the web app's part in
-  [`frontend/addons/teams`](../../../frontend/addons/teams/README.md).
+  [`backend/openapi.yaml`](https://github.com/agentrq/agentrq/blob/main/backend/openapi.yaml)),
+  the browser specs in [`qa/`](qa), and the web app's part in
+  [`frontend/`](frontend/README.md).

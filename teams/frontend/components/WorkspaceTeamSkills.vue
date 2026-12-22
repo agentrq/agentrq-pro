@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A workspace's Skills tab, its "Team skills" group: the skills owned by the
@@ -47,10 +47,10 @@
 
 <script setup>
 import { ref } from 'vue';
-import ToggleSwitch from '../../../src/components/ToggleSwitch.vue';
-import { setWorkspaceSkillEnabled } from '../../../src/api';
+import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
+import { setWorkspaceSkillEnabled } from '../../../agentrq/frontend/src/api';
 import { setWorkspaceTeamSkill } from '../api';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 
 const props = defineProps({
   workspaceId: { type: String, required: true },

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teamgit is a team workspace's own git sync, as its team's members
 // set it: where its skills are pushed, with the connection of the member
@@ -15,10 +15,10 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 

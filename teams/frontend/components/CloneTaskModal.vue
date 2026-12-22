@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- "Clone to my workspace" on a teammate's task: pick one of your workspaces
@@ -38,13 +38,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { cloneTeamTask } from '../api';
-import { useWorkspaceStore } from '../../../src/stores/workspaceStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { preferredWorkspace } from '../useTeamMode';
-import ItemPicker from '../../../src/components/ItemPicker.vue';
-import SegmentedControl from '../../../src/components/SegmentedControl.vue';
-import ModalShell from '../../../src/components/ModalShell.vue';
-import { CANCEL_BUTTON, LABEL, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import ItemPicker from '../../../agentrq/frontend/src/components/ItemPicker.vue';
+import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue';
+import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue';
+import { CANCEL_BUTTON, LABEL, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 
 const ASSIGNEES = [
   { value: 'human', label: 'Human', test: 'clone-assignee-human' },

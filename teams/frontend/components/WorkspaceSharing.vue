@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Sharing your workspaces with teams (§4 of the flows). One control, two
@@ -85,14 +85,14 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import ToggleSwitch from '../../../src/components/ToggleSwitch.vue';
+import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
 import { listWorkspaceShares, shareWorkspace, unshareWorkspace } from '../api';
 import { useTeamStore } from '../teamStore';
-import { useWorkspaceStore } from '../../../src/stores/workspaceStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTeamMode } from '../useTeamMode';
-import DeleteModal from '../../../src/components/DeleteModal.vue';
-import { HELP } from '../../../src/utils/formStyles';
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
+import { HELP } from '../../../agentrq/frontend/src/utils/formStyles';
 
 // A team's card in Workspace settings, a group's heading, one switch and its
 // label, and a help line set under the label rather than the switch.

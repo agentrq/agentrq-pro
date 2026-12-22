@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team workspace's mission and self-learning note, which the agents of
@@ -38,12 +38,12 @@
 import { computed, ref, watch } from 'vue';
 import { getTeamWorkspace, setTeamWorkspace } from '../api';
 import { useTeamStore } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTeamMode } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
-import { ACTIONS, CARD_FOOT, FIELD, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../src/utils/formStyles';
-import LoadingState from '../../../src/components/LoadingState.vue';
-import MissionStrategyFields from '../../../src/components/MissionStrategyFields.vue';
+import { ACTIONS, CARD_FOOT, FIELD, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
+import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue';
+import MissionStrategyFields from '../../../agentrq/frontend/src/components/MissionStrategyFields.vue';
 
 const props = defineProps({
   teamId: { type: String, required: true },

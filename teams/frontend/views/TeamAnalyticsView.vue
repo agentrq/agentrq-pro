@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team's analytics: a workspace's panels, summed over the team's
@@ -48,11 +48,11 @@
 import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTeamStats } from '../api';
-import StatsPanels from '../../../src/components/StatsPanels.vue';
+import StatsPanels from '../../../agentrq/frontend/src/components/StatsPanels.vue';
 import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
-import { useStatsRange, statsPalette } from '../../../src/composables/useStatsRange';
-import { useThemeStore } from '../../../src/stores/themeStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useStatsRange, statsPalette } from '../../../agentrq/frontend/src/composables/useStatsRange';
+import { useThemeStore } from '../../../agentrq/frontend/src/stores/themeStore';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { lostTeam, useTeamMode } from '../useTeamMode';
 
 const route = useRoute();

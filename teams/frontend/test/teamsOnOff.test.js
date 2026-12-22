@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * Teams on and off, as the server says in the signed-in user's `addons`.
@@ -20,13 +20,13 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => route,
   useRouter: () => router,
 }))
-vi.mock('../../../src/useEventBus', async () => {
+vi.mock('../../../agentrq/frontend/src/useEventBus', async () => {
   const { ref } = await import('vue')
   return { useEventBus: () => ({ connect() {}, disconnect() {}, isConnected: ref(false), events: ref([]), onEvent: () => () => {} }) }
 })
 // Every call answers nothing, but who is signed in and their workspaces.
 const WORKSPACE = { id: 'w1', name: 'ops', workingDirectory: '/srv/ops', agentConnected: false }
-vi.mock('../../../src/api', async (importOriginal) => {
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => {
   const real = await importOriginal()
   const stubbed = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === 'function' ? vi.fn(async () => null) : value]))
   stubbed.fetchUser = vi.fn(async () => user.value)
@@ -43,11 +43,11 @@ vi.mock('../api', async (importOriginal) => {
   return stubbed
 })
 
-const { routes } = await import('../../../src/app')
-const { shellPartsOn } = await import('../../../src/shellParts')
+const { routes } = await import('../../../agentrq/frontend/src/app')
+const { shellPartsOn } = await import('../../../agentrq/frontend/src/shellParts')
 const { listTeams } = await import('../api')
-const { default: App } = await import('../../../src/App.vue')
-const { default: WorkspaceSettingsView } = await import('../../../src/views/WorkspaceSettingsView.vue')
+const { default: App } = await import('../../../agentrq/frontend/src/App.vue')
+const { default: WorkspaceSettingsView } = await import('../../../agentrq/frontend/src/views/WorkspaceSettingsView.vue')
 
 const ON = { id: 'me', addons: ['teams'] }
 const OFF = { id: 'me', addons: [] }

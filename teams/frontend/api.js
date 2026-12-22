@@ -1,13 +1,13 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * Teams' REST calls, each through core's apiCall (src/api.js), so a refusal
  * reads as core's do. Every one but teamFileUrl is a call its WebMCP tools
  * make (webmcp.js): the add-on's `api`.
  */
-import { API_BASE_URL, BASE_PATH, apiCall, callError, encodePath, postImport } from '../../src/api';
+import { API_BASE_URL, BASE_PATH, apiCall, callError, encodePath, postImport } from '../../agentrq/frontend/src/api';
 
 // ── Teams ───────────────────────────────────────────────────────────────────
 // Teams, their members and invitations, and which of your workspaces a team

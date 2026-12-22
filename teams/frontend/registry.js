@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * Teams' registry: what other add-ons add to a team, under the `teams` key
@@ -8,7 +8,7 @@
  * which add-ons are on come from src/addOnRegistry.js, and each part is
  * merged across the add-ons given, so a caller never checks for one.
  */
-import { bundledAddOns, whileOn } from '../../src/addOnRegistry';
+import { bundledAddOns, whileOn } from '../../agentrq/frontend/src/addOnRegistry';
 
 /**
  * Every bundled add-on's team pages as route records under `/teams/:teamId`,

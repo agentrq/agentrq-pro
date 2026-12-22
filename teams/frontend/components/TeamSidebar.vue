@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- The sidebar in team mode: the team's pages, then its workspaces.
@@ -62,9 +62,9 @@ import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useTeamStore } from '../teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
-import { useTasksPage } from '../../../src/composables/useTaskView';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
-import { useAddOns } from '../../../src/addOnRegistry';
+import { useTasksPage } from '../../../agentrq/frontend/src/composables/useTaskView';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import { useAddOns } from '../../../agentrq/frontend/src/addOnRegistry';
 import { teamSections } from '../registry';
 
 defineProps({

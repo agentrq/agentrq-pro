@@ -11,7 +11,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq/backend/addons/teams"
+	"github.com/agentrq/agentrq-pro/teams"
 	"gorm.io/gorm"
 )
 

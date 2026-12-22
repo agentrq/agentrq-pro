@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Confirms giving one of your skills to a team workspace, the workspace's
@@ -33,8 +33,8 @@
 
 <script setup>
 import { ref, watch } from 'vue';
-import ModalShell from '../../../src/components/ModalShell.vue';
-import { CANCEL_BUTTON, ERROR, FIELD, LABEL, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue';
+import { CANCEL_BUTTON, ERROR, FIELD, LABEL, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 
 const props = defineProps({
   show: { type: Boolean, default: false },

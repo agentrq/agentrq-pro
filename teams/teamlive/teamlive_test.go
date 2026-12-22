@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamlive
 
@@ -17,10 +17,10 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/teams/teamapi"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 // sharedTask is a task as the host's LiveTask reads it: the workspace it is

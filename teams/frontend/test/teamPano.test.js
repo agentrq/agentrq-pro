@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Pano docs shared with a team: the owner's switch on a doc, and the team's
 // Pano a teammate reads them on, read-only. Mounted for real, against a
@@ -11,7 +11,7 @@ import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router';
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
 }))
 vi.mock('../api', async (importOriginal) => ({
@@ -25,11 +25,11 @@ vi.mock('../api', async (importOriginal) => ({
   getTeamPanoDoc: vi.fn(),
 }));
 
-import * as api from '../../../src/api';
+import * as api from '../../../agentrq/frontend/src/api';
 import * as teamApi from '../api';
 import { useTeamStore } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
-import { notifyWebMCPChange } from '../../../src/composables/useWebMCPChanges';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { notifyWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
 import PanoSharing from '../components/PanoSharing.vue';
 import TeamPanoShare from '../components/TeamPanoShare.vue';
 import TeamPanoView from '../views/TeamPanoView.vue';

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamrepo
 
@@ -12,8 +12,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // A Pano doc's share lives from its owner's share to its unshare, and a
@@ -62,6 +62,12 @@ func TestPanoDocShares(t *testing.T) {
 			if _, err := r.SharedPanoDocOwner(ctx, ids[0], ids[1]); !errors.Is(err, addon.ErrNotFound) {
 				t.Errorf("%s: %v", name, err)
 			}
+		}
+		if _, err := r.DeletePanoDocShare(ctx, 7, 1, 10, 1, act()); !isConflict(err, 2) {
+			t.Errorf("unsharing from an old version: %v", err)
+		}
+		if _, _, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 9, TeamID: 1, DocID: 8, UserID: 10, CreatedAt: teamT0}, 1, act()); !isConflict(err, 2) {
+			t.Errorf("sharing from an old version: %v", err)
 		}
 		if _, err := r.DeletePanoDocShare(ctx, 7, 1, 11, 2, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("a teammate unsharing the owner's doc: %v", err)

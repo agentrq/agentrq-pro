@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * The macOS title bar's workspace tabs on a team page: the team's copy of the
@@ -20,11 +20,11 @@ vi.mock('vue-router', () => ({
   RouterView: { render: () => null },
   RouterLink: { render: () => null },
 }))
-vi.mock('../../../src/useEventBus', async () => {
+vi.mock('../../../agentrq/frontend/src/useEventBus', async () => {
   const { ref } = await import('vue')
   return { useEventBus: () => ({ connect() {}, disconnect() {}, isConnected: ref(false), events: ref([]), onEvent() {} }) }
 })
-vi.mock('../../../src/api', async (importOriginal) => {
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => {
   const real = await importOriginal()
   const stubbed = Object.fromEntries(Object.entries(real).map(([name, value]) => [name, typeof value === 'function' ? vi.fn(async () => null) : value]))
   // Teams is on: a team page's sidebar reads the team's workspaces.
@@ -43,8 +43,8 @@ vi.mock('../api', async (importOriginal) => ({
   ] })),
 }))
 
-const { default: App } = await import('../../../src/App.vue')
-const { usePlatformStore } = await import('../../../src/stores/platformStore')
+const { default: App } = await import('../../../agentrq/frontend/src/App.vue')
+const { usePlatformStore } = await import('../../../agentrq/frontend/src/stores/platformStore')
 
 let app, el
 afterEach(() => {

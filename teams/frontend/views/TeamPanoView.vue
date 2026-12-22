@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team's Pano: the docs its members shared with it, each with its owner,
@@ -46,13 +46,13 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
 import { listTeamPanoDocs } from '../api';
-import { panoAssignees, panoColor, panoTilt, timeAgo } from '../../../src/composables/usePano';
-import { renderMarkdown } from '../../../src/utils/markdown';
+import { panoAssignees, panoColor, panoTilt, timeAgo } from '../../../agentrq/frontend/src/composables/usePano';
+import { renderMarkdown } from '../../../agentrq/frontend/src/utils/markdown';
 import { lostTeam, useTeamMode } from '../useTeamMode';
-import { useToasts } from '../../../src/composables/useToasts';
-import { onWebMCPChange } from '../../../src/composables/useWebMCPChanges';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
-import PanoProgress from '../../../src/components/PanoProgress.vue';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import PanoProgress from '../../../agentrq/frontend/src/components/PanoProgress.vue';
 
 const { teamId, link, leaveTeam } = useTeamMode();
 const { notifyError } = useToasts();

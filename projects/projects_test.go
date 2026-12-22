@@ -35,10 +35,10 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // yamlConfig is a block read from YAML, or a failure.
@@ -76,9 +76,7 @@ func TestItRegisters(t *testing.T) {
 	}
 	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" ||
 		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
-		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil ||
-		// Teams' own changes are on Teams' hook list, not AgentRQ's.
-		got.Hooks.TeamDeleting != nil || got.Hooks.MemberLeaving != nil || got.Hooks.WorkspaceUnshared != nil || got.Hooks.PanoDocUnshared != nil {
+		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||

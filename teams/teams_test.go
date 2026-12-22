@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teams
 
@@ -26,11 +26,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teamlive"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -224,11 +224,10 @@ func TestBuild(t *testing.T) {
 	}
 }
 
-// A built Teams runs the server's team hooks (Host.Hooks) for its changes,
-// after the hooks added to its own list, in the change's transaction: a
-// refusal from either list leaves the team as it was, and with both passing
-// the team goes and each heard it.
-func TestBuildRunsTheServersTeamHooks(t *testing.T) {
+// A built Teams runs the hooks added to its list for its changes, in the
+// change's transaction: a refusal leaves the team as it was, and with every
+// one passing the team goes and each heard it.
+func TestBuildRunsTheAddedHooks(t *testing.T) {
 	added.mu.Lock()
 	saved := added.all
 	added.all = nil
@@ -255,9 +254,9 @@ func TestBuildRunsTheServersTeamHooks(t *testing.T) {
 			return nil
 		}
 	}
-	AddHooks(Hooks{TeamDeleting: hook("added")})
+	AddHooks(Hooks{TeamDeleting: hook("first")})
+	AddHooks(Hooks{TeamDeleting: hook("second")})
 	h, _ := testHost(teamDB(t), yamlConfig{yaml: "teams:\n  enabled: true\n"})
-	h.Hooks = addon.Hooks{TeamDeleting: hook("server")}
 	parts, err := build(h)
 	if err != nil {
 		t.Fatal(err)
@@ -289,8 +288,8 @@ func TestBuildRunsTheServersTeamHooks(t *testing.T) {
 		refuse string
 		heard  []string
 	}{
-		{"added", []string{"added"}},
-		{"server", []string{"added", "server"}},
+		{"first", []string{"first"}},
+		{"second", []string{"first", "second"}},
 	} {
 		refuse, heard = c.refuse, nil
 		if code, body := call("DELETE", del, ""); code < 400 || !slices.Equal(heard, c.heard) {
@@ -301,7 +300,7 @@ func TestBuildRunsTheServersTeamHooks(t *testing.T) {
 		}
 	}
 	refuse, heard = "", nil
-	if code, body := call("DELETE", del, ""); code >= 300 || !slices.Equal(heard, []string{"added", "server"}) {
+	if code, body := call("DELETE", del, ""); code >= 300 || !slices.Equal(heard, []string{"first", "second"}) {
 		t.Errorf("DELETE answered %d %s, heard %q", code, body, heard)
 	}
 	if _, body := call("GET", "/api/v1/teams", ""); body != `{"teams":[]}` {

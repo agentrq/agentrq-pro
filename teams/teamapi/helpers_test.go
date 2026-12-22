@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamapi
 
@@ -24,10 +24,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	teamctrl "github.com/agentrq/agentrq-pro/teams/team"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 

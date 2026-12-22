@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Workspace settings › Sharing: the teammates in this workspace's team
@@ -32,12 +32,12 @@
 
 <script setup>
 import { onMounted, ref, watch } from 'vue';
-import ToggleSwitch from '../../../src/components/ToggleSwitch.vue';
+import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
 import { listTeammateMemories, setTeammateMemory } from '../api';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { timeAgo } from '../useTeamMode';
-import { onWebMCPChange } from '../../../src/composables/useWebMCPChanges';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 
 const props = defineProps({
   workspaceId: { type: String, required: true },

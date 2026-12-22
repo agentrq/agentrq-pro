@@ -1,13 +1,13 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam } from './teamStore';
-import { useWorkspaceStore } from '../../src/stores/workspaceStore';
-import { useToasts } from '../../src/composables/useToasts';
-import { bundledAddOns } from '../../src/addOnRegistry';
+import { useWorkspaceStore } from '../../agentrq/frontend/src/stores/workspaceStore';
+import { useToasts } from '../../agentrq/frontend/src/composables/useToasts';
+import { bundledAddOns } from '../../agentrq/frontend/src/addOnRegistry';
 import { isTeamLimit } from './proLimits';
 import { teamSections } from './registry';
 

@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- "Give to team" on one of your skills, in a workspace shared into a team
      workspace: moves it into one. Teams' action on a skill card
@@ -19,7 +19,7 @@
 <script setup>
 import { ref } from 'vue';
 import { giveSkillToTeam } from '../api';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import GiveSkillModal from './GiveSkillModal.vue';
 
 const props = defineProps({

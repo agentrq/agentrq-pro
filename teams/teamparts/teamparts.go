@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teamparts is the parts the Teams add-on gives the server: seats
 // open invitations hold, the consent page's team names, team workspace
@@ -17,9 +17,9 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq-pro/teams/teamview"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 )
 
 // Repository is what team parts read.

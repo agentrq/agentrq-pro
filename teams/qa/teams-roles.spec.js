@@ -1,10 +1,10 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { test, expect } from '../../../../qa/lib/fixtures.js'
-import { agentSession, createTask, createWorkspace, forkWorkspace, mergeFork, nextResponse, openSidebar, setTaskStatus, unique } from '../../../../qa/lib/app.js'
-import { signInAs } from '../../../../qa/lib/users.js'
+import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
+import { agentSession, createTask, createWorkspace, forkWorkspace, mergeFork, nextResponse, openSidebar, setTaskStatus, unique } from '../../agentrq/qa/lib/app.js'
+import { signInAs } from '../../agentrq/qa/lib/users.js'
 
 // What teams.spec.js leaves out: a stranger, what any member may do (there
 // are no roles), leaving, deleting, an archived workspace, a fork, and a

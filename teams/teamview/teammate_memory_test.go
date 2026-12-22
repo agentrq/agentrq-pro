@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamview
 
@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/mustafaturan/monoflake"
 )
 

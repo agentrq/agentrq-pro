@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- A team workspace's Git Sync: its skills, set by any member from the
      team's version, pushed with their own connection. Teams' target for
@@ -25,7 +25,7 @@ import { computed } from 'vue';
 import { deleteTeamGitSync, getTeamGitSync, saveTeamGitSync } from '../api';
 import { useTeamMode } from '../useTeamMode';
 import { useTeamStore } from '../teamStore';
-import WorkspaceGitSync from '../../../src/components/WorkspaceGitSync.vue';
+import WorkspaceGitSync from '../../../agentrq/frontend/src/components/WorkspaceGitSync.vue';
 
 const props = defineProps({
   teamId: { type: String, required: true },

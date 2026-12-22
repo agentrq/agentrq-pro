@@ -1,10 +1,10 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { test, expect } from '../../../../qa/lib/fixtures.js'
-import { createTask, createWorkspace, finishOngoingTasks, nextResponse, openSidebar, setTaskStatus, unique, watchTraffic } from '../../../../qa/lib/app.js'
-import { signInAs } from '../../../../qa/lib/users.js'
+import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
+import { createTask, createWorkspace, finishOngoingTasks, nextResponse, openSidebar, setTaskStatus, unique, watchTraffic } from '../../agentrq/qa/lib/app.js'
+import { signInAs } from '../../agentrq/qa/lib/users.js'
 
 const API = '/api/v1'
 // A 1×1 PNG, and an SVG: one the server sends as an image, one it sends as a

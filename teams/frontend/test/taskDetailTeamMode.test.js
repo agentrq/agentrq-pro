@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * A teammate's task, opened in team mode (/teams/<id>): read through the team's
@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, ref } from 'vue'
 import { createPinia } from 'pinia'
-import { useTooltipStore } from '../../../src/stores/tooltipStore'
+import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore'
 
 const push = vi.fn()
 const replace = vi.fn()
@@ -24,14 +24,14 @@ import { unref } from 'vue'
 const connect = vi.fn()
 const events = ref([])
 let streamOf = null
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: (workspaceId) => {
     streamOf = workspaceId
     return { connect, disconnect() {}, onEvent: () => () => {}, events }
   },
 }))
 
-vi.mock('../../../src/composables/useSpeechToText', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useSpeechToText', () => ({
   useSpeechToText: () => ({
     isRecording: ref(false),
     isTranscribing: ref(false),
@@ -44,7 +44,7 @@ vi.mock('../../../src/composables/useSpeechToText', () => ({
 }))
 
 const cacheTask = vi.fn()
-vi.mock('../../../src/composables/useCachedTasks', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useCachedTasks', () => ({
   cacheTask: (...a) => cacheTask(...a),
   cacheTaskUpdate: (_cache, current, payload) => ({ ...current, ...payload }),
   sharedCache: () => null,
@@ -75,7 +75,7 @@ const updateTaskTitle = vi.fn()
 const updateTaskStatus = vi.fn()
 const cloneTeamTask = vi.fn()
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   getTask: (...a) => getTask(...a),
   getTaskPlan: (...a) => getTaskPlan(...a),
@@ -96,8 +96,8 @@ vi.mock('../api', async (importOriginal) => ({
   cloneTeamTask: (...a) => cloneTeamTask(...a),
 }))
 
-const { default: TaskDetailView } = await import('../../../src/views/TaskDetailView.vue')
-const { useToasts } = await import('../../../src/composables/useToasts')
+const { default: TaskDetailView } = await import('../../../agentrq/frontend/src/views/TaskDetailView.vue')
+const { useToasts } = await import('../../../agentrq/frontend/src/composables/useToasts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let app

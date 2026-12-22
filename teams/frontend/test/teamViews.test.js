@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * The team pages a person manages a team from: creating one, the team's
@@ -14,7 +14,7 @@ import { createApp, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router';
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchUser: vi.fn(),
   fetchWorkspaces: vi.fn(),
@@ -42,17 +42,17 @@ vi.mock('../api', async (importOriginal) => ({
   shareWorkspace: vi.fn(),
 }));
 
-import * as api from '../../../src/api';
+import * as api from '../../../agentrq/frontend/src/api';
 import * as teamApi from '../api';
 import { useTeamStore, rememberedTeam, rememberTeam } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import TeamNewView from '../views/TeamNewView.vue';
 import TeamSettingsView from '../views/TeamSettingsView.vue';
 import InvitationsView from '../views/InvitationsView.vue';
 import InvitationAcceptView from '../views/InvitationAcceptView.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
-import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
-import { expectButtonRow } from '../../../test/buttonRow';
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
+import { expectButtonRow } from '../../../agentrq/frontend/test/buttonRow';
 
 const Blank = { render: () => h('div', { 'data-test': 'blank' }) };
 

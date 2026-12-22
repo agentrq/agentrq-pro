@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A Pano doc a teammate shared with the team, read-only: its markdown, files
@@ -60,17 +60,17 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { serverOrigin } from '../../../src/api';
+import { serverOrigin } from '../../../agentrq/frontend/src/api';
 import { getTeamPanoDoc, teamFileUrl } from '../api';
-import { usePanoEnlarged, usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../../../src/composables/usePano';
-import { renderMarkdown } from '../../../src/utils/markdown';
-import { usePanoA2ui } from '../../../src/composables/usePanoA2ui';
+import { usePanoEnlarged, usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../../../agentrq/frontend/src/composables/usePano';
+import { renderMarkdown } from '../../../agentrq/frontend/src/utils/markdown';
+import { usePanoA2ui } from '../../../agentrq/frontend/src/composables/usePanoA2ui';
 import { lostTeam, useTeamMode } from '../useTeamMode';
-import { useToasts } from '../../../src/composables/useToasts';
-import { onWebMCPChange } from '../../../src/composables/useWebMCPChanges';
-import AttachmentPreview from '../../../src/components/AttachmentPreview.vue';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
-import PanoProgress from '../../../src/components/PanoProgress.vue';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
+import AttachmentPreview from '../../../agentrq/frontend/src/components/AttachmentPreview.vue';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import PanoProgress from '../../../agentrq/frontend/src/components/PanoProgress.vue';
 
 const route = useRoute();
 const router = useRouter();

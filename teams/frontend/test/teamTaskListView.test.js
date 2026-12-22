@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * The team's task list (/teams/<id>/tasks), mounted with Teams on: the
@@ -21,17 +21,17 @@ vi.mock('vue-router', () => ({
 
 const busEvents = ref([])
 const busConnected = ref(false)
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: busEvents, isConnected: busConnected }),
 }))
 
-vi.mock('../../../src/composables/useCachedTasks', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useCachedTasks', () => ({
   cacheTasks() {},
   sharedCache: () => null,
 }))
 
 const readAllCachedTasks = vi.fn(async () => [])
-vi.mock('../../../src/composables/useCachedReads', () => ({
+vi.mock('../../../agentrq/frontend/src/composables/useCachedReads', () => ({
   readAllCachedTasks: (...a) => readAllCachedTasks(...a),
   shouldPaintCache: () => false,
 }))
@@ -61,7 +61,7 @@ const sendPermissionVerdict = vi.fn(async () => ({}))
 const fetchTeamTasks = vi.fn(async () => ({ tasks: [] }))
 const fetchTeamWorkspaces = vi.fn(async () => ({ workspaces: [] }))
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchGlobalTasks: (...a) => fetchGlobalTasks(...a),
   fetchWorkspaces: async () => ({ workspaces: WORKSPACES }),
@@ -82,12 +82,12 @@ vi.mock('../api', async (importOriginal) => ({
 }))
 
 // The bundle's add-ons, registered as the app registers them: team mode with them.
-await import('../../../src/addons')
+await import('../../../agentrq/frontend/src/addons')
 
-const { default: TaskListView } = await import('../../../src/views/TaskListView.vue')
-const { default: TaskFeed } = await import('../../../src/components/TaskFeed.vue')
-const { useWorkspaceStore } = await import('../../../src/stores/workspaceStore')
-const { openRow } = await import('../../../src/components/TaskSwipeRow.vue')
+const { default: TaskListView } = await import('../../../agentrq/frontend/src/views/TaskListView.vue')
+const { default: TaskFeed } = await import('../../../agentrq/frontend/src/components/TaskFeed.vue')
+const { useWorkspaceStore } = await import('../../../agentrq/frontend/src/stores/workspaceStore')
+const { openRow } = await import('../../../agentrq/frontend/src/components/TaskSwipeRow.vue')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let apps = []

@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 package teamapi
 
@@ -11,11 +11,11 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 
+	"github.com/agentrq/agentrq-pro/teams/team"
+	"github.com/agentrq/agentrq-pro/teams/teamgit"
+	"github.com/agentrq/agentrq-pro/teams/teamskill"
+	"github.com/agentrq/agentrq-pro/teams/teamview"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 

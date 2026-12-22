@@ -6,12 +6,12 @@
  * The projects add-on's WebMCP tools, as the app's catalog offers them
  * while the add-on is on, with Teams, whose registry its team tools are
  * given through: each action is the API call the UI makes, and each change
- * shows on its page. Parity with the API is checked by the app's catalog
- * test, over an add-on's calls too.
+ * shows on its page. Parity with the API is checked for every add-on here in
+ * teams/frontend/test/webmcpCatalogue.test.js.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createToolCatalogue } from '../../../agentrq/frontend/src/webmcp/tools';
-import teams from '../../../agentrq/frontend/addons/teams/index.js';
+import teams from '../../../teams/frontend/index.js';
 import projects from '../index.js';
 
 const addOns = [teams, projects];

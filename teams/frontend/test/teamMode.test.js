@@ -1,13 +1,13 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApp, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   // Teams is on.
   fetchUser: vi.fn(async () => ({ id: 'me', addons: ['teams'] })),
@@ -20,7 +20,7 @@ vi.mock('../api', async (importOriginal) => ({
   getTeam: vi.fn(),
 }));
 
-import * as api from '../../../src/api';
+import * as api from '../../../agentrq/frontend/src/api';
 import * as teamApi from '../api';
 import { useTeamStore, rememberedTeam, rememberTeam, LAST_TEAM_KEY } from '../teamStore';
 import {
@@ -58,9 +58,9 @@ import {
   lastPage,
   switchTarget,
 } from '../useTeamMode';
-import { useWorkspaceStore } from '../../../src/stores/workspaceStore';
-import { useToasts } from '../../../src/composables/useToasts';
-import { routes, createAgentRQApp } from '../../../src/app';
+import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { routes, createAgentRQApp } from '../../../agentrq/frontend/src/app';
 
 const alice = { userId: 'u1', name: 'Alice' };
 const bob = { userId: 'u2', name: 'Bob' };
@@ -889,9 +889,9 @@ describe('a team\'s events on your account stream', () => {
 
 describe('team mode, a page mode of Teams', () => {
   it('is registered as the bundle loads, of Teams, and reads a team\'s pages', async () => {
-    await import('../../../src/addons');
-    const { pageModes, pageModeAt, stripMode } = await import('../../../src/pageModes');
-    const { boardReturnPath } = await import('../../../src/utils/boardReturn');
+    await import('../../../agentrq/frontend/src/addons');
+    const { pageModes, pageModeAt, stripMode } = await import('../../../agentrq/frontend/src/pageModes');
+    const { boardReturnPath } = await import('../../../agentrq/frontend/src/utils/boardReturn');
     expect(pageModes().map((m) => [m.name, m.addOn])).toEqual([['team', 'teams']]);
     expect(pageModeAt('/teams/tm1/kanban')).toMatchObject({ mode: { name: 'team' }, key: 'tm1' });
     expect(stripMode('/teams/tm1/pano')).toBe('/pano');
@@ -899,8 +899,8 @@ describe('team mode, a page mode of Teams', () => {
   });
 
   it('reads a link to a page under a team as the same page', async () => {
-    await import('../../../src/addons');
-    const { classifyLink } = await import('../../../src/composables/useTaskLinks');
+    await import('../../../agentrq/frontend/src/addons');
+    const { classifyLink } = await import('../../../agentrq/frontend/src/composables/useTaskLinks');
     const origin = 'https://app.example';
     expect(classifyLink({ href: '/teams/tm1/workspaces/w1/tasks/t2' }, origin)).toMatchObject({ kind: 'task', key: 'w1/t2', to: '/teams/tm1/workspaces/w1/tasks/t2' });
     expect(classifyLink({ href: '/teams/tm1/pano/d1' }, origin)).toMatchObject({ kind: 'pano', key: 'd1' });

@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- Under a workspace's mission or self-learning strategy: the team
      workspace's its agent gets instead, and a way to copy it in. Teams'
@@ -20,7 +20,7 @@
 <script setup>
 import { computed } from 'vue';
 import { teamTextInUse } from '../useTeamTexts';
-import { HELP } from '../../../src/utils/formStyles';
+import { HELP } from '../../../agentrq/frontend/src/utils/formStyles';
 
 const props = defineProps({
   // The workspace's answer, its teamTexts with it.

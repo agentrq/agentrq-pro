@@ -1,9 +1,9 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, it, expect } from 'vitest';
-import { agentTextOf, memorySources, skillGroups, workspaceTextNotices } from '../../../src/addons';
+import { agentTextOf, memorySources, skillGroups, workspaceTextNotices } from '../../../agentrq/frontend/src/addons';
 import teams from '../index';
 import { teamTextInUse, teamWorkspacesOf } from '../useTeamTexts';
 

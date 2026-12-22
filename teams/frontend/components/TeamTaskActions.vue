@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- Team mode: a teammate's task, read-only. Its status, and the one thing
      to do with it: clone it to a workspace of yours. -->
@@ -25,9 +25,9 @@
 <script setup>
 import { ref } from 'vue';
 import CloneTaskModal from './CloneTaskModal.vue';
-import ForkIcon from '../../../src/components/ForkIcon.vue';
-import { taskDotClass } from '../../../src/composables/useTaskStatusStyle';
-import { useTooltipStore } from '../../../src/stores/tooltipStore';
+import ForkIcon from '../../../agentrq/frontend/src/components/ForkIcon.vue';
+import { taskDotClass } from '../../../agentrq/frontend/src/composables/useTaskStatusStyle';
+import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 
 defineProps({
   // The team.

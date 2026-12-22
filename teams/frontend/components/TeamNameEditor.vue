@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team's name, renamed in place: click it, type, Enter saves and Escape
@@ -24,7 +24,7 @@
 import { nextTick, ref } from 'vue';
 import { renameTeam } from '../api';
 import { useTeamStore } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTeamMode } from '../useTeamMode';
 
 const props = defineProps({

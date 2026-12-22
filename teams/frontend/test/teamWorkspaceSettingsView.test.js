@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * A team workspace's settings page: General, its mission and self-learning
@@ -13,7 +13,7 @@ import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   getGitHubConnection: vi.fn(),
   getGitLabConnection: vi.fn(),
@@ -28,13 +28,13 @@ vi.mock('../api', async (importOriginal) => ({
 }))
 
 // The Skills tab listens to the account's stream; no stream in a test.
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {} }),
 }))
 
-const api = await import('../../../src/api')
+const api = await import('../../../agentrq/frontend/src/api')
 const teamApi = await import('../api');
-const { resetGitHosts } = await import('../../../src/composables/useGitHosts')
+const { resetGitHosts } = await import('../../../agentrq/frontend/src/composables/useGitHosts')
 const { useTeamStore, rememberedTeam } = await import('../teamStore')
 const { default: TeamWorkspaceSettingsView } = await import('../views/TeamWorkspaceSettingsView.vue')
 

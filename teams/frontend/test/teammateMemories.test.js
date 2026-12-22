@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Workspace settings › Sharing: whose memory the workspace's agent reads.
 // The section, its switches, and the settings page that holds it, mounted
@@ -13,7 +13,7 @@ import { createPinia } from 'pinia';
 const route = { params: { id: 'w1' }, query: { tab: 'sharing' } };
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }));
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   // Teams is on: the settings draw its Sharing tab.
   fetchUser: () => Promise.resolve({ id: 'me', addons: ['teams'] }),
@@ -32,14 +32,14 @@ vi.mock('../api', async (importOriginal) => ({
   listTeams: vi.fn(),
 }));
 
-const api = await import('../../../src/api');
+const api = await import('../../../agentrq/frontend/src/api');
 const teamApi = await import('../api');
-const { useToasts } = await import('../../../src/composables/useToasts');
-const { notifyWebMCPChange } = await import('../../../src/composables/useWebMCPChanges');
+const { useToasts } = await import('../../../agentrq/frontend/src/composables/useToasts');
+const { notifyWebMCPChange } = await import('../../../agentrq/frontend/src/composables/useWebMCPChanges');
 const { useTeamStore } = await import('../teamStore');
-const { useWorkspaceStore } = await import('../../../src/stores/workspaceStore');
+const { useWorkspaceStore } = await import('../../../agentrq/frontend/src/stores/workspaceStore');
 const { default: TeammateMemories } = await import('../components/TeammateMemories.vue');
-const { default: WorkspaceSettingsView } = await import('../../../src/views/WorkspaceSettingsView.vue');
+const { default: WorkspaceSettingsView } = await import('../../../agentrq/frontend/src/views/WorkspaceSettingsView.vue');
 
 const HOUR = 3600 * 1000;
 const ALICE = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png', workspaceId: 'wa', updatedAt: new Date(Date.now() - 2 * HOUR).toISOString(), included: true };

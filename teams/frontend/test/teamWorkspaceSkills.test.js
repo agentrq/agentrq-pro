@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * Team workspace skills, mounted against a mocked API: the "Team skills"
@@ -42,13 +42,13 @@ const api = vi.hoisted(() => ({
   getTeam: vi.fn(() => Promise.resolve({ id: 'tm1', name: 'Core', version: 1 })),
   listTeams: vi.fn(() => Promise.resolve({ teams: [] })),
 }));
-vi.mock('../../../src/api', () => api);
+vi.mock('../../../agentrq/frontend/src/api', () => api);
 vi.mock('../api', () => api);
 
 // The stream, by hand: each handler a component registers, to send events to.
 const stream = vi.hoisted(() => ({ handlers: new Set(), connected: 0 }));
 const connected = ref(false);
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({
     isConnected: connected,
     connect: () => { stream.connected += 1; },
@@ -57,13 +57,13 @@ vi.mock('../../../src/useEventBus', () => ({
   }),
 }));
 
-const { default: SkillsPanel } = await import('../../../src/components/SkillsPanel.vue');
-const { CANCEL_BUTTON, PRIMARY_BUTTON } = await import('../../../src/utils/formStyles');
-const { expectButtonRow } = await import('../../../test/buttonRow');
+const { default: SkillsPanel } = await import('../../../agentrq/frontend/src/components/SkillsPanel.vue');
+const { CANCEL_BUTTON, PRIMARY_BUTTON } = await import('../../../agentrq/frontend/src/utils/formStyles');
+const { expectButtonRow } = await import('../../../agentrq/frontend/test/buttonRow');
 const { default: SkillsView } = await import('../views/SkillsView.vue');
 const { default: TeamWorkspaceSkills } = await import('../components/TeamWorkspaceSkills.vue');
 const { default: GiveSkillModal } = await import('../components/GiveSkillModal.vue');
-const { toasts } = (await import('../../../src/composables/useToasts')).useToasts();
+const { toasts } = (await import('../../../agentrq/frontend/src/composables/useToasts')).useToasts();
 
 const settle = async () => {
   for (let i = 0; i < 3; i += 1) {

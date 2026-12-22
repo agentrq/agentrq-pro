@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A new invitation's link, to share by hand: the only way in when no email
@@ -22,9 +22,9 @@
 </template>
 
 <script setup>
-import CopyField from '../../../src/components/CopyField.vue';
-import ModalShell from '../../../src/components/ModalShell.vue';
-import { SECONDARY_BUTTON } from '../../../src/utils/formStyles';
+import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue';
+import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue';
+import { SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 
 defineProps({
   link: { type: String, default: '' },

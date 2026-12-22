@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- A team's settings, laid out like a workspace's: its members, the
@@ -148,22 +148,22 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
-import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../src/utils/formStyles';
+import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchUser } from '../../../src/api';
+import { fetchUser } from '../../../agentrq/frontend/src/api';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
 import { rememberTeam, useTeamStore } from '../teamStore';
-import { useToasts } from '../../../src/composables/useToasts';
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import {
   describeActivity, expiresIn, inviteError, inviterName, isVersionConflict, settingsTabOf, teamSettings, teamWorkspaceSettings, timeAgo, useTeamMode,
 } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
-import DeleteModal from '../../../src/components/DeleteModal.vue';
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
-import OwnerAvatar from '../../../src/components/OwnerAvatar.vue';
-import SettingsTabs from '../../../src/components/SettingsTabs.vue';
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import SettingsTabs from '../../../agentrq/frontend/src/components/SettingsTabs.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
-import { useAddOns } from '../../../src/addOnRegistry';
+import { useAddOns } from '../../../agentrq/frontend/src/addOnRegistry';
 import { teamSettingsParts } from '../registry';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 

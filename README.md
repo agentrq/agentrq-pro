@@ -7,6 +7,7 @@ turns on from the admin config page.
 | Add-on | What it does |
 |---|---|
 | [Webhooks](webhook/README.md) | Sends a workspace's events to endpoints it registers, signed as Standard Webhooks signs them. |
+| [Teams](teams/README.md) | Accounts that share their work: workspaces, tasks, memory, skills and Pano docs. |
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 
 ## Running it

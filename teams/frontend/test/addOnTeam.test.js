@@ -1,9 +1,9 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
- * An add-on's parts of a team, in Teams' registry (addOnFixture.js's
+ * An add-on's parts of a team, in Teams' registry (boardsFixture.js's
  * "boards", on with Teams): its team pages, its section in the sidebar and
  * the bar, the switch's landing in it, and its part of the settings header.
  */
@@ -13,7 +13,7 @@ import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchUser: vi.fn(async () => ({ id: 'me', addons: ['teams', 'boards'] })),
   fetchWorkspaces: vi.fn(async () => ({ workspaces: [] })),
@@ -28,12 +28,12 @@ vi.mock('../api', async (importOriginal) => ({
   listTeamInvitations: vi.fn(async () => ({ invitations: [] })),
   fetchTeamActivities: vi.fn(async () => ({ activities: [] })),
 }))
-vi.mock('../../../src/useEventBus', () => ({
+vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {} }),
 }))
-vi.mock('../../index.js', async () => ({ default: [(await import('../index.js')).default, (await import('../../../test/addOnFixture.js')).boards] }))
+vi.mock('../../../agentrq/frontend/addons/external.js', async () => ({ default: [(await import('../index.js')).default, (await import('./boardsFixture.js')).boards] }))
 
-import { routes } from '../../../src/app'
+import { routes } from '../../../agentrq/frontend/src/app'
 import { switchTarget, teamSectionAt } from '../useTeamMode'
 import { useTeamStore } from '../teamStore'
 import TeamSidebar from '../components/TeamSidebar.vue'

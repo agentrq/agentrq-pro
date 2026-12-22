@@ -1,14 +1,14 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The way back from a task, and to its own page, kept in team mode.
 
 import { describe, it, expect } from 'vitest';
 
 // The bundle's add-ons, registered as the app registers them: team mode with them.
-import '../../../src/addons';
-import { taskListPath, taskPagePath } from '../../../src/composables/taskListPath';
+import '../../../agentrq/frontend/src/addons';
+import { taskListPath, taskPagePath } from '../../../agentrq/frontend/src/composables/taskListPath';
 
 describe('taskListPath in team mode', () => {
   it("stays in the team on a teammate's task", () => {

@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- The Me | Team switch at the top of the sidebar. Team mode is the route's
@@ -90,7 +90,7 @@
 
 <script setup>
 import { computed, ref } from 'vue';
-import { ALERT_BADGE } from '../../../src/utils/formStyles';
+import { ALERT_BADGE } from '../../../agentrq/frontend/src/utils/formStyles';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam, rememberedTeam } from '../teamStore';

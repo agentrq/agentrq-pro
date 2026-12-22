@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 <!-- A team with nothing shared yet (§9): say how it fills up. -->
 <template>
@@ -14,7 +14,7 @@
 
 <script setup>
 import { teamSettings } from '../useTeamMode';
-import { CHAT_PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import { CHAT_PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 
 defineProps({
   // The team.

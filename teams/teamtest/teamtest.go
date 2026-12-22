@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teamtest helps tests run on the Teams add-on's tables: its own,
 // and those of an add-on that reads them.
@@ -11,8 +11,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Migrate creates the server's own tables in db (addontest.Migrate) and the

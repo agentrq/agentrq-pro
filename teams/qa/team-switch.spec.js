@@ -1,9 +1,9 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { test, expect } from '../../../../qa/lib/fixtures.js'
-import { openSidebar, unique } from '../../../../qa/lib/app.js'
+import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
+import { openSidebar, unique, watchTraffic } from '../../agentrq/qa/lib/app.js'
 
 // The Me | Team switch keeps the page on screen: Kanban, Pano, a workspace
 // shared under its name. With no such page it returns to the last one seen
@@ -15,6 +15,22 @@ async function ok(res, what) {
   if (!res.ok()) throw new Error(`${what} answered ${res.status()}: ${await res.text()}`)
   return res.json()
 }
+
+// AgentRQ draws entries of its own for Teams and Projects, which say they are
+// in Pro, on a server that lacks them. This one has both.
+test('a server that has Teams draws its own switch, never the Pro entries', async ({ page }) => {
+  const traffic = watchTraffic(page)
+  const user = await ok(await page.request.get(`${API}/auth/user`), 'reading the user')
+  expect(user.linkedAddons).toEqual(expect.arrayContaining(['teams', 'projects']))
+  await page.goto('/kanban')
+  await openSidebar(page)
+
+  await expect(page.getByTestId('team-switcher')).toBeVisible()
+  await expect(page.getByTestId('pro-team-switch')).toHaveCount(0)
+  await expect(page.getByTestId('pro-projects')).toHaveCount(0)
+
+  traffic.expectClean()
+})
 
 test('switching between Me and a team keeps the page, else returns to the last one there', async ({ page, workspace }) => {
   const team = await ok(await page.request.post(`${API}/teams`, { data: { name: unique('Core') } }), 'creating the team')

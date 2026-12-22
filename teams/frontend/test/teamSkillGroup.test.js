@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Teams' skill group in the slash menu: the team skills a workspace's agents
 // load, after its own, while Teams is on.
@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 
 const user = vi.hoisted(() => ({ addons: ['teams'] }))
-vi.mock('../../../src/api', async (importOriginal) => ({
+vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchUser: vi.fn(async () => ({ id: 'me', ...user })),
   searchWorkspaceSkills: vi.fn(async () => ({ skills: [{ name: 'x', workspaceEnabled: true }] })),
@@ -18,7 +18,7 @@ vi.mock('../api', async (importOriginal) => ({
   listWorkspaceTeamSkills: vi.fn(async () => ({ skills: [{ name: 'y', on: true, clash: false }] })),
 }))
 
-import { useSkillCommands } from '../../../src/composables/useSlashCommands'
+import { useSkillCommands } from '../../../agentrq/frontend/src/composables/useSlashCommands'
 import { listWorkspaceTeamSkills } from '../api'
 import teamSkillGroup, { teamSkillCommands } from '../skillGroup'
 import { TEAM_ICON } from '../icons'

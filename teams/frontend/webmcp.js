@@ -1,6 +1,6 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 /**
  * Teams' part of the WebMCP catalogue (src/webmcp/tools.js), its `webmcp(kit)`
@@ -160,16 +160,16 @@ export function teamWebMCP(kit) {
     // The workspace settings tab, and the pages, navigate names.
     navigateTabsText: 'sharing|',
     navigatePagesText: '"/team/new","/invitations",',
-    navigateText: '; team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,' + TEAM_DOC_PAGES + '[/<id>]}"; ' +
-      'settings "?tab=members|invitations|activity|workspaces|danger"',
+    navigateText: '; "/teams/<id>[/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,' + TEAM_DOC_PAGES + '[/<id>],' +
+      'settings[?tab=members|invitations|activity|workspaces|danger]}]"',
     tools: (api) => [
         tool({
           name: 'readTeams',
           description:
             'Read teams. action: list (your teams), get (with its version), members, invitations (a team\'s pending ones), ' +
-            'activities (the team\'s log, newest first; limit, before: the last id of the page before), ' +
+            'activities (its log, newest first; limit, before: the last id you have), ' +
             'myInvitations (addressed to you), preview (a link\'s invitation, by token), shares (the teams a workspace is shared with), ' +
-            'teammateMemories (workspaceId: the teammates whose memory that workspace\'s agent reads, each with included), ' +
+            'teammateMemories (workspaceId: the teammates whose memory its agent reads, each with included), ' +
             'teammateMemory (workspaceId, teammateWorkspaceId from teammateMemories: their memories; with name, one). ' +
             'A team\'s shared work, read-only: workspaces (each with the sharedName it shows under), ' +
             'tasks (status, workspace, member), task (taskId), analytics (range; workspace: one team workspace), ' +

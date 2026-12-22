@@ -8,6 +8,25 @@ info:
     conventions as the server's `openapi.yaml` (`backend/openapi.yaml`)
     describes.
 
+    Teams adds to three of the server's own answers:
+
+    - `/events/stream` also carries the task events of the workspaces shared
+      with your teams, as `team.task.created`, `team.task.updated`,
+      `team.task.deleted`, `team.status.updated` and `team.reply.received`,
+      each with the `teamId` it is shown in; a task in one comes as the
+      team's task list shows it, with `owner` and `sharedName`, its files
+      linked through the team's attachment route. Who reads a workspace is
+      checked at every event, so they stop as soon as it is unshared or
+      archived, or you leave the team.
+    - A single workspace's `teamTexts` are the mission and self-learning note
+      of each team workspace it is shared into, oldest first.
+    - A workspace's Git Sync also writes the memory of each member the
+      workspace reads and the team's skills, under `skills/<teamId>/<name>/`,
+      and a teammate's change to them is pushed too.
+
+    A refusal's `reason` is `teamLimit` for an account already in
+    `teams.maxTeamsPerUser` teams.
+
     It is not a document on its own: merged into the server's, its paths,
     tags and components are added to that document's, and a `$ref` to
     `#/components/...` names either document's. A name both give is refused.
@@ -1301,7 +1320,29 @@ components:
         id: { type: string }
         action:
           type: string
-          enum: [team.created, team.renamed, member.invited, invitation.revoked, invitation.accepted, invitation.declined, member.removed, member.left, workspace.shared, workspace.shareChanged, workspace.unshared, team.deleted]
+          enum:
+            - team.created
+            - team.renamed
+            - team.deleted
+            - member.invited
+            - member.removed
+            - member.left
+            - invitation.revoked
+            - invitation.accepted
+            - invitation.declined
+            - workspace.shared
+            - workspace.shareChanged
+            - workspace.unshared
+            - teamWorkspace.created
+            - teamWorkspace.textsChanged
+            - teamWorkspace.gitSyncChanged
+            - teamSkill.created
+            - teamSkill.deleted
+            - teamSkill.given
+            - teamSkill.optedIn
+            - teamSkill.optedOut
+            - pano.shared
+            - pano.unshared
         actor: { $ref: '#/components/schemas/TeamOwner' }
         targetUser: { $ref: '#/components/schemas/TeamOwner' }
         targetEmail: { type: string }

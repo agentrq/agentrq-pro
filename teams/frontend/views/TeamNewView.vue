@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- Creating a team, and the Team side's empty state when you are in none
@@ -49,7 +49,7 @@
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createTeam } from '../api';
-import { FIELD, LABEL, PRIMARY_BUTTON } from '../../../src/utils/formStyles';
+import { FIELD, LABEL, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { teamSettings } from '../useTeamMode';
 import { PRO_LINK_LABEL, isTeamLimit, proLimitsMailto } from '../proLimits';

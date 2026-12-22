@@ -1,7 +1,7 @@
 <!--
   Copyright 2026 Contextual, Inc. https://agentrq.com
   This notice may not be modified or removed.
-  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
 <!-- The controls at the right of a team page's title, in a workspace's own
@@ -37,10 +37,10 @@ import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
 import { useTeamStore } from '../teamStore';
-import { shortcutHint, usesCommandKey } from '../../../src/composables/useKeyboardShortcuts';
-import { usePlatformStore } from '../../../src/stores/platformStore';
-import TaskViewSwitcher from '../../../src/components/TaskViewSwitcher.vue';
-import ToolbarIconButton from '../../../src/components/ToolbarIconButton.vue';
+import { shortcutHint, usesCommandKey } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
+import { usePlatformStore } from '../../../agentrq/frontend/src/stores/platformStore';
+import TaskViewSwitcher from '../../../agentrq/frontend/src/components/TaskViewSwitcher.vue';
+import ToolbarIconButton from '../../../agentrq/frontend/src/components/ToolbarIconButton.vue';
 
 defineProps({ current: { type: String, default: '' } });
 
