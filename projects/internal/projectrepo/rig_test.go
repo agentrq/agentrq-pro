@@ -29,9 +29,9 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 type callerKey struct{}
@@ -427,7 +427,7 @@ func templateFile(t *testing.T) string {
 			template.err = err
 			return
 		}
-		if template.err = addontest.Migrate(db); template.err == nil {
+		if template.err = teamtest.Migrate(db); template.err == nil {
 			template.err = db.AutoMigrate(projectmodel.Models()...)
 		}
 		if s, err := db.DB(); err == nil {
@@ -518,7 +518,7 @@ func teamDBs(t *testing.T) map[string]*gorm.DB {
 		dbs["postgres"] = openTeamDB(t, postgres.Open(dsn+" dbname="+name))
 	}
 	if db, ok := dbs["postgres"]; ok {
-		if err := addontest.Migrate(db); err != nil {
+		if err := teamtest.Migrate(db); err != nil {
 			t.Fatalf("postgres: migrate AgentRQ: %v", err)
 		}
 		if err := db.AutoMigrate(projectmodel.Models()...); err != nil {
