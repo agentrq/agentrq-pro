@@ -47,6 +47,29 @@ are all back when Teams is turned on again. While Teams is off, its rows
 still follow the rest of the server: a workspace or Pano doc deleted
 meanwhile leaves its teams just as it would with Teams on.
 
+### Upgrading a server that already has teams
+
+Until v0.27.19 Teams were part of AgentRQ itself and always on. The first
+release that has them here moves every team, with its members, shares,
+invitations and skills, at its first start. Before that start:
+
+1. **Back up the database**, and the stored files. There is no way back
+   without one: on SQLite the old release refuses to start on the upgraded
+   database, and on Postgres it starts and shows no teams. Upgrading again
+   brings them back.
+2. **Set `AGENTRQ_TEAMS_ENABLED=true`.** The old release had no such setting,
+   so without it Teams come up off, and Projects with them. It counts at that
+   first start only; later, turn on **enabled** on the admin config page and
+   restart.
+3. **Have a license key that covers Teams** (above). One that names `projects`
+   does.
+4. **In cluster mode, stop every instance** before starting any on the new
+   release: the old one uses the tables this one renames.
+
+A server that upgrades on plain AgentRQ, without these add-ons, shows no teams
+and keeps their data. It gets them back when it moves to a build with the
+add-ons, by the same steps.
+
 ### Invitations
 
 Members join by invitation. An invitation goes by email when the server sends
