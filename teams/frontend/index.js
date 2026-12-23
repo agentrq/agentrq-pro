@@ -57,8 +57,8 @@ export default {
     names: (workspaceId, source) => teamApi.listTeammateMemoryNames(workspaceId, source),
     read: (workspaceId, source, name) => teamApi.getTeammateMemory(workspaceId, source, name),
   }],
+  // It names no feature, so the admin's sidebar lists it under Add-ons.
   adminConfig: {
-    features: ['teams'],
     help: {
       teams: 'Teams let accounts read the workspaces their members share with them. Limits here are counted across all instances.',
       'teams.licenseKey': 'A license key for Teams, which the page checks. Without one, Teams runs on the server\'s own key or the one Projects has: a key that names Projects covers Teams too. With none that covers it, Teams stays off and its data is kept.',
