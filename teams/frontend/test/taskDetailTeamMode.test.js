@@ -166,6 +166,8 @@ describe('a teammate\'s task in team mode', () => {
     clone.dispatchEvent(new MouseEvent('mouseenter'))
     expect(tooltip.visible).toBe(true)
     expect(tooltip.text).toBe('Clone this task to your workspace')
+    // Ends where the button starts, which is at the window's right end.
+    expect(tooltip.style.transform).toBe('translate(-100%, -50%)')
     clone.dispatchEvent(new MouseEvent('mouseleave'))
     expect(tooltip.visible).toBe(false)
 
