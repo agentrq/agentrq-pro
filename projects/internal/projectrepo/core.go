@@ -7,12 +7,28 @@ package projectrepo
 import (
 	"context"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
-// What the add-on reads of AgentRQ's teams, as AgentRQ's own repository
-// reads it.
+// What the add-on reads of the Teams add-on's teams, through its API
+// (package teams), in the add-on's own transactions: its SQL names none of
+// Teams' tables, and joins Teams' queries as derived tables named as the
+// tables were, workspace_shares and team_workspaces.
+
+// teamsOf selects the ids of the teams userID is in, for a read's IN (?).
+func teamsOf(tx *gorm.DB, userID int64) *gorm.DB {
+	return teams.Members(tx).Select("team_id").Where("user_id = ?", userID)
+}
+
+// fromShares reads from Teams' workspace shares, as workspace_shares.
+func fromShares(tx *gorm.DB) *gorm.DB {
+	return tx.Table("(?) AS workspace_shares", teams.WorkspaceShares(tx))
+}
 
 // TeamWorkspaceRow is a workspace with the name it is shared under, its
 // parent's for a fork, and its owner's name and picture.
@@ -43,8 +59,8 @@ type ShareRow struct {
 
 // GetTeamMember is the user's membership of the team; ErrNotFound when
 // they are not in it.
-func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (coremodel.TeamMember, error) {
-	return coredb.TeamMember(r.conn(ctx), teamID, userID)
+func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error) {
+	return teams.Member(r.conn(ctx), teamID, userID)
 }
 
 // CanReadTasksInTeam is whether the user, in the team, reads the
@@ -52,10 +68,12 @@ func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (c
 // tasks visible.
 func (r *repository) CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error) {
 	var n int64
-	err := r.conn(ctx).Model(&coremodel.Workspace{}).
-		Joins("JOIN workspace_shares ON workspace_shares.workspace_id = CASE WHEN workspaces.fork_of_id <> 0 THEN workspaces.fork_of_id ELSE workspaces.id END").
-		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id AND team_members.user_id = ?", userID).
+	db := r.conn(ctx)
+	err := db.Model(&coremodel.Workspace{}).
+		Joins("JOIN (?) AS workspace_shares ON workspace_shares.workspace_id = CASE WHEN workspaces.fork_of_id <> 0 THEN workspaces.fork_of_id ELSE workspaces.id END",
+			teams.WorkspaceShares(db)).
 		Where("workspace_shares.team_id = ? AND workspace_shares.hide_tasks = ?", teamID, false).
+		Where("workspace_shares.team_id IN (?)", teamsOf(db, userID)).
 		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID).
 		Count(&n).Error
 	return n > 0, err
@@ -75,7 +93,7 @@ func (r *repository) TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (
 // ListTeamMemberIDs is the team's members.
 func (r *repository) ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error) {
 	ids := []int64{}
-	err := r.conn(ctx).Model(&coremodel.TeamMember{}).Where("team_id = ?", teamID).Order("user_id").Pluck("user_id", &ids).Error
+	err := teams.Members(r.conn(ctx)).Select("user_id").Where("team_id = ?", teamID).Order("user_id").Pluck("user_id", &ids).Error
 	return ids, err
 }
 
@@ -83,10 +101,11 @@ func (r *repository) ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int
 // keys.
 func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error) {
 	rows := []TeamRow{}
-	err := r.conn(ctx).Model(&coremodel.Team{}).
+	db := r.conn(ctx)
+	err := db.Table("(?) AS teams", teams.Teams(db)).
 		Select("teams.id, teams.name, COALESCE(addon_projects_team_keys.issue_key, '') AS issue_key").
-		Joins("JOIN team_members ON team_members.team_id = teams.id AND team_members.user_id = ?", userID).
 		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = teams.id").
+		Where("teams.id IN (?)", teamsOf(db, userID)).
 		Order("teams.name ASC, teams.id ASC").Scan(&rows).Error
 	return rows, err
 }
@@ -95,9 +114,10 @@ func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]TeamRow
 // name.
 func (r *repository) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error) {
 	rows := []ShareRow{}
-	err := r.conn(ctx).Model(&coremodel.WorkspaceShare{}).
+	db := r.conn(ctx)
+	err := fromShares(db).
 		Select("workspace_shares.team_id, teams.name AS team_name, workspace_shares.hide_tasks").
-		Joins("JOIN teams ON teams.id = workspace_shares.team_id").
+		Joins("JOIN (?) AS teams ON teams.id = workspace_shares.team_id", teams.Teams(db)).
 		Where("workspace_shares.workspace_id = ? AND workspace_shares.user_id = ?", workspaceID, userID).
 		Order("teams.name ASC, teams.id ASC").Scan(&rows).Error
 	return rows, err

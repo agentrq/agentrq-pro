@@ -15,10 +15,10 @@ import (
 	"github.com/golang/mock/gomock"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 func blockerReq(issueID int64, blocker projectentity.IssueRef) projectentity.IssueBlockerRequest {
@@ -214,7 +214,7 @@ func TestIssueBlockerRepositoryFailures(t *testing.T) {
 	}
 	// Searching, the open blockers' count.
 	m := NewMockRepository(gomock.NewController(t))
-	m.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+	m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 	m.EXPECT().SearchIssues(any, any).Return([]projectrepo.IssueRow{row}, nil)
 	m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
 	m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)

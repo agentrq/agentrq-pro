@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -31,10 +32,13 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
 // yamlConfig is a block read from YAML, or a failure.
@@ -53,6 +57,13 @@ func (c yamlConfig) Populate(block string, v any) error {
 	return yaml.Unmarshal([]byte(c.yaml), v)
 }
 
+// TestMain builds the add-on as a start that built Teams does, unless a
+// test says otherwise.
+func TestMain(m *testing.M) {
+	teamsBuilt = func() bool { return true }
+	os.Exit(m.Run())
+}
+
 func TestItRegisters(t *testing.T) {
 	var got *addon.AddOn
 	for _, a := range addon.Registered() {
@@ -65,7 +76,7 @@ func TestItRegisters(t *testing.T) {
 	}
 	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" ||
 		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
-		got.Hooks.TaskChanged == nil || got.Hooks.MemberLeaving == nil {
+		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||
@@ -299,6 +310,25 @@ func TestBuildNeedsALicense(t *testing.T) {
 	}
 }
 
+// In a start that did not build Teams, Build stands down before it reads
+// anything, as an add-on whose dependency is off, and the server starts
+// without it; Check, which runs at every start, still passes the block.
+func TestBuildStandsDownWithoutTeams(t *testing.T) {
+	t.Cleanup(func() { teamsBuilt = func() bool { return true } })
+	teamsBuilt = teams.Built
+	if teams.Built() {
+		t.Fatal("Teams is built in a test that never built it")
+	}
+	_, err := build(addon.Host{})
+	if !errors.Is(err, addon.ErrDependencyOff) || errors.Is(err, addon.ErrNotLicensed) || !strings.HasPrefix(err.Error(), "projects: ") ||
+		!strings.Contains(err.Error(), "Teams") {
+		t.Errorf("built without Teams: %v", err)
+	}
+	if err := check(yamlConfig{yaml: "enabled: true"}); err != nil {
+		t.Errorf("Check refused a block while Teams is off: %v", err)
+	}
+}
+
 func TestBuildRefusesABadBlock(t *testing.T) {
 	if _, err := build(addon.Host{Config: yamlConfig{yaml: "maxPerTeam: -1"}}); err == nil {
 		t.Error("a negative cap was built")
@@ -320,7 +350,7 @@ func openDB(t *testing.T) *gorm.DB {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := addontest.Migrate(db); err != nil {
+	if err := teamtest.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(AddOn.Models...); err != nil {
@@ -330,8 +360,8 @@ func openDB(t *testing.T) *gorm.DB {
 	for _, row := range []any{
 		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
 		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
-		&coremodel.Team{ID: 10, Name: "core", Version: 1},
-		&coremodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
+		&teammodel.Team{ID: 10, Name: "core", Version: 1},
+		&teammodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
 		&projectmodel.TeamKey{TeamID: 10, IssueKey: "ENG"},
 		&projectmodel.Project{ID: 20, TeamID: 10, Name: "Launch", NameKey: "launch", Status: projectmodel.ProjectStatusOngoing, CreatedAt: now, UpdatedAt: now, Version: 1},
 		&projectmodel.Project{ID: 21, TeamID: 10, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, CreatedAt: now, UpdatedAt: now, Version: 1},
@@ -394,10 +424,10 @@ func TestBuild(t *testing.T) {
 	}
 
 	// Built, the hooks tell the team's open pages of what they changed.
-	if err := AddOn.Hooks.MemberLeaving(db.WithContext(ctx), 10, 3, 3, time.Now()); err != nil {
+	if err := projectrepo.TeamHooks(hookSlot).MemberLeaving(db.WithContext(ctx), 10, 3, 3, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if len(*live) != 1 || (*live)[0].Type != "team.project.updated" || (*live)[0].TeamID != 10 {
+	if len(*live) != 1 || (*live)[0].Type != "team.project.updated" || (*live)[0].Scope != 10 {
 		t.Errorf("a member leaving told %+v", *live)
 	}
 	*live = nil

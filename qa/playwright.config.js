@@ -31,6 +31,7 @@ const { default: agentrq } = await import('../agentrq/qa/playwright.config.js')
 function qaLicense() {
   const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url')
   const body = `${b64({ alg: 'EdDSA', typ: 'JWT' })}.${b64({
+    // Not Teams by name: a key for Projects covers it.
     license: { type: 'polyform-noncommercial', serverName: 'localhost', addons: ['projects', 'webhook'] },
     iat: Math.floor(Date.now() / 1000),
   })}`
@@ -43,6 +44,9 @@ function qaLicense() {
 const addOns = {
   AGENTRQ_LICENSE_EDITION: 'polyform-noncommercial',
   AGENTRQ_LICENSE_KEY: qaLicense(),
+  AGENTRQ_TEAMS_ENABLED: 'true',
+  // Low, so teams.spec.js reaches a team's daily cap of invitations.
+  AGENTRQ_TEAMS_MAX_INVITES_PER_DAY: '2',
   AGENTRQ_PROJECTS_ENABLED: 'true',
   // Low, so team-projects.spec.js reaches a team's project cap.
   AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',

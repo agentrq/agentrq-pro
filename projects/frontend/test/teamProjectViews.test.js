@@ -16,8 +16,8 @@ import { createRouter, createMemoryHistory } from 'vue-router';
 
 const reg = vi.hoisted(() => ({ stubs: {}, handlers: [], connected: null }));
 
-// The calls stubbed in the module that defines each, core or projects, so a
-// core store's call is caught too; ../api re-exports both.
+// The calls stubbed in the module that defines each, core, Teams or projects,
+// so a store's call is caught too; ../api re-exports all three.
 const { stubs, only } = vi.hoisted(() => ({
   stubs: {
     searchProjects: vi.fn(),
@@ -36,6 +36,7 @@ const { stubs, only } = vi.hoisted(() => ({
   only: (original, stubs) => ({ ...original, ...Object.fromEntries(Object.entries(stubs).filter(([name]) => name in original)) }),
 }));
 vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => only(await importOriginal(), stubs));
+vi.mock('../../../teams/frontend/api', async (importOriginal) => only(await importOriginal(), stubs));
 vi.mock('../projectApi', async (importOriginal) => only(await importOriginal(), stubs));
 
 // The account stream: the handlers the page listens with, and whether it is open.

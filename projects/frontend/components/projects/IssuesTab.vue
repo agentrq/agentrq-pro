@@ -57,7 +57,7 @@ import NewIssueModal from './NewIssueModal.vue';
 import * as api from '../../api';
 import { CHANGED_ELSEWHERE } from '../../composables/useProjects';
 import { ISSUE_ABOUT, debounced, filtered, issueProblem, issueQuery, loadAllIssues } from '../../composables/useIssues';
-import { useTeamMode } from '../../../../agentrq/frontend/src/composables/useTeamMode';
+import { useTeamMode } from '../../../../teams/frontend/useTeamMode';
 import { useToasts } from '../../../../agentrq/frontend/src/composables/useToasts';
 
 const props = defineProps({

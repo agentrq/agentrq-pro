@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -59,23 +60,23 @@ func TestCoreReadsOfTheTeams(t *testing.T) {
 		if ids, err := r.ListTeamMemberIDs(ctx, 1); err != nil || len(ids) != 2 || ids[0] != pjAlice || ids[1] != pjBob {
 			t.Errorf("team 1's members: %v, %v", ids, err)
 		}
-		if err := db.Create(&coremodel.TeamMember{ID: 30, TeamID: 2, UserID: pjAlice}).Error; err != nil {
+		if err := db.Create(&teammodel.TeamMember{ID: 30, TeamID: 2, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
 		teams, err := r.ListUserTeams(ctx, pjAlice)
 		if err != nil || len(teams) != 2 || teams[0] != (TeamRow{ID: 1, Name: "core", IssueKey: "ENG"}) || teams[1] != (TeamRow{ID: 2, Name: "ops", IssueKey: "OPS"}) {
 			t.Errorf("Alice's teams: %+v, %v", teams, err)
 		}
-		if err := db.Create(&coremodel.Team{ID: 3, Name: "a-team", Version: 1}).Error; err != nil {
+		if err := db.Create(&teammodel.Team{ID: 3, Name: "a-team", Version: 1}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Create(&coremodel.TeamMember{ID: 31, TeamID: 3, UserID: pjAlice}).Error; err != nil {
+		if err := db.Create(&teammodel.TeamMember{ID: 31, TeamID: 3, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if teams, err := r.ListUserTeams(ctx, pjAlice); err != nil || len(teams) != 3 || teams[0] != (TeamRow{ID: 3, Name: "a-team"}) {
 			t.Errorf("a team with no key: %+v, %v", teams, err)
 		}
-		if err := db.Create(&coremodel.WorkspaceShare{ID: 31, TeamID: 3, WorkspaceID: pjHidden, UserID: pjAlice}).Error; err != nil {
+		if err := db.Create(&teammodel.WorkspaceShare{ID: 31, TeamID: 3, WorkspaceID: pjHidden, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
 		shares, err := r.ListWorkspaceShares(ctx, pjAlice, pjHidden)
@@ -156,7 +157,7 @@ func TestCoreCheckTriggerFailure(t *testing.T) {
 		if g.db.Dialector.Name() != "sqlite" {
 			t.Skip("one dialect proves the error paths")
 		}
-		failTeamStatement(t, g.db, "query", "team_members", 0)
+		failTeamStatement(t, g.db, "query", "addon_teams_members", 0)
 		if err := g.r.CheckTrigger(context.Background(), pjAlice, g.p.ID); !errors.Is(err, errTeamDB) {
 			t.Errorf("a failing membership read: %v", err)
 		}
@@ -176,9 +177,10 @@ func TestCoreHooksTellAfterCommit(t *testing.T) {
 			"a task changed": func(tx *gorm.DB) error {
 				return g.r.hooks.TaskChanged(tx, addon.Task{ID: task.ID, UserID: pjAlice, Status: "ongoing"})
 			},
-			"a member leaving":     func(tx *gorm.DB) error { return g.r.hooks.MemberLeaving(tx, 1, pjAlice, pjAlice, teamT0) },
-			"a workspace unshared": func(tx *gorm.DB) error { return g.r.hooks.WorkspaceUnshared(tx, 1, pjBackend, pjAlice, teamT0) },
-			"a doc unshared":       func(tx *gorm.DB) error { return g.r.hooks.PanoDocUnshared(tx, 1, pjSpec) },
+			"a member leaving":     func(tx *gorm.DB) error { return g.r.teamHooks.MemberLeaving(tx, 1, pjAlice, pjAlice, teamT0) },
+			"a workspace unshared": func(tx *gorm.DB) error { return g.r.teamHooks.WorkspaceUnshared(tx, 1, pjBackend, pjAlice, teamT0) },
+			"a doc unshared":       func(tx *gorm.DB) error { return g.r.teamHooks.PanoDocUnshared(tx, 1, pjSpec) },
+			"a doc deleted":        func(tx *gorm.DB) error { return g.r.hooks.PanoDocDeleted(tx, pjSpec) },
 		} {
 			err := g.r.change(ctx, func(tx *gorm.DB) error {
 				if err := hook(tx); err != nil {
@@ -237,7 +239,7 @@ func TestCoreHooksRunWithTheAddOnOff(t *testing.T) {
 		task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
 		g.r.told.take()
 		off := g.r
-		off.hooks = Hooks(&HookSlot{})
+		off.hooks, off.teamHooks = Hooks(&HookSlot{}), TeamHooks(&HookSlot{})
 		if _, err := off.UpdateTask(withCaller(ctx, addon.Caller{Origin: "mcp", WorkspaceID: pjBackend, AgentID: 77}),
 			coremodel.Task{ID: task.ID, Status: "ongoing", UpdatedAt: teamT0.Add(time.Minute)}); err != nil {
 			t.Fatal(err)

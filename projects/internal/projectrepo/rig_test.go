@@ -4,9 +4,10 @@
 
 package projectrepo
 
-// The rig the repository's tests use: AgentRQ's real schema, and a fake of
-// the part of AgentRQ's own changes the add-on follows, each running its
-// hooks in its transaction as AgentRQ does.
+// The rig the repository's tests use: AgentRQ's real schema, Teams' tables
+// among it, and a fake of the part of AgentRQ's own changes and Teams' the
+// add-on follows, each running its hooks in its transaction as AgentRQ and
+// Teams do.
 
 import (
 	"context"
@@ -27,8 +28,10 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
 type callerKey struct{}
@@ -73,11 +76,12 @@ func (n *told) take() (issues, teams []int64) {
 	return issues, teams
 }
 
-// fakeCore is AgentRQ's changes the add-on takes part in.
+// fakeCore is AgentRQ's changes and Teams' the add-on takes part in.
 type fakeCore struct {
-	db    *gorm.DB
-	hooks addon.Hooks
-	told  *told
+	db        *gorm.DB
+	hooks     addon.Hooks
+	teamHooks teams.Hooks
+	told      *told
 }
 
 // testRepo is the fake of AgentRQ and the repository on one database.
@@ -91,7 +95,7 @@ func newTestRepo(db *gorm.DB) testRepo {
 	slot := &HookSlot{}
 	slot.Set(HookHost{Caller: callerOf, Notify: n})
 	return testRepo{
-		fakeCore:   fakeCore{db: db, hooks: Hooks(slot), told: n},
+		fakeCore:   fakeCore{db: db, hooks: Hooks(slot), teamHooks: TeamHooks(slot), told: n},
 		Repository: New(func(context.Context) *gorm.DB { return db }, callerOf),
 	}
 }
@@ -105,23 +109,23 @@ func (c fakeCore) change(ctx context.Context, fn func(tx *gorm.DB) error) error 
 	return err
 }
 
-// bumpTeam moves the team's version on, as AgentRQ's team changes do.
+// bumpTeam moves the team's version on, as Teams' changes do.
 func bumpTeam(tx *gorm.DB, teamID int64) error {
-	return tx.Model(&coremodel.Team{}).Where("id = ?", teamID).UpdateColumn("version", gorm.Expr("version + 1")).Error
+	return tx.Model(&teammodel.Team{}).Where("id = ?", teamID).UpdateColumn("version", gorm.Expr("version + 1")).Error
 }
 
-func (c fakeCore) CreateTeam(ctx context.Context, team coremodel.Team, first coremodel.TeamMember, a coremodel.TeamManagementActivity) error {
+func (c fakeCore) CreateTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, a teammodel.TeamManagementActivity) error {
 	if team.Version == 0 {
 		team.Version = 1
 	}
 	return c.change(ctx, func(tx *gorm.DB) error {
-		a.TeamID, a.ActorUserID, a.Action = team.ID, first.UserID, "team.created"
-		for _, row := range []any{&team, &first} {
+		a.TeamID, a.ActorUserID, a.Action, a.Details = team.ID, first.UserID, teammodel.TeamActivityTeamCreated, "{}"
+		for _, row := range []any{&team, &first, &a} {
 			if err := tx.Create(row).Error; err != nil {
 				return err
 			}
 		}
-		return coredb.RecordTeamActivity(tx, a)
+		return nil
 	})
 }
 
@@ -215,7 +219,7 @@ func (c fakeCore) deleteWorkspace(tx *gorm.DB, workspaceID, userID int64) error 
 	}
 	for _, q := range []*gorm.DB{
 		tx.Where("workspace_id = ?", workspaceID).Delete(&coremodel.Task{}),
-		tx.Where("workspace_id = ?", workspaceID).Delete(&coremodel.WorkspaceShare{}),
+		tx.Where("workspace_id = ?", workspaceID).Delete(&teammodel.WorkspaceShare{}),
 		tx.Delete(&coremodel.Workspace{}, workspaceID),
 	} {
 		if q.Error != nil {
@@ -271,23 +275,23 @@ func (c fakeCore) moveTasks(tx *gorm.DB, ids []int64, from, to int64) error {
 
 // SetWorkspaceShare changes a share's settings; holding back its tasks,
 // shared until then, unshares them.
-func (c fakeCore) SetWorkspaceShare(ctx context.Context, s coremodel.WorkspaceShare) error {
+func (c fakeCore) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare) error {
 	return c.change(ctx, func(tx *gorm.DB) error {
 		if err := bumpTeam(tx, s.TeamID); err != nil {
 			return err
 		}
-		var old coremodel.WorkspaceShare
+		var old teammodel.WorkspaceShare
 		if err := tx.Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).Take(&old).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&coremodel.WorkspaceShare{}).Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).
+		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).
 			Updates(map[string]any{"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory}).Error; err != nil {
 			return err
 		}
 		if old.HideTasks || !s.HideTasks {
 			return nil
 		}
-		return c.hooks.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, teamT0)
+		return c.teamHooks.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, teamT0)
 	})
 }
 
@@ -296,10 +300,10 @@ func (c fakeCore) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID,
 		if err := bumpTeam(tx, teamID); err != nil {
 			return err
 		}
-		if err := tx.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Delete(&coremodel.WorkspaceShare{}).Error; err != nil {
+		if err := tx.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
 			return err
 		}
-		return c.hooks.WorkspaceUnshared(tx, teamID, workspaceID, userID, teamT0)
+		return c.teamHooks.WorkspaceUnshared(tx, teamID, workspaceID, userID, teamT0)
 	})
 }
 
@@ -309,29 +313,29 @@ func (c fakeCore) RemoveTeamMember(ctx context.Context, teamID, callerID, userID
 		if err := bumpTeam(tx, teamID); err != nil {
 			return err
 		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&coremodel.TeamMember{}).Error; err != nil {
+		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.TeamMember{}).Error; err != nil {
 			return err
 		}
-		if err := c.hooks.MemberLeaving(tx, teamID, callerID, userID, teamT0); err != nil {
+		if err := c.teamHooks.MemberLeaving(tx, teamID, callerID, userID, teamT0); err != nil {
 			return err
 		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&coremodel.WorkspaceShare{}).Error; err != nil {
+		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&coremodel.PanoDocShare{}).Error
+		return tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.PanoDocShare{}).Error
 	})
 }
 
 func (c fakeCore) DeleteTeam(ctx context.Context, teamID int64) error {
 	return c.change(ctx, func(tx *gorm.DB) error {
-		if err := c.hooks.TeamDeleting(tx, teamID); err != nil {
+		if err := c.teamHooks.TeamDeleting(tx, teamID); err != nil {
 			return err
 		}
 		for _, q := range []*gorm.DB{
-			tx.Where("team_id = ?", teamID).Delete(&coremodel.TeamMember{}),
-			tx.Where("team_id = ?", teamID).Delete(&coremodel.WorkspaceShare{}),
-			tx.Where("team_id = ?", teamID).Delete(&coremodel.PanoDocShare{}),
-			tx.Delete(&coremodel.Team{}, teamID),
+			tx.Where("team_id = ?", teamID).Delete(&teammodel.TeamMember{}),
+			tx.Where("team_id = ?", teamID).Delete(&teammodel.WorkspaceShare{}),
+			tx.Where("team_id = ?", teamID).Delete(&teammodel.PanoDocShare{}),
+			tx.Delete(&teammodel.Team{}, teamID),
 		} {
 			if q.Error != nil {
 				return q.Error
@@ -343,22 +347,24 @@ func (c fakeCore) DeleteTeam(ctx context.Context, teamID int64) error {
 
 func (c fakeCore) DeletePanoDocShare(ctx context.Context, docID, teamID int64) error {
 	return c.change(ctx, func(tx *gorm.DB) error {
-		if err := tx.Where("doc_id = ? AND team_id = ?", docID, teamID).Delete(&coremodel.PanoDocShare{}).Error; err != nil {
+		if err := tx.Where("doc_id = ? AND team_id = ?", docID, teamID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
 			return err
 		}
-		return c.hooks.PanoDocUnshared(tx, teamID, docID)
+		return c.teamHooks.PanoDocUnshared(tx, teamID, docID)
 	})
 }
 
+// DeletePanoDoc deletes the doc's row, then runs PanoDocDeleted, as
+// AgentRQ does: Teams', registered first, takes its shares.
 func (c fakeCore) DeletePanoDoc(ctx context.Context, docID int64) error {
 	return c.change(ctx, func(tx *gorm.DB) error {
-		if err := c.hooks.PanoDocUnshared(tx, 0, docID); err != nil {
+		if err := tx.Delete(&coremodel.PanoDoc{}, docID).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("doc_id = ?", docID).Delete(&coremodel.PanoDocShare{}).Error; err != nil {
+		if err := tx.Where("doc_id = ?", docID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&coremodel.PanoDoc{}, docID).Error
+		return c.hooks.PanoDocDeleted(tx, docID)
 	})
 }
 
@@ -421,7 +427,7 @@ func templateFile(t *testing.T) string {
 			template.err = err
 			return
 		}
-		if template.err = addontest.Migrate(db); template.err == nil {
+		if template.err = teamtest.Migrate(db); template.err == nil {
 			template.err = db.AutoMigrate(projectmodel.Models()...)
 		}
 		if s, err := db.DB(); err == nil {
@@ -512,7 +518,7 @@ func teamDBs(t *testing.T) map[string]*gorm.DB {
 		dbs["postgres"] = openTeamDB(t, postgres.Open(dsn+" dbname="+name))
 	}
 	if db, ok := dbs["postgres"]; ok {
-		if err := addontest.Migrate(db); err != nil {
+		if err := teamtest.Migrate(db); err != nil {
 			t.Fatalf("postgres: migrate AgentRQ: %v", err)
 		}
 		if err := db.AutoMigrate(projectmodel.Models()...); err != nil {
@@ -535,15 +541,15 @@ func memDB(t *testing.T) *gorm.DB {
 var actIDs atomic.Int64
 
 // act is a new activity row, made at teamT0, as the controller makes one.
-func act() coremodel.TeamManagementActivity {
-	return coremodel.TeamManagementActivity{ID: 1_000_000 + actIDs.Add(1), CreatedAt: teamT0}
+func act() teammodel.TeamManagementActivity {
+	return teammodel.TeamManagementActivity{ID: 1_000_000 + actIDs.Add(1), CreatedAt: teamT0}
 }
 
 // sharedIn is the team workspace "Shared" a new share goes into, as the
 // controller makes one; its id comes from the activities' sequence, as the
 // activity recording its creation takes it.
-func sharedIn() coremodel.TeamWorkspace {
-	return coremodel.TeamWorkspace{ID: 1_000_000 + actIDs.Add(1), Name: "Shared", NameKey: "shared", CreatedAt: teamT0, UpdatedAt: teamT0}
+func sharedIn() teammodel.TeamWorkspace {
+	return teammodel.TeamWorkspace{ID: 1_000_000 + actIDs.Add(1), Name: "Shared", NameKey: "shared", CreatedAt: teamT0, UpdatedAt: teamT0}
 }
 
 // testIDs is a fresh id from the activities' sequence, as the controller's
@@ -556,10 +562,10 @@ func forEachTeamDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r testRepo))
 	for name, db := range teamDBs(t) {
 		t.Run(name, func(t *testing.T) {
 			r := newTestRepo(db)
-			first := coremodel.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
+			first := teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
 			a := act()
 			a.ActorUserID = 10
-			if err := r.CreateTeam(context.Background(), coremodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, a); err != nil {
+			if err := r.CreateTeam(context.Background(), teammodel.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, a); err != nil {
 				t.Fatal(err)
 			}
 			fn(t, db, r)
@@ -606,7 +612,7 @@ func failTeamStatement(t *testing.T, db *gorm.DB, kind, table string, skip int) 
 // teamVersion is the team's version now; 0 when it is gone.
 func teamVersion(db *gorm.DB, teamID int64) int64 {
 	var vs []int64
-	db.Model(&coremodel.Team{}).Where("id = ?", teamID).Pluck("version", &vs)
+	db.Model(&teammodel.Team{}).Where("id = ?", teamID).Pluck("version", &vs)
 	if len(vs) == 0 {
 		return 0
 	}
@@ -616,7 +622,7 @@ func teamVersion(db *gorm.DB, teamID int64) int64 {
 // activities is the team's activity log, oldest first, one line each:
 // "action actor [target user] [target email] [target workspace] details".
 func activities(db *gorm.DB, teamID int64) []string {
-	var rows []coremodel.TeamManagementActivity
+	var rows []teammodel.TeamManagementActivity
 	db.Where("team_id = ?", teamID).Order("created_at ASC, id ASC").Find(&rows)
 	out := []string{}
 	for _, a := range rows {

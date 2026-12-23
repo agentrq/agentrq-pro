@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,8 +30,9 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
 // Alice and Bob are in team 1, whose key is ENG; Carol is in no team.
@@ -161,7 +163,7 @@ var template = sync.OnceValues(func() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = addontest.Migrate(db); err == nil {
+	if err = teamtest.Migrate(db); err == nil {
 		err = db.AutoMigrate(projectmodel.Models()...)
 	}
 	if sqlDB, derr := db.DB(); derr == nil {
@@ -223,16 +225,16 @@ func newFixture(t *testing.T) *fixture {
 		&coremodel.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
 		&coremodel.User{ID: bob, Email: "b@x.io", Name: "Bob"},
 		&coremodel.User{ID: carol, Email: "c@x.io", Name: "Carol"},
-		&coremodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
+		&teammodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
 		&projectmodel.TeamKey{TeamID: 1, IssueKey: "ENG"},
-		&coremodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
-		&coremodel.TeamMember{ID: 2, TeamID: 1, UserID: bob},
+		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
+		&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: bob},
 		&coremodel.Workspace{ID: backend, UserID: alice, Name: "backend"},
 		&coremodel.Workspace{ID: docs, UserID: bob, Name: "docs"},
-		&coremodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
-		&coremodel.TeamWorkspace{ID: 52, TeamID: 1, Name: "Docs", NameKey: "docs"},
-		&coremodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: backend, UserID: alice, TeamWorkspaceID: 50},
-		&coremodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: docs, UserID: bob, TeamWorkspaceID: 52},
+		&teammodel.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
+		&teammodel.TeamWorkspace{ID: 52, TeamID: 1, Name: "Docs", NameKey: "docs"},
+		&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: backend, UserID: alice, TeamWorkspaceID: 50},
+		&teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: docs, UserID: bob, TeamWorkspaceID: 52},
 		&projectmodel.Project{ID: project, TeamID: 1, Name: "P", Status: projectmodel.ProjectStatusOngoing, Version: 1, CreatedByUserID: alice},
 		&projectmodel.ProjectWorkspace{ID: 1, TeamID: 1, ProjectID: project, WorkspaceID: backend, UserID: alice},
 	} {
@@ -532,7 +534,7 @@ func TestIssueWorkOnIt(t *testing.T) {
 	wantBody := "ENG-1: Ship it\n\n" + origin + "/teams/" + monoflake.ID(1).String() + "/issues/ENG-1\n\nAll of it.\n"
 	want := addon.NewTask{UserID: bob, WorkspaceID: docs, Title: "Ship it", Body: wantBody, Assignee: "agent", BySupervisor: true,
 		AllowAllCommands: true, ClearContext: true, ChosenAgent: "claude", ChosenModel: "opus", ChosenEffort: "high"}
-	if rq != want || !f.tasks.stored {
+	if !reflect.DeepEqual(rq, want) || !f.tasks.stored {
 		t.Errorf("the task asked for: %+v\nwant %+v", rq, want)
 	}
 	// Its body's links are read onto the issue, as the agent's workspace wrote them.
@@ -639,20 +641,20 @@ func TestIssueRepositoryFailures(t *testing.T) {
 		call   func(c Controller) error
 	}{
 		"search, the member": {func(m *MockRepository, _ *mockTasks) {
-			m.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, errDB)
+			m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, errDB)
 		}, func(c Controller) error {
 			_, err := c.SearchIssues(ctx, projectentity.SearchIssuesRequest{})
 			return err
 		}},
 		"search, the rows": {func(m *MockRepository, _ *mockTasks) {
-			m.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+			m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 			m.EXPECT().SearchIssues(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.SearchIssues(ctx, projectentity.SearchIssuesRequest{})
 			return err
 		}},
 		"search, the sub-issues": {func(m *MockRepository, _ *mockTasks) {
-			m.EXPECT().GetTeamMember(any, any, any).Return(coremodel.TeamMember{}, nil)
+			m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 			m.EXPECT().SearchIssues(any, any).Return([]projectrepo.IssueRow{row}, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, errDB)
 		}, func(c Controller) error {

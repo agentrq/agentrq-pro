@@ -121,7 +121,7 @@ func (h *host) took() []sent {
 func id(n int64) string { return monoflake.ID(n).String() }
 
 func toBoth(teamID int64, typ string, payload map[string]string) []sent {
-	e := addon.LiveEvent{Type: typ, TeamID: teamID, Payload: payload}
+	e := addon.LiveEvent{Type: typ, Scope: teamID, Payload: payload}
 	return []sent{{10, e}, {12, e}}
 }
 
@@ -148,7 +148,7 @@ func TestPublish(t *testing.T) {
 		},
 		"the team's key": {
 			projectevent.Event{Action: projectevent.ActionTeamIssueKeySet, TeamID: 2, Resource: projectevent.ResourceTeam, ResourceID: 2},
-			[]sent{{10, addon.LiveEvent{Type: "team.project.updated", TeamID: 2, Payload: map[string]string{"action": "team_issue_key_set"}}}},
+			[]sent{{10, addon.LiveEvent{Type: "team.project.updated", Scope: 2, Payload: map[string]string{"action": "team_issue_key_set"}}}},
 		},
 		"an issue created": {
 			projectevent.Event{Action: projectevent.ActionIssueCreate, TeamID: 1, Resource: projectevent.ResourceTeamIssue, ResourceID: 5},
@@ -216,7 +216,7 @@ func TestIssuesChanged(t *testing.T) {
 	r := &repo{}
 	New(r, h.Host()).IssuesChanged(context.Background(), []int64{5, 6, 8, 9})
 	upd := func(teamID, issueID int64) addon.LiveEvent {
-		return addon.LiveEvent{Type: "team.issue.updated", TeamID: teamID, Payload: map[string]string{"id": id(issueID), "action": "issue_update"}}
+		return addon.LiveEvent{Type: "team.issue.updated", Scope: teamID, Payload: map[string]string{"id": id(issueID), "action": "issue_update"}}
 	}
 	want := []sent{{10, upd(1, 5)}, {10, upd(2, 6)}, {10, upd(1, 8)}, {12, upd(1, 5)}, {12, upd(1, 8)}}
 	if got := h.took(); !reflect.DeepEqual(got, want) {
@@ -260,9 +260,9 @@ func TestFollow(t *testing.T) {
 		h.events <- e
 	}
 	close(h.events)
-	issue := addon.LiveEvent{Type: "team.issue.updated", TeamID: 1, Payload: map[string]string{"id": id(5), "action": "issue_update"}}
+	issue := addon.LiveEvent{Type: "team.issue.updated", Scope: 1, Payload: map[string]string{"id": id(5), "action": "issue_update"}}
 	owner := func(teamID int64) addon.LiveEvent {
-		return addon.LiveEvent{Type: "team.project.updated", TeamID: teamID, Payload: map[string]string{"action": "pano.deleted"}}
+		return addon.LiveEvent{Type: "team.project.updated", Scope: teamID, Payload: map[string]string{"action": "pano.deleted"}}
 	}
 	want := []sent{{10, issue}, {10, owner(1)}, {10, owner(2)}, {12, issue}, {12, owner(1)}}
 	deadline := time.Now().Add(5 * time.Second)

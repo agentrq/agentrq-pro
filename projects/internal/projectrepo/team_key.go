@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // A team's issue key is the add-on's, set once by any member: it never
@@ -53,7 +54,7 @@ func setIssueKey(tx *gorm.DB, teamID int64, key string) (bool, error) {
 // ErrNotFound for anyone else.
 func (r *repository) GetIssueKey(ctx context.Context, userID, teamID int64) (string, error) {
 	db := r.conn(ctx)
-	if _, err := coredb.TeamMember(db, teamID, userID); err != nil {
+	if _, err := teams.Member(db, teamID, userID); err != nil {
 		return "", err
 	}
 	return issueKeyOf(db, teamID)
@@ -66,10 +67,10 @@ func (r *repository) GetIssueKey(ctx context.Context, userID, teamID int64) (str
 func (r *repository) SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error) {
 	set := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := coredb.LockTeam(tx, teamID); err != nil {
+		if err := teams.LockTeam(tx, teamID); err != nil {
 			return err
 		}
-		if _, err := coredb.TeamMember(tx, teamID, userID); err != nil {
+		if _, err := teams.Member(tx, teamID, userID); err != nil {
 			return err
 		}
 		var err error

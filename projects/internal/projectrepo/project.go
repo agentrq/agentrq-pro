@@ -14,8 +14,9 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -173,7 +174,7 @@ func checkLead(tx *gorm.DB, teamID, leadID int64) error {
 	if leadID == 0 {
 		return nil
 	}
-	if _, err := coredb.TeamMember(tx, teamID, leadID); err != nil {
+	if _, err := teams.Member(tx, teamID, leadID); err != nil {
 		if errors.Is(err, coredb.ErrNotFound) {
 			return ErrLeadNotMember
 		}
@@ -253,10 +254,10 @@ func (r *repository) CreateProjectWithWorkspace(ctx context.Context, p projectmo
 // createProject creates p in tx, under the team's lock, as CreateProject
 // describes, and reports whether it set the team's key.
 func createProject(tx *gorm.DB, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (bool, error) {
-	if err := coredb.LockTeam(tx, p.TeamID); err != nil {
+	if err := teams.LockTeam(tx, p.TeamID); err != nil {
 		return false, err
 	}
-	if _, err := coredb.TeamMember(tx, p.TeamID, p.CreatedByUserID); err != nil {
+	if _, err := teams.Member(tx, p.TeamID, p.CreatedByUserID); err != nil {
 		return false, err
 	}
 	keySet := false
@@ -296,8 +297,9 @@ func createProject(tx *gorm.DB, p projectmodel.Project, issueKey string, maxProj
 // GetProject is a team's project, for a member; ErrNotFound when the user
 // is not in the team or it has no such project.
 func (r *repository) GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error) {
-	return coredb.First[ProjectRow](projectRows(r.conn(ctx)).
-		Joins("JOIN team_members ON team_members.team_id = addon_projects_projects.team_id AND team_members.user_id = ?", userID).
+	db := r.conn(ctx)
+	return coredb.First[ProjectRow](projectRows(db).
+		Where("addon_projects_projects.team_id IN (?)", teamsOf(db, userID)).
 		Where("addon_projects_projects.id = ? AND addon_projects_projects.team_id = ?", projectID, teamID))
 }
 
@@ -361,11 +363,11 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 		reopens := setsStatus && activeProject(status)
 		lead, setsLead := columns["lead_user_id"].(int64)
 		if reopens || setsLead && lead != 0 {
-			if err := coredb.LockTeam(tx, ch.TeamID); err != nil {
+			if err := teams.LockTeam(tx, ch.TeamID); err != nil {
 				return err
 			}
 		}
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		cur, err := coredb.First[projectmodel.Project](tx.Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID))
@@ -481,7 +483,7 @@ func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 // any task a change holding it started on one of them meanwhile.
 func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		issues := tx.Model(&projectmodel.Issue{}).Select("id").Where("project_id = ? AND team_id = ?", ch.ProjectID, ch.TeamID)
@@ -515,7 +517,7 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 // the project's lock.
 func (r *repository) CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error) {
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, m.TeamID, userID); err != nil {
+		if _, err := teams.Member(tx, m.TeamID, userID); err != nil {
 			return err
 		}
 		if err := lockProject(tx, m.TeamID, m.ProjectID); err != nil {
@@ -552,7 +554,7 @@ func (r *repository) ListProjectMilestones(ctx context.Context, projectID int64)
 func (r *repository) UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error) {
 	var out projectmodel.ProjectMilestone
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
@@ -577,7 +579,7 @@ func (r *repository) UpdateProjectMilestone(ctx context.Context, ch ProjectChang
 // DeleteProjectMilestone deletes a milestone from ch.Version, as a member.
 func (r *repository) DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		res := tx.Where("id = ? AND project_id = ? AND team_id = ? AND version = ?", ch.ID, ch.ProjectID, ch.TeamID, ch.Version).Delete(&projectmodel.ProjectMilestone{})
@@ -607,7 +609,7 @@ func (r *repository) DeleteProjectMilestone(ctx context.Context, ch ProjectChang
 // projectLinkTask is issueLinkTask for a project's link.
 const projectLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_project_links.target_id AND addon_projects_project_links.target_id <> 0 AND addon_projects_project_links.kind = ? " +
 	"LEFT JOIN workspaces AS ltw ON ltw.id = lt.workspace_id AND ltw.archived_at IS NULL " +
-	"LEFT JOIN workspace_shares AS lts ON lts.team_id = addon_projects_project_links.team_id AND lts.hide_tasks = ? AND " +
+	"LEFT JOIN (?) AS lts ON lts.team_id = addon_projects_project_links.team_id AND lts.hide_tasks = ? AND " +
 	"lts.workspace_id = CASE WHEN ltw.fork_of_id <> 0 THEN ltw.fork_of_id ELSE ltw.id END " +
 	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
 
@@ -622,7 +624,7 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at, "+
 			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_project_links.target_id AND addon_projects_project_links.kind = ?", projectmodel.LinkKindPano).
-		Joins(projectLinkTask, projectmodel.LinkKindTask, false).
+		Joins(projectLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
 		Joins("LEFT JOIN users ON users.id = addon_projects_project_links.user_id").
 		Where("(addon_projects_project_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
 }
@@ -632,8 +634,8 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 // link behind: the doc must not have expired at now, and be userID's own or
 // shared with the team. Their own doc is shared with the team here, recorded
 // with shareAct; shared reports a share made. It returns the doc's title.
-func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity) (title string, shared bool, err error) {
-	if err := coredb.LockTeam(tx, teamID); err != nil {
+func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error) {
+	if err := teams.LockTeam(tx, teamID); err != nil {
 		return "", false, err
 	}
 	if err := lockRow(tx.Model(&coremodel.PanoDoc{}).Where("id = ? AND expires_at > ?", docID, now)); err != nil {
@@ -643,25 +645,18 @@ func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share 
 	if err != nil {
 		return "", false, err
 	}
-	if _, err := coredb.TeamMember(tx, teamID, userID); err != nil {
+	if _, err := teams.Member(tx, teamID, userID); err != nil {
 		return "", false, err
 	}
 	if d.UserID != userID {
-		_, err := coredb.First[coremodel.PanoDocShare](tx.Where("team_id = ? AND doc_id = ?", teamID, docID))
+		_, err := coredb.First[teammodel.PanoDocShare](teams.PanoDocShares(tx).Where("team_id = ? AND doc_id = ?", teamID, docID))
 		return d.Title, false, err
 	}
 	share.TeamID, share.DocID, share.UserID = teamID, docID, userID
-	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&share)
-	if res.Error != nil {
-		return "", false, res.Error
+	if shared, err = teams.SharePanoDoc(tx, share, shareAct); err != nil {
+		return "", false, err
 	}
-	if res.RowsAffected > 0 {
-		shareAct.TeamID, shareAct.ActorUserID, shareAct.Action = teamID, userID, coremodel.TeamActivityPanoShared
-		if err := coredb.RecordTeamActivity(tx, shareAct); err != nil {
-			return "", false, err
-		}
-	}
-	return d.Title, res.RowsAffected > 0, nil
+	return d.Title, shared, nil
 }
 
 // AddProjectLink adds a link to a team's project as its adder, a member,
@@ -671,7 +666,7 @@ func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share 
 // read under the team's lock and the doc's, so an unshare or a delete cannot
 // leave the link behind. The adder's own doc is shared with the team in the
 // same change, recorded with shareAct; shared reports a share made.
-func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share coremodel.PanoDocShare, shareAct coremodel.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
+func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if l.Kind == projectmodel.LinkKindPano {
 			title, made, err := linkPanoDoc(tx, l.TeamID, l.UserID, l.TargetID, now, share, shareAct)
@@ -682,7 +677,7 @@ func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectL
 				l.Title = title
 			}
 			shared = made
-		} else if _, err := coredb.TeamMember(tx, l.TeamID, l.UserID); err != nil {
+		} else if _, err := teams.Member(tx, l.TeamID, l.UserID); err != nil {
 			return err
 		}
 		if err := lockProject(tx, l.TeamID, l.ProjectID); err != nil {
@@ -737,7 +732,7 @@ func (r *repository) ListProjectLinks(ctx context.Context, projectID int64, now 
 // Pano doc it shared stays shared.
 func (r *repository) RemoveProjectLink(ctx context.Context, ch ProjectChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		res := tx.Where("id = ? AND project_id = ? AND team_id = ?", ch.ID, ch.ProjectID, ch.TeamID).Delete(&projectmodel.ProjectLink{})
@@ -757,12 +752,13 @@ func (r *repository) RemoveProjectLink(ctx context.Context, ch ProjectChange) er
 // their team workspace and owner.
 func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectWorkspace{}).
-		Select("addon_projects_project_workspaces.*, workspaces.name, workspace_shares.team_workspace_id, " +
-			"COALESCE(team_workspaces.name, '') AS shared_name, " +
+		Select("addon_projects_project_workspaces.*, workspaces.name, workspace_shares.team_workspace_id, "+
+			"COALESCE(team_workspaces.name, '') AS shared_name, "+
 			"COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
 		Joins("JOIN workspaces ON workspaces.id = addon_projects_project_workspaces.workspace_id").
-		Joins("JOIN workspace_shares ON workspace_shares.team_id = addon_projects_project_workspaces.team_id AND workspace_shares.workspace_id = addon_projects_project_workspaces.workspace_id").
-		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
+		Joins("JOIN (?) AS workspace_shares ON workspace_shares.team_id = addon_projects_project_workspaces.team_id AND workspace_shares.workspace_id = addon_projects_project_workspaces.workspace_id",
+			teams.WorkspaceShares(tx)).
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
 		Joins("LEFT JOIN users ON users.id = addon_projects_project_workspaces.user_id")
 }
 
@@ -787,10 +783,10 @@ func (r *repository) AddProjectWorkspace(ctx context.Context, pw projectmodel.Pr
 // locks AddProjectWorkspace describes.
 func addProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error) {
 	var out ProjectWorkspaceRow
-	if err := coredb.LockTeam(tx, pw.TeamID); err != nil {
+	if err := teams.LockTeam(tx, pw.TeamID); err != nil {
 		return out, err
 	}
-	if _, err := coredb.TeamMember(tx, pw.TeamID, pw.UserID); err != nil {
+	if _, err := teams.Member(tx, pw.TeamID, pw.UserID); err != nil {
 		return out, err
 	}
 	ws, err := coredb.First[coremodel.Workspace](tx.Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID))
@@ -804,7 +800,7 @@ func addProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int6
 		return out, err
 	}
 	var n int64
-	if err := tx.Model(&coremodel.WorkspaceShare{}).
+	if err := fromShares(tx).
 		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
 		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
 			pw.TeamID, pw.WorkspaceID, pw.UserID, false).
@@ -877,7 +873,7 @@ func (r *repository) ListProjectWorkspaces(ctx context.Context, projectID int64)
 // anyone else, as for a workspace not on it.
 func (r *repository) RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		workspaceID := ch.ID
@@ -982,7 +978,7 @@ func dropMemberProjects(tx *gorm.DB, teamID, callerID, userID int64, at time.Tim
 	if err := deleteTeamProjectTriggers(tx, teamID, userID); err != nil {
 		return err
 	}
-	docs := tx.Model(&coremodel.PanoDocShare{}).Select("doc_id").Where("team_id = ? AND user_id = ?", teamID, userID)
+	docs := teams.PanoDocShares(tx).Select("doc_id").Where("team_id = ? AND user_id = ?", teamID, userID)
 	if err := tx.Where("team_id = ? AND kind = ? AND target_id IN (?)", teamID, projectmodel.LinkKindPano, docs).Delete(&projectmodel.ProjectLink{}).Error; err != nil {
 		return err
 	}

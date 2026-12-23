@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq/backend/addon"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -229,13 +230,13 @@ const shareOfWorkspace = "workspace_shares.team_id = addon_projects_issues.team_
 // issueRows selects issues with what their rows show.
 func issueRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.Issue{}).
-		Select("addon_projects_issues.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key, addon_projects_projects.name AS project_name, addon_projects_projects.status AS project_status, " +
-			"COALESCE(addon_projects_project_milestones.name, '') AS milestone_name, " +
-			"COALESCE(assignees.name, '') AS assignee_name, COALESCE(assignees.picture, '') AS assignee_picture, " +
-			"COALESCE(workers.name, '') AS worker_name, COALESCE(workers.picture, '') AS worker_picture, " +
-			"COALESCE(creators.name, '') AS creator_name, COALESCE(creators.picture, '') AS creator_picture, " +
-			"COALESCE(agents.name, '') AS agent_name, " +
-			"COALESCE(cur.workspace_id, 0) AS task_workspace_id, COALESCE(cur.status, '') AS task_status, " +
+		Select("addon_projects_issues.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key, addon_projects_projects.name AS project_name, addon_projects_projects.status AS project_status, "+
+			"COALESCE(addon_projects_project_milestones.name, '') AS milestone_name, "+
+			"COALESCE(assignees.name, '') AS assignee_name, COALESCE(assignees.picture, '') AS assignee_picture, "+
+			"COALESCE(workers.name, '') AS worker_name, COALESCE(workers.picture, '') AS worker_picture, "+
+			"COALESCE(creators.name, '') AS creator_name, COALESCE(creators.picture, '') AS creator_picture, "+
+			"COALESCE(agents.name, '') AS agent_name, "+
+			"COALESCE(cur.workspace_id, 0) AS task_workspace_id, COALESCE(cur.status, '') AS task_status, "+
 			"COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, COALESCE(team_workspaces.name, '') AS team_workspace_name").
 		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = addon_projects_issues.team_id").
 		Joins("JOIN addon_projects_projects ON addon_projects_projects.id = addon_projects_issues.project_id").
@@ -246,8 +247,8 @@ func issueRows(tx *gorm.DB) *gorm.DB {
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issues.agent_id AND addon_projects_issues.agent_id <> 0").
 		Joins("LEFT JOIN tasks AS cur ON cur.id = addon_projects_issues.task_id AND addon_projects_issues.task_id <> 0").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = cur.workspace_id").
-		Joins("LEFT JOIN workspace_shares ON " + shareOfWorkspace).
-		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id")
+		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(tx)).
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx))
 }
 
 // nextIssueNumber is the team's next issue number: one statement, which
@@ -300,7 +301,7 @@ func checkAssignee(tx *gorm.DB, teamID, userID int64) error {
 	if userID == 0 {
 		return nil
 	}
-	if _, err := coredb.TeamMember(tx, teamID, userID); err != nil {
+	if _, err := teams.Member(tx, teamID, userID); err != nil {
 		if errors.Is(err, coredb.ErrNotFound) {
 			return ErrAssigneeNotMember
 		}
@@ -340,7 +341,7 @@ func checkParent(parent projectmodel.Issue, issueID, teamID, projectID int64) er
 func (r *repository) CreateIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error) {
 	var out IssueRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, iss.TeamID, iss.CreatorUserID); err != nil {
+		if _, err := teams.Member(tx, iss.TeamID, iss.CreatorUserID); err != nil {
 			return err
 		}
 		if err := lockOpenProject(tx, iss.TeamID, iss.ProjectID, 1, maxIssues); err != nil {
@@ -395,16 +396,18 @@ func (r *repository) CreateIssue(ctx context.Context, iss projectmodel.Issue, ma
 // GetIssue is a team's issue, for a member; ErrNotFound when the user is not
 // in the team or it has no such issue.
 func (r *repository) GetIssue(ctx context.Context, userID, teamID, issueID int64) (IssueRow, error) {
-	return coredb.First[IssueRow](issueRows(r.conn(ctx)).
-		Joins("JOIN team_members ON team_members.team_id = addon_projects_issues.team_id AND team_members.user_id = ?", userID).
+	db := r.conn(ctx)
+	return coredb.First[IssueRow](issueRows(db).
+		Where("addon_projects_issues.team_id IN (?)", teamsOf(db, userID)).
 		Where("addon_projects_issues.id = ? AND addon_projects_issues.team_id = ?", issueID, teamID))
 }
 
 // GetIssueByNumber is a team's issue by its number, for a member, as
 // GetIssue.
 func (r *repository) GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error) {
-	return coredb.First[IssueRow](issueRows(r.conn(ctx)).
-		Joins("JOIN team_members ON team_members.team_id = addon_projects_issues.team_id AND team_members.user_id = ?", userID).
+	db := r.conn(ctx)
+	return coredb.First[IssueRow](issueRows(db).
+		Where("addon_projects_issues.team_id IN (?)", teamsOf(db, userID)).
 		Where("addon_projects_issues.team_id = ? AND addon_projects_issues.number = ?", teamID, number))
 }
 
@@ -498,7 +501,8 @@ func (r *repository) CountSubIssues(ctx context.Context, parentIDs []int64) ([]S
 // owners and the team workspaces they show in.
 func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error) {
 	rows := []IssueTaskRow{}
-	err := r.conn(ctx).Model(&coremodel.Task{}).
+	db := r.conn(ctx)
+	err := db.Model(&coremodel.Task{}).
 		Select("tasks.id AS task_id, tasks.user_id, tasks.workspace_id, tasks.title, tasks.status, "+
 			"tasks.created_at, tasks.updated_at, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture, "+
 			"COALESCE(curws.name, '') AS workspace_name, COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, "+
@@ -513,8 +517,8 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_tasks.issue_id").
 		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
-		Joins("LEFT JOIN workspace_shares ON "+shareOfWorkspace).
-		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
+		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(db)).
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(db)).
 		Where("addon_projects_issue_tasks.issue_id = ?", issueID).
 		Order("tasks.created_at DESC, tasks.id DESC").Scan(&rows).Error
 	return rows, err
@@ -527,7 +531,8 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error) {
 	rows := []IssueActivityRow{}
 	member, linked, unlinked := projectmodel.IssueActionAssigneeChanged, projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked
-	err := r.conn(ctx).Model(&projectmodel.IssueActivity{}).
+	db := r.conn(ctx)
+	err := db.Model(&projectmodel.IssueActivity{}).
 		Select("addon_projects_issue_activities.*, COALESCE(actors.name, '') AS actor_name, COALESCE(actors.picture, '') AS actor_picture, "+
 			"COALESCE(agents.name, '') AS agent_name, "+
 			"COALESCE(fu.name, fp.name, fm.name, '') AS from_name, COALESCE(tu.name, tp.name, tm.name, '') AS to_name, "+
@@ -552,8 +557,8 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 		Joins("LEFT JOIN addon_projects_issue_links AS li ON li.issue_id = addon_projects_issue_activities.issue_id AND ((li.id = addon_projects_issue_activities.to_value AND addon_projects_issue_activities.action = ?) "+
 			"OR (li.id = addon_projects_issue_activities.from_value AND addon_projects_issue_activities.action = ?))", projectmodel.IssueActionLinkAdded, projectmodel.IssueActionLinkRemoved).
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = lt.workspace_id").
-		Joins("LEFT JOIN workspace_shares ON "+shareOfWorkspace).
-		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
+		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(db)).
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(db)).
 		Where("addon_projects_issue_activities.issue_id = ? AND addon_projects_issue_activities.id > ?", issueID, after).
 		Order("addon_projects_issue_activities.id ASC").Limit(limit).Scan(&rows).Error
 	return rows, err
@@ -612,8 +617,8 @@ func openTaskOf(tx *gorm.DB, issueID int64) (IssueTaskRow, error) {
 		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_tasks.issue_id").
 		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
-		Joins("LEFT JOIN workspace_shares ON "+shareOfWorkspace).
-		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
+		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(tx)).
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
 		Where("addon_projects_issue_tasks.issue_id = ? AND tasks.status IN ?", issueID, projectmodel.OpenTaskStatuses).
 		Order("tasks.id ASC"))
 }
@@ -684,7 +689,7 @@ func tasksOutsideProject(tx *gorm.DB, issueIDs []int64, projectID int64) (int64,
 func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error) {
 	var out IssueRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		ref, err := coredb.First[issueRef](tx.Model(&projectmodel.Issue{}).Select("id, parent_id, project_id").Where("id = ? AND team_id = ?", ch.IssueID, ch.TeamID))
@@ -888,7 +893,7 @@ func sameDay(a, b *time.Time) bool {
 // issues, both ways, go with it.
 func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		if _, err := coredb.First[issueRef](tx.Model(&projectmodel.Issue{}).Select("id").Where("id = ? AND team_id = ?", ch.IssueID, ch.TeamID)); err != nil {
@@ -971,10 +976,10 @@ func projectWorkspaceOf(tx *gorm.DB, workspaceID int64) (int64, error) {
 // when it has none; and the issue follows the task from its first status.
 func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Task, w IssueWork) (IssueWorkResult, error) {
 	var out IssueWorkResult
-	if err := coredb.LockTeam(tx, w.TeamID); err != nil {
+	if err := teams.LockTeam(tx, w.TeamID); err != nil {
 		return out, err
 	}
-	if _, err := coredb.TeamMember(tx, w.TeamID, t.UserID); err != nil {
+	if _, err := teams.Member(tx, w.TeamID, t.UserID); err != nil {
 		return out, err
 	}
 	ref, err := coredb.First[issueRef](tx.Model(&projectmodel.Issue{}).Select("id, project_id").Where("id = ? AND team_id = ?", w.IssueID, w.TeamID))
@@ -1053,7 +1058,7 @@ func (t IssueTaskRow) ShownIn() string {
 // 0 for none).
 func mapProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int64) error {
 	var n int64
-	if err := tx.Model(&coremodel.WorkspaceShare{}).
+	if err := fromShares(tx).
 		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
 		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
 			pw.TeamID, pw.WorkspaceID, pw.UserID, false).
@@ -1079,7 +1084,7 @@ func mapProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int6
 // keeps its status, worker and agent when none is.
 func (r *repository) UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := coredb.TeamMember(tx, ch.TeamID, ch.UserID); err != nil {
+		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
 			return err
 		}
 		if _, err := coredb.First[issueRef](tx.Model(&projectmodel.Issue{}).Select("id").Where("id = ? AND team_id = ?", ch.IssueID, ch.TeamID)); err != nil {

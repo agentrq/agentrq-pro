@@ -12,6 +12,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // Event triggers into a team's project: AgentRQ keeps them, as rows of its
@@ -36,7 +37,7 @@ func (r *repository) CheckTrigger(ctx context.Context, userID, projectID int64) 
 	if err != nil {
 		return err
 	}
-	if _, err := coredb.TeamMember(db, p.TeamID, userID); err != nil {
+	if _, err := teams.Member(db, p.TeamID, userID); err != nil {
 		return err
 	}
 	if p.Status == projectmodel.ProjectStatusArchived {
@@ -88,8 +89,9 @@ func (r *repository) CreateTriggeredIssue(ctx context.Context, iss projectmodel.
 // in the teams userID is in.
 func (r *repository) ListEventIssues(ctx context.Context, userID, eventID int64) ([]IssueRow, error) {
 	rows := []IssueRow{}
-	err := issueRows(r.conn(ctx)).
-		Joins("JOIN team_members ON team_members.team_id = addon_projects_issues.team_id AND team_members.user_id = ?", userID).
+	db := r.conn(ctx)
+	err := issueRows(db).
+		Where("addon_projects_issues.team_id IN (?)", teamsOf(db, userID)).
 		Where("addon_projects_issues.trigger_id <> 0 AND addon_projects_issues.trigger_id = ?", eventID).
 		Order("addon_projects_issues.created_at DESC, addon_projects_issues.id DESC").Find(&rows).Error
 	return rows, err

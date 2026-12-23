@@ -4,7 +4,9 @@
 
 /**
  * The projects add-on's part of the web app: a team's projects and issues,
- * registered as the app's src/addons.js reads an add-on's slots.
+ * registered as the app's src/addons.js reads an add-on's slots. Its pages,
+ * their section, its part of a team's settings and its team tools are its
+ * part of a team, under `teams`: the Teams add-on's registry (its README.md).
  *
  * The pages load when opened, as every page does; what an app page draws
  * itself (the sidebar's glyph, the issue key, the icons of a trigger's
@@ -12,7 +14,7 @@
  */
 import * as api from './projectApi';
 import { adminConfig } from './adminConfig';
-import { projectTools } from './webmcp';
+import { projectTeamTools, projectTriggerTools } from './webmcp';
 import { TIMELINE } from './utils/projectGlyphs';
 import { ISSUE_LINK_PATH, PROJECT_LINK_PATH, issueStatusLabel } from './utils/projects';
 import { projectTextLinks } from './composables/useTextLinks';
@@ -25,27 +27,33 @@ export default {
   name: 'projects',
   api,
 
-  teamPages: [
-    // A team's projects, and one project. Only a team has projects.
-    { path: '/projects', component: () => import('./views/TeamProjectsView.vue') },
-    { path: '/projects/:projectId', component: () => import('./views/TeamProjectView.vue'), meta: { remount: true } },
-    // One issue, by its identifier ("PLT-12"), whatever project it is in.
-    { path: '/issues/:issueRef', component: () => import('./views/TeamIssueView.vue'), meta: { remount: true } },
-  ],
+  // Its part of a team, in Teams' registry.
+  teams: {
+    pages: [
+      // A team's projects, and one project. Only a team has projects.
+      { path: '/projects', component: () => import('./views/TeamProjectsView.vue') },
+      { path: '/projects/:projectId', component: () => import('./views/TeamProjectView.vue'), meta: { remount: true } },
+      // One issue, by its identifier ("PLT-12"), whatever project it is in.
+      { path: '/issues/:issueRef', component: () => import('./views/TeamIssueView.vue'), meta: { remount: true } },
+    ],
 
-  teamSections: [{
-    // A project's page and an issue's are Projects too.
-    pattern: /^\/(projects|issues)(\/|$)/,
-    // Where another team's Projects open.
-    landing: '/projects',
-    // Any member changes a team's projects, so its bar is not read-only.
-    editable: true,
-    // Work laid out over time, drawn on the projects icons' 16px grid.
-    nav: { label: 'Projects', to: '/projects', grid: 16, icon: TIMELINE },
-  }],
+    sections: [{
+      // A project's page and an issue's are Projects too.
+      pattern: /^\/(projects|issues)(\/|$)/,
+      // Where another team's Projects open.
+      landing: '/projects',
+      // Any member changes a team's projects, so its bar is not read-only.
+      editable: true,
+      // Work laid out over time, drawn on the projects icons' 16px grid.
+      nav: { label: 'Projects', to: '/projects', grid: 16, icon: TIMELINE },
+    }],
 
-  // The team's issue key, under its name.
-  teamSettingsParts: [TeamIssueKey],
+    // The team's issue key, under its name.
+    settingsParts: [TeamIssueKey],
+
+    // Its team tools, and its actions on readTeams and manageTeam.
+    webmcp: projectTeamTools,
+  },
 
   adminConfig,
 
@@ -101,5 +109,6 @@ export default {
   // An issue key or a project's id, written bare, links to its page.
   textLinks: projectTextLinks(),
 
-  webmcp: projectTools,
+  // An event's trigger may create an issue in a project, in the app's tools.
+  webmcp: projectTriggerTools,
 };
