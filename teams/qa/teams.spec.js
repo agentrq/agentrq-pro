@@ -137,6 +137,11 @@ test('a team, from the invitation to the member removed', async ({ page, browser
   // Through the helper, which waits out the two-workspaces-a-minute limit.
   const mine = await createWorkspace(bea, unique('bea-ws'))
   await bea.goto(`/teams/${teamId}/tasks/active/${workspace.id}/${task.id}`)
+  // The button is at the window's right end: its tooltip shows whole.
+  await bea.getByTestId('clone-task').hover()
+  const tip = bea.getByText('Clone this task to your workspace', { exact: true })
+  await expect(tip).toBeInViewport({ ratio: 1 })
+  await bea.screenshot({ path: test.info().outputPath('team-clone-tooltip.png') })
   await bea.getByTestId('clone-task').click()
   await expect(bea.getByTestId('clone-status')).toHaveCount(0)
   await expect(bea.getByTestId('clone-assignee-human').getByRole('radio')).toBeChecked()

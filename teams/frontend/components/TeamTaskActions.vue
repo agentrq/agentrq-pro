@@ -11,9 +11,9 @@
     <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
   </span>
   <!-- An icon only, the size and colour of the status beside it, named by
-       its tooltip. -->
+       its tooltip: to its left, as below it would run off the window. -->
   <button type="button" data-test="clone-task" aria-label="Clone this task to your workspace" @click="cloning = true"
-          @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'bottom')"
+          @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'left')"
           @mouseleave="tooltipStore.hide()"
           class="h-7 w-7 shrink-0 flex items-center justify-center rounded-lg text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors">
     <ForkIcon data-test="clone-icon" class="w-3.5 h-3.5" />
