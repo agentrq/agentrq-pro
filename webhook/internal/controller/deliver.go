@@ -349,7 +349,9 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	ctx = context.WithoutCancel(ctx)
 	w, err := c.repo.GetWebhookByID(ctx, j.webhookID)
 	if isNotFound(err) {
-		return true // deleted, with its log
+		// Deleted, with its log, unless this was logged just behind that.
+		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
+		return true
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read a webhook")

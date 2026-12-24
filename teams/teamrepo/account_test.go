@@ -168,6 +168,21 @@ func TestDeleteAccountEndsTheTeamOfItsLastMember(t *testing.T) {
 		if err != nil || !slices.Equal(files, []string{"t-600-skill"}) {
 			t.Fatalf("files to delete: %v, %v", files, err)
 		}
+		// One the server has still to move into the store waits for that.
+		for _, sql := range []string{"CREATE TABLE team_skill_file_moves (storage_id varchar(64) PRIMARY KEY)", "INSERT INTO team_skill_file_moves VALUES ('t-600-skill')"} {
+			if err := db.Exec(sql).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if waiting, err := r.DeletedFiles(ctx); err != nil || len(waiting) != 0 {
+			t.Errorf("files to delete before they are moved: %v, %v", waiting, err)
+		}
+		if err := db.Exec("DELETE FROM team_skill_file_moves").Error; err != nil {
+			t.Fatal(err)
+		}
+		if moved, err := r.DeletedFiles(ctx); err != nil || !slices.Equal(moved, files) {
+			t.Errorf("files to delete once moved: %v, %v", moved, err)
+		}
 		if err := r.FileDeleted(ctx, files[0]); err != nil {
 			t.Fatal(err)
 		}

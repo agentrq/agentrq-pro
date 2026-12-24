@@ -269,15 +269,16 @@ func TestAttemptRetriesWhatItCannotRead(t *testing.T) {
 		t.Errorf("webhook unread: sent %d, delivery %+v", rcv.count(), f.delivery(t, d.ID))
 	}
 
-	// A webhook deleted while its delivery waited: nothing is sent.
+	// A webhook deleted while its delivery waited: nothing is sent, and no
+	// message stays.
 	f = setup(t)
 	rcv = newReceiver(t, 200)
 	w = f.create(t, rcv.URL, "*")
-	_, _ = f.c.Test(ctx, owner, wsID, w.ID)
+	d, _ = f.c.Test(ctx, owner, wsID, w.ID)
 	f.repo.db.Delete(&model.Webhook{}, w.ID)
 	f.run(t)
-	if rcv.count() != 0 {
-		t.Errorf("deleted: sent %d", rcv.count())
+	if rcv.count() != 0 || f.delivery(t, d.ID).Payload != nil {
+		t.Errorf("deleted: sent %d, delivery %+v", rcv.count(), f.delivery(t, d.ID))
 	}
 }
 

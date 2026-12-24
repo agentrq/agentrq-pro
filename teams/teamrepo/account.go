@@ -185,10 +185,16 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 }
 
 // DeletedFiles are the team skills' files to delete, whose rows went with an
-// account.
+// account. One the server has still to move into the add-on's store waits for
+// that: deleted before, it would come back with no row to name it.
 func (r *Repo) DeletedFiles(ctx context.Context) ([]string, error) {
+	db := r.conn(ctx)
+	q := db.Model(&teammodel.DeletedFile{})
+	if db.Migrator().HasTable("team_skill_file_moves") {
+		q = q.Where("storage_id NOT IN (SELECT storage_id FROM team_skill_file_moves)")
+	}
 	var files []string
-	err := r.conn(ctx).Model(&teammodel.DeletedFile{}).Order("storage_id").Pluck("storage_id", &files).Error
+	err := q.Order("storage_id").Pluck("storage_id", &files).Error
 	return files, err
 }
 
