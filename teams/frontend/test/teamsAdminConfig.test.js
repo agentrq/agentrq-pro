@@ -52,6 +52,7 @@ describe('Teams on the server\'s config page', () => {
     expect(groups.map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent.trim())])).toEqual([
       ['Features', ['Skills']],
       ['Add-ons', ['Projects', 'Teams', 'Webhooks']],
+      ['Versions', ['History']],
     ])
     el.querySelector('[data-test="config-tab-teams"]').click()
     await nextTick()
