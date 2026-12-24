@@ -43,6 +43,7 @@ func seedAccounts(t *testing.T, db *gorm.DB) {
 	shared := logged(22, 1, alice, teammodel.TeamActivityWorkspaceShared, nil, nil, `{"workspaceName":"secret plans"}`)
 	shared.TargetWorkspaceID = &ws
 	for _, row := range []any{
+		&userRow{ID: alice, Email: aliceMail}, &userRow{ID: bob, Email: "bob@x.io"}, &userRow{ID: carol, Email: "carol@x.io"}, &userRow{ID: tsErin, Email: erinMail},
 		&teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 7, UserID: alice}, &teammodel.PanoDocShare{ID: 2, TeamID: 1, DocID: 8, UserID: bob},
 		&teammodel.TeamSkillChoice{ID: 1, SkillID: tsDeploy, WorkspaceID: 100, UserID: alice, Off: true}, &teammodel.TeamSkillChoice{ID: 2, SkillID: tsDeploy, WorkspaceID: 200, UserID: bob},
 		&teammodel.TeamWorkspaceGitSync{ID: 1, TeamID: 1, TeamWorkspaceID: tsBackend, UserID: alice, Repo: "alice/skills"},
@@ -70,13 +71,21 @@ func seedAccounts(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// markDeleted is userID's account deleted an hour after teamT0.
+func markDeleted(db *gorm.DB, userID int64) error {
+	return db.Exec("UPDATE users SET deleted_at = ? WHERE id = ?", teamT0.Add(time.Hour), userID).Error
+}
+
 // deleteAccount is the server's transaction deleting what Teams keeps on
-// userID.
+// userID, a day after their account was deleted.
 func deleteAccount(db *gorm.DB, deps Deps, userID int64) (AccountTeams, error) {
 	var out AccountTeams
+	if err := markDeleted(db, userID); err != nil {
+		return out, err
+	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		out, err = New(nil, deps).DeleteAccount(tx, userID, teamT0.Add(time.Hour))
+		out, err = New(nil, deps).DeleteAccount(tx, userID, teamT0.Add(25*time.Hour))
 		return err
 	})
 	return out, err
@@ -218,7 +227,7 @@ func TestDeleteAccountErasesTheAddressItAnsweredAt(t *testing.T) {
 		since := invitation(9, mail, teamT0.Add(2*time.Hour))
 		since.InvitedBy = tsBob
 		for _, row := range []any{
-			&declined, &since,
+			&userRow{ID: 77, Email: "77@deleted"}, &declined, &since,
 			&teammodel.TeamManagementActivity{ID: 30, TeamID: 1, ActorUserID: tsBob, Action: teammodel.TeamActivityMemberInvited, TargetEmail: &mail, Details: "{}", CreatedAt: teamT0},
 			&teammodel.TeamManagementActivity{ID: 31, TeamID: 1, ActorUserID: 77, Action: teammodel.TeamActivityInvitationDeclined, TargetEmail: &mail, Details: "{}", CreatedAt: teamT0},
 		} {
@@ -247,7 +256,7 @@ func TestDeletingAWorkspaceOfADeletedAccountLocksItsTeamsFirst(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
 		for _, row := range []any{
-			&userRow{ID: tsCarol, Email: "carol@x.io"}, &teammodel.TeamMember{ID: 6, TeamID: 1, UserID: tsCarol},
+			&teammodel.TeamMember{ID: 6, TeamID: 1, UserID: tsCarol},
 			&taskRow{ID: 700, UserID: tsCarol, WorkspaceID: 300, Title: "t", Status: "ongoing"},
 		} {
 			if err := db.Create(row).Error; err != nil {
@@ -272,7 +281,7 @@ func TestDeletingAWorkspaceOfADeletedAccountLocksItsTeamsFirst(t *testing.T) {
 		if err := deleting(); err != nil || len(locked) != 0 {
 			t.Errorf("with the account there: locked %v, %v", locked, err)
 		}
-		if err := db.Exec("UPDATE users SET deleted_at = ? WHERE id = ?", teamT0, tsCarol).Error; err != nil {
+		if err := markDeleted(db, tsCarol); err != nil {
 			t.Fatal(err)
 		}
 		locked = nil
@@ -302,7 +311,7 @@ func TestDeleteAccountFailsWithItsStatements(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 				seedAccounts(t, db)
-				if err := errors.Join(db.Create(&userRow{ID: tsCarol, Email: "carol@x.io"}).Error, db.Exec("UPDATE users SET deleted_at = ? WHERE id = ?", teamT0, tsCarol).Error); err != nil {
+				if err := markDeleted(db, tsCarol); err != nil {
 					t.Fatal(err)
 				}
 				var seen, failAt atomic.Int64

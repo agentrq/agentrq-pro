@@ -24,15 +24,15 @@ var ownThings = []string{
 	teammodel.TeamActivityPanoShared, teammodel.TeamActivityPanoUnshared, teammodel.TeamActivityTeamWorkspaceGitSync,
 }
 
-// eraseAddress erases an address of an account deleted at at: the
+// eraseAddress erases an address that was an account's until until: the
 // invitations to it until then go, and the team log no longer names it. A
 // later one is to whoever has the address now.
-func eraseAddress(tx *gorm.DB, email string, at time.Time) error {
+func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 	email = strings.ToLower(email)
-	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, at).UpdateColumn("target_email", nil).Error; err != nil {
+	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, until).UpdateColumn("target_email", nil).Error; err != nil {
 		return err
 	}
-	return tx.Where("email = ? AND created_at <= ?", email, at).Delete(&teammodel.TeamInvitation{}).Error
+	return tx.Where("email = ? AND created_at <= ?", email, until).Delete(&teammodel.TeamInvitation{}).Error
 }
 
 // lockDeleted holds the rows of a deleted account's tasks, then of its
@@ -70,7 +70,8 @@ type AccountTeams struct {
 // memberships and all it shared, chose, connected and sent. A team it was
 // the last member of goes, with its log; in the log of any other, what it
 // did stays under an id that names nobody, without its own workspaces, docs
-// and repositories. Run again, it finds nothing.
+// and repositories. Run again, it finds nothing. at is when it runs, which
+// may be long after the account was deleted.
 func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
 	var out AccountTeams
 	var in []teammodel.TeamMember
@@ -90,7 +91,7 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 		}
 	}
 	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID, at)
+	return out, deleteAccountRows(tx, userID)
 }
 
 // removeDeleted takes a deleted account out of a team, and deletes the team
@@ -141,7 +142,7 @@ func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
 // deleteAccountRows deletes the rows that name a deleted account, whichever
 // team they are of. The team log's stay, by its id alone, save those of its
 // own things and those of the teams it deleted, which nobody can read.
-func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) error {
+func deleteAccountRows(tx *gorm.DB, userID int64) error {
 	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
 	// An account deleted before Teams heard of it: the address it answered
 	// its invitations at.
@@ -150,9 +151,15 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) error {
 		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
 		return err
 	}
-	for _, email := range answered {
-		if err := eraseAddress(tx, email, at); err != nil {
-			return err
+	var deletedAt []time.Time
+	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Pluck("deleted_at", &deletedAt).Error; err != nil {
+		return err
+	}
+	for _, until := range deletedAt { // one, its row's
+		for _, email := range answered {
+			if err := eraseAddress(tx, email, until); err != nil {
+				return err
+			}
 		}
 	}
 	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
