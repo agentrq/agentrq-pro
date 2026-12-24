@@ -86,7 +86,8 @@ type message struct {
 	id        int64
 	webhookID int64
 	event     int16
-	payload   []byte
+	// payload is sealed under its webhook's key from enqueue to attempt.
+	payload []byte
 }
 
 // messageID is a message's webhook-id header, the same on every attempt
@@ -155,8 +156,8 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // enqueue logs messages as deliveries not yet sent, then queues their first
-// attempts.
-func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) error {
+// attempts, each sealed under its webhook's key, in keys.
+func (c *controller) enqueue(ctx context.Context, ms []message, keys map[int64]string, at time.Time) error {
 	ds := make([]model.WebhookDelivery, len(ms))
 	for i, m := range ms {
 		ds[i] = model.WebhookDelivery{ID: m.id, WebhookID: m.webhookID, EventType: m.event, Status: model.WebhookDeliveryNotSent, CreatedAt: at}
@@ -165,7 +166,14 @@ func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) er
 		return err
 	}
 	for _, m := range ms {
-		// Not queued, it is not held anywhere: it says it was never answered.
+		// Not queued, it is held nowhere: it says it was never answered.
+		sealed, err := sealPayload(keys[m.webhookID], m.payload)
+		if err != nil {
+			zlog.Error().Err(err).Int64("webhookID", m.webhookID).Msg("[webhook] failed to encrypt a delivery")
+			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer)
+			continue
+		}
+		m.payload = sealed
 		if !c.push(ctx, 0, job{message: m, due: at}) {
 			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer)
 		}
@@ -351,8 +359,14 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped)
 		return true
 	}
+	m := j.message
+	if m.payload, err = openPayload(w.PayloadKey, j.payload); err != nil {
+		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to decrypt a delivery")
+		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
+		return true
+	}
 	at := c.now()
-	res := c.send(ctx, w, j.message, at, requestTimeout)
+	res := c.send(ctx, w, m, at, requestTimeout)
 	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap))
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to record an attempt")

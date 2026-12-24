@@ -538,7 +538,7 @@ func TestAMessageTooLargeIsNotQueued(t *testing.T) {
 	if _, err := big.encode(); !errors.Is(err, errTooLarge) {
 		t.Fatalf("encode = %v", err)
 	}
-	if err := f.c.enqueue(context.Background(), []message{{id: f.c.host.NextID(), webhookID: w.ID, payload: big.payload}}, f.clock.now()); err != nil {
+	if err := f.c.enqueue(context.Background(), []message{{id: f.c.host.NextID(), webhookID: w.ID, payload: big.payload}}, map[int64]string{w.ID: newPayloadKey()}, f.clock.now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := f.pop(t, 0); ok {

@@ -89,6 +89,13 @@ func (r *repo) CreateWebhook(ctx context.Context, w model.Webhook) error {
 	return r.Repository.CreateWebhook(ctx, w)
 }
 
+func (r *repo) SetWebhookPayloadKey(ctx context.Context, id int64, fresh string) (string, error) {
+	if err := r.err("SetWebhookPayloadKey"); err != nil {
+		return "", err
+	}
+	return r.Repository.SetWebhookPayloadKey(ctx, id, fresh)
+}
+
 func (r *repo) CountWebhooks(ctx context.Context, id int64) (int64, error) {
 	if err := r.err("CountWebhooks"); err != nil {
 		return 0, err
@@ -384,6 +391,8 @@ type fixture struct {
 	host  *host
 	clock *clock
 	queue fq.FileQueue
+	// queueDir is where queue keeps its files.
+	queueDir string
 }
 
 func setup(t *testing.T) fixture {
@@ -399,7 +408,8 @@ func setup(t *testing.T) fixture {
 	if err := db.AutoMigrate(&model.Webhook{}, &model.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
-	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
+	queueDir := t.TempDir()
+	q, err := fq.New(fq.Params{Path: queueDir, Queues: Queues})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +430,7 @@ func setup(t *testing.T) fixture {
 		}
 		return ctx.Err() == nil
 	}
-	return fixture{c: c, repo: r, host: h, clock: clk, queue: q}
+	return fixture{c: c, repo: r, host: h, clock: clk, queue: q, queueDir: queueDir}
 }
 
 func ptr[T any](v T) *T { return &v }

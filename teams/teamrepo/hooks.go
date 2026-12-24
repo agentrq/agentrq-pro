@@ -36,8 +36,13 @@ func Hooks() addon.Hooks {
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
 			return tx.Where("doc_id = ?", docID).Delete(&teammodel.PanoDocShare{}).Error
 		},
-		AccountDeleting: func(tx *gorm.DB, _ int64, email string, _ time.Time) error {
-			return eraseAddress(tx, email)
+		WorkspaceDeleting: func(tx *gorm.DB, _, userID int64, _ time.Time) error {
+			return lockDeleted(tx, userID)
+		},
+		AccountDeleting: func(tx *gorm.DB, _ int64, email string, at time.Time) error {
+			// The address is still theirs: another instance's clock may run
+			// ahead of this one's.
+			return eraseAddress(tx, email, at.Add(time.Hour))
 		},
 	}
 }

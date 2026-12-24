@@ -55,6 +55,16 @@ func (r *repository) ListWebhooks(ctx context.Context, workspaceID int64) ([]mod
 	return ws, err
 }
 
+// SetWebhookPayloadKey gives a webhook that has no payload key fresh, and
+// returns the one it has: two instances may both find none.
+func (r *repository) SetWebhookPayloadKey(ctx context.Context, id int64, fresh string) (string, error) {
+	if err := r.conn(ctx).Model(&model.Webhook{}).Where("id = ? AND payload_key = ''", id).UpdateColumn("payload_key", fresh).Error; err != nil {
+		return "", err
+	}
+	w, err := r.GetWebhookByID(ctx, id)
+	return w.PayloadKey, err
+}
+
 // UpdateWebhook writes a person's change to a webhook: only the fields it
 // sets, so it cannot undo what an attempt or a rotation wrote meanwhile. It
 // returns ErrNotFound when the webhook is gone, and ErrConflict when it was

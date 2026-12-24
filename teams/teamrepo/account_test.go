@@ -103,7 +103,7 @@ func TestDeleteAccountLeavesATeamWithOthers(t *testing.T) {
 		if calls := rec.took(); !strings.Contains(calls, "MemberLeaving 1 10 10") || strings.Contains(calls, "TeamDeleting") {
 			t.Errorf("ran the hooks %q", calls)
 		}
-		if got, want := kept(db), "teams 3 members 4 shares 3 docs 1 choices 1 syncs 1 exclusions 1 invitations 3 skills 4"; got != want {
+		if got, want := kept(db), "teams 3 members 4 shares 3 docs 1 choices 1 syncs 1 exclusions 1 invitations 2 skills 4"; got != want {
 			t.Errorf("kept %s\nwant %s", got, want)
 		}
 		if v := teamVersion(db, 1); v != 2 {
@@ -206,19 +206,105 @@ func TestAccountDeletingErasesTheAddress(t *testing.T) {
 	})
 }
 
+// An account deleted before Teams heard of it has the address it answered
+// invitations at erased all the same, one it only declined too. An
+// invitation sent since is to whoever has the address now.
+func TestDeleteAccountErasesTheAddressItAnsweredAt(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		mail := "gone@x.io"
+		declined := invitation(8, mail, teamT0)
+		declined.InvitedBy, declined.RevokedAt = tsBob, &teamT0
+		since := invitation(9, mail, teamT0.Add(2*time.Hour))
+		since.InvitedBy = tsBob
+		for _, row := range []any{
+			&declined, &since,
+			&teammodel.TeamManagementActivity{ID: 30, TeamID: 1, ActorUserID: tsBob, Action: teammodel.TeamActivityMemberInvited, TargetEmail: &mail, Details: "{}", CreatedAt: teamT0},
+			&teammodel.TeamManagementActivity{ID: 31, TeamID: 1, ActorUserID: 77, Action: teammodel.TeamActivityInvitationDeclined, TargetEmail: &mail, Details: "{}", CreatedAt: teamT0},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := deleteAccount(db, noTeamHooks, 77); err != nil {
+			t.Fatal(err)
+		}
+		if n := countTeamRows(db, &teammodel.TeamManagementActivity{}, "target_email = ?", mail); n != 0 {
+			t.Errorf("%d activities still name the address", n)
+		}
+		var left []int64
+		db.Model(&teammodel.TeamInvitation{}).Where("email = ?", mail).Pluck("id", &left)
+		if !slices.Equal(left, []int64{9}) {
+			t.Errorf("the invitations left are %v, want the one sent since", left)
+		}
+	})
+}
+
+// Before a deleted account's workspace goes, its tasks are locked, then its
+// teams in order, so nothing is waited for the other way round. A workspace
+// deleted by an account that stays locks none.
+func TestDeletingAWorkspaceOfADeletedAccountLocksItsTeamsFirst(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		for _, row := range []any{
+			&userRow{ID: tsCarol, Email: "carol@x.io"}, &teammodel.TeamMember{ID: 6, TeamID: 1, UserID: tsCarol},
+			&taskRow{ID: 700, UserID: tsCarol, WorkspaceID: 300, Title: "t", Status: "ongoing"},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		var locked []string
+		note := func(tx *gorm.DB) {
+			sql := tx.Statement.SQL.String()
+			if tx.Statement.Table == "tasks" {
+				locked = append(locked, "tasks")
+			} else if strings.HasPrefix(sql, "UPDATE addon_teams_teams") {
+				locked = append(locked, fmt.Sprint("team ", tx.Statement.Vars[0]))
+			}
+		}
+		if err := errors.Join(db.Callback().Query().After("gorm:query").Register("test:note", note), db.Callback().Raw().After("gorm:raw").Register("test:note", note)); err != nil {
+			t.Fatal(err)
+		}
+		deleting := func() error {
+			return db.Transaction(func(tx *gorm.DB) error { return Hooks().WorkspaceDeleting(tx, 300, tsCarol, teamT0) })
+		}
+		if err := deleting(); err != nil || len(locked) != 0 {
+			t.Errorf("with the account there: locked %v, %v", locked, err)
+		}
+		if err := db.Exec("UPDATE users SET deleted_at = ? WHERE id = ?", teamT0, tsCarol).Error; err != nil {
+			t.Fatal(err)
+		}
+		locked = nil
+		// 99 is gone, which is no failure.
+		if err := deleting(); err != nil || !slices.Equal(locked, []string{"tasks", "team 1", "team 2", "team 99"}) {
+			t.Errorf("with the account deleted: locked %v, %v", locked, err)
+		}
+		if teamVersion(db, 1) != 1 || teamVersion(db, 2) != 1 {
+			t.Error("locking a team moved its version")
+		}
+	})
+}
+
 // Every statement that fails fails the deletion and leaves all as it was,
 // so the server tries it again.
 func TestDeleteAccountFailsWithItsStatements(t *testing.T) {
 	for what, run := range map[string]func(db *gorm.DB) error{
 		"leaving a team": func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsAlice); return err },
 		"ending a team":  func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsCarol); return err },
+		"locking its rows": func(db *gorm.DB) error {
+			return db.Transaction(func(tx *gorm.DB) error { return lockDeleted(tx, tsCarol) })
+		},
 		"erasing the address": func(db *gorm.DB) error {
-			return db.Transaction(func(tx *gorm.DB) error { return eraseAddress(tx, "alice@x.io") })
+			return db.Transaction(func(tx *gorm.DB) error { return eraseAddress(tx, "alice@x.io", teamT0) })
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 				seedAccounts(t, db)
+				if err := errors.Join(db.Create(&userRow{ID: tsCarol, Email: "carol@x.io"}).Error, db.Exec("UPDATE users SET deleted_at = ? WHERE id = ?", teamT0, tsCarol).Error); err != nil {
+					t.Fatal(err)
+				}
 				var seen, failAt atomic.Int64
 				fail := func(tx *gorm.DB) {
 					// A subquery is built by a dry run, not sent.
@@ -257,7 +343,7 @@ func TestDeleteAccountFailsWithItsStatements(t *testing.T) {
 						t.Fatalf("statement %d failing left a change behind", n)
 					}
 				}
-				if n < 3 {
+				if n < 2 {
 					t.Errorf("only %d statements were made", n-1)
 				}
 			})

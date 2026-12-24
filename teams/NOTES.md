@@ -64,7 +64,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   version moved, no activity more.
 - **A new column or detail that names a person, or a thing of theirs, goes in
   `deleteAccountRows`**, or it outlives the account it was promised to go with.
-  The log of a team they deleted goes too: nobody can read it.
+  The log of a team they deleted goes too: nobody can read it. A team
+  workspace, and its name in the log, is the team's.
+- **Its tasks and teams are locked before its first workspace goes**
+  (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
+  locked at the end, a teammate starting work on an issue would deadlock.
 
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 

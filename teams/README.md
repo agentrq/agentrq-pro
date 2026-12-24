@@ -52,8 +52,10 @@ Teams on.
 
 They leave every team, and their workspaces, docs, Git
 Sync and invitations go with them. A team with other members stays, with its
-skills and projects; what the person did stays in its activity as "Someone",
-without the names of their workspaces, docs and repositories. A team they
+team workspaces, skills and projects. A team workspace started from one of
+theirs keeps its name, mission and self-learning note, which are the team's.
+What the person did stays in the team's activity as "Someone", without what
+they shared and connected. A team they
 were the only member of is deleted, with its skills, projects and activity.
 While Teams is off, the files of such a team's skills stay in storage until
 the server next starts with Teams on.

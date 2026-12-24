@@ -27,6 +27,8 @@ const (
 
 // hookEntry is one of a workspace's webhooks that is on, for matching.
 type hookEntry struct {
+	// key seals its messages.
+	key string
 	id  int64
 	sub subscription
 }
@@ -146,7 +148,14 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		}
 		var list []string
 		_ = json.Unmarshal([]byte(w.Events), &list) // written by apply, a JSON list
-		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(list)})
+		key, err := c.payloadKey(ctx, w)
+		if isNotFound(err) {
+			continue // deleted meanwhile
+		}
+		if err != nil {
+			return cacheEntry{}, err
+		}
+		e.hooks = append(e.hooks, hookEntry{id: w.ID, key: key, sub: newSubscription(list)})
 	}
 	return e, nil
 }
@@ -185,9 +194,11 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		return err
 	}
 	var targets []int64
+	keys := map[int64]string{}
 	for _, h := range entry.hooks {
 		if h.sub.wants(ev.Type) {
 			targets = append(targets, h.id)
+			keys[h.id] = h.key
 		}
 	}
 	if len(targets) == 0 {
@@ -222,5 +233,5 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	for i, id := range targets {
 		ms[i] = message{id: c.host.NextID(), webhookID: id, event: code, payload: payload}
 	}
-	return c.enqueue(ctx, ms, now)
+	return c.enqueue(ctx, ms, keys, now)
 }

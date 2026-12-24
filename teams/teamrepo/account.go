@@ -24,14 +24,40 @@ var ownThings = []string{
 	teammodel.TeamActivityPanoShared, teammodel.TeamActivityPanoUnshared, teammodel.TeamActivityTeamWorkspaceGitSync,
 }
 
-// eraseAddress erases the address of an account being deleted: the
-// invitations to it go, and the team log no longer names it.
-func eraseAddress(tx *gorm.DB, email string) error {
+// eraseAddress erases an address of an account deleted at at: the
+// invitations to it until then go, and the team log no longer names it. A
+// later one is to whoever has the address now.
+func eraseAddress(tx *gorm.DB, email string, at time.Time) error {
 	email = strings.ToLower(email)
-	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ?", email).UpdateColumn("target_email", nil).Error; err != nil {
+	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, at).UpdateColumn("target_email", nil).Error; err != nil {
 		return err
 	}
-	return tx.Where("email = ?", email).Delete(&teammodel.TeamInvitation{}).Error
+	return tx.Where("email = ? AND created_at <= ?", email, at).Delete(&teammodel.TeamInvitation{}).Error
+}
+
+// lockDeleted holds the rows of a deleted account's tasks, then of its
+// teams, before the server deletes its first workspace, whose add-ons' hooks
+// lock what the tasks work on: every other change locks a task, then its
+// team, then the rest, and one the other way round would deadlock with it. A
+// workspace deleted by an account that stays locks nothing here.
+func lockDeleted(tx *gorm.DB, userID int64) error {
+	var deleted int64
+	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Count(&deleted).Error; err != nil || deleted == 0 {
+		return err
+	}
+	var tasks, teams []int64
+	if err := tx.Table("tasks").Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID).Order("id").Pluck("id", &tasks).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&teammodel.TeamMember{}).Where("user_id = ?", userID).Order("team_id").Pluck("team_id", &teams).Error; err != nil {
+		return err
+	}
+	for _, id := range teams {
+		if err := LockTeam(tx, id); err != nil && !errors.Is(err, addon.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // AccountTeams are the teams a deleted account left: Ended are those it was
@@ -64,7 +90,7 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 		}
 	}
 	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID)
+	return out, deleteAccountRows(tx, userID, at)
 }
 
 // removeDeleted takes a deleted account out of a team, and deletes the team
@@ -115,13 +141,19 @@ func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
 // deleteAccountRows deletes the rows that name a deleted account, whichever
 // team they are of. The team log's stay, by its id alone, save those of its
 // own things and those of the teams it deleted, which nobody can read.
-func deleteAccountRows(tx *gorm.DB, userID int64) error {
+func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) error {
 	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
-	// The address of an account deleted before Teams heard of it: the one its
-	// invitations were accepted at.
-	accepted := tx.Model(&teammodel.TeamInvitation{}).Select("email").Where("accepted_by = ?", userID)
-	if err := log().Where("target_email IN (?)", accepted).UpdateColumn("target_email", nil).Error; err != nil {
+	// An account deleted before Teams heard of it: the address it answered
+	// its invitations at.
+	var answered []string
+	if err := log().Where("actor_user_id = ? AND target_email IS NOT NULL AND action IN ?", userID,
+		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
 		return err
+	}
+	for _, email := range answered {
+		if err := eraseAddress(tx, email, at); err != nil {
+			return err
+		}
 	}
 	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
 	for _, d := range []struct {

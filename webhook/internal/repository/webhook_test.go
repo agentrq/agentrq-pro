@@ -417,6 +417,27 @@ func TestDeleteWorkspaceWebhooks(t *testing.T) {
 	}
 }
 
+// A webhook keeps the first payload key it is given; none is given to one
+// that is gone, or when it cannot be written.
+func TestSetWebhookPayloadKey(t *testing.T) {
+	db, r := webhookRepo(t)
+	ctx := context.Background()
+	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
+	for _, fresh := range []string{"first", "second"} {
+		if got, err := r.SetWebhookPayloadKey(ctx, 1, fresh); got != "first" || err != nil {
+			t.Errorf("giving it %s = %q, %v", fresh, got, err)
+		}
+	}
+	if _, err := r.SetWebhookPayloadKey(ctx, 2, "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("one that is gone = %v", err)
+	}
+	failing := errors.New("injected")
+	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
+	if _, err := r.SetWebhookPayloadKey(ctx, 1, "x"); !errors.Is(err, failing) {
+		t.Errorf("unwritten = %v", err)
+	}
+}
+
 func TestDeleteAccountWebhooks(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()

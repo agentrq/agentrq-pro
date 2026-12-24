@@ -24,6 +24,10 @@ type Webhook struct {
 	Secret          string `gorm:"type:text;not null"`
 	PrevSecret      string `gorm:"type:text;not null"`
 	PrevSecretUntil *time.Time
+	// PayloadKey encrypts the webhook's messages while they wait on disk, so
+	// they cannot be read once it is deleted; "" until its next event for one
+	// made before the column was.
+	PayloadKey string `gorm:"type:varchar(64);not null;default:''"`
 	// Enabled has no default tag: GORM leaves a false out of the INSERT when
 	// the column has one, and the default would win.
 	Enabled bool `gorm:"not null"`

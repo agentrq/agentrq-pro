@@ -18,6 +18,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   A deleted workspace keeps its webhooks until the hourly sweep, or
   `workspace.deleted` would reach nobody. A deleted account's go at once, on
   or off: its data is sent nowhere any more.
+- **A message on disk is encrypted under its webhook's `payload_key`**
+  (`seal.go`), so deleting the webhook makes it unreadable on every
+  instance, and while the add-on is off, when nothing could delete the file.
 - **The message lives only in its queue job, never in the database.** A
   delivery row is its status alone (the last HTTP code, 0 before an
   attempt, -1 for no answer, -2 skipped), kept 3 days. So there is no
