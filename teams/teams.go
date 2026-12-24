@@ -36,7 +36,7 @@ var AddOn = addon.AddOn{
 	Block:     Block,
 	Defaults:  []byte(Defaults),
 	Models:    teammodel.Models(),
-	Hooks:     teamrepo.Hooks(),
+	Hooks:     serverHooks(),
 	Check:     check,
 	Build:     build,
 	Telemetry: telemetry(),

@@ -5,21 +5,27 @@
 package teams
 
 import (
+	"context"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // Hooks are another add-on's part in Teams' own changes, as addon.Hooks are
 // in the server's: each runs inside the transaction of the change it
 // follows, on tx, so the add-on's rows move with Teams' or not at all; an
-// error rolls the change back. A nil hook does nothing. They run only while
-// Teams is on, since no team changes while it is off.
+// error rolls the change back. A nil hook does nothing. While Teams is off a
+// team changes only as a member's account is deleted, which runs
+// MemberLeaving and TeamDeleting.
 //
 // A hook writes only its add-on's own tables, and reads what it needs in tx:
 // it must not start another transaction, nor publish anything itself, since
@@ -29,7 +35,9 @@ type Hooks struct {
 	// TeamDeleting runs before a team's rows go.
 	TeamDeleting func(tx *gorm.DB, teamID int64) error
 	// MemberLeaving runs once userID is out of the team, which they left or
-	// callerID removed them from, before their shares go.
+	// callerID removed them from, before their shares go. A member whose
+	// account is deleted leaves too, their workspaces, docs and tasks gone
+	// already.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs when a workspace stops being shared with a
 	// team, or its tasks, shared until then, are held back from the team.
@@ -103,6 +111,38 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.PanoDocUnshared },
 				func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
+	}
+}
+
+// serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),
+// and in an account's deletion, whether Teams is on or not.
+func serverHooks() addon.Hooks {
+	h := teamrepo.Hooks()
+	// The hooks write in the server's transaction, and add no one to a team.
+	store := teamrepo.New(nil, hookDeps(nil))
+	h.AccountDeleted = func(tx *gorm.DB, userID int64, at time.Time) error {
+		teams, err := store.DeleteAccount(tx, userID, at)
+		if err != nil {
+			return err
+		}
+		addon.AfterCommit(tx, func(ctx context.Context) {
+			accountLeft(ctx, userID, teamentity.AuditTeamLeave, teams.Left)
+			accountLeft(ctx, userID, teamentity.AuditTeamDelete, teams.Ended)
+			if len(teams.Ended) > 0 {
+				wakePurge()
+			}
+		})
+		return nil
+	}
+	return h
+}
+
+// accountLeft writes the audit line of each team a deleted account left, or
+// was the last member of.
+func accountLeft(ctx context.Context, userID int64, action audit.Action, teams []int64) {
+	for _, id := range teams {
+		audit.SuccessFromContext(ctx, action).Str("user_id", monoflake.ID(userID).String()).Str("team_id", monoflake.ID(id).String()).
+			Msg("a deleted account left its team")
 	}
 }
 

@@ -371,8 +371,9 @@ func TestTestQueuesASignedTestEvent(t *testing.T) {
 	if !ok || j.id != d.ID || j.webhookID != w.ID || j.event != codes[TestEventType] || j.attempts != 0 {
 		t.Fatalf("queued %+v, %v", j, ok)
 	}
-	if err := json.Unmarshal(j.payload, &body); err != nil || body.Type != TestEventType || body.Data["webhookId"] != idString(w.ID) {
-		t.Fatalf("payload = %s, %v", j.payload, err)
+	payload := f.delivery(t, j.id).Payload
+	if err := json.Unmarshal(payload, &body); err != nil || body.Type != TestEventType || body.Data["webhookId"] != idString(w.ID) {
+		t.Fatalf("payload = %s, %v", payload, err)
 	}
 	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); err != nil {
 		t.Fatal(err)

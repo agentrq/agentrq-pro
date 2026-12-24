@@ -37,5 +37,6 @@ func Models() []any {
 		&TeamManagementActivity{},
 		&MemoryExclusion{},
 		&Start{},
+		&DeletedFile{},
 	}
 }

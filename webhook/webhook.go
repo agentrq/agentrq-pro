@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 )
 
 // block is the add-on's config block.
@@ -47,6 +48,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte(defaults),
 	Models:     []any{&model.Webhook{}, &model.WebhookDelivery{}},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -58,6 +60,12 @@ var AddOn = addon.AddOn{
 }
 
 func init() { addon.Register(AddOn) }
+
+// accountDeleted deletes a deleted account's webhooks, on or off: their
+// endpoints, secrets and logs are the person's.
+func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
+	return repository.DeleteAccountWebhooks(tx, userID)
+}
 
 // config is the add-on's block.
 type config struct {

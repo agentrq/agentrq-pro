@@ -44,9 +44,7 @@ const (
 	WebhookDeliveryFailed    int16 = 3
 )
 
-// WebhookDelivery is one event sent to one webhook, kept for its log. The
-// message itself rides in its queue job until the last attempt and is never
-// stored here.
+// WebhookDelivery is one event sent to one webhook, kept for its log.
 type WebhookDelivery struct {
 	// The webhook-id header is msg_ and this id in base62. A webhook's log is
 	// read newest first, by id.
@@ -57,7 +55,10 @@ type WebhookDelivery struct {
 	// Status is the last attempt's HTTP status, WebhookDeliveryNotSent before
 	// one, WebhookDeliveryNoAnswer when there was no answer, or
 	// WebhookDeliverySkipped when its webhook was off by its turn.
-	Status    int16     `gorm:"not null"`
+	Status int16 `gorm:"not null"`
+	// Payload is the message, until its last attempt: here, and not in the
+	// queue's files, so it goes with the webhook wherever it was queued.
+	Payload   []byte
 	CreatedAt time.Time `gorm:"not null;index:idx_addon_webhook_webhook_deliveries_created_at"`
 }
 

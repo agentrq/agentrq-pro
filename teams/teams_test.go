@@ -148,7 +148,8 @@ func TestTeamsRegisters(t *testing.T) {
 	if a.Block != "teams" || a.FilesLike != "skills" || a.Check == nil || a.Build == nil {
 		t.Errorf("registered as %+v", a)
 	}
-	if len(a.Models) != len(teammodel.Models()) || a.Hooks.WorkspaceDeleted == nil || a.Hooks.WorkspaceIDReset == nil || a.Hooks.PanoDocDeleted == nil {
+	if len(a.Models) != len(teammodel.Models()) || a.Hooks.WorkspaceDeleted == nil || a.Hooks.WorkspaceIDReset == nil || a.Hooks.PanoDocDeleted == nil ||
+		a.Hooks.WorkspaceDeleting == nil || a.Hooks.AccountDeleting == nil || a.Hooks.AccountDeleted == nil {
 		t.Errorf("%d models, hooks %+v", len(a.Models), a.Hooks)
 	}
 }

@@ -16,12 +16,16 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
-  `workspace.deleted` would reach nobody.
-- **The message lives only in its queue job, never in the database.** A
-  delivery row is its status alone (the last HTTP code, 0 before an
-  attempt, -1 for no answer, -2 skipped), kept 3 days. So there is no
-  redeliver, and a crash between a send and its status write can send
-  twice: receivers drop a `webhook-id` they have seen.
+  `workspace.deleted` would reach nobody. A deleted account's go at once, on
+  or off: its data is sent nowhere any more.
+- **The message waits in its delivery's row, never in the queue's files.**
+  A file on an instance's disk cannot be deleted with its webhook: fq takes
+  out no single job, and a hook has no disk while the add-on is off. The
+  last attempt's status write deletes the message, so there is no redeliver.
+- **A delivery row is kept 3 days**: its status is the last HTTP code, 0
+  before an attempt, -1 for no answer, -2 skipped. A crash between a send and
+  its status write can send twice: receivers drop a `webhook-id` they have
+  seen.
 - **A job taken off its queue is held in a file until it is done, never
   pushed back.** fq gives a job up when it is popped, and a retry can wait
   10 hours: in memory only, a crash would lose it, and pushing it back on a

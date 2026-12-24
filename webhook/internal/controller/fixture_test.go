@@ -153,11 +153,18 @@ func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDe
 	return r.Repository.CreateWebhookDeliveries(ctx, ds)
 }
 
-func (r *repo) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error {
+func (r *repo) WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error) {
+	if err := r.err("WebhookDeliveryPayload"); err != nil {
+		return nil, err
+	}
+	return r.Repository.WebhookDeliveryPayload(ctx, id)
+}
+
+func (r *repo) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error {
 	if err := r.err("SetWebhookDeliveryStatus"); err != nil {
 		return err
 	}
-	return r.Repository.SetWebhookDeliveryStatus(ctx, id, status)
+	return r.Repository.SetWebhookDeliveryStatus(ctx, id, status, done)
 }
 
 func (r *repo) ListWebhookDeliveries(ctx context.Context, id, before int64, limit int) ([]model.WebhookDelivery, error) {

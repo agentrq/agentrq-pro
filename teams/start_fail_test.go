@@ -7,6 +7,9 @@ package teams
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +23,19 @@ type failingStart struct {
 	last, move, owners, mark error
 	started                  bool
 	marked                   bool
+	// files are to be deleted; reading them fails with list, and forgetting
+	// one with forget.
+	files        []string
+	list, forget error
+}
+
+func (s *failingStart) DeletedFiles(context.Context) ([]string, error) { return s.files, s.list }
+
+func (s *failingStart) FileDeleted(_ context.Context, f string) error {
+	if s.forget == nil {
+		s.files = slices.DeleteFunc(slices.Clone(s.files), func(o string) bool { return o == f })
+	}
+	return s.forget
 }
 
 func (s *failingStart) LastStart(context.Context) (time.Time, bool, error) {
@@ -102,5 +118,53 @@ func TestStopGivesUpWithItsContext(t *testing.T) {
 	stop()
 	if err := w.stop(stopCtx); !errors.Is(err, context.Canceled) {
 		t.Errorf("stop = %v, want the stop's context canceled", err)
+	}
+}
+
+// purgedFiles is a file store whose deletes answer the error set for the
+// key, and are recorded.
+type purgedFiles struct {
+	addon.Files
+	errs map[string]error
+	mu   sync.Mutex
+	gone []string
+}
+
+func (f *purgedFiles) Delete(key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.errs[key] == nil {
+		f.gone = append(f.gone, key)
+	}
+	return f.errs[key]
+}
+
+func (f *purgedFiles) deleted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.gone)
+}
+
+// A file is forgotten once it is deleted, or was gone already; one whose
+// delete fails stays to be tried again, and holds up no other.
+func TestPurgeDeletesTheFilesOfTeamsGone(t *testing.T) {
+	ctx, down := context.Background(), errors.New("disk down")
+	files := &purgedFiles{errs: map[string]error{"b": down, "c": fs.ErrNotExist}}
+	store := &failingStart{files: []string{"a", "b", "c", "d"}}
+	w := &worker{h: addon.Host{Files: files}, store: store}
+	if err := w.purge(ctx); !errors.Is(err, down) || !slices.Equal(store.files, []string{"b"}) || !slices.Equal(files.gone, []string{"a", "d"}) {
+		t.Errorf("purge = %v, left %v, deleted %v", err, store.files, files.gone)
+	}
+	files.errs = nil
+	if err := w.purge(ctx); err != nil || len(store.files) != 0 {
+		t.Errorf("the next run = %v, left %v", err, store.files)
+	}
+	store.files, store.forget = []string{"e"}, down
+	if err := w.purge(ctx); !errors.Is(err, down) || len(store.files) != 1 {
+		t.Errorf("a file it could not forget = %v, left %v", err, store.files)
+	}
+	store.list = errors.New("database unavailable")
+	if err := w.purge(ctx); !errors.Is(err, store.list) {
+		t.Errorf("with no list = %v", err)
 	}
 }

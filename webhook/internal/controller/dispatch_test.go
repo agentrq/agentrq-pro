@@ -28,7 +28,7 @@ func (f fixture) queued(t *testing.T) map[int64]map[string]any {
 		}
 		d := f.delivery(t, j.id)
 		var body map[string]any
-		if err := json.Unmarshal(j.payload, &body); err != nil {
+		if err := json.Unmarshal(d.Payload, &body); err != nil {
 			t.Fatal(err)
 		}
 		if d.WebhookID != j.webhookID || d.EventType != j.event || eventNames[d.EventType] != body["type"] || d.Status != 0 {

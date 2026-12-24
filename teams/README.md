@@ -45,7 +45,20 @@ agents and pages see only their own account's work. Nothing is deleted: the
 teams, members, shares, team skills and team memory choices made stay, and
 are all back when Teams is turned on again. While Teams is off, its rows
 still follow the rest of the server: a workspace or Pano doc deleted
-meanwhile leaves its teams just as it would with Teams on.
+meanwhile, or a member's account, leaves its teams just as it would with
+Teams on.
+
+## When a member deletes their account
+
+They leave every team, and their workspaces, docs, Git
+Sync and invitations go with them. A team with other members stays, with its
+team workspaces, skills and projects. A team workspace started from one of
+theirs keeps its name, mission and self-learning note, which are the team's.
+What the person did stays in the team's activity as "Someone", without what
+they shared and connected. A team they
+were the only member of is deleted, with its skills, projects and activity.
+While Teams is off, the files of such a team's skills stay in storage until
+the server next starts with Teams on.
 
 ### Upgrading a server that already has teams
 

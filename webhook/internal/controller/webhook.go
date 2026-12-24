@@ -89,7 +89,8 @@ type Repository interface {
 	// instances fail it at the same time.
 	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error
+	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error
+	WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error)
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
 	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
