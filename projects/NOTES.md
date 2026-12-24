@@ -91,6 +91,7 @@ them, which a member's task works on.
   either way and its rows must follow AgentRQ's. Its part in Teams' own
   changes (`TeamHooks`: a team deleted, a member leaving, a workspace or
   doc unshared) is on Teams' hook list through `teams.AddHooks`, and runs
-  while Teams is on, the only time a team changes. What they tell goes
+  while Teams is on, or when a member's account is deleted, on or off. What
+  they tell goes
   through the `HookSlot` Build sets: off, they tell nobody and name no
   agent in an issue's history.

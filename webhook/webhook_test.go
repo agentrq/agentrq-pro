@@ -18,12 +18,16 @@ import (
 
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/fq"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
+	"slices"
 )
 
 // yamlConfig is a block read from YAML, or a failure.
@@ -52,7 +56,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}
@@ -85,6 +89,41 @@ func fakeLicense(t *testing.T, until time.Time) {
 			return license.License{}, license.ErrNotThisAddOn
 		}
 		return license.License{Type: "commercial", ServerName: "agentrq.example.com", AddOns: []string{"webhook"}, ExpiresAt: until}, nil
+	}
+}
+
+// A deleted account's webhooks go with their logs, though the add-on was
+// never built; others' stay.
+func TestADeletedAccountsWebhooksGo(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := db.AutoMigrate(AddOn.Models...); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.Webhook{ID: 1, WorkspaceID: 10, UserID: 1}, &model.Webhook{ID: 2, WorkspaceID: 11, UserID: 1}, &model.Webhook{ID: 3, WorkspaceID: 20, UserID: 2},
+		&model.WebhookDelivery{ID: 1, WebhookID: 1}, &model.WebhookDelivery{ID: 2, WebhookID: 3},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Twice, as the server runs it again in the days after.
+	for range 2 {
+		if err := AddOn.Hooks.AccountDeleted(db, 1, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var hooks, sent []int64
+		db.Model(&model.Webhook{}).Pluck("id", &hooks)
+		db.Model(&model.WebhookDelivery{}).Pluck("id", &sent)
+		if !slices.Equal(hooks, []int64{3}) || !slices.Equal(sent, []int64{2}) {
+			t.Errorf("left webhooks %v and deliveries %v, want 3 and 2", hooks, sent)
+		}
 	}
 }
 

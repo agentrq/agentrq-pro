@@ -83,7 +83,7 @@ What an agent creates or changes is recorded as its workspace and its agent, and
 
 ## When someone leaves
 
-When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue; so does a task moved to a workspace that is not on the issue's project, though one moved into a fork of a workspace on it stays. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects.
+When a member leaves, is removed or deletes their account, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue; so does a task moved to a workspace that is not on the issue's project, though one moved into a fork of a workspace on it stays. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects, and so does its only member deleting their account.
 
 ## REST API
 

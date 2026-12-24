@@ -417,6 +417,27 @@ func TestDeleteWorkspaceWebhooks(t *testing.T) {
 	}
 }
 
+func TestDeleteAccountWebhooks(t *testing.T) {
+	db, r := webhookRepo(t)
+	ctx := context.Background()
+	theirs := testWebhook(3, 20)
+	theirs.UserID = 2
+	for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 11), theirs} {
+		_ = r.CreateWebhook(ctx, w)
+	}
+	now := time.Now()
+	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, now), testDelivery(2, 3, 200, now)})
+	if err := DeleteAccountWebhooks(db, 1); err != nil {
+		t.Fatal(err)
+	}
+	var hooks, dels []int64
+	db.Model(&model.Webhook{}).Order("id").Pluck("id", &hooks)
+	db.Model(&model.WebhookDelivery{}).Order("id").Pluck("id", &dels)
+	if !slices.Equal(hooks, []int64{3}) || !slices.Equal(dels, []int64{2}) {
+		t.Errorf("left = webhooks %v, deliveries %v; want [3], [2]", hooks, dels)
+	}
+}
+
 func TestDeleteWorkspaceWebhooksFails(t *testing.T) {
 	failing := errors.New("injected")
 	ctx := context.Background()

@@ -200,10 +200,22 @@ func (r *repository) QuietWorkspaces(ctx context.Context, quietSince time.Time) 
 // workspace.deleted event.
 func (r *repository) DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		ids := tx.Model(&model.Webhook{}).Select("id").Where("workspace_id = ?", workspaceID)
-		if err := tx.Where("webhook_id IN (?)", ids).Delete(&model.WebhookDelivery{}).Error; err != nil {
-			return err
-		}
-		return tx.Where("workspace_id = ?", workspaceID).Delete(&model.Webhook{}).Error
+		return deleteWebhooks(tx, "workspace_id = ?", workspaceID)
 	})
+}
+
+// DeleteAccountWebhooks removes a deleted account's webhooks, with their
+// logs, in tx. Nothing waits for their workspace.deleted event: the person's
+// data goes nowhere any more.
+func DeleteAccountWebhooks(tx *gorm.DB, userID int64) error {
+	return deleteWebhooks(tx, "user_id = ?", userID)
+}
+
+// deleteWebhooks deletes the webhooks whose column is id, their logs first.
+func deleteWebhooks(tx *gorm.DB, where string, id int64) error {
+	ids := tx.Model(&model.Webhook{}).Select("id").Where(where, id)
+	if err := tx.Where("webhook_id IN (?)", ids).Delete(&model.WebhookDelivery{}).Error; err != nil {
+		return err
+	}
+	return tx.Where(where, id).Delete(&model.Webhook{}).Error
 }

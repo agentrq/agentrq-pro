@@ -1,0 +1,159 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package teamrepo
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// ownThings are the activities of what a member shared or connected of their
+// own: each names a workspace, a doc or a repository of theirs.
+var ownThings = []string{
+	teammodel.TeamActivityWorkspaceShared, teammodel.TeamActivityWorkspaceUnshared, teammodel.TeamActivityShareChanged,
+	teammodel.TeamActivityPanoShared, teammodel.TeamActivityPanoUnshared, teammodel.TeamActivityTeamWorkspaceGitSync,
+}
+
+// eraseAddress erases the address of an account being deleted: the
+// invitations to it go, and the team log no longer names it.
+func eraseAddress(tx *gorm.DB, email string) error {
+	email = strings.ToLower(email)
+	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ?", email).UpdateColumn("target_email", nil).Error; err != nil {
+		return err
+	}
+	return tx.Where("email = ?", email).Delete(&teammodel.TeamInvitation{}).Error
+}
+
+// AccountTeams are the teams a deleted account left: Ended are those it was
+// the last member of, deleted with it.
+type AccountTeams struct {
+	Left, Ended []int64
+}
+
+// DeleteAccount deletes what Teams keeps on a deleted account, in tx: its
+// memberships and all it shared, chose, connected and sent. A team it was
+// the last member of goes, with its log; in the log of any other, what it
+// did stays under an id that names nobody, without its own workspaces, docs
+// and repositories. Run again, it finds nothing.
+func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
+	var out AccountTeams
+	var in []teammodel.TeamMember
+	// By team, so two accounts deleted at once lock their teams in one order.
+	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
+		return out, err
+	}
+	for _, m := range in {
+		left, ended, err := r.removeDeleted(tx, m, at)
+		if err != nil {
+			return AccountTeams{}, err
+		}
+		if ended {
+			out.Ended = append(out.Ended, m.TeamID)
+		} else if left {
+			out.Left = append(out.Left, m.TeamID)
+		}
+	}
+	// Only now: a member leaving is told of their shares.
+	return out, deleteAccountRows(tx, userID)
+}
+
+// removeDeleted takes a deleted account out of a team, and deletes the team
+// when nobody is left in it. A member somebody removed
+// meanwhile, or whose team is gone, left it before.
+func (r *Repo) removeDeleted(tx *gorm.DB, m teammodel.TeamMember, at time.Time) (left, ended bool, err error) {
+	// Its lock orders this with every other change to the team's members.
+	bumped := bumpTeam(tx, m.TeamID, at)
+	if bumped != nil && !errors.Is(bumped, addon.ErrNotFound) {
+		return false, false, bumped
+	}
+	res := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{})
+	if res.Error != nil || res.RowsAffected == 0 || bumped != nil {
+		return false, false, res.Error
+	}
+	if err := r.deps.MemberLeaving(tx, m.TeamID, m.UserID, m.UserID, at); err != nil {
+		return false, false, err
+	}
+	var others int64
+	if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ?", m.TeamID).Count(&others).Error; err != nil {
+		return false, false, err
+	}
+	// No id can be made while Teams is off: the activity takes that of the
+	// membership it ends.
+	act := teammodel.TeamManagementActivity{ID: m.ID, TeamID: m.TeamID, ActorUserID: m.UserID, Action: teammodel.TeamActivityMemberLeft, CreatedAt: at}
+	if others > 0 {
+		return true, false, Record(tx, act)
+	}
+	files, err := r.deleteTeamRows(tx, m.TeamID, act)
+	if err != nil {
+		return false, false, err
+	}
+	return true, true, forgetFiles(tx, files, at)
+}
+
+// forgetFiles notes the files no row names any more, for DeletedFiles.
+func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
+	if len(files) == 0 {
+		return nil
+	}
+	rows := make([]teammodel.DeletedFile, len(files))
+	for i, f := range files {
+		rows[i] = teammodel.DeletedFile{StorageID: f, CreatedAt: at}
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 500).Error
+}
+
+// deleteAccountRows deletes the rows that name a deleted account, whichever
+// team they are of. The team log's stay, by its id alone, save those of its
+// own things and those of the teams it deleted, which nobody can read.
+func deleteAccountRows(tx *gorm.DB, userID int64) error {
+	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
+	// The address of an account deleted before Teams heard of it: the one its
+	// invitations were accepted at.
+	accepted := tx.Model(&teammodel.TeamInvitation{}).Select("email").Where("accepted_by = ?", userID)
+	if err := log().Where("target_email IN (?)", accepted).UpdateColumn("target_email", nil).Error; err != nil {
+		return err
+	}
+	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
+	for _, d := range []struct {
+		of    any
+		where string
+		args  []any
+	}{
+		{&teammodel.WorkspaceShare{}, "user_id = ?", []any{userID}},
+		{&teammodel.PanoDocShare{}, "user_id = ?", []any{userID}},
+		{&teammodel.TeamSkillChoice{}, "user_id = ?", []any{userID}},
+		{&teammodel.TeamWorkspaceGitSync{}, "user_id = ?", []any{userID}},
+		{&teammodel.MemoryExclusion{}, "user_id = ? OR excluded_user_id = ?", []any{userID, userID}},
+		{&teammodel.TeamInvitation{}, "invited_by = ? OR accepted_by = ?", []any{userID, userID}},
+		{&teammodel.TeamManagementActivity{}, "actor_user_id = ? AND action IN ?", []any{userID, ownThings}},
+		{&teammodel.TeamManagementActivity{}, "team_id IN (?)", []any{deleted}},
+	} {
+		if err := tx.Where(d.where, d.args...).Delete(d.of).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeletedFiles are the team skills' files to delete, whose rows went with an
+// account.
+func (r *Repo) DeletedFiles(ctx context.Context) ([]string, error) {
+	var files []string
+	err := r.conn(ctx).Model(&teammodel.DeletedFile{}).Order("storage_id").Pluck("storage_id", &files).Error
+	return files, err
+}
+
+// FileDeleted forgets a file of DeletedFiles, once it is deleted.
+func (r *Repo) FileDeleted(ctx context.Context, storageID string) error {
+	return r.conn(ctx).Where("storage_id = ?", storageID).Delete(&teammodel.DeletedFile{}).Error
+}

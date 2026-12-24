@@ -6,6 +6,7 @@ package teamrepo
 
 import (
 	"reflect"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -16,7 +17,8 @@ import (
 // Hooks are the Teams add-on's part in the server's own changes: a deleted
 // workspace's shares, memory exclusions and team skill choices go, after its
 // row; a reset id moves them and the team log's targets; a deleted Pano
-// doc's shares go, after its row. They run whether Teams is on or not, so
+// doc's shares go, after its row; a person deleting their account has their
+// address erased here (the rest is DeleteAccount's). They run whether Teams is on or not, so
 // its rows follow the server's while it is off.
 func Hooks() addon.Hooks {
 	return addon.Hooks{
@@ -33,6 +35,9 @@ func Hooks() addon.Hooks {
 		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
 			return tx.Where("doc_id = ?", docID).Delete(&teammodel.PanoDocShare{}).Error
+		},
+		AccountDeleting: func(tx *gorm.DB, _ int64, email string, _ time.Time) error {
+			return eraseAddress(tx, email)
 		},
 	}
 }

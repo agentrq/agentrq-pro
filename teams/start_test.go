@@ -155,6 +155,57 @@ func TestStartAndStop(t *testing.T) {
 	}
 }
 
+// Started, the worker deletes the files of the teams that went with an
+// account: those left from before at once, others when a deletion wakes it,
+// and one whose delete failed at the next sweep.
+func TestTheWorkerDeletesTheFilesOfTeamsGone(t *testing.T) {
+	db := teamDB(t)
+	w, _ := startWorker(db, func(time.Time) []addon.WorkspaceIDReset { return nil }, time.Now())
+	files := &purgedFiles{errs: map[string]error{"t-2": errors.New("disk down")}}
+	w.h.Files = files
+	add := func(key string) {
+		if err := db.Create(&teammodel.DeletedFile{StorageID: key}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("t-1")
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := w.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return slices.Equal(files.deleted(), []string{"t-1"}) })
+	add("t-2")
+	add("t-3")
+	wakePurge()
+	wakePurge() // One waiting is enough.
+	waitFor(t, func() bool { return slices.Equal(files.deleted(), []string{"t-1", "t-3"}) })
+	// Still at work after the run that failed.
+	add("t-5")
+	wakePurge()
+	waitFor(t, func() bool { return slices.Contains(files.deleted(), "t-5") })
+	cancel()
+	if err := w.stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	files.mu.Lock()
+	files.errs = nil
+	files.mu.Unlock()
+	w.sweep = time.Millisecond
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	if err := w.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return slices.Contains(files.deleted(), "t-2") })
+	add("t-4")
+	waitFor(t, func() bool { return slices.Contains(files.deleted(), "t-4") })
+	cancel()
+	if err := w.stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

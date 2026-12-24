@@ -405,6 +405,49 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 	}, &live
 }
 
+// A deleted account leaves its projects to the team, no longer their lead,
+// and the last member's take the team's projects along, with neither add-on
+// built.
+func TestADeletedAccountsProjectsAreItsTeams(t *testing.T) {
+	db := openDB(t)
+	if err := db.Create(&teammodel.TeamMember{ID: 2, TeamID: 10, UserID: 3}).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, row := range []any{
+		&projectmodel.Issue{ID: 40, TeamID: 10, ProjectID: 20, Number: 1, Title: "Ship", Status: projectmodel.IssueStatusNotStarted, AssigneeUserID: 3, CreatorUserID: 3, CreatedAt: now, UpdatedAt: now, Version: 1},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&projectmodel.Project{}).Where("id = 20").Update("lead_user_id", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	remove := func(userID int64) {
+		t.Helper()
+		if err := db.Transaction(func(tx *gorm.DB) error { return teams.AddOn.Hooks.AccountDeleted(tx, userID, now) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(m any) (n int64) { db.Model(m).Count(&n); return n }
+
+	remove(3)
+	var p projectmodel.Project
+	var i projectmodel.Issue
+	if err := errors.Join(db.First(&p, 20).Error, db.First(&i, 40).Error); err != nil {
+		t.Fatal(err)
+	}
+	if p.LeadUserID != 0 || i.AssigneeUserID != 0 || count(&projectmodel.Project{}) != 2 {
+		t.Errorf("Dave gone, the project's lead is %d, the issue's assignee %d, and %d projects are left", p.LeadUserID, i.AssigneeUserID, count(&projectmodel.Project{}))
+	}
+
+	remove(1)
+	if n := count(&projectmodel.Project{}) + count(&projectmodel.Issue{}) + count(&projectmodel.IssueActivity{}) + count(&projectmodel.TeamKey{}) + count(&teammodel.Team{}); n != 0 {
+		t.Errorf("the last member gone, %d rows of the team are left", n)
+	}
+}
+
 func TestBuild(t *testing.T) {
 	fakeLicense(t, time.Time{})
 	db := openDB(t)

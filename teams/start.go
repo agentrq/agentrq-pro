@@ -6,7 +6,9 @@ package teams
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"time"
 
@@ -35,13 +37,15 @@ type startStore interface {
 	MarkStart(ctx context.Context, at time.Time) error
 	MoveWorkspaceIDs(ctx context.Context, resets []addon.WorkspaceIDReset) error
 	SharedWorkspaceOwners(ctx context.Context) ([]int64, error)
+	DeletedFiles(ctx context.Context) ([]string, error)
+	FileDeleted(ctx context.Context, storageID string) error
 }
 
 var _ startStore = (*teamrepo.Repo)(nil)
 
 // worker is the add-on's work while the server runs: its catch-up at start,
-// the fan-out of task changes to teammates' open pages, and the invitation
-// expiry sweep.
+// the fan-out of task changes to teammates' open pages, the invitation
+// expiry sweep, and the files of the teams that went with an account.
 type worker struct {
 	h     addon.Host
 	store startStore
@@ -62,7 +66,7 @@ func (w *worker) start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("follow the server's events: %w", err)
 	}
-	w.wg.Add(2)
+	w.wg.Add(3)
 	go func() {
 		defer w.wg.Done()
 		teamlive.Run(ctx, w.store, w.live, events)
@@ -70,6 +74,10 @@ func (w *worker) start(ctx context.Context) error {
 	go func() {
 		defer w.wg.Done()
 		sweepInvitations(ctx, w.teams, w.sweep)
+	}()
+	go func() {
+		defer w.wg.Done()
+		w.purgeFiles(ctx)
 	}()
 	return nil
 }
@@ -150,4 +158,53 @@ func sweepInvitations(ctx context.Context, c expiredInvitationCounter, interval 
 			}
 		}
 	}
+}
+
+// purgeWanted wakes the worker for the files of a team just deleted with an
+// account; off, there is no worker, and the next start with Teams on finds
+// them.
+var purgeWanted = make(chan struct{}, 1)
+
+func wakePurge() {
+	select {
+	case purgeWanted <- struct{}{}:
+	default:
+	}
+}
+
+// purgeFiles deletes the files of the teams that went with an account: at
+// once, when woken, and every sweep, for those another instance's deletion
+// left or whose delete failed, until ctx is done.
+func (w *worker) purgeFiles(ctx context.Context) {
+	t := time.NewTicker(w.sweep)
+	defer t.Stop()
+	for {
+		if err := w.purge(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("deleting the files of deleted teams failed; trying again later")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-purgeWanted:
+		}
+	}
+}
+
+// purge deletes each file once, whichever instance does: one gone already is
+// deleted. One that fails stays for the next run.
+func (w *worker) purge(ctx context.Context) error {
+	files, err := w.store.DeletedFiles(ctx)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, f := range files {
+		err := w.h.Files.Delete(f)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			err = w.store.FileDeleted(ctx, f)
+		}
+		failed = append(failed, err)
+	}
+	return errors.Join(failed...)
 }

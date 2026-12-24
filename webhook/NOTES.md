@@ -16,7 +16,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
-  `workspace.deleted` would reach nobody.
+  `workspace.deleted` would reach nobody. A deleted account's go at once, on
+  or off: its data is sent nowhere any more.
 - **The message lives only in its queue job, never in the database.** A
   delivery row is its status alone (the last HTTP code, 0 before an
   attempt, -1 for no answer, -2 skipped), kept 3 days. So there is no
