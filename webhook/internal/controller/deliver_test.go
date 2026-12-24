@@ -528,6 +528,80 @@ func TestHeldOnDisk(t *testing.T) {
 
 // A full lane sends a job later with the attempt it has left: none was
 // made.
+// A message waits in its delivery's row, never in the queue's or the held
+// files, until its last attempt: deleting the webhook deletes it.
+func TestAMessageWaitsInTheDatabaseAlone(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	rcv := newReceiver(t, 500, 204)
+	w := f.create(t, rcv.URL, "*")
+	d, err := f.c.Test(ctx, owner, wsID, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, _ := f.pop(t, 0)
+	if len(j.payload) != 0 || len(f.delivery(t, d.ID).Payload) == 0 {
+		t.Fatalf("queued with %q", j.payload)
+	}
+	// Failed, it is kept for the retry, which sends the same one.
+	if !f.c.attempt(ctx, j) || len(f.delivery(t, d.ID).Payload) == 0 {
+		t.Fatal("the message is gone before its retry")
+	}
+	f.run(t)
+	if rcv.count() != 2 || len(rcv.bodies[0]) == 0 || string(rcv.bodies[0]) != string(rcv.bodies[1]) {
+		t.Fatalf("sent %q", rcv.bodies)
+	}
+	if got := f.delivery(t, d.ID); got.Payload != nil || got.Status != 204 {
+		t.Errorf("sent, delivery = %+v", got)
+	}
+	// A crash before its held file went: it is not sent again.
+	if !f.c.attempt(ctx, j) || rcv.count() != 2 {
+		t.Errorf("sent %d times", rcv.count())
+	}
+}
+
+// Whatever ends a delivery deletes its message.
+func TestAMessageIsDeletedWithItsLastAttempt(t *testing.T) {
+	ctx := context.Background()
+	for name, end := range map[string]func(f fixture, j job){
+		"its attempts used up": func(f fixture, j job) {
+			j.attempts = int16(len(tiers) - 1)
+			f.c.attempt(ctx, j)
+		},
+		"never read": func(f fixture, j job) {
+			f.repo.failOn("WebhookDeliveryPayload", errDown)
+			j.attempts = int16(len(tiers) - 1)
+			f.c.attempt(ctx, j)
+		},
+		"its webhook off": func(f fixture, j job) {
+			f.repo.db.Model(&model.Webhook{}).Where("id = ?", j.webhookID).Update("enabled", false)
+			f.c.attempt(ctx, j)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			w := f.create(t, newReceiver(t, 500).URL, "*")
+			d, _ := f.c.Test(ctx, owner, wsID, w.ID)
+			j, _ := f.pop(t, 0)
+			end(f, j)
+			if _, ok := f.pop(t, len(tiers)-1); ok || f.delivery(t, d.ID).Payload != nil {
+				t.Errorf("retried %v, delivery %+v", ok, f.delivery(t, d.ID))
+			}
+		})
+	}
+}
+
+// One queued before messages waited in the database is sent as it is.
+func TestAJobThatCarriesItsMessageIsSent(t *testing.T) {
+	f := setup(t)
+	rcv := newReceiver(t, 500, 204)
+	w := f.create(t, rcv.URL, "*")
+	f.c.push(context.Background(), 0, job{message: message{id: 1, webhookID: w.ID, payload: []byte(`{"old":1}`)}, due: f.clock.now()})
+	f.run(t)
+	if rcv.count() != 2 || string(rcv.bodies[1]) != `{"old":1}` {
+		t.Errorf("sent %q", rcv.bodies)
+	}
+}
+
 // A message over maxPayload is never queued, nor held: its delivery says
 // it was never answered.
 func TestAMessageTooLargeIsNotQueued(t *testing.T) {
@@ -538,8 +612,13 @@ func TestAMessageTooLargeIsNotQueued(t *testing.T) {
 	if _, err := big.encode(); !errors.Is(err, errTooLarge) {
 		t.Fatalf("encode = %v", err)
 	}
-	if err := f.c.enqueue(context.Background(), []message{{id: f.c.host.NextID(), webhookID: w.ID, payload: big.payload}}, map[int64]string{w.ID: newPayloadKey()}, f.clock.now()); err != nil {
+	if err := f.c.enqueue(context.Background(), []message{{id: f.c.host.NextID(), webhookID: w.ID, payload: big.payload}}, f.clock.now()); err != nil {
 		t.Fatal(err)
+	}
+	var stored []model.WebhookDelivery
+	f.repo.db.Where("id <> ?", j.id).Find(&stored)
+	if len(stored) != 1 || stored[0].Payload != nil || stored[0].Status != model.WebhookDeliveryNoAnswer {
+		t.Errorf("stored %d, the first with %d bytes", len(stored), len(stored[0].Payload))
 	}
 	if _, ok := f.pop(t, 0); ok {
 		t.Error("queued")

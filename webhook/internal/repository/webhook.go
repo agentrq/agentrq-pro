@@ -55,16 +55,6 @@ func (r *repository) ListWebhooks(ctx context.Context, workspaceID int64) ([]mod
 	return ws, err
 }
 
-// SetWebhookPayloadKey gives a webhook that has no payload key fresh, and
-// returns the one it has: two instances may both find none.
-func (r *repository) SetWebhookPayloadKey(ctx context.Context, id int64, fresh string) (string, error) {
-	if err := r.conn(ctx).Model(&model.Webhook{}).Where("id = ? AND payload_key = ''", id).UpdateColumn("payload_key", fresh).Error; err != nil {
-		return "", err
-	}
-	w, err := r.GetWebhookByID(ctx, id)
-	return w.PayloadKey, err
-}
-
 // UpdateWebhook writes a person's change to a webhook: only the fields it
 // sets, so it cannot undo what an attempt or a rotation wrote meanwhile. It
 // returns ErrNotFound when the webhook is gone, and ErrConflict when it was
@@ -161,15 +151,28 @@ func (r *repository) CreateWebhookDeliveries(ctx context.Context, ds []model.Web
 	return r.conn(ctx).Create(&ds).Error
 }
 
-// SetWebhookDeliveryStatus writes a delivery's status.
-func (r *repository) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error {
-	return r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", id).Update("status", status).Error
+// SetWebhookDeliveryStatus writes a delivery's status, and deletes its
+// message when it is done: no attempt is left to send it.
+func (r *repository) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error {
+	set := map[string]any{"status": status}
+	if done {
+		set["payload"] = nil
+	}
+	return r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", id).Updates(set).Error
+}
+
+// WebhookDeliveryPayload returns a delivery's message: none when it is done,
+// or gone with its webhook.
+func (r *repository) WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error) {
+	var d model.WebhookDelivery
+	err := r.conn(ctx).Select("payload").Where("id = ?", id).Limit(1).Find(&d).Error
+	return d.Payload, err
 }
 
 // ListWebhookDeliveries returns a page of a webhook's log, newest first,
-// before beforeID when it is not 0.
+// before beforeID when it is not 0, without the messages.
 func (r *repository) ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error) {
-	q := r.conn(ctx).Where("webhook_id = ?", webhookID)
+	q := r.conn(ctx).Omit("payload").Where("webhook_id = ?", webhookID)
 	if beforeID != 0 {
 		q = q.Where("id < ?", beforeID)
 	}
@@ -216,9 +219,14 @@ func (r *repository) DeleteWorkspaceWebhooks(ctx context.Context, workspaceID in
 
 // DeleteAccountWebhooks removes a deleted account's webhooks, with their
 // logs, in tx. Nothing waits for their workspace.deleted event: the person's
-// data goes nowhere any more.
+// data goes nowhere any more. A delivery whose webhook is gone goes too: an
+// event under way may log one just behind the delete, which runs again.
 func DeleteAccountWebhooks(tx *gorm.DB, userID int64) error {
-	return deleteWebhooks(tx, "user_id = ?", userID)
+	if err := deleteWebhooks(tx, "user_id = ?", userID); err != nil {
+		return err
+	}
+	return tx.Where("NOT EXISTS (SELECT 1 FROM addon_webhook_webhooks WHERE addon_webhook_webhooks.id = addon_webhook_webhook_deliveries.webhook_id)").
+		Delete(&model.WebhookDelivery{}).Error
 }
 
 // deleteWebhooks deletes the webhooks whose column is id, their logs first.

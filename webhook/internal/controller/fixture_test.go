@@ -89,13 +89,6 @@ func (r *repo) CreateWebhook(ctx context.Context, w model.Webhook) error {
 	return r.Repository.CreateWebhook(ctx, w)
 }
 
-func (r *repo) SetWebhookPayloadKey(ctx context.Context, id int64, fresh string) (string, error) {
-	if err := r.err("SetWebhookPayloadKey"); err != nil {
-		return "", err
-	}
-	return r.Repository.SetWebhookPayloadKey(ctx, id, fresh)
-}
-
 func (r *repo) CountWebhooks(ctx context.Context, id int64) (int64, error) {
 	if err := r.err("CountWebhooks"); err != nil {
 		return 0, err
@@ -160,11 +153,18 @@ func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDe
 	return r.Repository.CreateWebhookDeliveries(ctx, ds)
 }
 
-func (r *repo) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error {
+func (r *repo) WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error) {
+	if err := r.err("WebhookDeliveryPayload"); err != nil {
+		return nil, err
+	}
+	return r.Repository.WebhookDeliveryPayload(ctx, id)
+}
+
+func (r *repo) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error {
 	if err := r.err("SetWebhookDeliveryStatus"); err != nil {
 		return err
 	}
-	return r.Repository.SetWebhookDeliveryStatus(ctx, id, status)
+	return r.Repository.SetWebhookDeliveryStatus(ctx, id, status, done)
 }
 
 func (r *repo) ListWebhookDeliveries(ctx context.Context, id, before int64, limit int) ([]model.WebhookDelivery, error) {
@@ -391,8 +391,6 @@ type fixture struct {
 	host  *host
 	clock *clock
 	queue fq.FileQueue
-	// queueDir is where queue keeps its files.
-	queueDir string
 }
 
 func setup(t *testing.T) fixture {
@@ -408,8 +406,7 @@ func setup(t *testing.T) fixture {
 	if err := db.AutoMigrate(&model.Webhook{}, &model.WebhookDelivery{}); err != nil {
 		t.Fatal(err)
 	}
-	queueDir := t.TempDir()
-	q, err := fq.New(fq.Params{Path: queueDir, Queues: Queues})
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +427,7 @@ func setup(t *testing.T) fixture {
 		}
 		return ctx.Err() == nil
 	}
-	return fixture{c: c, repo: r, host: h, clock: clk, queue: q, queueDir: queueDir}
+	return fixture{c: c, repo: r, host: h, clock: clk, queue: q}
 }
 
 func ptr[T any](v T) *T { return &v }

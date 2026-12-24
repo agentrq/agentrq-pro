@@ -304,17 +304,19 @@ func TestWebhookDeliveries(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	var ds []model.WebhookDelivery
 	for i := int64(1); i <= 5; i++ {
-		ds = append(ds, testDelivery(i, 1, model.WebhookDeliveryNotSent, now))
+		d := testDelivery(i, 1, model.WebhookDeliveryNotSent, now)
+		d.Payload = []byte(fmt.Sprint("message ", i))
+		ds = append(ds, d)
 	}
 	ds = append(ds, testDelivery(6, 2, model.WebhookDeliveryNotSent, now))
 	if err := r.CreateWebhookDeliveries(ctx, ds); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := r.SetWebhookDeliveryStatus(ctx, 1, 503); err != nil {
+	if err := r.SetWebhookDeliveryStatus(ctx, 1, 503, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetWebhookDeliveryStatus(ctx, 2, model.WebhookDeliveryNoAnswer); err != nil {
+	if err := r.SetWebhookDeliveryStatus(ctx, 2, model.WebhookDeliveryNoAnswer, true); err != nil {
 		t.Fatal(err)
 	}
 	var statuses []int16
@@ -323,9 +325,16 @@ func TestWebhookDeliveries(t *testing.T) {
 		t.Errorf("statuses = %v, want %v", statuses, want)
 	}
 
-	// A webhook's log, newest first, paged by beforeID.
+	// One with an attempt left keeps its message; one done, or gone, has none.
+	for id, want := range map[int64]string{1: "message 1", 2: "", 99: ""} {
+		if got, err := r.WebhookDeliveryPayload(ctx, id); err != nil || string(got) != want {
+			t.Errorf("message of %d = %q, %v, want %q", id, got, err, want)
+		}
+	}
+
+	// A webhook's log, newest first, paged by beforeID, without messages.
 	page, err := r.ListWebhookDeliveries(ctx, 1, 0, 2)
-	if err != nil || len(page) != 2 || page[0].ID != 5 || page[1].ID != 4 {
+	if err != nil || len(page) != 2 || page[0].ID != 5 || page[1].ID != 4 || page[0].Payload != nil {
 		t.Fatalf("first page = %+v, %v", page, err)
 	}
 	page, err = r.ListWebhookDeliveries(ctx, 1, 4, 10)
@@ -417,27 +426,6 @@ func TestDeleteWorkspaceWebhooks(t *testing.T) {
 	}
 }
 
-// A webhook keeps the first payload key it is given; none is given to one
-// that is gone, or when it cannot be written.
-func TestSetWebhookPayloadKey(t *testing.T) {
-	db, r := webhookRepo(t)
-	ctx := context.Background()
-	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
-	for _, fresh := range []string{"first", "second"} {
-		if got, err := r.SetWebhookPayloadKey(ctx, 1, fresh); got != "first" || err != nil {
-			t.Errorf("giving it %s = %q, %v", fresh, got, err)
-		}
-	}
-	if _, err := r.SetWebhookPayloadKey(ctx, 2, "x"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("one that is gone = %v", err)
-	}
-	failing := errors.New("injected")
-	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
-	if _, err := r.SetWebhookPayloadKey(ctx, 1, "x"); !errors.Is(err, failing) {
-		t.Errorf("unwritten = %v", err)
-	}
-}
-
 func TestDeleteAccountWebhooks(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()
@@ -447,7 +435,8 @@ func TestDeleteAccountWebhooks(t *testing.T) {
 		_ = r.CreateWebhook(ctx, w)
 	}
 	now := time.Now()
-	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, now), testDelivery(2, 3, 200, now)})
+	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, now), testDelivery(2, 3, 200, now),
+		testDelivery(3, 99, model.WebhookDeliveryNotSent, now)}) // logged behind its webhook's delete
 	if err := DeleteAccountWebhooks(db, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -456,6 +445,16 @@ func TestDeleteAccountWebhooks(t *testing.T) {
 	db.Model(&model.WebhookDelivery{}).Order("id").Pluck("id", &dels)
 	if !slices.Equal(hooks, []int64{3}) || !slices.Equal(dels, []int64{2}) {
 		t.Errorf("left = webhooks %v, deliveries %v; want [3], [2]", hooks, dels)
+	}
+}
+
+func TestDeleteAccountWebhooksFails(t *testing.T) {
+	failing := errors.New("injected")
+	db, r := webhookRepo(t)
+	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
+	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("addon_webhook_webhook_deliveries", failing))
+	if err := DeleteAccountWebhooks(db, 1); !errors.Is(err, failing) {
+		t.Errorf("with the deliveries' delete failing = %v", err)
 	}
 }
 

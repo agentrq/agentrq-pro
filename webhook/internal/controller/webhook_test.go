@@ -371,10 +371,7 @@ func TestTestQueuesASignedTestEvent(t *testing.T) {
 	if !ok || j.id != d.ID || j.webhookID != w.ID || j.event != codes[TestEventType] || j.attempts != 0 {
 		t.Fatalf("queued %+v, %v", j, ok)
 	}
-	payload, err := openPayload(f.webhook(t, w.ID).PayloadKey, j.payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	payload := f.delivery(t, j.id).Payload
 	if err := json.Unmarshal(payload, &body); err != nil || body.Type != TestEventType || body.Data["webhookId"] != idString(w.ID) {
 		t.Fatalf("payload = %s, %v", payload, err)
 	}

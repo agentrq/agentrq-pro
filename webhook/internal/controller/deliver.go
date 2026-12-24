@@ -71,22 +71,21 @@ const (
 	// snapshot is far smaller, never a conversation or a document.
 	maxPayload = 1 << 20
 	// deliveryRetention is how long a delivery stays in a webhook's log:
-	// its status only, never its message.
+	// its status, its message being deleted after the last attempt.
 	deliveryRetention = 3 * 24 * time.Hour
 	sweepEvery        = time.Hour
 	userAgent         = "AgentRQ-Webhooks/1.0"
 	jobHeader         = 28
 )
 
-// message is what a delivery sends. It rides in the delivery's queue job,
-// on the server's disk, and is gone after the last attempt: the database
-// keeps only the delivery's status.
+// message is what a delivery sends.
 type message struct {
 	// id is the delivery's, and the webhook-id header is msg_ and its base62.
 	id        int64
 	webhookID int64
 	event     int16
-	// payload is sealed under its webhook's key from enqueue to attempt.
+	// payload waits in the delivery's row, not in its job, so deleting the
+	// webhook deletes it. A job queued before that was so carries its own.
 	payload []byte
 }
 
@@ -155,27 +154,28 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// enqueue logs messages as deliveries not yet sent, then queues their first
-// attempts, each sealed under its webhook's key, in keys.
-func (c *controller) enqueue(ctx context.Context, ms []message, keys map[int64]string, at time.Time) error {
+// enqueue stores messages as deliveries not yet sent, then queues their
+// first attempts.
+func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) error {
 	ds := make([]model.WebhookDelivery, len(ms))
 	for i, m := range ms {
-		ds[i] = model.WebhookDelivery{ID: m.id, WebhookID: m.webhookID, EventType: m.event, Status: model.WebhookDeliveryNotSent, CreatedAt: at}
+		ds[i] = model.WebhookDelivery{ID: m.id, WebhookID: m.webhookID, EventType: m.event, Status: model.WebhookDeliveryNotSent, Payload: m.payload, CreatedAt: at}
+		if len(m.payload) > maxPayload {
+			zlog.Error().Err(errTooLarge).Int64("deliveryID", m.id).Msg("[webhook] failed to queue a delivery")
+			ds[i].Status, ds[i].Payload = model.WebhookDeliveryNoAnswer, nil
+		}
 	}
 	if err := c.repo.CreateWebhookDeliveries(ctx, ds); err != nil {
 		return err
 	}
-	for _, m := range ms {
-		// Not queued, it is held nowhere: it says it was never answered.
-		sealed, err := sealPayload(keys[m.webhookID], m.payload)
-		if err != nil {
-			zlog.Error().Err(err).Int64("webhookID", m.webhookID).Msg("[webhook] failed to encrypt a delivery")
-			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer)
+	for i, m := range ms {
+		if ds[i].Status == model.WebhookDeliveryNoAnswer {
 			continue
 		}
-		m.payload = sealed
+		m.payload = nil
+		// Not queued, it is not held anywhere: it says it was never answered.
 		if !c.push(ctx, 0, job{message: m, due: at}) {
-			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer)
+			c.setStatus(ctx, m.id, model.WebhookDeliveryNoAnswer, true)
 		}
 	}
 	return nil
@@ -336,7 +336,7 @@ func (c *controller) drain(ctx context.Context, webhookID int64) {
 func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 	next := j.attempts + 1
 	if int(next) >= len(tiers) {
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
+		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
 		return true
 	}
 	return c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
@@ -356,14 +356,18 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 		return c.retry(ctx, j, c.now())
 	}
 	if !w.Enabled {
-		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped)
+		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped, true)
 		return true
 	}
 	m := j.message
-	if m.payload, err = openPayload(w.PayloadKey, j.payload); err != nil {
-		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to decrypt a delivery")
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer)
-		return true
+	if len(m.payload) == 0 {
+		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
+			zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read a delivery")
+			return c.retry(ctx, j, c.now())
+		}
+		if len(m.payload) == 0 {
+			return true // done already, or deleted
+		}
 	}
 	at := c.now()
 	res := c.send(ctx, w, m, at, requestTimeout)
@@ -375,9 +379,10 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	if res.status != 0 {
 		status = int16(res.status)
 	}
-	c.setStatus(ctx, j.id, status)
+	last := res.ok || disabled || int(j.attempts)+1 >= len(tiers)
+	c.setStatus(ctx, j.id, status, last)
 	done := true
-	if !res.ok && !disabled && int(j.attempts)+1 < len(tiers) {
+	if !last {
 		done = c.retry(ctx, j, at)
 	}
 	if disabled {
@@ -399,9 +404,10 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	return done
 }
 
-// setStatus writes a delivery's status, for its log.
-func (c *controller) setStatus(ctx context.Context, id int64, status int16) {
-	if err := c.repo.SetWebhookDeliveryStatus(context.WithoutCancel(ctx), id, status); err != nil {
+// setStatus writes a delivery's status, for its log, and deletes its message
+// when it is done.
+func (c *controller) setStatus(ctx context.Context, id int64, status int16, done bool) {
+	if err := c.repo.SetWebhookDeliveryStatus(context.WithoutCancel(ctx), id, status, done); err != nil {
 		zlog.Error().Err(err).Int64("deliveryID", id).Msg("[webhook] failed to record a delivery")
 	}
 }

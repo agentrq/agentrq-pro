@@ -76,7 +76,6 @@ type Controller interface {
 type Repository interface {
 	CreateWebhook(ctx context.Context, w model.Webhook) error
 	CountWebhooks(ctx context.Context, workspaceID int64) (int64, error)
-	SetWebhookPayloadKey(ctx context.Context, id int64, fresh string) (string, error)
 	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
 	GetWebhookByID(ctx context.Context, id int64) (model.Webhook, error)
 	ListWebhooks(ctx context.Context, workspaceID int64) ([]model.Webhook, error)
@@ -90,7 +89,8 @@ type Repository interface {
 	// instances fail it at the same time.
 	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error
+	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error
+	WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error)
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
 	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
@@ -241,7 +241,7 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	if req.URL == nil || req.Events == nil {
 		return entity.Webhook{}, &entity.WebhookError{Message: "url and events are required"}
 	}
-	w := model.Webhook{ID: c.host.NextID(), WorkspaceID: wsID, UserID: userID, Enabled: true, PayloadKey: newPayloadKey()}
+	w := model.Webhook{ID: c.host.NextID(), WorkspaceID: wsID, UserID: userID, Enabled: true}
 	if err := c.apply(&w, req); err != nil {
 		return entity.Webhook{}, err
 	}
@@ -500,11 +500,7 @@ func (c *controller) Test(ctx context.Context, userID, workspaceID, id int64) (e
 	}
 	payload, _ := envelope(TestEventType, now, data) // strings only: it cannot fail
 	m := message{id: c.host.NextID(), webhookID: w.ID, event: codes[TestEventType], payload: payload}
-	key, err := c.payloadKey(ctx, w)
-	if err != nil {
-		return entity.WebhookDelivery{}, err
-	}
-	if err := c.enqueue(ctx, []message{m}, map[int64]string{w.ID: key}, now); err != nil {
+	if err := c.enqueue(ctx, []message{m}, now); err != nil {
 		return entity.WebhookDelivery{}, err
 	}
 	return toDeliveryEntity(model.WebhookDelivery{ID: m.id, WebhookID: w.ID, EventType: m.event, CreatedAt: now}), nil

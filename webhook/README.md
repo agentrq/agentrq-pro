@@ -66,7 +66,7 @@ If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook 
 
 ## The delivery log
 
-A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. A delivery whose webhook was turned off before its turn is *skipped*: it was never sent. AgentRQ doesn't store payloads or your endpoint's responses. A payload is kept, encrypted, only until its last attempt, and can't be read once its webhook is deleted, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
+A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. A delivery whose webhook was turned off before its turn is *skipped*: it was never sent. AgentRQ doesn't store your endpoint's responses. A payload is kept only until its last attempt, and is deleted with its webhook, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
 
 ## Agents
 
