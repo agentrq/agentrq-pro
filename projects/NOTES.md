@@ -60,7 +60,8 @@ them, which a member's task works on.
   leaving; AgentRQ's own sweep never deletes it. Archiving keeps it.
 - **An account's reset id moves by its column's name**, `...UserID` or
   `...By` (`internal/accountid`), in the `AccountIDReset` hook and again at
-  each start, for the resets a server without Projects made. An activity's
+  each build, for the resets a server without Projects made: not in `Start`,
+  as an event before it would delete root's trigger. An activity's
   from and to values move only under `projectmodel.AccountActions`: a new
   action whose values are accounts goes there, and a test asks.
 - **Hooks never publish.** What they change is told through

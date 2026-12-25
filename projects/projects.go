@@ -161,6 +161,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := licensed(h, cfg.LicenseKey); err != nil {
 		return addon.Parts{}, err
 	}
+	if err := accountid.CatchUp(context.Background(), h, projectrepo.MoveAccountID); err != nil {
+		return addon.Parts{}, err
+	}
 	repo := projectrepo.New(h.DB, h.Caller)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
 		AnyListening: h.AnyListening, Events: h.Events})
@@ -175,7 +178,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.UserID),
-		Start:                  start(h, live.Follow),
+		Start:                  live.Follow,
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),
 		WorkspaceGet:           workspacetools.Get(ws),
@@ -183,17 +186,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		SupervisorInstructions: projectmcp.Instructions,
 		Triggers:               triggerTarget(repo, issues),
 	}, nil
-}
-
-// start catches up on the account id resets a server without the add-on
-// made, then begins the add-on's work.
-func start(h addon.Host, begin func(ctx context.Context) error) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		if err := accountid.CatchUp(ctx, h, projectrepo.MoveAccountID); err != nil {
-			return err
-		}
-		return begin(ctx)
-	}
 }
 
 // createLimits are an account's budgets of projects and, apart, issues

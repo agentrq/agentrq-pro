@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
@@ -59,6 +60,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	if err := licensed(h, cfg.LicenseKey); err != nil {
+		return addon.Parts{}, err
+	}
+	if err := accountid.CatchUp(context.Background(), h, moveAccountID); err != nil {
 		return addon.Parts{}, err
 	}
 	// Teams' changes run the hooks other add-ons added to Teams' own list

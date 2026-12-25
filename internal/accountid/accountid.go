@@ -4,7 +4,7 @@
 
 // Package accountid follows an account whose id the server reset: it moves
 // the id in an add-on's own tables. Every add-on here uses it twice: in its
-// AccountIDReset hook, in the server's transaction, and at each start, for
+// AccountIDReset hook, in the server's transaction, and in its Build, for
 // the resets a server without the add-on made.
 package accountid
 
@@ -43,8 +43,12 @@ func Move(tx *gorm.DB, oldID, newID int64, steps ...Step) error {
 
 // CatchUp moves an add-on's rows by every account id reset the server
 // logged, oldest first, in one transaction, for those its hook did not run
-// for. It reads the whole log at every start: a server resets root's id
-// once, and moving a row moved already changes nothing.
+// for. It reads the whole log each time: a server resets root's id once,
+// and moving a row moved already changes nothing.
+//
+// Call it in Build, not Start: the server's events reach the add-ons before
+// their Start, and one that met root's former id would find no member of the
+// team, and delete root's trigger as one whose owner left.
 func CatchUp(ctx context.Context, h addon.Host, move Step) error {
 	resets, err := h.AccountIDResets(ctx, time.Time{})
 	if err != nil {

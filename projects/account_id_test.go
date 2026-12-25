@@ -40,10 +40,10 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 		return AddOn.Build(h)
 	}
 	// Teams without its license, which only its own tests can stand in for:
-	// its tables, its hook and the catch-up of its start.
+	// its tables, its hook and the catch-up of its build.
 	team := teams.AddOn
 	team.Build = func(h addon.Host) (addon.Parts, error) {
-		return addon.Parts{Start: func(ctx context.Context) error { return accountid.CatchUp(ctx, h, team.Hooks.AccountIDReset) }}, nil
+		return addon.Parts{}, accountid.CatchUp(context.Background(), h, team.Hooks.AccountIDReset)
 	}
 	accountidtest.Reset{
 		AddOn: licensed, Needs: []addon.AddOn{team}, Root: rootWas,
@@ -126,16 +126,28 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 	}.OnEveryServer(t)
 }
 
-// A start whose catch-up fails does not go on.
-func TestStartSaysItsCatchUpFailed(t *testing.T) {
-	h, _ := host(t, openDB(t))
-	down := errors.New("database unavailable")
-	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, down }
-	parts, err := build(h)
-	if err != nil {
+// Projects' rows are root's by its new id once it is built, before it
+// starts: an event in between finds root in its team, and does not delete
+// root's trigger as one whose owner left. A build whose catch-up fails does
+// not go on.
+func TestBuildCatchesUp(t *testing.T) {
+	const was, now = int64(9001), int64(9002)
+	db := openDB(t)
+	h, _ := host(t, db)
+	if err := db.Create(&projectmodel.Project{ID: 9020, TeamID: 9010, Name: "a", NameKey: "a", LeadUserID: was}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := parts.Start(context.Background()); !errors.Is(err, down) {
-		t.Errorf("start = %v", err)
+	down := errors.New("database unavailable")
+	for _, c := range []struct {
+		err  error
+		lead int64
+	}{{down, was}, {nil, now}} {
+		h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) {
+			return []addon.AccountIDReset{{OldID: was, NewID: now}}, c.err
+		}
+		var p projectmodel.Project
+		if _, err := build(h); !errors.Is(err, c.err) || db.First(&p, 9020).Error != nil || p.LeadUserID != c.lead {
+			t.Errorf("the log answering %v: build = %v, and the project's lead is %d, want %d", c.err, err, p.LeadUserID, c.lead)
+		}
 	}
 }

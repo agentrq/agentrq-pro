@@ -124,14 +124,14 @@ func TestServer_RootKeepsItsWebhooksAtItsNewID(t *testing.T) {
 	}.OnEveryServer(t)
 }
 
-// A start whose catch-up fails sends nothing: a message would name root by
-// the id it had.
-func TestStartSaysItsCatchUpFailed(t *testing.T) {
+// A build whose catch-up fails does not go on, so nothing is sent: a message
+// would name root by the id it had.
+func TestBuildSaysItsCatchUpFailed(t *testing.T) {
 	down := errors.New("database unavailable")
-	h := addon.Host{AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, down }}
-	begun := false
-	err := start(h, func(context.Context) error { begun = true; return nil })(context.Background())
-	if !errors.Is(err, down) || begun {
-		t.Errorf("start = %v, and it went on: %v", err, begun)
+	h := host(t, yamlConfig{yaml: "enabled: true"})
+	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, down }
+	_, err := build(h)
+	if _, made := os.Stat(filepath.Join(h.DataDir, "queue")); !errors.Is(err, down) || !os.IsNotExist(made) {
+		t.Errorf("build = %v, and its queue is there: %v", err, made)
 	}
 }

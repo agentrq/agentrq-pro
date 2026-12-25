@@ -179,23 +179,15 @@ func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) 
 	return err
 }
 
-// start catches up on the account id resets a server without the add-on
-// made, before anything waiting is sent, then begins the add-on's work.
-func start(h addon.Host, begin func(ctx context.Context) error) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
-		if err := accountid.CatchUp(ctx, h, repository.MoveAccountID); err != nil {
-			return err
-		}
-		return begin(ctx)
-	}
-}
-
 func build(h addon.Host) (addon.Parts, error) {
 	var cfg config
 	if err := h.Config.Populate(block, &cfg); err != nil {
 		return addon.Parts{}, err
 	}
 	if err := licensed(h, cfg.LicenseKey); err != nil {
+		return addon.Parts{}, err
+	}
+	if err := accountid.CatchUp(context.Background(), h, repository.MoveAccountID); err != nil {
 		return addon.Parts{}, err
 	}
 	heldDir := filepath.Join(h.DataDir, "held")
@@ -219,7 +211,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// its events go.
 		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},
 		SupervisorInstructions: webhookmcp.Instructions,
-		Start:                  start(h, ctrl.Start),
+		Start:                  ctrl.Start,
 		Stop: func(ctx context.Context) error {
 			return stop(ctx, ctrl, queue)
 		},

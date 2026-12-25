@@ -14,7 +14,6 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamlive"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -105,9 +104,7 @@ func (w *worker) stop(ctx context.Context) error {
 // without moving its team rows: a start moves them by the reset log, since
 // the last start, or the whole log at the first, as Teams' tables may be
 // older than its first start; moving a row moved already changes nothing.
-// An account's reset id moves the same way, by the whole log at every start
-// (accountid.CatchUp), and first, so what follows names the account by the
-// id it has now. The rows of the add-ons on Teams move with them, on or off.
+// An account's reset id moved in the build (accountid.CatchUp).
 // The first start also marks the Git Sync of every account with a shared
 // workspace changed, so each push sends what Teams now gives it, as a push
 // sends only what changed since the last.
@@ -116,9 +113,6 @@ func (w *worker) catchUp(ctx context.Context) error {
 	since, started, err := w.store.LastStart(ctx)
 	if err != nil {
 		return fmt.Errorf("read the last start: %w", err)
-	}
-	if err := accountid.CatchUp(ctx, w.h, moveAccountID); err != nil {
-		return err
 	}
 	resets, err := w.h.WorkspaceIDResets(ctx, since)
 	if err != nil {

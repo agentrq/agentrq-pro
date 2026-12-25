@@ -24,7 +24,7 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   last attempt's status write deletes the message, so there is no redeliver.
 - **An account's reset id moves in the rows and in the messages waiting**
   (`repository.MoveAccountID`), in the `AccountIDReset` hook and again at
-  each start, before a delivery is sent, for the resets a server without the
+  each build, before a delivery is sent, for the resets a server without the
   add-on made. Only a message's writer (`data.message.userId`) names an
   account: another field of the host's `Snapshot` that does must move there
   too. A job queued before messages waited in rows carries its own, and is

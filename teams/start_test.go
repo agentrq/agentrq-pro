@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -20,7 +19,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -134,61 +132,6 @@ func TestCatchUpFails(t *testing.T) {
 	}
 	if err := w.start(context.Background()); !errors.Is(err, unavailable) {
 		t.Errorf("start = %v, want the reset log's error", err)
-	}
-}
-
-// A start moves the rows of the add-ons on Teams by the account id resets
-// too, with Teams' own or not at all: one that is off has no start, and a
-// team's later changes find its rows by the id root has now.
-func TestCatchUpMovesTheAddOnsOnTeams(t *testing.T) {
-	added.mu.Lock()
-	saved := added.all
-	added.all = nil
-	added.mu.Unlock()
-	t.Cleanup(func() {
-		added.mu.Lock()
-		added.all = saved
-		added.mu.Unlock()
-	})
-	db := teamDB(t)
-	if err := db.Create(&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 42}).Error; err != nil {
-		t.Fatal(err)
-	}
-	var refuse error
-	var heard []string
-	AddHooks(Hooks{})
-	AddHooks(Hooks{AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
-		var member int64
-		err := tx.Model(&teammodel.TeamMember{}).Pluck("user_id", &member).Error
-		heard = append(heard, fmt.Sprint(oldID, newID, member))
-		return errors.Join(err, refuse)
-	}})
-	w, _ := startWorker(db, func(time.Time) []addon.WorkspaceIDReset { return nil }, time.Now())
-	w.h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) {
-		return []addon.AccountIDReset{{OldID: 42, NewID: 1}}, nil
-	}
-	for _, c := range []struct {
-		refuse error
-		want   int64
-	}{{errors.New("refused"), 42}, {nil, 1}} {
-		refuse, heard = c.refuse, nil
-		err := w.catchUp(context.Background())
-		var member int64
-		if e := db.Model(&teammodel.TeamMember{}).Pluck("user_id", &member).Error; e != nil {
-			t.Fatal(e)
-		}
-		if !errors.Is(err, c.refuse) || member != c.want || !slices.Equal(heard, []string{"42 1 1"}) {
-			t.Errorf("refused with %v: catchUp = %v, the member is %d, and the add-on heard %q", c.refuse, err, member, heard)
-		}
-	}
-
-	// Teams' own rows failing, the add-ons' are not asked for.
-	heard = nil
-	if err := db.Migrator().DropTable(&teammodel.TeamMember{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.catchUp(context.Background()); !errors.Is(err, accountid.ErrMoveRows) || len(heard) != 0 {
-		t.Errorf("without its members catchUp = %v, and the add-on heard %q", err, heard)
 	}
 }
 

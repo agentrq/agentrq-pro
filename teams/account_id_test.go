@@ -5,12 +5,17 @@
 package teams
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -90,4 +95,62 @@ func TestServer_RootKeepsItsTeamsAtItsNewID(t *testing.T) {
 			s.ok(root, "DELETE", teamPath("?version=6"), "")
 		},
 	}.OnEveryServer(t)
+}
+
+// Built, Teams has moved its rows by the account id resets, before it starts
+// and an event reaches an add-on on it; and those add-ons' rows with them, or
+// neither: one that is off is not built, and a team's later changes find its
+// rows by the id root has now.
+func TestBuildMovesTheAddOnsOnTeams(t *testing.T) {
+	added.mu.Lock()
+	saved := added.all
+	added.all = nil
+	added.mu.Unlock()
+	t.Cleanup(func() {
+		added.mu.Lock()
+		added.all = saved
+		added.mu.Unlock()
+		built.Store(false)
+	})
+	built.Store(false)
+	db := teamDB(t)
+	if err := db.Create(&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 42}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var refuse error
+	var heard []string
+	AddHooks(Hooks{})
+	AddHooks(Hooks{AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
+		var member int64
+		err := tx.Model(&teammodel.TeamMember{}).Pluck("user_id", &member).Error
+		heard = append(heard, fmt.Sprint(oldID, newID, member))
+		return errors.Join(err, refuse)
+	}})
+	h, _ := testHost(db, yamlConfig{yaml: "teams:\n  enabled: true\n"})
+	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) {
+		return []addon.AccountIDReset{{OldID: 42, NewID: 1}}, nil
+	}
+	for _, c := range []struct {
+		refuse error
+		want   int64
+	}{{errors.New("refused"), 42}, {nil, 1}} {
+		refuse, heard = c.refuse, nil
+		_, err := build(h)
+		var member int64
+		if e := db.Model(&teammodel.TeamMember{}).Pluck("user_id", &member).Error; e != nil {
+			t.Fatal(e)
+		}
+		if !errors.Is(err, c.refuse) || Built() != (c.refuse == nil) || member != c.want || !slices.Equal(heard, []string{"42 1 1"}) {
+			t.Errorf("refused with %v: build = %v, the member is %d, and the add-on heard %q", c.refuse, err, member, heard)
+		}
+	}
+
+	// Teams' own rows failing, the add-ons' are not asked for.
+	heard = nil
+	if err := db.Migrator().DropTable(&teammodel.TeamMember{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(h); !errors.Is(err, accountid.ErrMoveRows) || len(heard) != 0 {
+		t.Errorf("without its members build = %v, and the add-on heard %q", err, heard)
+	}
 }

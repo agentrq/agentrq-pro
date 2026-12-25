@@ -46,11 +46,11 @@ type Hooks struct {
 	// doc deleted is told by the server's addon.Hooks.PanoDocDeleted, which
 	// runs whether Teams is on or not.
 	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
-	// AccountIDReset runs at Teams' start for every account id reset the
+	// AccountIDReset runs as Teams is built, for every account id reset the
 	// server logged, once Teams' rows moved: one made without the add-ons
 	// linked ran no hook. An add-on that is off then has no start to move its
 	// rows in, and Teams' later changes would not find them. The same reset
-	// runs again at each start. One made with the add-ons linked is the
+	// runs again each time. One made with the add-ons linked is the
 	// server's addon.Hooks.AccountIDReset.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
 }
