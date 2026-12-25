@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -28,6 +31,8 @@ const (
 type answer struct {
 	status int
 	body   string
+	// location is where a redirect goes.
+	location string
 }
 
 // world answers for the providers' hosts by URL, and keeps the last token
@@ -38,15 +43,18 @@ type world struct {
 	bearers []string
 	// unbounded are the requests sent with no deadline of the sign-in's.
 	unbounded []string
+	// asked are the addresses requests were sent to.
+	asked []string
 }
 
 func (w *world) RoundTrip(r *http.Request) (*http.Response, error) {
 	if d, ok := r.Context().Deadline(); !ok || time.Until(d) > timeout {
 		w.unbounded = append(w.unbounded, r.URL.String())
 	}
+	w.asked = append(w.asked, r.URL.String())
 	a, ok := w.answers[r.URL.String()]
 	if !ok {
-		return nil, errors.New("no route to " + r.URL.Host)
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to " + r.URL.Host)}
 	}
 	if r.Method == http.MethodPost {
 		b, _ := io.ReadAll(r.Body)
@@ -57,8 +65,11 @@ func (w *world) RoundTrip(r *http.Request) (*http.Response, error) {
 	if a.status == 0 {
 		a.status = http.StatusOK
 	}
-	return &http.Response{StatusCode: a.status, Header: http.Header{"Content-Type": {"application/json"}},
-		Body: io.NopCloser(strings.NewReader(a.body)), Request: r}, nil
+	h := http.Header{"Content-Type": {"application/json"}}
+	if a.location != "" {
+		h.Set("Location", a.location)
+	}
+	return &http.Response{StatusCode: a.status, Header: h, Body: io.NopCloser(strings.NewReader(a.body)), Request: r}, nil
 }
 
 func (w *world) context() context.Context {
@@ -158,13 +169,16 @@ func TestExchangeFails(t *testing.T) {
 		is   error
 		want string
 	}{
-		"a refused code":            {"https://gitlab.example/token", &answer{400, `{"error":"invalid_grant","error_description":"leaky"}`}, ErrExchange, `gitlab oauth exchange: could not be read: status 400, "invalid_grant"`},
-		"a failure that says more":  {"https://gitlab.example/token", &answer{500, `leaky`}, ErrExchange, "gitlab oauth exchange: could not be read: status 500"},
+		"a refused code":            {"https://gitlab.example/token", &answer{status: 400, body: `{"error":"invalid_grant","error_description":"leaky"}`}, ErrExchange, `gitlab oauth exchange: could not be read: status 400, "invalid_grant"`},
+		"a failure that says more":  {"https://gitlab.example/token", &answer{status: 500, body: `leaky`}, ErrExchange, "gitlab oauth exchange: could not be read: status 500"},
+		"a refusal in a sentence":   {"https://gitlab.example/token", &answer{status: 400, body: `{"error":"code-1 is leaky"}`}, ErrExchange, "gitlab oauth exchange: could not be read: status 400"},
+		"a garbled token":           {"https://gitlab.example/token", &answer{body: `leaky`}, ErrExchange, "gitlab oauth exchange: the provider's answer is not valid"},
+		"an answer with no token":   {"https://gitlab.example/token", &answer{body: `{"other":"leaky"}`}, ErrExchange, "gitlab oauth exchange: the provider's answer is not valid"},
 		"no token endpoint":         {"https://gitlab.example/token", nil, ErrExchange, "no route to gitlab.example"},
-		"userinfo failing":          {"https://gitlab.example/userinfo", &answer{503, `leaky`}, ErrRead, "gitlab userinfo could not be read: status 503"},
-		"garbled userinfo":          {"https://gitlab.example/userinfo", &answer{200, `not json`}, ErrRead, "gitlab userinfo could not be read"},
+		"userinfo failing":          {"https://gitlab.example/userinfo", &answer{status: 503, body: `leaky`}, ErrRead, "gitlab userinfo could not be read: status 503"},
+		"garbled userinfo":          {"https://gitlab.example/userinfo", &answer{status: 200, body: `leaky`}, ErrGarbled, "gitlab userinfo could not be read: the provider's answer is not valid"},
 		"userinfo out of reach":     {"https://gitlab.example/userinfo", nil, ErrRead, "gitlab userinfo could not be read"},
-		"userinfo that never stops": {"https://gitlab.example/userinfo", &answer{200, `{"name":"` + strings.Repeat("a", maxAnswer) + `"}`}, ErrRead, "gitlab userinfo could not be read"},
+		"userinfo that never stops": {"https://gitlab.example/userinfo", &answer{status: 200, body: `{"name":"` + strings.Repeat("a", maxAnswer) + `"}`}, ErrRead, "gitlab userinfo could not be read"},
 	} {
 		w := gitlabWorld()
 		delete(w.answers, c.url)
@@ -186,7 +200,11 @@ func TestExchangeFails(t *testing.T) {
 
 // endingToken is a provider whose token has all but ended when it is given, so
 // that userinfo is read only after another, which the provider refuses.
-type endingToken struct{ asked int }
+type endingToken struct {
+	asked int
+	// to is where it redirects the renewal, when it does not refuse it.
+	to string
+}
 
 func (e *endingToken) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.asked++
@@ -194,8 +212,12 @@ func (e *endingToken) RoundTrip(r *http.Request) (*http.Response, error) {
 	if e.asked > 1 {
 		status, body = http.StatusBadRequest, `{"error":"invalid_grant","error_description":"leaky refresh-token-value"}`
 	}
-	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
-		Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	h := http.Header{"Content-Type": {"application/json"}}
+	if e.asked > 1 && e.to != "" {
+		status = http.StatusTemporaryRedirect
+		h.Set("Location", e.to)
+	}
+	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
 // A token that has to be renewed first fails as a code does: with nothing of
@@ -207,9 +229,157 @@ func TestARefusedRenewalKeepsTheAnswerOutOfTheError(t *testing.T) {
 	if !errors.Is(err, ErrRead) || e.asked != 2 || !strings.Contains(err.Error(), `status 400, "invalid_grant"`) {
 		t.Fatalf("asked %d times: %v", e.asked, err)
 	}
-	for _, leak := range []string{"leaky", "refresh-token-value", secret, bearer} {
+	checkNoLeak(t, "a refusal", err)
+
+	// It is not sent on to plain http either.
+	e = &endingToken{to: "http://plain.example/token?refresh=refresh-token-value"}
+	ctx = context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: e})
+	if _, err = NewOAuth2(gitlab()).Exchange(ctx, "code-1", callback); !errors.Is(err, ErrPlainHTTP) || e.asked != 2 {
+		t.Fatalf("asked %d times: %v", e.asked, err)
+	}
+	checkNoLeak(t, "a redirect", err)
+}
+
+// moved is a redirect that sends the request on whole, its body too.
+func moved(to string) answer { return answer{status: http.StatusTemporaryRedirect, location: to} }
+
+// leaks is what a provider could put in an address it redirects to.
+const leaks = ";id=leaky/" + bearer + "?code=code-1&access_token=" + bearer + "&client_secret=" + secret + "#leaky"
+
+// A provider that redirects from https to plain http is not followed there,
+// from the token endpoint or userinfo, at once or by way of another address.
+// The error names the address set and the server it leads to, and no secret.
+func TestARedirectToPlainHTTPIsRefused(t *testing.T) {
+	for _, at := range []string{"token", "userinfo"} {
+		from, plain := "https://gitlab.example/"+at, "http://plain.example/"+at
+		for name, steps := range map[string]map[string]answer{
+			"at once":       {from: moved("http://ada:leaky@plain.example/" + at + leaks)},
+			"in two steps":  {from: moved("https://sso.example/x" + leaks[:strings.Index(leaks, "#")]), "https://sso.example/x" + leaks[:strings.Index(leaks, "#")]: moved(plain + leaks)},
+			"by localhost":  {from: moved("http://localhost:9000/x"), "http://localhost:9000/x": moved(plain + leaks)},
+			"in capitals":   {from: moved("HTTP://plain.example/" + at + leaks)},
+			"with a GET":    {from: {status: http.StatusFound, location: plain + leaks}},
+			"by a loopback": {from: moved("http://127.0.0.1:9000/x"), "http://127.0.0.1:9000/x": moved(plain)},
+		} {
+			w := gitlabWorld()
+			for u, a := range steps {
+				w.answers[u] = a
+			}
+			who, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
+			if who != (Person{}) || !errors.Is(err, ErrPlainHTTP) || !strings.HasSuffix(err.Error(), "must be set to its https address: "+from+" redirected to http://plain.example") {
+				t.Errorf("%s, %s: signed in %+v, err = %v", at, name, who, err)
+				continue
+			}
+			checkNoLeak(t, at+", "+name, err)
+			for _, u := range w.asked {
+				if strings.Contains(u, "plain.example") {
+					t.Errorf("%s, %s: %s was asked", at, name, u)
+				}
+			}
+		}
+	}
+}
+
+func checkNoLeak(t *testing.T, name string, err error) {
+	t.Helper()
+	for _, leak := range []string{"leaky", "refresh-token-value", secret, bearer, "code-1"} {
 		if strings.Contains(err.Error(), leak) {
-			t.Errorf("%q is in %v", leak, err)
+			t.Errorf("%s: %q is in %v", name, leak, err)
+		}
+	}
+}
+
+// Every other redirect is followed, as Go's own client does.
+func TestAnyOtherRedirectIsFollowed(t *testing.T) {
+	for name, c := range map[string]struct{ from, to string }{
+		"https to https":         {"https://gitlab.example/", "https://sso.example/"},
+		"https to localhost":     {"https://gitlab.example/", "http://localhost:9000/"},
+		"https to a loopback":    {"https://gitlab.example/", "http://[::1]:9000/"},
+		"http to http":           {"http://localhost:9000/", "http://plain.example/"},
+		"http to https":          {"http://localhost:9000/", "https://sso.example/"},
+		"a path on the same one": {"https://gitlab.example/", "https://gitlab.example/v2/"},
+	} {
+		p, w := gitlab(), &world{answers: map[string]answer{
+			c.from + "token": moved(c.to + "token"), c.to + "token": tokenAnswer(),
+			c.from + "userinfo": moved(c.to + "userinfo"), c.to + "userinfo": {body: ada},
+		}}
+		p.TokenURL, p.UserInfoURL = c.from+"token", c.from+"userinfo"
+		got, err := NewOAuth2(p).Exchange(w.context(), "code-1", callback)
+		if err != nil || got.Email != "ada@example.com" || w.form.Get("code") != "code-1" {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// A provider that redirects in a circle is asked as often as Go's client asks.
+func TestARedirectWithoutEnd(t *testing.T) {
+	w := gitlabWorld()
+	w.answers["https://gitlab.example/userinfo"] = moved("https://gitlab.example/userinfo")
+	_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
+	if !errors.Is(err, ErrRead) || !errors.Is(err, ErrRedirects) || len(w.asked) != 1+maxRedirects {
+		t.Errorf("asked %d times: %v", len(w.asked), err)
+	}
+}
+
+// An address a provider redirected to, and that then fails, is in the error
+// without its query.
+func TestAFailedRedirectKeepsItsQueryOutOfTheError(t *testing.T) {
+	for _, at := range []string{"token", "userinfo"} {
+		w := gitlabWorld()
+		w.answers["https://gitlab.example/"+at] = moved("https://ada:leaky@gone.example/x" + leaks)
+		_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
+		if err == nil || !strings.HasSuffix(err.Error(), "https://gone.example: dial tcp: no route to gone.example") {
+			t.Fatalf("%s: %v", at, err)
+		}
+		checkNoLeak(t, at, err)
+	}
+}
+
+// An answer Go can't take is not quoted, as Go does: a redirect to no address,
+// or a header that is none.
+func TestAGarbledAnswerIsNotQuoted(t *testing.T) {
+	for _, at := range []string{"token", "userinfo"} {
+		for _, to := range []string{"https://sso.example/%zz" + leaks, "https://sso.example:port/x" + leaks} {
+			w := gitlabWorld()
+			w.answers["https://gitlab.example/"+at] = moved(to)
+			_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
+			if !errors.Is(err, ErrGarbled) || !strings.Contains(err.Error(), "https://gitlab.example: ") {
+				t.Errorf("%s to %s: %v", at, to, err)
+				continue
+			}
+			checkNoLeak(t, at, err)
+		}
+	}
+	raw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c, _, _ := w.(http.Hijacker).Hijack()
+		_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nleaky " + bearer + "\r\n\r\n"))
+		_ = c.Close()
+	}))
+	defer raw.Close()
+	p := gitlab()
+	p.TokenURL = raw.URL
+	_, err := NewOAuth2(p).Exchange(context.Background(), "code-1", callback)
+	if !errors.Is(err, ErrGarbled) {
+		t.Fatal(err)
+	}
+	checkNoLeak(t, "a header", err)
+}
+
+// Why a provider could not be reached is said: an admin can act on it.
+func TestAProviderOutOfReachSaysWhy(t *testing.T) {
+	plain, secure := httptest.NewServer(http.NotFoundHandler()), httptest.NewUnstartedServer(http.NotFoundHandler())
+	secure.Config.ErrorLog = log.New(io.Discard, "", 0)
+	secure.StartTLS()
+	defer plain.Close()
+	defer secure.Close()
+	for url, want := range map[string]string{
+		"https://" + plain.Listener.Addr().String(): "server gave HTTP response to HTTPS client",
+		secure.URL:             "certificate signed by unknown authority",
+		"http://127.0.0.1:1/t": "connection refused",
+	} {
+		p := gitlab()
+		p.TokenURL = url
+		if _, err := NewOAuth2(p).Exchange(context.Background(), "code-1", callback); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", url, err, want)
 		}
 	}
 }
@@ -221,6 +391,12 @@ func TestAnAddressThatCannotBeRead(t *testing.T) {
 	if _, err := NewOAuth2(p).Exchange(gitlabWorld().context(), "code-1", callback); !errors.Is(err, ErrRead) {
 		t.Errorf("err = %v", err)
 	}
+	p.TokenURL = "https://%zz?leaky"
+	_, err := NewOAuth2(p).Exchange(gitlabWorld().context(), "code-1", callback)
+	if !errors.Is(err, ErrExchange) || !strings.Contains(err.Error(), "an address that is not valid") {
+		t.Errorf("err = %v", err)
+	}
+	checkNoLeak(t, "token", err)
 }
 
 func TestOAuth2Person(t *testing.T) {

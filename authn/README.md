@@ -16,6 +16,8 @@ It starts with the providers the server has:
 - **At the provider, nothing changes.** The callback URLs are the ones registered there now.
 - **People keep their accounts and sessions.** An account is found by its email address, whichever provider names it.
 
+**Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in follows it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
+
 Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
 
 **When an admin turns the add-on off, the server signs people in with the Auth block's providers again**, where its version still has them. A change made in the Authn block never reaches the Auth block, so when you remove a provider or replace a secret, do it in both.
@@ -44,7 +46,7 @@ Each entry of `oauth2Providers` has:
 - `id`: 1-32 lowercase letters, digits or `-`. It is part of the callback URL, so don't change it once registered.
 - `name` and `iconUrl`: what its button shows. The icon is optional.
 - `clientId` and `clientSecret`: the app you registered at the provider.
-- `authUrl`, `tokenUrl` and `userInfoUrl`: `https` addresses (`http` only for localhost).
+- `authUrl`, `tokenUrl` and `userInfoUrl`: `https` addresses (`http` only for localhost). An `https` one of the last two must not redirect to an `http` one.
 - `scopes`: usually `openid`, `email` and `profile`.
 
 Register these callback URLs at the provider, on the address people open the server at:

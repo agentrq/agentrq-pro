@@ -23,6 +23,10 @@ type world struct {
 	who       person
 	// redeemed counts the codes the server asked to redeem.
 	redeemed int
+	// moved are the addresses that redirect, and where to.
+	moved map[string]string
+	// plain counts the requests that came over plain http.
+	plain int
 }
 
 // person is who signs in at a provider.
@@ -58,7 +62,7 @@ func newWorld() *world {
 // hosts are the world's, by name.
 func (w *world) hosts() map[string]http.Handler {
 	hosts := map[string]http.Handler{}
-	for _, h := range []string{"accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com", "github.com", "api.github.com", "idp.example", "other.example"} {
+	for _, h := range []string{"accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com", "github.com", "api.github.com", "idp.example", "other.example", "sso.example"} {
 		hosts[h] = w
 	}
 	return hosts
@@ -74,6 +78,13 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	at := r.URL.Host + r.URL.Path
+	if r.URL.Scheme == "http" {
+		w.plain++
+	}
+	if to := w.moved[at]; to != "" {
+		http.Redirect(rw, r, to, http.StatusTemporaryRedirect)
+		return
+	}
 	for _, p := range w.providers {
 		switch who, known := p.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; {
 		case at == p.authorize:
