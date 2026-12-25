@@ -67,6 +67,28 @@ func TestMoveAccountID(t *testing.T) {
 	}
 }
 
+// A message another instance sent, and so deleted, once it was read here
+// stays deleted.
+func TestMoveAccountIDLeavesASentMessageDeleted(t *testing.T) {
+	db, _ := webhookRepo(t)
+	d := testDelivery(1, 1, 0, time.Now())
+	d.Payload = []byte(messageOf(was, "hi"))
+	if err := errors.Join(db.Create(&d).Error, db.Callback().Query().After("gorm:query").Register("test:sent", func(tx *gorm.DB) {
+		if _, err := tx.Statement.ConnPool.ExecContext(tx.Statement.Context, "UPDATE addon_webhook_webhook_deliveries SET payload = NULL"); err != nil {
+			_ = tx.AddError(err)
+		}
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := MoveAccountID(db, was, now); err != nil {
+		t.Fatal(err)
+	}
+	var kept int64
+	if err := db.Model(&model.WebhookDelivery{}).Where("payload IS NOT NULL").Count(&kept).Error; err != nil || kept != 0 {
+		t.Errorf("%d sent messages are kept again, %v", kept, err)
+	}
+}
+
 // A message that cannot be read or written fails the move.
 func TestMoveAccountIDFails(t *testing.T) {
 	down := errors.New("database unavailable")

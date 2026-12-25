@@ -41,7 +41,8 @@ func moveWaiting(tx *gorm.DB, oldID, newID int64) error {
 			if !ok {
 				continue
 			}
-			if err := tx.Model(&model.WebhookDelivery{}).Where("id = ?", d.ID).UpdateColumn("payload", moved).Error; err != nil {
+			// Another instance may have sent it since, which deletes it.
+			if err := tx.Model(&model.WebhookDelivery{}).Where("id = ? AND payload IS NOT NULL", d.ID).UpdateColumn("payload", moved).Error; err != nil {
 				return err
 			}
 		}
