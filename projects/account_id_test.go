@@ -46,7 +46,7 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 		return addon.Parts{Start: func(ctx context.Context) error { return accountid.CatchUp(ctx, h, team.Hooks.AccountIDReset) }}, nil
 	}
 	accountidtest.Reset{
-		AddOn: licensed, Needs: []addon.AddOn{team}, OldID: rootWas, NewID: root,
+		AddOn: licensed, Needs: []addon.AddOn{team}, Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, _ string) {
 			s.AddUser(rootWas, "Root")
 			s.AddUser(bob, "Bob")
@@ -120,9 +120,8 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 			call(root, "PATCH", "/issues/"+b62(40), fmt.Sprintf(`{"version":1,"assigneeUserId":%q}`, b62(bob)), nil)
 			call(root, "DELETE", "/projects/"+b62(20)+"/workspaces/"+b62(100), "", nil)
 			call(root, "DELETE", "/issues/"+b62(40)+"?version=2", "", nil)
-			if code, answer := s.Call(rootWas, "GET", "/teams/"+b62(10)+"/projects/"+b62(20), ""); code < 400 {
-				t.Errorf("the id root had still reads the project: %d %s", code, answer)
-			}
+			// A session from before the reset is root's still.
+			call(rootWas, "GET", "/projects/"+b62(20), "", nil)
 		},
 	}.OnEveryServer(t)
 }

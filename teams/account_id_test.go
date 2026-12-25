@@ -37,7 +37,7 @@ func licensedAddOn() addon.AddOn {
 func TestServer_RootKeepsItsTeamsAtItsNewID(t *testing.T) {
 	workspace, email := int64(100), "carol@example.com"
 	accountidtest.Reset{
-		AddOn: licensedAddOn(), OldID: rootWas, NewID: root,
+		AddOn: licensedAddOn(), Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, _ string) {
 			s.AddUser(rootWas, "Root")
 			s.AddUser(bob, "Bob")
@@ -68,8 +68,9 @@ func TestServer_RootKeepsItsTeamsAtItsNewID(t *testing.T) {
 					t.Errorf("%d's teams are %q", member, got)
 				}
 			}
-			if code, body := s.Call(rootWas, "GET", "/teams", ""); code == 200 && strings.Contains(body, "core") {
-				t.Errorf("the id root had still reads the team: %s", body)
+			// A session from before the reset is root's still.
+			if got := each(s.ok(rootWas, "GET", "/teams", ""), "name", "teams"); !slices.Equal(got, []string{"core"}) {
+				t.Errorf("signed in before the reset, root's teams are %q", got)
 			}
 			members := each(s.ok(root, "GET", teamPath("/members"), ""), "userId", "members")
 			slices.Sort(members)

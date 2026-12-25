@@ -223,7 +223,7 @@ func TestOnEveryServer(t *testing.T) {
 	needs := addon.AddOn{Name: "y", Block: "y", Hooks: on.Hooks, Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }}
 	t.Setenv(postgresEnv, "")
 	var got []string
-	Reset{AddOn: on, Needs: []addon.AddOn{needs}, OldID: 42, NewID: 1,
+	Reset{AddOn: on, Needs: []addon.AddOn{needs}, Root: 42,
 		Before: func(t *testing.T, s *servertest.Server, dir string) {
 			heard, starts = nil, nil
 			s.AddUser(42, "Root")
@@ -236,8 +236,7 @@ func TestOnEveryServer(t *testing.T) {
 			must(t, s.DB().Table("users").Pluck("id", &users).Error)
 			got = append(got, fmt.Sprint(users, heard, starts))
 		}}.OnEveryServer(t)
-	hooked := "[1] [42 1 42 1] [1]"
-	if want := []string{hooked, hooked, hooked, "[1] [] [1]"}; !slices.Equal(got, want) {
+	if want := []string{"[1] [42 1 42 1] [1 1]", "[1] [42 1 42 1] [1]", "[1] [42 1 42 1] [1]", "[1] [] [1]"}; !slices.Equal(got, want) {
 		t.Errorf("the servers saw %q, want %q", got, want)
 	}
 }

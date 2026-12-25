@@ -57,7 +57,7 @@ func TestServer_RootKeepsItsWebhooksAtItsNewID(t *testing.T) {
 		return AddOn.Build(h)
 	}
 	accountidtest.Reset{
-		AddOn: licensed, OldID: rootWas, NewID: root,
+		AddOn: licensed, Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, dir string) {
 			s.AddUser(rootWas, "Root")
 			s.AddUser(bob, "Bob")

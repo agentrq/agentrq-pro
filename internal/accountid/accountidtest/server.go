@@ -80,7 +80,8 @@ func must(t testing.TB, err error) {
 
 // ResetAccount moves the account oldID to newID as the server does at a
 // start: its own tables, its log of the reset and the add-ons' hooks, in one
-// transaction. A server with an add-on not linked runs none of its hooks.
+// transaction. It is for a test that makes one fail, which would stop the
+// server's own (Reset).
 func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		tables, err := tx.Migrator().GetTables()
@@ -109,24 +110,28 @@ func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 	})
 }
 
-// Reset is an account's reset while a server has an add-on, or has it not.
+// rootEmail is the address the server knows its root account by.
+const rootEmail = "root@agentrq.local"
+
+// Reset is the server's own reset of root's id, to 1, at a start with an
+// add-on, or without it.
 type Reset struct {
 	// AddOn is the add-on tested, and Needs those it cannot be on without,
 	// all on in the server After sees.
 	AddOn addon.AddOn
 	Needs []addon.AddOn
-	// OldID becomes NewID.
-	OldID, NewID int64
-	// Before makes the account's things under OldID, on a server whose
+	// Root is the id root has until then.
+	Root int64
+	// Before makes root, and its things, under that id, on a server whose
 	// storage folder is dir; the add-on is on in it or not.
 	Before func(t *testing.T, s *servertest.Server, dir string)
-	// After sees them under NewID, on the server's next start.
+	// After sees them under id 1, on the start after the one that reset it.
 	After func(t *testing.T, s *servertest.Server)
 }
 
 // OnEveryServer runs the reset on each database, on a server with the add-on
-// on, off, without a license and not linked at all, and then After on its
-// next start, with the add-on on.
+// on, off, without a license and not linked at all: a start for Before, one
+// that resets root's id, and one with the add-on on, for After.
 func (r Reset) OnEveryServer(t *testing.T) {
 	unlicensed := r.AddOn
 	unlicensed.Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, addon.ErrNotLicensed }
@@ -143,20 +148,19 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					during[a.Block] = fmt.Sprintf("enabled: %v", c.enabled)
 					config[a.Block] = "enabled: true"
 				}
-				t.Run("the reset", func(t *testing.T) {
+				t.Run("before", func(t *testing.T) {
 					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
-					var hooks []addon.Hooks
 					for _, a := range all(r.AddOn) {
 						// A server it was linked into before left its tables.
 						must(t, s.DB().AutoMigrate(a.Models...))
 					}
-					for _, a := range c.addOns {
-						hooks = append(hooks, a.Hooks)
-					}
 					var dir struct{ Dir string }
 					must(t, yaml.Unmarshal([]byte(config["storage"]), &dir))
 					r.Before(t, s, dir.Dir)
-					must(t, ResetAccount(s.DB(), r.OldID, r.NewID, hooks...))
+					must(t, s.DB().Exec("UPDATE users SET email = ? WHERE id = ?", rootEmail, r.Root).Error)
+				})
+				t.Run("the reset", func(t *testing.T) {
+					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
 					// The server keeps its first config; without these blocks,
 					// the next start takes those that turn the add-ons on.
 					for _, a := range all(r.AddOn) {
