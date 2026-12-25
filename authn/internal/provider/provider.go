@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"time"
 
@@ -98,7 +99,7 @@ func refusingPlainHTTP(ctx context.Context) context.Context {
 func checkRedirect(rq *http.Request, via []*http.Request) error {
 	wasSecure := slices.ContainsFunc(via, func(r *http.Request) bool { return r.URL.Scheme == "https" })
 	if wasSecure && rq.URL.Scheme == "http" && !secure(rq.URL) {
-		return fmt.Errorf("%w: %s redirected to %s", ErrPlainHTTP, bare(via[len(via)-1].URL), bare(rq.URL))
+		return fmt.Errorf("%w: %s redirected to %s", ErrPlainHTTP, set(via[0].URL), site(rq.URL))
 	}
 	if len(via) >= maxRedirects {
 		return ErrRedirects
@@ -106,48 +107,54 @@ func checkRedirect(rq *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// bare is u without what could hold a secret: its query, fragment and user.
-func bare(u *url.URL) string {
+// set is the address an admin set, without what could hold a secret.
+func set(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
+// site is the server at an address a provider redirected to, whose path and
+// query are the provider's own words.
+func site(u *url.URL) string {
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// errorCode is what a provider calls a refusal, as in invalid_grant.
+var errorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
 // withoutAnswer is the error of a request to a provider without what the
-// provider answered, which could hold a token or the code, and goes to the log:
-// neither the body of a refusal nor the query of an address it redirected to.
+// provider answered, which could hold a token or the code, and goes to the log.
+// Of a refusal it keeps the status and the code.
 func withoutAnswer(err error) error {
 	var refused *oauth2.RetrieveError
 	if errors.As(err, &refused) {
-		if refused.ErrorCode != "" {
+		if errorCode.MatchString(refused.ErrorCode) {
 			return fmt.Errorf("%w: status %d, %q", ErrRead, refused.Response.StatusCode, refused.ErrorCode)
 		}
 		return fmt.Errorf("%w: status %d", ErrRead, refused.Response.StatusCode)
 	}
 	var failed *url.Error
 	if !errors.As(err, &failed) {
-		return err
+		if quotesNothing(err) {
+			return err
+		}
+		return ErrGarbled
 	}
-	reason := failed.Err
-	switch inner := (*url.Error)(nil); {
-	case errors.As(reason, &inner):
-		reason = withoutAnswer(reason)
-	case !quotesNothing(reason):
-		reason = ErrGarbled
-	}
+	reason := withoutAnswer(failed.Err)
 	if errors.Is(reason, ErrPlainHTTP) {
 		return reason // it names the addresses
 	}
 	at := "an address that is not valid"
 	if u, err := url.Parse(failed.URL); err == nil {
-		at = bare(u)
+		at = site(u)
 	}
 	return fmt.Errorf("%s %s: %w", failed.Op, at, reason)
 }
 
 // quotesNothing is whether a request failed for a reason whose text is known to
 // hold none of the answer: it did not connect, or was not let go on. Others
-// can: Go's client quotes a redirect it can't parse, and a garbled header.
+// can: Go quotes a redirect it can't parse, and pieces of a garbled answer.
 func quotesNothing(err error) bool {
-	for _, known := range []error{ErrPlainHTTP, ErrRedirects, http.ErrSchemeMismatch, context.Canceled, io.EOF} {
+	for _, known := range []error{ErrPlainHTTP, ErrRedirects, http.ErrSchemeMismatch, context.Canceled, io.EOF, io.ErrUnexpectedEOF} {
 		if errors.Is(err, known) {
 			return true
 		}
@@ -175,7 +182,7 @@ func read(ctx context.Context, client *http.Client, what, address string, v any)
 		return fmt.Errorf("%s %w: status %d", what, ErrRead, resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(v); err != nil {
-		return fmt.Errorf("%s %w: %w", what, ErrRead, err)
+		return fmt.Errorf("%s %w: %w", what, ErrRead, withoutAnswer(err))
 	}
 	return nil
 }

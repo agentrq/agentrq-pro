@@ -171,11 +171,12 @@ func TestExchangeFails(t *testing.T) {
 	}{
 		"a refused code":            {"https://gitlab.example/token", &answer{status: 400, body: `{"error":"invalid_grant","error_description":"leaky"}`}, ErrExchange, `gitlab oauth exchange: could not be read: status 400, "invalid_grant"`},
 		"a failure that says more":  {"https://gitlab.example/token", &answer{status: 500, body: `leaky`}, ErrExchange, "gitlab oauth exchange: could not be read: status 500"},
-		"a garbled token":           {"https://gitlab.example/token", &answer{body: `leaky`}, ErrExchange, "gitlab oauth exchange: oauth2: cannot parse json"},
-		"an answer with no token":   {"https://gitlab.example/token", &answer{body: `{"other":"leaky"}`}, ErrExchange, "gitlab oauth exchange: oauth2: server response missing access_token"},
+		"a refusal in a sentence":   {"https://gitlab.example/token", &answer{status: 400, body: `{"error":"code-1 is leaky"}`}, ErrExchange, "gitlab oauth exchange: could not be read: status 400"},
+		"a garbled token":           {"https://gitlab.example/token", &answer{body: `leaky`}, ErrExchange, "gitlab oauth exchange: the provider's answer is not valid"},
+		"an answer with no token":   {"https://gitlab.example/token", &answer{body: `{"other":"leaky"}`}, ErrExchange, "gitlab oauth exchange: the provider's answer is not valid"},
 		"no token endpoint":         {"https://gitlab.example/token", nil, ErrExchange, "no route to gitlab.example"},
 		"userinfo failing":          {"https://gitlab.example/userinfo", &answer{status: 503, body: `leaky`}, ErrRead, "gitlab userinfo could not be read: status 503"},
-		"garbled userinfo":          {"https://gitlab.example/userinfo", &answer{status: 200, body: `not json`}, ErrRead, "gitlab userinfo could not be read"},
+		"garbled userinfo":          {"https://gitlab.example/userinfo", &answer{status: 200, body: `leaky`}, ErrGarbled, "gitlab userinfo could not be read: the provider's answer is not valid"},
 		"userinfo out of reach":     {"https://gitlab.example/userinfo", nil, ErrRead, "gitlab userinfo could not be read"},
 		"userinfo that never stops": {"https://gitlab.example/userinfo", &answer{status: 200, body: `{"name":"` + strings.Repeat("a", maxAnswer) + `"}`}, ErrRead, "gitlab userinfo could not be read"},
 	} {
@@ -243,31 +244,28 @@ func TestARefusedRenewalKeepsTheAnswerOutOfTheError(t *testing.T) {
 func moved(to string) answer { return answer{status: http.StatusTemporaryRedirect, location: to} }
 
 // leaks is what a provider could put in an address it redirects to.
-const leaks = "?code=code-1&access_token=" + bearer + "&client_secret=" + secret + "#leaky"
+const leaks = ";id=leaky/" + bearer + "?code=code-1&access_token=" + bearer + "&client_secret=" + secret + "#leaky"
 
 // A provider that redirects from https to plain http is not followed there,
 // from the token endpoint or userinfo, at once or by way of another address.
-// The error says so with both addresses, and nothing secret.
+// The error names the address set and the server it leads to, and no secret.
 func TestARedirectToPlainHTTPIsRefused(t *testing.T) {
 	for _, at := range []string{"token", "userinfo"} {
 		from, plain := "https://gitlab.example/"+at, "http://plain.example/"+at
-		for name, c := range map[string]struct {
-			steps map[string]answer
-			last  string
-		}{
-			"at once":       {map[string]answer{from: moved("http://ada:leaky@plain.example/" + at + leaks)}, from},
-			"in two steps":  {map[string]answer{from: moved("https://sso.example/x" + leaks[:strings.Index(leaks, "#")]), "https://sso.example/x" + leaks[:strings.Index(leaks, "#")]: moved(plain + leaks)}, "https://sso.example/x"},
-			"by localhost":  {map[string]answer{from: moved("http://localhost:9000/x"), "http://localhost:9000/x": moved(plain + leaks)}, "http://localhost:9000/x"},
-			"in capitals":   {map[string]answer{from: moved("HTTP://plain.example/" + at + leaks)}, from},
-			"with a GET":    {map[string]answer{from: {status: http.StatusFound, location: plain + leaks}}, from},
-			"by a loopback": {map[string]answer{from: moved("http://127.0.0.1:9000/x"), "http://127.0.0.1:9000/x": moved(plain)}, "http://127.0.0.1:9000/x"},
+		for name, steps := range map[string]map[string]answer{
+			"at once":       {from: moved("http://ada:leaky@plain.example/" + at + leaks)},
+			"in two steps":  {from: moved("https://sso.example/x" + leaks[:strings.Index(leaks, "#")]), "https://sso.example/x" + leaks[:strings.Index(leaks, "#")]: moved(plain + leaks)},
+			"by localhost":  {from: moved("http://localhost:9000/x"), "http://localhost:9000/x": moved(plain + leaks)},
+			"in capitals":   {from: moved("HTTP://plain.example/" + at + leaks)},
+			"with a GET":    {from: {status: http.StatusFound, location: plain + leaks}},
+			"by a loopback": {from: moved("http://127.0.0.1:9000/x"), "http://127.0.0.1:9000/x": moved(plain)},
 		} {
 			w := gitlabWorld()
-			for u, a := range c.steps {
+			for u, a := range steps {
 				w.answers[u] = a
 			}
 			who, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
-			if who != (Person{}) || !errors.Is(err, ErrPlainHTTP) || !strings.HasSuffix(err.Error(), "must be set to its https address: "+c.last+" redirected to "+plain) {
+			if who != (Person{}) || !errors.Is(err, ErrPlainHTTP) || !strings.HasSuffix(err.Error(), "must be set to its https address: "+from+" redirected to http://plain.example") {
 				t.Errorf("%s, %s: signed in %+v, err = %v", at, name, who, err)
 				continue
 			}
@@ -329,7 +327,7 @@ func TestAFailedRedirectKeepsItsQueryOutOfTheError(t *testing.T) {
 		w := gitlabWorld()
 		w.answers["https://gitlab.example/"+at] = moved("https://ada:leaky@gone.example/x" + leaks)
 		_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
-		if err == nil || !strings.HasSuffix(err.Error(), "https://gone.example/x: dial tcp: no route to gone.example") {
+		if err == nil || !strings.HasSuffix(err.Error(), "https://gone.example: dial tcp: no route to gone.example") {
 			t.Fatalf("%s: %v", at, err)
 		}
 		checkNoLeak(t, at, err)
@@ -344,7 +342,7 @@ func TestAGarbledAnswerIsNotQuoted(t *testing.T) {
 			w := gitlabWorld()
 			w.answers["https://gitlab.example/"+at] = moved(to)
 			_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
-			if !errors.Is(err, ErrGarbled) || !strings.Contains(err.Error(), "https://gitlab.example/"+at) {
+			if !errors.Is(err, ErrGarbled) || !strings.Contains(err.Error(), "https://gitlab.example: ") {
 				t.Errorf("%s to %s: %v", at, to, err)
 				continue
 			}

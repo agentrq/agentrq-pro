@@ -28,8 +28,9 @@
 - **A provider's answer never reaches the log.** A failed exchange's error
   from `x/oauth2` holds the whole body, and so does that of a token it renews
   before userinfo, so `withoutAnswer` keeps their status and error code only,
-  and no query of an address it redirected to. A reason Go words with a piece
-  of the answer becomes `ErrGarbled`; only those in `quotesNothing` are kept.
+  and of an address it redirected to, the server. A reason Go words with a
+  piece of the answer becomes `ErrGarbled`; only those in `quotesNothing` are
+  kept.
 - **A provider an admin names `google` is not Google**: its sign-ins are
   started as `oauth2:google`, so neither's callback finishes the other's.
 - **Any genuine key covers it**, unlike the other add-ons', whose keys must
