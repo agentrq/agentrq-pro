@@ -21,8 +21,8 @@
   which refuses private addresses: a company's own provider is often on one.
   Only an admin sets these URLs, and they are https but for localhost.
 - **A provider's answer never reaches the log.** A failed exchange's error
-  from `x/oauth2` holds the whole body, so `withoutBody` keeps its status and
-  error code only.
+  from `x/oauth2` holds the whole body, and so does that of a token it renews
+  before userinfo, so `withoutBody` keeps their status and error code only.
 - **A provider an admin names `google` is not Google**: its sign-ins are
   started as `oauth2:google`, so neither's callback finishes the other's.
 - **Any genuine key covers it**, unlike the other add-ons', whose keys must

@@ -461,13 +461,14 @@ func TestAProviderNotSetUp(t *testing.T) {
 func TestTheLoginPageOffersTheProviders(t *testing.T) {
 	type provider struct{ ID, Name, IconURL string }
 	type page struct {
+		AddOn     bool       `json:"addOnSignIn"`
 		Google    bool       `json:"googleLoginEnabled"`
 		GitHub    bool       `json:"githubLoginEnabled"`
 		Providers []provider `json:"oauth2Providers"`
 	}
 	for block, want := range map[string]page{
-		providersYAML:            {true, true, []provider{{"idp", "Example ID", "https://cdn.example/idp.png"}, {ID: "google", Name: "Not Google"}}},
-		"google: {clientId: ''}": {},
+		providersYAML:            {true, true, true, []provider{{"idp", "Example ID", "https://cdn.example/idp.png"}, {ID: "google", Name: "Not Google"}}},
+		"google: {clientId: ''}": {AddOn: true},
 	} {
 		s := serve(t, map[string]string{"auth": block}, nil)
 		b := s.browser()
@@ -476,7 +477,8 @@ func TestTheLoginPageOffersTheProviders(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Google != want.Google || got.GitHub != want.GitHub || !slices.Equal(got.Providers, want.Providers) {
+		// AddOn keeps the Google button there beside root's form.
+		if got.AddOn != want.AddOn || got.Google != want.Google || got.GitHub != want.GitHub || !slices.Equal(got.Providers, want.Providers) {
 			t.Errorf("the login page is told %s", body)
 		}
 		s.checkNoSecrets(b)

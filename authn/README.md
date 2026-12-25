@@ -26,7 +26,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a
 
 The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
 
-**Root login hides the Google button.** The login page shows it only while **Root login enabled** is off; the GitHub and other buttons show either way. To offer Google, turn root login off, and keep using the token at `/admin/login`.
+While the add-on runs, the login page shows the button of every provider set up, whether **Root login enabled** is on or off. AgentRQ's own sign-in, with the add-on off, hides the Google button while it is on.
 
 ## Settings
 

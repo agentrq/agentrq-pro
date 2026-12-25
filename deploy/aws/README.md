@@ -127,9 +127,7 @@ Keep the state in an encrypted backend all the same.
    nothing.
 4. To let people sign in with Google, GitHub or your own provider, turn on
    **Authn** on `/admin/config`, then let the service start a new task (see
-   [Sign-in](../../authn/README.md)). For Google, also turn off **Root login
-   enabled** under Auth: this deployment turns it on, and it hides the Google
-   button.
+   [Sign-in](../../authn/README.md)).
 
 ## Updating
 

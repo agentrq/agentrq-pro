@@ -184,6 +184,36 @@ func TestExchangeFails(t *testing.T) {
 	}
 }
 
+// endingToken is a provider whose token has all but ended when it is given, so
+// that userinfo is read only after another, which the provider refuses.
+type endingToken struct{ asked int }
+
+func (e *endingToken) RoundTrip(r *http.Request) (*http.Response, error) {
+	e.asked++
+	status, body := http.StatusOK, `{"access_token":"`+bearer+`","token_type":"Bearer","refresh_token":"refresh-token-value","expires_in":1}`
+	if e.asked > 1 {
+		status, body = http.StatusBadRequest, `{"error":"invalid_grant","error_description":"leaky refresh-token-value"}`
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// A token that has to be renewed first fails as a code does: with nothing of
+// the provider's answer in the error, which goes to the log.
+func TestARefusedRenewalKeepsTheAnswerOutOfTheError(t *testing.T) {
+	e := &endingToken{}
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: e})
+	_, err := NewOAuth2(gitlab()).Exchange(ctx, "code-1", callback)
+	if !errors.Is(err, ErrRead) || e.asked != 2 || !strings.Contains(err.Error(), `status 400, "invalid_grant"`) {
+		t.Fatalf("asked %d times: %v", e.asked, err)
+	}
+	for _, leak := range []string{"leaky", "refresh-token-value", secret, bearer} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("%q is in %v", leak, err)
+		}
+	}
+}
+
 // An address no request can be made to fails as one that does not answer.
 func TestAnAddressThatCannotBeRead(t *testing.T) {
 	p := gitlab()

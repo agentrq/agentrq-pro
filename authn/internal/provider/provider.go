@@ -78,8 +78,8 @@ func redirectURI(callbackURL string) oauth2.AuthCodeOption {
 	return oauth2.SetAuthURLParam("redirect_uri", callbackURL)
 }
 
-// withoutBody is a failed exchange's error without the provider's answer, which
-// could hold a token or the code, and goes to the log.
+// withoutBody is the error of a code or a renewal the provider refused, without
+// its answer, which could hold a token or the code, and goes to the log.
 func withoutBody(err error) error {
 	var refused *oauth2.RetrieveError
 	if !errors.As(err, &refused) {
@@ -97,9 +97,11 @@ func read(ctx context.Context, client *http.Client, what, url string, v any) err
 	if err != nil {
 		return fmt.Errorf("%s %w: %w", what, ErrRead, err)
 	}
+	// The client renews a token that has all but ended first, at the token
+	// endpoint, whose refusal holds its answer too.
 	resp, err := client.Do(rq)
 	if err != nil {
-		return fmt.Errorf("%s %w: %w", what, ErrRead, err)
+		return fmt.Errorf("%s %w: %w", what, ErrRead, withoutBody(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
