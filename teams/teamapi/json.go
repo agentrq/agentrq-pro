@@ -16,7 +16,7 @@ var jsonNull = json.RawMessage("null")
 // working. A list of files or messages that is empty or null is left out,
 // as the server leaves it out. task itself is left as it is.
 func teamTaskFiles(task map[string]json.RawMessage, teamID int64) (map[string]json.RawMessage, error) {
-	out := make(map[string]json.RawMessage, len(task)+2)
+	out := make(map[string]json.RawMessage, len(task))
 	for k, v := range task {
 		out[k] = v
 	}
@@ -60,7 +60,7 @@ func withoutFiles(task map[string]json.RawMessage) map[string]json.RawMessage {
 // would outlive the share: a list of files that cannot be read is left out.
 // doc itself is left as it is.
 func teamPanoDoc(doc map[string]json.RawMessage, teamID int64) map[string]json.RawMessage {
-	out := make(map[string]json.RawMessage, len(doc)+3)
+	out := make(map[string]json.RawMessage, len(doc))
 	for k, v := range doc {
 		out[k] = v
 	}
