@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // world is the providers: Google, GitHub and two an admin added. Each keeps to
@@ -17,6 +18,7 @@ import (
 // for. A person who comes to sign in is sent straight
 // back, as who.
 type world struct {
+	mu        sync.Mutex
 	providers []*fakeProvider
 	who       person
 	// redeemed counts the codes the server asked to redeem.
@@ -69,6 +71,8 @@ func send(w http.ResponseWriter, status int, v any) {
 }
 
 func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	at := r.URL.Host + r.URL.Path
 	for _, p := range w.providers {
 		switch who, known := p.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; {

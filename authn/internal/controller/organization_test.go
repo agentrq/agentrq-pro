@@ -1,0 +1,224 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+const errDown err = "database unavailable"
+
+// fakeRepository holds the Personal organizations by account. Each function
+// fails with its error, a read of the default only from the nth on.
+type fakeRepository struct {
+	personal map[int64]repository.Personal
+	// raced has another request make the organization first.
+	raced                               bool
+	read, create, missing, organization error
+	readFrom, reads                     int
+	move                                error
+	did                                 []string
+	moved                               []repository.Move
+}
+
+func (f *fakeRepository) PersonalID(_ context.Context, userID int64) (int64, error) {
+	if f.reads++; f.read != nil && f.reads >= f.readFrom {
+		return 0, f.read
+	}
+	p, ok := f.personal[userID]
+	if !ok {
+		return 0, repository.ErrNotFound
+	}
+	return p.Organization.ID, nil
+}
+
+func (f *fakeRepository) CreatePersonal(_ context.Context, p repository.Personal) (bool, error) {
+	if f.create != nil {
+		return false, f.create
+	}
+	if f.raced {
+		p.Organization.ID = 99
+	}
+	f.personal[p.Member.UserID] = p
+	return !f.raced, nil
+}
+
+func (f *fakeRepository) CreateMissingPersonal(_ context.Context, personal func(int64) repository.Personal) (repository.Counts, error) {
+	f.did = append(f.did, "create")
+	f.personal[8] = personal(8)
+	return repository.Counts{Accounts: 3, Members: 3, Organizations: 3, Created: 1}, f.missing
+}
+
+func (f *fakeRepository) Organization(_ context.Context, id int64) (model.Organization, []model.Member, error) {
+	for _, p := range f.personal {
+		if p.Organization.ID == id {
+			return p.Organization, []model.Member{p.Member, {ID: 500, UserID: 5, OrganizationID: id, Role: model.RoleMember}}, f.organization
+		}
+	}
+	return model.Organization{}, nil, repository.ErrNotFound
+}
+
+func (f *fakeRepository) MoveAccounts(_ context.Context, moves []repository.Move) error {
+	f.did, f.moved = append(f.did, "move"), moves
+	return f.move
+}
+
+// fakePeople knows account 7 alone.
+type fakePeople struct{ err error }
+
+func (f fakePeople) People(_ context.Context, ids []int64) (map[int64]entity.Account, error) {
+	out := map[int64]entity.Account{}
+	if slices.Contains(ids, 7) {
+		out[7] = entity.Account{ID: 7, Name: "Ada"}
+	}
+	return out, f.err
+}
+
+// orgsOn is an Organizations on f, with what it counted.
+func orgsOn(f *fakeRepository, people error, resets func() ([]addon.AccountIDReset, error)) (Organizations, *[]addon.Count) {
+	if f.personal == nil {
+		f.personal = map[int64]repository.Personal{}
+	}
+	counted := &[]addon.Count{}
+	next := int64(70)
+	return NewOrganizations(OrganizationsParams{
+		Repository: f, People: fakePeople{people},
+		NextID:          func() int64 { next++; return next },
+		Count:           func(_ context.Context, c addon.Count) { *counted = append(*counted, c) },
+		AccountIDResets: func(_ context.Context, since time.Time) ([]addon.AccountIDReset, error) { return resets() },
+	}), counted
+}
+
+// logged is what the test logs.
+func logged(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var b bytes.Buffer
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(&b)
+	t.Cleanup(func() { zlog.Logger = before })
+	return &b
+}
+
+// A person's organization is made once, counted and audited once.
+func TestIDOf(t *testing.T) {
+	log := logged(t)
+	f := &fakeRepository{}
+	o, counted := orgsOn(f, nil, nil)
+	for range 2 {
+		if id, err := o.IDOf(context.Background(), 7); id != 71 || err != nil {
+			t.Errorf("answered %d, %v", id, err)
+		}
+	}
+	if p := f.personal[7]; p.Member.ID != 7 || p.Member.Role != model.RoleAdmin || p.Organization.Name != "Personal" || p.Organization.Plan != model.PlanFree || p.Organization.CreatedAt.IsZero() {
+		t.Errorf("made %+v", p)
+	}
+	if want := []addon.Count{{Action: "organization_create", UserID: 7, Actor: "human"}}; !reflect.DeepEqual(*counted, want) {
+		t.Errorf("counted %+v", *counted)
+	}
+	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
+		t.Errorf("logged %s", log)
+	}
+	if len(Telemetry) != 1 || Telemetry[0].Name != (*counted)[0].Action {
+		t.Errorf("registers %+v", Telemetry)
+	}
+}
+
+// Of two requests at once, the one that comes second answers the first one's.
+func TestIDOfARace(t *testing.T) {
+	o, counted := orgsOn(&fakeRepository{raced: true}, nil, nil)
+	if id, err := o.IDOf(context.Background(), 7); id != 99 || err != nil || len(*counted) != 0 {
+		t.Errorf("answered %d, %v; counted %+v", id, err, *counted)
+	}
+}
+
+// A failure is never answered as an organization.
+func TestIDOfFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		f    fakeRepository
+		want error
+	}{
+		"not read":           {fakeRepository{read: errDown}, errDown},
+		"not made":           {fakeRepository{create: errDown}, errDown},
+		"not read once made": {fakeRepository{read: errDown, readFrom: 2}, errDown},
+		"no account":         {fakeRepository{create: repository.ErrNotFound}, ErrNoAccount},
+	} {
+		o, counted := orgsOn(&c.f, nil, nil)
+		if id, err := o.IDOf(context.Background(), 7); id != 0 || !errors.Is(err, c.want) || len(*counted) != 0 {
+			t.Errorf("%s: answered %d, %v; counted %+v", name, id, err, *counted)
+		}
+		if org, err := o.Of(context.Background(), 7); !reflect.DeepEqual(org, entity.Organization{}) || !errors.Is(err, c.want) {
+			t.Errorf("%s: answered %+v, %v", name, org, err)
+		}
+	}
+}
+
+func TestOf(t *testing.T) {
+	o, _ := orgsOn(&fakeRepository{}, nil, nil)
+	org, err := o.Of(context.Background(), 7)
+	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
+	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanFree || !reflect.DeepEqual(org.Members, want) {
+		t.Errorf("answered %+v, %v", org, err)
+	}
+	for name, c := range map[string]struct {
+		f      fakeRepository
+		people error
+	}{"the organization": {fakeRepository{organization: errDown}, nil}, "its people": {fakeRepository{}, errDown}} {
+		o, _ := orgsOn(&c.f, c.people, nil)
+		if org, err := o.Of(context.Background(), 7); !errors.Is(err, errDown) || org.ID != 0 {
+			t.Errorf("%s not read: %+v, %v", name, org, err)
+		}
+	}
+}
+
+// A start moves the rows of an account that got another id first: root would
+// have two organizations otherwise.
+func TestCatchUp(t *testing.T) {
+	log := logged(t)
+	f := &fakeRepository{}
+	o, counted := orgsOn(f, nil, func() ([]addon.AccountIDReset, error) { return []addon.AccountIDReset{{OldID: 42, NewID: 1}}, nil })
+	if err := o.CatchUp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.did, []string{"move", "create"}) || !slices.Equal(f.moved, []repository.Move{{OldID: 42, NewID: 1}}) || f.personal[8].Member.UserID != 8 {
+		t.Errorf("did %v, moved %v, made %v", f.did, f.moved, f.personal)
+	}
+	if !strings.Contains(log.String(), `"accounts":3,"organizations":3,"admins":3,"created":1`) || len(*counted) != 0 {
+		t.Errorf("logged %s; counted %+v", log, *counted)
+	}
+}
+
+func TestCatchUpFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		f    fakeRepository
+		log  error
+		want error
+		did  []string
+	}{
+		"the resets not read":     {fakeRepository{}, errDown, ErrReadResets, nil},
+		"the rows not moved":      {fakeRepository{move: errDown}, nil, ErrMoveMembers, []string{"move"}},
+		"the counts do not match": {fakeRepository{missing: repository.ErrCounts}, nil, ErrPersonal, []string{"move", "create"}},
+	} {
+		log := logged(t)
+		o, _ := orgsOn(&c.f, nil, func() ([]addon.AccountIDReset, error) { return nil, c.log })
+		if err := o.CatchUp(context.Background()); !errors.Is(err, c.want) || !slices.Equal(c.f.did, c.did) || log.Len() != 0 {
+			t.Errorf("%s: %v, did %v, logged %s", name, err, c.f.did, log)
+		}
+	}
+}

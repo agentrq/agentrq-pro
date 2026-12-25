@@ -2,6 +2,8 @@
 
 People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. This add-on takes over those buttons from AgentRQ's own sign-in. Accounts, sessions and the root access token stay AgentRQ's.
 
+Everyone also gets an [organization](#organizations) of their own.
+
 Sign-in is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Sign-in Add-on".
 
 ## Turning it on
@@ -52,6 +54,16 @@ Register these callback URLs at the provider, on the address people open the ser
 | Google | `https://<server>/api/v1/auth/google/callback` |
 | GitHub | `https://<server>/api/v1/auth/github/callback` |
 | Any other | `https://<server>/api/v1/auth/oauth2/<id>/callback` |
+
+## Organizations
+
+Everyone has one organization, named **Personal**, on the **Free** plan, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only.
+
+- **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account was made while it was off. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
+- **New people** get theirs at their first sign-in.
+- **Deleting an account** deletes its Personal organization, with the add-on on or off.
+
+`GET /api/v1/organization` answers the signed-in person's own organization, and no one else's. While the database cannot be read, requests are refused with a 503 and nobody is signed out.
 
 ## What a sign-in needs
 
