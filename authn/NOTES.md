@@ -20,14 +20,16 @@
 - **The one exception: no redirect from https to plain http is followed**, but
   to localhost, as it would show a token or the client secret to the network.
   `checkRedirect` is on the client of every request of a sign-in, the renewal
-  of a token too. The README warns admins of it.
+  of a token too. The README warns admins of it. A provider set at `http` on
+  localhost is followed anywhere, as before.
 - **Provider calls use Go's default client, not the host's `HTTPClient`**,
   which refuses private addresses: a company's own provider is often on one.
   Only an admin sets these URLs, and they are https but for localhost.
 - **A provider's answer never reaches the log.** A failed exchange's error
   from `x/oauth2` holds the whole body, and so does that of a token it renews
   before userinfo, so `withoutAnswer` keeps their status and error code only,
-  and no query of an address it redirected to.
+  and no query of an address it redirected to. A reason Go words with a piece
+  of the answer becomes `ErrGarbled`; only those in `quotesNothing` are kept.
 - **A provider an admin names `google` is not Google**: its sign-ins are
   started as `oauth2:google`, so neither's callback finishes the other's.
 - **Any genuine key covers it**, unlike the other add-ons', whose keys must

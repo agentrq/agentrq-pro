@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -51,7 +54,7 @@ func (w *world) RoundTrip(r *http.Request) (*http.Response, error) {
 	w.asked = append(w.asked, r.URL.String())
 	a, ok := w.answers[r.URL.String()]
 	if !ok {
-		return nil, errors.New("no route to " + r.URL.Host)
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to " + r.URL.Host)}
 	}
 	if r.Method == http.MethodPost {
 		b, _ := io.ReadAll(r.Body)
@@ -168,6 +171,8 @@ func TestExchangeFails(t *testing.T) {
 	}{
 		"a refused code":            {"https://gitlab.example/token", &answer{status: 400, body: `{"error":"invalid_grant","error_description":"leaky"}`}, ErrExchange, `gitlab oauth exchange: could not be read: status 400, "invalid_grant"`},
 		"a failure that says more":  {"https://gitlab.example/token", &answer{status: 500, body: `leaky`}, ErrExchange, "gitlab oauth exchange: could not be read: status 500"},
+		"a garbled token":           {"https://gitlab.example/token", &answer{body: `leaky`}, ErrExchange, "gitlab oauth exchange: oauth2: cannot parse json"},
+		"an answer with no token":   {"https://gitlab.example/token", &answer{body: `{"other":"leaky"}`}, ErrExchange, "gitlab oauth exchange: oauth2: server response missing access_token"},
 		"no token endpoint":         {"https://gitlab.example/token", nil, ErrExchange, "no route to gitlab.example"},
 		"userinfo failing":          {"https://gitlab.example/userinfo", &answer{status: 503, body: `leaky`}, ErrRead, "gitlab userinfo could not be read: status 503"},
 		"garbled userinfo":          {"https://gitlab.example/userinfo", &answer{status: 200, body: `not json`}, ErrRead, "gitlab userinfo could not be read"},
@@ -324,10 +329,60 @@ func TestAFailedRedirectKeepsItsQueryOutOfTheError(t *testing.T) {
 		w := gitlabWorld()
 		w.answers["https://gitlab.example/"+at] = moved("https://ada:leaky@gone.example/x" + leaks)
 		_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
-		if err == nil || !strings.HasSuffix(err.Error(), "https://gone.example/x: no route to gone.example") {
+		if err == nil || !strings.HasSuffix(err.Error(), "https://gone.example/x: dial tcp: no route to gone.example") {
 			t.Fatalf("%s: %v", at, err)
 		}
 		checkNoLeak(t, at, err)
+	}
+}
+
+// An answer Go can't take is not quoted, as Go does: a redirect to no address,
+// or a header that is none.
+func TestAGarbledAnswerIsNotQuoted(t *testing.T) {
+	for _, at := range []string{"token", "userinfo"} {
+		for _, to := range []string{"https://sso.example/%zz" + leaks, "https://sso.example:port/x" + leaks} {
+			w := gitlabWorld()
+			w.answers["https://gitlab.example/"+at] = moved(to)
+			_, err := NewOAuth2(gitlab()).Exchange(w.context(), "code-1", callback)
+			if !errors.Is(err, ErrGarbled) || !strings.Contains(err.Error(), "https://gitlab.example/"+at) {
+				t.Errorf("%s to %s: %v", at, to, err)
+				continue
+			}
+			checkNoLeak(t, at, err)
+		}
+	}
+	raw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c, _, _ := w.(http.Hijacker).Hijack()
+		_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nleaky " + bearer + "\r\n\r\n"))
+		_ = c.Close()
+	}))
+	defer raw.Close()
+	p := gitlab()
+	p.TokenURL = raw.URL
+	_, err := NewOAuth2(p).Exchange(context.Background(), "code-1", callback)
+	if !errors.Is(err, ErrGarbled) {
+		t.Fatal(err)
+	}
+	checkNoLeak(t, "a header", err)
+}
+
+// Why a provider could not be reached is said: an admin can act on it.
+func TestAProviderOutOfReachSaysWhy(t *testing.T) {
+	plain, secure := httptest.NewServer(http.NotFoundHandler()), httptest.NewUnstartedServer(http.NotFoundHandler())
+	secure.Config.ErrorLog = log.New(io.Discard, "", 0)
+	secure.StartTLS()
+	defer plain.Close()
+	defer secure.Close()
+	for url, want := range map[string]string{
+		"https://" + plain.Listener.Addr().String(): "server gave HTTP response to HTTPS client",
+		secure.URL:             "certificate signed by unknown authority",
+		"http://127.0.0.1:1/t": "connection refused",
+	} {
+		p := gitlab()
+		p.TokenURL = url
+		if _, err := NewOAuth2(p).Exchange(context.Background(), "code-1", callback); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", url, err, want)
+		}
 	}
 }
 

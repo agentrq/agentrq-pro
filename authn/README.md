@@ -44,7 +44,7 @@ Each entry of `oauth2Providers` has:
 - `id`: 1-32 lowercase letters, digits or `-`. It is part of the callback URL, so don't change it once registered.
 - `name` and `iconUrl`: what its button shows. The icon is optional.
 - `clientId` and `clientSecret`: the app you registered at the provider.
-- `authUrl`, `tokenUrl` and `userInfoUrl`: `https` addresses (`http` only for localhost). The last two must not redirect to an `http` one.
+- `authUrl`, `tokenUrl` and `userInfoUrl`: `https` addresses (`http` only for localhost). An `https` one of the last two must not redirect to an `http` one.
 - `scopes`: usually `openid`, `email` and `profile`.
 
 Register these callback URLs at the provider, on the address people open the server at:

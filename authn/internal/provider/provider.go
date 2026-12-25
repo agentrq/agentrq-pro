@@ -8,10 +8,12 @@ package provider
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -124,14 +126,36 @@ func withoutAnswer(err error) error {
 	if !errors.As(err, &failed) {
 		return err
 	}
-	if errors.Is(err, ErrPlainHTTP) {
-		return withoutAnswer(failed.Err) // it names the addresses
+	reason := failed.Err
+	switch inner := (*url.Error)(nil); {
+	case errors.As(reason, &inner):
+		reason = withoutAnswer(reason)
+	case !quotesNothing(reason):
+		reason = ErrGarbled
+	}
+	if errors.Is(reason, ErrPlainHTTP) {
+		return reason // it names the addresses
 	}
 	at := "an address that is not valid"
 	if u, err := url.Parse(failed.URL); err == nil {
 		at = bare(u)
 	}
-	return fmt.Errorf("%s %s: %w", failed.Op, at, withoutAnswer(failed.Err))
+	return fmt.Errorf("%s %s: %w", failed.Op, at, reason)
+}
+
+// quotesNothing is whether a request failed for a reason whose text is known to
+// hold none of the answer: it did not connect, or was not let go on. Others
+// can: Go's client quotes a redirect it can't parse, and a garbled header.
+func quotesNothing(err error) bool {
+	for _, known := range []error{ErrPlainHTTP, ErrRedirects, http.ErrSchemeMismatch, context.Canceled, io.EOF} {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	var network net.Error // a deadline too
+	var certificate *tls.CertificateVerificationError
+	var handshake tls.RecordHeaderError
+	return errors.As(err, &network) || errors.As(err, &certificate) || errors.As(err, &handshake)
 }
 
 // read reads the JSON at address into v. what names it in an error.

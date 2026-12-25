@@ -21,6 +21,9 @@ const (
 	ErrPlainHTTP err = "the provider redirects to plain http and must be set to its https address"
 	// ErrRedirects is a provider that redirects without end.
 	ErrRedirects err = "too many redirects"
+	// ErrGarbled is an answer that is not HTTP, or that redirects to no address.
+	// What it holds is not said, as it could be a secret.
+	ErrGarbled err = "the provider's answer is not valid"
 	// ErrSettings is a provider nobody could sign in with.
 	ErrSettings err = "is not valid"
 )
