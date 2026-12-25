@@ -70,6 +70,19 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
 
+## An account whose id is reset (`teamrepo/account_id.go`, `internal/accountid`)
+
+- **The server moves root's account to id 1, and Teams' rows go with it**, in
+  the `AccountIDReset` hook, in the server's own transaction, on or off. A
+  server without Teams runs no hook, so each start moves them by the server's
+  whole log of resets too: moving a row moved already changes nothing.
+- **A column that names an account is called `...UserID` or `...By`**, and
+  moves by that alone. An id or text called anything else fails
+  `TestEveryAccountColumnMoves` until it says what it holds.
+- **Where the new id has a row already, the one created first stays**, and
+  the other is deleted: a membership, or a memory left out, says the same
+  twice. An account in a new unique index must be as safe to drop.
+
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 
 - **Another add-on reads and writes Teams' rows through `api.go` only, in its own transaction**: `Member`, `LockTeam` (the team's row, version unmoved), `SharePanoDoc`, and the queries `Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces` and `PanoDocShares`, each selecting the columns it names. Its SQL names none of the `addon_teams_*` tables, so a change to them changes these and nothing of the other add-on's. Name nothing of that add-on's here, but its license key.

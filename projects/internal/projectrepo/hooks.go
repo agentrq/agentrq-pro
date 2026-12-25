@@ -112,6 +112,7 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// added before that is deleted here, and none can be after.
 		WorkspaceDeleted: deleteWorkspaceProjects,
 		WorkspaceIDReset: resetWorkspaceID,
+		AccountIDReset:   MoveAccountID,
 		// After the doc's row, whose lock a link's add waits on: its links in
 		// every team go, Teams on or off. Its owner's teams are told from its
 		// pano.deleted event, the shares that named them gone.

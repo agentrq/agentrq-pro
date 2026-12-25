@@ -58,6 +58,11 @@ them, which a member's task works on.
   through `PanoDocDeleted`, so they go while Teams is off too.
   A trigger into a project goes with the project, the team and its owner
   leaving; AgentRQ's own sweep never deletes it. Archiving keeps it.
+- **An account's reset id moves by its column's name**, `...UserID` or
+  `...By` (`internal/accountid`), in the `AccountIDReset` hook and again at
+  each start, for the resets a server without Projects made. An activity's
+  from and to values move only under `projectmodel.AccountActions`: a new
+  action whose values are accounts goes there, and a test asks.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.

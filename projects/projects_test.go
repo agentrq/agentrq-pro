@@ -76,7 +76,7 @@ func TestItRegisters(t *testing.T) {
 	}
 	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" ||
 		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
-		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil {
+		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil || got.Hooks.AccountIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||
@@ -381,19 +381,20 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 	next.Store(5000)
 	var live []addon.LiveEvent
 	return addon.Host{
-		Config:         yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
-		LicenseEdition: "commercial",
-		LicenseKey:     "good",
-		DB:             func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
-		NextID:         func() int64 { return next.Add(1) },
-		Origin:         "https://agentrq.example.com",
-		LicenseNames:   []string{"agentrq.example.com"},
-		UserID:         func(c fiber.Ctx) string { return c.Get("X-Test-User") },
-		Caller:         func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
-		Count:          func(context.Context, addon.Count) {},
-		Live:           func(_ int64, e addon.LiveEvent) { live = append(live, e) },
-		Listening:      func(int64) bool { return true },
-		AnyListening:   func() bool { return true },
+		Config:          yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
+		LicenseEdition:  "commercial",
+		LicenseKey:      "good",
+		DB:              func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+		NextID:          func() int64 { return next.Add(1) },
+		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
+		Origin:          "https://agentrq.example.com",
+		LicenseNames:    []string{"agentrq.example.com"},
+		UserID:          func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Caller:          func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:           func(context.Context, addon.Count) {},
+		Live:            func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:       func(int64) bool { return true },
+		AnyListening:    func() bool { return true },
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {
 			ch := make(chan addon.Event)
 			go func() { <-ctx.Done(); close(ch) }()

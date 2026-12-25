@@ -17,6 +17,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
@@ -174,7 +175,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.UserID),
-		Start:                  live.Follow,
+		Start:                  start(h, live.Follow),
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),
 		WorkspaceGet:           workspacetools.Get(ws),
@@ -182,6 +183,17 @@ func build(h addon.Host) (addon.Parts, error) {
 		SupervisorInstructions: projectmcp.Instructions,
 		Triggers:               triggerTarget(repo, issues),
 	}, nil
+}
+
+// start catches up on the account id resets a server without the add-on
+// made, then begins the add-on's work.
+func start(h addon.Host, begin func(ctx context.Context) error) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if err := accountid.CatchUp(ctx, h, projectrepo.MoveAccountID); err != nil {
+			return err
+		}
+		return begin(ctx)
+	}
 }
 
 // createLimits are an account's budgets of projects and, apart, issues

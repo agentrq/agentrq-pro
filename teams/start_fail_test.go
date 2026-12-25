@@ -84,6 +84,19 @@ func TestCatchUpSaysWhichStepFailed(t *testing.T) {
 	}
 }
 
+// A catch-up that cannot read the account id resets goes no further: the
+// rows it would move next may name an account by the id it had.
+func TestCatchUpWithoutTheAccountIDResets(t *testing.T) {
+	unavailable := errors.New("database unavailable")
+	h, _ := testHost(nil, nil)
+	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, unavailable }
+	store := &failingStart{move: errors.New("the workspace id resets were moved")}
+	w := &worker{h: h, store: store, now: time.Now}
+	if err := w.catchUp(context.Background()); !errors.Is(err, unavailable) || store.marked {
+		t.Errorf("catchUp = %v, and it recorded its start: %v", err, store.marked)
+	}
+}
+
 // A start that cannot follow the server's events says so, after its
 // catch-up, and begins no work.
 func TestStartWithoutTheServersEvents(t *testing.T) {

@@ -22,6 +22,13 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   A file on an instance's disk cannot be deleted with its webhook: fq takes
   out no single job, and a hook has no disk while the add-on is off. The
   last attempt's status write deletes the message, so there is no redeliver.
+- **An account's reset id moves in the rows and in the messages waiting**
+  (`repository.MoveAccountID`), in the `AccountIDReset` hook and again at
+  each start, before a delivery is sent, for the resets a server without the
+  add-on made. Only a message's writer (`data.message.userId`) names an
+  account: another field of the host's `Snapshot` that does must move there
+  too. A job queued before messages waited in rows carries its own, and is
+  sent as it is.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have

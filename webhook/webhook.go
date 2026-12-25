@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/handler"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -47,8 +48,8 @@ var AddOn = addon.AddOn{
 	Name:       "webhook",
 	Block:      block,
 	Defaults:   []byte(defaults),
-	Models:     []any{&model.Webhook{}, &model.WebhookDelivery{}},
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Models:     model.Models(),
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -178,6 +179,17 @@ func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) 
 	return err
 }
 
+// start catches up on the account id resets a server without the add-on
+// made, before anything waiting is sent, then begins the add-on's work.
+func start(h addon.Host, begin func(ctx context.Context) error) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		if err := accountid.CatchUp(ctx, h, repository.MoveAccountID); err != nil {
+			return err
+		}
+		return begin(ctx)
+	}
+}
+
 func build(h addon.Host) (addon.Parts, error) {
 	var cfg config
 	if err := h.Config.Populate(block, &cfg); err != nil {
@@ -207,7 +219,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// its events go.
 		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},
 		SupervisorInstructions: webhookmcp.Instructions,
-		Start:                  ctrl.Start,
+		Start:                  start(h, ctrl.Start),
 		Stop: func(ctx context.Context) error {
 			return stop(ctx, ctrl, queue)
 		},
