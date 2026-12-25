@@ -340,6 +340,29 @@ func TestAnUnverifiedAddressIsRefused(t *testing.T) {
 	}
 }
 
+// A provider that redirects a token or a code from https to plain http is not
+// followed there. The person is told the sign-in failed, and the log says why.
+func TestARedirectToPlainHTTPIsRefused(t *testing.T) {
+	for name, moved := range map[string]map[string]string{
+		"token":                  {"idp.example/token": "http://idp.example/token2?client_secret=idp-secret"},
+		"token, in two steps":    {"idp.example/token": "https://sso.example/t", "sso.example/t": "http://idp.example/token2?client_secret=idp-secret"},
+		"userinfo":               {"idp.example/userinfo": "http://idp.example/me?token=access-1"},
+		"userinfo, in two steps": {"idp.example/userinfo": "https://sso.example/u", "sso.example/u": "http://idp.example/me?token=access-1"},
+	} {
+		s := serve(t, nil, nil)
+		s.moved = moved
+		b := s.browser()
+		b.refused("oauth2/idp", b.signIn("oauth2/idp", ""), "signInFailed", "exchange_failed")
+		if s.plain != 0 {
+			t.Errorf("%s: %d requests went out over plain http", name, s.plain)
+		}
+		log, _ := json.Marshal(s.Log())
+		if !strings.Contains(string(log), "the provider redirects to plain http and must be set to its https address") {
+			t.Errorf("%s: the log does not say why: %s", name, log)
+		}
+	}
+}
+
 // Root's account is reached with the root access token alone.
 func TestRootsAddressIsRefused(t *testing.T) {
 	s := serve(t, nil, nil)

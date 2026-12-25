@@ -74,6 +74,10 @@ func secureURL(raw string) bool {
 		return false
 	}
 	u, _ := url.Parse(raw) // webURL has parsed it
+	return secure(u)
+}
+
+func secure(u *url.URL) bool {
 	ip := net.ParseIP(u.Hostname())
 	return u.Scheme == "https" || u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
 }

@@ -16,6 +16,11 @@ const (
 	ErrExchange err = "oauth exchange"
 	// ErrRead is an answer of the provider's that could not be read.
 	ErrRead err = "could not be read"
+	// ErrPlainHTTP is a provider that redirects from https to plain http, where
+	// anybody on the network could read a token.
+	ErrPlainHTTP err = "the provider redirects to plain http and must be set to its https address"
+	// ErrRedirects is a provider that redirects without end.
+	ErrRedirects err = "too many redirects"
 	// ErrSettings is a provider nobody could sign in with.
 	ErrSettings err = "is not valid"
 )

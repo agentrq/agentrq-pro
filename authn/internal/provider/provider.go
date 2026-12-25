@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -48,6 +49,8 @@ const (
 	// timeout ends a sign-in whose provider does not answer. No request's
 	// context has a deadline, and it is longer than anybody waits.
 	timeout = time.Minute
+	// maxRedirects is how many Go's own client follows.
+	maxRedirects = 10
 )
 
 // flow is what every provider does alike.
@@ -65,11 +68,11 @@ func (f *flow) AuthURL(state, callbackURL string) string {
 }
 
 func (f *flow) Exchange(ctx context.Context, code, callbackURL string) (Person, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(refusingPlainHTTP(ctx), timeout)
 	defer cancel()
 	token, err := f.config.Exchange(ctx, code, redirectURI(callbackURL))
 	if err != nil {
-		return Person{}, fmt.Errorf("%s %w: %w", f.name, ErrExchange, withoutBody(err))
+		return Person{}, fmt.Errorf("%s %w: %w", f.name, ErrExchange, withoutAnswer(err))
 	}
 	return f.person(ctx, f.config.Client(ctx, token))
 }
@@ -78,22 +81,62 @@ func redirectURI(callbackURL string) oauth2.AuthCodeOption {
 	return oauth2.SetAuthURLParam("redirect_uri", callbackURL)
 }
 
-// withoutBody is the error of a code or a renewal the provider refused, without
-// its answer, which could hold a token or the code, and goes to the log.
-func withoutBody(err error) error {
-	var refused *oauth2.RetrieveError
-	if !errors.As(err, &refused) {
-		return err
-	}
-	if refused.ErrorCode != "" {
-		return fmt.Errorf("%w: status %d, %q", ErrRead, refused.Response.StatusCode, refused.ErrorCode)
-	}
-	return fmt.Errorf("%w: status %d", ErrRead, refused.Response.StatusCode)
+// refusingPlainHTTP is ctx with a client that every request of a sign-in goes
+// out with, its token's renewal too, and that checks each redirect.
+func refusingPlainHTTP(ctx context.Context) context.Context {
+	client := *oauth2.NewClient(ctx, nil) // ctx's own, or Go's default
+	client.CheckRedirect = checkRedirect
+	return context.WithValue(ctx, oauth2.HTTPClient, &client)
 }
 
-// read reads the JSON at url into v. what names it in an error.
-func read(ctx context.Context, client *http.Client, what, url string, v any) error {
-	rq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// checkRedirect refuses to go on to plain http, but on the loopback interface,
+// once an address was https: the token, or the code and the client secret, go
+// along to where a provider redirects. Any other redirect is followed, up to
+// as many as Go's own client does.
+func checkRedirect(rq *http.Request, via []*http.Request) error {
+	wasSecure := slices.ContainsFunc(via, func(r *http.Request) bool { return r.URL.Scheme == "https" })
+	if wasSecure && rq.URL.Scheme == "http" && !secure(rq.URL) {
+		return fmt.Errorf("%w: %s redirected to %s", ErrPlainHTTP, bare(via[len(via)-1].URL), bare(rq.URL))
+	}
+	if len(via) >= maxRedirects {
+		return ErrRedirects
+	}
+	return nil
+}
+
+// bare is u without what could hold a secret: its query, fragment and user.
+func bare(u *url.URL) string {
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+}
+
+// withoutAnswer is the error of a request to a provider without what the
+// provider answered, which could hold a token or the code, and goes to the log:
+// neither the body of a refusal nor the query of an address it redirected to.
+func withoutAnswer(err error) error {
+	var refused *oauth2.RetrieveError
+	if errors.As(err, &refused) {
+		if refused.ErrorCode != "" {
+			return fmt.Errorf("%w: status %d, %q", ErrRead, refused.Response.StatusCode, refused.ErrorCode)
+		}
+		return fmt.Errorf("%w: status %d", ErrRead, refused.Response.StatusCode)
+	}
+	var failed *url.Error
+	if !errors.As(err, &failed) {
+		return err
+	}
+	if errors.Is(err, ErrPlainHTTP) {
+		return withoutAnswer(failed.Err) // it names the addresses
+	}
+	at := "an address that is not valid"
+	if u, err := url.Parse(failed.URL); err == nil {
+		at = bare(u)
+	}
+	return fmt.Errorf("%s %s: %w", failed.Op, at, withoutAnswer(failed.Err))
+}
+
+// read reads the JSON at address into v. what names it in an error.
+func read(ctx context.Context, client *http.Client, what, address string, v any) error {
+	rq, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return fmt.Errorf("%s %w: %w", what, ErrRead, err)
 	}
@@ -101,7 +144,7 @@ func read(ctx context.Context, client *http.Client, what, url string, v any) err
 	// endpoint, whose refusal holds its answer too.
 	resp, err := client.Do(rq)
 	if err != nil {
-		return fmt.Errorf("%s %w: %w", what, ErrRead, withoutBody(err))
+		return fmt.Errorf("%s %w: %w", what, ErrRead, withoutAnswer(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
