@@ -67,6 +67,10 @@ agentrq-rp-pro update     # pull the image again (:latest) and restart
 `https://app.example.com` serves once the certificate is issued, usually
 within a minute. The admin console is at `https://app.example.com/admin/login`:
 sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.
+To let people sign in with Google, GitHub or your own provider, turn on
+**Authn** there, on the config page, and restart (see
+[Sign-in](../authn/README.md)). For Google, also turn off **Root login
+enabled** under Auth: setup.sh turns it on, and it hides the Google button.
 
 Run setup.sh again to change an answer. Your earlier answers and the
 secrets it made are kept, on the volume.

@@ -1,0 +1,21 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package provider
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	// ErrEmailNotVerified is a person whose provider has no verified address
+	// for them. Accounts are matched by address, so such a sign-in is refused.
+	ErrEmailNotVerified err = "no verified email address"
+	// ErrExchange is a code the provider did not take.
+	ErrExchange err = "oauth exchange"
+	// ErrRead is an answer of the provider's that could not be read.
+	ErrRead err = "could not be read"
+	// ErrSettings is a provider nobody could sign in with.
+	ErrSettings err = "is not valid"
+)

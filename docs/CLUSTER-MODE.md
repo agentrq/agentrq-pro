@@ -81,6 +81,9 @@ under Storage, Skills, Pano and Hooks under Features. See
 - **Trusted proxies** naming the cluster proxy's hosts:
   `AGENTRQ_TRUSTED_PROXIES`, or /admin/config, Network. An instance
   believes what the proxy tells it only from those addresses.
+- **Sign-in** needs nothing more: one instance can finish a sign-in another
+  started. Turned on or changed on /admin/config, it takes effect as each
+  instance restarts.
 - **SSL off** (`AGENTRQ_SSL_ENABLED=false`). TLS ends in front of the
   instances. The auth cookie stays Secure: `app.cookieSecure`
   (`AGENTRQ_COOKIE_SECURE`), left unset, is on in cluster mode.
