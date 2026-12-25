@@ -44,8 +44,7 @@ func (r *Repo) MarkStart(ctx context.Context, at time.Time) error {
 // MoveWorkspaceIDs moves the team rows, and the team log's targets, by the
 // workspace id resets, oldest first, in tx. Moving again changes nothing.
 func MoveWorkspaceIDs(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
-	_, err := workspaceid.Columns(tx, resets, teammodel.Models()...)
-	return err
+	return workspaceid.Columns(tx, resets, teammodel.Models()...)
 }
 
 // SharedWorkspaceOwners are the accounts with a workspace shared with a

@@ -60,32 +60,39 @@ func Latest(resets []addon.WorkspaceIDReset) map[int64]int64 {
 	return now
 }
 
+// Held are the ids in a table's column that a reset replaced, by now, the
+// Latest ids. The column is read once, however long the log.
+func Held(tx *gorm.DB, table, column string, now map[int64]int64) ([]int64, error) {
+	var ids []int64
+	if err := tx.Table(table).Where(column+" <> 0").Distinct().Pluck(column, &ids).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(ids, func(id int64) bool { _, reset := now[id]; return !reset }), nil
+}
+
 // Columns moves every column of the models' tables that names a workspace
-// (IsWorkspace) to the id the workspace has now, and answers the ids it
-// moved rows to. A column is read once, however long the log: only an id a
-// row still holds is moved.
+// (IsWorkspace) to the id the workspace has now.
 //
 // Where a unique index has a row of a later id already, as when its owner
 // shared it again, that one stays: it was made after the reset, so its
 // settings, such as tasks held back, are the owner's last word.
-func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int64, error) {
+func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) error {
 	now := Latest(resets)
-	var moved []int64
 	for _, m := range models {
 		s, err := accountid.Schema(tx, m)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, f := range s.Fields {
 			if !IsWorkspace(f) {
 				continue
 			}
-			var held []int64
-			if err := tx.Table(s.Table).Where(f.DBName+" <> 0").Distinct().Pluck(f.DBName, &held).Error; err != nil {
-				return nil, err
+			ids, err := Held(tx, s.Table, f.DBName, now)
+			if err != nil {
+				return err
 			}
-			holds := make(map[int64]bool, len(held))
-			for _, id := range held {
+			holds := make(map[int64]bool, len(ids))
+			for _, id := range ids {
 				holds[id] = true
 			}
 			// The last id first, so of one reset twice its row stays.
@@ -93,17 +100,13 @@ func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int
 				if !holds[r.OldID] {
 					continue
 				}
-				to := now[r.OldID]
-				if err := accountid.MoveField(tx, s, f, r.OldID, to, accountid.KeepNew); err != nil {
-					return nil, err
-				}
-				if !slices.Contains(moved, to) {
-					moved = append(moved, to)
+				if err := accountid.MoveField(tx, s, f, r.OldID, now[r.OldID], accountid.KeepNew); err != nil {
+					return err
 				}
 			}
 		}
 	}
-	return moved, nil
+	return nil
 }
 
 // IsWorkspace is whether a field names an account's workspace: a stored

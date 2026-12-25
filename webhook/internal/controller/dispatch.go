@@ -125,33 +125,50 @@ func (h *hookCache) forget(workspaceID int64) {
 }
 
 // loadHooks reads the entry of the workspace an event happened in, by the id
-// it has now: a reset may have moved its webhooks while the event waited.
+// it has now: a reset may have moved its webhooks while the event waited,
+// or as they were read here, which reads them again.
 func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
+	e, moved, err := c.readHooks(ctx, workspaceID)
+	if moved {
+		e, _, err = c.readHooks(ctx, workspaceID)
+	}
+	return e, err
+}
+
+// readHooks is loadHooks once, and true when a workspace it had read was
+// gone before its webhooks were: reset, or deleted.
+func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEntry, bool, error) {
 	ws, err := c.host.Workspace(ctx, workspaceID)
 	if isNotFound(err) {
 		resets, err2 := c.host.WorkspaceIDResets(ctx, time.Time{})
 		if err2 != nil {
-			return cacheEntry{}, err2
+			return cacheEntry{}, false, err2
 		}
 		if now, ok := workspaceid.Latest(resets)[workspaceID]; ok {
 			workspaceID = now
 			ws, err = c.host.Workspace(ctx, workspaceID)
 		}
 	}
+	deleted := isNotFound(err)
 	switch {
-	case isNotFound(err):
-		// Deleted: its webhooks stay until they are sent workspace.deleted.
+	case deleted:
+		// Its webhooks stay until they are sent workspace.deleted.
 		ws = addon.Workspace{ID: workspaceID}
 	case err != nil:
-		return cacheEntry{}, err
+		return cacheEntry{}, false, err
 	case ws.ForkOfID != 0:
 		if ws, err = c.host.Workspace(ctx, ws.ForkOfID); err != nil {
-			return cacheEntry{}, err
+			return cacheEntry{}, isNotFound(err), err
 		}
 	}
 	rows, err := c.repo.ListWebhooks(ctx, ws.ID)
 	if err != nil {
-		return cacheEntry{}, err
+		return cacheEntry{}, false, err
+	}
+	if len(rows) == 0 && !deleted {
+		if _, err := c.host.Workspace(ctx, ws.ID); err != nil {
+			return cacheEntry{}, isNotFound(err), err
+		}
 	}
 	e := cacheEntry{ws: ws, in: workspaceID}
 	for _, w := range rows {
@@ -162,7 +179,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		_ = json.Unmarshal([]byte(w.Events), &list) // written by apply, a JSON list
 		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(list)})
 	}
-	return e, nil
+	return e, false, nil
 }
 
 // subscribe reads the server's events, for the dispatchers.
@@ -217,6 +234,9 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	}
 	if entry.ws.ID != entry.in {
 		data["forkId"] = idString(entry.in)
+	}
+	if ev.Resource == "workspace" && ev.ResourceID == wsID {
+		ev.ResourceID = entry.in
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)

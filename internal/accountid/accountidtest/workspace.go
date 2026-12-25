@@ -64,20 +64,28 @@ func (r WorkspaceReset) OnEveryServer(t *testing.T) {
 						must(t, s.DB().Exec(replaceInJSON).Error)
 					}
 				})
-				var now struct{ ID string }
+				var now int64
 				t.Run("the reset", func(t *testing.T) {
 					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
 					code, body := s.Call(r.User, http.MethodPost, "/workspaces/"+monoflake.ID(r.Workspace).String()+"/reset-id", "")
-					if code != http.StatusOK {
-						t.Fatalf("the reset answered %d %s", code, body)
-					}
-					must(t, json.Unmarshal([]byte(body), &now))
+					id, err := newID(code, body)
+					must(t, err)
+					now = id
 					forget(t, s)
 				})
 				t.Run("the next start", func(t *testing.T) {
-					r.After(t, servertest.Start(t, servertest.Options{AddOns: r.AddOns, Config: config}), monoflake.IDFromBase62(now.ID).Int64())
+					r.After(t, servertest.Start(t, servertest.Options{AddOns: r.AddOns, Config: config}), now)
 				})
 			})
 		})
 	}
+}
+
+// newID is the id the reset answered, or what it answered instead.
+func newID(code int, body string) (int64, error) {
+	var to struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &to); err != nil || code != http.StatusOK {
+		return 0, fmt.Errorf("the reset answered %d %s", code, body)
+	}
+	return monoflake.IDFromBase62(to.ID).Int64(), nil
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,11 +96,9 @@ func TestColumns(t *testing.T) {
 	}
 	resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}, {OldID: 300, NewID: 301}, {OldID: 101, NewID: 102}, {OldID: 7, NewID: 8}}
 	want := "2:102/0 3:102/0 4:200/0 5:301/300 7:102/0 e1:102 e2:102 e3:0 e4:none"
-	for i, moved := range [][]int64{{102, 301}, nil} {
-		got, err := Columns(db, resets, &place{}, &entry{})
-		slices.Sort(got)
-		if err != nil || !slices.Equal(got, moved) {
-			t.Errorf("run %d moved rows to %v, %v; want %v", i, got, err, moved)
+	for i := range 2 {
+		if err := Columns(db, resets, &place{}, &entry{}); err != nil {
+			t.Fatal(err)
 		}
 		if all := rows(t, db); all != want {
 			t.Errorf("after run %d the rows are %s, want %s", i, all, want)
@@ -129,7 +126,7 @@ func TestColumnsFails(t *testing.T) {
 		if err := errors.Join(db.Create(&place{ID: 1, WorkspaceID: 100}).Error, c.on(db, func(tx *gorm.DB) { _ = tx.AddError(errDown) })); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Columns(db, resets, c.model); err == nil || (name != "no model" && !errors.Is(err, errDown)) {
+		if err := Columns(db, resets, c.model); err == nil || (name != "no model" && !errors.Is(err, errDown)) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -168,8 +165,7 @@ func TestCatchUp(t *testing.T) {
 		}
 		err := CatchUp(context.Background(), h, func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
 			calls++
-			_, err := Columns(tx, resets, &place{})
-			return errors.Join(err, c.move)
+			return errors.Join(Columns(tx, resets, &place{}), c.move)
 		})
 		var p place
 		if e := db.First(&p, 1).Error; e != nil {

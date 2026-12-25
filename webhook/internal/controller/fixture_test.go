@@ -208,17 +208,19 @@ type host struct {
 	wsErr      error
 	resets     []addon.WorkspaceIDReset
 	resetsErr  error
-	events     chan addon.Event
-	eventsErr  error
-	snapErr    error
-	snapEmpty  bool
-	snapBad    bool
-	sealErr    error
-	emailErr   error
-	emails     []email
-	counts     []addon.Count
-	n          int64
-	options    []addon.HTTPOptions
+	// next runs once, after the next workspace read.
+	next      func(h *host)
+	events    chan addon.Event
+	eventsErr error
+	snapErr   error
+	snapEmpty bool
+	snapBad   bool
+	sealErr   error
+	emailErr  error
+	emails    []email
+	counts    []addon.Count
+	n         int64
+	options   []addon.HTTPOptions
 }
 
 func newHost() *host {
@@ -277,6 +279,10 @@ func (h *host) addon() addon.Host {
 				return addon.Workspace{}, h.wsErr
 			}
 			w, ok := h.workspaces[id]
+			if next := h.next; next != nil {
+				h.next = nil
+				next(h)
+			}
 			if !ok {
 				return addon.Workspace{}, addon.ErrNotFound
 			}

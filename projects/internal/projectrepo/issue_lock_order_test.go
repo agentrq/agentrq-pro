@@ -15,6 +15,8 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // holdThenTry holds the row id of table in a transaction, starts call, and
@@ -214,6 +216,25 @@ func TestIssueLockOrderUnderConcurrency(t *testing.T) {
 			}
 			return nil
 		},
+		// The catch-up on workspace id resets, in a server starting beside
+		// another: the tasks of a workspace that leaves, the projects, then
+		// the issues in id order.
+		"a catch-up, the task before the issue": func(t *testing.T, g issueRig) error {
+			iss := g.issue(t, g.p.ID, "Made by it", nil)
+			task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+			return holdThenTry(t, g.db, "tasks", task.ID, "addon_projects_issues", iss.ID, resetSince(t, g, true))
+		},
+		"a catch-up, the project before the issue": func(t *testing.T, g issueRig) error {
+			iss := g.issue(t, g.p.ID, "Made by it", nil)
+			return holdThenTry(t, g.db, "addon_projects_projects", g.p.ID, "addon_projects_issues", iss.ID, resetSince(t, g, false))
+		},
+		"a catch-up, issues in id order": func(t *testing.T, g issueRig) error {
+			first, second := g.issue(t, g.p.ID, "First", nil), g.issue(t, g.p.ID, "Second", nil)
+			// Written again, the first comes last in the table.
+			move := resetSince(t, g, false)
+			g.db.Model(&projectmodel.Issue{}).Where("id = ?", first.ID).UpdateColumn("title", "First, again")
+			return holdThenTry(t, g.db, "addon_projects_issues", first.ID, "addon_projects_issues", second.ID, move)
+		},
 		// issue: one deleted meanwhile is not found.
 		"a delete, the issue deleted": func(t *testing.T, g issueRig) error {
 			iss := g.issue(t, g.p.ID, "Twice", nil)
@@ -235,6 +256,33 @@ func TestIssueLockOrderUnderConcurrency(t *testing.T) {
 					t.Error(err)
 				}
 			})
+		})
+	}
+}
+
+// resetSince puts every row back under an id pjBackend had before a reset,
+// its agent the maker of each project and issue, archives it when it is to
+// leave, and answers the catch-up on that reset.
+func resetSince(t *testing.T, g issueRig, leaves bool) func() error {
+	t.Helper()
+	const old = int64(9001)
+	for _, err := range []error{
+		g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error,
+		g.db.Model(&projectmodel.Project{}).Where("1 = 1").UpdateColumn("created_by_workspace_id", old).Error,
+		g.db.Model(&projectmodel.Issue{}).Where("1 = 1").UpdateColumn("created_by_workspace_id", old).Error,
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if leaves {
+		if err := g.db.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() error {
+		return g.db.Transaction(func(tx *gorm.DB) error {
+			return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: old, NewID: pjBackend}})
 		})
 	}
 }

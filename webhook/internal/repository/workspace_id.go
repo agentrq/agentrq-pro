@@ -23,6 +23,5 @@ func MoveWorkspaceID(tx *gorm.DB, _, oldID, newID int64) error {
 // first, in tx: those a server without the add-on made. Moving again
 // changes nothing.
 func MoveWorkspaceIDs(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
-	_, err := workspaceid.Columns(tx, resets, model.Models()...)
-	return err
+	return workspaceid.Columns(tx, resets, model.Models()...)
 }

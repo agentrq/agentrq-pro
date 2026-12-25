@@ -114,31 +114,37 @@ func TestMoveWorkspaceIDsFreesTheIssuesOfOneNoLongerRead(t *testing.T) {
 // Each part of it failing fails it, and leaves every row as it was.
 func TestMoveWorkspaceIDsPassesOnWhatFails(t *testing.T) {
 	const old = int64(9001)
-	for _, c := range []struct{ op, table string }{
-		{"query", "addon_projects_project_workspaces"},
-		{"delete", "addon_projects_issue_tasks"}, {"delete", "addon_projects_project_workspaces"},
+	for _, c := range []struct {
+		op, table string
+		skip      int
+	}{
+		{"query", "addon_projects_project_workspaces", 0}, // the ids it holds
+		{"query", "addon_projects_project_workspaces", 1}, // the places by them
+		{"query", "workspace_shares", 0},
+		{"query", "tasks", 0},
+		{"query", "addon_projects_projects", 0}, // the ids it holds
+		{"query", "addon_projects_issues", 1},   // held
+		{"update", "addon_projects_issues", 0},
+		{"delete", "addon_projects_issue_tasks", 0}, {"delete", "addon_projects_project_workspaces", 1}, // after the later place's
 	} {
 		forEachIssueDB(t, func(t *testing.T, g issueRig) {
 			iss := g.issue(t, g.p.ID, "Own", nil)
 			task := g.mustWorkOn(t, context.Background(), iss.ID, pjBackend, pjAlice)
 			for _, err := range []error{
 				g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error,
+				g.db.Model(&projectmodel.Issue{}).Where("id = ?", iss.ID).UpdateColumn("created_by_workspace_id", old).Error,
 				g.db.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error,
 			} {
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			skip := 0
-			if c.op == "query" {
-				skip = 1 // the ids it holds are read first, then the places left
-			}
-			failTeamStatement(t, g.db, c.op, c.table, skip)
+			failTeamStatement(t, g.db, c.op, c.table, c.skip)
 			err := g.db.Transaction(func(tx *gorm.DB) error {
 				return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: old, NewID: pjBackend}})
 			})
 			if !errors.Is(err, errTeamDB) || g.taskIssue(task.ID) != iss.ID {
-				t.Errorf("%s of %s failing: %v, and the task works on %d", c.op, c.table, err, g.taskIssue(task.ID))
+				t.Errorf("%s %d of %s failing: %v, and the task works on %d", c.op, c.skip, c.table, err, g.taskIssue(task.ID))
 			}
 		})
 	}

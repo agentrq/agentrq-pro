@@ -124,14 +124,63 @@ func TestAnEventFromBeforeAResetIsSent(t *testing.T) {
 		if c.gone {
 			f.host.remove(wsID)
 		}
-		if err := f.c.dispatch(ctx, addon.Event{Type: "task.created", WorkspaceID: c.was, Resource: "task", ResourceID: 55}); err != nil {
+		// What the event is about is the workspace itself, or a task.
+		in := c.wantWS
+		if c.wantIn != "" {
+			in = c.wantIn
+		}
+		for _, ev := range []struct {
+			event addon.Event
+			about string
+		}{
+			{addon.Event{Type: "task.created", Resource: "task", ResourceID: 55}, idString(55)},
+			{addon.Event{Type: "workspace.updated", Resource: "workspace", ResourceID: c.was}, in},
+		} {
+			ev.event.WorkspaceID = c.was
+			if err := f.c.dispatch(ctx, ev.event); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
+			fork, _ := data["forkId"].(string)
+			if data == nil || data["workspaceId"] != c.wantWS || fork != c.wantIn || data["resourceId"] != ev.about {
+				t.Errorf("%s, %s: queued %v", c.name, ev.event.Type, data)
+			}
+		}
+	}
+}
+
+// A reset between the reads of an event's workspace and of its webhooks, or
+// of its parent, loses it nothing: they are read again.
+func TestAnEventIsSentThoughItsWorkspaceIsResetMeanwhile(t *testing.T) {
+	const old = int64(9001)
+	for _, from := range []int64{old, forkID} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) {
+			now := h.workspaces[wsID]
+			fork := h.workspaces[forkID]
+			delete(h.workspaces, wsID)
+			h.workspaces[old] = addon.Workspace{ID: old, UserID: owner, Name: now.Name}
+			h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: old}
+			h.next = func(h *host) {
+				delete(h.workspaces, old)
+				h.workspaces[wsID], h.workspaces[forkID] = now, fork
+				h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: wsID}}
+			}
+		})
+		if err := f.c.dispatch(ctx, addon.Event{Type: "task.created", WorkspaceID: from, Resource: "task", ResourceID: 55}); err != nil {
 			t.Fatal(err)
 		}
-		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
-		fork, _ := data["forkId"].(string)
-		if data == nil || data["workspaceId"] != c.wantWS || fork != c.wantIn {
-			t.Errorf("%s: queued %v", c.name, data)
+		if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(wsID) {
+			t.Errorf("from %d: queued %v", from, data)
 		}
+	}
+	// A server that cannot say whether it was reset does not take it for
+	// one without webhooks.
+	f := setup(t)
+	f.host.set(func(h *host) { h.next = func(h *host) { h.wsErr = errDown } })
+	if err := f.c.dispatch(context.Background(), addon.Event{Type: "task.created", WorkspaceID: wsID}); !errors.Is(err, errDown) {
+		t.Errorf("err = %v", err)
 	}
 }
 
