@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -40,20 +41,11 @@ func (r *Repo) MarkStart(ctx context.Context, at time.Time) error {
 		UpdateColumn("caught_up_at", at).Error
 }
 
-// MoveWorkspaceIDs moves the team rows by each reset, in the order given,
-// in one transaction. A reset whose rows moved already moves nothing.
-func (r *Repo) MoveWorkspaceIDs(ctx context.Context, resets []addon.WorkspaceIDReset) error {
-	if len(resets) == 0 {
-		return nil
-	}
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, x := range resets {
-			if err := MoveWorkspaceID(tx, x.OldID, x.NewID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+// MoveWorkspaceIDs moves the team rows, and the team log's targets, by the
+// workspace id resets, oldest first, in tx. Moving again changes nothing.
+func MoveWorkspaceIDs(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
+	_, err := workspaceid.Columns(tx, resets, teammodel.Models()...)
+	return err
 }
 
 // SharedWorkspaceOwners are the accounts with a workspace shared with a

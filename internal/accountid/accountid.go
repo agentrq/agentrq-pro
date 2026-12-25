@@ -90,18 +90,24 @@ func Columns(models ...any) Step {
 				if !IsAccount(f) {
 					continue
 				}
-				for _, key := range UniqueWith(s, f) {
-					if err := keepOlder(tx, s.Table, f.DBName, key, oldID, newID); err != nil {
-						return err
-					}
-				}
-				if err := moveColumn(tx.Table(s.Table), f.DBName, oldID, newID); err != nil {
+				if err := MoveField(tx, s, f, oldID, newID); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
+}
+
+// MoveField moves the id oldID in f's column of s's table to newID. Of two
+// rows that would then be one under a unique index, the older one stays.
+func MoveField(tx *gorm.DB, s *schema.Schema, f *schema.Field, oldID, newID int64) error {
+	for _, key := range UniqueWith(s, f) {
+		if err := keepOlder(tx, s.Table, f.DBName, key, oldID, newID); err != nil {
+			return err
+		}
+	}
+	return moveColumn(tx.Table(s.Table), f.DBName, oldID, newID)
 }
 
 // Values moves the account ids in columns of m's table that hold one only

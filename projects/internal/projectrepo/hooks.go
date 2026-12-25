@@ -140,7 +140,8 @@ func TeamHooks(slot *HookSlot) teams.Hooks {
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropPanoDocLinks(tx, teamID, docID) })
 		},
-		AccountIDReset: MoveAccountID,
+		AccountIDReset:    MoveAccountID,
+		WorkspaceIDResets: MoveWorkspaceIDs,
 	}
 }
 

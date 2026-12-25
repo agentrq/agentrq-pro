@@ -86,6 +86,24 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   the other is deleted: a membership, or a memory left out, says the same
   twice. An account in a new unique index must be as safe to drop.
 
+## A workspace whose id is reset (`teamrepo/start.go`, `internal/workspaceid`)
+
+- **Its owner can reset it at any time**, and Teams' rows move in the
+  `WorkspaceIDReset` hook, on or off. Those reset on a server without Teams
+  are caught up on in each build, by the whole log and to the last id each
+  has now, then the add-ons' on Teams in the same transaction
+  (`Hooks.WorkspaceIDResets`), as they read its shares. In `Build`, as an
+  account's are.
+- **A column that names a workspace is called `...WorkspaceID`**, and moves by
+  that alone; `...TeamWorkspaceID` is a team workspace, whose id never changes.
+
+## Its tests
+
+- **Read the log with `internal/logtest`, never by setting `zlog.Logger`.** A
+  server stopped by an earlier test may still be logging, so setting it is a
+  data race that fails whichever test runs, now and then. A test refuses it
+  in every package whose tests start a server.
+
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 
 - **Another add-on reads and writes Teams' rows through `api.go` only, in its own transaction**: `Member`, `LockTeam` (the team's row, version unmoved), `SharePanoDoc`, and the queries `Members`, `Teams`, `WorkspaceShares`, `TeamWorkspaces` and `PanoDocShares`, each selecting the columns it names. Its SQL names none of the `addon_teams_*` tables, so a change to them changes these and nothing of the other add-on's. Name nothing of that add-on's here, but its license key.

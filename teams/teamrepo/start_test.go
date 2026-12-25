@@ -7,6 +7,7 @@ package teamrepo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -49,8 +50,10 @@ func TestStartsFailWithTheirStatements(t *testing.T) {
 			return err
 		}},
 		{"recording a start", "create", "addon_teams_starts", func(r *Repo) error { return r.MarkStart(ctx, teamT0) }},
-		{"moving the team rows", "update", "addon_teams_memory_exclusions", func(r *Repo) error {
-			return r.MoveWorkspaceIDs(ctx, []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}})
+		{"moving the team rows", "query", "addon_teams_memory_exclusions", func(r *Repo) error {
+			return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+				return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}})
+			})
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -70,21 +73,24 @@ func TestStartsFailWithTheirStatements(t *testing.T) {
 	}
 }
 
-// The resets move the team rows in the order given, once: moving them again,
-// or by none, changes nothing.
+// The resets move every team row that names a workspace, and the log's
+// targets, to the last id it was given, once: again changes nothing.
 func TestMovingTheTeamRowsByTheResets(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-		ctx := context.Background()
-		if err := db.Create(&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := r.MoveWorkspaceIDs(ctx, nil); err != nil || countTeamRows(db, &teammodel.WorkspaceShare{}, "workspace_id = 100") != 1 {
-			t.Errorf("no reset moved the share, or failed: %v", err)
-		}
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		hookWorkspaceRows(t, db, 100, 200)
 		resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}, {OldID: 101, NewID: 102, UserID: 10}}
 		for range 2 {
-			if err := r.MoveWorkspaceIDs(ctx, resets); err != nil || countTeamRows(db, &teammodel.WorkspaceShare{}, "workspace_id = 102") != 1 {
-				t.Errorf("the share is not on the last id: %v", err)
+			if err := db.Transaction(func(tx *gorm.DB) error { return MoveWorkspaceIDs(tx, resets) }); err != nil {
+				t.Fatal(err)
+			}
+			for id, want := range map[int64]string{100: "[0 0 0]", 101: "[0 0 0]", 102: "[1 1 1]", 200: "[1 1 1]"} {
+				if got := fmt.Sprint(hookRowsOf(db, id)); got != want {
+					t.Errorf("workspace %d has the rows %s, want %s", id, got, want)
+				}
+			}
+			var targets []int64
+			if err := db.Model(&teammodel.TeamManagementActivity{}).Where("target_workspace_id IS NOT NULL").Order("id").Pluck("target_workspace_id", &targets).Error; err != nil || !slices.Equal(targets, []int64{102, 200}) {
+				t.Errorf("the team log targets %v, %v", targets, err)
 			}
 		}
 	})

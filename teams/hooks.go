@@ -53,6 +53,12 @@ type Hooks struct {
 	// runs again each time. One made with the add-ons linked is the
 	// server's addon.Hooks.AccountIDReset.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
+	// WorkspaceIDResets runs as Teams is built, once Teams' rows moved, with
+	// every workspace id reset the server logged, oldest first, for the same
+	// reason: those made without the add-ons linked ran no hook. The same
+	// resets run again each time. One made with the add-ons linked is the
+	// server's addon.Hooks.WorkspaceIDReset.
+	WorkspaceIDResets func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error
 }
 
 // added are the hooks other add-ons added, in the order they added them.
@@ -129,6 +135,16 @@ func moveAccountID(tx *gorm.DB, oldID, newID int64) error {
 	}
 	return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.AccountIDReset },
 		func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })
+}
+
+// moveWorkspaceIDs moves the rows of Teams, then those of the add-ons on it,
+// by the workspace id resets.
+func moveWorkspaceIDs(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
+	if err := teamrepo.MoveWorkspaceIDs(tx, resets); err != nil {
+		return err
+	}
+	return runHooks(func(h Hooks) func(*gorm.DB, []addon.WorkspaceIDReset) error { return h.WorkspaceIDResets },
+		func(f func(*gorm.DB, []addon.WorkspaceIDReset) error) error { return f(tx, resets) })
 }
 
 // serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),
