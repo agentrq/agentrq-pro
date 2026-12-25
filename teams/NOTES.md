@@ -75,7 +75,9 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **The server moves root's account to id 1, and Teams' rows go with it**, in
   the `AccountIDReset` hook, in the server's own transaction, on or off. A
   server without Teams runs no hook, so each start moves them by the server's
-  whole log of resets too: moving a row moved already changes nothing.
+  whole log of resets too: moving a row moved already changes nothing. The
+  add-ons on Teams move with it (`Hooks.AccountIDReset`), as one that is off
+  has no start.
 - **A column that names an account is called `...UserID` or `...By`**, and
   moves by that alone. An id or text called anything else fails
   `TestEveryAccountColumnMoves` until it says what it holds.

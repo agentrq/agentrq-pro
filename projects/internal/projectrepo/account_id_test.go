@@ -51,3 +51,33 @@ func TestMoveAccountID(t *testing.T) {
 		}
 	})
 }
+
+// Projects off, Teams' start moves its rows too, so root leaving a team
+// after its reset takes its part of the projects, and leads none of them
+// once Projects is on.
+func TestARootThatLeavesATeamWhileProjectsIsOffLeadsNothing(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ testRepo) {
+		const was, now, team = int64(9001), int64(9002), int64(9010)
+		if err := errors.Join(
+			db.Create(&projectmodel.Project{ID: 9020, TeamID: team, Name: "a", NameKey: "a", LeadUserID: was, CreatedByUserID: was}).Error,
+			db.Create(&projectmodel.ProjectWorkspace{ID: 9030, TeamID: team, ProjectID: 9020, WorkspaceID: 9100, UserID: was}).Error,
+		); err != nil {
+			t.Fatal(err)
+		}
+		off := TeamHooks(&HookSlot{})
+		if err := db.Transaction(func(tx *gorm.DB) error { return off.AccountIDReset(tx, was, now) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error { return off.MemberLeaving(tx, team, now, now, teamT0) }); err != nil {
+			t.Fatal(err)
+		}
+		var p projectmodel.Project
+		var places int64
+		if err := errors.Join(db.First(&p, 9020).Error, db.Model(&projectmodel.ProjectWorkspace{}).Where("team_id = ?", team).Count(&places).Error); err != nil {
+			t.Fatal(err)
+		}
+		if p.LeadUserID != 0 || places != 0 {
+			t.Errorf("out of the team, root leads its project as %d, with %d workspaces on it", p.LeadUserID, places)
+		}
+	})
+}

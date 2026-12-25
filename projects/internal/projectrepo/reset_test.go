@@ -25,8 +25,9 @@ const (
 )
 
 // A workspace's reset moves what its agent created and changed in any
-// team, and leaves another account's rows naming the same id; its place
-// on projects moves with the core's tables.
+// team, and its place on projects, whichever account the rows name: while
+// the add-on is off, they may still name root by the id it had
+// (MoveAccountID). Another workspace's rows stay.
 func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "r.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
@@ -37,17 +38,17 @@ func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
 	}
 	for _, r := range []any{
 		&projectmodel.Project{ID: 1, TeamID: 1, Name: "a", CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&projectmodel.Project{ID: 2, TeamID: 1, Name: "b", CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
+		&projectmodel.Project{ID: 2, TeamID: 1, Name: "b", CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld + 1},
 		&projectmodel.ProjectLink{ID: 1, TeamID: 1, ProjectID: 1, KeyHash: 1, UserID: rsUser, ByWorkspaceID: rsOld},
-		&projectmodel.ProjectLink{ID: 2, TeamID: 1, ProjectID: 1, KeyHash: 2, UserID: rsUser + 1, ByWorkspaceID: rsOld},
+		&projectmodel.ProjectLink{ID: 2, TeamID: 1, ProjectID: 1, KeyHash: 2, UserID: rsUser + 1, ByWorkspaceID: rsOld + 1},
 		&projectmodel.Issue{ID: 1, TeamID: 1, Number: 1, ProjectID: 1, Title: "a", CreatorUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&projectmodel.Issue{ID: 2, TeamID: 1, Number: 2, ProjectID: 1, Title: "b", CreatorUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
+		&projectmodel.Issue{ID: 2, TeamID: 1, Number: 2, ProjectID: 1, Title: "b", CreatorUserID: rsUser + 1, CreatedByWorkspaceID: rsOld + 1},
 		&projectmodel.IssueActivity{ID: 1, TeamID: 1, IssueID: 1, ActorUserID: rsUser, ByWorkspaceID: rsOld},
-		&projectmodel.IssueActivity{ID: 2, TeamID: 1, IssueID: 1, ActorUserID: rsUser + 1, ByWorkspaceID: rsOld},
+		&projectmodel.IssueActivity{ID: 2, TeamID: 1, IssueID: 1, ActorUserID: rsUser + 1, ByWorkspaceID: rsOld + 1},
 		&projectmodel.IssueLink{ID: 1, TeamID: 1, IssueID: 1, KeyHash: 1, AddedByUserID: rsUser, ByWorkspaceID: rsOld},
-		&projectmodel.IssueLink{ID: 2, TeamID: 1, IssueID: 1, KeyHash: 2, AddedByUserID: rsUser + 1, ByWorkspaceID: rsOld},
+		&projectmodel.IssueLink{ID: 2, TeamID: 1, IssueID: 1, KeyHash: 2, AddedByUserID: rsUser + 1, ByWorkspaceID: rsOld + 1},
 		&projectmodel.IssueBlocker{IssueID: 1, BlockerID: 2, TeamID: 1, CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&projectmodel.IssueBlocker{IssueID: 2, BlockerID: 1, TeamID: 1, CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
+		&projectmodel.IssueBlocker{IssueID: 2, BlockerID: 1, TeamID: 1, CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld + 1},
 		&projectmodel.ProjectWorkspace{ID: 1, TeamID: 1, ProjectID: 1, WorkspaceID: rsOld, UserID: rsUser},
 		&projectmodel.ProjectWorkspace{ID: 2, TeamID: 1, ProjectID: 2, WorkspaceID: rsOld + 1, UserID: rsUser + 1},
 	} {
@@ -55,7 +56,7 @@ func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
 			t.Fatalf("seed %T: %v", r, err)
 		}
 	}
-	if err := resetWorkspaceID(db, rsUser, rsOld, rsNew); err != nil {
+	if err := resetWorkspaceID(db, 1, rsOld, rsNew); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -74,7 +75,7 @@ func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
 		db.Model(c.model).Where(c.column+" = ?", rsNew).Count(&moved)
 		db.Model(c.model).Where(c.column+" IN ?", []int64{rsOld, rsOld + 1}).Count(&kept)
 		if moved != 1 || kept != 1 {
-			t.Errorf("%T: %d moved, %d kept; want the agent's one moved and another account's kept", c.model, moved, kept)
+			t.Errorf("%T: %d moved, %d kept; want the agent's one moved and another workspace's kept", c.model, moved, kept)
 		}
 	}
 }

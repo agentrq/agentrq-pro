@@ -107,7 +107,7 @@ func (w *worker) stop(ctx context.Context) error {
 // older than its first start; moving a row moved already changes nothing.
 // An account's reset id moves the same way, by the whole log at every start
 // (accountid.CatchUp), and first, so what follows names the account by the
-// id it has now.
+// id it has now. The rows of the add-ons on Teams move with them, on or off.
 // The first start also marks the Git Sync of every account with a shared
 // workspace changed, so each push sends what Teams now gives it, as a push
 // sends only what changed since the last.
@@ -117,7 +117,7 @@ func (w *worker) catchUp(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the last start: %w", err)
 	}
-	if err := accountid.CatchUp(ctx, w.h, teamrepo.MoveAccountID); err != nil {
+	if err := accountid.CatchUp(ctx, w.h, moveAccountID); err != nil {
 		return err
 	}
 	resets, err := w.h.WorkspaceIDResets(ctx, since)
