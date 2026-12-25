@@ -93,7 +93,8 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   are caught up on in each build, by the whole log and to the last id each
   has now, then the add-ons' on Teams in the same transaction
   (`Hooks.WorkspaceIDResets`), as they read its shares. In `Build`, as an
-  account's are.
+  account's are. Where a row of the later id is there already, as when its
+  owner shared it again, that one stays: what it holds back is their last word.
 - **A column that names a workspace is called `...WorkspaceID`**, and moves by
   that alone; `...TeamWorkspaceID` is a team workspace, whose id never changes.
 

@@ -96,6 +96,32 @@ func TestMovingTheTeamRowsByTheResets(t *testing.T) {
 	})
 }
 
+// A workspace its owner shared again after the reset keeps that share, with
+// the tasks and memory they held back, not the open one from before.
+func TestAShareMadeAfterTheResetKeepsWhatItHoldsBack(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		for _, row := range []any{
+			&teammodel.WorkspaceShare{ID: 901, TeamID: 91, WorkspaceID: 9100, UserID: 10, CreatedAt: teamT0},
+			&teammodel.WorkspaceShare{ID: 902, TeamID: 91, WorkspaceID: 9101, UserID: 10, CreatedAt: teamT0.Add(time.Hour), HideTasks: true, HideMemory: true},
+			&teammodel.WorkspaceShare{ID: 903, TeamID: 92, WorkspaceID: 9100, UserID: 10, CreatedAt: teamT0},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: 9100, NewID: 9101, UserID: 10}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var got []teammodel.WorkspaceShare
+		if err := db.Where("team_id IN ?", []int64{91, 92}).Order("id").Find(&got).Error; err != nil || len(got) != 2 ||
+			got[0].ID != 902 || !got[0].HideTasks || !got[0].HideMemory || got[1].ID != 903 || got[1].WorkspaceID != 9101 {
+			t.Errorf("shared are %+v, %v", got, err)
+		}
+	})
+}
+
 // Whoever shares a workspace is named once, however many they share.
 func TestTheOwnersOfSharedWorkspaces(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {

@@ -7,13 +7,16 @@ package projectrepo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -46,23 +49,97 @@ func TestMoveWorkspaceIDs(t *testing.T) {
 				t.Fatal(err)
 			}
 			var ids []int64
-			if err := db.Model(&projectmodel.ProjectWorkspace{}).Where("project_id = ?", p.ID).Order("id").Pluck("id", &ids).Error; err != nil || !slices.Equal(ids, []int64{1, 3}) {
-				t.Errorf("on the project are the places %v (%v), want the first and Bob's", ids, err)
+			if err := db.Model(&projectmodel.ProjectWorkspace{}).Where("project_id = ?", p.ID).Order("id").Pluck("id", &ids).Error; err != nil || !slices.Equal(ids, []int64{2, 3}) {
+				t.Errorf("on the project are the places %v (%v), want the later and Bob's", ids, err)
 			}
 		}
 		rows, err := r.ListProjectWorkspaces(context.Background(), p.ID)
-		if err != nil || len(rows) != 2 || !slices.ContainsFunc(rows, func(w ProjectWorkspaceRow) bool { return w.ID == 1 && w.WorkspaceID == pjBackend }) {
+		if err != nil || len(rows) != 2 || !slices.ContainsFunc(rows, func(w ProjectWorkspaceRow) bool { return w.ID == 2 && w.WorkspaceID == pjBackend }) {
 			t.Errorf("the project lists %+v, %v", rows, err)
 		}
 
-		place(4, 9001, teamT0.Add(-time.Hour))
-		failTeamStatement(t, db, "delete", "addon_projects_project_workspaces", 2)
-		if err := MoveWorkspaceIDs(db, resets); !errors.Is(err, errTeamDB) {
-			t.Errorf("a place that cannot be deleted gave %v", err)
-		}
 		failTeamStatement(t, db, "query", "addon_projects_projects", 0)
 		if err := MoveWorkspaceIDs(db, resets); !errors.Is(err, errTeamDB) {
 			t.Errorf("a table that cannot be read gave %v", err)
 		}
 	})
+}
+
+// A workspace that leaves its projects at the catch-up takes its task, or
+// its fork's, off the issue it works on, as archiving it would have: the
+// issue is worked out again and is free for other work. One still shared
+// keeps working on it.
+func TestMoveWorkspaceIDsFreesTheIssuesOfOneNoLongerRead(t *testing.T) {
+	const old = int64(9001)
+	for _, c := range []struct {
+		name  string
+		since func(db *gorm.DB) error
+		stays bool
+	}{
+		{"still shared", func(*gorm.DB) error { return nil }, true},
+		{"archived", func(db *gorm.DB) error {
+			return db.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error
+		}, false},
+		{"its tasks held back", func(db *gorm.DB) error {
+			return db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", pjBackend).UpdateColumn("hide_tasks", true).Error
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			forEachIssueDB(t, func(t *testing.T, g issueRig) {
+				ctx := context.Background()
+				own, forks := g.issue(t, g.p.ID, "Own", nil), g.issue(t, g.p.ID, "Fork's", nil)
+				task, forked := g.mustWorkOn(t, ctx, own.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, forks.ID, pjFork, pjAlice)
+				if err := g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := c.since(g.db); err != nil {
+					t.Fatal(err)
+				}
+				if err := g.db.Transaction(func(tx *gorm.DB) error {
+					return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: old, NewID: pjBackend}})
+				}); err != nil {
+					t.Fatal(err)
+				}
+				for id, on := range map[int64]int64{task.ID: own.ID, forked.ID: forks.ID} {
+					unlinked := slices.Contains(g.history(on), fmt.Sprintf("%s %d>0", projectmodel.IssueActionTaskUnlinked, id))
+					if stays := g.taskIssue(id) == on; stays != c.stays || unlinked == c.stays {
+						t.Errorf("task %d works on %d, history %q", id, g.taskIssue(id), g.history(on))
+					}
+				}
+			})
+		})
+	}
+}
+
+// Each part of it failing fails it, and leaves every row as it was.
+func TestMoveWorkspaceIDsPassesOnWhatFails(t *testing.T) {
+	const old = int64(9001)
+	for _, c := range []struct{ op, table string }{
+		{"query", "addon_projects_project_workspaces"},
+		{"delete", "addon_projects_issue_tasks"}, {"delete", "addon_projects_project_workspaces"},
+	} {
+		forEachIssueDB(t, func(t *testing.T, g issueRig) {
+			iss := g.issue(t, g.p.ID, "Own", nil)
+			task := g.mustWorkOn(t, context.Background(), iss.ID, pjBackend, pjAlice)
+			for _, err := range []error{
+				g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error,
+				g.db.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error,
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			skip := 0
+			if c.op == "query" {
+				skip = 1 // the ids it holds are read first, then the places left
+			}
+			failTeamStatement(t, g.db, c.op, c.table, skip)
+			err := g.db.Transaction(func(tx *gorm.DB) error {
+				return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: old, NewID: pjBackend}})
+			})
+			if !errors.Is(err, errTeamDB) || g.taskIssue(task.ID) != iss.ID {
+				t.Errorf("%s of %s failing: %v, and the task works on %d", c.op, c.table, err, g.taskIssue(task.ID))
+			}
+		})
+	}
 }

@@ -206,6 +206,8 @@ type host struct {
 	mu         sync.Mutex
 	workspaces map[int64]addon.Workspace
 	wsErr      error
+	resets     []addon.WorkspaceIDReset
+	resetsErr  error
 	events     chan addon.Event
 	eventsErr  error
 	snapErr    error
@@ -279,6 +281,11 @@ func (h *host) addon() addon.Host {
 				return addon.Workspace{}, addon.ErrNotFound
 			}
 			return w, nil
+		},
+		WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.resets, h.resetsErr
 		},
 		// Events closes its channel when ctx ends, as the server's does.
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {

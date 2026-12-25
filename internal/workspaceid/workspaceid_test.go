@@ -74,8 +74,9 @@ func rows(t *testing.T, db *gorm.DB) string {
 }
 
 // A workspace reset twice moves to its last id, from either of the first;
-// one put on the project again since keeps the older place. A team
-// workspace of the same id, and every other row, stays.
+// one put on the project again since keeps the place of the later id, its
+// owner's last word. A team workspace of the same id, and every other row,
+// stays.
 func TestColumns(t *testing.T) {
 	db := openDB(t)
 	day := func(n int) time.Time { return time.Date(2026, 12, n, 9, 0, 0, 0, time.UTC) }
@@ -85,7 +86,9 @@ func TestColumns(t *testing.T) {
 		&place{ID: 2, ProjectID: 1, WorkspaceID: 102, CreatedAt: day(3)}, // again, by its new id
 		&place{ID: 3, ProjectID: 2, WorkspaceID: 101, CreatedAt: day(2)},
 		&place{ID: 4, ProjectID: 1, WorkspaceID: 200, CreatedAt: day(1)},
-		&place{ID: 5, ProjectID: 3, WorkspaceID: 300, CreatedAt: day(1)},
+		&place{ID: 5, ProjectID: 3, WorkspaceID: 300, TeamWorkspaceID: 300, CreatedAt: day(1)},
+		&place{ID: 6, ProjectID: 4, WorkspaceID: 100, CreatedAt: day(1)},
+		&place{ID: 7, ProjectID: 4, WorkspaceID: 101, CreatedAt: day(2)}, // again, between the two
 		&entry{ID: 1, ByWorkspaceID: &first}, &entry{ID: 2, ByWorkspaceID: &mid}, &entry{ID: 3, ByWorkspaceID: &none}, &entry{ID: 4},
 	} {
 		if err := db.Create(r).Error; err != nil {
@@ -93,7 +96,7 @@ func TestColumns(t *testing.T) {
 		}
 	}
 	resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}, {OldID: 300, NewID: 301}, {OldID: 101, NewID: 102}, {OldID: 7, NewID: 8}}
-	want := "1:102/100 3:102/0 4:200/0 5:301/0 e1:102 e2:102 e3:0 e4:none"
+	want := "2:102/0 3:102/0 4:200/0 5:301/300 7:102/0 e1:102 e2:102 e3:0 e4:none"
 	for i, moved := range [][]int64{{102, 301}, nil} {
 		got, err := Columns(db, resets, &place{}, &entry{})
 		slices.Sort(got)

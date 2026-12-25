@@ -68,7 +68,8 @@ them, which a member's task works on.
   (`MoveWorkspaceIDs`, `internal/workspaceid`), at each build and in Teams'
   when Projects is off: an event before `Start` would take a task moved by
   then off its issue. A workspace no longer shared with its tasks, or
-  archived, leaves its projects then, as its hook never ran.
+  archived, leaves its projects then, and its tasks their issues, as its hook
+  never ran.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.

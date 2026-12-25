@@ -101,6 +101,40 @@ func TestADeletedWorkspacesWebhooksAreSentItsDelete(t *testing.T) {
 	}
 }
 
+// An event still waiting when its workspace's id was reset is sent to the
+// webhooks the reset moved, by the ids now: its own, or its parent's for a
+// fork. So is the delete of one deleted since.
+func TestAnEventFromBeforeAResetIsSent(t *testing.T) {
+	const old, oldFork = int64(9001), int64(9002)
+	for _, c := range []struct {
+		name           string
+		was            int64
+		gone           bool
+		wantWS, wantIn string
+	}{
+		{"its own", old, false, idString(wsID), ""},
+		{"a fork's", oldFork, false, idString(wsID), idString(forkID)},
+		{"deleted since", old, true, idString(wsID), ""},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) {
+			h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: 9003}, {OldID: oldFork, NewID: forkID}, {OldID: 9003, NewID: wsID}}
+		})
+		if c.gone {
+			f.host.remove(wsID)
+		}
+		if err := f.c.dispatch(ctx, addon.Event{Type: "task.created", WorkspaceID: c.was, Resource: "task", ResourceID: 55}); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
+		fork, _ := data["forkId"].(string)
+		if data == nil || data["workspaceId"] != c.wantWS || fork != c.wantIn {
+			t.Errorf("%s: queued %v", c.name, data)
+		}
+	}
+}
+
 func TestDispatchPassesOnWhatFails(t *testing.T) {
 	ev := addon.Event{Type: "task.created", WorkspaceID: wsID, Resource: "task", ResourceID: 1}
 	f := setup(t)
@@ -122,6 +156,12 @@ func TestDispatchPassesOnWhatFails(t *testing.T) {
 	f.host.set(func(h *host) { h.wsErr = errDown })
 	if err := f.c.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
 		t.Errorf("workspace: err = %v", err)
+	}
+	f = setup(t)
+	f.host.remove(wsID)
+	f.host.set(func(h *host) { h.resetsErr = errDown })
+	if err := f.c.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
+		t.Errorf("resets: err = %v", err)
 	}
 	f = setup(t)
 	f.repo.failOn("ListWebhooks", errDown)

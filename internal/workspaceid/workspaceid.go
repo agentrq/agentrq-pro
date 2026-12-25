@@ -46,12 +46,9 @@ func CatchUp(ctx context.Context, h addon.Host, move Move) error {
 	return nil
 }
 
-// Columns moves every column of the models' tables that names a workspace
-// (IsWorkspace) to the id the workspace has now, and answers the ids it
-// moved rows to. A column is read once, however long the log: only an id a
-// row still holds is moved. Where a unique index has a row of the new id
-// already, as when somebody added the workspace again, the older one stays.
-func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int64, error) {
+// Latest is the id each workspace reset has now, by every id it had: one
+// reset twice has the last from either.
+func Latest(resets []addon.WorkspaceIDReset) map[int64]int64 {
 	now := make(map[int64]int64, len(resets))
 	for _, r := range slices.Backward(resets) {
 		id := r.NewID
@@ -60,6 +57,19 @@ func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int
 		}
 		now[r.OldID] = id
 	}
+	return now
+}
+
+// Columns moves every column of the models' tables that names a workspace
+// (IsWorkspace) to the id the workspace has now, and answers the ids it
+// moved rows to. A column is read once, however long the log: only an id a
+// row still holds is moved.
+//
+// Where a unique index has a row of a later id already, as when its owner
+// shared it again, that one stays: it was made after the reset, so its
+// settings, such as tasks held back, are the owner's last word.
+func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int64, error) {
+	now := Latest(resets)
 	var moved []int64
 	for _, m := range models {
 		s, err := accountid.Schema(tx, m)
@@ -74,12 +84,17 @@ func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) ([]int
 			if err := tx.Table(s.Table).Where(f.DBName+" <> 0").Distinct().Pluck(f.DBName, &held).Error; err != nil {
 				return nil, err
 			}
+			holds := make(map[int64]bool, len(held))
 			for _, id := range held {
-				to, ok := now[id]
-				if !ok {
+				holds[id] = true
+			}
+			// The last id first, so of one reset twice its row stays.
+			for _, r := range slices.Backward(resets) {
+				if !holds[r.OldID] {
 					continue
 				}
-				if err := accountid.MoveField(tx, s, f, id, to); err != nil {
+				to := now[r.OldID]
+				if err := accountid.MoveField(tx, s, f, r.OldID, to, accountid.KeepNew); err != nil {
 					return nil, err
 				}
 				if !slices.Contains(moved, to) {

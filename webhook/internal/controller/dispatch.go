@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
@@ -35,7 +36,9 @@ type hookEntry struct {
 // owns the webhooks (a fork's parent for a fork), only its ID when it was
 // deleted, and its webhooks that are on.
 type cacheEntry struct {
-	ws      addon.Workspace
+	ws addon.Workspace
+	// in is the workspace it happened in, by its id now.
+	in      int64
 	hooks   []hookEntry
 	expires time.Time
 }
@@ -121,9 +124,20 @@ func (h *hookCache) forget(workspaceID int64) {
 	}
 }
 
-// loadHooks reads the entry of the workspace an event happened in.
+// loadHooks reads the entry of the workspace an event happened in, by the id
+// it has now: a reset may have moved its webhooks while the event waited.
 func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
 	ws, err := c.host.Workspace(ctx, workspaceID)
+	if isNotFound(err) {
+		resets, err2 := c.host.WorkspaceIDResets(ctx, time.Time{})
+		if err2 != nil {
+			return cacheEntry{}, err2
+		}
+		if now, ok := workspaceid.Latest(resets)[workspaceID]; ok {
+			workspaceID = now
+			ws, err = c.host.Workspace(ctx, workspaceID)
+		}
+	}
 	switch {
 	case isNotFound(err):
 		// Deleted: its webhooks stay until they are sent workspace.deleted.
@@ -139,7 +153,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 	if err != nil {
 		return cacheEntry{}, err
 	}
-	e := cacheEntry{ws: ws}
+	e := cacheEntry{ws: ws, in: workspaceID}
 	for _, w := range rows {
 		if !w.Enabled {
 			continue
@@ -201,8 +215,8 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		"actor":       ev.Actor,
 		"origin":      ev.Origin,
 	}
-	if entry.ws.ID != wsID {
-		data["forkId"] = idString(wsID)
+	if entry.ws.ID != entry.in {
+		data["forkId"] = idString(entry.in)
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)
