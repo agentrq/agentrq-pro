@@ -91,6 +91,36 @@ tuned() { # tuned HOST SOMAXCONN: the app's TCP settings are the kit's, or the k
 	[ "$(appsys "$1" net.ipv4.ip_local_port_range)" = "10240 65535" ] &&
 		[ "$(appsys "$1" net.ipv4.tcp_keepalive_time)" = 120 ] && [ "$(appsys "$1" net.ipv4.tcp_fin_timeout)" = 15 ]
 }
+# moments HOST FOLDER...: the folders where a secret of the deployment is in a
+# file within 25 s, be it for a moment: a shim's file for a health check is gone
+# in milliseconds, so one search would miss it. Fails when it could not look.
+moments() {
+	local h=$1
+	shift
+	on "$h" "cat >/run/e2e-moments.py && python3 /run/e2e-moments.py $*" <<'EOF'
+import os, sys, time
+with open("/srv/agentrq-rp-pro/deploy/secrets.env") as f:
+    pairs = [l.rstrip("\n").split("=", 1) for l in f if "=" in l and l[0] != "#"]
+secrets = [v.encode() for _, v in pairs if len(v) >= 16]
+if not secrets:
+    sys.exit("no secret to look for")
+hits, end = set(), time.time() + 25
+while time.time() < end:
+    for folder in sys.argv[1:]:
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            try:
+                with open(os.path.join(folder, name), "rb") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if any(s in text for s in secrets):
+                hits.add(folder)
+print(" ".join(sorted(hits)))
+EOF
+}
+# in_memory HOST: the health checks' files are seen in memory (so the watch
+# works), and not in the folders on the disk.
+in_memory() { [ "$(moments "$1" /tmp /var/tmp /run/agentrq-containerd)" = /run/agentrq-containerd ]; }
 # unlisted HOST: a port the firewall does not list is closed from outside,
 # and open on the host itself (the control).
 unlisted() {
@@ -264,11 +294,21 @@ s3secret=$SK
 on leader 'docker logs agentrq-app-1 2>&1; docker logs agentrq-cert-1 2>&1' >"$OUT/leader-app.log" 2>&1
 check "leader: no secret in the logs" bash -c "! grep -qF -e '$secret' -e '$s3secret' -e '$(head -c 40 "$LICENCE")' '$OUT/leader-app.log'"
 check "leader: no secret on the host's disk" on leader "! grep -rqsF -e '$secret' /etc /root /var/log /usr/local"
+check "leader: the health checks' files, with every secret, in memory only" in_memory leader
 sql leader postgres <<<"CREATE TABLE e2e (v text); INSERT INTO e2e VALUES ('before')" >/dev/null
+
+say "the leader: as a kit before the memory drop-in left it"
+on leader 'rm /etc/systemd/system/containerd.service.d/20-agentrq-memory.conf && systemctl daemon-reload &&
+	systemctl stop docker.socket docker.service containerd.service && systemctl start agentrq-rp-pro.service' >/dev/null 2>&1 ||
+	fail "leader: the stack did not start without the drop-in"
+wait_for "leader: healthy without it" 120 healthy leader
+check "leader: without it, the secrets are in /tmp (the control)" [ "$(moments leader /tmp /var/tmp)" = /tmp ]
 
 say "the leader: setup.sh again, --no-tuning, then the tuning back with more open files"
 on leader '/root/kit/setup.sh --yes --no-upgrade --no-tuning' >"$OUT/leader-untune.log" 2>&1 || fail "leader: --no-tuning ($OUT/leader-untune.log)"
 wait_for "leader: healthy again" 120 healthy leader
+check "leader: setup.sh again restarted Docker for the drop-in" grep -q "Docker restarts, to keep the health checks' temporary files in memory" "$OUT/leader-untune.log"
+check "leader: and the health checks' files are in memory only" in_memory leader
 check "leader --no-tuning: the app back on the kernel's TCP settings" tuned leader 4096
 check "leader --no-tuning: the drop-in and the record gone" on leader '[ ! -e /etc/sysctl.d/90-agentrq-rp-pro.conf ] && [ ! -e /etc/agentrq-rp-pro/tuning.previous ]'
 check "leader --no-tuning: the host's earlier values back" [ "$(host_limits)" = "$limits_before" ]
@@ -278,6 +318,7 @@ check "leader: the tuning back" tuned leader 8192
 check "leader: Docker restarted for its new limit" grep -q "Docker restarts, for its open-files limit of 524288" "$OUT/leader-retune.log"
 both_nofile() { [ "$(nofile leader 'pidof dockerd') $(nofile leader "$app_pid")" = "$1 $1" ]; }
 check "leader: dockerd and the app have it" both_nofile 524288
+check "leader: no restart for the drop-in it has" bash -c "! grep -q 'temporary files in memory' '$OUT/leader-retune.log'"
 check "leader: the rows kept through it" rows leader postgres before
 
 # ---- the follower
@@ -318,6 +359,7 @@ check "leader: still serving after the reboot" cert_ok "$LEADER"
 check "leader: the firewall still on" on leader 'ufw status | grep -q "^Status: active"'
 check "leader: the app's TCP settings after the reboot" tuned leader 8192
 check "leader: dockerd and the app keep 524288 open files" both_nofile 524288
+check "leader: the health checks' files in memory only, after the reboot" in_memory leader
 
 say "the leader: no keyfile, no Docker"
 on leader 'systemctl stop agentrq-rp-pro-volume.service' >/dev/null 2>&1

@@ -211,6 +211,27 @@ the containers. Docker and containerd `Require` the volume unit, and refuse to
 start unless their state is the volume's, so no container ever runs on the
 bare disk.
 
+For each health check, every few seconds, containerd writes the container's
+environment to a temporary file too, and deletes it. A drop-in keeps those
+files in memory (`/run/agentrq-containerd`), not in `/tmp`, which is off the
+volume.
+
+A server set up by a kit without that drop-in gets it when this kit's setup.sh
+runs again (Docker restarts once, and AgentRQ with it). Or add it by hand:
+
+```sh
+sudo tee /etc/systemd/system/containerd.service.d/20-agentrq-memory.conf <<'EOF'
+[Service]
+RuntimeDirectory=agentrq-containerd
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Environment=TMPDIR=/run/agentrq-containerd
+EOF
+sudo systemctl daemon-reload
+sudo systemctl stop docker.socket docker containerd   # the containers stop too
+sudo systemctl start agentrq-rp-pro
+```
+
 ### Recovery
 
 If the TPM refuses (after a firmware or Secure Boot change) or the keyfile is
@@ -243,6 +264,7 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 | `/etc/agentrq-rp-pro/` | `volume.conf`, `keys/volume.key`, `tuning.previous` (the host's limits before the tuning) |
 | `/etc/sysctl.d/90-agentrq-rp-pro.conf` | the host's limits |
 | `/etc/systemd/system/{docker,containerd}.service.d/10-agentrq-rp-pro.conf` | the volume first, and `LimitNOFILE` |
+| `/etc/systemd/system/containerd.service.d/20-agentrq-memory.conf` | containerd's temporary files in memory |
 
 Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
 agentrq's settings in the database, so a database restored without it cannot
@@ -275,6 +297,8 @@ setup.sh the image it names with `--image`.
     limit restarting Docker;
   - the firewall: SSH, 80 and 443 in, and a port it does not list closed
     from outside while open on the server;
+  - the health checks' temporary files in memory and never in `/tmp`, on a
+    new server, after a reboot, and on one an earlier kit set up;
   - the operator running docker without sudo, and the follower's volume on
     another `--mount`;
   - the certificate issued and served, and agentrq-pro's ports unreachable;

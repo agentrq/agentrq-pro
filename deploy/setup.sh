@@ -101,6 +101,8 @@ VOLUME_BIN=/usr/local/sbin/agentrq-rp-pro-volume
 UNIT_DIR=/etc/systemd/system
 SYSCTL_FILE=/etc/sysctl.d/90-agentrq-rp-pro.conf
 TUNING_PREVIOUS=$CONF_DIR/tuning.previous
+# containerd's folder for temporary files, in memory.
+CONTAINERD_TMP=/run/agentrq-containerd
 
 say() { printf 'setup: %s\n' "$*" >&2; }
 die() {
@@ -1139,9 +1141,30 @@ ExecStartPre=$VOLUME_BIN check-bind $svc
 LimitNOFILE=$NOFILE
 EOF
 	done
+	writef "$UNIT_DIR/containerd.service.d/20-agentrq-memory.conf" 0644 <<EOF
+# Written by setup.sh: for each health check, containerd's shim writes the
+# container's environment, with every secret in it, to a file in the folder for
+# temporary files, and deletes it. In memory, not in /tmp, which is on the disk
+# that is not encrypted. Kept over a restart of containerd, which its shims
+# outlive.
+[Service]
+RuntimeDirectory=${CONTAINERD_TMP#/run/}
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Environment=TMPDIR=$CONTAINERD_TMP
+EOF
 	ln -sfn "$DIR/ctl.sh" /usr/local/sbin/agentrq-rp-pro
 	systemctl daemon-reload
 	systemctl enable agentrq-rp-pro-volume.service agentrq-rp-pro.service >/dev/null 2>&1
+}
+
+# tmp_in_memory: containerd and its shims, those that run, have their folder for
+# temporary files in memory. Each keeps the one it started with.
+tmp_in_memory() {
+	local pid
+	for pid in $(pgrep --ns $$ --nslist pid -x 'containerd(-shim)?'); do
+		grep -qzx "TMPDIR=$CONTAINERD_TMP" "/proc/$pid/environ" 2>/dev/null || [ ! -e "/proc/$pid" ] || return 1
+	done
 }
 
 # Docker's state onto the volume, once: a container's environment, secrets
@@ -1168,6 +1191,10 @@ docker_state() {
 	pid=$(systemctl show -p MainPID --value docker.service 2>/dev/null || true)
 	if [ "${pid:-0}" != 0 ] && [ "$(awk '$1 == "Max" && $2 == "open" { print $4 }' "/proc/$pid/limits" 2>/dev/null)" != "$NOFILE" ]; then
 		say "Docker restarts, for its open-files limit of $NOFILE"
+		systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
+	fi
+	if ! tmp_in_memory; then
+		say "Docker restarts, to keep the health checks' temporary files in memory"
 		systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
 	fi
 	systemctl start agentrq-rp-pro-volume.service
