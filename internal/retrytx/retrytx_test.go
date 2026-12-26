@@ -7,6 +7,7 @@ package retrytx_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestRun(t *testing.T) {
 			{"a row there already", gorm.ErrDuplicatedKey, 1, nil, 2},
 			{"another state", stateErr("42P01"), 1, stateErr("42P01"), 1},
 			{"another failure", down, 1, down, 1},
-			{"a conflict that stays", stateErr("23505"), 99, stateErr("23505"), 11},
+			{"a conflict that stays", stateErr("23505"), 99, stateErr("23505"), 50},
 		} {
 			runs := 0
 			err := retrytx.Run(context.Background(), db, func(tx *gorm.DB) error {
@@ -138,6 +139,40 @@ func TestRunGivesWayInADeadlock(t *testing.T) {
 		})
 		if e := <-request; e != nil || err != nil || runs < 2 || counts(t, db) != [2]int{2, 2} {
 			t.Errorf("the request: %v; the change: %v after %d runs; the rows %v", e, err, runs, counts(t, db))
+		}
+	})
+}
+
+// Of two instances starting together the second waits for the first, however
+// long it takes, and then makes its change at once.
+func TestRunWaitsItsTurn(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		db := start(t, config)
+		if db.Name() != "postgres" {
+			t.Skip("SQLite takes one writer at a time")
+		}
+		in := make(chan struct{})
+		first := make(chan error, 1)
+		var ended atomic.Bool
+		go func() {
+			first <- retrytx.Run(context.Background(), db, func(*gorm.DB) error {
+				close(in)
+				time.Sleep(1200 * time.Millisecond) // more than two waits for a row
+				ended.Store(true)
+				return nil
+			})
+		}()
+		<-in
+		runs := 0
+		err := retrytx.Run(context.Background(), db, func(*gorm.DB) error {
+			runs++
+			if !ended.Load() {
+				t.Error("it did not wait")
+			}
+			return nil
+		})
+		if e := <-first; e != nil || err != nil || runs != 1 {
+			t.Errorf("the first: %v; the second: %v after %d runs", e, err, runs)
 		}
 	})
 }

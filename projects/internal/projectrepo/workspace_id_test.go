@@ -89,6 +89,11 @@ func TestMoveWorkspaceIDsFreesTheIssuesOfOneNoLongerRead(t *testing.T) {
 				ctx := context.Background()
 				own, forks := g.issue(t, g.p.ID, "Own", nil), g.issue(t, g.p.ID, "Fork's", nil)
 				task, forked := g.mustWorkOn(t, ctx, own.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, forks.ID, pjFork, pjAlice)
+				// On a second project of the team too.
+				q := newProject(t, g.r, "Q", projectmodel.ProjectStatusOngoing)
+				if err := g.db.Create(&projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: q.ID, WorkspaceID: pjBackend, UserID: pjAlice}).Error; err != nil {
+					t.Fatal(err)
+				}
 				if err := g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error; err != nil {
 					t.Fatal(err)
 				}
@@ -99,6 +104,10 @@ func TestMoveWorkspaceIDsFreesTheIssuesOfOneNoLongerRead(t *testing.T) {
 					return MoveWorkspaceIDs(tx, []addon.WorkspaceIDReset{{OldID: old, NewID: pjBackend}})
 				}); err != nil {
 					t.Fatal(err)
+				}
+				var places int64
+				if err := g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).Count(&places).Error; err != nil || (places == 2) != c.stays || (places == 0) == c.stays {
+					t.Errorf("it is on %d projects, %v", places, err)
 				}
 				for id, on := range map[int64]int64{task.ID: own.ID, forked.ID: forks.ID} {
 					unlinked := slices.Contains(g.history(on), fmt.Sprintf("%s %d>0", projectmodel.IssueActionTaskUnlinked, id))

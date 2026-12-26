@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	// tries is how often the change gives way before it waits its turn.
-	tries = 10
+	// tries is how often the change gives way before it fails.
+	tries = 50
 	// lockWait is how long a try waits for a row. It is shorter than
 	// Postgres' deadlock_timeout (1s): of a deadlock with a request, this
 	// change gives up, never the request.
@@ -33,14 +33,13 @@ const (
 var conflicts = []string{"55P03", "40P01", "40001", "23505"}
 
 // Run runs fn in a transaction, and again when it met another instance's
-// change: a build that fails stops the server. Instances starting together
-// run theirs one at a time. fn may run more than once, so it does nothing
-// outside tx.
-func Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
+// change, for half a minute and more: a build that fails stops the server.
+// Instances starting together run theirs one at a time. fn may run more than
+// once, so it does nothing outside tx.
+func Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) (err error) {
 	db = db.WithContext(ctx)
 	for range tries {
-		err := once(db, "SET LOCAL lock_timeout = '"+lockWait+"'", fn)
-		if !conflict(err) {
+		if err = once(db, fn); !conflict(err) {
 			return err
 		}
 		select {
@@ -49,15 +48,18 @@ func Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
 		case <-time.After(pause):
 		}
 	}
-	return once(db, "SET LOCAL lock_timeout = 0", fn)
+	return err
 }
 
-// once runs fn in a transaction that waits for a row as wait says, once no
-// other instance is in one of its own.
-func once(db *gorm.DB, wait string, fn func(tx *gorm.DB) error) error {
+// once runs fn in a transaction. It waits for another instance's to end as
+// long as that takes, holding nothing yet, and for each row lockWait.
+func once(db *gorm.DB, fn func(tx *gorm.DB) error) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if tx.Name() == "postgres" {
-			for _, set := range []string{wait, "SELECT pg_advisory_xact_lock(" + startLock + ")"} {
+			for _, set := range []string{
+				"SET LOCAL lock_timeout = 0", "SELECT pg_advisory_xact_lock(" + startLock + ")",
+				"SET LOCAL lock_timeout = '" + lockWait + "'",
+			} {
 				if err := tx.Exec(set).Error; err != nil {
 					return err
 				}
