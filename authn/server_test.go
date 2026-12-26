@@ -63,8 +63,8 @@ type site struct {
 }
 
 // serve starts a server with blocks laid over its config. host, if any,
-// changes what the add-on is built on.
-func serve(t *testing.T, blocks map[string]string, host func(h *addon.Host)) *site {
+// changes what the add-on is built on, and more are add-ons beside it.
+func serve(t *testing.T, blocks map[string]string, host func(h *addon.Host), more ...addon.AddOn) *site {
 	t.Helper()
 	fakeCover(t, nil)
 	a := AddOn
@@ -81,7 +81,7 @@ func serve(t *testing.T, blocks map[string]string, host func(h *addon.Host)) *si
 		config[name] = block
 	}
 	s := &site{t: t, world: newWorld(), at: origin}
-	s.Server = servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{a}, Config: config, Hosts: s.hosts()})
+	s.Server = servertest.Start(t, servertest.Options{AddOns: append([]addon.AddOn{a}, more...), Config: config, Hosts: s.hosts()})
 	return s
 }
 

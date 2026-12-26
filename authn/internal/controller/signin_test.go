@@ -52,8 +52,13 @@ func (a answers) context() context.Context {
 	return context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: a})
 }
 
+// noOrganizations makes nobody an organization.
+type noOrganizations struct{ Organizations }
+
+func (noOrganizations) IDOf(context.Context, int64) (int64, error) { return 0, errDown }
+
 func withAll(a Accounts) Controller {
-	return New(Params{Accounts: a, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
+	return New(Params{Accounts: a, Organizations: noOrganizations{}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
 		ID: "idp", Name: "Example ID", Client: provider.Client{ID: "i", Secret: "s"},
 		AuthURL: "https://idp.example/a", TokenURL: "https://idp.example/t", UserInfoURL: "https://idp.example/u", IconURL: "https://cdn.example/i",
 	}}})

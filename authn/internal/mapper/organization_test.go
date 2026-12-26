@@ -1,0 +1,69 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package mapper
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+)
+
+var at = time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+
+// What is stored for a plan or a role never changes.
+func TestPlansAndRolesAreStored(t *testing.T) {
+	for p, want := range map[entity.Plan]model.Plan{entity.PlanFree: 1, entity.PlanUnknown: 0} {
+		if got := PlanToModel(p); got != want || PlanToEntity(got) != p {
+			t.Errorf("plan %s is stored as %d and read as %s", p, got, PlanToEntity(got))
+		}
+	}
+	for r, want := range map[entity.Role]model.Role{entity.RoleAdmin: 1, entity.RoleMember: 2, entity.RoleUnknown: 0} {
+		if got := RoleToModel(r); got != want || RoleToEntity(got) != r {
+			t.Errorf("role %s is stored as %d and read as %s", r, got, RoleToEntity(got))
+		}
+	}
+}
+
+// The default membership has the account's id for its own.
+func TestPersonalToModel(t *testing.T) {
+	want := repository.Personal{
+		Organization: model.Organization{ID: 70, CreatedAt: at, UpdatedAt: at, Name: "Personal", Plan: 1},
+		Member:       model.Member{ID: 7, CreatedAt: at, OrganizationID: 70, UserID: 7, Role: 1},
+	}
+	if got := PersonalToModel(entity.NewPersonal(70, 7, at)); got != want {
+		t.Errorf("stored as %+v, want %+v", got, want)
+	}
+}
+
+func TestOrganizationToEntity(t *testing.T) {
+	ada := entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}
+	got := OrganizationToEntity(model.Organization{ID: 70, Name: "Personal", Plan: 1, CreatedAt: at},
+		[]model.Member{{ID: 7, UserID: 7, Role: 1}, {ID: 71, UserID: 8, Role: 2}}, map[int64]entity.Account{7: ada})
+	want := entity.Organization{ID: 70, Name: "Personal", Plan: entity.PlanFree, CreatedAt: at, Members: []entity.Member{
+		{Account: ada, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 8}, Role: entity.RoleMember},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("read as %+v, want %+v", got, want)
+	}
+}
+
+func TestOrganizationToView(t *testing.T) {
+	for want, o := range map[string]entity.Organization{
+		`{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin"}]}}`: {
+			ID: 70, Name: "Personal", Plan: entity.PlanFree,
+			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin}},
+		},
+		`{"organization":{"id":"00000000001","name":"","plan":"unknown","members":[]}}`: {ID: 1},
+	} {
+		if got, _ := json.Marshal(OrganizationToView(o)); string(got) != want {
+			t.Errorf("answered %s, want %s", got, want)
+		}
+	}
+}

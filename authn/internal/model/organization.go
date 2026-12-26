@@ -1,0 +1,54 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package model is how the sign-in add-on's tables hold its rows.
+package model
+
+import "time"
+
+// Plan is an organization's plan, as stored: appended, never renumbered.
+type Plan int16
+
+// PlanFree is the plan every organization starts on.
+const PlanFree Plan = 1
+
+// Role is what a member may do in an organization, as stored: appended,
+// never renumbered.
+type Role int16
+
+const (
+	RoleAdmin  Role = 1
+	RoleMember Role = 2
+)
+
+// Organization is what people work in, together or alone.
+type Organization struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt time.Time `gorm:"not null"`
+	UpdatedAt time.Time `gorm:"not null"`
+	Name      string    `gorm:"type:varchar(255);not null"`
+	Plan      Plan      `gorm:"not null"`
+}
+
+// Member is a person in an organization.
+//
+// The membership of a person's Personal organization, their default one, has
+// the person's account id for its own ID, and every other membership an ID of
+// its own, from the server's generator that account ids come from too. So the
+// default is found by primary key, and nobody can have two.
+type Member struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt      time.Time `gorm:"not null"`
+	OrganizationID int64     `gorm:"not null;uniqueIndex:uk_addon_authn_members_organization_id_user_id,priority:1"`
+	UserID         int64     `gorm:"not null;uniqueIndex:uk_addon_authn_members_organization_id_user_id,priority:2;index:idx_addon_authn_members_user_id"`
+	Role           Role      `gorm:"not null"`
+}
+
+// An add-on's tables are addon_<add-on>_<table>.
+
+// TableName is the organizations' table.
+func (Organization) TableName() string { return "addon_authn_organizations" }
+
+// TableName is the memberships' table.
+func (Member) TableName() string { return "addon_authn_members" }

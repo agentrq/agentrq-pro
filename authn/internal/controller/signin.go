@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 
+	zlog "github.com/rs/zerolog/log"
+
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/provider"
 	"github.com/agentrq/agentrq/backend/storedlink"
@@ -56,6 +58,8 @@ type (
 	// Params are what New makes a Controller from.
 	Params struct {
 		Accounts Accounts
+		// Organizations gives a new account its Personal organization.
+		Organizations Organizations
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
 		GitHub provider.Client
@@ -64,6 +68,7 @@ type (
 
 	controller struct {
 		accounts  Accounts
+		orgs      Organizations
 		providers map[entity.Provider]provider.Provider
 		oauth2    []provider.OAuth2
 	}
@@ -71,7 +76,7 @@ type (
 
 // New is a Controller for the providers in p.
 func New(p Params) Controller {
-	c := &controller{accounts: p.Accounts, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
+	c := &controller{accounts: p.Accounts, orgs: p.Organizations, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
 	if p.Google.ID != "" {
 		c.providers[entity.Provider{Method: entity.MethodGoogle}] = provider.NewGoogle(p.Google)
 	}
@@ -124,6 +129,11 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	a, err := c.accounts.Account(ctx, entity.Person{Email: who.Email, Name: who.Name, Picture: who.Picture, SignUpRegion: rq.SignUpRegion})
 	if err != nil {
 		return entity.Account{}, err
+	}
+	// A sign-in goes on without it: the person's first request makes it, and is
+	// refused while it cannot be made.
+	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
+		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
 	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
