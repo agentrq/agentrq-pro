@@ -60,6 +60,32 @@ variable "sign_in_enabled" {
   nullable    = false
 }
 
+# Both are for a change of the encryption key, in the order of
+# ../README.md ("Change the encryption key").
+variable "key_changes" {
+  description = "How many changes of the encryption key this deployment has begun. Raise it by one to begin one: the module copies the key into a secret of its own before you make the new one, and keeps it. Never lower it. Needs agentrq-pro v0.7.0 or later."
+  type        = number
+  default     = 0
+  nullable    = false
+
+  validation {
+    condition     = var.key_changes >= 0 && floor(var.key_changes) == var.key_changes
+    error_message = "key_changes is a whole number, 0 or more."
+  }
+}
+
+variable "key_changing" {
+  description = "true only while the encryption key is being changed: the server can then also read with the key of before, and there is a task definition for rekey."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.key_changing || var.key_changes > 0
+    error_message = "To begin a change of key, raise key_changes by one as well."
+  }
+}
+
 variable "licence_version" {
   description = "Raise it to write new licence keys to Secrets Manager; the task reads them at its next start."
   type        = number
