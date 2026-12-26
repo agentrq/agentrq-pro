@@ -7,7 +7,9 @@
  * says only an issue's key or a project's id, unless whoever wrote it added
  * the title. Each page is read when first listed and kept, reactive, so the
  * panel draws the title once it arrives; one listed again after `REFRESH_MS`
- * is read again, for a rename. A page the person cannot read has no name.
+ * is read again, for a rename. A page the person cannot read has no name,
+ * and nobody sees another's: signing out does not reload the page, so the
+ * add-on forgets them all when someone signs in.
  */
 import { shallowReactive } from 'vue';
 import { getIssue, getProject } from '../projectApi';
@@ -25,17 +27,27 @@ export function linkNames({ api = { getIssue, getProject }, now = Date.now } = {
   const names = shallowReactive(new Map());
   const readAt = new Map();
 
-  function named(path, read) {
-    if (now() - (readAt.get(path) ?? -Infinity) >= REFRESH_MS) {
-      readAt.set(path, now());
-      // A read that fails keeps what was known.
-      read().then((name) => names.set(path, name), () => {});
-    }
-    return names.get(path) ?? '';
+  // A page the server refuses or no longer has loses its name; any other
+  // failure keeps what was known.
+  function failed(page, err) {
+    if (err.status === 403 || err.status === 404) names.delete(page);
   }
 
+  function named(page, read) {
+    if (now() - (readAt.get(page) ?? -Infinity) >= REFRESH_MS) {
+      readAt.set(page, now());
+      read().then((name) => names.set(page, name), (err) => failed(page, err));
+    }
+    return names.get(page) ?? '';
+  }
+
+  // Keyed by the page, not its path, which may end in a slash or not.
   return {
-    issue: ([path, teamId, ref]) => named(path, async () => (await api.getIssue(teamId, ref)).issue.title),
-    project: ([path, teamId, projectId]) => named(path, async () => (await api.getProject(teamId, projectId)).project.name),
+    issue: ([, teamId, ref]) => named(`${teamId}/${ref}`, async () => (await api.getIssue(teamId, ref)).issue.title),
+    project: ([, teamId, projectId]) => named(`${teamId}/${projectId}`, async () => (await api.getProject(teamId, projectId)).project.name),
+    forget() {
+      names.clear();
+      readAt.clear();
+    },
   };
 }

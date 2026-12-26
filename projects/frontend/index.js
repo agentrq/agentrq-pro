@@ -25,6 +25,7 @@ import StatusIcon from './components/projects/StatusIcon.vue';
 import TeamIssueKey from './components/projects/TeamIssueKey.vue';
 
 const names = linkNames();
+const textLinks = projectTextLinks();
 
 export default {
   name: 'projects',
@@ -111,7 +112,16 @@ export default {
   linkPaths: [{ ...ISSUE_LINK_PATH, name: names.issue }, { ...PROJECT_LINK_PATH, name: names.project }],
 
   // An issue key or a project's id, written bare, links to its page.
-  textLinks: projectTextLinks(),
+  textLinks,
+
+  // Another person may have signed in on a page that was not reloaded: what
+  // was read for the last one is not theirs to see.
+  shell: {
+    signedIn() {
+      names.forget();
+      textLinks.forget();
+    },
+  },
 
   // An event's trigger may create an issue in a project, in the app's tools.
   webmcp: projectTriggerTools,

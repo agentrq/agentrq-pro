@@ -62,7 +62,43 @@ describe("the Projects add-on's link names", () => {
     expect(issue(page)).toBe('Crash on save')
   })
 
+  it('drops a name once the server refuses the page or no longer has it', async () => {
+    for (const status of [403, 404]) {
+      const api = fakeApi()
+      let clock = 0
+      const { issue } = linkNames({ api, now: () => clock })
+      const page = issueMatch('PLT-12')
+      issue(page)
+      await flush()
+      api.getIssue.mockRejectedValueOnce(Object.assign(new Error('no'), { status }))
+      clock = REFRESH_MS
+      issue(page)
+      await flush()
+      expect(issue(page)).toBe('')
+    }
+  })
+
+  it('reads a page once, its link ending in a slash or not', () => {
+    const api = fakeApi()
+    const { issue } = linkNames({ api, now: () => 0 })
+    issue(issueMatch('PLT-12'))
+    issue(issueMatch('PLT-12/'))
+    expect(api.getIssue).toHaveBeenCalledTimes(1)
+  })
+
+  it('forgets every name, and reads again, for whoever signs in next', async () => {
+    const api = fakeApi()
+    const { issue, forget } = linkNames({ api, now: () => 0 })
+    const name = computed(() => issue(issueMatch('PLT-12')))
+    expect(name.value).toBe('')
+    await flush()
+    expect(name.value).toBe('Crash on save')
+    forget()
+    expect(name.value).toBe('')
+    expect(api.getIssue).toHaveBeenCalledTimes(2)
+  })
+
   it("reads over the app's API when given none", () => {
-    expect(Object.keys(linkNames())).toEqual(['issue', 'project'])
+    expect(Object.keys(linkNames())).toEqual(['issue', 'project', 'forget'])
   })
 })
