@@ -10,6 +10,7 @@ turns on from the admin config page.
 | [Teams](teams/README.md) | Accounts that share their work: workspaces, tasks, memory, skills and Pano docs. |
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 | [Sign-in](authn/README.md) | Signs people in with Google, GitHub and any OAuth2 or OpenID Connect provider. |
+| [Authorization](authz/README.md) | Checks each request for a workspace, a machine, a document and the like against the organization it belongs to. Needs Sign-in. |
 
 ## Running it
 
@@ -26,8 +27,8 @@ docker run -d --name agentrq --restart unless-stopped \
 A new server opens the admin pages on a setup step, where the admin chooses
 the server's license. The add-ons run only under a licensed edition,
 `polyform-noncommercial` or `commercial`, with a license key that names them
-(see [License keys](#license-keys)); Sign-in runs with any valid key,
-whichever add-ons it names. The key is the server's own, on the admin's License
+(see [License keys](#license-keys)); Sign-in and Authorization run
+with any valid key, whichever add-ons it names. The key is the server's own, on the admin's License
 tab or in `AGENTRQ_LICENSE_EDITION` and `AGENTRQ_LICENSE_KEY` before the
 first start, or an add-on's own key in its block. Each add-on is off until an
 admin turns it on, in its block on the admin config page, and takes effect at
@@ -61,8 +62,7 @@ check, and how to go back.
 ## AgentRQ
 
 `agentrq/` is [agentrq/agentrq](https://github.com/agentrq/agentrq) as a
-pinned git submodule: the add-ons build against that agentrq release. Never
-edit it here: change agentrq, then move the pin in a pull request.
+pinned git submodule: the add-ons build against that agentrq release.
 
 ```sh
 git submodule update --init
@@ -77,17 +77,16 @@ describes. `scripts/link.sh` builds every add-on here into the submodule:
 ```sh
 (cd agentrq/frontend && npm ci)
 sh scripts/link.sh
-go test ./...                       # the add-ons' Go tests
-npm test                            # their web tests
 (cd agentrq/frontend && npm run build)
 go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 ```
 
 The server is built from this module, so the add-ons resolve here. The
-`Dockerfile` does the same and makes the `agentrq-pro` image, which every
-merge to `main` publishes (see [Releases](#releases)). `go.mod` names the server as a `tool`, so `go.sum` keeps
-every module it needs; tidy with `go mod tidy -e`, since AgentRQ's own tests
-import mocks it generates and the submodule does not hold.
+`Dockerfile` does the same and makes the `agentrq-pro` image, which each
+release publishes (see [Releases](#releases)). `go.mod` names the server as a
+`tool`, so `go.sum` keeps every module it needs.
+
+How the code is laid out, the lint and the tests are in [AGENTS.md](AGENTS.md).
 
 ### Developing
 
@@ -139,10 +138,6 @@ go run ./scripts/sign-license -key agentrq-pro-license.key \
   -max-running-agents-per-user 4 -days 365 -subject "Acme"
 ```
 
-An add-on is a top folder: Go files at its top register it,
-`frontend/index.js`, if any, is its web part, and `qa/*.spec.js`, if any,
-its end-to-end checks. Coverage stays at 100%, for Go and for the web tests.
-
 ### End-to-end checks
 
 They run on AgentRQ's own Playwright rig (`agentrq/qa`), with the add-ons they
@@ -160,24 +155,22 @@ agentrq/qa/node_modules/.bin/playwright test -c qa/playwright.config.js
 
 ## Releases
 
-Every change merged to `main` is released as the `agentrq-pro` image
-(`release.yml`). Pro has a version of its own: each release bumps its patch,
-or the part a merged pull request's `minor` or `major` label names, from
-v0.1.0. The image is tagged `v<version>-<agentrq commit>`, the short sha of
-the agentrq release the submodule pins (`agentrq-pro:v0.1.0-0302e84` is Pro
-v0.1.0 on agentrq v0.24.0), and `latest` moves to it. The release's notes
-and the image's labels name the agentrq version too. The server's log lines
-carry all three in one `service.version`: this version when the server
-starts under a licensed edition, agentrq's, and the agentrq commit, as
+Every change merged to `main` that changes the image is released as
+`agentrq-pro` (`release.yml`); docs, CI, tests and `deploy/` are not. Pro has
+a version of its own: each release bumps its patch, or the part a merged pull
+request's `minor` or `major` label names, from v0.1.0. The image is tagged
+`v<version>-<agentrq commit>`, the short sha of the agentrq release the
+submodule pins (`agentrq-pro:v0.1.0-0302e84` is Pro v0.1.0 on agentrq
+v0.24.0), and `latest` moves to it. The release's notes and the image's
+labels name the agentrq version too. The server's log lines carry all three
+in one `service.version`: this version when the server starts under a
+licensed edition, agentrq's, and the agentrq commit, as
 `v0.1.0-0.24.0-0302e84`.
 
 - **The `automerge` label merges a pull request once CI is green**
   (`automerge.yml`), squashed, and deletes its branch. Only mustafaturan can
   arm it; a label anybody else adds, or a push by anybody else, takes it off.
   It merges with `AGENTRQ_PRO_BOT_TOKEN`, so the merge is released as any is.
-- **`main` only pins an agentrq release.** The `agentrq pin is a release`
-  check fails a pull request pinning anything else. One that needs an
-  agentrq change not yet released waits on that release, then pins it.
 - **agentrq's releases are followed** (`follow-agentrq.yml`): once agentrq
   publishes one, a pull request moves the pin to it and is merged when its
   checks pass, which releases the next patch. When a check fails it stays

@@ -153,3 +153,31 @@ describe('team workspace texts', () => {
     expect(toasts()).toContain('gone');
   });
 });
+
+describe('team workspace texts while the server is away', () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => Object.assign(new Error('server is busy'), { status: 503 });
+
+  it('reads them by itself once the server is back', async () => {
+    teamApi.getTeamWorkspace.mockRejectedValueOnce(away());
+    await mount();
+
+    expect(el.textContent).toContain(AWAY);
+    await vi.waitFor(() => expect($('#tw-mission')?.value).toBe('Ship.'), { timeout: 5000 });
+  });
+
+  it('lets the next save through when the read after a conflict has to wait', async () => {
+    teamApi.setTeamWorkspace.mockRejectedValue(Object.assign(new Error('changed'), { status: 409, conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount();
+    teamApi.getTeamWorkspace.mockRejectedValue(away());
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await flush();
+
+    // The form is waiting to be read again, not stuck half saved.
+    expect(el.textContent).toContain(AWAY);
+    teamApi.getTeamWorkspace.mockResolvedValue({ id: 't1', name: 'api', mission: 'Theirs.', selfLearningLoopNote: '' });
+    await vi.waitFor(() => expect($('#tw-mission')?.value).toBe('Theirs.'), { timeout: 5000 });
+    expect($('[data-test=tw-save]').disabled).toBe(false);
+  });
+});

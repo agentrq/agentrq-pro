@@ -238,3 +238,28 @@ func TestCover(t *testing.T) {
 		t.Errorf("no edition: %v", e)
 	}
 }
+
+// A key Sign signs covers a server while its public half is trusted, and none
+// once it no longer is.
+func TestSign(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := Trust(pub)
+	defer restore()
+	for name, ends := range map[string]time.Time{"never ends": {}, "ends": now.Add(time.Hour)} {
+		token, err := Sign(priv, "agentrq.example", ends)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, err := Cover(Commercial, token, []string{"agentrq.example"}, now); err != nil || !l.ExpiresAt.Equal(ends) {
+			t.Errorf("%s: %+v, %v", name, l, err)
+		}
+		restore()
+		if _, err := Cover(Commercial, token, []string{"agentrq.example"}, now); err == nil {
+			t.Errorf("%s: a key signed with another key covers the server", name)
+		}
+		Trust(pub)
+	}
+}

@@ -9,7 +9,7 @@
  * an event's trigger may create an issue.
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import projects from '../index.js'
 import * as projectApi from '../projectApi'
 import { adminConfig } from '../adminConfig'
@@ -18,6 +18,7 @@ import { teamPageRoutes, teamSections, teamSettingsParts } from '../../../teams/
 import { TIMELINE } from '../utils/projectGlyphs'
 import { ISSUE_LINK_PATH, PROJECT_LINK_PATH } from '../utils/projects'
 import { classifyLink, taskLinks } from '../../../agentrq/frontend/src/composables/useTaskLinks'
+import { issueKeyKeeper, issueKeyOf, loadIssueKey, setIssueKey } from '../composables/useIssueKey'
 import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects'
 import ProjectIcon from '../components/projects/ProjectIcon.vue'
 import StatusIcon from '../components/projects/StatusIcon.vue'
@@ -126,6 +127,67 @@ describe('the projects add-on', () => {
     const forget = vi.spyOn(projects.textLinks, 'forget')
     projects.shell.signedIn()
     expect(forget).toHaveBeenCalledTimes(1)
+    forget.mockRestore()
+  })
+
+  describe('once the person leaves', () => {
+    const issue = '/teams/tm1/issues/PLT-12'
+    const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const ANSWERS = [
+      [/\/issues\/PLT-12$/, { issue: { title: 'Crash on save' } }],
+      [/\/issue-key$/, { issueKey: 'PLT' }],
+      [/\/projects(\?|$)/, { projects: [{ id: '0kP3aRt7Qwz', name: 'Checkout' }] }],
+      [/\/teams$/, { teams: [{ id: 'tm1', name: 'Platform' }] }],
+    ]
+    const flush = () => new Promise((r) => setTimeout(r, 0))
+    // What the add-on says of an issue, a project and a team's key, asking
+    // the server for what it does not know.
+    const shown = () => [
+      projects.linkPaths[0].name(issue.match(ISSUE_LINK_PATH.pattern)),
+      projects.textLinks[1].resolve(['0kP3aRt7Qwz'])?.title,
+      issueKeyOf('tm1'),
+    ]
+    let hold
+
+    beforeEach(() => {
+      projects.shell.forgetPerson({ gone: true })
+      hold = Promise.resolve()
+      vi.stubGlobal('fetch', vi.fn(async (url) => {
+        const held = hold
+        const answer = ANSWERS.find(([path]) => path.test(url))[1]
+        await held
+        return ok(answer)
+      }))
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it.each([true, false])('forgets all it read for them (gone: %s)', async (gone) => {
+      shown()
+      loadIssueKey('tm1')
+      await flush()
+      expect(shown()).toEqual(['Crash on save', 'Checkout', 'PLT'])
+      hold = new Promise(() => {})
+      projects.shell.forgetPerson({ gone })
+      expect(shown()).toEqual(['', undefined, undefined])
+    })
+
+    it('keeps nothing of an answer still on its way', async () => {
+      let release
+      hold = new Promise((r) => { release = r })
+      shown()
+      const key = loadIssueKey('tm1')
+      const set = setIssueKey('tm1', 'PLT')
+      const keep = issueKeyKeeper('tm1')
+      await flush()
+      projects.shell.forgetPerson({ gone: true })
+      release()
+      await Promise.all([key, set])
+      keep('PLT')
+      await flush()
+      // Whatever is asked from here on is never answered.
+      hold = new Promise(() => {})
+      expect(shown()).toEqual(['', undefined, undefined])
+    })
   })
 
   it('adds its team tools to Teams\' and what a trigger may create to the app\'s WebMCP catalog', () => {

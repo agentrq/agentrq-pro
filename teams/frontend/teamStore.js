@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import * as api from './api';
+import { serverIsAway } from '../../agentrq/frontend/src/composables/useServerWait';
 
 /**
  * The teams the signed-in user is in, the invitations waiting for them, and
@@ -52,23 +53,34 @@ export const useTeamStore = defineStore('team', () => {
   // Reads overlap (an accept reloads while the shell's first read is out), so
   // only the latest may write, as in the workspace store.
   let latest = 0;
+  // Whose lists these are, as a count: a read begun for the person before is
+  // not kept for the next.
+  let person = 0;
 
   /**
    * Teams and invitations together: the switch shows both. A failure leaves
    * both as they were — teams are an addition to the app, and a team API that
-   * is down must not take the sidebar with it.
+   * is down must not take the sidebar with it. `rethrow` is for a page that
+   * tries again: it is told of a failure, overtaken by a newer read or not.
    */
-  async function load() {
+  async function load({ rethrow = false } = {}) {
     const id = ++latest;
-    const [t, i] = await Promise.allSettled([api.listTeams(), api.listMyInvitations()]);
-    if (id !== latest) return;
-    if (t.status === 'fulfilled') teams.value = listOf(t.value, 'teams');
-    if (i.status === 'fulfilled') invitations.value = listOf(i.value, 'invitations');
-    loaded.value = true;
+    const answers = await Promise.allSettled([api.listTeams(), api.listMyInvitations()]);
+    const [t, i] = answers;
+    if (id === latest) {
+      if (t.status === 'fulfilled') teams.value = listOf(t.value, 'teams');
+      if (i.status === 'fulfilled') invitations.value = listOf(i.value, 'invitations');
+      loaded.value = true;
+    }
+    const failed = answers.filter((a) => a.status === 'rejected').map((a) => a.reason);
+    // The one worth trying again, if either is.
+    if (rethrow && failed.length) throw failed.find(serverIsAway) ?? failed[0];
   }
 
   async function loadWorkspaces(teamId) {
+    const asked = person;
     const res = await api.fetchTeamWorkspaces(teamId);
+    if (asked !== person) return [];
     workspacesByTeam.value = { ...workspacesByTeam.value, [teamId]: listOf(res, 'workspaces') };
     return workspacesByTeam.value[teamId];
   }
@@ -84,7 +96,9 @@ export const useTeamStore = defineStore('team', () => {
 
   /** The team read again: after someone else changed it. */
   async function refresh(teamId) {
+    const asked = person;
     const team = await api.getTeam(teamId);
+    if (asked !== person) return null;
     upsert(team);
     return getTeam(teamId);
   }
@@ -107,6 +121,16 @@ export const useTeamStore = defineStore('team', () => {
     invitations.value = invitations.value.filter((i) => String(i.id) !== String(invitationId));
   }
 
+  /** The person has signed out, or another is signing in: nothing of theirs stays. */
+  function forget() {
+    latest += 1;
+    person += 1;
+    teams.value = [];
+    invitations.value = [];
+    loaded.value = false;
+    workspacesByTeam.value = {};
+  }
+
   return {
     teams,
     invitations,
@@ -122,5 +146,6 @@ export const useTeamStore = defineStore('team', () => {
     setVersion,
     drop,
     dropInvitation,
+    forget,
   };
 });

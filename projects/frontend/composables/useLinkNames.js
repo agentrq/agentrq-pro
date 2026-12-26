@@ -9,8 +9,8 @@
  * panel draws the title once it arrives; one listed again after `REFRESH_MS`
  * is read again, for a rename. A page the person cannot read has no name,
  * and nobody sees another's: signing out does not reload the page, so the
- * add-on forgets them all when someone signs in, and drops the answers still
- * on their way.
+ * add-on forgets them all when someone signs out or in, and drops the answers
+ * still on their way.
  */
 import { shallowReactive, shallowRef } from 'vue';
 import { getIssue, getProject } from '../projectApi';

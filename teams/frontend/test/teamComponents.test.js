@@ -47,7 +47,7 @@ vi.mock('../../../agentrq/frontend/src/components/StatsPanels.vue', async () => 
       props: ['stats', 'loading', 'activeRange', 'customFrom', 'customTo'],
       emits: ['update:activeRange', 'update:customFrom', 'update:customTo', 'apply'],
       setup(props, { emit }) {
-        return () => hh('div', { 'data-test': 'stats-panels', 'data-range': props.activeRange }, [
+        return () => hh('div', { 'data-test': 'stats-panels', 'data-range': props.activeRange, 'data-stats': String(!!props.stats) }, [
           hh('button', { 'data-test': 'range-custom', onClick: () => emit('update:activeRange', 'custom') }),
           hh('button', { 'data-test': 'custom-from', onClick: () => emit('update:customFrom', '2026-01-01') }),
           hh('button', { 'data-test': 'custom-to', onClick: () => emit('update:customTo', '2026-01-31') }),
@@ -81,6 +81,7 @@ import TeamAnalyticsView from '../views/TeamAnalyticsView.vue';
 import SkillsView from '../views/SkillsView.vue';
 import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
 import { useTaskView } from '../../../agentrq/frontend/src/composables/useTaskView';
+import { apiBreaker } from '../../../agentrq/frontend/src/utils/circuitBreaker';
 
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png' };
 const bob = { userId: 'u2', name: 'Bob' };
@@ -1581,3 +1582,145 @@ describe('a team\'s analytics', () => {
   });
 });
 
+
+// ---------------------------------------------------------------------------
+
+describe('team mode while the server is away', () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => failure(503, 'server is busy, try again shortly');
+  // The first retry comes within a second.
+  const back = (check) => vi.waitFor(check, { timeout: 5000 });
+  const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+  const shared = { workspaces: [{ id: 'w1', name: 'api', sharedName: 'Backend', owner: alice }] };
+  // A call an earlier test left unmocked may have the app's breaker open, which
+  // a retry waits out.
+  beforeEach(() => apiBreaker.answered());
+
+  it("lists the team's workspaces in the sidebar once the server is back", async () => {
+    teamApi.fetchTeamWorkspaces.mockRejectedValueOnce(away()).mockResolvedValue(shared);
+    await mount(TeamSidebar, { path: '/teams/tm1/tasks/active' });
+
+    await back(() => expect($$('[data-test=team-workspace]')).toHaveLength(1));
+  });
+
+  it("says nothing of a workspace's shares until it knows them, and reads them once the server is back", async () => {
+    teamApi.listWorkspaceShares.mockRejectedValueOnce(away()).mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }];
+        return () => h(WorkspaceSharing, { workspaceId: 'w1' });
+      },
+    }));
+
+    expect(text($('[data-test=sharing-waiting]'))).toBe(AWAY);
+    expect($$('[data-test=share-row]')).toHaveLength(0);
+    await back(() => expect($('[data-test=share-switch]')?.getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('holds the switches after a conflict until the shares are read again', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    teamApi.shareWorkspace.mockRejectedValue(conflict());
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }];
+        return () => h(WorkspaceSharing, { workspaceId: 'w1' });
+      },
+    }));
+    let answer;
+    teamApi.listWorkspaceShares.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click($('[data-test=share-part-tasks]'));
+
+    expect($$('[role=switch]').map((s) => s.disabled)).not.toContain(false);
+    answer({ shares: [{ teamId: 'tm1' }] });
+    await flush();
+    expect($('[data-test=share-switch]').disabled).toBe(false);
+  });
+
+  const sharing = (props) => defineComponent({
+    setup() {
+      useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+      useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }, { id: 'w2', name: 'web' }];
+      return () => h(WorkspaceSharing, props);
+    },
+  });
+
+  it('shows no switch when the shares cannot be read, until they are', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    teamApi.shareWorkspace.mockRejectedValue(conflict());
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
+    await mount(sharing({ workspaceId: 'w1' }));
+    teamApi.listWorkspaceShares.mockRejectedValueOnce(failure(500, 'broken'));
+    await click($('[data-test=share-part-tasks]'));
+
+    expect($('[data-test=sharing-unread]')).not.toBeNull();
+    expect($$('[role=switch]')).toHaveLength(0);
+    await click($('[data-test=sharing-retry]'));
+    expect($('[data-test=sharing-unread]')).toBeNull();
+    expect($('[data-test=share-switch]').disabled).toBe(false);
+  });
+
+  it('asks no more whether to stop sharing once another workspace is on screen', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    const at = ref('w1');
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }, { id: 'w2', name: 'web' }];
+        return () => h(WorkspaceSharing, { workspaceId: at.value });
+      },
+    }));
+    await click($('[data-test=share-switch]'));
+    expect(document.body.textContent).toContain('will stop seeing api');
+    at.value = 'w2';
+    await flush();
+
+    expect(document.body.textContent).not.toContain('will stop seeing');
+  });
+
+  it("reads which of your workspaces a team sees once your own list can be read", async () => {
+    api.fetchWorkspaces.mockRejectedValueOnce(away()).mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
+    teamApi.fetchTeamWorkspaces.mockResolvedValue(shared);
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        return () => h(WorkspaceSharing, { teamId: 'tm1' });
+      },
+    }));
+
+    await back(() => expect($('[data-test=share-switch]')?.getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it("reads a team's analytics by itself once the server is back", async () => {
+    teamApi.fetchTeamStats.mockRejectedValueOnce(away()).mockResolvedValue({ summary: {} });
+    await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
+
+    expect(text($('[data-test=team-analytics-waiting]'))).toBe(AWAY);
+    await back(() => expect($('[data-test=team-analytics-waiting]')).toBeNull());
+    expect(teamApi.fetchTeamStats).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for nothing more once the analytics page is gone', async () => {
+    teamApi.fetchTeamStats.mockRejectedValue(away());
+    await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
+    app.unmount();
+    app = null;
+    await longEnough();
+
+    expect(teamApi.fetchTeamStats).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no numbers of the range before under another range's name", async () => {
+    teamApi.fetchTeamStats.mockResolvedValue({ summary: {} });
+    await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
+    expect($('[data-test=stats-panels]').dataset.stats).toBe('true');
+    teamApi.fetchTeamStats.mockRejectedValueOnce(away());
+    await router.push('/teams/tm2/analytics');
+    await flush();
+
+    expect($('[data-test=stats-panels]').dataset.stats).toBe('false');
+    await back(() => expect($('[data-test=stats-panels]').dataset.stats).toBe('true'));
+  });
+});

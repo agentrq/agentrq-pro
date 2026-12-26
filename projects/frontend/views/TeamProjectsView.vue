@@ -22,7 +22,10 @@
       </PageActionButton>
     </div>
 
-    <LoadingState v-if="loading" class="py-20" />
+    <!-- What is up may be old while the server is away. -->
+    <p v-if="waiting && !loading" role="status" class="mx-4 mb-3 shrink-0 flex items-center px-3 h-9 rounded-md bg-gray-100 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100" data-test="projects-waiting">{{ SERVER_AWAY }}</p>
+
+    <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <!-- The read failed, which says nothing about the team's projects: try again. -->
     <div v-else-if="failed" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-failed">
@@ -107,6 +110,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import * as api from '../api';
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import PageActionButton from '../../../agentrq/frontend/src/components/PageActionButton.vue';
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue';
@@ -150,32 +154,35 @@ const emptyLine = computed(() => {
   return filter.value === 'archived' ? 'Nothing archived.' : 'Nothing here: every project is done or archived.';
 });
 
-// Reads overlap (a teammate's change while the first read is out): only the latest may write.
-let latest = 0;
+// Both are tried again while the server is away. Reads overlap (a teammate's
+// change while the first is out): a newer one drops the older, so only the
+// latest writes.
+const { read, abandon, waiting } = useServerWait();
+const { read: readKey, abandon: abandonKey } = useServerWait();
+
 async function load({ quiet = false } = {}) {
-  const id = ++latest;
+  abandon();
+  abandonKey();
   if (!quiet) loading.value = true;
   // For New project, which sets the team's key with its first project.
-  loadIssueKey(teamId.value).catch(() => {});
+  readKey(() => loadIssueKey(teamId.value)).catch(() => {});
   try {
-    const [page, roster, user] = await Promise.all([
+    const [page, roster, user] = await read(() => Promise.all([
       loadAllProjects(api, teamId.value),
       api.listTeamMembers(teamId.value),
       api.fetchUser(),
-    ]);
-    if (id !== latest) return;
+    ]));
     projects.value = page.projects;
     caps.value = page.caps;
     members.value = roster.members || [];
     me.value = user?.id || '';
     failed.value = '';
   } catch (err) {
-    if (id !== latest) return;
     if (lostTeam(err)) leaveTeam();
     else if (projects.value.length) notifyError(err.message);
     else failed.value = err.message;
   } finally {
-    if (id === latest) loading.value = false;
+    loading.value = false;
   }
 }
 

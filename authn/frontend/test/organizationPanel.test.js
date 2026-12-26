@@ -70,3 +70,37 @@ describe('the Organization tab', () => {
     expect(one('organization-error')).toBeNull()
   })
 })
+
+describe('the Organization tab while the server is away', () => {
+  let app, page
+  afterEach(() => {
+    app?.unmount()
+    vi.unstubAllGlobals()
+  })
+  const open = async () => {
+    page = document.createElement('div')
+    app = createApp(tab.component)
+    app.mount(page)
+    await settled()
+    await nextTick()
+  }
+  const status = (code) => ({ ok: false, status: code, headers: new Headers(), json: async () => ({}) })
+
+  it('says it is waiting and reads it by itself once the server is back', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(status(503)).mockResolvedValue(answer(personal)))
+    await open()
+
+    expect(page.textContent).toContain('The server is not available right now. Trying again…')
+    expect(page.querySelector('[data-test="organization-retry"]')).toBeNull()
+    await vi.waitFor(() => expect(page.querySelector('[data-test="organization-name"]')?.value).toBe('Personal'), { timeout: 5000 })
+  })
+
+  it('takes a refusal as the answer, asked for once', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(status(404)))
+    await open()
+    await new Promise((r) => setTimeout(r, 1200))
+
+    expect(page.querySelector('[data-test="organization-retry"]')).not.toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})

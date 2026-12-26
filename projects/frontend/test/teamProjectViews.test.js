@@ -106,6 +106,8 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import TeamProjectsView from '../views/TeamProjectsView.vue';
 import TeamProjectView from '../views/TeamProjectView.vue';
+import TeamIssueKey from '../components/projects/TeamIssueKey.vue';
+import { forgetIssueKeys, issueKeyOf } from '../composables/useIssueKey';
 
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png' };
 const bob = { userId: 'u2', name: 'Bob' };
@@ -1155,5 +1157,114 @@ describe('TeamProjectView, who is working on it now', () => {
     api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, working: { people: [] } } }));
     await mount(TeamProjectView, '/teams/t1/projects/p1');
     expect($('[data-test="project-working-now"]')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+const AWAY = 'The server is not available right now. Trying again…';
+const away = () => failure(503, 'server is busy, try again shortly');
+// The first retry comes within a second.
+const back = (check) => vi.waitFor(check, { timeout: 5000 });
+const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+
+describe('the Projects pages while the server is away', () => {
+  const mountList = () => mount(TeamProjectsView, '/teams/t1/projects');
+  const mountProject = () => mount(TeamProjectView, '/teams/t1/projects/p1');
+  beforeEach(() => forgetIssueKeys());
+
+  it('reads the projects and the issue key by itself once the server is back, with nothing to press', async () => {
+    api.searchProjects.mockRejectedValueOnce(away()).mockResolvedValue({ projects: LIST, caps: {} });
+    api.getTeamIssueKey.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ issueKey: 'PLT' });
+    await mountList();
+
+    expect(text($('[data-test="team-projects"]'))).toContain(AWAY);
+    expect($('[data-test="projects-retry"]')).toBeNull();
+    await back(() => expect($$('[data-test="project-row"]').length).toBeGreaterThan(0));
+    await back(() => expect(issueKeyOf('t1')).toBe('PLT'));
+    expect(text($('[data-test="team-projects"]'))).not.toContain(AWAY);
+  });
+
+  it('reads a project by itself once the server is back', async () => {
+    api.getProject.mockRejectedValueOnce(away()).mockResolvedValue(detail());
+    await mountProject();
+
+    expect(text($('[data-test="team-project"]'))).toContain(AWAY);
+    expect($('[data-test="project-retry"]')).toBeNull();
+    await back(() => expect($('[data-test="project-title"]')).not.toBeNull());
+  });
+
+  it('takes a refusal as the answer: a project that is not yours is asked for once', async () => {
+    api.getProject.mockRejectedValue(failure(404));
+    await mountProject();
+    await longEnough();
+
+    expect($('[data-test="project-missing"]')).not.toBeNull();
+    expect(api.getProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Try again for a server that answered with an error, and asks no more', async () => {
+    api.searchProjects.mockRejectedValue(failure(500, 'broken'));
+    await mountList();
+    await longEnough();
+
+    expect($('[data-test="projects-retry"]')).not.toBeNull();
+    expect(api.searchProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for nothing more once the page is gone, as at a sign-out', async () => {
+    api.searchProjects.mockRejectedValue(away());
+    api.getTeamIssueKey.mockRejectedValue(away());
+    await mountList();
+    app.unmount();
+    app = null;
+    await longEnough();
+
+    expect(api.searchProjects).toHaveBeenCalledTimes(1);
+    expect(api.getTeamIssueKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the team's issue key on its settings page once the server is back", async () => {
+    api.getTeamIssueKey.mockRejectedValueOnce(away()).mockResolvedValue({ issueKey: 'PLT' });
+    el = document.createElement('div');
+    document.body.appendChild(el);
+    app = createApp(TeamIssueKey, { team: { id: 't1', name: 'Platform' } });
+    app.mount(el);
+
+    await back(() => expect(text($('[data-test="team-issue-key-value"]'))).toBe('PLT'));
+    expect(api.getTeamIssueKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so over the projects, or the project, it has while they are read again', async () => {
+    api.searchProjects.mockResolvedValue({ projects: LIST, caps: {} });
+    api.getProject.mockResolvedValue(detail());
+    await mountList();
+    api.searchProjects.mockRejectedValueOnce(away());
+    await reconnect();
+    expect(text($('[data-test="projects-waiting"]'))).toBe(AWAY);
+    expect($$('[data-test="project-row"]').length).toBeGreaterThan(0);
+    await back(() => expect($('[data-test="projects-waiting"]')).toBeNull());
+    app.unmount();
+    el.remove();
+
+    await mountProject();
+    api.getProject.mockRejectedValueOnce(away());
+    await reconnect();
+    expect(text($('[data-test="project-waiting"]'))).toBe(AWAY);
+    expect($('[data-test="project-title"]')).not.toBeNull();
+    await back(() => expect($('[data-test="project-waiting"]')).toBeNull());
+  });
+
+  it('leaves saying so to the Issues tab while that is up', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ issues: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1?tab=issues');
+    api.getProject.mockClear().mockRejectedValueOnce(away());
+    await reconnect();
+
+    expect(api.getProject).toHaveBeenCalledTimes(1);
+    expect($('[data-test="project-title"]')).not.toBeNull();
+    expect($('[data-test="project-waiting"]')).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

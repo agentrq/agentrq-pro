@@ -10,7 +10,7 @@
      workspace shared into it. The General tab of its settings page. -->
 <template>
   <div data-test="team-workspace-texts" class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-    <LoadingState v-if="!form" />
+    <LoadingState v-if="!form" :label="waiting ? SERVER_AWAY : undefined" />
     <!-- Save is the settings card's footer band, as Update Workspace's is. -->
     <form v-else @submit.prevent="save()">
       <div class="space-y-5">
@@ -37,6 +37,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { getTeamWorkspace, setTeamWorkspace } from '../api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { useTeamStore } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTeamMode } from '../useTeamMode';
@@ -67,10 +68,14 @@ function fill(res) {
   form.value = { mission: res?.mission || '', selfLearningLoopNote: res?.selfLearningLoopNote || '', from: '' };
 }
 
+// Tried again while the server is away; a newer read drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
 async function load() {
+  abandon();
   form.value = null;
   try {
-    fill(await getTeamWorkspace(props.teamId, props.teamWorkspaceId));
+    fill(await read(() => getTeamWorkspace(props.teamId, props.teamWorkspaceId)));
   } catch (err) {
     notifyError(err.message);
   }
@@ -89,7 +94,8 @@ async function save(fromWorkspaceId = '') {
     fill(res);
     notifySuccess(fromWorkspaceId ? `Copied into ${name.value}` : `Saved ${name.value}`);
   } catch (err) {
-    if (await changeFailed(err, props.teamId) === 'conflict') await load();
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    if (await changeFailed(err, props.teamId) === 'conflict') load();
   } finally {
     busy.value = false;
   }

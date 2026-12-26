@@ -1015,3 +1015,343 @@ describe('the invitation link', () => {
     expect(card().dataset.state).toBe('ready');
   });
 });
+
+// ---------------------------------------------------------------------------
+
+const AWAY = 'The server is not available right now. Trying again…';
+const away = () => fail(503, 'server is busy, try again shortly');
+// The first retry comes within a second.
+const back = (check) => vi.waitFor(check, { timeout: 5000 });
+const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+
+describe('the team settings page while the server is away', () => {
+  it('reads the members and the team workspaces by itself once the server is back, claiming nothing meanwhile', async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    teamApi.fetchTeamWorkspaces.mockRejectedValueOnce(away());
+    await mount('/teams/tm1/settings', setup);
+
+    expect(text(d$('[data-test=team-settings-waiting]'))).toBe(AWAY);
+    expect(text(d$('[data-test=team-settings] h1 + p'))).toBe('Team settings');
+    expect(toasts()).toEqual([]);
+    await back(() => expect(d$$('[data-test=member-row]')).toHaveLength(3));
+    expect(d$('[data-test=team-settings-waiting]')).toBe(null);
+  });
+
+  it('says neither that no invitation waits nor that no workspace is shared until it knows', async () => {
+    await mount('/teams/tm1/settings?tab=invitations', (s) => { asTeam()(s); teamApi.listTeamInvitations.mockRejectedValue(away()); });
+    expect(d$('[data-test=invitations-empty]')).toBe(null);
+    app.unmount();
+    app = null;
+
+    await mount('/teams/tm1/settings?tab=workspaces', (s) => { asTeam()(s); teamApi.fetchTeamWorkspaces.mockRejectedValue(away()); });
+    expect(d$('[data-test=texts-empty]')).toBe(null);
+    expect(text(d$('[data-test=team-settings]'))).toContain(AWAY);
+  });
+
+  it('reads the activity by itself once the server is back', async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockRejectedValueOnce(away()).mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+
+    expect(text(d$('[data-test=team-settings] section'))).toBe(AWAY);
+    await back(() => expect(d$$('[data-test=activity-row]')).toHaveLength(1));
+  });
+
+  it("drops the team before's waiting reads when another team is opened", async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    await mount('/teams/tm1/settings', setup);
+    await router.push('/teams/tm2/settings');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.listTeamMembers.mock.calls.map(([id]) => id)).toEqual(['tm1', 'tm2']);
+  });
+
+  it("never shows the team before's history under another team's name", async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockRejectedValueOnce(away()).mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    await router.push('/teams/tm2/settings?tab=members');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.fetchTeamActivities.mock.calls.map(([id]) => id)).toEqual(['tm1']);
+  });
+
+  it('changes nothing from rows that are being read again after a conflict, until they are read', async () => {
+    teamApi.revokeTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    await click(d$('[data-test=invitation-revoke]'));
+
+    expect(d$('[data-test=invitation-revoke]').disabled).toBe(true);
+    await back(() => expect(d$('[data-test=invitation-revoke]').disabled).toBe(false));
+  });
+
+  it("lists nobody of the team before under another team's name while it cannot be read", async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await router.push('/teams/tm2/settings');
+    await flush();
+
+    expect(d$$('[data-test=member-row]')).toHaveLength(0);
+    expect(text(d$('[data-test=team-settings] h1 + p'))).toBe('Team settings');
+    await router.push('/teams/tm2/settings?tab=invitations');
+    await flush();
+    expect(d$$('[data-test=invitation-row]')).toHaveLength(0);
+    expect(d$('[data-test=invitations-empty]')).toBe(null);
+  });
+
+  it("says nothing of a team whose lists could not be read, and reads them when asked", async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    teamApi.listTeamMembers.mockRejectedValueOnce(fail(500));
+    await router.push('/teams/tm2/settings?tab=invitations');
+    await flush();
+
+    expect(text(d$('[data-test=team-settings] h1 + p'))).toBe('Team settings');
+    expect(d$('[data-test=invitations-empty]')).toBe(null);
+    await click(d$('[data-test=settings-tab-danger]'));
+    expect(d$('[data-test=leave]').disabled).toBe(true);
+    expect(d$('[data-test=delete]').disabled).toBe(true);
+    await click(d$('[data-test=team-settings-retry]'));
+    expect(d$('[data-test=team-settings-unread]')).toBe(null);
+    expect(d$('[data-test=leave]').disabled).toBe(false);
+  });
+
+  it('keeps old rows unchangeable when the read after a conflict fails', async () => {
+    teamApi.revokeTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    teamApi.listTeamMembers.mockRejectedValueOnce(fail(500));
+    await click(d$('[data-test=invitation-revoke]'));
+
+    expect(d$('[data-test=invitation-revoke]').disabled).toBe(true);
+    await click(d$('[data-test=team-settings-retry]'));
+    expect(d$('[data-test=invitation-revoke]').disabled).toBe(false);
+  });
+
+  it("closes a confirmation asked about the team before", async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    await click(d$$('[data-test=member-remove]')[0]);
+    expect(text(document.body)).toContain('Remove member');
+    await router.push('/teams/tm2/settings?tab=danger');
+    await flush();
+
+    expect(text(document.body)).not.toContain('Remove member');
+    await click(d$('[data-test=leave]'));
+    await router.push('/teams/tm1/settings?tab=danger');
+    await flush();
+    expect(text(document.body)).not.toContain('Leave Core?');
+    expect(teamApi.removeTeamMember).not.toHaveBeenCalled();
+    expect(teamApi.leaveTeam).not.toHaveBeenCalled();
+  });
+
+  it("offers no older history of the team before while another's is read", async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockResolvedValueOnce({ activities: activity(20) }).mockReturnValue(new Promise(() => {}));
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    expect(d$('[data-test=activity-more]')).not.toBe(null);
+    await router.push('/teams/tm2/settings?tab=activity');
+    await flush();
+
+    expect(d$('[data-test=activity-more]')).toBe(null);
+  });
+
+  it('writes nothing of an invitation sent for the team before under the next', async () => {
+    let answer;
+    let refuse;
+    const setup = asTeam();
+    await mount('/teams/tm1/settings?tab=invitations', setup);
+    teamApi.createTeamInvitation.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    await type(d$('#invite-email'), 'new@acme.com');
+    await submit(d$('[data-test=invite-form]'));
+    await router.push('/teams/tm2/settings?tab=invitations');
+    await flush();
+    expect(d$('#invite-email').value).toBe('');
+    answer({ version: 40, invitation: { id: 'n1', email: 'new@acme.com', expiresAt: new Date().toISOString() } });
+    await flush();
+
+    expect(text(d$('[data-test=team-settings]'))).not.toContain('new@acme.com');
+    expect(store.getTeam('tm1').version).toBe(40);
+
+    teamApi.createTeamInvitation.mockReturnValueOnce(new Promise((_, r) => { refuse = r; }));
+    await type(d$('#invite-email'), 'other@acme.com');
+    await submit(d$('[data-test=invite-form]'));
+    await router.push('/teams/tm1/settings?tab=invitations');
+    await flush();
+    refuse(fail(403, 'no more today'));
+    await flush();
+
+    expect(d$('[data-test=invite-error]')).toBe(null);
+    expect(toasts()).toContain('no more today');
+  });
+
+  it('sends a new invitation in place of one to the team it was for', async () => {
+    let answer;
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    teamApi.revokeTeamInvitation.mockReturnValue(new Promise((r) => { answer = r; }));
+    teamApi.createTeamInvitation.mockResolvedValue({ version: 5 });
+    await click(d$('[data-test=invitation-resend]'));
+    await router.push('/teams/tm2/settings?tab=invitations');
+    await flush();
+    answer({ version: 4 });
+    await flush();
+
+    expect(teamApi.createTeamInvitation.mock.calls.map(([id]) => id)).toEqual(['tm1']);
+  });
+
+  it('takes nobody off the next team when a removal there answers late', async () => {
+    let answer;
+    await mount('/teams/tm1/settings', asTeam());
+    teamApi.removeTeamMember.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click(d$$('[data-test=member-remove]')[0]);
+    await click([...document.body.querySelectorAll('button')].filter((b) => text(b) === 'Remove').pop());
+    expect(teamApi.removeTeamMember).toHaveBeenCalledWith('tm1', expect.anything(), 3);
+    await router.push('/teams/tm2/settings');
+    await flush();
+    answer({ version: 4 });
+    await flush();
+
+    expect(d$$('[data-test=member-row]')).toHaveLength(3);
+  });
+
+  it('stays on the next team when leaving the one before answers late', async () => {
+    let answer;
+    await mount('/teams/tm1/settings?tab=danger', asTeam());
+    teamApi.leaveTeam.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click(d$('[data-test=leave]'));
+    await click([...document.body.querySelectorAll('button')].filter((b) => text(b) === 'Leave').pop());
+    await router.push('/teams/tm2/settings');
+    await flush();
+    answer({});
+    await flush();
+
+    expect(here()).toBe('/teams/tm2/settings');
+    expect(store.getTeam('tm1')).toBeFalsy();
+  });
+
+  it("adds no older history of the team before to the next one's", async () => {
+    let answer;
+    const setup = asTeam();
+    teamApi.fetchTeamActivities
+      .mockResolvedValueOnce({ activities: activity(20) })
+      .mockReturnValueOnce(new Promise((r) => { answer = r; }))
+      .mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    await click(d$('[data-test=activity-more]'));
+    await router.push('/teams/tm2/settings?tab=activity');
+    await flush();
+    answer({ activities: activity(2, 20) });
+    await flush();
+
+    expect(d$$('[data-test=activity-row]')).toHaveLength(1);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('forgets a name half typed for the team before', async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    await click(d$('[data-test=team-settings] [data-test=team-rename]'));
+    await type(d$('[data-test=team-rename-input]'), 'Platform');
+    await router.push('/teams/tm2/settings');
+    await flush();
+
+    expect(d$('[data-test=team-rename-input]')).toBe(null);
+  });
+
+  it('asks for nothing more once the page is gone, as at a sign-out', async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await mount('/teams/tm1/settings', setup);
+    app.unmount();
+    app = null;
+    await longEnough();
+
+    expect(teamApi.listTeamMembers).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no invitation while the lists are read again after a conflict', async () => {
+    teamApi.createTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    const send = () => d$('[data-test=invite-form] button[type=submit]');
+    d$('#invite-email').value = 'new@acme.com';
+    d$('#invite-email').dispatchEvent(new Event('input'));
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    await click(send());
+
+    expect(send().disabled).toBe(true);
+    await back(() => expect(send().disabled).toBe(false));
+  });
+
+  it("offers no older activity of a team whose activity is not read yet", async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockResolvedValue({ activities: activity(20) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    expect(d$('[data-test=activity-more]')).not.toBe(null);
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await router.push('/teams/tm2/settings?tab=activity');
+    await flush();
+
+    expect(d$('[data-test=activity-more]')).toBe(null);
+  });
+});
+
+describe('the invitations inbox while the server is away', () => {
+  it('does not say there are none, and lists them by itself once the server is back', async () => {
+    teamApi.listMyInvitations.mockRejectedValueOnce(away()).mockResolvedValue({ invitations: inbox() });
+    await mount('/invitations');
+
+    expect(text(el)).toContain(AWAY);
+    expect($('[data-test=invitations-empty]')).toBe(null);
+    await back(() => expect($$('[data-test=invitation-card]')).toHaveLength(2));
+    expect(text(el)).not.toContain(AWAY);
+  });
+
+  it('tries again when either of its two reads found the server away', async () => {
+    teamApi.listTeams.mockRejectedValue(fail(500));
+    teamApi.listMyInvitations.mockRejectedValue(away());
+    await mount('/invitations');
+
+    expect(text(el)).toContain(AWAY);
+    expect($('[data-test=invitations-empty]')).toBe(null);
+  });
+
+  it('takes an error as the answer, asked for once', async () => {
+    teamApi.listMyInvitations.mockRejectedValue(fail(500));
+    await mount('/invitations');
+    await longEnough();
+
+    expect(teamApi.listMyInvitations).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the invitation link while the server is away', () => {
+  const card = () => $('[data-test=accept-card]');
+  const preview = { teamId: 'tm1', teamName: 'Core', invitedByName: 'Ann', email: 'm***@acme.com', emailMatches: true };
+
+  it('does not offer a sign-in while it cannot say who is here, and reads the invitation once it can', async () => {
+    api.fetchUser.mockRejectedValueOnce(away()).mockResolvedValue(ME);
+    teamApi.previewInvitation.mockRejectedValueOnce(away()).mockResolvedValue(preview);
+    await mount('/invite#t1');
+
+    expect(card().dataset.state).toBe('loading');
+    expect(text(card())).toContain(AWAY);
+    await back(() => expect(card().dataset.state).toBe('ready'));
+    expect(teamApi.previewInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the waiting read when another link is opened', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    teamApi.previewInvitation.mockRejectedValueOnce(away()).mockResolvedValue(preview);
+    await mount('/invite#t1');
+    await router.push('/invite#t2');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.previewInvitation.mock.calls).toEqual([['t1'], ['t2']]);
+    expect(card().dataset.state).toBe('ready');
+  });
+});

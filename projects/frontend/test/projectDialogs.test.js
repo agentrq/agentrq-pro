@@ -36,7 +36,7 @@ vi.mock('../../../teams/frontend/api', async (importOriginal) => only(await impo
 vi.mock('../projectApi', async (importOriginal) => only(await importOriginal(), stubs));
 
 import * as api from '../api';
-import { issueKeyOf, rememberIssueKey } from '../composables/useIssueKey';
+import { forgetIssueKeys, issueKeyOf } from '../composables/useIssueKey';
 import { CHANGED_ELSEWHERE } from '../composables/useProjects';
 import AddLinkModal from '../components/projects/AddLinkModal.vue';
 import AddWorkspaceModal from '../components/projects/AddWorkspaceModal.vue';
@@ -95,8 +95,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   // Each test's teams start with no key known, and none set.
-  rememberIssueKey('t1', undefined);
-  rememberIssueKey('t2', undefined);
+  forgetIssueKeys();
   api.getTeamIssueKey.mockResolvedValue({ issueKey: '' });
 });
 

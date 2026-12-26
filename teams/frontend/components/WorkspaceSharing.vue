@@ -17,7 +17,10 @@
      each from one team at most. -->
 <template>
   <div data-test="workspace-sharing">
-    <p v-if="rows.length === 0 && !loading" data-test="sharing-empty" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
+    <!-- Which are shared is not known while the server is away: no switch says. -->
+    <p v-if="waiting" role="status" data-test="sharing-waiting" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">{{ SERVER_AWAY }}</p>
+    <p v-else-if="unread" data-test="sharing-unread" class="mb-3 text-[11px] text-gray-500 dark:text-zinc-400 font-medium">What is shared didn't load. <button type="button" data-test="sharing-retry" @click="load" class="font-semibold underline underline-offset-2 text-gray-900 dark:text-white">Try again</button></p>
+    <p v-else-if="rows.length === 0 && !loading" data-test="sharing-empty" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
       <template v-if="workspaceId">You are not in a team yet. <router-link to="/team/new" class="font-semibold underline text-gray-900 dark:text-white">Create one</router-link> or accept an invitation to share this workspace.</template>
       <template v-else>You have no workspaces to share.</template>
     </p>
@@ -34,7 +37,7 @@
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ row.label }}</p>
             <p v-if="row.fork" data-test="share-fork" :class="HELP">Shared with parent</p>
           </div>
-          <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="toggle(row)" />
+          <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key) || loading" @update:model-value="toggle(row)" />
         </div>
 
         <div v-if="row.parts" class="grid gap-x-8 gap-y-5 lg:grid-cols-2 px-4 pt-4 pb-5 border-t border-gray-100 dark:border-zinc-800">
@@ -42,7 +45,7 @@
             <legend :class="LEGEND">Teammates can read</legend>
             <div data-test="share-parts" class="mt-3 space-y-3">
               <label v-for="p in PARTS" :key="p.key" :class="OPTION">
-                <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, p)" />
+                <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key) || loading" @update:model-value="togglePart(row, p)" />
                 {{ p.label }}
               </label>
             </div>
@@ -53,7 +56,7 @@
             <div class="mt-3 space-y-3">
               <div data-test="share-auto-opt-in">
                 <label :class="OPTION">
-                  <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :aria-describedby="`share-help-${row.key}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
+                  <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :aria-describedby="`share-help-${row.key}`" :disabled="pending.has(row.key) || loading" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
                   {{ AUTO_OPT_IN.label }}
                 </label>
                 <p :id="`share-help-${row.key}`" :class="[HELP, INDENT]">New team skills are turned on in this workspace. Skills you turn off stay off.</p>
@@ -61,7 +64,7 @@
               <div data-test="share-team-texts" class="space-y-3">
                 <div v-for="p in TEAM_TEXTS" :key="p.key">
                   <label :class="[OPTION, takenBy(row, p.key) ? 'cursor-not-allowed' : '']">
-                    <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
+                    <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || loading || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
                     {{ p.label }}
                   </label>
                   <p v-if="takenBy(row, p.key)" :data-test="`share-taken-${p.key}`" :class="[HELP, INDENT]">
@@ -86,6 +89,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { listWorkspaceShares, shareWorkspace, unshareWorkspace } from '../api';
 import { useTeamStore } from '../teamStore';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
@@ -165,6 +169,9 @@ function takenBy(row, key) {
 }
 
 const loading = ref(true);
+// The last read failed for good: what is shared is not shown, as it may be old
+// or not known.
+const unread = ref(false);
 const pending = ref(new Set());
 const unsharing = ref(null);
 
@@ -197,28 +204,39 @@ function row(ws, t) {
   };
 }
 
-async function load() {
-  loading.value = true;
+/** What `workspaceId` is shared with, or which of yours `teamId` sees. */
+async function fetchShares(workspaceId, teamId) {
   const next = new Set();
   const nextParts = new Map();
-  try {
-    if (props.workspaceId) {
-      const res = await listWorkspaceShares(props.workspaceId);
-      for (const s of res?.shares || []) {
-        next.add(keyOf(props.workspaceId, s.teamId));
-        nextParts.set(keyOf(props.workspaceId, s.teamId), partsOf(s));
-      }
-    } else {
-      if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
-      // Yours among the team's shared workspaces are the ones shared.
-      const mine = new Set(workspaceStore.workspaces.map((w) => String(w.id)));
-      for (const w of await teamStore.loadWorkspaces(props.teamId)) {
-        if (mine.has(String(w.id))) next.add(keyOf(w.id, props.teamId));
-      }
+  if (workspaceId) {
+    const res = await listWorkspaceShares(workspaceId);
+    for (const s of res?.shares || []) {
+      next.add(keyOf(workspaceId, s.teamId));
+      nextParts.set(keyOf(workspaceId, s.teamId), partsOf(s));
     }
-    shared.value = next;
-    parts.value = nextParts;
+  } else {
+    if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces({ rethrow: true });
+    // Yours among the team's shared workspaces are the ones shared.
+    const mine = new Set(workspaceStore.workspaces.map((w) => String(w.id)));
+    for (const w of await teamStore.loadWorkspaces(teamId)) {
+      if (mine.has(String(w.id))) next.add(keyOf(w.id, teamId));
+    }
+  }
+  return [next, nextParts];
+}
+
+// Tried again while the server is away; a newer read drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
+async function load() {
+  const { workspaceId, teamId } = props;
+  abandon();
+  loading.value = true;
+  unread.value = false;
+  try {
+    [shared.value, parts.value] = await read(() => fetchShares(workspaceId, teamId));
   } catch (err) {
+    unread.value = true;
     notifyError(err.message);
   } finally {
     loading.value = false;
@@ -238,7 +256,8 @@ async function change(row, work, done) {
     done(res);
     emit('changed');
   } catch (err) {
-    if (await changeFailed(err, row.teamId) === 'conflict') await load();
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    if (await changeFailed(err, row.teamId) === 'conflict') load();
   } finally {
     const next = new Set(pending.value);
     next.delete(row.key);
@@ -279,5 +298,8 @@ function confirmUnshare() {
 }
 
 onMounted(load);
-watch(() => [props.workspaceId, props.teamId], load);
+watch(() => [props.workspaceId, props.teamId], () => {
+  unsharing.value = null;
+  load();
+});
 </script>

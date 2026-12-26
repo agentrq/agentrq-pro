@@ -16,7 +16,7 @@
       <h1 class="flex text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight min-w-0">
         <TeamNameEditor :team="team" input-class="text-lg md:text-2xl h-9 font-black" />
       </h1>
-      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</p>
+      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings<span v-if="members.length || !stale"> · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</span></p>
       <component :is="part" v-for="(part, i) in addOnParts" :key="i" :team="team" />
     </div>
 
@@ -28,6 +28,9 @@
 
         <div class="flex-1 min-w-0">
           <div role="tabpanel" :aria-labelledby="`settings-tab-${tab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
+            <p v-if="waiting && tab !== 'workspaces'" role="status" data-test="team-settings-waiting" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
+            <p v-else-if="unread && tab !== 'workspaces'" data-test="team-settings-unread" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400">The team didn't load. <button type="button" data-test="team-settings-retry" @click="load" class="font-semibold underline underline-offset-2 text-gray-900 dark:text-zinc-100">Try again</button></p>
+
             <!-- Members: anyone removes anyone else. -->
             <section v-if="tab === 'members'" class="space-y-5">
               <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
@@ -37,7 +40,7 @@
                     <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="isMe(m)" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
                     <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate">{{ m.email }}</p>
                   </div>
-                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy"
+                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || stale"
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
@@ -50,23 +53,23 @@
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
                          :class="['min-w-0 flex-1', FIELD]" />
-                  <button type="submit" :disabled="inviting"
+                  <button type="submit" :disabled="inviting || stale"
                           :class="PRIMARY_BUTTON">
                     {{ inviting ? 'Sending…' : 'Send' }}
                   </button>
                 </div>
                 <p v-if="inviteErr" data-test="invite-error" role="alert" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ inviteErr }}</p>
               </form>
-              <p v-if="invitations.length === 0" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
-              <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800">
+              <p v-if="invitations.length === 0 && !stale" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
+              <ul v-else-if="invitations.length" class="divide-y divide-gray-100 dark:divide-zinc-800">
                 <li v-for="i in invitations" :key="i.id" data-test="invitation-row" class="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
                   <div class="flex-1 min-w-0">
                     <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ i.email }}</p>
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400"><template v-if="inviterName(i, members)">Sent by {{ inviterName(i, members) }} · </template>expires {{ expiresIn(i.expiresAt) }}</p>
                   </div>
                   <div class="flex gap-3 shrink-0">
-                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
-                    <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
+                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
+                    <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
                   </div>
                 </li>
               </ul>
@@ -74,7 +77,7 @@
 
             <!-- Activity: every change to the team, newest first. -->
             <section v-else-if="tab === 'activity'">
-              <p v-if="activities === null" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
+              <p v-if="activities === null" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waitingActivity ? SERVER_AWAY : 'Loading…' }}</p>
               <p v-else-if="activities.length === 0" data-test="activity-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">Nothing yet.</p>
               <ol v-else class="space-y-3">
                 <li v-for="a in activities" :key="a.id" data-test="activity-row" class="flex items-start gap-2.5">
@@ -94,10 +97,11 @@
             <!-- Your workspaces, each with a switch for this team. -->
             <section v-else-if="tab === 'workspaces'" class="space-y-3">
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Teammates in {{ team?.name }} see the workspaces you share here, and their tasks, read-only.</p>
-              <WorkspaceSharing :team-id="teamId" @changed="store.loadWorkspaces(teamId)" />
+              <WorkspaceSharing :team-id="teamId" @changed="loadTeamWorkspaces()" />
               <h4 class="pt-4 text-sm font-bold text-gray-900 dark:text-zinc-100">Team workspaces</h4>
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Each one's settings: the mission and self-learning strategy it gives the agents of the workspaces shared into it, and where its skills are pushed.</p>
-              <p v-if="teamWorkspaces.length === 0" data-test="texts-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No workspace is shared with the team yet.</p>
+              <p v-if="waitingWorkspaces && teamWorkspaces.length === 0" class="text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
+              <p v-else-if="teamWorkspaces.length === 0" data-test="texts-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No workspace is shared with the team yet.</p>
               <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800 border border-gray-100 dark:border-zinc-800 rounded-sm">
                 <li v-for="tw in teamWorkspaces" :key="tw.id">
                   <router-link :to="teamWorkspaceSettings(teamId, tw.id)" data-test="team-workspace"
@@ -116,7 +120,7 @@
                   <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Leave Team</h4>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Your shares to it are removed. The last member to leave deletes the team.</p>
                 </div>
-                <button type="button" data-test="leave" @click="confirming = 'leave'" :disabled="busy"
+                <button type="button" data-test="leave" @click="confirming = 'leave'" :disabled="busy || stale"
                         :class="['whitespace-nowrap', SECONDARY_BUTTON]">Leave team</button>
               </div>
               <div class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
@@ -124,7 +128,7 @@
                   <h4 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Team</h4>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Delete the team for everyone in it. This action is irreversible.</p>
                 </div>
-                <button type="button" data-test="delete" @click="confirming = 'delete'" :disabled="busy"
+                <button type="button" data-test="delete" @click="confirming = 'delete'" :disabled="busy || stale"
                         :class="['whitespace-nowrap', DANGER_BUTTON]">Delete team</button>
               </div>
             </section>
@@ -151,6 +155,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchUser } from '../../../agentrq/frontend/src/api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
 import { rememberTeam, useTeamStore } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
@@ -202,6 +207,11 @@ const activities = ref(null);
 const moreActivity = ref(false);
 const loadingActivity = ref(false);
 const busy = ref(false);
+// Until this team's lists have been read, and while they are read again,
+// nothing is changed from rows that may be old or another team's.
+const stale = ref(true);
+// The last read of them failed for good.
+const unread = ref(false);
 const removing = ref(null);
 const confirming = ref('');
 
@@ -215,27 +225,53 @@ const isMe = (m) => String(m.userId) === String(me.value?.id);
 
 const select = (id) => router.replace(teamSettings(teamId.value, id));
 
+// The page's reads are tried again while the server is away; a newer one, or
+// another team's, drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+const { read: readActivity, abandon: abandonActivity, waiting: waitingActivity } = useServerWait();
+const { read: readWorkspaces, abandon: abandonWorkspaces, waiting: waitingWorkspaces } = useServerWait();
+
+// The team workspaces the Workspaces tab links to.
+function loadTeamWorkspaces() {
+  const id = teamId.value;
+  abandonWorkspaces();
+  return readWorkspaces(() => store.loadWorkspaces(id)).catch(() => {});
+}
+
 // The lists, read together, each also saying the version the team is at.
 async function load() {
   const id = teamId.value;
+  abandon();
+  stale.value = true;
+  unread.value = false;
   try {
-    me.value ??= await fetchUser();
-    const [m, i] = await Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
+    const [m, i] = await read(async () => {
+      me.value ??= await fetchUser();
+      return Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
+    });
     members.value = m?.members || [];
     invitations.value = i?.invitations || [];
     store.setVersion(id, i?.version ?? m?.version);
+    stale.value = false;
   } catch (err) {
+    unread.value = true;
     await changeFailed(err, id);
   }
   if (tab.value === 'activity') await loadActivity();
 }
 
 async function loadActivity(more = false) {
+  const id = teamId.value;
+  if (!more) abandonActivity();
   loadingActivity.value = true;
   try {
     // "Show older" is there only under a full page, so there is a last one.
     const before = more ? activities.value.at(-1).id : '';
-    const res = await fetchTeamActivities(teamId.value, { limit: ACTIVITY_PAGE, before });
+    const fetch = () => fetchTeamActivities(id, { limit: ACTIVITY_PAGE, before });
+    // A later page has its button to try again with.
+    const res = await (more ? fetch() : readActivity(fetch));
+    // "Show older" answered for a team no longer on screen.
+    if (id !== teamId.value) return;
     const page = res?.activities || [];
     activities.value = more ? [...activities.value, ...page] : page;
     moreActivity.value = page.length === ACTIVITY_PAGE;
@@ -252,37 +288,45 @@ async function loadActivity(more = false) {
  * conflict reads the team and the lists again; the rest is said.
  */
 async function change(work, done) {
+  const id = teamId.value;
   busy.value = true;
   try {
     const res = await work(version());
-    store.setVersion(teamId.value, res?.version);
+    store.setVersion(id, res?.version);
     await done?.(res);
     return true;
   } catch (err) {
-    if (await changeFailed(err) === 'conflict') await load();
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    if (await changeFailed(err, id) === 'conflict') load();
     return false;
   } finally {
     busy.value = false;
   }
 }
 
-async function send(email) {
+// Invites to team `id`, which may no longer be the one on screen when the
+// answer comes: then nothing of it is written under the other.
+async function send(email, id = teamId.value) {
   inviting.value = true;
   inviteErr.value = '';
   try {
-    const res = await createTeamInvitation(teamId.value, email, version());
-    store.setVersion(teamId.value, res?.version);
+    const res = await createTeamInvitation(id, email, store.getTeam(id)?.version);
+    store.setVersion(id, res?.version);
     // Always the same words, whether or not that address has an account.
     notifySuccess(res?.emailSent ? 'Invitation sent' : 'Invitation created');
-    if (res?.invitation) invitations.value = [res.invitation, ...invitations.value.filter((i) => i.email !== email)];
+    // The link is shown this once, wherever you are by now.
     if (res?.link) inviteLink.value = { link: res.link, email, emailSent: !!res.emailSent };
+    if (id !== teamId.value) return false;
+    if (res?.invitation) invitations.value = [res.invitation, ...invitations.value.filter((i) => i.email !== email)];
     return true;
   } catch (err) {
     if (isVersionConflict(err)) {
-      await changeFailed(err);
-      await load();
-    } else {
+      await changeFailed(err, id);
+      load();
+    } else if (id === teamId.value) {
       inviteErr.value = inviteError(err);
+    } else {
+      await changeFailed(err, id);
     }
     return false;
   } finally {
@@ -296,10 +340,11 @@ async function invite() {
 
 // A new invitation in place of the old one: one pending per address.
 async function resend(i) {
+  const id = teamId.value;
   const revoked = await change((v) => revokeTeamInvitation(teamId.value, i.id, v), () => {
     invitations.value = invitations.value.filter((x) => x.id !== i.id);
   });
-  if (revoked) await send(i.email);
+  if (revoked) await send(i.email, id);
 }
 
 const revoke = (i) => change((v) => revokeTeamInvitation(teamId.value, i.id, v), () => {
@@ -310,8 +355,10 @@ const revoke = (i) => change((v) => revokeTeamInvitation(teamId.value, i.id, v),
 function removeMember() {
   const m = removing.value;
   removing.value = null;
-  return change((v) => removeTeamMember(teamId.value, m.userId, v), () => {
-    members.value = members.value.filter((x) => x.userId !== m.userId);
+  const id = teamId.value;
+  return change((v) => removeTeamMember(id, m.userId, v), () => {
+    // Another team on screen by now may have the same person in it.
+    if (id === teamId.value) members.value = members.value.filter((x) => x.userId !== m.userId);
     notifySuccess(`${m.name || m.email} removed`);
   });
 }
@@ -322,8 +369,10 @@ function goodbye(work, message) {
   const id = teamId.value;
   return change(work, () => {
     store.drop(id);
-    rememberTeam('');
     notifySuccess(message);
+    // Another team opened meanwhile stays open, and stays the one remembered.
+    if (id !== teamId.value) return undefined;
+    rememberTeam('');
     return router.push('/');
   });
 }
@@ -334,10 +383,20 @@ const destroy = () => goodbye((v) => deleteTeam(teamId.value, v), `${team.value?
 // Opened, or moved to another team: read it. Each tab's own list when shown.
 watch(teamId, (id) => {
   if (!id) return;
+  // Nothing of the team before stays under this one's name while it is read;
+  // its history may still be waiting for the server.
+  members.value = [];
+  invitations.value = [];
+  removing.value = null;
+  confirming.value = '';
+  inviteEmail.value = '';
+  inviteErr.value = '';
+  abandonActivity();
   activities.value = null;
+  moreActivity.value = false;
+  loadingActivity.value = false;
   load();
-  // The team workspaces the Workspaces tab links to.
-  store.loadWorkspaces(id).catch(() => {});
+  loadTeamWorkspaces();
 }, { immediate: true });
 watch(tab, (t, before) => {
   if (t === 'activity' && before !== 'activity') loadActivity();

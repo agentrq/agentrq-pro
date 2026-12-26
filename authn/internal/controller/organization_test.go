@@ -28,14 +28,14 @@ const errDown err = "database unavailable"
 // fakeRepository holds the Personal organizations by account. Each function
 // fails with its error, a read of the default only from the nth on.
 type fakeRepository struct {
-	personal map[int64]repository.Personal
+	personal map[int64]model.Personal
 	// raced has another request make the organization first.
 	raced                               bool
 	read, create, missing, organization error
 	readFrom, reads                     int
 	move                                error
 	did                                 []string
-	moved                               []repository.Move
+	moved                               []model.Move
 }
 
 func (f *fakeRepository) PersonalID(_ context.Context, userID int64) (int64, error) {
@@ -49,7 +49,7 @@ func (f *fakeRepository) PersonalID(_ context.Context, userID int64) (int64, err
 	return p.Organization.ID, nil
 }
 
-func (f *fakeRepository) CreatePersonal(_ context.Context, p repository.Personal) (bool, error) {
+func (f *fakeRepository) CreatePersonal(_ context.Context, p model.Personal) (bool, error) {
 	if f.create != nil {
 		return false, f.create
 	}
@@ -60,10 +60,10 @@ func (f *fakeRepository) CreatePersonal(_ context.Context, p repository.Personal
 	return !f.raced, nil
 }
 
-func (f *fakeRepository) CreateMissingPersonal(_ context.Context, personal func(int64) repository.Personal) (repository.Counts, error) {
+func (f *fakeRepository) CreateMissingPersonal(_ context.Context, personal func(int64) model.Personal) (model.Counts, error) {
 	f.did = append(f.did, "create")
 	f.personal[8] = personal(8)
-	return repository.Counts{Accounts: 3, Members: 3, Organizations: 3, Created: 1}, f.missing
+	return model.Counts{Accounts: 3, Members: 3, Organizations: 3, Created: 1}, f.missing
 }
 
 func (f *fakeRepository) Organization(_ context.Context, id int64) (model.Organization, []model.Member, error) {
@@ -75,7 +75,7 @@ func (f *fakeRepository) Organization(_ context.Context, id int64) (model.Organi
 	return model.Organization{}, nil, repository.ErrNotFound
 }
 
-func (f *fakeRepository) MoveAccounts(_ context.Context, moves []repository.Move) error {
+func (f *fakeRepository) MoveAccounts(_ context.Context, moves []model.Move) error {
 	f.did, f.moved = append(f.did, "move"), moves
 	return f.move
 }
@@ -94,7 +94,7 @@ func (f fakePeople) People(_ context.Context, ids []int64) (map[int64]entity.Acc
 // orgsOn is an Organizations on f, with what it counted.
 func orgsOn(f *fakeRepository, people error, resets func() ([]addon.AccountIDReset, error)) (Organizations, *[]addon.Count) {
 	if f.personal == nil {
-		f.personal = map[int64]repository.Personal{}
+		f.personal = map[int64]model.Personal{}
 	}
 	counted := &[]addon.Count{}
 	next := int64(70)
@@ -196,7 +196,7 @@ func TestCatchUp(t *testing.T) {
 	if err := o.CatchUp(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.did, []string{"move", "create"}) || !slices.Equal(f.moved, []repository.Move{{OldID: 42, NewID: 1}}) || f.personal[8].Member.UserID != 8 {
+	if !slices.Equal(f.did, []string{"move", "create"}) || !slices.Equal(f.moved, []model.Move{{OldID: 42, NewID: 1}}) || f.personal[8].Member.UserID != 8 {
 		t.Errorf("did %v, moved %v, made %v", f.did, f.moved, f.personal)
 	}
 	if !strings.Contains(log.String(), `"accounts":3,"organizations":3,"admins":3,"created":1`) || len(*counted) != 0 {

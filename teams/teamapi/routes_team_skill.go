@@ -13,19 +13,19 @@ import "github.com/gofiber/fiber/v3"
 // caller is not in answers 404.
 func (h *handler) registerTeamSkillRoutes(router fiber.Router) {
 	workspaces := router.Group("/workspaces")
-	workspaces.Get("/:id/team-skills", h.listWorkspaceTeamSkills())
-	workspaces.Put("/:id/team-skills/:skillId", h.setWorkspaceTeamSkill())
-	workspaces.Post("/:id/skills/:name/give", h.giveSkillToTeam())
+	workspaces.Get("/:id/team-skills", h.listWorkspaceTeamSkills()).Name("workspace_team_skill:list")
+	workspaces.Put("/:id/team-skills/:skillId", h.setWorkspaceTeamSkill()).Name("workspace_team_skill:update")
+	workspaces.Post("/:id/skills/:name/give", h.giveSkillToTeam()).Name("workspace_skill:give")
 
 	r := router.Group("/teams/:teamId/team-workspaces/:teamWorkspaceId/skills")
-	r.Get("", h.listTeamWorkspaceSkills())
-	r.Post("", h.createTeamWorkspaceSkill())
-	r.Post("/import", h.importTeamWorkspaceSkills())
-	r.Get("/:skillId", h.getTeamWorkspaceSkill())
-	r.Delete("/:skillId", h.deleteTeamWorkspaceSkill())
-	r.Get("/:skillId/files/*", h.getTeamWorkspaceSkillFile())
-	r.Put("/:skillId/files/*", h.saveTeamWorkspaceSkillFile())
-	r.Delete("/:skillId/files/*", h.deleteTeamWorkspaceSkillFile())
+	r.Get("", h.listTeamWorkspaceSkills()).Name("team_skill:list")
+	r.Post("", h.createTeamWorkspaceSkill()).Name("team_skill:create")
+	r.Post("/import", h.importTeamWorkspaceSkills()).Name("team_skill:import")
+	r.Get("/:skillId", h.getTeamWorkspaceSkill()).Name("team_skill:read")
+	r.Delete("/:skillId", h.deleteTeamWorkspaceSkill()).Name("team_skill:delete")
+	r.Get("/:skillId/files/*", h.getTeamWorkspaceSkillFile()).Name("team_skill_file:read")
+	r.Put("/:skillId/files/*", h.saveTeamWorkspaceSkillFile()).Name("team_skill_file:update")
+	r.Delete("/:skillId/files/*", h.deleteTeamWorkspaceSkillFile()).Name("team_skill_file:delete")
 }
 
 // teamSkillRoute answers with fn's body, 400 when the request does not

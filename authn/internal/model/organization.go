@@ -52,3 +52,20 @@ func (Organization) TableName() string { return "addon_authn_organizations" }
 
 // TableName is the memberships' table.
 func (Member) TableName() string { return "addon_authn_members" }
+
+// Personal is a person's Personal organization with their membership of it,
+// whose ID is the account's.
+type Personal struct {
+	Organization Organization
+	Member       Member
+}
+
+// Counts are what a start compared, the accounts with their Personal
+// organizations and the admins of those, and how many organizations it
+// Created.
+type Counts struct {
+	Accounts      int64
+	Members       int64
+	Organizations int64
+	Created       int64 `gorm:"-"`
+}

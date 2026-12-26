@@ -16,8 +16,8 @@ import (
 // by: "" until a member sets it, then set for good. A team the caller is
 // not in is not found.
 func (h *handler) registerTeamRoutes() {
-	h.router.Get("/teams/:teamId/issue-key", h.getIssueKey())
-	h.router.Put("/teams/:teamId/issue-key", h.setIssueKey())
+	h.router.Get("/teams/:teamId/issue-key", h.getIssueKey()).Name("team_issue_key:read")
+	h.router.Put("/teams/:teamId/issue-key", h.setIssueKey()).Name("team_issue_key:update")
 }
 
 func (h *handler) getIssueKey() fiber.Handler {
