@@ -47,9 +47,14 @@ func (f *fake) Save(_ context.Context, changes ...entity.Change) error {
 	return f.errs["save"]
 }
 
+func (f *fake) Preview(_ context.Context, kind string, v entity.Value) (entity.Preview, error) {
+	f.did += "preview " + kind
+	return entity.Preview{Shorter: true, Tasks: int64(v), All: true}, f.errs["preview"]
+}
+
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""}}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""},"least":0,"deletes":false}]}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)
 	down := errors.New("the database's address")
@@ -72,10 +77,13 @@ func TestRoutes(t *testing.T) {
 		{"PUT", "/defaults", `{"changes":[{"kind":"agents","value":"3","was":"4"}]}`, map[string]error{"save": controller.ChangedError{Kinds: []string{"agents"}}}, 409, `{"error":{"message":"Changed by someone else: reload to see it. Nothing was saved.","code":409},"conflict":true,"kinds":["agents"]}`, "agents=3 over 4;"},
 		{"PUT", "/defaults", `{"changes":[{"kind":"agents","value":"3"}]}`, map[string]error{"save": controller.ErrTwice}, 400, `{"error":{"message":"` + controller.ErrTwice.Error() + `","code":400}}`, "agents=3 over -3;"},
 		{"PUT", "/defaults", `[]`, nil, 400, `{"error":{"message":"The request is not valid JSON.","code":400}}`, ""},
+		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": controller.ErrLeast}, 400, `{"error":{"message":"` + controller.ErrLeast.Error() + `","code":400}}`, "agents=3 over any;"},
+		{"GET", "/defaults/data/preview?value=3", "", nil, 200, `{"shorter":true,"tasks":3,"all":true}`, "preview data"},
+		{"GET", "/defaults/data/preview", "", map[string]error{"preview": controller.ErrValue}, 400, `{"error":{"message":"` + controller.ErrValue.Error() + `","code":400}}`, "preview data"},
 	} {
 		f := &fake{errs: c.errs}
 		app := fiber.New()
-		Routes(Params{Controller: f, Request: func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }})(app)
+		Routes(Params{Controller: f, Preview: f.Preview, Request: func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }})(app)
 		res, err := app.Test(httptest.NewRequest(c.method, c.path, strings.NewReader(c.body)))
 		if err != nil {
 			t.Fatal(err)

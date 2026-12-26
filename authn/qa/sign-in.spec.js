@@ -158,7 +158,7 @@ test.describe('sign-in', () => {
     // One nobody could sign in with is refused, naming the setting.
     await field('tokenUrl').fill('http://acme.example/token')
     await saveAs('A wrong address')
-    await expect(page.getByTestId('config-error')).toContainText('authn.oauth2Providers[0].tokenUrl')
+    await expect(page.getByTestId('config-error')).toContainText('Token URL: it must be an https URL')
 
     await field('tokenUrl').fill(`${provider.url}/token`)
     await field('name').fill('Acme SSO')

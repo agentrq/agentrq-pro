@@ -37,7 +37,7 @@
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <h2 id="limits-defaults" class="text-base/7 font-semibold text-gray-900 dark:text-white">System defaults</h2>
               <p class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">
-                These hold for every organization, from the moment you save. An empty field is no limit, and 0 allows none. Lowering a limit stops and removes nothing: only new ones are refused.
+                These hold for every organization, from the moment you save. An empty field is no limit.
               </p>
             </header>
 
@@ -57,9 +57,10 @@
                         </div>
                         <div class="min-w-0 self-start">
                           <input :id="`limit-${row.key}`" v-model="row.value" :data-test="`limit-${row.key}`" type="text" inputmode="numeric" autocomplete="off" placeholder="Unlimited"
-                            :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="Object.assign(row, { error: '', stale: false })"
+                            :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="edited(row)"
                             class="block w-full pointer-coarse:min-h-11 rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 disabled:opacity-50"
                             :class="row.error ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400' : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white'" />
+                          <p v-if="row.from" :data-test="`limit-${row.key}-from`" class="mt-2 text-xs/5 text-gray-500 dark:text-zinc-400">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
                           <FieldError v-if="row.error" :id="`limit-${row.key}-error`" role="alert" :message="row.error" />
                           <button v-if="row.stale" type="button" :data-test="`limit-${row.key}-reload`" :disabled="busy" :aria-describedby="`limit-${row.key}-error`"
                             :class="SECONDARY_BUTTON" class="mt-2" @click="refresh(row.key)">Reload</button>
@@ -74,7 +75,7 @@
             <StickyActions>
               <p v-if="failed" data-test="limits-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
               <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
-              <button type="submit" data-test="limits-save" :disabled="busy || !changes.length" :class="PRIMARY_BUTTON">Save</button>
+              <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
             </StickyActions>
           </div>
         </form>
@@ -86,13 +87,24 @@
             With 0, every new one is refused, for every organization: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
           </p>
         </DeleteModal>
+
+        <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Save and delete" @close="keepTasks" @confirm="save(true, true)">
+          <div ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
+            <p>
+              From {{ when(losing.from) }} on, every finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, with its messages and files.
+              <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
+              <template v-else>There are too many tasks to count how many that is now.</template>
+            </p>
+            <p class="mt-3">Change it until then, and nothing is lost. A deleted task cannot be brought back.</p>
+          </div>
+        </DeleteModal>
       </div>
     </div>
   </AdminLayout>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../../../agentrq/frontend/src/components/AdminLayout.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
@@ -100,14 +112,16 @@ import FieldError from '../../../agentrq/frontend/src/components/FieldError.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import StickyActions from '../../../agentrq/frontend/src/components/StickyActions.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
+import { withClock } from '../../../agentrq/frontend/src/composables/useTimeFormat'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ACTIONS_MESSAGE } from '../../../agentrq/frontend/src/utils/adminRegions'
 import { CANCEL_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { fetchDefaults, saveDefaults } from '../api'
+import { fetchDefaults, previewDefault, saveDefaults } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
-const WRONG = `Type a whole number from 0 to ${MOST} in digits only, or leave it empty for no limit.`
+const DAY = 24 * 60 * 60 * 1000
+const wrong = (r) => `Type a whole number from ${r.least} to ${MOST} in digits only, or leave it empty for no limit.`
 // For a save the server did not answer, or answered with a failure of its own.
 const UNCONFIRMED = 'The server could not confirm the save.'
 
@@ -123,7 +137,13 @@ const busy = ref(false)
 const panel = ref(null)
 // The limits about to be saved as 0, while the page asks whether that is meant.
 const none = ref([])
+// What a shorter time to keep things would delete, while the page asks.
+const losing = ref(null)
 const question = ref(null)
+// Whether that is being counted. An edit ends a count: the answer to one that
+// is no longer the last is ignored.
+const counting = ref(false)
+let count = 0
 // Why the last save as a whole failed.
 const failed = ref('')
 // `stored` may be old: a save may have reached the database though it failed,
@@ -134,11 +154,15 @@ const retry = ref(null)
 const { read, waiting } = useServerWait()
 // This page's own: one opened since it was left has a field of the same id.
 const field = (key) => panel.value?.querySelector(`#limit-${key}`)
+const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
+// About: one that others sit under is counted, and goes, only after those.
+const howMany = ({ tasks, all }) => `${!all ? 'more than ' : tasks ? 'about ' : ''}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
 const signedOut = () => router.replace('/admin/login')
 
 function show({ defaults, kinds }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
-  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', error: '', stale: false }))
+  const from = new Map(defaults.map((d) => [d.kind, d.deletesFrom]))
+  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '', stale: false }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
   unsure.value = false
   failed.value = ''
@@ -181,7 +205,19 @@ async function reload() {
   keepFocus()
 }
 
+/** What was asked is no longer so: an answer on its way is not waited for. */
+function stopCounting() {
+  count++
+  counting.value = false
+}
+
+function edited(row) {
+  Object.assign(row, { error: '', stale: false })
+  stopCounting()
+}
+
 async function cancel() {
+  stopCounting()
   // What may have been saved is read again, or not shown at all.
   if (unsure.value) {
     rows.value = null
@@ -210,6 +246,7 @@ async function focusField(key, away) {
  * next save says so.
  */
 async function refresh(key) {
+  stopCounting()
   busy.value = true
   let answer
   try {
@@ -237,21 +274,30 @@ function keepLimits() {
   none.value = []
 }
 
-/** Saves what changed, all of it or nothing; meant is that a 0 is. */
-async function save(meant = false) {
+function keepTasks() {
+  field(losing.value.key).focus()
+  losing.value = null
+}
+
+/** Saves what changed, all of it or nothing; meant is that a 0 is, and counted
+ *  that the admin knows what a shorter time deletes. */
+async function save(meant = false, counted = false) {
   const saving = changes.value
-  const wrong = saving.find((r) => !/^\d*$/.test(r.value.trim()) || Number(r.value) > MOST)
-  if (wrong) {
-    wrong.error = WRONG
-    return focusField(wrong.key, `${wrong.label}: ${WRONG}`) // gone if Allow none outlived the page
+  const bad = saving.find((r) => !/^\d*$/.test(r.value.trim()) || (r.value.trim() && Number(r.value) < r.least) || Number(r.value) > MOST)
+  if (bad) {
+    bad.error = wrong(bad)
+    return focusField(bad.key, `${bad.label}: ${bad.error}`) // gone if Allow none outlived the page
   }
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
   if (none.value.length) {
     await nextTick()
     return question.value.focus()
   }
-  busy.value = true
+  losing.value = null
+  const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
   failed.value = ''
+  if (deleting) return ask(deleting)
+  busy.value = true
   for (const r of rows.value) Object.assign(r, { error: '', stale: false })
   try {
     const answer = await saveDefaults(saving.map((r) => ({ kind: r.key, value: r.value.trim() || UNLIMITED, was: stored.value[r.key] || UNLIMITED })))
@@ -275,6 +321,32 @@ async function save(meant = false) {
   }
 }
 
+/** Counts what the row's number would delete, and asks whether to save it.
+ *  Nothing is locked meanwhile. Whether it is shorter is the server's to say:
+ *  another admin may have changed it since this page was read. */
+async function ask(row) {
+  const mine = ++count
+  const days = Number(row.value)
+  counting.value = true
+  let answer, uncounted
+  try {
+    answer = await previewDefault(row.key, days)
+  } catch (err) {
+    uncounted = err
+  }
+  if (mine !== count) return
+  counting.value = false
+  if (uncounted) {
+    row.error = 'Nothing was saved: what this deletes could not be counted. Try again.'
+    return focusField(row.key)
+  }
+  if (!answer) return signedOut()
+  if (!answer.shorter) return save(true, true)
+  losing.value = { ...answer, key: row.key, days, from: Date.now() + DAY }
+  await nextTick()
+  question.value.focus()
+}
+
 /** Another admin changed these since the page read them: nothing was saved. */
 function refuseStale(stale, message) {
   unsure.value = true
@@ -283,4 +355,5 @@ function refuseStale(stale, message) {
 }
 
 onMounted(load)
+onBeforeUnmount(stopCounting)
 </script>

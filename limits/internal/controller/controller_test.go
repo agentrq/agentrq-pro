@@ -43,10 +43,20 @@ func (f *fake) SaveDefaults(_ context.Context, changes []model.Change) ([]model.
 	return f.done, f.stale, f.err
 }
 
+func (f *fake) Accounts(context.Context, int64, int) ([]int64, error) { return nil, nil }
+
+func (f *fake) StartJob(context.Context, string, int64, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (f *fake) HoldJob(context.Context, string, int64, time.Time) (bool, error) { return false, nil }
+
+func (f *fake) EndJob(context.Context, string, int64, time.Time) error { return nil }
+
 func newOn(f *fake) Controller {
 	return New(Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at },
 		Kinds: func() []limit.Kind {
-			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}}
+			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
 		}})
 }
 
@@ -66,13 +76,28 @@ func logged(t *testing.T, do func()) string {
 func TestLimits(t *testing.T) {
 	f := &fake{rows: []model.Limit{{Kind: "gone", Value: 1}, {Kind: "machines", Value: model.Unlimited}, {Kind: "agents", Value: 3}}}
 	agents, machines := entity.Kind{Key: "agents", Label: "Active agents"}, entity.Kind{Key: "machines", Label: "Machines"}
-	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}}
+	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines, {Key: "data", Least: 1, Deletes: true}}}
 	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the limits are %+v, %v", got, err)
 	}
 	f.err = down
 	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
 		t.Errorf("not read: %v", err)
+	}
+}
+
+// Until a number deletes, the admin is told from when.
+func TestDeletesFrom(t *testing.T) {
+	for _, c := range []struct {
+		kind  string
+		value int64
+		age   time.Duration
+		want  time.Time
+	}{{"data", 30, day - time.Second, at.Add(time.Second)}, {"data", 30, day, time.Time{}}, {"data", model.Unlimited, 0, time.Time{}}, {"agents", 30, 0, time.Time{}}} {
+		got, err := newOn(&fake{rows: []model.Limit{{Kind: c.kind, Value: c.value, UpdatedAt: at.Add(-c.age)}}}).Limits(ctx)
+		if err != nil || len(got.Set) != 1 || !got.Set[0].DeletesFrom.Equal(c.want) {
+			t.Errorf("%s of %d, %s old: %+v, %v", c.kind, c.value, c.age, got.Set, err)
+		}
 	}
 }
 
@@ -94,6 +119,9 @@ func TestSave(t *testing.T) {
 		{change: entity.Change{Kind: "agents", Value: 1, Was: ptr(entity.Unknown)}, err: ErrValue},
 		{change: entity.Change{Kind: "agents", Value: entity.Default}, err: ErrDefault},
 		{change: entity.Change{Kind: "nothing", Value: 3}, err: ErrNoKind},
+		{change: entity.Change{Kind: "data"}, err: ErrLeast},
+		{change: entity.Change{Kind: "data", Value: 1}, stored: model.Change{Limit: row("data", 1)}},
+		{change: entity.Change{Kind: "data", Value: entity.Unlimited}, stored: model.Change{Limit: row("data", -1)}},
 	} {
 		if c.stored.Was != nil {
 			*c.stored.Was = -1

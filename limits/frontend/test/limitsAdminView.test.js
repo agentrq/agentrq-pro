@@ -12,22 +12,28 @@ import addOn from '../index.js'
 
 const DEFAULTS = '/admin/v1/addons/limits/defaults'
 const running = { title: 'Agents and machines', help: 'What runs.' }
-const kinds = [
+const KINDS = [
   { key: 'agents', label: 'Active agents', help: 'Agents on a machine.', category: running },
   { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
   { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
-]
+].map((k) => ({ ...k, least: 0, deletes: false }))
+const days = { key: 'days', label: 'Days', help: 'Days kept.', least: 1, deletes: true, category: { title: 'Data', help: 'What is kept.' } }
 const UNCONFIRMED = 'The server could not confirm the save. Save again, or press Cancel to see what is stored.'
 const CHANGED = 'Changed by someone else: reload to see it. Nothing was saved.'
 const { toasts } = useToasts()
 const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
-let app, page, router, defaults, calls, answer
+// preview answers what a number of days deletes.
+let app, page, router, defaults, kinds, calls, answer, preview
 
 /** The server: what it is asked of the limits, and what it answers. */
 function serve(path, init) {
   if (!path.startsWith(DEFAULTS)) return json({}, 404)
+  if (path.includes('/preview')) {
+    calls.push(`GET ${path.slice(DEFAULTS.length + 1)}`)
+    return preview(Number(path.split('=')[1]))
+  }
   const method = init?.method ?? 'GET'
   const changes = init?.body ? JSON.parse(init.body).changes : []
   calls.push([method, ...changes.map((c) => `${c.kind} ${c.was}>${c.value}`)].join(' '))
@@ -44,7 +50,9 @@ function serve(path, init) {
 
 beforeEach(() => {
   defaults = []
+  kinds = KINDS
   calls = []
+  preview = () => json({ shorter: true, tasks: 3, all: true })
   answer = null
   toasts.value = []
   // jsdom has no layout, and so no scrolling.
@@ -55,6 +63,7 @@ afterEach(() => {
   app.unmount()
   page.remove()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 async function open() {
@@ -178,6 +187,102 @@ describe('the Limits page', () => {
     answer = null
     await save()
     expect(said()).toBeUndefined()
+  })
+
+  it.each([
+    [{ tasks: 1234, all: true }, '90', 'From Dec 27, 10:30 AM on, every finished task that nobody touched for 90 days is deleted, with its messages and files. That is about 1,234 tasks now.'],
+    [{ tasks: 5000, all: false }, '90', 'That is more than 5,000 tasks now.'],
+    [{ tasks: 1, all: true }, '1', 'every finished task that nobody touched for a day is deleted, with its messages and files. That is about 1 task now.'],
+    [{ tasks: 0, all: true }, '90', 'That is 0 tasks now.'],
+    [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many that is now.'],
+  ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (counted, value, words) => {
+    vi.setSystemTime(new Date(2026, 11, 26, 10, 30))
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '365' }]
+    await open()
+    await type('days', value)
+    await type('machines', '0')
+    preview = () => json({ shorter: true, ...counted })
+    await save()
+    await click(button('Allow none'))
+    expect(one('limits-deletes').textContent.replace(/\s+/g, ' ').trim()).toContain(words)
+    expect(document.activeElement).toBe(one('limits-deletes'))
+    await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    expect(one('limits-deletes')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limit-days'))
+    await type('machines', '')
+    await save()
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+    await click(button('Save and delete'))
+    expect(calls).toEqual(['GET', `GET days/preview?value=${value}`, `GET days/preview?value=${value}`, `PUT days 365>${value}`])
+    expect(one('limits-deletes')).toBeUndefined()
+  })
+
+  it('asks for a first number of days, never for a longer time or none', async () => {
+    kinds = [...KINDS, days]
+    await open()
+    preview = () => json({}, 500)
+    await type('days', '0')
+    await save()
+    expect(one('field-error').textContent).toContain('from 1 to 1000000')
+    await type('days', '30')
+    await save()
+    expect(one('field-error').textContent).toBe('Nothing was saved: what this deletes could not be counted. Try again.')
+    expect(document.activeElement).toBe(one('limit-days'))
+    preview = (value) => json({ shorter: value < 60, tasks: 0, all: true })
+    await save()
+    await click(button('Save and delete'))
+    for (const value of ['60', '']) {
+      await type('days', value)
+      await save()
+    }
+    expect(calls.slice(-4)).toEqual(['PUT days unlimited>30', 'GET days/preview?value=60', 'PUT days 30>60', 'PUT days 60>unlimited'])
+  })
+
+  it('locks nothing while it counts, and forgets the count once a field is changed, cancelled or left', async () => {
+    kinds = [...KINDS, days]
+    await open()
+    const ways = [() => type('agents', '4'), () => click(one('limits-cancel')), () => { app.unmount(); return settled() }]
+    for (const [i, leave] of ways.entries()) {
+      let done
+      preview = () => new Promise((r) => { done = () => r(json({ shorter: i === 0, tasks: 3, all: true })) })
+      await type('days', `${30 + i}`)
+      await save()
+      expect(one('limits-save').textContent).toBe('Counting…')
+      expect([one('limits-save').disabled, one('limit-days').disabled, one('limits-cancel').disabled]).toEqual([true, false, false])
+      await leave()
+      if (i < 2) expect(one('limits-save').textContent).toBe('Save')
+      done()
+      await settled()
+      expect(one('limits-deletes')).toBeUndefined()
+    }
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+  })
+
+  it('says from when a number deletes, as long as that is to come', async () => {
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '30', deletesFrom: new Date(2026, 11, 27, 9, 5).toISOString() }]
+    await open()
+    expect(one('limit-days-from').textContent).toBe('Deletes from Dec 27, 09:05 AM on. Change it until then, and nothing is lost.')
+    defaults = [{ kind: 'days', value: '30' }]
+    await type('agents', '4')
+    await save()
+    expect(one('limit-days-from')).toBeUndefined()
+  })
+
+  it('asks by the time the server has now, and still stores nothing over a change of another admin', async () => {
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '30' }]
+    await open()
+    defaults = [{ kind: 'days', value: '365' }]
+    await type('days', '60')
+    await save()
+    expect(one('limits-deletes').textContent).toContain('about 3 tasks')
+    await click(button('Save and delete'))
+    expect(defaults).toEqual([{ kind: 'days', value: '365' }])
+    expect(one('field-error').textContent).toBe(CHANGED)
+    await click(one('limit-days-reload'))
+    expect(one('limit-days').value).toBe('365')
   })
 
   it('stores nothing over what another admin changed, and says it at that field', async () => {
@@ -392,6 +497,7 @@ describe('the Limits page', () => {
     for (const act of [
       async () => { answer = signedOut; await open() },
       async () => { await open(); answer = signedOut; await type('machines', '2'); await save() },
+      async () => { kinds = [...KINDS, days]; await open(); preview = signedOut; await type('days', '3'); await save() },
       async () => {
         await open()
         defaults = [{ kind: 'machines', value: '50' }]

@@ -12,7 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-var agentsAndMachines = limit.Category{Title: "Agents and machines", Help: "What an organization may run and connect."}
+var agentsAndMachines = limit.Category{Title: "Agents and machines", Help: "What an organization may run and connect. Lowering a limit stops and removes nothing."}
 
 // Agents are those starting or running on a machine, as the server's license
 // counts them. One that is away is not among them: it waits to be started
@@ -26,6 +26,10 @@ var Agents = limit.Kind{Key: "agents", Label: "Active agents", Help: "Agents tha
 var Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines connected to an organization, online or not.", Free: "Remove", Category: agentsAndMachines, Order: 20, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 }}
+
+// Data is how many days a finished task is kept that nobody touches.
+var Data = limit.Kind{Key: "data", Label: "Data kept (days)", Help: "Finished tasks that nobody touched for longer are deleted once a day, with their messages and files. Nothing else is.", Least: 1, Deletes: true,
+	Category: limit.Category{Title: "Data", Help: "How long finished work is kept."}, Order: 50}
 
 // Hooks ask for a place for what the server makes, in its transaction. They
 // run while the add-on is off too, when every place is given.

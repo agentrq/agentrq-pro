@@ -28,6 +28,8 @@ const (
 	ErrNoKind err = "There is no such limit."
 	// ErrValue is a value a limit cannot have.
 	ErrValue err = "A limit is a whole number from 0 to 1000000, or unlimited."
+	// ErrLeast is 0 for a limit that cannot be 0.
+	ErrLeast err = "This limit is a whole number from 1 to 1000000, or unlimited."
 	// ErrDefault is a system default that would follow itself.
 	ErrDefault err = "__DEFAULT__ stands for the system default, so the system default itself must be a number or unlimited."
 	// ErrTwice is one kind set twice at once.
@@ -59,7 +61,7 @@ type (
 		// is, each in the kinds' Order.
 		Limits(ctx context.Context) (entity.Limits, error)
 		// Save sets system defaults, all of them or none: ErrNoKind, ErrValue,
-		// ErrDefault or ErrTwice for what cannot be, and a ChangedError for a
+		// ErrLeast, ErrDefault or ErrTwice for what cannot be, and a ChangedError for a
 		// change over a value that is another by now. Each counts from the
 		// next thing made; what there is already stays.
 		Save(ctx context.Context, changes ...entity.Change) error
@@ -91,25 +93,51 @@ func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
 		kind := mapper.KindToEntity(k)
 		out.Kinds = append(out.Kinds, kind)
 		if i := slices.IndexFunc(rows, func(r model.Limit) bool { return r.Kind == k.Key }); i >= 0 {
-			out.Set = append(out.Set, entity.Limit{Kind: kind, Value: mapper.ValueToEntityFromModel(rows[i].Value)})
+			l := entity.Limit{Kind: kind, Value: mapper.ValueToEntityFromModel(rows[i].Value)}
+			if from := deletesFrom(rows[i]); k.Deletes && l.Value > 0 && c.Now().Before(from) {
+				l.DeletesFrom = from.UTC()
+			}
+			out.Set = append(out.Set, l)
 		}
 	}
 	return out, nil
 }
 
-func (c *controller) known(kind string) bool {
-	return slices.ContainsFunc(c.Kinds(), func(k limit.Kind) bool { return k.Key == kind })
+// kind is the kind with that key, if there is one.
+func (c *controller) kind(key string) (limit.Kind, bool) {
+	all := c.Kinds()
+	i := slices.IndexFunc(all, func(k limit.Kind) bool { return k.Key == key })
+	if i < 0 {
+		return limit.Kind{}, false
+	}
+	return all[i], true
+}
+
+// valid is why v cannot be k's system default, or nil.
+func valid(k limit.Kind, v entity.Value) error {
+	switch {
+	case v == entity.Unlimited:
+		return nil
+	case v == entity.Default:
+		return ErrDefault
+	case v < 0 || v > entity.MaxValue:
+		return ErrValue
+	case int64(v) < k.Least:
+		return ErrLeast
+	}
+	return nil
 }
 
 // check is why ch cannot be made, if it cannot.
 func (c *controller) check(ch entity.Change) error {
-	settable := func(v entity.Value) bool { return v == entity.Unlimited || v >= 0 && v <= entity.MaxValue }
-	switch {
-	case !c.known(ch.Kind):
+	k, ok := c.kind(ch.Kind)
+	if !ok {
 		return ErrNoKind
-	case ch.Value == entity.Default:
-		return ErrDefault
-	case !settable(ch.Value) || ch.Was != nil && !settable(*ch.Was):
+	}
+	if err := valid(k, ch.Value); err != nil {
+		return err
+	}
+	if was := ch.Was; was != nil && *was != entity.Unlimited && (*was < 0 || *was > entity.MaxValue) {
 		return ErrValue
 	}
 	return nil
