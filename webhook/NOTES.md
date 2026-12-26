@@ -27,8 +27,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   nothing, and the sweep deletes them after a quiet day. A message is stored
   as it was made, and names the ids as they are now when it is sent, so no
   reset can pass one by. Only the resets of the webhook's own account count,
-  since another's new id is a secret, and only id fields change: a text, or a
-  file's link, stays. An event from before the reset finds its workspace by
+  since another's new id is a secret, and only the id fields of the event and
+  its resource change: a text, a card or a file's link stays. An event from before the reset finds its workspace by
   the id it has now (`loadHooks`). A reset made by a server without the
   add-on built in runs no hook, and is not caught up on.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0

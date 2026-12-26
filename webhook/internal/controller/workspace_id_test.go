@@ -6,7 +6,9 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -133,15 +135,25 @@ func TestAWaitingMessageIsSentWithTheIDsNow(t *testing.T) {
 
 // Only the account's own resets change its messages, or one could name
 // another's former id to be sent the new one; and only in the fields that are
-// ids, whatever a person wrote.
+// ids, whatever a person wrote or an agent stored. Any other message stays
+// byte for byte.
 func TestOnlyItsOwnIDsChangeInAMessage(t *testing.T) {
 	const theirs, theirsNow = int64(9004), int64(9005)
 	message := func(own int64) string {
-		return `{"data":{"task":{"id":"` + idString(55) + `","title":"` + idString(wasWS) + `","body":"\"workspaceId\":\"` + idString(wasWS) + `\"","workspaceId":"` + idString(own) +
-			`"},"workspace":{"id":"` + idString(own) + `","name":"` + idString(theirs) + `"},"resourceId":"` + idString(theirs) + `","workspaceId":"` + idString(own) + `"}}`
+		return `{"type":"message.created","data":{"message":{"id":"` + idString(55) + `","text":"` + idString(wasWS) + `","workspaceId":"` + idString(own) +
+			`","metadata":{"id":"` + idString(wasWS) + `","children":["` + idString(wasWS) + `"]}},"resourceId":"` + idString(theirs) + `","workspaceId":"` + idString(own) + `"}}`
 	}
 	resets := []addon.WorkspaceIDReset{{OldID: wasWS, NewID: wsID, UserID: owner}, {OldID: theirs, NewID: theirsNow, UserID: stranger}}
-	if got := string(withIDsNow([]byte(message(wasWS)), owner, resets)); got != message(wsID) {
-		t.Errorf("sent %s, want %s", got, message(wsID))
+	var got, want any
+	if err := errors.Join(json.Unmarshal(withIDsNow([]byte(message(wasWS)), owner, resets), &got), json.Unmarshal([]byte(message(wsID)), &want)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sent %v, want %v", got, want)
+	}
+	for _, same := range []string{message(wsID), "null", "not JSON"} {
+		if got := string(withIDsNow([]byte(same), owner, resets)); got != same {
+			t.Errorf("sent %s, want %s", got, same)
+		}
 	}
 }
