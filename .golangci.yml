@@ -1,0 +1,239 @@
+# Copyright 2026 Contextual, Inc. https://agentrq.com
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#
+# The code layers, checked in CI by the "Lint layers" step:
+#   handler     request > view > entity by a mapper, then the controller
+#   controller  entities; a mapper makes models of them for a repository, or a
+#               service's own types
+#   repository  models only
+#   service     types of its own only
+#   root        an add-on's root only wires these together: no logic, no SQL
+# The server's own API (github.com/agentrq/agentrq/backend/addon) is allowed
+# in a repository: its hooks and its accounts are called in the server's
+# transaction, with the server's types. depguard sees direct imports alone.
+# What is older than these rules and breaks one is named where it is let off.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - forbidigo
+  settings:
+    depguard:
+      rules:
+        plain-data:
+          # Entities and views are plain data, and models rows.
+          files:
+            - "**/authn/internal/entity/**"
+            - "**/authn/internal/view/**"
+            - "**/authn/internal/model/**"
+            - "**/authz/internal/entity/**"
+            - "**/authz/internal/model/**"
+            - "**/projects/internal/projectentity/**"
+            - "**/projects/internal/projectview/**"
+            - "**/projects/internal/projectmodel/**"
+            - "**/teams/teamentity/**"
+            - "**/teams/teammodel/**"
+            - "**/webhook/internal/entity/**"
+            - "**/webhook/internal/view/**"
+            - "**/webhook/internal/model/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro
+              desc: "entities, views and models know no other layer"
+            - pkg: github.com/gofiber/fiber
+              desc: "a request is a mapper's to read"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        services:
+          files:
+            - "**/authn/internal/provider/**"
+            - "**/authn/internal/license/**"
+            - "**/internal/people/people.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro
+              desc: "a service has types of its own only"
+            - pkg: gorm.io
+              desc: "SQL belongs in a repository"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        handlers:
+          files:
+            - "**/authn/internal/handler/**"
+            - "**/authz/internal/handler/**"
+            - "**/projects/internal/projectapi/**"
+            - "**/teams/teamapi/**"
+            - "**/webhook/internal/handler/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/repository
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/model
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/provider
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/repository
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/model
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectrepo
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmodel
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamrepo
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teammodel
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/repository
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/model
+              desc: "a handler works on views and entities"
+            - pkg: gorm.io
+              desc: "SQL belongs in a repository"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        controllers:
+          files:
+            - "**/authn/internal/controller/**"
+            - "**/authz/internal/controller/**"
+            - "**/webhook/internal/controller/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/authn$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/view
+              desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/authz$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
+              desc: "a controller works on entities"
+            - pkg: github.com/gofiber/fiber
+              desc: "a request is a handler's"
+            - pkg: gorm.io
+              desc: "SQL belongs in a repository"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        older-controllers:
+          # Those of Teams and Projects. Older than these rules: some take a
+          # *gorm.DB, to write in another's transaction.
+          files:
+            - "**/projects/internal/issue/**"
+            - "**/projects/internal/issuelink/**"
+            - "**/projects/internal/project/**"
+            - "**/teams/team/**"
+            - "**/teams/teamgit/**"
+            - "**/teams/teamskill/**"
+            - "**/teams/teamview/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectapi
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
+              desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
+              desc: "a controller never calls a handler"
+            - pkg: github.com/gofiber/fiber
+              desc: "a request is a handler's"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        repositories:
+          # webhook's takes its error values from its entities, which is older
+          # than these rules.
+          files:
+            - "**/authn/internal/repository/**"
+            - "**/authz/internal/repository/**"
+            - "**/projects/internal/projectrepo/**"
+            - "**/teams/teamrepo/**"
+            - "**/webhook/internal/repository/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/entity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/mapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/provider
+              desc: "a repository never calls a service"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/license
+              desc: "a repository never calls a service"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/view
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/entity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/mapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/issue$
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/project$
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectapi
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectentity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/teams/team$
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamentity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamskill
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamview
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/mapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
+              desc: "a repository works on models"
+            - pkg: github.com/gofiber/fiber
+              desc: "a request is a handler's"
+        roots:
+          files:
+            - "**/authn/*.go"
+            - "**/authz/*.go"
+            - "!$test"
+          deny:
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+            - pkg: github.com/jackc/pgx
+              desc: "SQL belongs in a repository"
+            - pkg: github.com/gofiber/fiber
+              desc: "a request is a handler's"
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # The roots pass a *gorm.DB on, as the server's hooks do; they never
+        # query it.
+        - pattern: ^gorm\.DB\.
+          pkg: ^gorm\.io/gorm$
+          msg: "an add-on's root only wires: SQL belongs in a repository"
+
+  exclusions:
+    rules:
+      - linters: [forbidigo]
+        path-except: ^(authn|authz)/[^/]+\.go$
+      - linters: [forbidigo]
+        path: _test\.go
