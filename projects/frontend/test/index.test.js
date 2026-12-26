@@ -9,7 +9,7 @@
  * an event's trigger may create an issue.
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import projects from '../index.js'
 import * as projectApi from '../projectApi'
 import { adminConfig } from '../adminConfig'
@@ -97,7 +97,10 @@ describe('the projects add-on', () => {
 
   it('lists a link to an issue\'s page with a task\'s issues, by its team and identifier', () => {
     const origin = 'https://app.agentrq.com'
-    expect(projects.linkPaths).toEqual([ISSUE_LINK_PATH, PROJECT_LINK_PATH])
+    expect(projects.linkPaths).toEqual([
+      { ...ISSUE_LINK_PATH, name: expect.any(Function) },
+      { ...PROJECT_LINK_PATH, name: expect.any(Function) },
+    ])
     expect(classifyLink({ href: `${origin}/teams/tm1/issues/ENG-42/`, text: 'Crash on save' }, origin, projects.linkPaths))
       .toEqual({ kind: 'issue', key: 'tm1/ENG-42', to: '/teams/tm1/issues/ENG-42/', label: 'Crash on save', mark: 'agentrq', code: 'ENG-42', name: 'Crash on save' })
     expect(classifyLink({ href: '/teams/tm1/issues/ENG-42' }, origin, projects.linkPaths).label).toBe('ENG-42')
@@ -117,6 +120,12 @@ describe('the projects add-on', () => {
 
   it('links bare issue keys and project ids', () => {
     expect(projects.textLinks.map((l) => l.pattern.source)).toEqual(['[A-Z]{3}-\\d+', '[0-9A-Za-z]{11}'])
+  })
+
+  it('forgets the titles and links it read once someone signs in', () => {
+    const forget = vi.spyOn(projects.textLinks, 'forget')
+    projects.shell.signedIn()
+    expect(forget).toHaveBeenCalledTimes(1)
   })
 
   it('adds its team tools to Teams\' and what a trigger may create to the app\'s WebMCP catalog', () => {

@@ -42,6 +42,19 @@ function anchors(html) {
 afterEach(() => setTextLinks([]))
 
 describe("the Projects add-on's text links", () => {
+  it('forgets what it read, and reads again at once, for whoever signs in next', async () => {
+    const links = projectTextLinks({ api: fakeApi(), now: () => 0 })
+    // Forgetting before anything was read is harmless.
+    links.forget()
+    setTextLinks(links)
+    await flush()
+    expect(anchors(renderMarkdown('PLT-12'))).toHaveLength(1)
+    links.forget()
+    expect(links[0].resolve(['PLT-12'])).toBeNull()
+    await flush()
+    expect(links[0].resolve(['PLT-12'])).toEqual({ to: '/teams/tm1/issues/PLT-12' })
+  })
+
   it("links the person's teams' issue keys and projects, every status, and nothing else", async () => {
     const api = fakeApi()
     let clock = 0
