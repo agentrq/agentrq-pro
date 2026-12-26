@@ -30,13 +30,13 @@ func only(t *testing.T, all ...Kind) {
 }
 
 func TestRegister(t *testing.T) {
-	things := Kind{"things", "Things", none}
-	only(t, things, Kind{"others", "Others", none})
+	things := Kind{"things", "Things", "Every thing.", none}
+	only(t, things, Kind{"others", "Others", "The others.", none})
 	if all := Kinds(); len(all) != 2 || all[0].Key != "things" || all[1].Key != "others" {
 		t.Errorf("the kinds are %+v", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {"", "Things", none}, "no label": {"more", "", none}, "no count": {"more", "More", nil}, "there already": things,
+		"no key": {"", "Things", "Every thing.", none}, "no label": {"more", "", "More.", none}, "no help": {"more", "More", "", none}, "no count": {"more", "More", "More.", nil}, "there already": things,
 	} {
 		func() {
 			defer func() {
@@ -53,7 +53,7 @@ func TestRegister(t *testing.T) {
 }
 
 func TestTake(t *testing.T) {
-	only(t, Kind{"things", "Active things", none})
+	only(t, Kind{"things", "Active things", "Every thing.", none})
 	if err := Take(nil, 7, "things"); err != nil {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}

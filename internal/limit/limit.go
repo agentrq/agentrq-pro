@@ -27,6 +27,8 @@ type (
 		Key string
 		// Label is its name for people, as in "Active agents".
 		Label string
+		// Help says in a sentence what is counted, for the admin's page.
+		Help string
 		// Count is how many the organization of account has in tx, with what
 		// tx has made so far.
 		Count func(tx *gorm.DB, account int64) (int64, error)
@@ -48,8 +50,8 @@ var (
 func Register(k Kind) {
 	mu.Lock()
 	defer mu.Unlock()
-	if k.Key == "" || k.Label == "" || k.Count == nil {
-		panic(fmt.Sprintf("limit: the kind %q needs a key, a label and a count", k.Key))
+	if k.Key == "" || k.Label == "" || k.Help == "" || k.Count == nil {
+		panic(fmt.Sprintf("limit: the kind %q needs a key, a label, a line of help and a count", k.Key))
 	}
 	if slices.ContainsFunc(kinds, func(o Kind) bool { return o.Key == k.Key }) {
 		panic(fmt.Sprintf("limit: the kind %q is registered twice", k.Key))

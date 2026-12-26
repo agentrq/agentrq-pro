@@ -22,7 +22,7 @@ const (
 )
 
 // Kind is a thing that can have a limit.
-type Kind struct{ Key, Label string }
+type Kind struct{ Key, Label, Help string }
 
 // Limit is the system default for a kind.
 type Limit struct {

@@ -25,7 +25,7 @@ type fake struct {
 }
 
 func (f *fake) Limits(context.Context) (entity.Limits, error) {
-	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents"}}}, f.errs["list"]
+	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents", Help: "All."}}}, f.errs["list"]
 }
 
 func (f *fake) Save(_ context.Context, kind string, v entity.Value) error {
@@ -43,7 +43,7 @@ func (f *fake) Delete(_ context.Context, kind string) error {
 
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents"}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All."}]}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)
 	down := errors.New("the database's address")

@@ -10,12 +10,12 @@ type (
 	Kind struct {
 		Key   string `json:"key"`
 		Label string `json:"label"`
+		Help  string `json:"help"`
 	}
 
 	// Limit is the system default for a kind: a number, or "unlimited".
 	Limit struct {
 		Kind  string `json:"kind"`
-		Label string `json:"label"`
 		Value string `json:"value"`
 	}
 

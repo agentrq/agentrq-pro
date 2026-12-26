@@ -75,16 +75,18 @@ func ValueToEntityFromModel(v int64) entity.Value {
 }
 
 // KindToEntity is a kind without its count.
-func KindToEntity(k limit.Kind) entity.Kind { return entity.Kind{Key: k.Key, Label: k.Label} }
+func KindToEntity(k limit.Kind) entity.Kind {
+	return entity.Kind{Key: k.Key, Label: k.Label, Help: k.Help}
+}
 
 // LimitsToView is the system defaults as the API answers them.
 func LimitsToView(l entity.Limits) view.DefaultsResponse {
 	out := view.DefaultsResponse{Defaults: make([]view.Limit, len(l.Set)), Kinds: make([]view.Kind, len(l.Kinds))}
 	for i, s := range l.Set {
-		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Label: s.Kind.Label, Value: ValueToView(s.Value)}
+		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value)}
 	}
 	for i, k := range l.Kinds {
-		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label}
+		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label, Help: k.Help}
 	}
 	return out
 }

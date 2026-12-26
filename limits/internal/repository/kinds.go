@@ -15,12 +15,12 @@ import (
 // Agents are those starting or running on a machine. One waiting to be
 // started again after an update is not among them, and is never refused: it
 // was let start already.
-var Agents = limit.Kind{Key: "agents", Label: "Active agents", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Agents = limit.Kind{Key: "agents", Label: "Active agents", Help: "Agents that AgentRQ started on a machine, while they start or run.", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, model.ActiveStatuses, model.SignInKind).Count(&n).Error
 }}
 
 // Machines are those connected to the account, online or not.
-var Machines = limit.Kind{Key: "machines", Label: "Machines", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines connected to an organization, online or not.", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 }}
 
