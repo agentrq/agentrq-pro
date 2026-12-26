@@ -97,8 +97,16 @@ status)
 	;;
 logs) dc logs --tail 200 -f "$@" ;;
 update)
-	[ -n "$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)" ] ||
-		say "sign-in: from the release built on agentrq v0.31.0, only root can sign in unless the sign-in add-on is on: setup.sh --sign-in yes, or Authn on /admin/config"
+	# On as setup.sh reads it.
+	on=$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)
+	on=${on%%[[:space:]]#*}
+	case ${on//[$' \t\r\'"']/} in
+	1 | t | T | true | TRUE | True) ;;
+	*)
+		say "sign-in: from the release built on agentrq v0.31.0, only root can sign in unless the sign-in add-on is on, with a license key."
+		say "Turning it on moves every account: back up the database first, and read docs/SIGN-IN-UPGRADE.md"
+		;;
+	esac
 	dc pull --quiet
 	dc up -d --remove-orphans
 	;;

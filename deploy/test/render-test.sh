@@ -448,7 +448,13 @@ mkdir -p "$T/no-docker"
 printf '#!/bin/sh\n' >"$T/no-docker/docker"
 chmod +x "$T/no-docker/docker"
 PATH="$T/no-docker:$PATH" "$D/ctl.sh" update 2>"$T/update.log" || fail "old: update failed"
-check "old, after no: an update says so too" has "$T/update.log" 'only root can sign in unless the sign-in add-on is on'
+check "old, after no: an update says so too, and to back up" has "$T/update.log" 'back up the database first'
+echo 'AGENTRQ_AUTHN_ENABLED=false # off for now' >>"$D/pro.env"
+PATH="$T/no-docker:$PATH" "$D/ctl.sh" update 2>"$T/update.log" || fail "old, false by hand: update failed"
+check "old, false by hand: an update says so" has "$T/update.log" 'only root can sign in unless the sign-in add-on is on'
+sed -i 's/^AGENTRQ_AUTHN_ENABLED=.*/AGENTRQ_AUTHN_ENABLED="true" # on/' "$D/pro.env"
+PATH="$T/no-docker:$PATH" "$D/ctl.sh" update 2>"$T/update.log" || fail "old, on by hand: update failed"
+check "old, on by hand: an update has nothing to say" hasnt "$T/update.log" 'sign-in:'
 
 # The line, put into pro.env by hand, stays.
 R=$T/old-by-hand
