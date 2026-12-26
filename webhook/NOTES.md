@@ -56,6 +56,24 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   pushed back.** fq gives a job up when it is popped, and a retry can wait
   10 hours: in memory only, a crash would lose it, and pushing it back on a
   stop would put it behind later jobs in a queue read as due in order.
+- **Each server on the folder has a place of its own** (`internal/slots`),
+  with its own queue and held files: fq is for one process, and a start
+  removes what is half written. The first place is the folder itself, where
+  a server alone keeps them as before; the others are `server-<n>` in it.
+  A server holds its place by a lock on its `lock` file, which the system
+  drops when the process ends, so no one has to say who is alive (AgentRQ
+  tells an add-on nothing of other instances). Claiming single files by a
+  rename would not say that, nor share the queue.
+- **A running server takes over the places nobody holds**, at its start and
+  every 5 seconds (`handover.go`), one server at a time, moving all of them
+  before it sends any, since a move cut short can leave a job in two places.
+  **A held file that cannot be read is kept**, never removed as half written
+  is: a passing error would lose its delivery.
+  A clean stop moves what waits to the first place, where an older version
+  looks, unless a server runs on it. Without file locks, or where the
+  first lock file cannot be made (a full disk, a folder that takes no new
+  file), a server takes the first place and looks at no other: a setup that
+  ran before must still start.
 - **Workers never send; a lane per webhook does**, 2 at a time and 256
   waiting at most, so one slow endpoint cannot take every sender. A job a
   full lane turns away goes back on a queue with the attempts it had: a
