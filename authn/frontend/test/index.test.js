@@ -30,7 +30,7 @@ describe('the sign-in add-on', () => {
 
   it('warns who can sign in without a license, and once it is off', () => {
     expect(addOn.adminConfig.help.authn).toContain('only the root access token can sign in while this is on')
-    expect(addOn.adminConfig.help.authn).toContain('the providers under Auth sign people in again')
+    expect(addOn.adminConfig.help.authn).toContain('only the root access token signs in')
   })
 
   // The login page shows nothing for a code it does not know. noAccountInRegion

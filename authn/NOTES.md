@@ -7,8 +7,8 @@
 - **The server keeps the state, the session and the refusals**
   (`Host.SignIn`). The add-on only talks to the provider in between, so a
   person signed in before it was on stays signed in.
-- **`accounts.go` is the only place that asks for an account**, by its id or
-  for the list of every one. The add-on's own accounts go in there.
+- **`accounts.go` is the only place that asks for an account** by its id. The
+  list of every one is `repository.AccountIDs`.
 - **`Check` never refuses what the server's `auth` block accepts.** It runs
   at every start, on settings copied from there: stricter, the provider would
   be dropped at an upgrade. It reads no database, either.
@@ -39,10 +39,31 @@
 - **`AGENTRQ_AUTHN_ENABLED` is the add-on's `EnabledEnv`, not a default of
   `enabled`**: a default is read only when the block is first stored, and an
   upgraded server has stored it as off.
-- **Turned off, the server's own `auth` providers sign people in again**,
-  where that release has them. Nothing is copied back there, so a provider
-  removed here only is live again. On but not licensed, the server lets in
-  root alone (`SignsIn`). The README and the admin page say both.
+- **Turned off after the move, or on but not licensed, the server lets in root
+  alone.** Off, it has no `users` table and makes nobody a second account. The
+  README and the admin page say so.
+
+## Accounts
+
+- **`users` is dropped, never left empty.** An older release then makes a new
+  one, which is how the next start tells that it ran. Both tables with people
+  in them stop the start: the same person may have two accounts, and only the
+  operator can say which stays. The README has the SQL, and a test runs it.
+- **The move holds two locks.** `Host.LockAccounts` holds out this release's
+  instances, the table lock on Postgres those of an older one, which never
+  heard of the first. A sign-up in between would be in the dropped table.
+- **It reads at READ COMMITTED on Postgres**, whatever the database's default:
+  a snapshot taken before the wait for the locks misses what was written
+  during it.
+- **The comparison names ids, never a name or an email**: it goes to the log.
+- **The columns are written out**, in one list for the copy, the comparison and
+  the way back. A `users` with others stops the start rather than lose them.
+- **Root is never in the table.** Its row in a restored `users` is made from
+  constants, as `Host.Users` may not know root by then.
+- **The restore drops `addon_authn_users`**: a new instance left running then
+  fails, rather than going on with accounts the older release no longer sees.
+- **The restore comes before the config and the license are read**: a server
+  must be able to go back without either.
 
 ## Organizations
 

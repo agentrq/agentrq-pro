@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -203,6 +204,71 @@ func TestAnOlderReleaseRan(t *testing.T) {
 		s.must(s.db.Raw("SELECT name FROM users WHERE id = 1").Scan(&name).Error)
 		if name != "kept" {
 			t.Errorf("root's row was replaced: %q", name)
+		}
+	})
+}
+
+// readmeSQL is the nth SQL block of the README.
+func (s *store) readmeSQL(nth int) string {
+	s.t.Helper()
+	readme, err := os.ReadFile("../../README.md")
+	s.must(err)
+	blocks := regexp.MustCompile("(?s)```sql\n(.*?)```").FindAllStringSubmatch(string(readme), -1)
+	if len(blocks) != 2 {
+		s.t.Fatalf("the README has %d SQL blocks, want 2", len(blocks))
+	}
+	return blocks[nth][1]
+}
+
+func TestTheReadmeSettlesWhatAnOlderReleaseLeft(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.fillUsers(3)
+		_, err := s.mover().Take()
+		s.must(err)
+		moved := s.dump(model.AccountsTable)
+
+		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		for id, email := range map[int]string{1: RootEmail, 500: "Ada@example.com", 501: "newcomer@example.com"} {
+			s.must(s.db.Table("users").Create(map[string]any{"id": id, "created_at": at, "updated_at": at, "email": email}).Error)
+		}
+		if _, err := s.mover().Take(); !errors.Is(err, ErrBothTables) {
+			t.Fatalf("both tables have people: %v", err)
+		}
+
+		var who []struct {
+			Email  string
+			HadOne int64
+		}
+		s.must(s.db.Raw(strings.TrimSuffix(strings.TrimSpace(s.readmeSQL(0)), ";") + " ORDER BY u.id").Scan(&who).Error)
+		if got := fmt.Sprint(who); got != "[{Ada@example.com 20} {newcomer@example.com 0}]" {
+			t.Fatalf("who signed in to the older release: %s", got)
+		}
+
+		s.must(s.db.Transaction(func(tx *gorm.DB) error {
+			for q := range strings.SplitSeq(s.readmeSQL(1), ";") {
+				if q = strings.TrimSpace(q); q == "" || q == "BEGIN" || q == "COMMIT" {
+					continue
+				}
+				if err := tx.Exec(q).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		if got, err := s.mover().Take(); err != nil || got != (Moved{}) {
+			t.Fatalf("the next start: %+v, %v", got, err)
+		}
+		s.must(s.db.Table("users_of_older_release").Where("id = 500").Take(&map[string]any{}).Error)
+
+		// Back and forth goes on as before, with the newcomer.
+		_, err = s.mover().GiveBack()
+		s.must(err)
+		s.must(s.db.AutoMigrate(&model.Account{}))
+		_, err = s.mover().Take()
+		s.must(err)
+		s.must(s.db.Exec("DELETE FROM " + model.AccountsTable + " WHERE id = 501 AND email = 'newcomer@example.com'").Error)
+		if got := s.dump(model.AccountsTable); got != moved {
+			t.Errorf("the accounts moved before are not the same:\n%s\nwant\n%s", got, moved)
 		}
 	})
 }

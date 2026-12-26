@@ -42,6 +42,13 @@ a server that one script sets up (TLS from Let's Encrypt, an encrypted
 volume, and an optional hot standby or an external database), see
 [deploy/README.md](deploy/README.md).
 
+## Upgrading
+
+Back up the database first. The first start with Sign-in on moves the accounts
+into the add-on, and an older release can't read them there: see
+[what happens](authn/README.md#where-the-accounts-are) and
+[how to go back](authn/README.md#going-back-to-an-older-release).
+
 ## AgentRQ
 
 `agentrq/` is [agentrq/agentrq](https://github.com/agentrq/agentrq) as a
