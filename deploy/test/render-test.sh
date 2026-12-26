@@ -101,6 +101,25 @@ as_current_release() {
 	sed -i '/^AGENTRQ_AUTHN_ENABLED=/d' "$1/pro.env"
 }
 
+# both_names DIR KEY: secrets.env and pro.env hold KEY, byte for byte, under
+# the encryption key's name and its old one.
+both_names() {
+	[ "$(kv "$1/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)" = "$2" ] &&
+		[ "$(kv "$1/secrets.env" WORKSPACE_TOKEN_KEY)" = "$2" ] &&
+		[ "$(kv "$1/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)" = "$2" ] &&
+		[ "$(kv "$1/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = "$2" ]
+}
+# app_keys DIR KEY: compose hands agentrq-pro's container KEY under both.
+app_keys() {
+	docker compose version >/dev/null 2>&1 || return 0
+	local c
+	c=$(app_config "$1") &&
+		grep -qxF "      AGENTRQ_SECRETS_ENCRYPTION_KEY: $2" <<<"$c" &&
+		grep -qxF "      AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY: $2" <<<"$c"
+}
+# as_older_kit DIR: the files as a kit before the key's new name wrote them.
+as_older_kit() { sed -i '/^AGENTRQ_SECRETS_ENCRYPTION_KEY=/d' "$1/secrets.env" "$1/pro.env"; }
+
 printf 'licence-key-for-tests\n' >"$T/licence.key"
 printf 'AKIATEST\n' >"$T/s3-ak"
 printf 'secret/with+chars=\n' >"$T/s3-sk"
@@ -137,10 +156,12 @@ done
 check "leader: pro.env reaches db" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_HOST)" = db
 check "leader: the base URL" test "$(kv "$D/pro.env" AGENTRQ_BASE_URL)" = https://app.example.test
 check "leader: every store in S3" bash -c "[ \$(grep -c '_STORAGE=s3\$' '$D/pro.env') = 4 ]"
-check "leader: WORKSPACE_TOKEN_KEY is 32 bytes" test "$(kv "$D/secrets.env" WORKSPACE_TOKEN_KEY | tr -d '\n' | wc -c)" = 32
+key1=$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY || true)
+check "leader: the encryption key is 32 bytes" test "${#key1}" = 32
 check "leader: the Prometheus token is 32 characters, as the proxy takes" test "$(kv "$D/secrets.env" PROMETHEUS_TOKEN | tr -d '\n' | wc -c)" = 32
 check "leader: one Prometheus token for both" test "$(kv "$D/rp.env" AGENTRQ_PROMETHEUS_TOKEN)" = "$(kv "$D/secrets.env" PROMETHEUS_TOKEN)"
-check "leader: pro.env carries the secrets.env key" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = "$(kv "$D/secrets.env" WORKSPACE_TOKEN_KEY)"
+check "leader: the encryption key under its name and its old one" both_names "$D" "$key1"
+check "leader: and compose gives the app both" app_keys "$D" "$key1"
 check "leader: the database password matches" test "$(kv "$D/pro.env" AGENTRQ_POSTGRES_PASSWORD)" = "$(kv "$D/postgres.env" POSTGRES_PASSWORD)"
 check "leader: no pro licence by default" hasnt "$D/pro.env" '^AGENTRQ_LICENSE_'
 check "leader: Let's Encrypt by default" has "$D/cert.env" '^AGENTRQ_RP_ACME_DIRECTORY=https://acme-v02.api.letsencrypt.org/directory$'
@@ -487,6 +508,79 @@ D=$R/deploy
 "$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/import.env" </dev/null >/dev/null 2>"$T/old.log" || fail "imported: setup.sh failed"
 check "an existing database's secrets: not added without a yes" sign_in_off "$D"
 check "an existing database's secrets: told to back up" has "$T/old.log" 'back up the database first'
+
+# ---- the encryption key's two names
+# A server an older kit set up: the next run keeps the key, byte for byte, and
+# adds its new name.
+key='Ab+/=-_.:,;@%^&*()[]{}<>?!~|0123'
+printf 'JWT_SECRET=jwt-from-before\nWORKSPACE_TOKEN_KEY=%s\n' "$key" >"$T/key.env"
+R=$T/key
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/key.env" </dev/null >/dev/null 2>&1 || fail "key: setup.sh failed"
+check "import: the key's old name in the kit's file" both_names "$D" "$key"
+as_older_kit "$D"
+cp "$D/secrets.env" "$T/key.secrets"
+cp "$D/pro.env" "$T/key.pro"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "key: a run on an older kit's files failed"
+check "an older kit's server: the key kept, under both names" both_names "$D" "$key"
+check "an older kit's server: nothing else in secrets.env changed" cmp <(grep -v '^AGENTRQ_SECRETS_ENCRYPTION_KEY=' "$D/secrets.env") "$T/key.secrets"
+check "an older kit's server: nothing else in pro.env changed" cmp <(grep -v '^AGENTRQ_SECRETS_ENCRYPTION_KEY=' "$D/pro.env") "$T/key.pro"
+cp "$D/secrets.env" "$T/key.secrets"
+cp "$D/pro.env" "$T/key.pro"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "key: a second run failed"
+check "an older kit's server: the same files again" bash -c "cmp '$D/secrets.env' '$T/key.secrets' && cmp '$D/pro.env' '$T/key.pro'"
+# The old line taken out, as the server's log suggests: never a new key, and
+# the line is back.
+sed -i '/^WORKSPACE_TOKEN_KEY=/d' "$D/secrets.env"
+sed -i '/^AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=/d' "$D/pro.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "key: a run with the new name alone failed"
+check "the new name alone: the key kept, under both" both_names "$D" "$key"
+# Two keys: it stops, and changes nothing.
+sed -i 's/^WORKSPACE_TOKEN_KEY=.*/WORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210/' "$D/secrets.env"
+cp "$D/secrets.env" "$T/key.secrets"
+refuses "two keys in secrets.env" "secrets.env holds two different keys" "$SETUP" --render "$R" --yes
+check "two keys in secrets.env: nothing changed" bash -c "cmp '$D/secrets.env' '$T/key.secrets' && cmp '$D/pro.env' '$T/key.pro'"
+# An import takes either name, and the server's old env var name.
+n=0
+for names in AGENTRQ_SECRETS_ENCRYPTION_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY 'AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY'; do
+	n=$((n + 1))
+	{
+		echo JWT_SECRET=jwt-from-before
+		for name in $names; do printf '%s=%s\n' "$name" "$key"; done
+	} >"$T/key.env"
+	"$SETUP" --render "$T/key$n" "${common[@]}" --import-secrets "$T/key.env" </dev/null >/dev/null 2>&1 || fail "import: <$names>: setup.sh failed"
+	check "import: <$names>" both_names "$T/key$n/deploy" "$key"
+done
+printf 'JWT_SECRET=x\nAGENTRQ_SECRETS_ENCRYPTION_KEY=%s\nWORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210\n' "$key" >"$T/two-keys.env"
+refuses "two keys in an import" "two-keys.env holds two different keys" "$SETUP" --render "$T/x16" "${common[@]}" --import-secrets "$T/two-keys.env"
+check "two keys in an import: nothing written" test ! -e "$T/x16/deploy/secrets.env"
+printf 'JWT_SECRET=x\n' >"$T/no-key.env"
+refuses "an import with no key" "must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY" "$SETUP" --render "$T/x17" "${common[@]}" --import-secrets "$T/no-key.env"
+
+# A standby and a leader on kits of two ages. From an older kit's leader, the
+# follower gets the key under both names.
+R=$T/key-leader
+"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.32 --addr 10.0.0.31 </dev/null >/dev/null 2>&1 || fail "key-leader: setup.sh failed"
+key=$(kv "$R/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY || true)
+bundle() { "$R/deploy/ctl.sh" follower-bundle 2>/dev/null >"$1" || fail "key-leader: follower-bundle failed"; }
+join() { "$SETUP" --render "$1" --yes --join-bundle-file "$2" --addr 10.0.0.32; }
+# An older kit's follower reads the old name alone, and makes a new key when the
+# bundle lacks it.
+bundle "$T/new-kit-bundle"
+check "a bundle for an older kit's follower: the old name, the same key" test "$(base64 -d <"$T/new-kit-bundle" | tar -xzO ./secrets.env | grep '^WORKSPACE_TOKEN_KEY=')" = "WORKSPACE_TOKEN_KEY=$key"
+cp "$R/deploy/secrets.env" "$T/key.secrets"
+sed -i '/^AGENTRQ_SECRETS_ENCRYPTION_KEY=/d' "$R/deploy/secrets.env"
+bundle "$T/older-kit-bundle"
+join "$T/key-follower" "$T/older-kit-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower: setup.sh failed"
+check "an older kit's leader: the follower has its key under both names" both_names "$T/key-follower/deploy" "$key"
+cp "$T/key.secrets" "$R/deploy/secrets.env"
+sed -i '/^WORKSPACE_TOKEN_KEY=/d' "$R/deploy/secrets.env"
+bundle "$T/new-name-bundle"
+join "$T/key-follower2" "$T/new-name-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower2: setup.sh failed"
+check "a bundle with the new name alone: the key under both" both_names "$T/key-follower2/deploy" "$key"
+echo WORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210 >>"$R/deploy/secrets.env"
+bundle "$T/two-keys-bundle"
+refuses "two keys in a bundle" "in the bundle, holds two different keys" join "$T/x18" "$T/two-keys-bundle"
 
 # ---- what it refuses
 refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe

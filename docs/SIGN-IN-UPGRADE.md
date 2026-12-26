@@ -105,7 +105,10 @@ database users on it, are lost with the table, and nothing warns you: make them
 again on `addon_authn_users`.
 
 **5. Back up the database.** Keep the server's secrets with the backup:
-without `WORKSPACE_TOKEN_KEY` the database cannot be read.
+without the encryption key, `AGENTRQ_SECRETS_ENCRYPTION_KEY`, the database
+cannot be read. A server set up earlier may have it under its old name:
+`WORKSPACE_TOKEN_KEY` in the deploy kit's `secrets.env`,
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
 
 ```sh
 # The deploy kit, with the database on this server (with a standby: on the leader)
@@ -285,6 +288,13 @@ there](#after-going-back) before you start.
 
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
+
+**Going back to v0.4.4 or older**, the encryption key must be there under its
+old name: those versions do not read `AGENTRQ_SECRETS_ENCRYPTION_KEY`, and
+cannot read the stored settings without the old one. The deploy kit and the AWS
+templates give both names, so there is nothing to do with them. In a `.env` of
+your own, add `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` with the same value before you
+start the older version.
 
 Stop every instance and back up the database first. The run ends with exit
 status 0; on any other, nothing has changed, and the log says why. Then:

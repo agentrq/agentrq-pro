@@ -522,6 +522,9 @@ Resources:
               - !Ref AWS::NoValue
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
             - { Name: AGENTRQ_AUTH_JWT_SECRET, ValueFrom: !Ref JwtSecret }
+            # The settings' encryption key, under its name and, for agentrq-pro
+            # v0.4.4 and older, its old one: one secret, so one value.
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
             - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
             - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
             - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }

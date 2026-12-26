@@ -162,7 +162,7 @@ locals {
     rp-licence          = { description = "The agentrq-rp licence key.", env = "AGENTRQ_RP_LICENSE_KEY" }
     db-password         = { description = "The database's password.", env = "AGENTRQ_POSTGRES_PASSWORD" }
     jwt                 = { description = "agentrq-pro's JWT secret.", env = "AGENTRQ_AUTH_JWT_SECRET" }
-    workspace-token-key = { description = "agentrq-pro's workspace token key.", env = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY" }
+    workspace-token-key = { description = "agentrq-pro's workspace token key.", env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }
     root-access-token   = { description = "The admin console's root access token (https://app.<domain>/admin/login).", env = "AGENTRQ_AUTH_ROOT_ACCESS_TOKEN" }
     prometheus-token    = { description = "The token for the /metrics/ paths.", env = "AGENTRQ_PROMETHEUS_TOKEN" }
   }
@@ -516,6 +516,9 @@ locals {
   container_secrets = concat(
     [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = s.arn }],
     [for s in aws_secretsmanager_secret.pro_licence : { name = "AGENTRQ_LICENSE_KEY", valueFrom = s.arn }],
+    # The encryption key under its old name too, the only one agentrq-pro
+    # v0.4.4 and older read: the same secret, so the same value.
+    [{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = aws_secretsmanager_secret.this["workspace-token-key"].arn }],
   )
 }
 

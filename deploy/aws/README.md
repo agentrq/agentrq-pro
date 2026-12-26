@@ -140,8 +140,10 @@ Keep the state in an encrypted backend all the same.
 3. agentrq keeps its own settings in its database from its first start: from
    then on, change them on `/admin/config`. Changing the JWT secret in
    Secrets Manager does nothing. A new root access token there counts from the
-   service's next task. **Never change the workspace token key**: it encrypts
-   those settings, and without it they cannot be read.
+   service's next task. **Never change the encryption key**, the secret behind
+   `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`WorkspaceTokenKeySecret`, or
+   `workspace-token-key`): it encrypts those settings, and without it they
+   cannot be read.
 4. To let people sign in with Google, GitHub or your own provider, turn on
    **Authn** on `/admin/config`, then let the service start a new task (see
    [Sign-in](../../authn/README.md)).
@@ -151,6 +153,12 @@ Keep the state in an encrypted backend all the same.
 Set the new image digest and deploy (the `Image` parameter, or `image`).
 ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
+
+The task gets the encryption key under two names, from the one secret:
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for
+images before agentrq-pro v0.4.5. A newer server's log says the old one can be
+removed; leave it in the template. A stack or module updated from an earlier
+template keeps its secret and its value: only the task definition changes.
 
 **Turn [Authn](../../authn/README.md#before-the-upgrade) on after an update,
 never with it.** Its first start moves the accounts to where an older release

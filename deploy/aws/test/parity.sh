@@ -39,6 +39,19 @@ if [ ! -s "$work/cfn-signin" ] || [ ! -s "$work/tf-signin" ] ||
 	echo "parity: SignInEnabled and sign_in_enabled must both be there, with no default" >&2
 	failed=1
 fi
+# The encryption key, under its name and its old one, from the one secret:
+# an image before the rename reads the old name alone.
+for n in AGENTRQ_SECRETS_ENCRYPTION_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY; do
+	if ! grep -q "{ Name: $n, ValueFrom: !Ref WorkspaceTokenKeySecret }" "$cfn"; then
+		echo "parity: $cfn must give the task $n from WorkspaceTokenKeySecret" >&2
+		failed=1
+	fi
+done
+if ! grep -q '^ *workspace-token-key = .* env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }$' "$tf" ||
+	! grep -qF '{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = aws_secretsmanager_secret.this["workspace-token-key"].arn }' "$tf"; then
+	echo "parity: $tf must give the task both names of the key from workspace-token-key" >&2
+	failed=1
+fi
 for k in env sys; do
 	if [ ! -s "$work/cfn-$k" ]; then
 		echo "parity: found no $k in $cfn" >&2

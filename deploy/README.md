@@ -302,13 +302,31 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 | `/etc/systemd/system/{docker,containerd}.service.d/10-agentrq-rp-pro.conf` | the volume first, and `LimitNOFILE` |
 | `/etc/systemd/system/containerd.service.d/20-agentrq-memory.conf` | containerd's temporary files in memory |
 
-Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
-agentrq's settings in the database, so a database restored without it cannot
-be read. To run an existing database under this kit, give its secrets with
-`--import-secrets FILE` (`JWT_SECRET`, `WORKSPACE_TOKEN_KEY`,
-`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`). A root access token or a
-JWT secret that is agentrq's old default or an example is replaced by a random
-one, and `setup.sh` says so.
+Keep a copy of `secrets.env` somewhere safe.
+`AGENTRQ_SECRETS_ENCRYPTION_KEY` encrypts agentrq's settings in the database,
+so a database restored without it cannot be read. To run an existing database
+under this kit, give its secrets with `--import-secrets FILE` (`JWT_SECRET`,
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, `ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
+A root access token or a JWT secret that is agentrq's old default or an example
+is replaced by a random one, and `setup.sh` says so.
+
+### The encryption key's old name
+
+Before agentrq v0.28.3 (agentrq-pro v0.4.5), the key was
+`WORKSPACE_TOKEN_KEY` in `secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`
+for the server. **setup.sh writes both names, with the one value**, in
+`secrets.env` and `pro.env`, and the AWS templates give the task both. **Leave
+both lines.** The server's log says at each start that the old name can be
+removed; here it cannot yet:
+
+- agentrq-pro v0.4.4 and older read the old name alone, and cannot read the
+  stored settings without it.
+- A kit from before this change knows the old name alone. Its `setup.sh`,
+  here or on a standby, makes a **new** key when it does not find it.
+
+A server set up by an earlier kit gets the new name when this kit's `setup.sh`
+runs again; the key stays the same. `--import-secrets` takes either name. Two
+names with different values stop `setup.sh` before it writes anything.
 
 ## With no internet access
 

@@ -80,7 +80,8 @@
 #   --addr A                   this host's private address (a leader with a
 #                              follower, and a follower)
 #   --import-secrets F         KEY=VALUE lines: JWT_SECRET,
-#                              WORKSPACE_TOKEN_KEY (32 bytes),
+#                              AGENTRQ_SECRETS_ENCRYPTION_KEY (32 bytes; its old
+#                              name, WORKSPACE_TOKEN_KEY, is taken too),
 #                              ROOT_ACCESS_TOKEN, PROMETHEUS_TOKEN (32): those of
 #                              the deployment an existing database belongs to
 #   --image I                  default docker.io/agentrq/agentrq-rp-pro:latest
@@ -430,8 +431,31 @@ esac
 
 # ---- the secrets: made once, kept; a follower takes the leader's
 
+# The key agentrq's stored settings are encrypted with is
+# AGENTRQ_SECRETS_ENCRYPTION_KEY since agentrq v0.28.3 (agentrq-pro v0.4.5).
+# Its old name is still written beside it, with the same value: agentrq-pro
+# v0.4.4 and older read the old one alone, and so does an earlier kit, here or
+# on a standby, which makes a new key when it finds none.
+#
+# key_in FILE WHAT: FILE's key, under any of its names; two values stop.
+key_in() {
+	local name v key=""
+	for name in AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY; do
+		v=$(kv "$1" "$name")
+		[ -n "$v" ] || continue
+		[ -z "$key" ] || [ "$v" = "$key" ] ||
+			die "$2 holds two different keys, under AGENTRQ_SECRETS_ENCRYPTION_KEY and its old name. The stored settings can be read with one of them only: keep that one, and remove the other line"
+		key=$v
+	done
+	printf '%s' "$key"
+}
+
 declare -A SEC=()
-for k in JWT_SECRET WORKSPACE_TOKEN_KEY ROOT_ACCESS_TOKEN CLUSTER_SECRET PROMETHEUS_TOKEN POSTGRES_PASSWORD REPLICATION_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY PRO_LICENCE_KEY EXTERNAL_PG_PASSWORD; do
+SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$(key_in "$SECRETS" "$SECRETS")
+if [ -z "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" ] && [ -n "$BUNDLE_DIR" ]; then
+	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$(key_in "$BUNDLE_DIR/secrets.env" "the leader's secrets.env, in the bundle,")
+fi
+for k in JWT_SECRET ROOT_ACCESS_TOKEN CLUSTER_SECRET PROMETHEUS_TOKEN POSTGRES_PASSWORD REPLICATION_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY PRO_LICENCE_KEY EXTERNAL_PG_PASSWORD; do
 	SEC[$k]=$(secret "$k")
 	if [ -z "${SEC[$k]}" ] && [ -n "$BUNDLE_DIR" ]; then
 		SEC[$k]=$(kv "$BUNDLE_DIR/secrets.env" "$k")
@@ -479,9 +503,11 @@ refused() {
 if [ -n "$(opt import-secrets)" ]; then
 	f=$(opt import-secrets)
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
-	[ -n "$(kv "$f" JWT_SECRET)" ] && [ -n "$(kv "$f" WORKSPACE_TOKEN_KEY)" ] ||
-		die "--import-secrets: $f must hold JWT_SECRET and WORKSPACE_TOKEN_KEY"
-	for k in JWT_SECRET WORKSPACE_TOKEN_KEY ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
+	v=$(key_in "$f" "--import-secrets: $f")
+	[ -n "$(kv "$f" JWT_SECRET)" ] && [ -n "$v" ] ||
+		die "--import-secrets: $f must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY (or its old name, WORKSPACE_TOKEN_KEY)"
+	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$v
+	for k in JWT_SECRET ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
 		v=$(kv "$f" "$k")
 		# One that is refused does not take the place of one made before.
 		! refused "$k" "$v" || [ -z "${SEC[$k]}" ] || v=
@@ -518,12 +544,12 @@ if [ "$STANDBY" = no ] && [ -n "${SEC[JWT_SECRET]}" ] && refused JWT_SECRET "${S
 	SEC[JWT_SECRET]=
 	say "JWT_SECRET was an example, which agentrq refuses. A random one is made in its place. If the server's database has the example too, the server makes new secrets there by itself, at its next start on agentrq v0.29.0 or later (agentrq-pro v0.5.0): people sign in once more, MCP clients connect again, and each agent is started again by hand"
 fi
-[ -z "${SEC[WORKSPACE_TOKEN_KEY]}" ] || [ "${#SEC[WORKSPACE_TOKEN_KEY]}" -eq 32 ] ||
-	die "WORKSPACE_TOKEN_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[WORKSPACE_TOKEN_KEY]}"
+[ -z "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" ] || [ "${#SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" -eq 32 ] ||
+	die "AGENTRQ_SECRETS_ENCRYPTION_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
 # The proxy takes a Prometheus token of exactly 32 characters.
 [ -z "${SEC[PROMETHEUS_TOKEN]}" ] || [ "${#SEC[PROMETHEUS_TOKEN]}" -eq 32 ] ||
 	die "PROMETHEUS_TOKEN must be 32 characters (the proxy refuses another length), not ${#SEC[PROMETHEUS_TOKEN]}"
-for kl in JWT_SECRET:48 WORKSPACE_TOKEN_KEY:32 ROOT_ACCESS_TOKEN:40 CLUSTER_SECRET:48 PROMETHEUS_TOKEN:32 POSTGRES_PASSWORD:40 REPLICATION_PASSWORD:40; do
+for kl in JWT_SECRET:48 AGENTRQ_SECRETS_ENCRYPTION_KEY:32 ROOT_ACCESS_TOKEN:40 CLUSTER_SECRET:48 PROMETHEUS_TOKEN:32 POSTGRES_PASSWORD:40 REPLICATION_PASSWORD:40; do
 	k=${kl%%:*}
 	[ -n "${SEC[$k]}" ] || SEC[$k]=$(random "${kl#*:}")
 done
@@ -1022,10 +1048,14 @@ chmod 0755 "$DIR" "$DIR/pg"
 } | writef "$SAVED" 0600
 {
 	echo "# Written by setup.sh: the deployment's secrets. Keep a copy somewhere safe:"
-	echo "# WORKSPACE_TOKEN_KEY encrypts agentrq's settings in the database."
-	for k in "${!SEC[@]}"; do
-		[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
-	done | sort
+	echo "# AGENTRQ_SECRETS_ENCRYPTION_KEY encrypts agentrq's settings in the database."
+	echo "# WORKSPACE_TOKEN_KEY is its old name: keep both lines, with the one value."
+	{
+		for k in "${!SEC[@]}"; do
+			[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
+		done
+		envline WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
+	} | sort
 } | writef "$SECRETS" 0600
 
 if [ -n "$LICENCE_SRC" ]; then
@@ -1140,7 +1170,9 @@ pg_host=db pg_port=5432
 	envline AGENTRQ_COOKIE_SECURE true
 	envline AGENTRQ_STORAGE_DIR /_storage
 	envline AGENTRQ_AUTH_JWT_SECRET "${SEC[JWT_SECRET]}"
-	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[WORKSPACE_TOKEN_KEY]}"
+	envline AGENTRQ_SECRETS_ENCRYPTION_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
+	# Its old name, the only one agentrq-pro v0.4.4 and older read.
+	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
 	envline AGENTRQ_AUTH_ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"
 	envline AGENTRQ_AUTH_ROOT_LOGIN_ENABLED true
 	[ "$SIGN_IN" != yes ] || envline AGENTRQ_AUTHN_ENABLED true
