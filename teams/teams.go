@@ -37,6 +37,7 @@ var AddOn = addon.AddOn{
 	Block:     Block,
 	Defaults:  []byte(Defaults),
 	Models:    teammodel.Models(),
+	Sealed:    &addon.Sealed{}, // no table holds anything sealed
 	Hooks:     serverHooks(),
 	Check:     check,
 	Build:     build,

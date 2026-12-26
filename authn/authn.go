@@ -29,6 +29,7 @@ var AddOn = addon.AddOn{
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
 	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: repository.MoveAccount, AccountCreated: accountCreated, AccountDeleted: accountDeleted},
 	SignsIn:    true,
 	Check:      check,
