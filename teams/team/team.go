@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	"unicode"
@@ -327,7 +328,8 @@ func (c *controller) teamCap(err error) error {
 			Message: fmt.Sprintf("you are in the most teams this server allows (%d): leave one first", c.maxTeams),
 		}
 	}
-	if full := (*addon.Refusal)(nil); errors.As(err, &full) {
+	// Any other refusal, such as to try again, is passed on as it is.
+	if full := (*addon.Refusal)(nil); errors.As(err, &full) && full.Status == http.StatusForbidden {
 		return &teamentity.TeamError{Kind: teamentity.TeamForbidden, Reason: teamentity.OrganizationLimitReason, Message: full.Message}
 	}
 	return err

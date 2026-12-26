@@ -12,6 +12,6 @@ import (
 )
 
 // Teams are those the organization of the account is in, made or joined.
-var Teams = limit.Kind{Key: "teams", Label: "Teams", Help: "Teams an organization is in, made or joined.", Free: "Leave one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Teams = limit.Kind{Key: "teams", Label: "Teams", Help: "Teams an organization is in, made or joined.", Free: "Leave one", Category: limit.TeamsAndProjects, Order: 30, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&teammodel.TeamMember{}).Where("user_id = ?", account).Count(&n).Error
 }}

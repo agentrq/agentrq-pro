@@ -49,6 +49,9 @@ type (
 	Keeper func(tx *gorm.DB, account int64, k Kind) (places int64, ok bool, err error)
 )
 
+// TeamsAndProjects has a kind from each of two add-ons.
+var TeamsAndProjects = Category{"Teams and projects", "The teams an organization may be in, and their projects."}
+
 var (
 	mu     sync.RWMutex
 	kinds  []Kind

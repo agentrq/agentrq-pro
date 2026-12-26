@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync"
@@ -609,6 +610,11 @@ func TestAnOrganizationWithNoPlaceLeftCreatesAndJoinsNoTeam(t *testing.T) {
 			if !ok || te.Kind != teamentity.TeamForbidden || te.Reason != teamentity.OrganizationLimitReason || !strings.HasPrefix(te.Message, "Your organization has reached its limit of teams (1).") {
 				t.Errorf("%s: %#v", what, err)
 			}
+		}
+		limit.Keep(func(*gorm.DB, int64, limit.Kind) (int64, bool, error) { return 0, false, limit.ErrMeanwhile })
+		var again *addon.Refusal
+		if err := errOf(f.c.CreateTeam(f.ctx, dave, "ops")); !errors.As(err, &again) || again.Status != http.StatusConflict {
+			t.Errorf("creating while somebody else does: %#v", err)
 		}
 		limit.Keep(nil)
 		expectOK(t, "joining once there is a place", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)))

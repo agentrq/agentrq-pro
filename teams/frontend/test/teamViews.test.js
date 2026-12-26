@@ -999,6 +999,8 @@ describe('the invitation link', () => {
     expect(card().dataset.state).toBe('organizationLimit');
     expect(text($('[data-test=accept-organization-limit]'))).toBe('Your organization has reached its limit of teams (1). You can accept the invitation once there is a place.');
     expect($('[data-test=accept-wrong-email]')).toBe(null);
+    await click($('[data-test=accept-again]'));
+    expect(card().dataset.state).toBe('ready');
   });
 
   it('says an unknown invitation is no longer valid', async () => {
