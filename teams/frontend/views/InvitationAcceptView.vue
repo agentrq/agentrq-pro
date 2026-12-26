@@ -31,6 +31,7 @@
           {{ preview.invitedByName || 'Someone' }} invited you to {{ preview.teamName }}
         </h1>
         <p class="text-sm text-gray-500 dark:text-zinc-400">You will see what its members share with it, read-only, and choose what of yours to share.</p>
+        <p v-if="limits" data-test="accept-limits" class="text-sm text-gray-500 dark:text-zinc-400">{{ limits }}</p>
         <div data-test="accept-actions" :class="BUTTON_ROW">
           <router-link to="/" data-test="accept-not-now" :class="CANCEL_BUTTON">Not now</router-link>
           <button type="button" data-test="accept-button" :disabled="busy" @click="accept"
@@ -52,6 +53,13 @@
         <p data-test="accept-team-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }}</p>
         <a :href="proLimitsMailto(err.message)" data-test="accept-pro-link"
            class="block text-sm font-semibold underline underline-offset-2 text-gray-900 dark:text-white">{{ PRO_LINK_LABEL }}</a>
+        <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
+      </template>
+
+      <template v-else-if="state === 'organizationLimit'">
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Your organization has no place for one more team</h1>
+        <p data-test="accept-organization-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }} You can accept the invitation once there is a place.</p>
+        <button type="button" data-test="accept-again" @click="load" class="block text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Try again</button>
         <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
       </template>
 
@@ -111,6 +119,14 @@ function takeToken() {
   return fromLink;
 }
 const signedIn = ref(null);
+// What joining does to an organization's limits, where the server has them. No
+// number: whoever is invited is not in the team yet.
+const limits = ref('');
+function limitsFor(addons = []) {
+  if (!addons.includes('limits')) return '';
+  const projects = addons.includes('projects') ? ', and its projects count toward your limit of projects, whoever made them' : '';
+  return `If your organization has limits, this team takes a place${projects}.`;
+}
 const preview = ref(null);
 const err = ref(null);
 const busy = ref(false);
@@ -133,7 +149,9 @@ async function load() {
   err.value = null;
   preview.value = null;
   try {
-    signedIn.value = !!(await read(() => fetchUser()));
+    const user = await read(() => fetchUser());
+    signedIn.value = !!user;
+    limits.value = limitsFor(user?.addons);
   } catch {
     signedIn.value = false;
   }

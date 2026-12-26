@@ -379,6 +379,7 @@ export const lostTeam = (err) => err?.status === 404 || err?.status === 403;
 /** One of the accept page's states, from what the preview or accept answered. */
 export function invitationState(preview, err) {
   if (isTeamLimit(err)) return 'teamLimit';
+  if (err?.reason === 'organizationLimit') return 'organizationLimit';
   if (err?.status === 403) return 'wrongEmail';
   if (err?.status === 404 || err?.status === 410) return 'invalid';
   if (err) return 'error';

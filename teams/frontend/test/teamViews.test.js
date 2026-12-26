@@ -990,6 +990,33 @@ describe('the invitation link', () => {
     expect($('[data-test=accept-wrong-email]')).toBe(null);
   });
 
+  it('says before Accept what joining does to the limits, where the server has them', async () => {
+    teamApi.previewInvitation.mockResolvedValue(preview());
+    for (const [addons, said] of [
+      [undefined, null], [['teams', 'projects'], null],
+      [['teams', 'limits'], 'If your organization has limits, this team takes a place.'],
+      [['teams', 'projects', 'limits'], 'If your organization has limits, this team takes a place, and its projects count toward your limit of projects, whoever made them.'],
+    ]) {
+      api.fetchUser.mockResolvedValue({ ...ME, addons });
+      await mount('/invite#t1');
+      expect(card().dataset.state).toBe('ready');
+      expect($('[data-test=accept-limits]') && text($('[data-test=accept-limits]'))).toBe(said);
+    }
+  });
+
+  it('says that the organization has no place left, and that the invitation can still be accepted', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    teamApi.previewInvitation.mockResolvedValue(preview());
+    teamApi.acceptInvitation.mockRejectedValue(Object.assign(fail(403, 'Your organization has reached its limit of teams (1).'), { reason: 'organizationLimit' }));
+    await mount('/invite#t1');
+    await click($('[data-test=accept-button]'));
+    expect(card().dataset.state).toBe('organizationLimit');
+    expect(text($('[data-test=accept-organization-limit]'))).toBe('Your organization has reached its limit of teams (1). You can accept the invitation once there is a place.');
+    expect($('[data-test=accept-wrong-email]')).toBe(null);
+    await click($('[data-test=accept-again]'));
+    expect(card().dataset.state).toBe('ready');
+  });
+
   it('says an unknown invitation is no longer valid', async () => {
     api.fetchUser.mockResolvedValue(ME);
     teamApi.previewInvitation.mockRejectedValue(fail(404, 'Not found'));

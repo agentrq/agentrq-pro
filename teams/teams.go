@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
@@ -51,7 +52,10 @@ var AddOn = addon.AddOn{
 	LicenseSubject: "Commercial License for Teams Add-on",
 }
 
-func init() { addon.Register(AddOn) }
+func init() {
+	addon.Register(AddOn)
+	limit.Register(teamrepo.Teams)
+}
 
 // build makes the team code on the host, once the license covers it: the team rows' store, the
 // controllers over it, their routes, and the parts the server reads.
