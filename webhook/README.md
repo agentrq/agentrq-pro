@@ -24,6 +24,8 @@ Open the workspace's settings and choose the **Webhooks** tab, then **Add webhoo
 
 A workspace holds up to 10 webhooks. A fork's events go to its parent's webhooks, and a fork's settings page shows them read-only. An event from a fork carries the parent's id as `data.workspaceId`, and the fork's as `data.forkId`; the parent's own events have no `forkId`.
 
+Resetting a workspace's id keeps its webhooks. From then on their events carry the new id, those still waiting to be sent or retried included.
+
 ### The endpoint check
 
 Before a webhook is saved, AgentRQ checks your endpoint. It sends a signed `webhook.verification` event carrying a random `challenge`, and waits up to 10 seconds. Your endpoint must answer with a 2xx status and send the challenge back, either as the whole body or as `{"challenge": "…"}`. If it doesn't, nothing is saved and the form shows what the endpoint answered.

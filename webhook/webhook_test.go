@@ -54,7 +54,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}

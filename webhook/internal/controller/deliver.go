@@ -371,6 +371,12 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 			return true // done already, or deleted
 		}
 	}
+	resets, err := c.resets(ctx)
+	if err != nil {
+		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read the workspace id resets")
+		return c.retry(ctx, j, c.now())
+	}
+	m.payload = withIDsNow(m.payload, resets)
 	at := c.now()
 	res := c.send(ctx, w, m, at, requestTimeout)
 	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap))

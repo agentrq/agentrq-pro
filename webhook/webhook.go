@@ -49,7 +49,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte(defaults),
 	Models:     model.Models(),
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID, WorkspaceIDReset: repository.MoveWorkspaceID},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
