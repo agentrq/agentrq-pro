@@ -8,7 +8,7 @@
      and its people with their role, to read. Laid out as the Profile tab. -->
 <template>
   <div data-test="settings-organization" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-    <LoadingState v-if="loading" class="py-20" />
+    <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="!organization" data-test="organization-error" role="alert">
       <p :class="ERROR">Your organization could not be loaded.</p>
@@ -48,6 +48,7 @@
 import { onMounted, ref } from 'vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchOrganization } from '../api'
 
@@ -57,9 +58,12 @@ const loading = ref(true)
 // A plan or a role as a person reads it: free is Free, admin is Admin.
 const named = (word) => word.charAt(0).toUpperCase() + word.slice(1)
 
+// Tried again while the server is away; Try again is for an answer.
+const { read, waiting } = useServerWait()
+
 async function load() {
   loading.value = true
-  organization.value = await fetchOrganization().catch(() => null)
+  organization.value = await read(() => fetchOrganization()).catch(() => null)
   loading.value = false
 }
 onMounted(load)

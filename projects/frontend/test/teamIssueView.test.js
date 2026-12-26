@@ -1043,3 +1043,59 @@ describe('TeamIssueView', () => {
     }
   });
 });
+
+describe('TeamIssueView while the server is away', () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => failure(503, 'server is busy, try again shortly');
+  // The first retry comes within a second.
+  const back = (check) => vi.waitFor(check, { timeout: 5000 });
+  const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+
+  it('reads the issue by itself once the server is back, with nothing to press', async () => {
+    api.getIssue.mockRejectedValueOnce(away()).mockResolvedValue(detail());
+    await mount();
+
+    expect(text($('[data-test="team-issue"]'))).toContain(AWAY);
+    expect($('[data-test="issue-retry"]')).toBeNull();
+    await back(() => expect($('[data-test="issue-header"]')).not.toBeNull());
+  });
+
+  it('takes a refusal as the answer: an issue that is not yours is asked for once', async () => {
+    api.getIssue.mockRejectedValue(failure(404));
+    await mount();
+    await longEnough();
+
+    expect($('[data-test="issue-missing"]')).not.toBeNull();
+    expect(api.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for nothing more once the page is gone, as at a sign-out', async () => {
+    api.getIssue.mockRejectedValue(away());
+    await mount();
+    app.unmount();
+    app = null;
+    await longEnough();
+
+    expect(api.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves the next change while the read after a move to another project still waits', async () => {
+    api.updateIssue.mockResolvedValue({ ...ISSUE, projectId: 'p3', version: 4 });
+    await mount();
+    api.getIssue.mockRejectedValue(away());
+    await emit('menu:Project', 'update:modelValue', 'p3');
+    await emit('menu:Priority', 'update:modelValue', 'low');
+
+    expect(api.updateIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so over the issue it has while that is read again', async () => {
+    await mount();
+    api.getIssue.mockRejectedValueOnce(away());
+    await streamed(issueEvent('issue.updated', 'i1'));
+
+    await back(() => expect(text($('[data-test="issue-waiting"]'))).toBe(AWAY));
+    expect($('[data-test="issue-header"]')).not.toBeNull();
+    await back(() => expect($('[data-test="issue-waiting"]')).toBeNull());
+  });
+});

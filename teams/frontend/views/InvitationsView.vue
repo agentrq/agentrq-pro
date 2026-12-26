@@ -16,7 +16,9 @@
     </div>
 
     <div class="px-4 pb-10 max-w-2xl space-y-3">
-      <p v-if="store.invitations.length === 0" data-test="invitations-empty"
+      <!-- Not "no invitations" while the server cannot say. -->
+      <LoadingState v-if="waiting && store.invitations.length === 0" class="py-20" :label="SERVER_AWAY" />
+      <p v-else-if="store.invitations.length === 0" data-test="invitations-empty"
          class="py-6 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
         You have no invitations.
       </p>
@@ -44,6 +46,8 @@
 import { onMounted, ref } from 'vue';
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRouter } from 'vue-router';
+import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { acceptInvitationById, declineInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
@@ -87,6 +91,8 @@ async function decline(i) {
   notifySuccess(`Declined ${i.teamName}`);
 }
 
-// Fresh on every visit: the badge may be older than the list.
-onMounted(() => store.load());
+// Fresh on every visit: the badge may be older than the list. Tried again
+// while the server is away.
+const { read, waiting } = useServerWait();
+onMounted(() => read(() => store.load({ rethrow: true })).catch(() => {}));
 </script>

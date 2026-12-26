@@ -24,8 +24,10 @@
       <TeamWorkspaceActions current="analytics" />
     </div>
     <div class="flex-1 overflow-y-auto custom-scrollbar px-4">
+      <!-- Nor the numbers of the range before under this one's name. -->
+      <p v-if="waiting" role="status" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400" data-test="team-analytics-waiting">{{ SERVER_AWAY }}</p>
       <StatsPanels
-        :stats="stats"
+        :stats="waiting ? null : stats"
         :loading="loading"
         :active-range="activeRange"
         :range-options="rangeOptions"
@@ -48,6 +50,7 @@
 import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTeamStats } from '../api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import StatsPanels from '../../../agentrq/frontend/src/components/StatsPanels.vue';
 import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
 import { useStatsRange, statsPalette } from '../../../agentrq/frontend/src/composables/useStatsRange';
@@ -64,11 +67,17 @@ const { teamId, link, leaveTeam } = useTeamMode();
 const palette = computed(() => statsPalette(themeStore.isDark));
 const workspace = computed(() => (typeof route.query.workspace === 'string' ? route.query.workspace : ''));
 
+// Tried again while the server is away; a newer range or team drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
 const {
   stats, loading, activeRange, customFrom, customTo, load, setRange, apply,
   rangeOptions, chartFixedLength, chartEndDate, heatmapGranularity,
 } = useStatsRange({
-  fetchStats: (range, from, to) => fetchTeamStats(teamId.value, range, from, to, workspace.value),
+  fetchStats: (range, from, to) => {
+    abandon();
+    return read(() => fetchTeamStats(teamId.value, range, from, to, workspace.value));
+  },
   onError: (err) => (lostTeam(err) ? leaveTeam() : notifyError(err.message)),
 });
 

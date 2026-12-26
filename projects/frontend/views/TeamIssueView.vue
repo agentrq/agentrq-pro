@@ -15,7 +15,10 @@
      read; a teammate's or an agent's change shows as it is made. -->
 <template>
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-issue">
-    <LoadingState v-if="loading" class="py-20" />
+    <!-- What is up may be old while the server is away. -->
+    <p v-if="waiting && !loading" role="status" class="mx-4 mb-3 shrink-0 flex items-center px-3 h-9 rounded-md bg-gray-100 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100" data-test="issue-waiting">{{ SERVER_AWAY }}</p>
+
+    <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="failed" class="px-4 py-20 flex flex-col items-center text-center" data-test="issue-failed">
       <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">The issue didn't load</h1>
@@ -262,6 +265,7 @@ import AddLinkModal from '../components/projects/AddLinkModal.vue';
 import BlockedMark from '../components/projects/BlockedMark.vue';
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import MarkdownBody from '../../../agentrq/frontend/src/components/MarkdownBody.vue';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import PageActionButton from '../../../agentrq/frontend/src/components/PageActionButton.vue';
@@ -381,25 +385,33 @@ const unlinkMessage = computed(() => (unlinking.value
 
 const shortDate = (at) => (at ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
 
-// Reads overlap (a teammate's change while the first is out): only the latest may write.
-let latest = 0;
+/** Everything the page shows, the issue first: the rest is asked by it. */
+async function fetchPage() {
+  const detail = await api.getIssue(teamId.value, issueRef);
+  const at = detail.issue;
+  const parentId = at.parentId || '';
+  const rest = await Promise.all([
+    api.listTeamMembers(teamId.value),
+    api.fetchUser(),
+    api.getProject(teamId.value, at.projectId),
+    loadHistory(api, teamId.value, at.id),
+    parentId ? api.getIssue(teamId.value, parentId) : null,
+    loadAllProjects(api, teamId.value),
+    loadAllIssues(api, teamId.value, { project: at.projectId, parent: 'none' }),
+  ]);
+  return [detail, ...rest];
+}
+
+// Tried again while the server is away. Reads overlap (a teammate's change
+// while the first is out): a newer one drops the older, so only the latest writes.
+const { read, abandon, waiting } = useServerWait();
+
 async function load({ quiet = false } = {}) {
-  const id = ++latest;
+  abandon();
   if (!quiet) loading.value = true;
   try {
-    const detail = await api.getIssue(teamId.value, issueRef);
+    const [detail, roster, user, proj, history_, parentDetail, all, top] = await read(fetchPage);
     const at = detail.issue;
-    const parentId = at.parentId || '';
-    const [roster, user, proj, history_, parentDetail, all, top] = await Promise.all([
-      api.listTeamMembers(teamId.value),
-      api.fetchUser(),
-      api.getProject(teamId.value, at.projectId),
-      loadHistory(api, teamId.value, at.id),
-      parentId ? api.getIssue(teamId.value, parentId) : null,
-      loadAllProjects(api, teamId.value),
-      loadAllIssues(api, teamId.value, { project: at.projectId, parent: 'none' }),
-    ]);
-    if (id !== latest) return;
     // A read that left before this page's own save answered is older than
     // what the page holds: its version would make the next change a conflict.
     if (!raw.value || raw.value.id !== at.id || at.version >= raw.value.version) raw.value = at;
@@ -417,13 +429,12 @@ async function load({ quiet = false } = {}) {
     conflict.value = false;
     failed.value = '';
   } catch (err) {
-    if (id !== latest) return;
     // Gone, or not this team's: 404.
     if (err.status === 404) raw.value = null;
     else if (raw.value) notifyError(issueProblem(err));
     else failed.value = issueProblem(err);
   } finally {
-    if (id === latest) loading.value = false;
+    loading.value = false;
   }
 }
 
@@ -446,8 +457,9 @@ function save(fields) {
     try {
       const before = raw.value.projectId;
       raw.value = merged(await api.updateIssue(teamId.value, raw.value.id, fields, raw.value.version));
-      // Another project: its milestones, workspaces and issues.
-      if (raw.value.projectId !== before) await reload();
+      // Another project: its milestones, workspaces and issues. Not waited
+      // for: a newer read drops it, and the changes after this one with it.
+      if (raw.value.projectId !== before) reload();
       return true;
     } catch (err) {
       if (err.status === 409 && err.conflict) conflict.value = true;

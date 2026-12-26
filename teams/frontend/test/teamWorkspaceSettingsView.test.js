@@ -151,3 +151,28 @@ describe('a team workspace\'s settings', () => {
     expect(rememberedTeam()).toBe('')
   })
 })
+
+describe('a team workspace\'s settings while the server is away', () => {
+  it('reads the team workspace, and offers Git Sync, once the server is back', async () => {
+    const away = Object.assign(new Error('server is busy'), { status: 503 })
+    teamApi.fetchTeamWorkspaces.mockRejectedValueOnce(away)
+    teamApi.getTeamWorkspace.mockRejectedValueOnce(away)
+    api.getGitHubConnection.mockRejectedValueOnce(away)
+    api.getGitLabConnection.mockRejectedValueOnce(away)
+    await mount('/teams/tm1/team-workspaces/t1/settings')
+    expect(text($('[data-test=team-workspace-texts]'))).toBe('The server is not available right now. Trying again…')
+    expect(tabs()).toEqual(['General', 'Skills'])
+
+    await vi.waitFor(() => expect(tabs()).toEqual(['General', 'Skills', 'Git Sync']), { timeout: 5000 })
+    await vi.waitFor(() => expect($('#tw-mission')?.value).toBe('Ship.'), { timeout: 5000 })
+    await vi.waitFor(() => expect(text($('[data-test=tw-settings-name]'))).toBe('Backend'), { timeout: 5000 })
+  })
+
+  it('takes a refusal as the answer, asked for once', async () => {
+    teamApi.fetchTeamWorkspaces.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
+    await mount('/teams/tm1/team-workspaces/t1/settings')
+    await new Promise((r) => setTimeout(r, 1200))
+
+    expect(teamApi.fetchTeamWorkspaces).toHaveBeenCalledTimes(1)
+  })
+})

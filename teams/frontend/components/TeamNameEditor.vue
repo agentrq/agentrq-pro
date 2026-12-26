@@ -21,7 +21,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { renameTeam } from '../api';
 import { useTeamStore } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
@@ -54,6 +54,9 @@ async function edit() {
 function cancel() {
   editing.value = false;
 }
+
+// A name typed for one team is never saved as another's.
+watch(() => props.team?.id, cancel);
 
 // Leaving the field puts the name back, unless it is the save itself.
 function onBlur() {

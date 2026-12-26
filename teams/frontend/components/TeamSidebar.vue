@@ -63,6 +63,7 @@ import { useRoute } from 'vue-router';
 import { useTeamStore } from '../teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
 import { useTasksPage } from '../../../agentrq/frontend/src/composables/useTaskView';
+import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import { useAddOns } from '../../../agentrq/frontend/src/addOnRegistry';
 import { teamSections } from '../registry';
@@ -106,10 +107,13 @@ const shownItems = computed(() => [
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
 const workspaces = computed(() => teamWorkspaceList(store.workspacesOf(teamId.value)));
 
+// Tried again while the server is away; another team drops the one waiting.
+const { read, abandon } = useServerWait();
 watch(teamId, async (id) => {
+  abandon();
   if (!id) return;
   try {
-    await store.loadWorkspaces(id);
+    await read(() => store.loadWorkspaces(id));
   } catch (err) {
     // Removed from the team, or it is gone: back to Me, saying so (§9).
     if (lostTeam(err)) leaveTeam();
