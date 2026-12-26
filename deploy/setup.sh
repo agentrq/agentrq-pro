@@ -443,6 +443,21 @@ random() {
 	done
 	printf '%s' "${s:0:$1}"
 }
+# published_root TOKEN: agentrq refuses TOKEN as the root access token, as its
+# repository has shown it: publishedRootTokens in its security/root_token.go.
+published_root() {
+	local t
+	t=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+	case $t in
+	agentrq | agentrq-qa | agentrq-verify | change-me | change-me-root-token | qa-root-token | ... | '<a long random string: it opens the admin pages>') ;;
+	*) return 1 ;;
+	esac
+}
+# weak_secret SECRET: it is short, or reads like a guide's example.
+weak_secret() {
+	[ "${#1}" -ge 32 ] || return 0
+	case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in *change-me* | *random* | *secret*) ;; *) return 1 ;; esac
+}
 if [ -n "$(opt import-secrets)" ]; then
 	f=$(opt import-secrets)
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
@@ -452,6 +467,15 @@ if [ -n "$(opt import-secrets)" ]; then
 		v=$(kv "$f" "$k")
 		[ -z "$v" ] || SEC[$k]=$v
 	done
+	if [ -n "${SEC[ROOT_ACCESS_TOKEN]}" ] && published_root "${SEC[ROOT_ACCESS_TOKEN]}"; then
+		SEC[ROOT_ACCESS_TOKEN]=
+		say "the imported ROOT_ACCESS_TOKEN is a default or an example, which agentrq refuses. A random one is made in its place: sign in at /admin/login with the one in $SECRETS"
+	fi
+	if weak_secret "${SEC[JWT_SECRET]}"; then
+		say "WARNING: the imported JWT_SECRET is short or reads like an example, so it may be no secret. It is kept. Replace it soon:"
+		say "  put JWT_SECRET=<the output of: openssl rand -hex 32> in $SECRETS, then run setup.sh again without --import-secrets."
+		say "  Everyone signs in again then, and agents and MCP clients are connected again. With a standby, make it a new bundle."
+	fi
 fi
 [ -z "${SEC[WORKSPACE_TOKEN_KEY]}" ] || [ "${#SEC[WORKSPACE_TOKEN_KEY]}" -eq 32 ] ||
 	die "WORKSPACE_TOKEN_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[WORKSPACE_TOKEN_KEY]}"

@@ -301,6 +301,30 @@ check "import: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SEC
 check "import: the workspace key kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = 0123456789abcdef0123456789abcdef
 check "import: the region" bash -c "grep -q '^AGENTRQ_RP_REGION=eu$' '$D/rp.env' && grep -q '^AGENTRQ_RP_REGION_HOME=false$' '$D/rp.env'"
 check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
+check "import: a root token of one's own kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = root-from-before
+
+# A root token agentrq refuses is replaced, once, and a weak JWT secret kept
+# with a warning. Neither value is printed.
+printf 'JWT_SECRET=a-short-one\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN= Change-Me \n' >"$T/weak.env"
+R=$T/import-weak
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/weak.env" </dev/null >/dev/null 2>"$T/weak.log" || fail "import-weak: setup.sh failed"
+root1=$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)
+check "import-weak: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
+check "import-weak: and it says so" has "$T/weak.log" 'A random one is made in its place'
+check "import-weak: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = a-short-one
+check "import-weak: with a warning" has "$T/weak.log" 'WARNING: the imported JWT_SECRET'
+check "import-weak: neither printed" bash -c "! grep -qi -e a-short-one -e change-me -e '$root1' '$T/weak.log'"
+# The way to replace it, as printed.
+new=$(printf 'ab%.0s' {1..32})
+sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$new/" "$D/secrets.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/weak.log" || fail "import-weak: a run after replacing it failed"
+check "import-weak: the new JWT secret in use" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$new"
+check "import-weak: the root token not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
+check "import-weak: no warning any more" hasnt "$T/weak.log" WARNING
+printf 'JWT_SECRET=%s\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\n' "$new" >"$T/strong.env"
+"$SETUP" --render "$T/import-strong" "${common[@]}" --import-secrets "$T/strong.env" </dev/null >/dev/null 2>"$T/strong.log" || fail "import-strong: setup.sh failed"
+check "import-strong: no warning" hasnt "$T/strong.log" 'WARNING\|made in its place'
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
 

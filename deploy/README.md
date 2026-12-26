@@ -296,7 +296,9 @@ Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
 agentrq's settings in the database, so a database restored without it cannot
 be read. To run an existing database under this kit, give its secrets with
 `--import-secrets FILE` (`JWT_SECRET`, `WORKSPACE_TOKEN_KEY`,
-`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
+`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`). A root access token that is
+agentrq's old default or an example is replaced by a random one, and a weak
+`JWT_SECRET` is kept with a warning that says how to replace it.
 
 ## With no internet access
 

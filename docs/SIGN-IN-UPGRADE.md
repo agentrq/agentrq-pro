@@ -49,7 +49,14 @@ the `https` address it should use in the provider's settings on your server.
 
 ## Before you start
 
-**1. A license key.** The add-on runs with any valid AgentRQ Pro license key,
+**1. Set a root access token of your own.** Without one the admin pages stay
+closed: v0.5.0 has no default, and does not take one from an example. Make one
+with `openssl rand -hex 24`, set it as `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in the
+server's `.env`, and make the container again (`docker rm -f agentrq`, then
+your `docker run`). Every admin signs in once more. A server set up with
+`setup.sh` or the AWS templates has one, unless you gave it an example value.
+
+**2. A license key.** The add-on runs with any valid AgentRQ Pro license key,
 on a server under a licensed edition (`polyform-noncommercial` or
 `commercial`). See the admin's License tab. **Turned on without one, only
 root can sign in**, and no account is moved. Root signs in with the root
@@ -60,7 +67,7 @@ pages, at `/admin/login`, take the token either way.
 has ended before you upgrade. For a license that ends after the accounts have
 moved, see the [sign-in add-on's README](../authn/README.md).
 
-**2. Note the version you run**, in case you go back:
+**3. Note the version you run**, in case you go back:
 
 ```sh
 # The deploy kit: the image tag, such as 0.4.11-rp0.6.5
@@ -70,14 +77,14 @@ sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{{printf "%.7s" (index .Config.Labels "com.agentrq.agentrq.revision")}}' agentrq
 ```
 
-**3. Anything of your own on the `users` table** (a view, a trigger, a foreign
+**4. Anything of your own on the `users` table** (a view, a trigger, a foreign
 key, a row policy, a publication, an added column) stops the move, and the log
 names it. Remove it first, and make it again on `addon_authn_users` after the
 move. Indexes and checks you added to `users`, and grants you gave your own
 database users on it, are lost with the table, and nothing warns you: make them
 again on `addon_authn_users`.
 
-**4. Back up the database.** Keep the server's secrets with the backup:
+**5. Back up the database.** Keep the server's secrets with the backup:
 without `WORKSPACE_TOKEN_KEY` the database cannot be read.
 
 ```sh
@@ -185,8 +192,8 @@ that has none.
 
 The server answers nothing, and nobody can sign in, until the first start is
 done. It is quick: the add-on's authors measured 100,000 accounts, on SQLite
-and on Postgres, at under a second for the move and about 5 seconds for that
-whole first start. A slow database takes longer.
+and on Postgres, at under a second for the move. That whole first start usually
+takes seconds, longer on a slow server.
 
 Don't stop it. A start stopped during the move has moved nothing, and the next
 one does it again. On AWS, ECS stops a task that is not healthy after about five
