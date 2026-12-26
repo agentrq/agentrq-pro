@@ -40,8 +40,9 @@
                 <p v-if="row.from" :id="`${f.id}-from`" :data-test="`${f.id}-from`" class="mt-1.5 text-xs/5 text-quiet">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
               </template>
               <template #after>
+                <!-- Pressed, it leaves the focus in its field: an error shown there would move it from under the click. -->
                 <button v-if="row.stale" type="button" :data-test="`limit-${row.key}-reload`" :disabled="busy" :aria-describedby="`limit-${row.key}-error`"
-                  :class="SECONDARY_BUTTON" class="mt-2" @click="refresh(row.key)">Reload</button>
+                  :class="SECONDARY_BUTTON" class="mt-2" @mousedown.prevent @click="refresh(row.key)">Reload</button>
               </template>
             </SettingRow>
           </SettingsCategory>
