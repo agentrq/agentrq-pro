@@ -1143,6 +1143,27 @@ touch "$FAKE/rekey-fails"
 ctl rekey || true
 ctl status || true
 check "status: an unfinished change" has "$FAKE/log" "change of the encryption key is not finished"
+for cmd in up update; do
+	: >"$FAKE/log"
+	ctl "$cmd" || fail "$cmd during a change failed: $(cat "$FAKE/log")"
+	check "$cmd: an unfinished change" has "$FAKE/log" "change of the encryption key is not finished"
+done
+# Resumed on an image that cannot change a key, it says what to get.
+touch "$FAKE/old-image"
+if ctl rekey; then fail "rekey resumed on an older image: it did not refuse"; fi
+check "rekey resumed on an older image: refused" has "$FAKE/log" "go to agentrq-pro v0.7.0 or later"
+rm "$FAKE/old-image"
+echo garbage >"$D/rekey.state"
+if ctl rekey; then fail "rekey, a damaged state file: it did not refuse"; fi
+check "rekey, a damaged state file: says where the keys are" has "$FAKE/log" "is damaged. The keys are in secrets.env"
+# As root every folder can be written.
+if [ "$(id -u)" != 0 ]; then
+	fresh not-root
+	chmod a-w "$D"
+	if ctl rekey; then fail "rekey without the right to write: it did not refuse"; fi
+	check "rekey without the right to write: says to use sudo" has "$FAKE/log" "run it as root"
+	chmod u+w "$D"
+fi
 
 # ---- the key changed on a leader with a standby
 lead=$T/rekey-lead
