@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -70,7 +69,8 @@ type Slot struct {
 }
 
 // Take takes the first place no running server holds. Where the folder takes
-// no file locks, it is the first place, and only one server may use it.
+// no file locks, or no first lock file, it is the first place, and only one
+// server may use it.
 func Take(root string) (*Slot, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
@@ -83,7 +83,8 @@ func Take(root string) (*Slot, error) {
 		if err := os.MkdirAll(s.Dir(), 0o700); err != nil {
 			return nil, err
 		}
-		f, err := openLock(filepath.Join(s.Dir(), lockName))
+		lock := filepath.Join(s.Dir(), lockName)
+		f, err := openLock(lock)
 		switch {
 		case err == nil:
 			s.lock = f
@@ -91,9 +92,10 @@ func Take(root string) (*Slot, error) {
 				zlog.Info().Str("folder", s.Dir()).Msg("[webhook] other servers run on the storage folder: this one has a folder of its own in it")
 			}
 			return s, nil
-		case n == 1 && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)):
-			// There is no lock file, or it would open: no server holds it, and
-			// a full disk must not stop a start.
+		case n == 1 && !exists(lock):
+			// There is no lock file and none can be made, on a full disk or in
+			// a folder that takes no new file: no server holds it, and one that
+			// started here without locks must start still.
 			return alone(root, err), nil
 		case !errors.Is(err, errLocked):
 			// The folder takes locks, so a server may hold the first place:
@@ -107,7 +109,7 @@ func Take(root string) (*Slot, error) {
 // alone is the first place, unlocked: the only one a server then looks at.
 func alone(root string, why error) *Slot {
 	zlog.Warn().Err(why).Str("folder", root).
-		Msg("[webhook] no file lock in the storage folder: run only one server on it")
+		Msg("[webhook] the storage folder cannot be locked: this server uses it as if alone, so run no other server on it")
 	return &Slot{root: root, n: 1, alone: true}
 }
 

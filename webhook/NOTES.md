@@ -70,8 +70,10 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   **A held file that cannot be read is kept**, never removed as half written
   is: a passing error would lose its delivery.
   A clean stop moves what waits to the first place, where an older version
-  looks, unless a server runs on it. Without file locks a server takes the
-  first place and looks at no other.
+  looks, unless a server runs on it. Without file locks, or where the
+  first lock file cannot be made (a full disk, a folder that takes no new
+  file), a server takes the first place and looks at no other: a setup that
+  ran before must still start.
 - **Workers never send; a lane per webhook does**, 2 at a time and 256
   waiting at most, so one slow endpoint cannot take every sender. A job a
   full lane turns away goes back on a queue with the attempts it had: a

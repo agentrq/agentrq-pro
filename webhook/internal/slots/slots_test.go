@@ -130,17 +130,40 @@ func TestOneServerGathersAtATime(t *testing.T) {
 
 // A full disk stops no start: what is there is locked, and where no lock file
 // can be made, a server is alone.
-func TestAFullDiskStopsNoStart(t *testing.T) {
+func TestWhereNoLockFileCanBeMadeAServerIsAlone(t *testing.T) {
 	open := openFile
 	t.Cleanup(func() { openFile = open })
-	for _, full := range []error{syscall.ENOSPC, syscall.EDQUOT} {
+	// A full disk, a quota, a folder that takes no new file.
+	for _, why := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EACCES, syscall.EROFS} {
 		openFile = func(path string, _ int, _ os.FileMode) (*os.File, error) {
-			return nil, &os.PathError{Op: "open", Path: path, Err: full}
+			return nil, &os.PathError{Op: "open", Path: path, Err: why}
 		}
 		root := t.TempDir()
 		if s := take(t, root); !s.Alone() || s.Dir() != root {
-			t.Errorf("%v: alone = %v, in %q", full, s.Alone(), s.Dir())
+			t.Errorf("%v: alone = %v, in %q", why, s.Alone(), s.Dir())
 		}
+		// A lock file that is there may be held: it stops the start.
+		if err := os.WriteFile(filepath.Join(root, lockName), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Take(root); err == nil {
+			t.Errorf("%v: took a place beside a lock it cannot open", why)
+		}
+	}
+}
+
+// A folder that takes no new file starts a server still. Root writes to any.
+func TestAFolderThatTakesNoNewFileStartsAServerAlone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to any folder")
+	}
+	closed := t.TempDir()
+	if err := os.Chmod(closed, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	if s := take(t, closed); !s.Alone() || s.Dir() != closed {
+		t.Errorf("alone = %v, in %q", s.Alone(), s.Dir())
 	}
 }
 
@@ -174,17 +197,6 @@ func TestTakeSaysWhyItCannot(t *testing.T) {
 	}
 	if _, err := Take(blocked); err == nil {
 		t.Error("made a folder over a file")
-	}
-	// Nor a folder that cannot be written be shared. Root writes to any.
-	if os.Geteuid() != 0 {
-		closed := t.TempDir()
-		if err := os.Chmod(closed, 0o500); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
-		if _, err := Take(closed); err == nil {
-			t.Error("took a place in a folder that cannot be written")
-		}
 	}
 	// Nor a lock be a folder.
 	root := t.TempDir()
