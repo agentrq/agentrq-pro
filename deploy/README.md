@@ -127,8 +127,12 @@ agentrq-rp-pro is installed but not started, because one database serves one
 agentrq-pro.
 
 After you change a secret on the leader, make a new bundle and run `setup.sh`
-with it on the follower: it takes the leader's root access token and JWT
-secret, and makes none of its own.
+with it on the follower: it takes the leader's encryption key, root access
+token and JWT secret, and makes none of its own. The agentrq-rp licence key and
+the sign-in setting come with the bundle too. **Everything else it keeps as it
+was set up, without a word**, so change it on both servers: the S3 keys
+(`--s3-access-key-file`, `--s3-secret-key-file`), the Prometheus token, and
+answers such as the domain, the S3 bucket or the image.
 
 When the leader is gone for good, run this on the follower:
 
@@ -140,6 +144,10 @@ Its Postgres becomes the leader and agentrq-rp-pro starts, with the
 certificate already in the bucket. Point DNS at it. The old leader must never
 serve again: set it up anew, as the new leader's follower.
 
+If the admin pages stay closed after `promote`, the follower had no root access
+token that agentrq accepts: run `setup.sh` on it once more, and sign in with
+the `ROOT_ACCESS_TOKEN` it then has in `secrets.env`.
+
 On the leader, Postgres is published on `--addr` alone, and only for the
 follower: `pg_hba.conf` admits replication from `--follower-addr` alone,
 over TLS, with a password. Docker's published ports bypass ufw, so keep that
@@ -150,8 +158,14 @@ address on a private network, or filter it in the `DOCKER-USER` chain.
 ```sh
 sudo ./setup.sh --db external --postgres-host db.internal --postgres-port 5432 \
   --postgres-user agentrq --postgres-db agentrq --postgres-password-file ./pg-password \
-  --postgres-tls verify-full --postgres-ca-file ./db-ca.pem   # with the answers above
+  --postgres-tls verify-full --postgres-ca-file ./db-ca.pem \
+  --postgres-empty yes   # with the answers above
 ```
+
+`--postgres-empty yes` says that nothing of AgentRQ's is in that database, so
+setup.sh may make a new encryption key. If there is, leave it out and give that
+server's secrets with `--import-secrets` ([Files](#files)): another key cannot
+read what is stored there. A server set up before needs neither.
 
 agentrq-pro connects to the database itself. With `--postgres-tls verify-full`
 it does so over TLS and checks the database's certificate against
@@ -302,13 +316,43 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 | `/etc/systemd/system/{docker,containerd}.service.d/10-agentrq-rp-pro.conf` | the volume first, and `LimitNOFILE` |
 | `/etc/systemd/system/containerd.service.d/20-agentrq-memory.conf` | containerd's temporary files in memory |
 
-Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
-agentrq's settings in the database, so a database restored without it cannot
-be read. To run an existing database under this kit, give its secrets with
-`--import-secrets FILE` (`JWT_SECRET`, `WORKSPACE_TOKEN_KEY`,
-`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`). A root access token or a
-JWT secret that is agentrq's old default or an example is replaced by a random
-one, and `setup.sh` says so.
+Keep a copy of `secrets.env` somewhere safe.
+`AGENTRQ_SECRETS_ENCRYPTION_KEY` encrypts agentrq's settings in the database,
+so a database restored without it cannot be read. To run an existing database
+under this kit, give its secrets with `--import-secrets FILE` (`JWT_SECRET`,
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, `ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
+A root access token or a JWT secret that is agentrq's old default or an example
+is replaced by a random one, and `setup.sh` says so.
+
+### The encryption key
+
+**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name. Never change its value**: what
+the server has stored can be read with that value only, and with another one
+the server does not start.
+
+Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
+`secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
+(`pro.env`, and the task in the AWS templates). **Leave both lines.** The
+server's log says at each start that the old name can be removed; here it
+cannot yet, as you may go back to a version that knows no other:
+
+- agentrq-pro v0.4.4 and older read the old name alone, and cannot read the
+  stored settings without it.
+- A kit from before this change knows the old name alone. Its `setup.sh`,
+  here or on a standby, makes a **new** key when it does not find it.
+
+A server set up by an earlier kit gets the new name when this kit's `setup.sh`
+runs again; the key stays the same. `--import-secrets` takes either name.
+
+`setup.sh` makes a key only for a new server. It stops, and changes nothing,
+when:
+
+- a server was set up here before and `secrets.env` has lost its key, or its
+  database's or its standby's password: put your copy of the file back;
+- `secrets.env` or `--import-secrets` has another key than the server runs
+  with, or two different ones;
+- a new server is to use an [external database](#an-external-database), and
+  you have not said that it is empty.
 
 ## With no internet access
 
