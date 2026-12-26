@@ -8,6 +8,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -79,9 +81,23 @@ func Place(tx *gorm.DB, account int64, k limit.Kind) (int64, bool, error) {
 	}
 	// A limit is an organization's. Everyone gets theirs before their first
 	// request is answered, so only an account being deleted has none.
-	if held, err := authn.HoldOrganization(tx, account); err != nil || !held {
+	held, err := authn.HoldOrganization(tx, account)
+	if writtenMeanwhile(err) {
+		return 0, false, fmt.Errorf("%w: %w", limit.ErrMeanwhile, err)
+	}
+	if err != nil || !held {
 		return 0, err == nil, err
 	}
 	n, err := k.Count(tx, account)
 	return places[0], n <= places[0], err
+}
+
+// writtenMeanwhile is whether err is another transaction's doing, which a new
+// one gets past. Where the operator made REPEATABLE READ the database's
+// default, Postgres ends whoever waited for the organization's row so, as what
+// they see is from before the wait. The transaction is the server's, so it
+// cannot be started over here.
+func writtenMeanwhile(err error) bool {
+	var pg interface{ SQLState() string }
+	return errors.As(err, &pg) && (pg.SQLState() == "40001" || pg.SQLState() == "40P01") // serialization failure, deadlock
 }

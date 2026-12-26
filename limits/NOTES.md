@@ -12,6 +12,9 @@
 - **The organization's row is held by a write that changes nothing**
   (`authn.HoldOrganization`). It works on SQLite too, and for every instance on
   the database. A lock in memory would not.
+- **With REPEATABLE READ as the database's default, who waited for that row is
+  asked to try again** (`limit.ErrMeanwhile`, a 409): Postgres ends their
+  transaction, and it is the server's, so it cannot be started over here.
 - **Everything is counted by the account that owns it**, the one whose
   Personal organization it is. Do not count by the members: a member's own
   things are in their own organization.

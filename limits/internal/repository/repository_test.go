@@ -6,8 +6,10 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -294,6 +296,66 @@ func TestPlaceFails(t *testing.T) {
 		failing = ""
 		if n := count(t, db, "machines"); n != 0 {
 			t.Errorf("%d machines are left", n)
+		}
+	})
+}
+
+// state is a database's error with an SQLSTATE, as Postgres's driver has it.
+type state string
+
+func (s state) Error() string    { return "state " + string(s) }
+func (s state) SQLState() string { return string(s) }
+
+// tryAgain is whether err asks the person to try again.
+func tryAgain(err error) bool {
+	var r *addon.Refusal
+	return errors.As(err, &r) && r.Status == http.StatusConflict
+}
+
+// Whom the database ends for somebody else's transaction is asked to try
+// again; its other errors are failures.
+func TestTakenMeanwhile(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		set(t, db, 1, model.SystemDefault, "machines", 5)
+		var failing error
+		must(t, db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) {
+			if failing != nil {
+				_ = tx.AddError(failing)
+			}
+		}))
+		for code, want := range map[state]bool{"40001": true, "40P01": true, "57014": false} {
+			failing = code
+			if err := enrol(db, 1, ada); err == nil || tryAgain(err) != want {
+				t.Errorf("%s: %v, want to be asked to try again: %v", code, err, want)
+			}
+		}
+		failing = nil
+		if err := enrol(db, 1, ada); err != nil {
+			t.Errorf("tried again: %v", err)
+		}
+	})
+}
+
+// Where a transaction keeps seeing what was there at its start, as with
+// REPEATABLE READ for the database's default, whoever comes second is asked to
+// try again, and then gets a place: never one too many.
+func TestTakenMeanwhileOnASnapshot(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite lets one write at a time")
+		}
+		set(t, db, 1, model.SystemDefault, "agents", 2)
+		second := func(meanwhile func() error) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				must(t, session(tx, 2, ada, "claude-code", "starting"), meanwhile())
+				return Hooks.AgentStarting(tx, addon.AgentSession{ID: 2, UserID: ada})
+			}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		}
+		if err := second(func() error { return startAgent(db, 1, ada) }); !tryAgain(err) || count(t, db, "sessions") != 1 {
+			t.Errorf("second: %v, %d sessions", err, count(t, db, "sessions"))
+		}
+		if err := second(func() error { return nil }); err != nil {
+			t.Errorf("tried again, with a place left: %v", err)
 		}
 	})
 }

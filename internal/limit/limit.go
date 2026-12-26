@@ -8,6 +8,7 @@
 package limit
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -19,6 +20,15 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+// ErrMeanwhile is a Keeper's answer when somebody else took a place in the
+// same organization at that moment and tx can no longer tell how many are
+// left. A new transaction can.
+const ErrMeanwhile err = "somebody else took a place meanwhile"
 
 type (
 	// Kind is a thing an organization can have only so many of.
@@ -35,7 +45,7 @@ type (
 	}
 
 	// Keeper is whether there is a place for what tx made last, and how many
-	// places there are.
+	// places there are. ErrMeanwhile asks the person to try again.
 	Keeper func(tx *gorm.DB, account int64, k Kind) (places int64, ok bool, err error)
 )
 
@@ -85,6 +95,9 @@ func Take(tx *gorm.DB, account int64, k Kind) error {
 		return nil
 	}
 	places, ok, err := (*keep)(tx, account, k)
+	if errors.Is(err, ErrMeanwhile) {
+		return &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
+	}
 	if err != nil {
 		return fmt.Errorf("limit: %s: %w", k.Key, err)
 	}
