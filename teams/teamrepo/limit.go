@@ -1,0 +1,17 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package teamrepo
+
+import (
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+)
+
+// Teams are those the organization of the account is in, made or joined.
+var Teams = limit.Kind{Key: "teams", Label: "Teams", Help: "Teams an organization is in, made or joined.", Free: "Leave one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+	return n, tx.Model(&teammodel.TeamMember{}).Where("user_id = ?", account).Count(&n).Error
+}}

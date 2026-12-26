@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -207,7 +208,8 @@ func nextSortOrder(q *gorm.DB) (float64, error) {
 // (maxActive), each 0 for none. With issueKey, the team's key is set in the
 // same change when it has none, and keySet says so (false when it has that
 // key already, which changes nothing; ErrIssueKeySet for another); without,
-// a team with no key refuses it (ErrNoIssueKey).
+// a team with no key refuses it (ErrNoIssueKey). An *addon.Refusal when the
+// creator's organization has no place for one more.
 func (r *repository) CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (out ProjectRow, keySet bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -282,7 +284,13 @@ func createProject(tx *gorm.DB, p projectmodel.Project, issueKey string, maxProj
 		return false, err
 	}
 	p.Version = 1
-	return keySet, tx.Create(&p).Error
+	if err := tx.Create(&p).Error; err != nil {
+		return false, err
+	}
+	if p.Status == projectmodel.ProjectStatusArchived {
+		return keySet, nil
+	}
+	return keySet, limit.Take(tx, p.CreatedByUserID, Projects)
 }
 
 // GetProject is a team's project, for a member; ErrNotFound when the user
@@ -345,7 +353,8 @@ func versionConflict(q *gorm.DB, of string) error {
 // UpdateProject sets a project's columns from ch.Version, as a member, and
 // returns it. A status that makes it active again is counted against the
 // team's active cap (maxActive, 0 is none) under the team's lock, taken
-// first. A lead must be in the team, read under the same lock, so a removal
+// first. One taken out of the archive needs a place in the user's
+// organization, or an *addon.Refusal is the answer. A lead must be in the team, read under the same lock, so a removal
 // cannot land between the check and the write.
 func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
 	var out ProjectRow
@@ -383,6 +392,11 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 		}
 		if res.RowsAffected == 0 {
 			return versionConflict(tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
+		}
+		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
+			if err := limit.Take(tx, ch.UserID, Projects); err != nil {
+				return err
+			}
 		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", ch.ProjectID))
 		return err

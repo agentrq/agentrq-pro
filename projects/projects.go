@@ -18,6 +18,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
@@ -64,6 +65,7 @@ var hookSlot = &projectrepo.HookSlot{}
 func init() {
 	addon.Register(AddOn)
 	teams.AddHooks(projectrepo.TeamHooks(hookSlot))
+	limit.Register(projectrepo.Projects)
 }
 
 // now is the clock license keys are checked by, checkLicense the check a

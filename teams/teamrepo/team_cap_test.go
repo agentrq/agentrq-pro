@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 	"gorm.io/gorm"
@@ -207,5 +208,79 @@ func TestTeamCapFailures(t *testing.T) {
 				t.Errorf("a failed count returned %v, want %v", err, errTeamDB)
 			}
 		})
+	})
+}
+
+// places has every organization limited to two of the kind while the test
+// runs, counted as the Limits add-on counts.
+func places(t *testing.T, want limit.Kind) {
+	t.Helper()
+	limit.Keep(func(tx *gorm.DB, account int64, k limit.Kind) (int64, bool, error) {
+		if k.Key != want.Key {
+			t.Errorf("asked for a place of %q", k.Key)
+		}
+		n, err := k.Count(tx, account)
+		return 2, n <= 2, err
+	})
+	t.Cleanup(func() { limit.Keep(nil) })
+}
+
+func refusedPlace(err error) bool {
+	var r *addon.Refusal
+	return errors.As(err, &r)
+}
+
+// A team made or joined takes a place in the account's organization. A
+// refusal leaves nothing: no team, and the invitation as it was.
+func TestATeamTakesAPlace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		ctx := context.Background()
+		joiner(t, db, 1)
+		places(t, Teams)
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+			t.Fatal(err)
+		}
+		team, first := newTeam(10)
+		if err := r.CreateTeam(ctx, team, first, 0, act()); err != nil {
+			t.Fatalf("a 2nd team: %v", err)
+		}
+		team, first = newTeam(11)
+		if err := r.CreateTeam(ctx, team, first, 0, act()); !refusedPlace(err) {
+			t.Errorf("a 3rd team: %v", err)
+		}
+		m := teammodel.TeamMember{ID: 30, TeamID: 1, UserID: 11, CreatedAt: teamT0}
+		if err := r.AcceptTeamInvitation(ctx, 1, m, teamT0, 0, act()); !refusedPlace(err) {
+			t.Errorf("joining a 3rd team: %v", err)
+		}
+		if n := countTeamRows(db, &teammodel.TeamMember{}, "user_id = 11"); n != 2 {
+			t.Errorf("the account is in %d teams, want 2", n)
+		}
+		if n := countTeamRows(db, &teammodel.Team{}, "id = 11"); n != 0 {
+			t.Error("a refused team is there")
+		}
+		if n := countTeamRows(db, &teammodel.TeamInvitation{}, "id = 1 AND "+PendingInvitation); n != 1 {
+			t.Error("a refused accept used the invitation up")
+		}
+		// Of one it leaves, the place is free.
+		db.Where("user_id = 11 AND team_id = 10").Delete(&teammodel.TeamMember{})
+		if err := r.AcceptTeamInvitation(ctx, 1, m, teamT0, 0, act()); err != nil {
+			t.Errorf("joining a 2nd team: %v", err)
+		}
+	})
+}
+
+// An invitation to a team the account is already in takes no place.
+func TestAcceptIntoATeamAlreadyInTakesNoPlace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		ctx := context.Background()
+		joiner(t, db, 2)
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+			t.Fatal(err)
+		}
+		db.Create(&teammodel.TeamMember{ID: 30, TeamID: 1, UserID: 11})
+		places(t, Teams)
+		if err := r.AcceptTeamInvitation(ctx, 1, teammodel.TeamMember{ID: 31, TeamID: 1, UserID: 11}, teamT0, 0, act()); err != nil {
+			t.Errorf("accepting into a team already in, over the limit: %v", err)
+		}
 	})
 }
