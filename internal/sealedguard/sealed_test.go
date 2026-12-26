@@ -163,8 +163,14 @@ func TestEverySealIsKnown(t *testing.T) {
 					where += fn.Name.Name
 				}
 				ast.Inspect(decl, func(n ast.Node) bool {
-					// A call, or Seal handed on to be called elsewhere.
-					if sel, ok := n.(*ast.SelectorExpr); ok && strings.EqualFold(sel.Sel.Name, "seal") {
+					var name *ast.Ident
+					switch n := n.(type) {
+					case *ast.SelectorExpr: // a call, or Seal handed on to be called elsewhere
+						name = n.Sel
+					case *ast.CallExpr: // a function of the package
+						name, _ = n.Fun.(*ast.Ident)
+					}
+					if name != nil && strings.EqualFold(name.Name, "seal") {
 						found[where]++
 					}
 					return true
@@ -194,6 +200,10 @@ func TestEverySealIsKnown(t *testing.T) {
 	for where, s := range sealing {
 		if found[where] == 0 {
 			t.Errorf("%s no longer seals: take it out of sealing", where)
+		}
+		// Only the callers of a function named seal are counted above.
+		if len(s.columns) == 0 && !strings.EqualFold(where[strings.LastIndex(where, ":")+1:], "seal") {
+			t.Errorf("%s: name the columns it stores in, or call it seal so that its callers are counted", where)
 		}
 		for _, column := range s.columns {
 			if !declared[column] {
