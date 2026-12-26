@@ -132,12 +132,12 @@ sudo ./setup.sh --yes --no-upgrade --sign-in yes && sudo agentrq-rp-pro update  
 ```
 
 A server set up with `--image` naming one version: add `--image` with the new
-one to the first command.
+one to the `setup.sh` command.
 
 Run without `--sign-in`, `setup.sh` leaves an existing server as it is; at a
-terminal, without `--yes`, it asks. With a standby, run the first command on the standby too:
-otherwise a later `promote` starts without the variable, and only root may be
-able to sign in.
+terminal, without `--yes`, it asks. With a standby, run that `setup.sh` command
+on the standby too: otherwise a later `promote` starts without the variable, and
+only root may be able to sign in.
 
 **With no internet access:** load the new [offline
 bundle](../deploy/offline/README.md), then
@@ -264,12 +264,15 @@ status 0; on any other, nothing has changed, and the log says why. Then:
 **The deploy kit** (with the older version's image tag):
 
 ```sh
+sudo sh -ec '
 cd /srv/agentrq-rp-pro/deploy
-sudo docker compose stop app cert
-sudo docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app
+docker compose stop app cert
+docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app </dev/null
+echo "accounts are back"'
 ```
 
-The log ends: "put the accounts back in the users table". Then, from the kit's
+Paste it as one command. The log ends: "put the accounts back in the users
+table". Go on only when it has then said `accounts are back`, from the kit's
 folder:
 
 ```sh
