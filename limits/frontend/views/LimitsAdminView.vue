@@ -27,7 +27,7 @@
 
         <LoadingState v-if="loading" class="py-8" :label="waiting ? SERVER_AWAY : undefined" />
         <div v-else-if="!rows">
-          <button type="button" data-test="limits-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button>
+          <button ref="retry" type="button" data-test="limits-retry" :class="SECONDARY_BUTTON" @click="reload">Try again</button>
         </div>
 
         <form v-else ref="panel" tabindex="-1" novalidate aria-labelledby="limits-defaults" data-test="limits-panel" @submit.prevent="save()"
@@ -70,7 +70,7 @@
             </div>
 
             <StickyActions>
-              <button type="button" data-test="limits-cancel" :disabled="busy || !changes.length" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
+              <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
               <button type="submit" data-test="limits-save" :disabled="busy || !changes.length" :class="PRIMARY_BUTTON">Save</button>
             </StickyActions>
           </div>
@@ -103,7 +103,9 @@ import { deleteDefault, fetchDefaults, saveDefault } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
-const WRONG = `Type a whole number from 0 to ${MOST}, or leave it empty for no limit.`
+const WRONG = `Type a whole number from 0 to ${MOST} in digits only, or leave it empty for no limit.`
+// For a save the server did not answer, or answered with a failure of its own.
+const UNCONFIRMED = 'The server could not confirm this was saved.'
 
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
@@ -119,17 +121,19 @@ const panel = ref(null)
 const none = ref([])
 const question = ref(null)
 // A save failed after it may have reached the database: `stored` may be old.
-let unsure = false
+const unsure = ref(false)
+const retry = ref(null)
 
 const { read, waiting } = useServerWait()
-const field = (key) => document.getElementById(`limit-${key}`)
+// This page's own: one opened since it was left has a field of the same id.
+const field = (key) => panel.value?.querySelector(`#limit-${key}`)
 const signedOut = () => router.replace('/admin/login')
 
 function show({ defaults, kinds }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
   rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', error: '' }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
-  unsure = false
+  unsure.value = false
 }
 
 /** The rows under their categories, both in the server's order. */
@@ -158,25 +162,34 @@ async function load() {
   }
 }
 
-/** Cancel and Save are disabled once done: the focus stays in the panel. */
+/** What had the focus is disabled or gone: it stays in the panel, or on Try again. */
 async function keepFocus() {
   await nextTick()
-  panel.value?.focus({ preventScroll: true })
+  ;(panel.value ?? retry.value)?.focus({ preventScroll: true })
+}
+
+async function reload() {
+  await load()
+  keepFocus()
 }
 
 async function cancel() {
-  if (unsure) await load()
+  // What may have been saved is read again, or not shown at all.
+  if (unsure.value) {
+    rows.value = null
+    return reload()
+  }
   for (const r of rows.value) Object.assign(r, { value: stored.value[r.key], error: '' })
   keepFocus()
 }
 
-/** Marks the row, whose field takes the focus. */
-async function refuse(row, message) {
-  row.error = message
+/** Marks the row, whose field takes the focus, and says what to do next. */
+async function refuse(row, message, next, away = next) {
+  row.error = `${message} ${next}`.trim()
   await nextTick()
   const input = field(row.key)
   if (input) input.focus()
-  else notifyError(`${row.label}: ${message}`) // the page was left meanwhile
+  else notifyError(`${row.label}: ${message} ${away}`.trim()) // the page was left meanwhile
 }
 
 function keepLimits() {
@@ -188,7 +201,7 @@ function keepLimits() {
 async function save(meant = false) {
   const saving = changes.value
   const wrong = saving.find((r) => !/^\d*$/.test(r.value.trim()) || Number(r.value) > MOST)
-  if (wrong) return refuse(wrong, WRONG)
+  if (wrong) return refuse(wrong, WRONG, '')
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
   if (none.value.length) {
     await nextTick()
@@ -210,9 +223,11 @@ async function save(meant = false) {
     addToast('Limits saved. They count from now on.', 'success')
   } catch (err) {
     // What was saved before it is no longer a change; the rest still is.
-    unsure = !(err.status < 500)
+    const maybe = !(err.status < 500)
+    unsure.value ||= maybe
     busy.value = false
-    await refuse(row, err.message)
+    if (maybe) await refuse(row, UNCONFIRMED, 'Save again, or press Cancel to see what is stored.', 'Open Limits to see what is stored.')
+    else await refuse(row, err.message, '')
   } finally {
     busy.value = false
   }
