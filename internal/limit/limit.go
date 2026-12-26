@@ -75,27 +75,22 @@ func Keep(k Keeper) {
 	keeper.Store(&k)
 }
 
-// Take asks for a place for the thing of the kind key that tx has just made
+// Take asks for a place for the thing of the kind k that tx has just made
 // for account. Call it once the thing is saved, and end tx with its error. A
 // refusal is an *addon.Refusal with a text for the person. Until tx ends,
 // whoever else takes a place in the same organization waits.
-func Take(tx *gorm.DB, account int64, key string) error {
+func Take(tx *gorm.DB, account int64, k Kind) error {
 	keep := keeper.Load()
 	if keep == nil {
 		return nil
 	}
-	all := Kinds()
-	i := slices.IndexFunc(all, func(k Kind) bool { return k.Key == key })
-	if i < 0 {
-		return fmt.Errorf("limit: no kind %q is registered", key)
-	}
-	places, ok, err := (*keep)(tx, account, all[i])
+	places, ok, err := (*keep)(tx, account, k)
 	if err != nil {
-		return fmt.Errorf("limit: %s: %w", key, err)
+		return fmt.Errorf("limit: %s: %w", k.Key, err)
 	}
 	if !ok {
 		return &addon.Refusal{Status: http.StatusForbidden, Message: fmt.Sprintf(
-			"Your organization has reached its limit of %s (%d). %s first, or ask the admin of this server for more.", strings.ToLower(all[i].Label), places, all[i].Free)}
+			"Your organization has reached its limit of %s (%d). %s first, or ask the admin of this server for more.", strings.ToLower(k.Label), places, k.Free)}
 	}
 	return nil
 }

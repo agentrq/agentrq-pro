@@ -53,8 +53,9 @@ func TestRegister(t *testing.T) {
 }
 
 func TestTake(t *testing.T) {
-	only(t, Kind{"things", "Active things", "Drop one", none})
-	if err := Take(nil, 7, "things"); err != nil {
+	only(t)
+	things := Kind{"things", "Active things", "Drop one", none}
+	if err := Take(nil, 7, things); err != nil {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}
 	tx, down := &gorm.DB{}, errors.New("down")
@@ -67,20 +68,17 @@ func TestTake(t *testing.T) {
 		return 3, ok, failing
 	})
 	var refusal *addon.Refusal
-	err := Take(tx, 7, "things")
+	err := Take(tx, 7, things)
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
 		refusal.Message != "Your organization has reached its limit of active things (3). Drop one first, or ask the admin of this server for more." {
 		t.Errorf("with no place left: %v", err)
 	}
 	ok = true
-	if err := Take(tx, 7, "things"); err != nil {
+	if err := Take(tx, 7, things); err != nil {
 		t.Errorf("with a place: %v", err)
 	}
 	failing = down
-	if err := Take(tx, 7, "things"); !errors.Is(err, down) || errors.As(err, &refusal) {
+	if err := Take(tx, 7, things); !errors.Is(err, down) || errors.As(err, &refusal) {
 		t.Errorf("not known: %v", err)
-	}
-	if err := Take(tx, 7, "nothing"); err == nil {
-		t.Error("a place for a kind that nobody registered")
 	}
 }

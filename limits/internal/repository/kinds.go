@@ -28,11 +28,11 @@ var Machines = limit.Kind{Key: "machines", Label: "Machines", Free: "Remove one"
 // Hooks ask for a place for what the server makes, in its transaction. They
 // run while the add-on is off too, when every place is given.
 var Hooks = addon.Hooks{
-	AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error { return limit.Take(tx, s.UserID, Agents.Key) },
+	AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error { return limit.Take(tx, s.UserID, Agents) },
 	ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
 		if o.Type != addon.ObjectMachine {
 			return nil
 		}
-		return limit.Take(tx, o.UserID, Machines.Key)
+		return limit.Take(tx, o.UserID, Machines)
 	},
 }
