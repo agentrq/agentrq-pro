@@ -849,6 +849,20 @@ starts() {
 	db=$(cat "$FAKE/db")
 	[ "$db" = "${a:-$b}" ] || [ "$db" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ]
 }
+# counts KEY OTHER: what rekey --check says of the database with these two.
+counts() {
+	local db cur=0 oth=0 none=5 bad
+	db=$(cat "$FAKE/db") bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
+	if [ "$db" = "$1" ]; then
+		cur=5 none=0
+	elif [ "$db" = "$2" ]; then
+		oth=5 none=0
+	fi
+	printf 'Table                Current key  Other key  Neither key\n'
+	printf '_app_configurations  %s            %s          %s\n' "$cur" "$oth" "$none"
+	printf 'hook_registrations   0            0          %s\n' "$bad"
+	printf 'Nothing is left under the other key.\n'
+}
 case $1 in
 create)
 	# Its name is taken until it is removed.
@@ -873,6 +887,11 @@ compose)
 		[ ! -e "$FAKE/break-next" ] || touch "$FAKE/broken"
 		;;
 	ps) [ "${2:-}" != -q ] || [ ! -e "$FAKE/env" ] || echo fake-app ;;
+	run)
+		# A container of its own, made from pro.env as it is now.
+		[ "$*" = 'run --rm -T -e AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY --entrypoint /agentrq app rekey --check' ] || exit 9
+		counts "$(sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_KEY=//p' "$dir/pro.env")" "${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY-unset}"
+		;;
 	exec)
 		shift 3
 		# A follower's database, for promote.
@@ -883,12 +902,7 @@ compose)
 		a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
 		key=${a:-$b} bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
 		if [ "${3:-}" = --check ]; then
-			cur=0 oth=5
-			[ "$(cat "$FAKE/db")" != "$key" ] || cur=5 oth=0
-			printf 'Table                Current key  Other key  Neither key\n'
-			printf '_app_configurations  %s            %s          0\n' "$cur" "$oth"
-			printf 'hook_registrations   0            0          %s\n' "$bad"
-			printf 'Nothing is left under the other key.\n'
+			counts "$key" "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)"
 		else
 			[ -n "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] && [ ! -e "$FAKE/rekey-fails" ] || exit 1
 			[ "$bad" = 0 ] || [ "${3:-}" = --skip-unreadable ] || exit 1
@@ -1348,6 +1362,154 @@ fresh no-standby "$lead"
 ctl rekey --no-standby || fail "rekey --no-standby failed: $(cat "$FAKE/log")"
 check "rekey --no-standby: changed" changed "$first"
 check "rekey --no-standby: says what that standby needs" has "$FAKE/log" "set it up again from a new follower bundle"
+
+# ---- a database from before a change put back (ctl.sh rekey --restored)
+first=$(kv "$T/kept/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+# restore KEY: the database is now one under KEY. What ctl.sh says and runs is
+# counted from here.
+restore() {
+	printf '%s\n' "$1" >"$FAKE/db"
+	: >"$FAKE/log"
+	: >"$FAKE/argv"
+}
+# recovered PRESENT BACKUPS: everything is under PRESENT, which the server had
+# and keeps, and BACKUPS, the restored database's key, is still kept.
+recovered() {
+	[ "$(cat "$FAKE/db")" = "$1" ] &&
+		[ "$(file_key "$D/pro.env")" = "$1" ] && [ "$(file_key "$D/secrets.env")" = "$1" ] &&
+		both_names "$D" "$1" &&
+		[ -z "$(file_other "$D/pro.env")$(file_other "$D/secrets.env")" ] &&
+		[ ! -e "$D/rekey.state" ] && ! compgen -G "$D/*.tmp.*" >/dev/null &&
+		grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$2" "$D/old-keys.env" && mode "$D/old-keys.env" 600 &&
+		! grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$1" "$D/old-keys.env" &&
+		[ "$(file_key "$FAKE/env")" = "$1" ] && [ -z "$(file_other "$FAKE/env")" ] &&
+		[ ! -e "$FAKE/probe" ]
+}
+# changed_once NAME: a copy of $T/kept, its key changed once: $second.
+changed_once() {
+	fresh "$1"
+	ctl rekey || fail "$1: the change failed: $(cat "$FAKE/log")"
+	second=$(cat "$FAKE/db")
+}
+
+changed_once restored
+restore "$first"
+# The restore stops the server.
+rm "$FAKE/env"
+ctl rekey --restored || fail "rekey --restored failed: $(cat "$FAKE/log")"
+check "rekey --restored: under the key the server had, the backup's still kept" recovered "$second" "$first"
+check "rekey --restored: no key in its output or a command line" bash -c "! grep -qF -e '$first' -e '$second' '$FAKE/log' '$FAKE/argv'"
+check "rekey --restored: says the key did not change" has "$FAKE/log" "which did not change"
+check "rekey --restored: and nothing of a new one" hasnt "$FAKE/log" "with a new encryption key"
+check "rekey --restored: everything started again" has "$FAKE/argv" 'up -d --remove-orphans'
+
+# From before two changes: the key of then, not the one before the last.
+changed_once restored-twice
+ctl rekey || fail "restored-twice: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$first"
+ctl rekey --restored || fail "rekey --restored of an older backup failed: $(cat "$FAKE/log")"
+check "rekey --restored, from before two changes: recovered" recovered "$third" "$first"
+
+changed_once restored-needless
+cp "$D/pro.env" "$R/pro.before"
+: >"$FAKE/argv"
+ctl rekey --restored || fail "rekey --restored with nothing to do failed: $(cat "$FAKE/log")"
+check "rekey --restored, the server's key opens it: says so" has "$FAKE/log" "nothing was changed"
+check "rekey --restored, the server's key opens it: and nothing is" bash -c "cmp '$D/pro.env' '$R/pro.before' && [ ! -e '$D/rekey.state' ] && ! grep -q 'up -d\|/agentrq rekey$' '$FAKE/argv'"
+
+fresh restored-no-key
+restore "$other"
+if ctl rekey --restored; then fail "rekey --restored with no key that opens it: it did not refuse"; fi
+check "rekey --restored, no key that opens it: refused" has "$FAKE/log" "5 stored values open with neither"
+check "rekey --restored, no key that opens it: nothing changed" untouched
+
+changed_once restored-damaged
+restore "$first"
+echo 2 >"$FAKE/unreadable"
+if ctl rekey --restored; then fail "rekey --restored with damaged values: it did not refuse"; fi
+check "rekey --restored, damaged values: refused" has "$FAKE/log" "2 stored values open with neither"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --restored --skip-unreadable: the rest recovered" recovered "$second" "$first"
+
+# A key that is only beside the server's in its files is tried, and kept.
+fresh restored-second-line
+echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+restore "$other"
+ctl rekey --restored || fail "rekey --restored with the key as the second one failed: $(cat "$FAKE/log")"
+check "rekey --restored, the key beside the server's: recovered" recovered "$first" "$other"
+
+# A change whose last restart failed: rekey would take the old key off again,
+# and the restored database needs it.
+changed_once restored-after-changed
+printf 'OLD=%s\nNEW=%s\nSTAGE=changed\nSTANDBY=\nSKIP=\n' "$first" "$second" >"$D/rekey.state"
+restore "$first"
+if ctl rekey; then fail "rekey after a restore, a change half ended: it did not stop"; fi
+check "rekey after a restore, a change half ended: says what to run" has "$FAKE/log" "rekey"
+ctl rekey --restored || fail "rekey --restored over a change half ended failed: $(cat "$FAKE/log")"
+check "rekey --restored over a change half ended: recovered" recovered "$second" "$first"
+
+# A change that failed, and then a backup from before the one before it.
+changed_once restored-mid-change
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+third=$(sed -n 's/^NEW=//p' "$D/rekey.state")
+restore "$first"
+ctl rekey --restored || fail "rekey --restored in the middle of a change failed: $(cat "$FAKE/log")"
+check "rekey --restored in the middle of a change: recovered, under its new key" recovered "$third" "$first"
+check "rekey --restored in the middle of a change: that change's old key kept too" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$second" "$D/old-keys.env"
+
+# Stopped before each command that changes something, and with the disk full:
+# the server's key stays, the backup's is kept, and running it again finishes.
+restore_stopped() {
+	local at=steps
+	changed_once "restored-$1-$2"
+	restore "$first"
+	if [ "$1" = killed ]; then
+		! KILL_AT=$2 ctl rekey --restored || return 2
+	else
+		at=temps
+		! FULL_AT=$2 ctl rekey --restored || return 2
+	fi
+	[ "$(cat "$FAKE/$at" 2>/dev/null || echo 0)" -ge "$2" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
+	[ "$(file_key "$D/secrets.env")" = "$second" ] || { echo "secrets.env lost the server's key"; return 1; }
+	grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$first" "$D/old-keys.env" || { echo "the backup's key is not kept"; return 1; }
+	ctl rekey --restored || { cat "$FAKE/log"; return 1; }
+	recovered "$second" "$first" || { echo "not finished"; return 1; }
+}
+for how in killed full; do
+	n=1 bad=""
+	while :; do
+		rc=0
+		why=$(restore_stopped "$how" "$n" 2>&1) || rc=$?
+		[ "$rc" != 2 ] || break
+		[ "$rc" = 0 ] || bad+=" $n ($why)"
+		[ "$rc" != 3 ] || break
+		rm -rf "$T/rekey-restored-$how-$n"
+		n=$((n + 1))
+	done
+	check "rekey --restored, $how at each of $((n - 1)) places: nothing lost, finished by a second run$bad" test -z "$bad" -a "$n" -gt 5
+done
+
+fresh restored-leader "$lead"
+leads=$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+ctl rekey --no-standby || fail "restored-leader: the change failed: $(cat "$FAKE/log")"
+second=$(cat "$FAKE/db")
+restore "$leads"
+ctl rekey --restored || fail "rekey --restored on a leader with a standby failed: $(cat "$FAKE/log")"
+check "rekey --restored with a standby: recovered without waiting for it" recovered "$second" "$leads"
+check "rekey --restored with a standby: says it needs no bundle" has "$FAKE/log" "needs no new bundle"
+
+fresh restored-two-files
+sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
+if ctl rekey --restored; then fail "rekey --restored, two files with two keys: it did not refuse"; fi
+check "rekey --restored, two files with two keys: refused" has "$FAKE/log" "one and the same encryption key"
+fresh restored-older-image
+touch "$FAKE/old-image"
+if ctl rekey --restored; then fail "rekey --restored on an older image: it did not refuse"; fi
+check "rekey --restored on an older image: refused" has "$FAKE/log" "v0.7.0 or later"
+check "rekey --restored on an older image: never asked to run it" hasnt "$FAKE/argv" '/agentrq'
 
 # ---- what it refuses
 refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe

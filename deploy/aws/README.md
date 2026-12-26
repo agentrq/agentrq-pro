@@ -328,14 +328,90 @@ Both must end with exit code 0, and the second with 0 under **Other key**.
 is), and deploy. The server has the new key alone.
 
 The earlier key's secret stays: a backup or snapshot from before the change
-opens only with it, and RDS keeps 35 days of them. Delete it only when you have
-no such backup left. To go back to an older image after the change, nothing
+opens only with it ([how](#restore-a-database-from-before-a-change-of-the-key)),
+and RDS keeps 35 days of them. Delete it only when you have no such backup
+left. To go back to an older image after the change, nothing
 more is needed: it reads with the new key. Do not go back in the middle of one.
 
 **Stopped on the way?** After any step the server reads everything it stored:
 go on from the step that did not finish. Through step 3 nothing has changed but
 the copy, so `KeyChange=no` undoes it. After step 4, finish: the data is under
 the old key until step 6, and only the server with both reads it.
+
+## Restore a database from before a change of the key
+
+**This has not been run on AWS.** The templates are linted and validated, and
+`rekey` is the same as above.
+
+A snapshot from before a change holds a database under the earlier key, which
+the stack kept in a secret of its own. Name that secret, and the server reads
+with it too, while its own key stays where it is. No secret is written.
+
+**1. Find the secret**: the first one made after the snapshot was taken. With
+none made since, the server's key opens the snapshot, and there is nothing to
+do. A snapshot taken while a change was under way may need the last one made
+before it.
+
+```sh
+aws rds describe-db-snapshots --db-snapshot-identifier <snapshot> \
+  --query 'DBSnapshots[0].SnapshotCreateTime' --output text
+```
+
+```sh
+aws secretsmanager list-secrets --output text --query \
+  "SecretList[?starts_with(Description || '', 'agentrq-rp-pro agentrq:')].[CreatedDate, ARN]"
+```
+
+That is for a CloudFormation stack named `agentrq`. Terraform's are named
+`<name>/earlier-key-<number>-…`, one number for each change:
+
+```sh
+aws secretsmanager list-secrets --output text --query \
+  "SecretList[?contains(Name, '/earlier-key-')].[CreatedDate, Name]"
+```
+
+**2. Restore** the snapshot, and point the deployment at the restored database
+([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). On its
+own key, the server does not start on it: the log says `cannot decrypt it with
+auth.secretsEncryptionKey`.
+
+**3. Give the deployment the key**, and wait until the service is steady, with a
+desired count of 1.
+
+```sh
+aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
+  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
+  --parameter-overrides KeyChange=no RestoredKeySecretArn=<its ARN>
+```
+
+```hcl
+# Terraform, in the module block: then terraform apply
+restored_key = 1 # the <number> in its name
+```
+
+With the wrong secret, the new task does not start either, and nothing is
+changed in the database.
+
+**4. Encrypt everything again.** Name what you have as in step 2 of [Change the
+encryption key](#change-the-encryption-key) (`earlier` stays empty on
+CloudFormation), then:
+
+```sh
+steady && rekey_task '["rekey","--check"]'
+```
+
+It must show 0 under **Neither key**. If it does not, the secret is another
+change's: go back to step 1. Then:
+
+```sh
+rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
+```
+
+The second must show 0 under **Other key**.
+
+**5. End.** Only when it does: deploy `RestoredKeySecretArn=` (Terraform:
+`restored_key = 0`). The server has its own key alone. The earlier key's secret
+stays, as the snapshot still needs it.
 
 ## For an audit
 

@@ -556,8 +556,10 @@ locals {
     [for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }],
   )
 
-  # The key of before, while it is being changed.
-  other_key_arns = var.key_changing ? [aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn] : []
+  # The second key: that of before, while it is being changed; or that of the
+  # restored database's time (restored_key). Which change's copy, else 0.
+  second_key     = var.restored_key > 0 ? var.restored_key : var.key_changing ? var.key_changes : 0
+  other_key_arns = local.second_key > 0 ? [aws_secretsmanager_secret.earlier_key[local.second_key - 1].arn] : []
 
   # What `agentrq rekey` is given: the database and the two keys.
   rekey_environment = [for e in local.environment : e if startswith(e.name, "AGENTRQ_POSTGRES_") || contains(["ENV", "AGENTRQ_SQLITE_ENABLED"], e.name)]
@@ -640,7 +642,7 @@ resource "aws_ecs_task_definition" "this" {
 # While the key changes: `agentrq rekey`, run by hand as a task of its own
 # (../README.md). The image's own entry point is the proxy.
 resource "aws_ecs_task_definition" "rekey" {
-  count                    = var.key_changing ? 1 : 0
+  count                    = local.second_key > 0 ? 1 : 0
   family                   = "${var.name}-rekey"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"

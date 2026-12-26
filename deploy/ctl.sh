@@ -17,6 +17,10 @@
 #   ctl.sh rekey                   change the encryption key (README.md,
 #                                  "Change the encryption key"). Stopped at any
 #                                  point, run it again.
+#     --restored                   a database from before a change of the key
+#                                  was restored: encrypt it with the key this
+#                                  server has (README.md, "Restore a backup
+#                                  from before a change of the key")
 #     --skip-unreadable            leave the values no key opens as they are
 #     --standby-ready CODE         the standby has the new bundle: the code its
 #                                  setup.sh printed
@@ -203,11 +207,19 @@ restart() {
 	die "the server does not answer (agentrq-rp-pro logs app). $3"
 }
 
-# count_keys: how many stored values are not under the current key, from
+check_exec() { dc exec -T app /agentrq rekey --check </dev/null; }
+# check_run OTHER: the same with OTHER as the second key, in a container of its
+# own, so that the server need not run.
+check_run() {
+	AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$(as_compose "$1") dc run --rm -T -e "$OTHER" --entrypoint /agentrq app rekey --check </dev/null
+}
+
+# count_keys [CHECK...]: how many stored values are not under the current key, from
 # rekey --check: OTHER_N under the other one, BAD_N that neither opens.
 count_keys() {
 	local out name cur oth bad rest seen=no
-	out=$(dc exec -T app /agentrq rekey --check </dev/null) || {
+	[ $# -gt 0 ] || set -- check_exec
+	out=$("$@") || {
 		printf '%s\n' "$out" >&2
 		return 1
 	}
@@ -309,7 +321,7 @@ begin() {
 		say "there is a second key already: finishing the change to the first one"
 		old=$other new=$key
 	else
-		healthy || die "the server does not answer now, so its key is not changed (agentrq-rp-pro logs app). Nothing was changed"
+		healthy || die "the server does not answer now, so its key is not changed (agentrq-rp-pro logs app). After restoring a database from before a change of the key: agentrq-rp-pro rekey --restored. Nothing was changed"
 		server_keys "$key" "$other" ||
 			die "the running server does not have the key that is in pro.env: put the server's key back there and in secrets.env. Nothing was changed"
 		# Before rekey --check, which runs in the running server.
@@ -322,6 +334,54 @@ begin() {
 	fi
 	keep_old "$old"
 	save made
+}
+
+# restored: a database from before a change of the key was put back, and the
+# server's own key opens only a part of it, or nothing. That key stays the one
+# it writes with. Of the keys kept here, the one that opens the rest is made
+# the second, and the change goes on as any other: from then on "old" is the
+# backup's key and "new" the server's.
+restored() {
+	local pro key k keys=() best="" least="" moved=0
+	pro=$(<"$DIR/pro.env")
+	key=$(key_of "$pro") || key=""
+	if [ -z "$key" ] || ! same "$key" "$(key_of "$(<"$DIR/secrets.env")")"; then
+		die "pro.env and secrets.env do not have one and the same encryption key: run setup.sh first, which says which is right. Nothing was changed"
+	fi
+	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: it needs agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image). Nothing was changed"
+	! healthy || on_image
+	# Every other key in these files is kept, before any of them is written.
+	for k in "$(value "$pro" "$OTHER")" "$(value "$(<"$DIR/secrets.env")" "$OTHER")" "$(kv "$STATE" OLD)" "$(kv "$STATE" NEW)"; do
+		[ -z "$(as_compose "$k")" ] || same "$k" "$key" || keep_old "$k"
+	done
+	# The last one kept first.
+	if [ -e "$OLD_KEYS" ]; then
+		while IFS= read -r k || [ -n "$k" ]; do
+			case $k in AGENTRQ_SECRETS_ENCRYPTION_KEY=*) ;; *) continue ;; esac
+			same "${k#*=}" "$key" || keys=("${k#*=}" "${keys[@]}")
+		done <"$OLD_KEYS"
+	fi
+	say "looking for the key that opens the restored database"
+	# With none kept, the server's key alone is checked.
+	for k in "${keys[@]:-}"; do
+		count_keys check_run "$k" || die "rekey --check failed (above). Nothing was changed"
+		[ -z "$least" ] || [ "$BAD_N" -lt "$least" ] || continue
+		best=$k least=$BAD_N moved=$OTHER_N
+		[ "$BAD_N" != 0 ] || break
+	done
+	[ "$least" = 0 ] || [ -n "$skip" ] ||
+		die "$least stored values open with neither this server's key nor one kept in $OLD_KEYS. Add the lines of the old-keys.env that goes with this backup to the end of that file, and run this again. With none, or with damaged values: rekey --restored --skip-unreadable leaves them. Nothing was changed"
+	if [ "$moved" = 0 ]; then
+		# Nothing to move. A change under way is finished as it is.
+		[ ! -e "$STATE" ] || return 0
+		say "no key kept here opens anything that this server's key does not: nothing was changed. If the server does not start, the reason is another one (agentrq-rp-pro logs app)"
+		exit 0
+	fi
+	old=$best new=$key standby=restored
+	save made
+	# A second key left by an earlier change is kept, and no part of this one.
+	edit "$DIR/pro.env" "$OTHER"
+	edit "$DIR/secrets.env" "$OTHER"
 }
 
 # change: both keys on the server, everything encrypted again with the new one,
@@ -361,17 +421,18 @@ EOF
 }
 
 rekey() {
-	local code="" alone=no text
+	local code="" alone=no back=no text
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--skip-unreadable) skip=$1 ;;
+		--restored) back=yes ;;
 		--standby-ready)
 			[ $# -ge 2 ] || die "--standby-ready needs the code setup.sh printed on the standby"
 			code=$2
 			shift
 			;;
 		--no-standby) alone=yes ;;
-		*) die "rekey takes --skip-unreadable, --standby-ready CODE and --no-standby" ;;
+		*) die "rekey takes --skip-unreadable, --restored, --standby-ready CODE and --no-standby" ;;
 		esac
 		shift
 	done
@@ -386,6 +447,8 @@ rekey() {
 	[ -z "$code" ] || [ -e "$STATE" ] ||
 		die "no change of the key is under way, so there is none for --standby-ready to finish: nothing was changed. agentrq-rp-pro rekey begins one"
 
+	[ "$back" = no ] || restored
+
 	if [ -e "$STATE" ]; then
 		text=$(<"$STATE")
 		old=$(value "$text" OLD)
@@ -395,7 +458,7 @@ rekey() {
 		[ -n "$skip" ] || skip=$(value "$text" SKIP)
 		[ -n "$old" ] && [ -n "$new" ] && [[ $stage =~ ^(made|changed)$ ]] ||
 			die "$STATE is damaged. The keys are in secrets.env and $OLD_KEYS; with it removed, rekey goes by what pro.env holds"
-		say "finishing the change of key begun earlier"
+		[ "$back" = yes ] || say "finishing the change of key begun earlier"
 		[ "$stage" = changed ] || has_rekey "$(image)" ||
 			die "the image in $DIR/.env cannot change a key: go to agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image), then run rekey again"
 		# A server that is down gets the image in .env: that may be the repair.
@@ -432,6 +495,13 @@ rekey() {
 	say "restarting the server with the new key alone"
 	restart "$new" "" "Everything it stored is encrypted with the new key, which it has: fix what the log says, and run agentrq-rp-pro rekey again"
 	rm -f "$STATE"
+	if [ "$standby" = restored ]; then
+		# The restore stopped the server, and its renewer with it.
+		dc up -d --remove-orphans </dev/null >&2 || die "the database is encrypted with the server's key, but not everything started: agentrq-rp-pro up"
+		say "done: what was restored is encrypted with this server's key, which did not change. The key that opened it stays in $OLD_KEYS: that backup still needs it."
+		! has_follower || say "A standby needs no new bundle for this: it has the server's key already."
+		return
+	fi
 	say "done: the server runs with a new encryption key."
 	say "Keep a new copy of $DIR/secrets.env. A backup of the database made before now opens only with the key before, kept in $OLD_KEYS."
 	case $standby in

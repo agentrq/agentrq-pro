@@ -29,16 +29,16 @@ output "log_group" {
   value = aws_cloudwatch_log_group.this.name
 }
 
-# What "Change the encryption key" in ../README.md needs; null while
-# key_changing is false.
+# What "Change the encryption key" and "Restore a database from before a change
+# of the key" in ../README.md need; null outside both.
 output "key_change" {
-  value = var.key_changing ? {
+  value = local.second_key > 0 ? {
     cluster             = aws_ecs_cluster.this.name
     service             = aws_ecs_service.this.name
     task_subnets        = join(",", var.private_subnet_ids)
     task_security_group = aws_security_group.task.id
     key_secret          = aws_secretsmanager_secret.this["workspace-token-key"].arn
-    earlier_key_secret  = aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn
+    earlier_key_secret  = local.other_key_arns[0]
     rekey_task          = aws_ecs_task_definition.rekey[0].arn
     log_group           = aws_cloudwatch_log_group.this.name
   } : null
