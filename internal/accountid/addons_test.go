@@ -20,6 +20,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	_ "github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	_ "github.com/agentrq/agentrq-pro/projects"

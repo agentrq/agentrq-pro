@@ -28,10 +28,10 @@ import (
 
 func b62(id int64) string { return monoflake.ID(id).String() }
 
-// receiver answers every delivery 200, and passes its body on.
-type receiver chan string
+// taker answers every delivery 200, and passes its body on.
+type taker chan string
 
-func (r receiver) RoundTrip(q *http.Request) (*http.Response, error) {
+func (r taker) RoundTrip(q *http.Request) (*http.Response, error) {
 	b, err := io.ReadAll(q.Body)
 	r <- string(b)
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(nil)), Request: q}, err
@@ -47,7 +47,7 @@ func TestServer_RootKeepsItsWebhooksAtItsNewID(t *testing.T) {
 		return `{"type":"message.created","data":{"message":{"id":"` + b62(7) + `","userId":"` + b62(user) + `","text":"a \"userId\":\"` + b62(rootWas) + `\" in a text"},"workspaceId":"` + b62(100) + `"}}`
 	}
 	fakeCover(t)
-	sent := make(receiver, 10)
+	sent := make(taker, 10)
 	licensed := AddOn
 	licensed.Build = func(h addon.Host) (addon.Parts, error) {
 		h.LicenseEdition, h.LicenseKey, h.LicenseNames = "commercial", "good", []string{"agentrq.example"}

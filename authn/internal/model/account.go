@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -51,4 +53,4 @@ type ServerAccount struct {
 }
 
 // TableName is the server's accounts' table, addon.AccountsTable.
-func (ServerAccount) TableName() string { return "users" }
+func (ServerAccount) TableName() string { return addon.AccountsTable }
