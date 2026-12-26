@@ -27,10 +27,12 @@ type (
 		// Defaults are the system defaults that are set.
 		Defaults(ctx context.Context) ([]model.Limit, error)
 		// SaveDefault sets the one for l.Kind to l.Value, l being its row
-		// when it has none.
-		SaveDefault(ctx context.Context, l model.Limit) error
-		// DeleteDefault removes the one for kind, and is whether there was one.
-		DeleteDefault(ctx context.Context, kind string) (bool, error)
+		// when it has none, and is the value it had: model.Unlimited without
+		// one.
+		SaveDefault(ctx context.Context, l model.Limit) (before int64, err error)
+		// DeleteDefault removes the one for kind, and is the value it had and
+		// whether there was one.
+		DeleteDefault(ctx context.Context, kind string) (before int64, there bool, err error)
 
 		// Accounts are the accounts that have an organization, by id, up to
 		// most from after the id after on.
@@ -66,17 +68,49 @@ func (r *repository) Defaults(ctx context.Context) ([]model.Limit, error) {
 	return out, err
 }
 
-func (r *repository) SaveDefault(ctx context.Context, l model.Limit) error {
+func (r *repository) SaveDefault(ctx context.Context, l model.Limit) (int64, error) {
 	l.Plan = model.SystemDefault
-	return r.conn(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "plan"}, {Name: "kind"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
-	}).Create(&l).Error
+	before := model.Unlimited
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Twice at most: a row another admin makes meanwhile is changed.
+		for {
+			was, there, err := held(tx, l.Kind)
+			if err != nil {
+				return err
+			}
+			if there {
+				before = was
+				return defaults(tx).Where("kind = ?", l.Kind).Updates(map[string]any{"value": l.Value, "updated_at": l.UpdatedAt}).Error
+			}
+			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "plan"}, {Name: "kind"}}, DoNothing: true}).Create(&l)
+			if res.Error != nil || res.RowsAffected > 0 {
+				return res.Error
+			}
+		}
+	})
+	return before, err
 }
 
-func (r *repository) DeleteDefault(ctx context.Context, kind string) (bool, error) {
-	res := defaults(r.conn(ctx)).Where("kind = ?", kind).Delete(&model.Limit{})
-	return res.RowsAffected > 0, res.Error
+func (r *repository) DeleteDefault(ctx context.Context, kind string) (before int64, there bool, err error) {
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if before, there, err = held(tx, kind); err != nil || !there {
+			return err
+		}
+		return defaults(tx).Where("kind = ?", kind).Delete(&model.Limit{}).Error
+	})
+	return before, there, err
+}
+
+// held is the value of the system default for kind, which nobody else changes
+// until tx ends: the write that changes nothing makes them wait, on SQLite too.
+func held(tx *gorm.DB, kind string) (int64, bool, error) {
+	res := defaults(tx).Where("kind = ?", kind).UpdateColumn("value", gorm.Expr("value"))
+	if res.Error != nil || res.RowsAffected == 0 {
+		return model.Unlimited, false, res.Error
+	}
+	var row model.Limit
+	err := defaults(tx).Where("kind = ?", kind).Take(&row).Error
+	return row.Value, true, err
 }
 
 // Place is a limit.Keeper: whether what tx made last, for account, is within

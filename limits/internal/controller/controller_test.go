@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
+	"github.com/agentrq/agentrq-pro/limits/internal/mapper"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 )
 
@@ -32,19 +33,20 @@ type fake struct {
 	saved   []model.Limit
 	deleted []string
 	there   bool
+	before  int64
 	err     error
 }
 
 func (f *fake) Defaults(context.Context) ([]model.Limit, error) { return f.rows, f.err }
 
-func (f *fake) SaveDefault(_ context.Context, l model.Limit) error {
+func (f *fake) SaveDefault(_ context.Context, l model.Limit) (int64, error) {
 	f.saved = append(f.saved, l)
-	return f.err
+	return f.before, f.err
 }
 
-func (f *fake) DeleteDefault(_ context.Context, kind string) (bool, error) {
+func (f *fake) DeleteDefault(_ context.Context, kind string) (int64, bool, error) {
 	f.deleted = append(f.deleted, kind)
-	return f.there, f.err
+	return f.before, f.there, f.err
 }
 
 func (f *fake) Accounts(context.Context, int64, int) ([]int64, error) { return nil, nil }
@@ -116,7 +118,7 @@ func TestSave(t *testing.T) {
 		{"agents", entity.MaxValue + 1, 0, ErrValue}, {"agents", entity.Unknown, 0, ErrValue}, {"agents", entity.Default, 0, ErrDefault},
 		{"nothing", 3, 0, ErrNoKind}, {"agents", 3, 3, down}, {"data", 0, 0, ErrLeast}, {"data", 1, 1, nil}, {"data", entity.Unlimited, -1, nil},
 	} {
-		f := &fake{}
+		f := &fake{before: model.Unlimited}
 		if c.err == down {
 			f.err = down
 		}
@@ -130,7 +132,7 @@ func TestSave(t *testing.T) {
 		} else if want := (model.Limit{ID: 5, CreatedAt: at, UpdatedAt: at, Kind: c.kind, Value: c.stored}); tried && f.saved[0] != want {
 			t.Errorf("saved %+v, want %+v", f.saved[0], want)
 		}
-		if strings.Contains(line, `"action":"admin.limit.save"`) != (c.err == nil) || c.err == nil && !strings.Contains(line, `"limit":"`+c.kind+`"`) {
+		if strings.Contains(line, `"action":"admin.limit.save"`) != (c.err == nil) || c.err == nil && !strings.Contains(line, `"limit":"`+c.kind+`","before":"unlimited","after":"`+mapper.ValueToView(c.value)+`"`) {
 			t.Errorf("%s to %d is logged as %q", c.kind, c.value, line)
 		}
 	}
@@ -142,7 +144,7 @@ func TestDelete(t *testing.T) {
 		there bool
 		err   error
 	}{{"agents", true, nil}, {"agents", false, nil}, {"agents", false, down}, {"nothing", true, ErrNoKind}} {
-		f := &fake{there: c.there}
+		f := &fake{there: c.there, before: 4}
 		if c.err == down {
 			f.err = down
 		}
@@ -151,7 +153,8 @@ func TestDelete(t *testing.T) {
 		if !errors.Is(err, c.err) || err == nil != (c.err == nil) || (len(f.deleted) == 1) == (c.err == ErrNoKind) {
 			t.Errorf("%+v: %v, asked for %q", c, err, f.deleted)
 		}
-		if strings.Contains(line, `"action":"admin.limit.delete"`) != (c.there && c.err == nil) {
+		logs := c.there && c.err == nil
+		if strings.Contains(line, `"action":"admin.limit.delete"`) != logs || logs && !strings.Contains(line, `"before":"4","after":"unlimited"`) {
 			t.Errorf("%+v is logged as %q", c, line)
 		}
 	}

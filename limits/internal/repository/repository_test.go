@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -148,21 +149,27 @@ func TestDefaults(t *testing.T) {
 			t.Errorf("with none set: %+v, %v", rows, err)
 		}
 		made := time.Now().Add(-time.Hour).Truncate(time.Second)
-		must(t, r.SaveDefault(ctx, model.Limit{ID: 2, CreatedAt: made, UpdatedAt: made, Kind: "machines", Value: 4}),
-			r.SaveDefault(ctx, model.Limit{ID: 3, CreatedAt: made, UpdatedAt: made, Kind: "agents", Value: 3}))
+		save := func(id int64, at time.Time, kind string, value, want int64) {
+			t.Helper()
+			if before, err := r.SaveDefault(ctx, model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value}); err != nil || before != want {
+				t.Errorf("%s to %d: it was %d, %v, want %d", kind, value, before, err, want)
+			}
+		}
+		save(2, made, "machines", 4, model.Unlimited)
+		save(3, made, "agents", 3, model.Unlimited)
 		later := made.Add(time.Minute)
-		must(t, r.SaveDefault(ctx, model.Limit{ID: 4, CreatedAt: later, UpdatedAt: later, Kind: "agents", Value: model.Unlimited}))
+		save(4, later, "agents", model.Unlimited, 3)
 		rows, err := r.Defaults(ctx)
 		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != model.Unlimited || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
 		}
 		for _, want := range []bool{true, false} {
-			if there, err := r.DeleteDefault(ctx, "agents"); there != want || err != nil {
-				t.Errorf("removed: %v, %v, want %v", there, err, want)
+			if before, there, err := r.DeleteDefault(ctx, "machines"); there != want || err != nil || want && before != 4 {
+				t.Errorf("removed: %d, %v, %v, want %v", before, there, err, want)
 			}
 		}
 		if n := count(t, db, "addon_limits_limits"); n != 2 {
-			t.Errorf("%d rows are left, want the machines' and the plan's", n)
+			t.Errorf("%d rows are left, want the agents' and the plan's", n)
 		}
 	})
 }
@@ -210,7 +217,8 @@ func TestMachines(t *testing.T) {
 			t.Errorf("a workspace: %v", err)
 		}
 		// Lowering a limit removes nothing, and 0 is none more.
-		must(t, repo(db).SaveDefault(ctx, model.Limit{ID: 9, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "machines", Value: 0}))
+		_, err := repo(db).SaveDefault(ctx, model.Limit{ID: 9, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "machines", Value: 0})
+		must(t, err)
 		if err := enrol(db, 4, bob); !refused(err) || count(t, db, "machines") != 2 {
 			t.Errorf("with 0: %v, %d machines", err, count(t, db, "machines"))
 		}
@@ -356,6 +364,62 @@ func TestTakenMeanwhileOnASnapshot(t *testing.T) {
 		}
 		if err := second(func() error { return nil }); err != nil {
 			t.Errorf("tried again, with a place left: %v", err)
+		}
+	})
+}
+
+// A database that fails is an error, never a value that was there.
+func TestDefaultsWithoutADatabase(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.Migrator().DropTable(&model.Limit{}))
+		if _, err := repo(db).SaveDefault(ctx, model.Limit{ID: 1, Kind: "agents", Value: 1}); err == nil {
+			t.Error("saved without a table")
+		}
+		if _, there, err := repo(db).DeleteDefault(ctx, "agents"); there || err == nil {
+			t.Errorf("removed without a table: %v, %v", there, err)
+		}
+	})
+}
+
+// Admins who save at the same time are told of each other's values, so the
+// audit trail has every step from one to the next, also for the first one.
+func TestSaveAtOnce(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		const admins = 8
+		var (
+			wg     sync.WaitGroup
+			mu     sync.Mutex
+			before []int64
+		)
+		for i := range int64(admins) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				was, err := repo(db).SaveDefault(ctx, model.Limit{ID: 20 + i, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "agents", Value: i + 1})
+				if err != nil {
+					t.Error(err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				before = append(before, was)
+			}()
+		}
+		wg.Wait()
+		rows, err := repo(db).Defaults(ctx)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%+v, %v", rows, err)
+		}
+		// Each value was there once before the next one, but the last.
+		slices.Sort(before)
+		var want []int64
+		for v := range int64(admins + 1) {
+			if v != rows[0].Value {
+				want = append(want, v)
+			}
+		}
+		want[0] = model.Unlimited
+		if !slices.Equal(before, want) {
+			t.Errorf("they were told of %v, want %v", before, want)
 		}
 	})
 }
