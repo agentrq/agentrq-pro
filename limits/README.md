@@ -25,6 +25,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 - **An agent somebody starts by hand is not counted**: AgentRQ has no session for it.
 - **An agent that AgentRQ starts again**, after an update or with a new secret, is never refused.
+- **An agent on a machine that has been offline for half an hour is not counted.** When the machine is back, its agents go on, also when the organization is over its limit then. The next agent is refused.
 - **A person signing an agent in** on a machine takes no agent's place.
 - **Lowering a limit stops and removes nothing.** It counts from the next agent or machine on.
 - **A change counts at once**, on every server on the same database, without a restart.

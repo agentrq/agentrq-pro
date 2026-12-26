@@ -12,9 +12,10 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-// Agents are those starting or running on a machine. One waiting to be
-// started again after an update is not among them, and is never refused: it
-// was let start already.
+// Agents are those starting or running on a machine, as the server's license
+// counts them. One that is away is not among them: it waits to be started
+// again, or its machine has not been heard from for half an hour. Neither is
+// refused as it comes back, for it was let start already.
 var Agents = limit.Kind{Key: "agents", Label: "Active agents", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, model.ActiveStatuses, model.SignInKind).Count(&n).Error
 }}
