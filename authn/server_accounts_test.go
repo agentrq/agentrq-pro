@@ -37,6 +37,31 @@ func (s *site) makeUsers() {
 	must(s.t, s.DB().AutoMigrate(&model.ServerAccount{}))
 }
 
+// Releases before v0.28.4 kept no deletions: their users table lacks the two
+// columns of one, and a server that skips every release since still has it so.
+func TestTheAccountsMoveFromBeforeDeletions(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("before", false, func(t *testing.T, s *site) {
+			s.addRoot(1)
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			for _, change := range []string{"DROP INDEX idx_users_deleted_at", "ALTER TABLE users DROP COLUMN deleted_at", "ALTER TABLE users DROP COLUMN cleared_at"} {
+				must(t, s.DB().Exec(change).Error)
+			}
+		})
+		st.start("on", true, func(t *testing.T, s *site) {
+			if s.hasUsers() || !slices.Equal(s.accounts(), []string{ada.email}) {
+				t.Fatalf("the accounts are %v, the users table there: %v", s.accounts(), s.hasUsers())
+			}
+			s.who = ada
+			b := s.browser()
+			b.signIn("google", "")
+			if id := b.me().ID; id != b62(7) {
+				t.Errorf("Ada is %s now", id)
+			}
+		})
+	})
+}
+
 // The first start with the add-on on moves the accounts: a person signs in to
 // the one they had, and a new one gets a new one. With it off again, nobody
 // can but root, and nobody gets a second; on again, everyone is back.
