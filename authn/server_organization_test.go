@@ -113,10 +113,13 @@ func (s *site) addRoot(id int64) {
 func (s *site) organizations() []string {
 	s.t.Helper()
 	var rows []string
-	var n int64
-	must(s.t, s.DB().Raw("SELECT CONCAT(id, ':', user_id, ':', role, ':', organization_id) FROM addon_authn_members ORDER BY id").Scan(&rows).Error,
-		s.DB().Table("addon_authn_organizations").Where("name = 'Personal' AND plan = 1").Count(&n).Error)
-	return append(rows, fmt.Sprint(n))
+	// One statement: an account's rows are deleted in the background, and
+	// between two reads would be half gone.
+	must(s.t, s.DB().Raw(`SELECT line FROM (
+		SELECT 0 AS part, id, CONCAT(id, ':', user_id, ':', role, ':', organization_id) AS line FROM addon_authn_members
+		UNION ALL SELECT 1, 0, CONCAT(COUNT(*), '') FROM addon_authn_organizations WHERE name = 'Personal' AND plan = 1
+	) AS found ORDER BY part, id`).Scan(&rows).Error)
+	return rows
 }
 
 // owners are the accounts with an organization of their own, each its admin,
