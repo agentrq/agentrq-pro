@@ -22,6 +22,12 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   A file on an instance's disk cannot be deleted with its webhook: fq takes
   out no single job, and a hook has no disk while the add-on is off. The
   last attempt's status write deletes the message, so there is no redeliver.
+- **A workspace's reset id moves its webhooks** (`repository.MoveWorkspaceID`),
+  in the reset's own transaction, and the id in the messages still waiting.
+  Left under the old id, they are sent nothing, and the sweep deletes them
+  after a quiet day. Only the ids move in a message: a file's link in it stays
+  as it was sent. A reset made by a server without the add-on built in runs
+  no hook, and is not caught up on.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have
