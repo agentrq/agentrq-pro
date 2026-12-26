@@ -884,6 +884,8 @@ compose)
 	case $1 in
 	up)
 		cp "$dir/pro.env" "$FAKE/env"
+		# Every service, not the app alone.
+		[ "${3:-}" != --remove-orphans ] || : >"$FAKE/all-up"
 		[ ! -e "$FAKE/break-next" ] || touch "$FAKE/broken"
 		;;
 	ps) [ "${2:-}" != -q ] || [ ! -e "$FAKE/env" ] || echo fake-app ;;
@@ -1371,6 +1373,7 @@ restore() {
 	printf '%s\n' "$1" >"$FAKE/db"
 	: >"$FAKE/log"
 	: >"$FAKE/argv"
+	rm -f "$FAKE/all-up"
 }
 # recovered PRESENT BACKUPS: everything is under PRESENT, which the server had
 # and keeps, and BACKUPS, the restored database's key, is still kept.
@@ -1383,7 +1386,7 @@ recovered() {
 		grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$2" "$D/old-keys.env" && mode "$D/old-keys.env" 600 &&
 		! grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$1" "$D/old-keys.env" &&
 		[ "$(file_key "$FAKE/env")" = "$1" ] && [ -z "$(file_other "$FAKE/env")" ] &&
-		[ ! -e "$FAKE/probe" ]
+		[ ! -e "$FAKE/probe" ] && [ -e "$FAKE/all-up" ]
 }
 # changed_once NAME: a copy of $T/kept, its key changed once: $second.
 changed_once() {
@@ -1401,7 +1404,6 @@ check "rekey --restored: under the key the server had, the backup's still kept" 
 check "rekey --restored: no key in its output or a command line" bash -c "! grep -qF -e '$first' -e '$second' '$FAKE/log' '$FAKE/argv'"
 check "rekey --restored: says the key did not change" has "$FAKE/log" "which did not change"
 check "rekey --restored: and nothing of a new one" hasnt "$FAKE/log" "with a new encryption key"
-check "rekey --restored: everything started again" has "$FAKE/argv" 'up -d --remove-orphans'
 
 # From before two changes: the key of then, not the one before the last.
 changed_once restored-twice
@@ -1413,16 +1415,23 @@ check "rekey --restored, from before two changes: recovered" recovered "$third" 
 
 changed_once restored-needless
 cp "$D/pro.env" "$R/pro.before"
-: >"$FAKE/argv"
+restore "$second"
 ctl rekey --restored || fail "rekey --restored with nothing to do failed: $(cat "$FAKE/log")"
-check "rekey --restored, the server's key opens it: says so" has "$FAKE/log" "nothing was changed"
-check "rekey --restored, the server's key opens it: and nothing is" bash -c "cmp '$D/pro.env' '$R/pro.before' && [ ! -e '$D/rekey.state' ] && ! grep -q 'up -d\|/agentrq rekey$' '$FAKE/argv'"
+check "rekey --restored, the server's key opens it: says so" has "$FAKE/log" "nothing to encrypt again"
+check "rekey --restored, the server's key opens it: nothing encrypted or written" bash -c "cmp '$D/pro.env' '$R/pro.before' && [ ! -e '$D/rekey.state' ] && ! grep -q '/agentrq rekey$' '$FAKE/argv'"
+check "rekey --restored, the server's key opens it: everything started" test -e "$FAKE/all-up"
+echo 2 >"$FAKE/unreadable"
+: >"$FAKE/log"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable with nothing to move failed: $(cat "$FAKE/log")"
+check "rekey --restored, nothing to move and damaged values: says they are left" has "$FAKE/log" "2 stored values open with no key kept here"
 
 fresh restored-no-key
 restore "$other"
 if ctl rekey --restored; then fail "rekey --restored with no key that opens it: it did not refuse"; fi
-check "rekey --restored, no key that opens it: refused" has "$FAKE/log" "5 stored values open with neither"
+check "rekey --restored, no key that opens it: refused" has "$FAKE/log" "opens the server's settings"
 check "rekey --restored, no key that opens it: nothing changed" untouched
+if ctl rekey --restored --skip-unreadable; then fail "rekey --restored --skip-unreadable without the settings' key: it did not refuse"; fi
+check "rekey --restored --skip-unreadable without the settings' key: nothing changed" untouched
 
 changed_once restored-damaged
 restore "$first"
@@ -1431,6 +1440,14 @@ if ctl rekey --restored; then fail "rekey --restored with damaged values: it did
 check "rekey --restored, damaged values: refused" has "$FAKE/log" "2 stored values open with neither"
 ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable failed: $(cat "$FAKE/log")"
 check "rekey --restored --skip-unreadable: the rest recovered" recovered "$second" "$first"
+
+# Stopped after it encrypted, and run again without the flag it had.
+changed_once restored-skip-again
+printf 'OLD=%s\nNEW=%s\nSTAGE=made\nSTANDBY=restored\nSKIP=--skip-unreadable\n' "$first" "$second" >"$D/rekey.state"
+restore "$second"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --restored || fail "rekey --restored run again without --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --restored run again without --skip-unreadable: finished" recovered "$second" "$first"
 
 # A key that is only beside the server's in its files is tried, and kept.
 fresh restored-second-line
@@ -1499,7 +1516,28 @@ second=$(cat "$FAKE/db")
 restore "$leads"
 ctl rekey --restored || fail "rekey --restored on a leader with a standby failed: $(cat "$FAKE/log")"
 check "rekey --restored with a standby: recovered without waiting for it" recovered "$second" "$leads"
-check "rekey --restored with a standby: says it needs no bundle" has "$FAKE/log" "needs no new bundle"
+check "rekey --restored with a standby: says what one with an older key needs" has "$FAKE/log" "set it up again from a new follower bundle"
+# A change waiting for its standby: the server's key opens the restored
+# database, so the server starts, and the change goes on waiting.
+fresh restored-waiting "$lead"
+ctl rekey || true
+restore "$leads"
+waited=0
+ctl rekey --restored || waited=$?
+check "rekey --restored, a change waiting and nothing to move: still waits" test "$waited" = 3 -a -e "$D/rekey.state"
+check "rekey --restored, a change waiting and nothing to move: everything started" test -e "$FAKE/all-up"
+# The same with a backup from before an earlier change: the waiting one has
+# not reached the server, and is dropped, in words.
+fresh restored-dropped "$lead"
+ctl rekey --no-standby || fail "restored-dropped: the change failed: $(cat "$FAKE/log")"
+second=$(cat "$FAKE/db")
+ctl rekey || true
+restore "$leads"
+ctl rekey --restored || fail "rekey --restored over a waiting change failed: $(cat "$FAKE/log")"
+# Its key was saved as one kept when that change began, so it is in that file.
+check "rekey --restored over a waiting change: under the server's key" test "$(cat "$FAKE/db")" = "$second" -a "$(file_key "$D/secrets.env")" = "$second" -a ! -e "$D/rekey.state"
+check "rekey --restored over a waiting change: the backup's key kept" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$leads" "$D/old-keys.env"
+check "rekey --restored over a waiting change: says it is dropped" has "$FAKE/log" "is dropped"
 
 fresh restored-two-files
 sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
@@ -1509,7 +1547,7 @@ fresh restored-older-image
 touch "$FAKE/old-image"
 if ctl rekey --restored; then fail "rekey --restored on an older image: it did not refuse"; fi
 check "rekey --restored on an older image: refused" has "$FAKE/log" "v0.7.0 or later"
-check "rekey --restored on an older image: never asked to run it" hasnt "$FAKE/argv" '/agentrq'
+check "rekey --restored on an older image: never asked to run it" hasnt "$FAKE/argv" 'rekey --check'
 
 # ---- what it refuses
 refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe

@@ -452,15 +452,20 @@ the restored database, gives the server the one that opens it as a second key,
 to read with only, encrypts everything with the server's own key and takes the
 second one off again. Then it starts everything. Edit no file by hand. Stopped
 at any point, run it again with `--restored`. The backup's key stays in
-`old-keys.env`, as the backup still needs it. A standby needs nothing for the
-key.
+`old-keys.env`, as the backup still needs it. A standby that has the server's
+key needs nothing for this; one set up before a change made with `--no-standby`
+has an older key, and needs a new bundle before it is ever promoted. A change
+that was still waiting for its standby is dropped, and the command says so:
+begin it again.
 
-If it says that values open with no key it has, nothing was changed: add the
-`old-keys.env` that goes with the backup to the server's, and run it again.
+If it says that no key opens the settings, or some values, nothing was changed:
+add the `old-keys.env` that goes with the backup to the server's, as below, and
+run it again. `--skip-unreadable` is for values that could not be read before
+the backup either.
 
 **On a new server**, set it up with your copy of `secrets.env`
-(`--import-secrets`), add your copy of `old-keys.env` to its own as below, then
-do the two steps above.
+(`--import-secrets`), add your copy of `old-keys.env` to its own with the line
+below, which only adds to it, then do the two steps above.
 
 ```sh
 sudo sh -c 'umask 077; cat old-keys.env >>/srv/agentrq-rp-pro/deploy/old-keys.env'

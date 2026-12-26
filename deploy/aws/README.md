@@ -367,13 +367,17 @@ That is for a CloudFormation stack named `agentrq`. Terraform's are named
 
 ```sh
 aws secretsmanager list-secrets --output text --query \
-  "SecretList[?contains(Name, '/earlier-key-')].[CreatedDate, Name]"
+  "SecretList[?starts_with(Name, '<name>/earlier-key-')].[CreatedDate, Name]"
 ```
 
-**2. Restore** the snapshot, and point the deployment at the restored database
-([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). On its
-own key, the server does not start on it: the log says `cannot decrypt it with
-auth.secretsEncryptionKey`.
+**2. Restore** the snapshot, and make the deployment's database the restored one
+([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). The
+templates have no setting for the database's address: the server and the
+`rekey` task both use the stack's own, and a task definition edited by hand is
+put back by step 3. So the restored instance has to take the old one's address,
+by taking its identifier, and Terraform, which still tracks the old instance,
+has to import it. On its own key, the server does not start on such a database:
+the log says `cannot decrypt it with auth.secretsEncryptionKey`.
 
 **3. Give the deployment the key**, and wait until the service is steady, with a
 desired count of 1.
@@ -401,7 +405,9 @@ steady && rekey_task '["rekey","--check"]'
 ```
 
 It must show 0 under **Neither key**. If it does not, the secret is another
-change's: go back to step 1. Then:
+change's: go back to step 1. Only for values that could not be read before the
+snapshot either, none of them in `_app_configurations`, go on, and give `rekey`
+`"--skip-unreadable"` too. Then:
 
 ```sh
 rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'

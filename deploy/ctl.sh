@@ -223,11 +223,12 @@ count_keys() {
 		printf '%s\n' "$out" >&2
 		return 1
 	}
-	OTHER_N=0 BAD_N=0
+	OTHER_N=0 BAD_N=0 SETTINGS_BAD=0
 	while read -r name cur oth bad rest; do
 		[[ $cur =~ ^[0-9]+$ && $oth =~ ^[0-9]+$ && $bad =~ ^[0-9]+$ && -z $rest ]] || continue
 		# Its settings are there, or this is not the server's database.
 		[ "$name" != _app_configurations ] || [ $((cur + oth + bad)) -eq 0 ] || seen=yes
+		[ "$name" != _app_configurations ] || SETTINGS_BAD=$bad
 		OTHER_N=$((OTHER_N + oth)) BAD_N=$((BAD_N + bad))
 	done <<<"$out"
 	[ "$seen" = yes ] || {
@@ -342,7 +343,9 @@ begin() {
 # the second, and the change goes on as any other: from then on "old" is the
 # backup's key and "new" the server's.
 restored() {
-	local pro key k keys=() best="" least="" moved=0
+	local pro key k next keys=() best="" least="" moved=0 lost=0
+	# A run stopped part way is finished as it was begun.
+	[ -n "$skip" ] || [ "$(kv "$STATE" STANDBY)" != restored ] || skip=$(kv "$STATE" SKIP)
 	pro=$(<"$DIR/pro.env")
 	key=$(key_of "$pro") || key=""
 	if [ -z "$key" ] || ! same "$key" "$(key_of "$(<"$DIR/secrets.env")")"; then
@@ -366,17 +369,27 @@ restored() {
 	for k in "${keys[@]:-}"; do
 		count_keys check_run "$k" || die "rekey --check failed (above). Nothing was changed"
 		[ -z "$least" ] || [ "$BAD_N" -lt "$least" ] || continue
-		best=$k least=$BAD_N moved=$OTHER_N
+		best=$k least=$BAD_N moved=$OTHER_N lost=$SETTINGS_BAD
 		[ "$BAD_N" != 0 ] || break
 	done
+	local more="Add the lines of the old-keys.env that goes with this backup to the end of $OLD_KEYS, and run this again. Nothing was changed"
+	# Without them the server does not start, so they are never left.
+	[ "$lost" = 0 ] ||
+		die "no key kept here opens the server's settings in this database. $more"
 	[ "$least" = 0 ] || [ -n "$skip" ] ||
-		die "$least stored values open with neither this server's key nor one kept in $OLD_KEYS. Add the lines of the old-keys.env that goes with this backup to the end of that file, and run this again. With none, or with damaged values: rekey --restored --skip-unreadable leaves them. Nothing was changed"
+		die "$least stored values open with neither this server's key nor one kept here. If they could not be read before the backup either, rekey --restored --skip-unreadable leaves them. Else: $more"
 	if [ "$moved" = 0 ]; then
-		# Nothing to move. A change under way is finished as it is.
+		# The server reads it: start what the restore stopped.
+		dc up -d --remove-orphans </dev/null >&2 || die "not everything started: agentrq-rp-pro up"
+		# A change under way is finished as it is.
 		[ ! -e "$STATE" ] || return 0
-		say "no key kept here opens anything that this server's key does not: nothing was changed. If the server does not start, the reason is another one (agentrq-rp-pro logs app)"
+		[ "$least" = 0 ] || say "$least stored values open with no key kept here, and are left as they are"
+		say "no key kept here opens more of the database than this server's own: nothing to encrypt again. Everything is started (if the server does not answer: agentrq-rp-pro logs app)"
 		exit 0
 	fi
+	next=$(kv "$STATE" NEW)
+	[ -z "$next" ] || same "$next" "$key" ||
+		say "the change of key that had not reached this server is dropped: when this is done, begin it again with agentrq-rp-pro rekey"
 	old=$best new=$key standby=restored
 	save made
 	# A second key left by an earlier change is kept, and no part of this one.
@@ -494,12 +507,15 @@ rekey() {
 	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" WORKSPACE_TOKEN_KEY="$new" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "$OTHER"
 	say "restarting the server with the new key alone"
 	restart "$new" "" "Everything it stored is encrypted with the new key, which it has: fix what the log says, and run agentrq-rp-pro rekey again"
+	# A restore stopped the server, and its certificate's renewer with it. The
+	# state stays until both are back, for a run stopped before that.
+	if [ "$back" = yes ] || [ "$standby" = restored ]; then
+		dc up -d --remove-orphans </dev/null >&2 || die "everything is encrypted with the server's key, but not everything started: agentrq-rp-pro up"
+	fi
 	rm -f "$STATE"
 	if [ "$standby" = restored ]; then
-		# The restore stopped the server, and its renewer with it.
-		dc up -d --remove-orphans </dev/null >&2 || die "the database is encrypted with the server's key, but not everything started: agentrq-rp-pro up"
 		say "done: what was restored is encrypted with this server's key, which did not change. The key that opened it stays in $OLD_KEYS: that backup still needs it."
-		! has_follower || say "A standby needs no new bundle for this: it has the server's key already."
+		! has_follower || say "A standby that has this server's key needs nothing for this. One set up before a change made with --no-standby has an older key: set it up again from a new follower bundle before you ever promote it."
 		return
 	fi
 	say "done: the server runs with a new encryption key."
