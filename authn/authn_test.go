@@ -118,8 +118,8 @@ func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
 	} {
 		log := logged(t)
 		tried := fakeCover(t, good)
-		if err := licensed(h); err != nil {
-			t.Errorf("%s: %v", name, err)
+		if ended, err := licensed(h); err != nil || ended {
+			t.Errorf("%s: ended %v, %v", name, ended, err)
 		}
 		if last := (*tried)[len(*tried)-1]; last != "commercial good agentrq.example" {
 			t.Errorf("%s: tried %q", name, *tried)
@@ -139,8 +139,25 @@ func TestLicensedSaysWhenTheKeyEnds(t *testing.T) {
 	} {
 		log := logged(t)
 		fakeCover(t, map[string]license.License{"good": {ExpiresAt: ends}})
-		if err := licensed(licenseHost("good", nil)); err != nil || !strings.Contains(log.String(), want) {
-			t.Errorf("%v; logged %s, want %s", err, log, want)
+		ended, err := licensed(licenseHost("good", nil))
+		if err != nil || ended != ends.Before(time.Now()) || !strings.Contains(log.String(), want) {
+			t.Errorf("ended %v, %v; logged %s, want %s", ended, err, log, want)
+		}
+	}
+}
+
+// A key that is valid today goes before one that has ended, whichever is the
+// server's, and of two that have ended the last to end is named.
+func TestLicensedPrefersAKeyThatIsValid(t *testing.T) {
+	day := 24 * time.Hour
+	fakeCover(t, map[string]license.License{
+		"good": {ServerName: "good"}, "old": {ServerName: "old", ExpiresAt: time.Now().Add(-2 * day)}, "older": {ServerName: "older", ExpiresAt: time.Now().Add(-3 * day)},
+	})
+	for keys, want := range map[[2]string]string{{"old", "good"}: "good", {"older", "old"}: "old", {"old", "older"}: "old"} {
+		log := logged(t)
+		ended, err := licensed(licenseHost(keys[0], yamlConfig{"teams": "licenseKey: " + keys[1]}))
+		if err != nil || ended != (want == "old") || strings.Count(log.String(), "\n") != 1 || !strings.Contains(log.String(), `"server":"`+want+`"`) {
+			t.Errorf("%v: ended %v, %v; logged %s", keys, ended, err, log)
 		}
 	}
 }
@@ -150,14 +167,14 @@ func TestLicensedSaysWhenTheKeyEnds(t *testing.T) {
 func TestNotLicensed(t *testing.T) {
 	log := logged(t)
 	fakeCover(t, map[string]license.License{})
-	_, err := AddOn.Build(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
+	_, err := licensed(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
 	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email hi@agentrq.com") {
 		t.Errorf("err = %v", err)
 	}
 	if !strings.Contains(log.String(), `"accepted":["agentrq.example"]`) || strings.Contains(log.String()+err.Error(), "another-servers-key") {
 		t.Errorf("logged %s; err = %v", log, err)
 	}
-	if err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
+	if _, err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
 		t.Errorf("no key: %v", err)
 	}
 }

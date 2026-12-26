@@ -28,7 +28,18 @@ Until a server has run with the add-on on, its providers follow the Auth block. 
 
 Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a server under a licensed edition (`polyform-noncommercial` or `commercial`). It uses the server's own key, or else one set for Teams, Projects or Webhooks, so a server licensed for any of them needs no new key. The key must name the server's host, and be current or no more than 7 days past its end; the log warns through those days.
 
-**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key. Their accounts and sessions are kept. The server's log and the admin config page say why. To go on without a license, turning the add-on off is not enough once the accounts have moved: [put them back](#going-back-to-an-older-release) too, which needs no key.
+**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key. Their accounts and sessions are kept. The server's log and the admin config page say why.
+
+#### My license ended
+
+For 7 days everything goes on, and the log warns at every start. After that, only root can sign in from the next start on. Everyone's account and data are kept. Renew the key and restart, and everyone is back.
+
+To go on without a license, turning the add-on off is not enough, as the accounts are the add-on's by then. Stop every instance, and:
+
+1. Start once with `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`. This [puts the accounts back](#going-back-to-an-older-release) and ends. It needs no license key.
+2. Start without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block. The Auth block's providers then sign people in, where the version still has them.
+
+The server's log and the admin config page name these steps too.
 
 The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
 
@@ -41,7 +52,7 @@ The first start with the add-on on moves every account from the server's `users`
 - **Everyone keeps their account**, under the same id, with their workspaces, sessions, agents and tokens. Deleted accounts move too. Root's is part of the server and is not in the table.
 - **It is all or nothing.** Every column of every row is compared before `users` is dropped. On any difference, or when the server is stopped half way, nothing has changed, and the start ends with the reason in the log.
 - **It is quick.** With 100,000 accounts the move took under a second, and that first start about 5, on SQLite and on Postgres. Nobody can sign in during the move.
-- **Without a [valid license key](#license-key) nothing moves.**
+- **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then stays off, and the log and the admin config page say why. Renew the key, or turn the add-on off and people sign in as before.
 
 ### Before the upgrade
 

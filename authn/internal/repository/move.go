@@ -36,6 +36,9 @@ type (
 		// DB is the server's database, and Lock its Host.LockAccounts.
 		DB   *gorm.DB
 		Lock func(tx *gorm.DB) error
+		// Refuse, when not nil, is why Take may not move the accounts now; it
+		// still sees to a table an older release left beside those moved.
+		Refuse error
 	}
 
 	// Moved is what a Mover did.
@@ -70,6 +73,9 @@ func (m Mover) Take() (Moved, error) {
 			// Nobody but root, whose account is the same on every server:
 			// dropping the table loses nothing.
 			return Moved{DroppedEmpty: true}, drop(tx, addon.AccountsTable)
+		}
+		if m.Refuse != nil {
+			return Moved{}, m.Refuse
 		}
 		if err := checkColumns(tx); err != nil {
 			return Moved{}, err

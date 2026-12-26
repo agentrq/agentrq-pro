@@ -6,6 +6,7 @@ package authn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -30,6 +31,8 @@ const (
 	ErrRestoreEnv err = restoreEnv + " is neither true nor false"
 	// ErrRestored ends the start that put the accounts back.
 	ErrRestored err = "the accounts were put back, and this server does not start: unset " + restoreEnv
+	// ErrEnded is a license in its days of grace, which starts no move.
+	ErrEnded err = "the license has ended, and the accounts move only with one that is valid today, so nothing was moved. Renew it, or turn the add-on off, and everyone can sign in as before"
 )
 
 // exit ends the process; a test replaces it.
@@ -55,10 +58,18 @@ func mover(h addon.Host) repository.Mover {
 }
 
 // takeAccounts moves the server's accounts into the add-on's table, at the
-// first start with it on.
-func takeAccounts(h addon.Host) error {
+// first start with it on. With a license that has ended it moves none, and the
+// server starts without the add-on.
+func takeAccounts(h addon.Host, ended bool) error {
 	began := time.Now()
-	moved, err := mover(h).Take()
+	m := mover(h)
+	if ended {
+		m.Refuse = fmt.Errorf("authn: %w: %w", ErrEnded, addon.ErrNotLicensed)
+	}
+	moved, err := m.Take()
+	if errors.Is(err, addon.ErrNotLicensed) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("move the accounts: %w", err)
 	}
@@ -70,6 +81,18 @@ func takeAccounts(h addon.Host) error {
 			Msg("[authn] moved the accounts to addon_authn_users and dropped the users table; to go back to an older release, put them back first: " + restoreEnv)
 	}
 	return nil
+}
+
+// sayWayBack adds to err, why the add-on does not run, how a server whose
+// accounts have moved goes on without it. The server logs err, and shows it on
+// the admin page.
+func sayWayBack(h addon.Host, err error) error {
+	moved, e := repository.HasAccounts(h.DB(context.Background()))
+	if e != nil || !moved {
+		return errors.Join(err, e)
+	}
+	return fmt.Errorf("%w. The accounts have moved to the add-on, so only root can sign in until it has a license. To go on without one, start once with "+
+		restoreEnv+"=true, which puts them back, then start with the add-on off", err)
 }
 
 // giveBack puts the accounts back in the server's table and ends the process.

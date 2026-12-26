@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
@@ -109,15 +111,95 @@ func TestTheAccountsMove(t *testing.T) {
 	})
 }
 
-// Without a license the accounts stay where they are.
-func TestNotLicensedMovesNothing(t *testing.T) {
+// Without a license, or with one that has ended, though it runs a few days on,
+// the accounts stay where they are, and the add-on does not run.
+func TestTheAccountsMoveOnlyWithAValidLicense(t *testing.T) {
 	s := serve(t, nil, nil)
 	s.AddUser(7, "Ada")
 	s.putBack()
-	fakeCover(t, map[string]license.License{})
-	if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, addon.ErrNotLicensed) || !s.hasUsers() || len(s.accounts()) != 0 {
-		t.Errorf("%v; the accounts are %v", err, s.accounts())
+	ended := map[string]license.License{"": {ExpiresAt: time.Now().Add(-time.Hour)}}
+	key := func(h addon.Host) addon.Host { h.LicenseKey = "a-key"; return h }
+	for want, good := range map[string]map[string]license.License{
+		license.ErrNotThisServer.Error(): {}, ErrEnded.Error(): {"a-key": ended[""]},
+	} {
+		fakeCover(t, good)
+		_, err := AddOn.Build(key(s.Host("authn")))
+		if !errors.Is(err, addon.ErrNotLicensed) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), restoreEnv) {
+			t.Errorf("%v, want %s", err, want)
+		}
+		if !s.hasUsers() || len(s.accounts()) != 0 {
+			t.Errorf("%s: the accounts are %v", want, s.accounts())
+		}
 	}
+	// Once it is renewed they move; and then an ended one changes nothing,
+	// also when an older release left its empty table.
+	fakeCover(t, nil)
+	if _, err := AddOn.Build(key(s.Host("authn"))); err != nil || s.hasUsers() || len(s.accounts()) != 1 {
+		t.Fatalf("%v; the accounts are %v", err, s.accounts())
+	}
+	fakeCover(t, map[string]license.License{"a-key": ended[""]})
+	for range 2 {
+		if parts, err := AddOn.Build(key(s.Host("authn"))); err != nil || parts.Accounts == nil || s.hasUsers() || len(s.accounts()) != 1 {
+			t.Errorf("%v; the accounts are %v", err, s.accounts())
+		}
+		s.makeUsers()
+	}
+	must(t, s.DB().Exec("DROP TABLE users").Error)
+	// A database that does not answer is an error too.
+	fakeCover(t, map[string]license.License{})
+	h := s.Host("authn")
+	h.DB = func(context.Context) *gorm.DB {
+		db := s.DB().Session(&gorm.Session{})
+		_ = db.AddError(gorm.ErrInvalidDB)
+		return db
+	}
+	if _, err := AddOn.Build(h); !errors.Is(err, gorm.ErrInvalidDB) || !errors.Is(err, addon.ErrNotLicensed) {
+		t.Errorf("with no database: %v", err)
+	}
+}
+
+// adminPage is what the admin's config page is told.
+func (s *site) adminPage() string {
+	s.t.Helper()
+	b := s.browser()
+	res, err := b.Post(origin+"/auth/admin/login", "application/json", strings.NewReader(`{"rootToken":"root-token"}`))
+	must(s.t, err)
+	status, body, _ := b.open(origin + "/admin/v1/configurations")
+	if res.StatusCode != http.StatusOK || status != http.StatusOK {
+		s.t.Fatalf("the admin's sign-in is answered %d, and the page %d %s", res.StatusCode, status, body)
+	}
+	return body
+}
+
+// When its license has ended after the move, the log and the admin's page say
+// how to go on without one, and those steps bring everyone back.
+func TestTheWayBackWithoutALicense(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.config["auth"] = providersYAML + "rootAccessToken: root-token\n"
+		st.start("licensed", true, func(t *testing.T, s *site) { s.AddUser(7, "Ada") })
+		st.t.Run("ended", func(t *testing.T) {
+			on := maps.Clone(st.config)
+			on["authn"] = "enabled: true"
+			s := serve(t, on, func(*addon.Host) { fakeCover(t, map[string]license.License{}) })
+			inLog := slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
+				text, _ := l["error"].(string)
+				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start with the add-on off")
+			})
+			if page := s.adminPage(); !inLog || !strings.Contains(page, restoreEnv+"=true") {
+				t.Errorf("in the log: %v; the admin's page says %s", inLog, page)
+			}
+			s.putBack() // what the first of the steps does
+			s.forgetBlock()
+		})
+		st.start("off", false, func(t *testing.T, s *site) {
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+				t.Errorf("Ada is answered %d %s", status, body)
+			}
+			if strings.Contains(s.adminPage(), restoreEnv) {
+				t.Error("the admin's page still names the way back")
+			}
+		})
+	})
 }
 
 // People an older release signed up after the move stop the start.

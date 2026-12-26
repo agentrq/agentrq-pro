@@ -34,18 +34,21 @@ func CheckNew(tx *gorm.DB, id int64) error {
 	if id == addon.RootAccountID {
 		return nil
 	}
-	has := func(q *gorm.DB) (bool, error) {
-		var ids []int64
-		err := q.Limit(1).Pluck("id", &ids).Error
-		return len(ids) > 0, err
-	}
-	if itself, err := has(tx.Model(&model.Account{}).Where("id = ?", id)); err != nil || itself {
+	if itself, err := HasAccounts(tx.Where("id = ?", id)); err != nil || itself {
 		return err
 	}
-	if others, err := has(tx.Model(&model.Account{})); err != nil || !others {
+	if others, err := HasAccounts(tx); err != nil || !others {
 		return err
 	}
 	return ErrAccountsElsewhere
+}
+
+// HasAccounts is whether the add-on's table has an account that q finds: any,
+// once the accounts have moved there.
+func HasAccounts(q *gorm.DB) (bool, error) {
+	var ids []int64
+	err := q.Model(&model.Account{}).Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
 }
 
 func active(db *gorm.DB) *gorm.DB {
