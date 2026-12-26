@@ -43,7 +43,7 @@ func (f *fake) Delete(_ context.Context, kind string) error {
 
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All."}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""}}]}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)
 	down := errors.New("the database's address")

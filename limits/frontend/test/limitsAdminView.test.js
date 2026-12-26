@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-/** The admins' Limits page: the system defaults, read, added, changed and removed. */
+/** The admins' Limits page: every limit by its category, read, set, changed and emptied. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h } from 'vue'
@@ -11,10 +11,11 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
 
 const DEFAULTS = '/admin/v1/addons/limits/defaults'
+const running = { title: 'Agents and machines', help: 'What runs.' }
 const kinds = [
-  { key: 'agents', label: 'Active agents', help: 'Agents on a machine.' },
-  { key: 'machines', label: 'Machines', help: 'Machines connected.' },
-  { key: 'others', label: 'Others', help: 'All others.' },
+  { key: 'agents', label: 'Active agents', help: 'Agents on a machine.', category: running },
+  { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
+  { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
 ]
 const { toasts } = useToasts()
 const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
@@ -76,71 +77,67 @@ const save = async () => {
   one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
   await settled()
 }
-const key = async (name, on = document.activeElement) => {
-  const e = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })
-  on.dispatchEvent(e)
-  await settled()
-  return e
-}
-const add = async (label) => {
-  await click(one('limit-add'))
-  await click(all('limit-option').find((o) => o.textContent === label))
-}
+const button = (name) => [...page.querySelectorAll('button')].find((b) => b.textContent.trim() === name)
 
 describe('the Limits page', () => {
-  it('says that nothing is limited while no limit is set', async () => {
+  it('shows every limit under its category, in the order of the server, an empty field for each that is not set', async () => {
+    defaults = [{ kind: 'others', value: '4' }, { kind: 'machines', value: 'unlimited' }]
     await open()
     expect(calls).toEqual(['GET'])
-    expect(one('limits-empty').textContent).toContain('No limits')
-    expect(one('limits-save').disabled).toBe(true)
-    expect(one('limits-cancel').disabled).toBe(true)
+    expect(all('limit-category').map((c) => [c.querySelector('legend').textContent, c.querySelector('p').textContent, c.querySelectorAll('input').length]))
+      .toEqual([['Agents and machines', 'What runs.', 2], ['More', 'The rest.', 1]])
+    expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others=4'])
+    expect(all('limit-row').map((r) => r.querySelector('input').placeholder)).toEqual(['Unlimited', 'Unlimited', 'Unlimited'])
+    expect([...page.querySelectorAll('[data-test=limits-panel] button')].map((b) => [b.textContent, b.disabled])).toEqual([['Cancel', true], ['Save', true]])
   })
 
-  it('shows the limits set, in the order of their kinds, unlimited as an empty field', async () => {
-    defaults = [{ kind: 'machines', value: 'unlimited' }, { kind: 'agents', value: '20' }]
+  it('saves only what changed: a number is set, an emptied field is no limit', async () => {
+    defaults = [{ kind: 'machines', value: '3' }, { kind: 'others', value: '1' }]
     await open()
-    expect(rows()).toEqual(['Active agents=20', 'Machines='])
-    expect(one('limit-machines').placeholder).toBe('Unlimited')
-    expect(one('limits-empty')).toBeUndefined()
-  })
-
-  it('adds a limit, which is asked for at once and saved with Save', async () => {
-    defaults = [{ kind: 'machines', value: '3' }]
-    await open()
-    await add('Active agents')
-    expect(rows()).toEqual(['Active agents=', 'Machines=3'])
-    expect(document.activeElement).toBe(one('limit-agents'))
-    expect(calls).toEqual(['GET'])
     await type('agents', ' 7 ')
+    await type('machines', '')
     await save()
-    expect(calls).toEqual(['GET', 'PUT agents 7'])
-    expect(rows()).toEqual(['Active agents=7', 'Machines=3'])
+    expect(calls).toEqual(['GET', 'PUT agents 7', 'DELETE machines'])
+    expect(rows()).toEqual(['Active agents=7', 'Machines=', 'Others=1'])
     expect(one('limits-save').disabled).toBe(true)
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(toasts.value.map((t) => t.message)).toEqual(['Limits saved. They count from now on.'])
   })
 
-  it('saves only what changed: an emptied field as unlimited, a removed limit as gone', async () => {
-    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '3' }, { kind: 'others', value: '1' }]
-    await open()
-    await type('agents', '')
-    await click(all('limit-remove')[1])
-    expect(document.activeElement).toBe(one('limit-others'))
-    await save()
-    expect(calls).toEqual(['GET', 'DELETE machines', 'PUT agents unlimited'])
-    expect(rows()).toEqual(['Active agents=', 'Others=1'])
-  })
-
-  it('keeps the focus in the panel once the last limit is removed, and brings all back with Cancel', async () => {
+  it('brings all back with Cancel, and asks the server nothing', async () => {
     defaults = [{ kind: 'agents', value: '20' }]
     await open()
-    await click(one('limit-remove'))
-    expect(one('limits-empty')).toBeDefined()
-    expect(document.activeElement).toBe(one('limits-panel'))
+    await type('agents', 'x')
+    await type('machines', '3')
+    await save()
     await click(one('limits-cancel'))
-    expect(rows()).toEqual(['Active agents=20'])
+    expect(rows()).toEqual(['Active agents=20', 'Machines=', 'Others='])
+    expect(all('field-error')).toEqual([])
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(calls).toEqual(['GET'])
+  })
+
+  it('asks before it saves a 0, which allows none, and never again once it is saved', async () => {
+    defaults = [{ kind: 'agents', value: '20' }]
+    await open()
+    await type('agents', '5')
+    await type('machines', '0')
+    await type('others', '00')
+    await save()
+    expect(calls).toEqual(['GET'])
+    expect(document.activeElement).toBe(one('limits-none'))
+    expect(one('limits-none').textContent).toContain('every new one is refused, for every organization: Machines, Others.')
+    await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    expect(one('limits-none')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limit-machines'))
+    await type('others', '')
+    await save()
+    await click(button('Allow none'))
+    expect(one('limits-none')).toBeUndefined()
+    expect(calls).toEqual(['GET', 'PUT agents 5', 'PUT machines 0'])
+    await type('agents', '6')
+    await save()
+    expect(calls.at(-1)).toBe('PUT agents 6')
   })
 
   it.each(['three', '-1', '1.5', '1000001'])('refuses %s at its field, and asks the server nothing', async (value) => {
@@ -170,7 +167,7 @@ describe('the Limits page', () => {
     answer = null
     await save()
     expect(calls).toEqual(['GET', 'PUT agents 5', 'PUT machines 4', 'PUT machines 4'])
-    expect(rows()).toEqual(['Active agents=5', 'Machines=4'])
+    expect(rows()).toEqual(['Active agents=5', 'Machines=4', 'Others='])
   })
 
   it('leaves what another admin set in the meantime alone, also when it saves the rest again', async () => {
@@ -188,13 +185,13 @@ describe('the Limits page', () => {
     expect(rows()).toEqual(['Active agents=5', 'Machines=3', 'Others=2'])
   })
 
-  it('says it at the top when a limit could not be removed, and keeps the change', async () => {
+  it('says it at the field when a limit could not be removed, and keeps the change', async () => {
     defaults = [{ kind: 'agents', value: '20' }]
     await open()
     answer = () => json({ error: { message: 'internal server error' } }, 500)
-    await click(one('limit-remove'))
+    await type('agents', '')
     await save()
-    expect(one('limits-error').textContent.trim()).toBe('Failed to remove the limit')
+    expect(one('field-error').textContent).toBe('Failed to remove the limit')
     expect(one('limits-save').disabled).toBe(false)
   })
 
@@ -202,12 +199,11 @@ describe('the Limits page', () => {
     answer = () => new Response('<html>', { status: 500 })
     await open()
     expect(one('limits-error').textContent.trim()).toBe('Failed to load the limits')
-    expect(one('limit-add').disabled).toBe(true)
-    expect(one('limit-add').title).toBe('')
+    expect(one('limits-panel')).toBeUndefined()
     answer = null
     await click(one('limits-retry'))
     expect(one('limits-error')).toBeUndefined()
-    expect(one('limits-empty')).toBeDefined()
+    expect(rows()).toHaveLength(3)
   })
 
   it('waits while the server is away, and shows the limits once it answers', async () => {
@@ -215,7 +211,7 @@ describe('the Limits page', () => {
     await open()
     expect(page.textContent).toContain('The server is not available right now')
     answer = null
-    await vi.waitFor(() => expect(one('limits-empty')).toBeDefined(), 3000)
+    await vi.waitFor(() => expect(rows()).toHaveLength(3), 3000)
     expect(calls).toEqual(['GET', 'GET'])
   })
 
@@ -223,75 +219,13 @@ describe('the Limits page', () => {
     const signedOut = () => json({}, 401)
     for (const act of [
       async () => { answer = signedOut; await open() },
-      async () => { await open(); answer = signedOut; await add('Machines'); await save() },
-      async () => { defaults = [{ kind: 'agents', value: '1' }]; await open(); answer = signedOut; await click(one('limit-remove')); await save() },
+      async () => { await open(); answer = signedOut; await type('machines', '2'); await save() },
+      async () => { defaults = [{ kind: 'agents', value: '1' }]; await open(); answer = signedOut; await type('agents', ''); await save() },
     ]) {
       app?.unmount()
       answer = null
       await act()
       expect(router.currentRoute.value.path).toBe('/admin/login')
     }
-  })
-})
-
-describe('its Add button', () => {
-  const button = () => one('limit-add')
-  const at = () => document.activeElement.textContent
-
-  it('offers only the limits that are not on the page, and none once all are', async () => {
-    defaults = [{ kind: 'agents', value: '20' }]
-    await open()
-    await click(button())
-    expect(all('limit-option').map((o) => o.textContent)).toEqual(['Machines', 'Others'])
-    await click(all('limit-option')[0])
-    await add('Others')
-    expect(rows()).toEqual(['Active agents=20', 'Machines=', 'Others='])
-    expect(button().disabled).toBe(true)
-    expect(button().title).toBe('Every limit is on the page')
-    await key('ArrowDown', button())
-    expect(one('limit-menu')).toBeUndefined()
-  })
-
-  it('works with the keys', async () => {
-    await open()
-    button().focus()
-    await key('x')
-    expect(one('limit-menu')).toBeUndefined()
-    expect((await key('ArrowDown')).defaultPrevented).toBe(true)
-    expect(button().getAttribute('aria-expanded')).toBe('true')
-    const seen = [at()]
-    for (const k of ['ArrowDown', 'End', 'ArrowDown', 'ArrowUp', 'Home', 'x']) {
-      await key(k)
-      seen.push(at())
-    }
-    expect(seen).toEqual(['Active agents', 'Machines', 'Others', 'Active agents', 'Others', 'Active agents', 'Active agents'])
-    await key('Escape')
-    expect(one('limit-menu')).toBeUndefined()
-    expect(document.activeElement).toBe(button())
-    await key('ArrowDown')
-    await key('Tab')
-    expect(one('limit-menu')).toBeUndefined()
-  })
-
-  it('closes on a second click, on a click elsewhere and as its button scrolls away', async () => {
-    await open()
-    await click(button())
-    all('limit-option')[1].dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
-    expect(at()).toBe('Machines')
-    one('limit-menu').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    button().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    await settled()
-    expect(one('limit-menu')).toBeDefined()
-    await click(button())
-    expect(one('limit-menu')).toBeUndefined()
-    await click(button())
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    await settled()
-    expect(one('limit-menu')).toBeUndefined()
-    // jsdom lays nothing out: the button is out of sight as soon as it scrolls.
-    await click(button())
-    document.dispatchEvent(new Event('scroll', { bubbles: true }))
-    await settled()
-    expect(one('limit-menu')).toBeUndefined()
   })
 })

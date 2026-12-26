@@ -6,11 +6,18 @@
 package view
 
 type (
+	// Category is the heading a kind is shown under.
+	Category struct {
+		Title string `json:"title"`
+		Help  string `json:"help"`
+	}
+
 	// Kind is a thing that can have a limit.
 	Kind struct {
-		Key   string `json:"key"`
-		Label string `json:"label"`
-		Help  string `json:"help"`
+		Key      string   `json:"key"`
+		Label    string   `json:"label"`
+		Help     string   `json:"help"`
+		Category Category `json:"category"`
 	}
 
 	// Limit is the system default for a kind: a number, or "unlimited".
