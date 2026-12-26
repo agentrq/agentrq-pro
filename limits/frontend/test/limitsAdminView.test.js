@@ -17,7 +17,7 @@ const KINDS = [
   { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
   { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
 ].map((k) => ({ ...k, least: 0, deletes: false }))
-const days = { key: 'days', label: 'Days', help: 'Days kept.', least: 1, deletes: true, category: { title: 'Data', help: 'What is kept.' } }
+const days = { key: 'days', label: 'Days', help: 'Days kept.', unit: 'days', least: 1, deletes: true, category: { title: 'Data', help: 'What is kept.' } }
 const UNCONFIRMED = 'The server could not confirm the save. Save again, or press Cancel to see what is stored.'
 const CHANGED = 'Changed by someone else: reload to see it. Nothing was saved.'
 const { toasts } = useToasts()
@@ -91,7 +91,7 @@ const type = async (kind, value) => {
   await settled()
 }
 const save = async () => {
-  one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
+  one('limits-panel').querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
   await settled()
 }
 const said = () => one('limits-failed')?.textContent
@@ -167,10 +167,30 @@ describe('the Limits page', () => {
     const input = one('limit-machines')
     expect(document.activeElement).toBe(input)
     expect(input.getAttribute('aria-invalid')).toBe('true')
-    const said = document.getElementById(input.getAttribute('aria-describedby').split(' ')[1])
+    const said = document.getElementById(input.getAttribute('aria-describedby').split(' ')[0])
     expect(said.textContent).toBe('Type a whole number from 0 to 1000000 in digits only, or leave it empty for no limit.')
     await type('machines', '4')
     expect(all('field-error')).toEqual([])
+  })
+
+  it('says at each field what is wrong with it once it is left, and links to all of them beside Save', async () => {
+    kinds = [...KINDS, days]
+    await open()
+    await type('machines', 'x')
+    expect(all('field-error'), 'nothing is red while somebody types').toEqual([])
+    one('limit-machines').dispatchEvent(new Event('change'))
+    await settled()
+    expect(all('field-error')).toHaveLength(1)
+    await type('days', '0')
+    await save()
+    expect(calls).toEqual(['GET'])
+    expect(all('field-error')).toHaveLength(2)
+    expect(document.activeElement).toBe(one('limit-machines'))
+    expect(one('wrong-fields').textContent.trim()).toBe('Check: Machines, Days')
+    await click(one('wrong-fields').querySelectorAll('a')[1])
+    expect(document.activeElement).toBe(one('limit-days'))
+    await type('days', '30')
+    expect(one('wrong-fields').textContent.trim()).toBe('Check: Machines')
   })
 
   it('says a refusal of the server beside Save, and keeps what is typed', async () => {
@@ -266,6 +286,8 @@ describe('the Limits page', () => {
     defaults = [{ kind: 'days', value: '30', deletesFrom: new Date(2026, 11, 27, 9, 5).toISOString() }]
     await open()
     expect(one('limit-days-from').textContent).toBe('Deletes from Dec 27, 09:05 AM on. Change it until then, and nothing is lost.')
+    expect(one('limit-days').getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent.trim()))
+      .toEqual(['Days kept.', one('limit-days-from').textContent, 'days'])
     defaults = [{ kind: 'days', value: '30' }]
     await type('agents', '4')
     await save()
@@ -460,7 +482,7 @@ describe('the Limits page', () => {
     ]) {
       let go
       fetch.mockImplementationOnce(() => new Promise((resolve) => { go = () => resolve(json(body, status)) }))
-      one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
+      one('limits-panel').querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
       // Left, and opened again before the answer: the new page's fields are not this one's.
       await router.push('/elsewhere')
       await router.push('/admin/limits')
