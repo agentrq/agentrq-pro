@@ -569,7 +569,16 @@ func TestExpiredTasksLeaveTheirIssueAsItIs(t *testing.T) {
 		if ids, _ := g.r.told.take(); !slices.Equal(ids, []int64{other.ID}) {
 			t.Errorf("told of %v", ids)
 		}
-		// Its tasks cannot be read: the task stays too.
+		// The issue cannot be written: its task stays, on it.
+		failed := errors.New("not written")
+		if err := g.db.Callback().Update().Before("gorm:update").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(failed) }); err != nil {
+			t.Fatal(err)
+		}
+		err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, want.TaskID, pjAlice)
+		_ = g.db.Callback().Update().Remove("test:fail")
+		if got := g.now(t, other.ID); !errors.Is(err, failed) || !reflect.DeepEqual(got, want) || g.taskIssue(want.TaskID) != other.ID {
+			t.Errorf("%v, the issue is %+v, its task on %d", err, got, g.taskIssue(want.TaskID))
+		}
 		if err := leaveExpired(g.db.Table("nothing"), want); err == nil {
 			t.Error("worked out without its tasks")
 		}
