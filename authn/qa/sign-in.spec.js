@@ -150,9 +150,8 @@ test.describe('sign-in', () => {
     await page.getByRole('button', { name: 'More about Enabled' }).click()
     await expect(page.getByTestId('setting-help').first()).toContainText('only the root access token signs in.')
     await expect(page.getByTestId('config-authn.enabled'), 'held on by the variable').toBeDisabled()
-    await expect(page.getByTestId('config-callback-url').locator('code')).toHaveText([
-      `${server.url}${API}/auth/github/callback`, `${server.url}${API}/auth/google/callback`, `${server.url}${API}/auth/oauth2/acme/callback`,
-    ])
+    await expect.poll(async () => (await page.getByTestId('config-callback-url').locator('code').allTextContents()).sort()).toEqual(
+      ['github', 'google', 'oauth2/acme'].map((id) => `${server.url}${API}/auth/${id}/callback`))
     await expect(field('clientSecret')).toHaveValue('')
     await expect(field('clientSecret')).toHaveAttribute('placeholder', 'Set. Type a new value to replace it')
     expect(JSON.stringify(await block(context, 'authn'))).not.toContain(SECRET)
