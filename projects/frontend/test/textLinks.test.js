@@ -42,6 +42,43 @@ function anchors(html) {
 afterEach(() => setTextLinks([]))
 
 describe("the Projects add-on's text links", () => {
+  it('forgets what it read, and reads again at once, for whoever signs in next', async () => {
+    const links = projectTextLinks({ api: fakeApi(), now: () => 0 })
+    // Forgetting before anything was read is harmless.
+    links.forget()
+    setTextLinks(links)
+    await flush()
+    expect(anchors(renderMarkdown('PLT-12'))).toHaveLength(1)
+    links.forget()
+    expect(links[0].resolve(['PLT-12'])).toBeNull()
+    await flush()
+    expect(links[0].resolve(['PLT-12'])).toEqual({ to: '/teams/tm1/issues/PLT-12' })
+  })
+
+  it('drops a read that ends after it forgot, and keeps the one begun since', async () => {
+    const api = fakeApi()
+    const answers = []
+    api.listTeams = vi.fn(() => new Promise((resolve) => answers.push(resolve)))
+    const links = projectTextLinks({ api, now: () => 0 })
+    const [issues, projects] = links
+    const known = () => [issues.resolve(['PLT-12']), projects.resolve(['0kP3aRt7Qwz'])]
+    issues.load(() => {})
+    links.forget()
+    issues.load(() => {})
+    expect(api.listTeams).toHaveBeenCalledTimes(2)
+    answers[0]({ teams: [{ id: 'tm1' }] })
+    await flush()
+    expect(known()).toEqual([null, null])
+    // The read under way is still the one: no third was started.
+    expect(api.listTeams).toHaveBeenCalledTimes(2)
+    answers[1]({ teams: [{ id: 'tm1' }] })
+    await flush()
+    expect(known()).toEqual([
+      { to: '/teams/tm1/issues/PLT-12' },
+      { to: '/teams/tm1/projects/0kP3aRt7Qwz', title: 'Checkout' },
+    ])
+  })
+
   it("links the person's teams' issue keys and projects, every status, and nothing else", async () => {
     const api = fakeApi()
     let clock = 0

@@ -42,6 +42,8 @@ Terraform module ([aws/README.md](aws/README.md)).
   start without one. agentrq-pro's own licence key is optional
   (`--pro-licence-key-file` with `--pro-licence-edition`), but a new server
   lets only root sign in without it ([The new sign-in](#the-new-sign-in)).
+  They count at the server's very first start only. Later, and with an
+  existing database, set the license on `/admin`, License, and restart.
 
 ## One server
 
@@ -79,15 +81,19 @@ To let people sign in with Google, GitHub or your own provider, turn on
 [Sign-in](../authn/README.md)).
 
 Run setup.sh again to change an answer. Your earlier answers and the
-secrets it made are kept, on the volume.
+secrets it made are kept, on the volume. To change the root access token, edit
+`ROOT_ACCESS_TOKEN` in `secrets.env` first, and give a standby a new bundle. The JWT secrets are in the database
+from the first start: change them in the Auth block on `/admin/config`, then
+restart.
 
 ## The new sign-in
 
 A new server is set up with `AGENTRQ_AUTHN_ENABLED=true`, which turns on
 agentrq-pro's [sign-in add-on](../docs/SIGN-IN-UPGRADE.md) at every start, in
-the releases that have it. **It needs a license key** (`--pro-licence-key-file`,
-or the admin's License tab, then a restart): without one, only root can sign
-in. `--sign-in no` leaves it to the admin page.
+the releases that have it. **It needs a license key**: without one, only root can sign
+in. Give it when you set the server up (`--pro-licence-key-file`), or set it on
+the admin's License tab, then restart. A server that has started before takes
+it only on the License tab. `--sign-in no` leaves it to the admin page.
 
 **A server set up before is left as it is.** Its first start with the add-on
 moves every account, so back up the database first and read the
@@ -119,6 +125,10 @@ The follower copies the leader's database (pg_basebackup over TLS, checked
 against the leader's certificate) and then streams every change. Its
 agentrq-rp-pro is installed but not started, because one database serves one
 agentrq-pro.
+
+After you change a secret on the leader, make a new bundle and run `setup.sh`
+with it on the follower: it takes the leader's root access token and JWT
+secret, and makes none of its own.
 
 When the leader is gone for good, run this on the follower:
 
@@ -296,7 +306,9 @@ Keep a copy of `secrets.env` somewhere safe. `WORKSPACE_TOKEN_KEY` encrypts
 agentrq's settings in the database, so a database restored without it cannot
 be read. To run an existing database under this kit, give its secrets with
 `--import-secrets FILE` (`JWT_SECRET`, `WORKSPACE_TOKEN_KEY`,
-`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
+`ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`). A root access token or a
+JWT secret that is agentrq's old default or an example is replaced by a random
+one, and `setup.sh` says so.
 
 ## With no internet access
 

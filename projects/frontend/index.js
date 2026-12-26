@@ -18,10 +18,14 @@ import { projectTeamTools, projectTriggerTools } from './webmcp';
 import { TIMELINE } from './utils/projectGlyphs';
 import { ISSUE_LINK_PATH, PROJECT_LINK_PATH, issueStatusLabel } from './utils/projects';
 import { projectTextLinks } from './composables/useTextLinks';
+import { linkNames } from './composables/useLinkNames';
 import { findTriggerProject, loadTriggerTeams } from './composables/useTriggerProjects';
 import ProjectIcon from './components/projects/ProjectIcon.vue';
 import StatusIcon from './components/projects/StatusIcon.vue';
 import TeamIssueKey from './components/projects/TeamIssueKey.vue';
+
+const names = linkNames();
+const textLinks = projectTextLinks();
 
 export default {
   name: 'projects',
@@ -103,11 +107,21 @@ export default {
     itemPlace: (issue) => issue.projectName,
   }],
 
-  // A link to an issue's page is listed with a task's issues, a project's with its projects.
-  linkPaths: [ISSUE_LINK_PATH, PROJECT_LINK_PATH],
+  // A link to an issue's page is listed with a task's issues, a project's with
+  // its projects, each under its title.
+  linkPaths: [{ ...ISSUE_LINK_PATH, name: names.issue }, { ...PROJECT_LINK_PATH, name: names.project }],
 
   // An issue key or a project's id, written bare, links to its page.
-  textLinks: projectTextLinks(),
+  textLinks,
+
+  // Another person may have signed in on a page that was not reloaded: what
+  // was read for the last one is not theirs to see.
+  shell: {
+    signedIn() {
+      names.forget();
+      textLinks.forget();
+    },
+  },
 
   // An event's trigger may create an issue in a project, in the app's tools.
   webmcp: projectTriggerTools,

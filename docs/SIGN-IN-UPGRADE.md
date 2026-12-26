@@ -49,10 +49,29 @@ the `https` address it should use in the provider's settings on your server.
 
 ## Before you start
 
-**1. A license key.** The add-on runs with any valid AgentRQ Pro license key,
+**1. Set a root access token of your own.** Without one the admin pages stay
+closed: v0.5.0 has no default, and does not take one from an example. Make one
+with `openssl rand -hex 24`, set it as `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in the
+server's `.env`, and make the container again (`docker rm -f agentrq`, then
+your `docker run`). Every admin signs in once more. A server set up with the
+deploy kit's `setup.sh` or the AWS templates has one. If you gave the kit an
+example value, run its `setup.sh` again: it makes a random one, in
+`secrets.env`. With a standby, then make a new bundle on the leader and run
+`setup.sh` with it on the standby ([A hot
+standby](../deploy/README.md#a-hot-standby)), so that both have the same.
+
+**If your JWT secret is an example from a guide,** there is nothing to do
+before: at its first start, v0.5.0 makes new secrets by itself, on every kind of
+server, and the log says so. People then sign in once more, MCP clients connect
+again, and each agent is started again by hand, so choose the time for it. A
+server with a secret of its own notices nothing.
+
+**2. A license key.** The add-on runs with any valid AgentRQ Pro license key,
 on a server under a licensed edition (`polyform-noncommercial` or
-`commercial`). See the admin's License tab. **Turned on without one, only
-root can sign in**, and no account is moved. Root signs in with the root
+`commercial`). See the admin's License tab, and set it there, then restart: a
+server that has started before does not read a key from its environment, or
+from `setup.sh`. **Turned on without one, only root can sign in**, and no
+account is moved. Root signs in with the root
 access token while **Root login enabled** is on in the Auth block; the admin
 pages, at `/admin/login`, take the token either way.
 
@@ -60,7 +79,7 @@ pages, at `/admin/login`, take the token either way.
 has ended before you upgrade. For a license that ends after the accounts have
 moved, see the [sign-in add-on's README](../authn/README.md).
 
-**2. Note the version you run**, in case you go back:
+**3. Note the version you run**, in case you go back:
 
 ```sh
 # The deploy kit: the image tag, such as 0.4.11-rp0.6.5
@@ -70,14 +89,22 @@ sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{{printf "%.7s" (index .Config.Labels "com.agentrq.agentrq.revision")}}' agentrq
 ```
 
-**3. Anything of your own on the `users` table** (a view, a trigger, a foreign
+With AgentRQ's own image, `agentrq/agentrq`, the second command prints its
+version and a dash: the tag is the version alone. If it prints `latest-`, note
+the commit instead:
+
+```sh
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' agentrq
+```
+
+**4. Anything of your own on the `users` table** (a view, a trigger, a foreign
 key, a row policy, a publication, an added column) stops the move, and the log
 names it. Remove it first, and make it again on `addon_authn_users` after the
 move. Indexes and checks you added to `users`, and grants you gave your own
 database users on it, are lost with the table, and nothing warns you: make them
 again on `addon_authn_users`.
 
-**4. Back up the database.** Keep the server's secrets with the backup:
+**5. Back up the database.** Keep the server's secrets with the backup:
 without `WORKSPACE_TOKEN_KEY` the database cannot be read.
 
 ```sh
@@ -132,18 +159,19 @@ sudo ./setup.sh --yes --no-upgrade --sign-in yes && sudo agentrq-rp-pro update  
 ```
 
 A server set up with `--image` naming one version: add `--image` with the new
-one to the first command.
+one to the `setup.sh` command.
 
 Run without `--sign-in`, `setup.sh` leaves an existing server as it is; at a
-terminal, without `--yes`, it asks. With a standby, run the first command on the standby too:
-otherwise a later `promote` starts without the variable, and only root may be
-able to sign in.
+terminal, without `--yes`, it asks. With a standby, run that `setup.sh` command
+on the standby too: otherwise a later `promote` starts without the variable, and
+only root may be able to sign in.
 
 **With no internet access:** load the new [offline
 bundle](../deploy/offline/README.md), then
 `sudo ./setup.sh --yes --no-upgrade --sign-in yes --image docker.io/agentrq/agentrq-rp-pro:<version>`.
 
-**The `agentrq-pro` image**: add `AGENTRQ_AUTHN_ENABLED=true` to `.env`, then
+**The `agentrq-pro` image** (coming from AgentRQ's own, use `agentrq/agentrq-pro`
+in place of `agentrq/agentrq`, with the same settings): add `AGENTRQ_AUTHN_ENABLED=true` to `.env`, then
 pull the new image, stop and remove the old container, and run the new one as
 before.
 
@@ -185,8 +213,8 @@ that has none.
 
 The server answers nothing, and nobody can sign in, until the first start is
 done. It is quick: the add-on's authors measured 100,000 accounts, on SQLite
-and on Postgres, at under a second for the move and about 5 seconds for that
-whole first start. A slow database takes longer.
+and on Postgres, at under a second for the move. That whole first start usually
+takes seconds, longer on a slow server.
 
 Don't stop it. A start stopped during the move has moved nothing, and the next
 one does it again. On AWS, ECS stops a task that is not healthy after about five
@@ -264,12 +292,15 @@ status 0; on any other, nothing has changed, and the log says why. Then:
 **The deploy kit** (with the older version's image tag):
 
 ```sh
+sudo sh -ec '
 cd /srv/agentrq-rp-pro/deploy
-sudo docker compose stop app cert
-sudo docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app
+docker compose stop app cert
+docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app </dev/null
+echo "accounts are back"'
 ```
 
-The log ends: "put the accounts back in the users table". Then, from the kit's
+Paste it as one command. The log ends: "put the accounts back in the users
+table". Go on only when it has then said `accounts are back`, from the kit's
 folder:
 
 ```sh

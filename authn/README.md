@@ -51,7 +51,7 @@ The first start with the add-on on moves every account from the server's `users`
 
 - **Everyone keeps their account**, under the same id, with their workspaces, sessions, agents and tokens. Deleted accounts move too. Root's is part of the server and is not in the table.
 - **It is all or nothing.** Every column of every row is compared before `users` is dropped. On any difference, or when the server is stopped half way, nothing has changed, and the start ends with the reason in the log.
-- **It is quick.** With 100,000 accounts the move took under a second, and that first start about 5, on SQLite and on Postgres. Nobody can sign in during the move.
+- **It is quick.** With 100,000 accounts the move took under a second, on SQLite and on Postgres. That first start usually takes seconds, longer on a slow server. Nobody can sign in during the move.
 - **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then stays off, and the log and the admin config page say why. Renew the key, or turn the add-on off and people sign in as before.
 
 ### Before the upgrade

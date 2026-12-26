@@ -204,7 +204,7 @@ R=$T/leader2
 	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>"$T/leader2.log" || fail "leader2: setup.sh failed"
 D=$R/deploy
 check "leader2: the new sign-in on" sign_in_on "$D"
-check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key'
+check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key\|license: a server'
 check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
 check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
 check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
@@ -238,6 +238,38 @@ check "follower: its own open files, not the leader's" test "$(kv "$D/.env" NOFI
 check "follower: compose reads it" compose_ok "$D"
 check "follower: the leader's new sign-in" sign_in_on "$D"
 refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
+
+# A standby never makes a root token or a JWT secret of its own in place of a
+# refused one, with the bundle of its leader or without.
+as_example() {
+	sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=change-me/; s/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/' "$1/deploy/secrets.env"
+}
+two() { printf '%s %s' "$(kv "$1/deploy/secrets.env" ROOT_ACCESS_TOKEN)" "$(kv "$1/deploy/secrets.env" JWT_SECRET)"; }
+L=$T/example-leader
+R=$T/example-follower
+"$SETUP" --render "$L" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 </dev/null >/dev/null 2>&1 || fail "example-leader: setup.sh failed"
+as_example "$L"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle" 2>/dev/null || fail "example-leader: follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" --addr 10.0.0.12 </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: setup.sh failed"
+check "standby: none of its own for a leader's example" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+check "standby: told to begin on the leader" has "$T/standby.log" 'ROOT_ACCESS_TOKEN and JWT_SECRET: a default or an example.*run this setup.sh on the leader'
+"$SETUP" --render "$L" --yes </dev/null >/dev/null 2>&1 || fail "example-leader: a second run failed"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle2" 2>/dev/null || fail "example-leader: a second follower-bundle failed"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: a run without a bundle failed"
+check "standby: none of its own without a bundle" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: the new bundle failed"
+check "standby: the leader's new ones" test "$(two "$R")" = "$(two "$L")" -a "$(kv "$R/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$(kv "$L/deploy/secrets.env" ROOT_ACCESS_TOKEN)"
+check "standby: nothing more to say" hasnt "$T/standby.log" 'a default or an example'
+sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=one-the-leader-does-not-have/' "$R/deploy/secrets.env"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" </dev/null >/dev/null 2>&1 || fail "example-follower: the old bundle failed"
+check "standby: an old bundle's example does not replace a good one" test "$(kv "$R/deploy/secrets.env" ROOT_ACCESS_TOKEN)" = one-the-leader-does-not-have
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>&1 || fail "example-follower: the new bundle again failed"
+check "standby: one that differs becomes the leader's" test "$(two "$R")" = "$(two "$L")"
+# Promoted, it is the one that serves, so it makes them.
+as_example "$R"
+echo PROMOTED=yes >>"$R/deploy/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "example-follower: a run after promote failed"
+check "promoted: random ones" bash -c "! grep -qi change-me '$R/deploy/secrets.env' '$R/deploy/pro.env'"
 
 # ---- an external database
 R=$T/external
@@ -301,6 +333,55 @@ check "import: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SEC
 check "import: the workspace key kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = 0123456789abcdef0123456789abcdef
 check "import: the region" bash -c "grep -q '^AGENTRQ_RP_REGION=eu$' '$D/rp.env' && grep -q '^AGENTRQ_RP_REGION_HOME=false$' '$D/rp.env'"
 check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
+check "import: a root token of one's own kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = root-from-before
+
+# A root token and a JWT secret agentrq refuses are replaced, once, and it says
+# so without printing them.
+printf 'JWT_SECRET=AgentRQ-Secret-Change-Me\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN= Change-Me \n' >"$T/example.env"
+R=$T/import-example
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: setup.sh failed"
+root1=$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)
+jwt1=$(kv "$D/secrets.env" JWT_SECRET)
+check "import-example: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
+check "import-example: a random JWT secret" test "${#jwt1}" = 48 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$jwt1"
+check "import-example: says so of the root token" has "$T/example.log" 'ROOT_ACCESS_TOKEN was a default or an example'
+check "import-example: and of the JWT secret" has "$T/example.log" 'JWT_SECRET was an example'
+check "import-example: what the server does, and from which version" has "$T/example.log" 'by itself, at its next start on agentrq v0.29.0 or later'
+check "import-example: what people do then" has "$T/example.log" 'people sign in once more, MCP clients connect again, and each agent is started again by hand'
+check "import-example: none printed" bash -c "! grep -qi -e change-me -e '$root1' -e '$jwt1' '$T/example.log'"
+check "import-example: no file keeps the examples" bash -c "! grep -rqi -e change-me '$R'"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: a second run failed"
+check "import-example: not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+check "import-example: nor said again" hasnt "$T/example.log" 'in its place'
+"$SETUP" --render "$R" --yes --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: the same import again failed"
+check "import-example: nor by the same import again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+# Written as compose takes them, they are examples too; a longer one is not.
+n=0
+for v in '"agentrq"' "'change-me'" 'agentrq # ours' '"Change-Me" # ours' '   '; do
+	n=$((n + 1))
+	printf 'JWT_SECRET=%s\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN=%s\n' "$v" "$v" >"$T/quoted.env"
+	"$SETUP" --render "$T/quoted$n" "${common[@]}" --import-secrets "$T/quoted.env" </dev/null >/dev/null 2>&1 || fail "import-example: <$v>: setup.sh failed"
+	root2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)
+	jwt2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET)
+	check "import-example: <$v> replaced" test "${#root2} ${#jwt2}" = "40 48"
+done
+printf 'JWT_SECRET=agentrq-of-my-own\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN="change-me-not"\n' >"$T/own.env"
+"$SETUP" --render "$T/own" "${common[@]}" --import-secrets "$T/own.env" </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: setup.sh failed"
+check "import-own: a short JWT secret: said how to change it" has "$T/own.log" 'JWT_SECRET is short (17 characters)'
+check "import-own: a long one is no matter" hasnt "$T/example.log" 'is short'
+check "import-own: both kept" test "$(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET) $(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = 'agentrq-of-my-own "change-me-not"'
+# A license for a server that has started before goes on its admin page.
+"$SETUP" --render "$T/own" --yes --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: a license failed"
+check "a license for a server set up before: said where it goes" has "$T/own.log" 'license: a server that has started before'
+"$SETUP" --render "$T/import-licence" "${common[@]}" --import-secrets "$T/own.env" --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-licence: setup.sh failed"
+check "import with a license: said where it goes" has "$T/own.log" 'license: a server that has started before'
+check "import with a license: and that the sign-in needs it there" has "$T/own.log" 'until /admin, License, has one'
+# One an older kit imported goes at the next run.
+sed -i 's/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/; s/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=agentrq/' "$D/secrets.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "import-example: a run on an older import failed"
+check "import-example: an older import's root token replaced" test "$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)" != agentrq -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" != agentrq
+check "import-example: and its JWT secret" bash -c "! grep -rqi change-me '$R'"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
 
@@ -426,6 +507,10 @@ refuses "tuning neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x14
 refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETUP" --yes
 
 echo
+# sudo can read the lines pasted after it, and they are then never run: a block
+# in the upgrade guide holds one sudo line, or one command with them all inside.
+check "upgrade guide: no block of two sudo lines" awk '/^```/{n = 0} /^sudo /{if (++n > 1) bad = 1} END{exit bad}' "$HERE/../docs/SIGN-IN-UPGRADE.md"
+
 if [ "$fails" -gt 0 ]; then
 	echo "render-test: $fails failed"
 	exit 1

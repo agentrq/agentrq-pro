@@ -13,7 +13,8 @@
  * The teams' keys and projects are read once the app installs the linkers,
  * and again when a candidate names none of them: a team joined or a project
  * made since. Never more often than `REFRESH_MS`, as most candidates (an id
- * of something else) never will.
+ * of something else) never will. `forget()` drops them all, for the next
+ * person to sign in on a page that was not reloaded.
  */
 import { getTeamIssueKey, listTeams, searchProjects } from '../api';
 import { PROJECT_STATUSES } from '../utils/projects';
@@ -44,7 +45,8 @@ async function teamProjects(teamId, api) {
 }
 
 /**
- * The two linkers, sharing what they know, for the add-on's `textLinks`.
+ * The two linkers, sharing what they know, for the add-on's `textLinks`, with
+ * `forget` beside them.
  *
  * @param {{ api?: object, now?: () => number }} [deps]
  */
@@ -54,8 +56,11 @@ export function projectTextLinks({ api = { getTeamIssueKey, listTeams, searchPro
   let changed = () => {};
   let loadedAt = -Infinity;
   let loading = null;
+  // How often it was all forgotten: a read begun before is the last person's.
+  let forgotten = 0;
 
   async function read() {
+    const asked = forgotten;
     const { teams = [] } = await api.listTeams();
     const keys = new Map();
     const projects = new Map();
@@ -64,6 +69,7 @@ export function projectTextLinks({ api = { getTeamIssueKey, listTeams, searchPro
       if (issueKey) keys.set(issueKey, team.id);
       for (const p of list) projects.set(p.id, { teamId: team.id, name: p.name });
     }));
+    if (asked !== forgotten) return;
     teamByKey = keys;
     projectById = projects;
     changed();
@@ -74,7 +80,8 @@ export function projectTextLinks({ api = { getTeamIssueKey, listTeams, searchPro
   function reload() {
     if (loading || now() - loadedAt < REFRESH_MS) return loading;
     loadedAt = now();
-    loading = read().catch(() => {}).finally(() => { loading = null; });
+    const asked = forgotten;
+    loading = read().catch(() => {}).finally(() => { if (asked === forgotten) loading = null; });
     return loading;
   }
 
@@ -108,5 +115,14 @@ export function projectTextLinks({ api = { getTeamIssueKey, listTeams, searchPro
     },
   };
 
-  return [issues, projects];
+  function forget() {
+    forgotten += 1;
+    teamByKey = new Map();
+    projectById = new Map();
+    loadedAt = -Infinity;
+    loading = null;
+    changed();
+  }
+
+  return Object.assign([issues, projects], { forget });
 }

@@ -60,8 +60,9 @@ DNS must point at the load balancer before it can be issued.
   and `mcp.<domain>`; otherwise point both at the load balancer's DNS name.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
   you have one. **With the sign-in setting `true`, people other than root need
-  it to sign in**: give it here, or set it on the admin's License tab and
-  start a new task.
+  it to sign in**: give it here for a new deployment. For one that has started
+  before, set it on the admin's License tab and start a new task: a key given
+  here is no longer read.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
 task runs exactly what you checked. Copy it into your own ECR if you prefer:
@@ -80,7 +81,7 @@ set it `false` with the new template and image, and `true` only in a later
 deploy**, after an RDS snapshot: its first start moves every account, and ECS
 must not be able to roll back to an older image across it. Read the
 [upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
-need agentrq-pro's license key to sign in with it.
+need agentrq-pro's license key, on the admin's License tab, to sign in with it.
 
 ## CloudFormation
 
@@ -137,9 +138,10 @@ Keep the state in an encrypted backend all the same.
    or `root_access_token_secret_arn`). Read it in the console rather than
    printing it to a terminal.
 3. agentrq keeps its own settings in its database from its first start: from
-   then on, change them on `/admin/config`. Changing the JWT secret, the
-   workspace token key or the root access token in Secrets Manager does
-   nothing.
+   then on, change them on `/admin/config`. Changing the JWT secret in
+   Secrets Manager does nothing. A new root access token there counts from the
+   service's next task. **Never change the workspace token key**: it encrypts
+   those settings, and without it they cannot be read.
 4. To let people sign in with Google, GitHub or your own provider, turn on
    **Authn** on `/admin/config`, then let the service start a new task (see
    [Sign-in](../../authn/README.md)).
