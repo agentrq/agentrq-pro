@@ -118,23 +118,27 @@ watch(view, (v) => {
 // change): a newer one drops the older, so only the latest writes.
 const { read, abandon, waiting } = useServerWait();
 
-// Whether rows were ever read: until then a failure is not an empty list.
-let listed = false;
+// What the last read that came had asked for: an empty list is the answer to
+// that alone, so a read of something else that fails is not an empty list.
+let listedFor = '';
 async function load({ quiet = false } = {}) {
   abandon();
   if (!quiet) loading.value = true;
+  const asked = issueQuery({
+    projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, blocked: blocked.value, q: query.value,
+  });
+  const key = JSON.stringify([props.teamId, asked]);
   try {
-    const rows = await read(() => loadAllIssues(api, props.teamId, issueQuery({
-      projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, blocked: blocked.value, q: query.value,
-    })));
+    const rows = await read(() => loadAllIssues(api, props.teamId, asked));
     // A row the tab saved since this read left is newer than the read's.
     const held = new Map(issues.value.map((i) => [i.id, i]));
     issues.value = rows.map((r) => (held.get(r.id)?.version > r.version ? held.get(r.id) : r));
     failed.value = '';
-    listed = true;
+    listedFor = key;
   } catch (err) {
     // A list on screen stays; a first read that failed says so, with Try again.
-    if (quiet && listed && !failed.value) notifyError(issueProblem(err));
+    const onScreen = listedFor === key || (listedFor && issues.value.length);
+    if (quiet && onScreen && !failed.value) notifyError(issueProblem(err));
     else failed.value = issueProblem(err);
   } finally {
     loading.value = false;

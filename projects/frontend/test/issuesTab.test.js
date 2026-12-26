@@ -504,6 +504,25 @@ describe('IssuesTab while the server is away', () => {
     expect($('[data-test="issues-retry"]')).not.toBeNull();
   });
 
+  it("says the list didn't load when the one empty answer was to another filter", async () => {
+    api.searchIssues.mockResolvedValueOnce(page([])).mockRejectedValue(failure(500, 'broken'));
+    await mount();
+    await emit('IssuesToolbar', 'update:who', 'me');
+
+    expect($('[data-test="issues-retry"]')).not.toBeNull();
+  });
+
+  it('keeps an empty list on screen when the same read fails again', async () => {
+    api.searchIssues.mockResolvedValueOnce(page([])).mockRejectedValue(failure(500, 'broken'));
+    await mount();
+    tab.value.reload();
+    await wait(250);
+    await flush();
+
+    expect($('[data-test="issues-empty"]')).not.toBeNull();
+    expect(toasts()).toEqual(['Broken']);
+  });
+
   it('says so over the rows it has when a filter cannot be read yet, and reads it then', async () => {
     await mount();
     api.searchIssues.mockRejectedValueOnce(away()).mockResolvedValue(page([issue({ title: 'Mine' })]));

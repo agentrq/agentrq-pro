@@ -1639,6 +1639,46 @@ describe('team mode while the server is away', () => {
     expect($('[data-test=share-switch]').disabled).toBe(false);
   });
 
+  const sharing = (props) => defineComponent({
+    setup() {
+      useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+      useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }, { id: 'w2', name: 'web' }];
+      return () => h(WorkspaceSharing, props);
+    },
+  });
+
+  it('keeps the switches held when the shares cannot be read, until they are', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    teamApi.shareWorkspace.mockRejectedValue(conflict());
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
+    await mount(sharing({ workspaceId: 'w1' }));
+    teamApi.listWorkspaceShares.mockRejectedValueOnce(failure(500, 'broken'));
+    await click($('[data-test=share-part-tasks]'));
+
+    expect($$('[role=switch]').map((s) => s.disabled)).not.toContain(false);
+    await click($('[data-test=sharing-retry]'));
+    expect($('[data-test=sharing-unread]')).toBeNull();
+    expect($('[data-test=share-switch]').disabled).toBe(false);
+  });
+
+  it('asks no more whether to stop sharing once another workspace is on screen', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    const at = ref('w1');
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }, { id: 'w2', name: 'web' }];
+        return () => h(WorkspaceSharing, { workspaceId: at.value });
+      },
+    }));
+    await click($('[data-test=share-switch]'));
+    expect(document.body.textContent).toContain('will stop seeing api');
+    at.value = 'w2';
+    await flush();
+
+    expect(document.body.textContent).not.toContain('will stop seeing');
+  });
+
   it("reads which of your workspaces a team sees once your own list can be read", async () => {
     api.fetchWorkspaces.mockRejectedValueOnce(away()).mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
     teamApi.fetchTeamWorkspaces.mockResolvedValue(shared);
