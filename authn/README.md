@@ -22,7 +22,7 @@ It starts with the providers the server has:
 
 Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
 
-**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
+**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. Whoever is signed in at that moment stays so until their session ends. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
 
 ### License key
 
@@ -59,7 +59,7 @@ The first start with the add-on on moves every account from the server's `users`
 1. **Stop every instance**, of the older release or of this one with the add-on off. One left running answers with errors after the move, so don't restart them one at a time.
 2. **Back up the database**: a copy of its files for SQLite, once the server is stopped, or `pg_dump` for Postgres.
 3. If anything of your own reads the `users` table, change it to read `addon_authn_users`. A view, trigger, foreign key, row policy or publication of yours on `users` stops the move, and the log names it: remove it, and make it again on `addon_authn_users` after the move. On SQLite that is any trigger with the word `users` in it. Indexes and checks you added to `users`, and grants you gave your own database users on it, go with it without a word: make them again too.
-4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait.
+4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait. On Postgres, a session that has the `users` table open, such as a dump still running, stops the start after a minute, and the log says how to find it.
 
 **Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
 
