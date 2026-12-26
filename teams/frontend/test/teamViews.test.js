@@ -1203,6 +1203,64 @@ describe('the team settings page while the server is away', () => {
     expect(teamApi.createTeamInvitation.mock.calls.map(([id]) => id)).toEqual(['tm1']);
   });
 
+  it('takes nobody off the next team when a removal there answers late', async () => {
+    let answer;
+    await mount('/teams/tm1/settings', asTeam());
+    teamApi.removeTeamMember.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click(d$$('[data-test=member-remove]')[0]);
+    await click([...document.body.querySelectorAll('button')].filter((b) => text(b) === 'Remove').pop());
+    expect(teamApi.removeTeamMember).toHaveBeenCalledWith('tm1', expect.anything(), 3);
+    await router.push('/teams/tm2/settings');
+    await flush();
+    answer({ version: 4 });
+    await flush();
+
+    expect(d$$('[data-test=member-row]')).toHaveLength(3);
+  });
+
+  it('stays on the next team when leaving the one before answers late', async () => {
+    let answer;
+    await mount('/teams/tm1/settings?tab=danger', asTeam());
+    teamApi.leaveTeam.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click(d$('[data-test=leave]'));
+    await click([...document.body.querySelectorAll('button')].filter((b) => text(b) === 'Leave').pop());
+    await router.push('/teams/tm2/settings');
+    await flush();
+    answer({});
+    await flush();
+
+    expect(here()).toBe('/teams/tm2/settings');
+    expect(store.getTeam('tm1')).toBeFalsy();
+  });
+
+  it("adds no older history of the team before to the next one's", async () => {
+    let answer;
+    const setup = asTeam();
+    teamApi.fetchTeamActivities
+      .mockResolvedValueOnce({ activities: activity(20) })
+      .mockReturnValueOnce(new Promise((r) => { answer = r; }))
+      .mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    await click(d$('[data-test=activity-more]'));
+    await router.push('/teams/tm2/settings?tab=activity');
+    await flush();
+    answer({ activities: activity(2, 20) });
+    await flush();
+
+    expect(d$$('[data-test=activity-row]')).toHaveLength(1);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('forgets a name half typed for the team before', async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    await click(d$('[data-test=team-settings] [data-test=team-rename]'));
+    await type(d$('[data-test=team-rename-input]'), 'Platform');
+    await router.push('/teams/tm2/settings');
+    await flush();
+
+    expect(d$('[data-test=team-rename-input]')).toBe(null);
+  });
+
   it('asks for nothing more once the page is gone, as at a sign-out', async () => {
     const setup = asTeam();
     teamApi.listTeamMembers.mockRejectedValue(away());

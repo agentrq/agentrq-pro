@@ -1647,7 +1647,7 @@ describe('team mode while the server is away', () => {
     },
   });
 
-  it('keeps the switches held when the shares cannot be read, until they are', async () => {
+  it('shows no switch when the shares cannot be read, until they are', async () => {
     teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
     teamApi.shareWorkspace.mockRejectedValue(conflict());
     teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
@@ -1655,7 +1655,8 @@ describe('team mode while the server is away', () => {
     teamApi.listWorkspaceShares.mockRejectedValueOnce(failure(500, 'broken'));
     await click($('[data-test=share-part-tasks]'));
 
-    expect($$('[role=switch]').map((s) => s.disabled)).not.toContain(false);
+    expect($('[data-test=sharing-unread]')).not.toBeNull();
+    expect($$('[role=switch]')).toHaveLength(0);
     await click($('[data-test=sharing-retry]'));
     expect($('[data-test=sharing-unread]')).toBeNull();
     expect($('[data-test=share-switch]').disabled).toBe(false);

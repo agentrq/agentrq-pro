@@ -270,6 +270,8 @@ async function loadActivity(more = false) {
     const fetch = () => fetchTeamActivities(id, { limit: ACTIVITY_PAGE, before });
     // A later page has its button to try again with.
     const res = await (more ? fetch() : readActivity(fetch));
+    // "Show older" answered for a team no longer on screen.
+    if (id !== teamId.value) return;
     const page = res?.activities || [];
     activities.value = more ? [...activities.value, ...page] : page;
     moreActivity.value = page.length === ACTIVITY_PAGE;
@@ -353,8 +355,10 @@ const revoke = (i) => change((v) => revokeTeamInvitation(teamId.value, i.id, v),
 function removeMember() {
   const m = removing.value;
   removing.value = null;
-  return change((v) => removeTeamMember(teamId.value, m.userId, v), () => {
-    members.value = members.value.filter((x) => x.userId !== m.userId);
+  const id = teamId.value;
+  return change((v) => removeTeamMember(id, m.userId, v), () => {
+    // Another team on screen by now may have the same person in it.
+    if (id === teamId.value) members.value = members.value.filter((x) => x.userId !== m.userId);
     notifySuccess(`${m.name || m.email} removed`);
   });
 }
@@ -365,8 +369,10 @@ function goodbye(work, message) {
   const id = teamId.value;
   return change(work, () => {
     store.drop(id);
-    rememberTeam('');
     notifySuccess(message);
+    // Another team opened meanwhile stays open, and stays the one remembered.
+    if (id !== teamId.value) return undefined;
+    rememberTeam('');
     return router.push('/');
   });
 }
