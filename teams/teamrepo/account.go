@@ -92,7 +92,7 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 		}
 	}
 	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID)
+	return out, deleteAccountRows(tx, userID, at)
 }
 
 // removeDeleted takes a deleted account out of a team, and deletes the team
@@ -140,32 +140,35 @@ func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 500).Error
 }
 
+// noteDeleted keeps that the account was deleted at at, unless it is noted
+// already.
+func noteDeleted(tx *gorm.DB, userID int64, at time.Time) error {
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&teammodel.DeletedAccount{UserID: userID, DeletedAt: at}).Error
+}
+
 // deleteAccountRows deletes the rows that name a deleted account, whichever
 // team they are of. The team log's stay, by its id alone, save those of its
-// own things and those of the teams it deleted, which nobody can read.
-func deleteAccountRows(tx *gorm.DB, userID int64) error {
+// own things and those of the teams it deleted, which nobody can read. at is
+// as DeleteAccount's.
+func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) error {
 	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
-	// The addresses it answered its invitations at, until it was deleted, or
-	// for one deleted before Teams noted it, until its last answer there: it
-	// was its own that long, at least.
-	var answered []teammodel.TeamManagementActivity
+	// One deleted before Teams noted it is noted now, so that a later run
+	// spares what was sent to the address since.
+	if err := noteDeleted(tx, userID, at); err != nil {
+		return err
+	}
+	var noted teammodel.DeletedAccount
+	if err := tx.Where("user_id = ?", userID).Take(&noted).Error; err != nil {
+		return err
+	}
+	// The addresses it answered its invitations at, until it was deleted.
+	var answered []string
 	if err := log().Where("actor_user_id = ? AND target_email IS NOT NULL AND action IN ?", userID,
-		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Order("created_at, id").Find(&answered).Error; err != nil {
+		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
 		return err
 	}
-	var deletedAt []time.Time // one at most, its row's
-	if err := tx.Model(&teammodel.DeletedAccount{}).Where("user_id = ?", userID).Pluck("deleted_at", &deletedAt).Error; err != nil {
-		return err
-	}
-	until := map[string]time.Time{}
-	for _, a := range answered {
-		until[*a.TargetEmail] = a.CreatedAt
-		if len(deletedAt) != 0 {
-			until[*a.TargetEmail] = deletedAt[0]
-		}
-	}
-	for email, at := range until {
-		if err := eraseAddress(tx, email, at); err != nil {
+	for _, email := range answered {
+		if err := eraseAddress(tx, email, noted.DeletedAt); err != nil {
 			return err
 		}
 	}

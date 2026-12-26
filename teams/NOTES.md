@@ -73,8 +73,9 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   the host does not say an account was deleted, only leaves it out as it does
   one that is gone, and a hook has no host to ask. The locks, how long an
   address was theirs, and a member's `<id>@deleted` address go by it. An
-  account deleted before the table came has no row there: its workspaces go
-  without the locks, and its address is erased up to its last answer.
+  account deleted before the table came gets its row when it is first cleared:
+  until then its workspaces go without the locks, and its address is erased up
+  to that moment, not to when it was deleted.
 
 ## People (`internal/people`)
 

@@ -387,7 +387,8 @@ func TestDeleteAccountFailsWithItsStatements(t *testing.T) {
 
 // An account deleting itself is noted once, with when, by the server's hook:
 // from then on its members' rows say so. One deleted before Teams noted it
-// has the address it answered at erased up to its last answer there.
+// is noted as it is first cleared: its address goes up to then, and what is
+// sent there since stays when it is cleared again.
 func TestADeletedAccountIsNoted(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
@@ -410,23 +411,37 @@ func TestADeletedAccountIsNoted(t *testing.T) {
 		answered := func(id int64, at time.Time) *teammodel.TeamManagementActivity {
 			return &teammodel.TeamManagementActivity{ID: id, TeamID: 1, ActorUserID: 77, Action: teammodel.TeamActivityInvitationDeclined, TargetEmail: &mail, Details: "{}", CreatedAt: at}
 		}
-		before, since := invitation(8, mail, teamT0.Add(time.Minute)), invitation(9, mail, teamT0.Add(2*time.Hour))
-		before.RevokedAt = &teamT0
-		for _, row := range []any{&before, &since, answered(30, teamT0), answered(31, teamT0.Add(time.Hour))} {
+		clear := func(at time.Time) (left []int64) {
+			t.Helper()
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				_, err := New(nil, noTeamHooks).DeleteAccount(tx, 77, at)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&teammodel.TeamInvitation{}).Where("email = ?", mail).Pluck("id", &left).Error; err != nil {
+				t.Fatal(err)
+			}
+			return left
+		}
+		// Invited again after its last answer, and before it was deleted.
+		again := invitation(8, mail, teamT0.Add(2*time.Hour))
+		asked := answered(31, teamT0.Add(2*time.Hour))
+		asked.ActorUserID, asked.Action = tsBob, teammodel.TeamActivityMemberInvited
+		for _, row := range []any{&again, answered(30, teamT0), asked} {
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			_, err := New(nil, noTeamHooks).DeleteAccount(tx, 77, teamT0.Add(25*time.Hour))
-			return err
-		}); err != nil {
+		if left := clear(teamT0.Add(25 * time.Hour)); len(left) != 0 || countTeamRows(db, &teammodel.TeamManagementActivity{}, "target_email = ?", mail) != 0 {
+			t.Errorf("invitations %v or the log still name the address", left)
+		}
+		since := invitation(9, mail, teamT0.Add(26*time.Hour))
+		if err := db.Create(&since).Error; err != nil {
 			t.Fatal(err)
 		}
-		var left []int64
-		db.Model(&teammodel.TeamInvitation{}).Where("email = ?", mail).Pluck("id", &left)
-		if n := countTeamRows(db, &teammodel.TeamManagementActivity{}, "target_email = ?", mail); n != 0 || !slices.Equal(left, []int64{9}) {
-			t.Errorf("%d activities name the address and invitations %v are left, want none and the one sent since", n, left)
+		if left := clear(teamT0.Add(50 * time.Hour)); !slices.Equal(left, []int64{9}) {
+			t.Errorf("clearing it again left invitations %v, want the one sent since", left)
 		}
 
 		failTeamStatement(t, db, "create", "addon_teams_deleted_accounts", 0)

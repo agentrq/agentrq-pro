@@ -60,7 +60,8 @@ func TestNoSQLNamesTheAccountsTable(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && (slices.Contains([]string{"agentrq", "node_modules"}, d.Name()) || strings.HasPrefix(d.Name(), ".")) {
+			// AgentRQ's own code, and the tests' helpers, which make its accounts.
+			if path != root && (slices.Contains([]string{"agentrq", "node_modules"}, d.Name()) || strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), "test")) {
 				return filepath.SkipDir
 			}
 			return nil

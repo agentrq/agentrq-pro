@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -42,7 +41,7 @@ func Hooks() addon.Hooks {
 			return lockDeleted(tx, userID)
 		},
 		AccountDeleting: func(tx *gorm.DB, userID int64, email string, at time.Time) error {
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&teammodel.DeletedAccount{UserID: userID, DeletedAt: at}).Error; err != nil {
+			if err := noteDeleted(tx, userID, at); err != nil {
 				return err
 			}
 			// The address is still theirs: another instance's clock may run
