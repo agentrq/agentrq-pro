@@ -875,6 +875,8 @@ compose)
 	ps) [ "${2:-}" != -q ] || [ ! -e "$FAKE/env" ] || echo fake-app ;;
 	exec)
 		shift 3
+		# A follower's database, for promote.
+		case "$*" in pg_isready*) exit 0 ;; psql*) echo t && exit 0 ;; esac
 		starts || exit 1
 		[ "$1" != /agentrq-rp ] || exit 0
 		[ "$2" = rekey ] || exit 9
@@ -1083,6 +1085,8 @@ check "rekey resumed on its image: finished" changed "$first"
 # The helper in the AWS guide fails when its task did, or when there was none:
 # the old key comes off the server on its word.
 sed -n '/^rekey_task() {$/,/^}$/p' "$HERE/aws/README.md" >"$T/rekey_task.sh"
+# No comment on a line of it: zsh, pasted into, takes one for more arguments.
+check "AWS guide: the helper pastes into zsh too" hasnt "$T/rekey_task.sh" '[[:space:]]#'
 # aws_task CODE FAILS: one call that goes well, then one whose task ends with
 # CODE, or whose aws subcommand FAILS.
 aws_task() {
@@ -1182,8 +1186,10 @@ check "rekey --skip-unreadable with a standby: finished" changed "$(kv "$lead/de
 # The standby as it is now promoted: its database a copy, and the change there
 # to be finished.
 fresh promoted "$sb"
-echo PROMOTED=yes >>"$D/setup.env"
 printf '%s\n' "$first" >"$FAKE/db"
+ctl promote || fail "promote during a change failed: $(cat "$FAKE/log")"
+check "promote during a change: made the leader" bash -c "grep -qx PROMOTED=yes '$D/setup.env' && grep -qx COMPOSE_PROFILES=follower,app '$D/.env'"
+check "promote during a change: says to finish it" has "$FAKE/log" 'agentrq-rp-pro rekey finishes it'
 check "a standby promoted during a change: reads its database" readable
 ctl rekey --no-standby || fail "rekey on a promoted standby failed: $(cat "$FAKE/log")"
 check "a standby promoted during a change: rekey finishes it" bash -c "[ \"\$(cat '$FAKE/db')\" = '$next' ] && ! grep -q OTHER_KEY '$D/pro.env' '$D/secrets.env'"

@@ -368,7 +368,7 @@ rekey() {
 		[ "$stage" = changed ] || has_rekey "$(image)" ||
 			die "the image in $DIR/.env cannot change a key: go to agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image), then run rekey again"
 		# A server that is down gets the image in .env: that may be the repair.
-		[ "$stage" = changed ] || ! healthy || on_image
+		! healthy || on_image
 		# --skip-unreadable given now, for the runs after this one too.
 		save "$stage"
 	else
@@ -449,7 +449,9 @@ update)
 health) dc exec -T app /agentrq-rp health ;;
 rekey) rekey "$@" ;;
 # For setup.sh on a standby: the image a promotion starts has to read two keys.
-can-rekey) has_rekey "$(image)" ;;
+can-rekey)
+	has_rekey "$(image)" || die "$(image) cannot change a key: it is older than agentrq-pro v0.7.0"
+	;;
 db-roles)
 	[ "$(role)" = leader ] || die "db-roles is the leader's"
 	db_roles

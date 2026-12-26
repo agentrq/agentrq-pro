@@ -239,14 +239,13 @@ subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task
 key=$(out key_secret) earlier=$(out earlier_key_secret)
 ```
 
-Then, for both:
+Then, for both. `rekey_task` runs one task and shows what it said, and it fails
+when the task did, or when there was none; `$task` is the last one's name.
 
 ```sh
 steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
-# rekey_task '["rekey","--check"]': one task and what it said; it fails when the
-# task did
 rekey_task() {
-  local task code= # nothing left of an earlier call: no code, no success
+  local code=
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
     --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
