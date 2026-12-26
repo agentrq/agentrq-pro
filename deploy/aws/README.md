@@ -60,8 +60,9 @@ DNS must point at the load balancer before it can be issued.
   and `mcp.<domain>`; otherwise point both at the load balancer's DNS name.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
   you have one. **With the sign-in setting `true`, people other than root need
-  it to sign in**: give it here, or set it on the admin's License tab and
-  start a new task.
+  it to sign in**: give it here for a new deployment. For one that has started
+  before, set it on the admin's License tab and start a new task: a key given
+  here is no longer read.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
 task runs exactly what you checked. Copy it into your own ECR if you prefer:
@@ -80,7 +81,7 @@ set it `false` with the new template and image, and `true` only in a later
 deploy**, after an RDS snapshot: its first start moves every account, and ECS
 must not be able to roll back to an older image across it. Read the
 [upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
-need agentrq-pro's license key to sign in with it.
+need agentrq-pro's license key, on the admin's License tab, to sign in with it.
 
 ## CloudFormation
 

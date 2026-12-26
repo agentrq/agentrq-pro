@@ -53,13 +53,17 @@ the `https` address it should use in the provider's settings on your server.
 closed: v0.5.0 has no default, and does not take one from an example. Make one
 with `openssl rand -hex 24`, set it as `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` in the
 server's `.env`, and make the container again (`docker rm -f agentrq`, then
-your `docker run`). Every admin signs in once more. A server set up with
-`setup.sh` or the AWS templates has one, unless you gave it an example value.
+your `docker run`). Every admin signs in once more. A server set up with the
+deploy kit's `setup.sh` or the AWS templates has one. If you gave the kit an
+example value, run its `setup.sh` again: it makes a random one, in
+`secrets.env`.
 
 **2. A license key.** The add-on runs with any valid AgentRQ Pro license key,
 on a server under a licensed edition (`polyform-noncommercial` or
-`commercial`). See the admin's License tab. **Turned on without one, only
-root can sign in**, and no account is moved. Root signs in with the root
+`commercial`). See the admin's License tab, and set it there, then restart: a
+server that has started before does not read a key from its environment, or
+from `setup.sh`. **Turned on without one, only root can sign in**, and no
+account is moved. Root signs in with the root
 access token while **Root login enabled** is on in the Auth block; the admin
 pages, at `/admin/login`, take the token either way.
 
@@ -76,6 +80,9 @@ sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version
 # The agentrq-pro image: the image tag, such as v0.4.11-491d8a0
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{{printf "%.7s" (index .Config.Labels "com.agentrq.agentrq.revision")}}' agentrq
 ```
+
+With AgentRQ's own image, `agentrq/agentrq`, the second command prints its
+version and a dash: the tag is the version alone.
 
 **4. Anything of your own on the `users` table** (a view, a trigger, a foreign
 key, a row policy, a publication, an added column) stops the move, and the log
@@ -150,7 +157,8 @@ only root may be able to sign in.
 bundle](../deploy/offline/README.md), then
 `sudo ./setup.sh --yes --no-upgrade --sign-in yes --image docker.io/agentrq/agentrq-rp-pro:<version>`.
 
-**The `agentrq-pro` image**: add `AGENTRQ_AUTHN_ENABLED=true` to `.env`, then
+**The `agentrq-pro` image** (coming from AgentRQ's own, use `agentrq/agentrq-pro`
+in place of `agentrq/agentrq`, with the same settings): add `AGENTRQ_AUTHN_ENABLED=true` to `.env`, then
 pull the new image, stop and remove the old container, and run the new one as
 before.
 

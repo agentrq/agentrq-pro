@@ -65,7 +65,9 @@
 #   --domain D                 the deployment's domain: app.D, mcp.D
 #   --licence-key-file F       the agentrq-rp licence key (needed)
 #   --pro-licence-key-file F   agentrq-pro's licence key, and
-#   --pro-licence-edition E    its edition (both optional)
+#   --pro-licence-edition E    its edition (both optional, and for a server's
+#                              very first start: later, set the licence on
+#                              /admin, License, and restart)
 #   --s3-endpoint URL --s3-region R --s3-bucket B
 #   --s3-access-key-file F --s3-secret-key-file F
 #   --s3-path-style on|off     off for AWS S3; on for an S3-compatible store
@@ -443,12 +445,17 @@ random() {
 	done
 	printf '%s' "${s:0:$1}"
 }
-trim_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
+# as_read VALUE: VALUE as compose hands it to agentrq, without a comment after
+# it, quotes or spaces around it, in lower case.
+as_read() {
+	printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
+		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
+}
 # published_root TOKEN: agentrq refuses TOKEN as the root access token, as its
 # repository has shown it: publishedRootTokens in its security/root_token.go.
 published_root() {
-	case $(trim_lower "$1") in
-	agentrq | agentrq-qa | agentrq-verify | change-me | change-me-root-token | qa-root-token | ... | '<a long random string: it opens the admin pages>') ;;
+	case $(as_read "$1") in
+	"" | agentrq | agentrq-qa | agentrq-verify | change-me | change-me-root-token | qa-root-token | ... | '<a long random string: it opens the admin pages>') ;;
 	*) return 1 ;;
 	esac
 }
@@ -456,7 +463,7 @@ published_root() {
 # security/jwt_secret.go, and what it refuses as a root token.
 published_jwt() {
 	! published_root "$1" || return 0
-	case $(trim_lower "$1") in
+	case $(as_read "$1") in
 	agentrq-secret-change-me | agentrq-qa-jwt-secret | agentrq-verify-jwt-secret | change-me-to-a-long-random-secret | change-me-to-a-long-random-secret-32-chars-min | change-me-to-a-random-secret-at-least-32-chars | use-a-cryptographically-random-string-here) ;;
 	*) return 1 ;;
 	esac
@@ -468,6 +475,11 @@ if [ -n "$(opt import-secrets)" ]; then
 		die "--import-secrets: $f must hold JWT_SECRET and WORKSPACE_TOKEN_KEY"
 	for k in JWT_SECRET WORKSPACE_TOKEN_KEY ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
 		v=$(kv "$f" "$k")
+		# One that is refused does not take the place of one made before.
+		case $k in
+		ROOT_ACCESS_TOKEN) ! published_root "$v" || [ -z "${SEC[$k]}" ] || v= ;;
+		JWT_SECRET) ! published_jwt "$v" || [ -z "${SEC[$k]}" ] || v= ;;
+		esac
 		[ -z "$v" ] || SEC[$k]=$v
 	done
 fi
@@ -596,8 +608,8 @@ if [ -z "$SIGN_IN" ]; then
 	say "sign-in: this server was set up without the new sign-in (AGENTRQ_AUTHN_ENABLED)."
 	say "Its first start with it moves every account, so back up the database first:"
 	backup_first
-	say "It needs a license key: without one, only root can sign in. A key set on"
-	say "/admin, License, counts. Read docs/SIGN-IN-UPGRADE.md before you say yes."
+	say "It needs a license key: without one, only root can sign in. See /admin, License,"
+	say "and set it there. Read docs/SIGN-IN-UPGRADE.md before you say yes."
 	if interactive; then
 		read -r -p "Is the database backed up, and the new sign-in to be turned on (yes, no; Enter: not now): " SIGN_IN
 		case $SIGN_IN in
@@ -1183,12 +1195,16 @@ fi
 rm -rf "$DIR/pgbouncer"
 
 say "wrote $DIR (database: $DB, profiles: $profiles)"
+if [ "$SET_UP_BEFORE" = yes ] && [ -n "$(opt pro-licence-key-file)" ]; then
+	say "license: a server that has started before keeps the license it has, and does not read this one: set it on /admin, License, then restart"
+fi
 if [ "$SIGN_IN" = yes ] && [ "$HAD_SIGN_IN" = no ]; then
 	if [ "$SET_UP_BEFORE" = yes ]; then
 		say "sign-in: turned on (AGENTRQ_AUTHN_ENABLED=true). The first start of a version that has it moves every account: the database is to be backed up before it"
 	fi
-	[ -n "${SEC[PRO_LICENCE_KEY]}" ] ||
-		say "sign-in: it needs a license key: until the server has one (--pro-licence-key-file, or /admin, License, then a restart), only root can sign in"
+	if [ "$SET_UP_BEFORE" = yes ] || [ -z "${SEC[PRO_LICENCE_KEY]}" ]; then
+		say "sign-in: it needs a license key: until /admin, License, has one, set there and followed by a restart, only root can sign in"
+	fi
 elif [ "$SIGN_IN" = no ] && [ "$HAD_SIGN_IN" = yes ]; then
 	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, only root can sign in while the add-on is off"
 fi

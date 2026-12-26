@@ -204,7 +204,7 @@ R=$T/leader2
 	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>"$T/leader2.log" || fail "leader2: setup.sh failed"
 D=$R/deploy
 check "leader2: the new sign-in on" sign_in_on "$D"
-check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key'
+check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key\|license: a server'
 check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
 check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
 check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
@@ -320,6 +320,27 @@ check "import-example: no file keeps the examples" bash -c "! grep -rqi -e chang
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: a second run failed"
 check "import-example: not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
 check "import-example: nor said again" hasnt "$T/example.log" 'in its place'
+"$SETUP" --render "$R" --yes --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: the same import again failed"
+check "import-example: nor by the same import again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+# Written as compose takes them, they are examples too; a longer one is not.
+n=0
+for v in '"agentrq"' "'change-me'" 'agentrq # ours' '"Change-Me" # ours' '   '; do
+	n=$((n + 1))
+	printf 'JWT_SECRET=%s\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN=%s\n' "$v" "$v" >"$T/quoted.env"
+	"$SETUP" --render "$T/quoted$n" "${common[@]}" --import-secrets "$T/quoted.env" </dev/null >/dev/null 2>&1 || fail "import-example: <$v>: setup.sh failed"
+	root2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)
+	jwt2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET)
+	check "import-example: <$v> replaced" test "${#root2} ${#jwt2}" = "40 48"
+done
+printf 'JWT_SECRET=agentrq-of-my-own\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN="change-me-not"\n' >"$T/own.env"
+"$SETUP" --render "$T/own" "${common[@]}" --import-secrets "$T/own.env" </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: setup.sh failed"
+check "import-own: both kept" test "$(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET) $(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = 'agentrq-of-my-own "change-me-not"'
+# A license for a server that has started before goes on its admin page.
+"$SETUP" --render "$T/own" --yes --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: a license failed"
+check "a license for a server set up before: said where it goes" has "$T/own.log" 'license: a server that has started before'
+"$SETUP" --render "$T/import-licence" "${common[@]}" --import-secrets "$T/own.env" --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-licence: setup.sh failed"
+check "import with a license: said where it goes" has "$T/own.log" 'license: a server that has started before'
+check "import with a license: and that the sign-in needs it there" has "$T/own.log" 'until /admin, License, has one'
 # One an older kit imported goes at the next run.
 sed -i 's/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/; s/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=agentrq/' "$D/secrets.env"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "import-example: a run on an older import failed"
