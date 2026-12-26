@@ -13,7 +13,8 @@
  * The teams' keys and projects are read once the app installs the linkers,
  * and again when a candidate names none of them: a team joined or a project
  * made since. Never more often than `REFRESH_MS`, as most candidates (an id
- * of something else) never will.
+ * of something else) never will. `forget()` drops them all, for the next
+ * person to sign in on a page that was not reloaded.
  */
 import { getTeamIssueKey, listTeams, searchProjects } from '../api';
 import { PROJECT_STATUSES } from '../utils/projects';
@@ -44,7 +45,8 @@ async function teamProjects(teamId, api) {
 }
 
 /**
- * The two linkers, sharing what they know, for the add-on's `textLinks`.
+ * The two linkers, sharing what they know, for the add-on's `textLinks`, with
+ * `forget` beside them.
  *
  * @param {{ api?: object, now?: () => number }} [deps]
  */
@@ -108,5 +110,13 @@ export function projectTextLinks({ api = { getTeamIssueKey, listTeams, searchPro
     },
   };
 
-  return [issues, projects];
+  function forget() {
+    teamByKey = new Map();
+    projectById = new Map();
+    loadedAt = -Infinity;
+    loading = null;
+    changed();
+  }
+
+  return Object.assign([issues, projects], { forget });
 }
