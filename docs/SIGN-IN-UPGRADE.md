@@ -56,7 +56,15 @@ server's `.env`, and make the container again (`docker rm -f agentrq`, then
 your `docker run`). Every admin signs in once more. A server set up with the
 deploy kit's `setup.sh` or the AWS templates has one. If you gave the kit an
 example value, run its `setup.sh` again: it makes a random one, in
-`secrets.env`.
+`secrets.env`. With a standby, then make a new bundle on the leader and run
+`setup.sh` with it on the standby ([A hot
+standby](../deploy/README.md#a-hot-standby)), so that both have the same.
+
+**If your JWT secret is an example from a guide,** there is nothing to do
+before: at its first start, v0.5.0 makes new secrets by itself, on every kind of
+server, and the log says so. People then sign in once more, MCP clients connect
+again, and each agent is started again by hand, so choose the time for it. A
+server with a secret of its own notices nothing.
 
 **2. A license key.** The add-on runs with any valid AgentRQ Pro license key,
 on a server under a licensed edition (`polyform-noncommercial` or
@@ -82,7 +90,12 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{
 ```
 
 With AgentRQ's own image, `agentrq/agentrq`, the second command prints its
-version and a dash: the tag is the version alone.
+version and a dash: the tag is the version alone. If it prints `latest-`, note
+the commit instead:
+
+```sh
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' agentrq
+```
 
 **4. Anything of your own on the `users` table** (a view, a trigger, a foreign
 key, a row policy, a publication, an added column) stops the move, and the log

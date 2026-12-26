@@ -468,6 +468,14 @@ published_jwt() {
 	*) return 1 ;;
 	esac
 }
+# refused KEY VALUE: VALUE is one agentrq refuses for KEY.
+refused() {
+	case $1 in
+	ROOT_ACCESS_TOKEN) published_root "$2" ;;
+	JWT_SECRET) published_jwt "$2" ;;
+	*) return 1 ;;
+	esac
+}
 if [ -n "$(opt import-secrets)" ]; then
 	f=$(opt import-secrets)
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
@@ -476,23 +484,39 @@ if [ -n "$(opt import-secrets)" ]; then
 	for k in JWT_SECRET WORKSPACE_TOKEN_KEY ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
 		v=$(kv "$f" "$k")
 		# One that is refused does not take the place of one made before.
-		case $k in
-		ROOT_ACCESS_TOKEN) ! published_root "$v" || [ -z "${SEC[$k]}" ] || v= ;;
-		JWT_SECRET) ! published_jwt "$v" || [ -z "${SEC[$k]}" ] || v= ;;
-		esac
+		! refused "$k" "$v" || [ -z "${SEC[$k]}" ] || v=
 		[ -z "$v" ] || SEC[$k]=$v
 	done
+	v=${SEC[JWT_SECRET]}
+	[ "${#v}" -ge 32 ] || refused JWT_SECRET "$v" ||
+		say "JWT_SECRET is short (${#v} characters). Once the server runs, give both JWT secrets a new value on /admin/config, under Auth, and restart: people sign in once more, MCP clients connect again, and each agent is started again by hand"
 fi
-# Whether imported now, by an earlier run, or in the leader's bundle.
-if [ -n "${SEC[ROOT_ACCESS_TOKEN]}" ] && published_root "${SEC[ROOT_ACCESS_TOKEN]}"; then
+# A standby has the leader's, whatever it had before, and never one of its own:
+# after promote, people open the admin pages with the token they know.
+STANDBY=no
+if [ "$DB" = follower ] && [ "$(saved PROMOTED)" != yes ]; then
+	STANDBY=yes
+	old=
+	for k in ROOT_ACCESS_TOKEN JWT_SECRET; do
+		if [ -n "$BUNDLE_DIR" ]; then
+			v=$(kv "$BUNDLE_DIR/secrets.env" "$k")
+			[ -z "$v" ] || refused "$k" "$v" || SEC[$k]=$v
+		fi
+		! refused "$k" "${SEC[$k]}" || old+=${old:+ and }$k
+	done
+	[ -z "$old" ] ||
+		say "$old: a default or an example, which agentrq refuses. A standby takes the leader's: run this setup.sh on the leader, make a new bundle there (agentrq-rp-pro follower-bundle), and run setup.sh here with --join-bundle-file"
+fi
+# Whether imported now, or by an earlier run.
+if [ "$STANDBY" = no ] && [ -n "${SEC[ROOT_ACCESS_TOKEN]}" ] && refused ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"; then
 	SEC[ROOT_ACCESS_TOKEN]=
 	say "ROOT_ACCESS_TOKEN was a default or an example, which agentrq refuses. A random one is made in its place: sign in at /admin/login with the one in $SECRETS"
 fi
 # agentrq reads this one only for a new database, and keeps its own in there:
-# one that holds an example is replaced by agentrq itself.
-if [ -n "${SEC[JWT_SECRET]}" ] && published_jwt "${SEC[JWT_SECRET]}"; then
+# from v0.29.0 it replaces one that is an example by itself.
+if [ "$STANDBY" = no ] && [ -n "${SEC[JWT_SECRET]}" ] && refused JWT_SECRET "${SEC[JWT_SECRET]}"; then
 	SEC[JWT_SECRET]=
-	say "JWT_SECRET was an example, which agentrq refuses. A random one is made in its place: if the server still used the example, people sign in once more, and agents and MCP clients connect again"
+	say "JWT_SECRET was an example, which agentrq refuses. A random one is made in its place. If the server's database has the example too, the server makes new secrets there by itself, at its next start on agentrq v0.29.0 or later (agentrq-pro v0.5.0): people sign in once more, MCP clients connect again, and each agent is started again by hand"
 fi
 [ -z "${SEC[WORKSPACE_TOKEN_KEY]}" ] || [ "${#SEC[WORKSPACE_TOKEN_KEY]}" -eq 32 ] ||
 	die "WORKSPACE_TOKEN_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[WORKSPACE_TOKEN_KEY]}"

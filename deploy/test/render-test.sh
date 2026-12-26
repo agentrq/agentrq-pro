@@ -239,6 +239,38 @@ check "follower: compose reads it" compose_ok "$D"
 check "follower: the leader's new sign-in" sign_in_on "$D"
 refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
 
+# A standby never makes a root token or a JWT secret of its own in place of a
+# refused one, with the bundle of its leader or without.
+as_example() {
+	sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=change-me/; s/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/' "$1/deploy/secrets.env"
+}
+two() { printf '%s %s' "$(kv "$1/deploy/secrets.env" ROOT_ACCESS_TOKEN)" "$(kv "$1/deploy/secrets.env" JWT_SECRET)"; }
+L=$T/example-leader
+R=$T/example-follower
+"$SETUP" --render "$L" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 </dev/null >/dev/null 2>&1 || fail "example-leader: setup.sh failed"
+as_example "$L"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle" 2>/dev/null || fail "example-leader: follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" --addr 10.0.0.12 </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: setup.sh failed"
+check "standby: none of its own for a leader's example" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+check "standby: told to begin on the leader" has "$T/standby.log" 'ROOT_ACCESS_TOKEN and JWT_SECRET: a default or an example.*run this setup.sh on the leader'
+"$SETUP" --render "$L" --yes </dev/null >/dev/null 2>&1 || fail "example-leader: a second run failed"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle2" 2>/dev/null || fail "example-leader: a second follower-bundle failed"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: a run without a bundle failed"
+check "standby: none of its own without a bundle" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: the new bundle failed"
+check "standby: the leader's new ones" test "$(two "$R")" = "$(two "$L")" -a "$(kv "$R/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$(kv "$L/deploy/secrets.env" ROOT_ACCESS_TOKEN)"
+check "standby: nothing more to say" hasnt "$T/standby.log" 'a default or an example'
+sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=one-the-leader-does-not-have/' "$R/deploy/secrets.env"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" </dev/null >/dev/null 2>&1 || fail "example-follower: the old bundle failed"
+check "standby: an old bundle's example does not replace a good one" test "$(kv "$R/deploy/secrets.env" ROOT_ACCESS_TOKEN)" = one-the-leader-does-not-have
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>&1 || fail "example-follower: the new bundle again failed"
+check "standby: one that differs becomes the leader's" test "$(two "$R")" = "$(two "$L")"
+# Promoted, it is the one that serves, so it makes them.
+as_example "$R"
+echo PROMOTED=yes >>"$R/deploy/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "example-follower: a run after promote failed"
+check "promoted: random ones" bash -c "! grep -qi change-me '$R/deploy/secrets.env' '$R/deploy/pro.env'"
+
 # ---- an external database
 R=$T/external
 "$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test --postgres-port 6432 \
@@ -314,7 +346,9 @@ jwt1=$(kv "$D/secrets.env" JWT_SECRET)
 check "import-example: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
 check "import-example: a random JWT secret" test "${#jwt1}" = 48 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$jwt1"
 check "import-example: says so of the root token" has "$T/example.log" 'ROOT_ACCESS_TOKEN was a default or an example'
-check "import-example: and of the JWT secret" has "$T/example.log" 'people sign in once more'
+check "import-example: and of the JWT secret" has "$T/example.log" 'JWT_SECRET was an example'
+check "import-example: what the server does, and from which version" has "$T/example.log" 'by itself, at its next start on agentrq v0.29.0 or later'
+check "import-example: what people do then" has "$T/example.log" 'people sign in once more, MCP clients connect again, and each agent is started again by hand'
 check "import-example: none printed" bash -c "! grep -qi -e change-me -e '$root1' -e '$jwt1' '$T/example.log'"
 check "import-example: no file keeps the examples" bash -c "! grep -rqi -e change-me '$R'"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: a second run failed"
@@ -334,6 +368,8 @@ for v in '"agentrq"' "'change-me'" 'agentrq # ours' '"Change-Me" # ours' '   '; 
 done
 printf 'JWT_SECRET=agentrq-of-my-own\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN="change-me-not"\n' >"$T/own.env"
 "$SETUP" --render "$T/own" "${common[@]}" --import-secrets "$T/own.env" </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: setup.sh failed"
+check "import-own: a short JWT secret: said how to change it" has "$T/own.log" 'JWT_SECRET is short (17 characters)'
+check "import-own: a long one is no matter" hasnt "$T/example.log" 'is short'
 check "import-own: both kept" test "$(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET) $(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = 'agentrq-of-my-own "change-me-not"'
 # A license for a server that has started before goes on its admin page.
 "$SETUP" --render "$T/own" --yes --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: a license failed"

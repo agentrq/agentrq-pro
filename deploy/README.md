@@ -82,7 +82,7 @@ To let people sign in with Google, GitHub or your own provider, turn on
 
 Run setup.sh again to change an answer. Your earlier answers and the
 secrets it made are kept, on the volume. To change the root access token, edit
-`ROOT_ACCESS_TOKEN` in `secrets.env` first. The JWT secrets are in the database
+`ROOT_ACCESS_TOKEN` in `secrets.env` first, and give a standby a new bundle. The JWT secrets are in the database
 from the first start: change them in the Auth block on `/admin/config`, then
 restart.
 
@@ -125,6 +125,10 @@ The follower copies the leader's database (pg_basebackup over TLS, checked
 against the leader's certificate) and then streams every change. Its
 agentrq-rp-pro is installed but not started, because one database serves one
 agentrq-pro.
+
+After you change a secret on the leader, make a new bundle and run `setup.sh`
+with it on the follower: it takes the leader's root access token and JWT
+secret, and makes none of its own.
 
 When the leader is gone for good, run this on the follower:
 

@@ -9,9 +9,10 @@
  * panel draws the title once it arrives; one listed again after `REFRESH_MS`
  * is read again, for a rename. A page the person cannot read has no name,
  * and nobody sees another's: signing out does not reload the page, so the
- * add-on forgets them all when someone signs in.
+ * add-on forgets them all when someone signs in, and drops the answers still
+ * on their way.
  */
-import { shallowReactive } from 'vue';
+import { shallowReactive, shallowRef } from 'vue';
 import { getIssue, getProject } from '../projectApi';
 
 /** The least time between two reads of one page. */
@@ -26,6 +27,9 @@ export const REFRESH_MS = 5 * 60 * 1000;
 export function linkNames({ api = { getIssue, getProject }, now = Date.now } = {}) {
   const names = shallowReactive(new Map());
   const readAt = new Map();
+  // How often the names were forgotten: an answer to an older count is the
+  // last person's. Reactive, so what is drawn asks again for one dropped.
+  const forgotten = shallowRef(0);
 
   // A page the server refuses or no longer has loses its name; any other
   // failure keeps what was known.
@@ -34,9 +38,13 @@ export function linkNames({ api = { getIssue, getProject }, now = Date.now } = {
   }
 
   function named(page, read) {
+    const asked = forgotten.value;
     if (now() - (readAt.get(page) ?? -Infinity) >= REFRESH_MS) {
       readAt.set(page, now());
-      read().then((name) => names.set(page, name), (err) => failed(page, err));
+      read().then(
+        (name) => { if (asked === forgotten.value) names.set(page, name); },
+        (err) => { if (asked === forgotten.value) failed(page, err); },
+      );
     }
     return names.get(page) ?? '';
   }
@@ -46,8 +54,9 @@ export function linkNames({ api = { getIssue, getProject }, now = Date.now } = {
     issue: ([, teamId, ref]) => named(`${teamId}/${ref}`, async () => (await api.getIssue(teamId, ref)).issue.title),
     project: ([, teamId, projectId]) => named(`${teamId}/${projectId}`, async () => (await api.getProject(teamId, projectId)).project.name),
     forget() {
-      names.clear();
       readAt.clear();
+      forgotten.value += 1;
+      names.clear();
     },
   };
 }
