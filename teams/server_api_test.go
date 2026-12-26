@@ -47,7 +47,7 @@ func TestServer_NoRouteOfTheServersTakesATeamRoute(t *testing.T) {
 	s := serve(t, serving{parts: func(p *addon.Parts) {
 		p.Routes = func(r fiber.Router) {
 			for i, tr := range all {
-				r.Add([]string{tr.Method}, tr.Path, func(c fiber.Ctx) error { return c.SendString(fmt.Sprintf("team route %d", i)) })
+				r.Add([]string{tr.Method}, tr.Path, func(c fiber.Ctx) error { return c.SendString(fmt.Sprintf("team route %d", i)) }).Name(tr.Name)
 			}
 		}
 	}})

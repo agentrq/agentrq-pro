@@ -30,7 +30,7 @@ type OrganizationParams struct {
 // organization. None takes an organization's id: each answers the person's
 // own.
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
-	return func(r fiber.Router) { r.Get("/organization", p.get) }
+	return func(r fiber.Router) { r.Get("/organization", p.get).Name("organization:read") }
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {

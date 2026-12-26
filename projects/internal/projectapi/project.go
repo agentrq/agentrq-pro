@@ -20,18 +20,18 @@ import (
 // a team's does.
 func (h *handler) registerProjectRoutes() {
 	r := h.router.Group("/teams/:teamId/projects")
-	r.Get("", h.searchProjects())
-	r.Post("", h.createProject())
-	r.Get("/:projectId", h.getProject())
-	r.Patch("/:projectId", h.updateProject())
-	r.Delete("/:projectId", h.deleteProject())
-	r.Post("/:projectId/milestones", h.createMilestone())
-	r.Patch("/:projectId/milestones/:milestoneId", h.updateMilestone())
-	r.Delete("/:projectId/milestones/:milestoneId", h.deleteMilestone())
-	r.Post("/:projectId/links", h.addProjectLink())
-	r.Delete("/:projectId/links/:linkId", h.removeProjectLink())
-	r.Post("/:projectId/workspaces", h.addProjectWorkspace())
-	r.Delete("/:projectId/workspaces/:workspaceId", h.removeProjectWorkspace())
+	r.Get("", h.searchProjects()).Name("project:list")
+	r.Post("", h.createProject()).Name("project:create")
+	r.Get("/:projectId", h.getProject()).Name("project:read")
+	r.Patch("/:projectId", h.updateProject()).Name("project:update")
+	r.Delete("/:projectId", h.deleteProject()).Name("project:delete")
+	r.Post("/:projectId/milestones", h.createMilestone()).Name("project_milestone:create")
+	r.Patch("/:projectId/milestones/:milestoneId", h.updateMilestone()).Name("project_milestone:update")
+	r.Delete("/:projectId/milestones/:milestoneId", h.deleteMilestone()).Name("project_milestone:delete")
+	r.Post("/:projectId/links", h.addProjectLink()).Name("project_link:create")
+	r.Delete("/:projectId/links/:linkId", h.removeProjectLink()).Name("project_link:delete")
+	r.Post("/:projectId/workspaces", h.addProjectWorkspace()).Name("project_workspace:create")
+	r.Delete("/:projectId/workspaces/:workspaceId", h.removeProjectWorkspace()).Name("project_workspace:delete")
 }
 
 var (

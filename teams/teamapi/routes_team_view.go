@@ -20,19 +20,19 @@ import (
 // team, and for anything in a workspace the team no longer reads.
 func (h *handler) registerTeamViewRoutes(router fiber.Router) {
 	r := router.Group("/teams/:teamId")
-	r.Get("/workspaces", h.listTeamWorkspaces())
-	r.Get("/tasks", h.listTeamTasks())
-	r.Get("/analytics", h.getTeamStats())
-	r.Get("/tasks/:taskId", h.getTeamTask())
-	r.Get("/tasks/:taskId/attachments/:attachmentId", h.getTeamAttachment())
-	r.Post("/tasks/:taskId/clone", h.cloneTeamTask())
-	r.Get("/pano", h.listTeamPanoDocs())
-	r.Get("/pano/:docId", h.getTeamPanoDoc())
-	r.Get("/pano/:docId/files/:fileId", h.getTeamPanoFile())
-	router.Get("/workspaces/:id/teammate-memories", h.listTeammateMemories())
-	router.Put("/workspaces/:id/teammate-memories/:userId", h.setTeammateMemory())
-	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories", h.listTeammateMemoryNames())
-	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories/:name", h.getTeammateMemory())
+	r.Get("/workspaces", h.listTeamWorkspaces()).Name("team_workspace:list")
+	r.Get("/tasks", h.listTeamTasks()).Name("team_task:list")
+	r.Get("/analytics", h.getTeamStats()).Name("team_stats:read")
+	r.Get("/tasks/:taskId", h.getTeamTask()).Name("team_task:read")
+	r.Get("/tasks/:taskId/attachments/:attachmentId", h.getTeamAttachment()).Name("team_task_attachment:read")
+	r.Post("/tasks/:taskId/clone", h.cloneTeamTask()).Name("team_task:clone")
+	r.Get("/pano", h.listTeamPanoDocs()).Name("team_pano:list")
+	r.Get("/pano/:docId", h.getTeamPanoDoc()).Name("team_pano:read")
+	r.Get("/pano/:docId/files/:fileId", h.getTeamPanoFile()).Name("team_pano_file:read")
+	router.Get("/workspaces/:id/teammate-memories", h.listTeammateMemories()).Name("workspace_teammate_memory:list")
+	router.Put("/workspaces/:id/teammate-memories/:userId", h.setTeammateMemory()).Name("workspace_teammate_memory:update")
+	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories", h.listTeammateMemoryNames()).Name("workspace_teammate_memory:list")
+	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories/:name", h.getTeammateMemory()).Name("workspace_teammate_memory:read")
 }
 
 var (

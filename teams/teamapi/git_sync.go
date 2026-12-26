@@ -76,9 +76,9 @@ func FromSaveTeamGitSyncRequestViewToEntity(ch teamentity.TeamChange, teamWorksp
 // pushed, on GitHub or GitLab.
 func (h *handler) registerTeamGitSyncRoutes(router fiber.Router) {
 	t := router.Group("/teams/:teamId/team-workspaces/:teamWorkspaceId/git-sync")
-	t.Get("", h.getTeamGitSync())
-	t.Put("", h.saveTeamGitSync())
-	t.Delete("", h.deleteTeamGitSync())
+	t.Get("", h.getTeamGitSync()).Name("team_git_sync:read")
+	t.Put("", h.saveTeamGitSync()).Name("team_git_sync:update")
+	t.Delete("", h.deleteTeamGitSync()).Name("team_git_sync:delete")
 }
 
 // getTeamGitSync answers a team workspace's git sync to a member of its
