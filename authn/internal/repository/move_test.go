@@ -606,6 +606,46 @@ func TestTakeAtOnce(t *testing.T) {
 	})
 }
 
+// A session that keeps a table, such as a dump of the database, does not make
+// a move wait for good, either way: it ends with what to do, nothing changed,
+// and goes through once the session is over.
+func TestAMoveGivesUpOnAHeldTable(t *testing.T) {
+	before := tableWait
+	t.Cleanup(func() { tableWait = before })
+	tableWait = 200 * time.Millisecond
+	onEach(t, func(t *testing.T, s *store) {
+		if s.db.Name() != "postgres" {
+			t.Skip("SQLite has one write lock, and a wait of its own")
+		}
+		s.fillUsers(3)
+		for _, way := range []struct {
+			held string
+			move func(Mover) (Moved, error)
+		}{{"users", Mover.Take}, {model.AccountsTable, Mover.GiveBack}} {
+			was, dump := s.tables(), s.again().db.Begin()
+			var n int64
+			s.must(dump.Table(way.held).Count(&n).Error)
+			done := make(chan error, 1)
+			go func() { _, err := way.move(s.mover()); done <- err }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrHeld) || s.tables() != was {
+					t.Errorf("%s held: %v", way.held, err)
+				}
+				s.must(dump.Rollback().Error)
+			case <-time.After(10 * time.Second):
+				t.Errorf("%s held: the move still waits", way.held)
+				s.must(dump.Rollback().Error)
+				<-done
+				continue
+			}
+			if m, err := way.move(s.mover()); err != nil || !m.Done {
+				t.Errorf("%s free again: %+v, %v", way.held, m, err)
+			}
+		}
+	})
+}
+
 // What an older release's instance, which knows no lock, has under way when
 // the move begins is waited for and moved: a sign-up, and a deletion. That
 // holds on a database set to show a transaction one moment, too.
