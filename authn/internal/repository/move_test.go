@@ -250,6 +250,21 @@ func TestAViewNamedUsersIsNoTable(t *testing.T) {
 		if moved, err := HaveMoved(s.db); !moved || err != nil {
 			t.Errorf("moved %v, %v", moved, err)
 		}
+		before := s.dump(model.AccountsTable)
+		if _, err := s.mover().GiveBack(); !errors.Is(err, ErrInUse) || !strings.HasSuffix(err.Error(), "users, by: view users") || s.dump(model.AccountsTable) != before {
+			t.Errorf("put back: %v", err)
+		}
+		// An older release's, with root alone and then with somebody else.
+		s.must(s.db.Exec("DROP VIEW users").Error)
+		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		s.must(s.db.Exec("INSERT INTO users (id, email) VALUES (500, ?)", RootEmail).Error)
+		if moved, err := HaveMoved(s.db); !moved || err != nil {
+			t.Errorf("beside root's: moved %v, %v", moved, err)
+		}
+		s.must(s.db.Exec("INSERT INTO users (id, email) VALUES (501, 'a@example.com')").Error)
+		if _, err := HaveMoved(s.db); !errors.Is(err, ErrBothTables) {
+			t.Errorf("beside somebody's: %v", err)
+		}
 	})
 }
 
@@ -416,20 +431,24 @@ func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
 		}
 		if s.db.Name() == "postgres" {
 			all := map[string][2]string{
-				"policy own":      {"CREATE POLICY own ON " + table + " USING (true)", "DROP POLICY own ON " + table},
-				"publication pub": {"CREATE PUBLICATION pub FOR TABLE " + table, "DROP PUBLICATION pub"},
+				"policy own on " + table:                                 {"CREATE POLICY own ON " + table + " USING (true)", "DROP POLICY own ON " + table},
+				"policy p on addon_authn_organizations":                  {"CREATE POLICY p ON addon_authn_organizations USING (id IN (SELECT id FROM " + table + "))", "DROP POLICY p ON addon_authn_organizations"},
+				"function maker(" + table + ") depends on type " + table: {"CREATE FUNCTION maker(" + table + ") RETURNS int LANGUAGE sql AS 'SELECT 1'", "DROP FUNCTION maker(" + table + ")"},
+				"publication pub":                                        {"CREATE PUBLICATION pub FOR TABLE " + table, "DROP PUBLICATION pub"},
 			}
 			maps.Copy(all, common(table, trigger))
 			return all
 		}
-		return common(table, trigger)
+		all := common(table, trigger)
+		all["view theirs"] = [2]string{"CREATE VIEW theirs AS SELECT of_their_own(email) FROM " + table, "DROP VIEW theirs"}
+		all["trigger far"] = [2]string{"CREATE TRIGGER far AFTER INSERT ON addon_authn_members BEGIN UPDATE OR IGNORE " + table + " SET name = 'x'; END", "DROP TRIGGER far"}
+		return all
 	}
 	onEach(t, func(t *testing.T, s *store) {
 		s.fillUsers(0)
 		// Not on the table, so in nobody's way.
 		s.must(s.db.Exec("CREATE VIEW elsewhere AS SELECT 1 AS users, 2 AS addon_authn_users").Error)
 		if s.db.Name() == "sqlite" {
-			s.must(s.db.Exec("CREATE TRIGGER other AFTER INSERT ON addon_authn_members BEGIN SELECT 'users', 'addon_authn_users'; END").Error)
 			s.must(s.db.Exec("CREATE VIEW broken AS SELECT * FROM nowhere").Error)
 		}
 		for _, way := range []struct {

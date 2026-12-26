@@ -45,12 +45,22 @@ func CheckNew(tx *gorm.DB, id int64) error {
 
 // HaveMoved is whether the accounts are where only the add-on finds them: some
 // are in its table, or the server's is gone, as where only root had one.
+// ErrBothTables when people have accounts in both.
 func HaveMoved(db *gorm.DB) (bool, error) {
 	there, err := hasTable(db, addon.AccountsTable)
 	if err != nil || !there {
 		return err == nil, err
 	}
-	return HasAccounts(db)
+	moved, err := HasAccounts(db)
+	if err != nil || !moved {
+		return false, err
+	}
+	var people int64
+	err = db.Table(addon.AccountsTable).Where("id <> ? AND email <> ?", addon.RootAccountID, RootEmail).Count(&people).Error
+	if people > 0 {
+		err = bothTables(db, people)
+	}
+	return err == nil, err
 }
 
 // HasAccounts is whether the add-on's table has an account that q finds: any,
