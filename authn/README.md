@@ -41,7 +41,7 @@ To go on without a license, turning the add-on off is not enough: this release t
 
 The server's log and the admin config page name these steps too.
 
-The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
+The root access token always signs in to the web app while the add-on is off or not licensed. While it runs, only if **Root login enabled** is on in the Auth block, which is off by default. The admin pages, at `/admin/login`, take the token either way.
 
 While the add-on runs, the login page shows the button of every provider set up, whether **Root login enabled** is on or off.
 
