@@ -582,6 +582,20 @@ echo WORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210 >>"$R/deploy/secrets.e
 bundle "$T/two-keys-bundle"
 refuses "two keys in a bundle" "in the bundle, holds two different keys" join "$T/x18" "$T/two-keys-bundle"
 
+# A standby's database is a copy of the leader's: it takes the leader's key over
+# one of its own, such as an older kit made when its bundle lacked the old name.
+F=$T/key-follower
+sed -i 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=fedcba9876543210fedcba9876543210/' "$F/deploy/secrets.env"
+"$SETUP" --render "$F" --yes </dev/null >/dev/null 2>&1 || fail "key-follower: a run without a bundle failed"
+check "standby: without a bundle, the key it has" both_names "$F/deploy" fedcba9876543210fedcba9876543210
+join "$F" "$T/older-kit-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower: the bundle again failed"
+check "standby: the leader's key over its own" both_names "$F/deploy" "$key"
+# Promoted, its own database is what it reads: its key stays.
+sed -i 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=fedcba9876543210fedcba9876543210/' "$F/deploy/secrets.env"
+echo PROMOTED=yes >>"$F/deploy/setup.env"
+join "$F" "$T/older-kit-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower: a run after promote failed"
+check "promoted: the key it has" both_names "$F/deploy" fedcba9876543210fedcba9876543210
+
 # ---- what it refuses
 refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe
 refuses "no domain with --yes" "--domain is needed" "$SETUP" --render "$T/x1" --yes

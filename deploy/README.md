@@ -127,8 +127,8 @@ agentrq-rp-pro is installed but not started, because one database serves one
 agentrq-pro.
 
 After you change a secret on the leader, make a new bundle and run `setup.sh`
-with it on the follower: it takes the leader's root access token and JWT
-secret, and makes none of its own.
+with it on the follower: it takes the leader's encryption key, root access
+token and JWT secret, and makes none of its own.
 
 When the leader is gone for good, run this on the follower:
 

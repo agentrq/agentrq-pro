@@ -522,6 +522,11 @@ fi
 STANDBY=no
 if [ "$DB" = follower ] && [ "$(saved PROMOTED)" != yes ]; then
 	STANDBY=yes
+	# The key too: the database here is a copy of the leader's.
+	if [ -n "$BUNDLE_DIR" ]; then
+		v=$(key_in "$BUNDLE_DIR/secrets.env" "the leader's secrets.env, in the bundle,")
+		[ -z "$v" ] || SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$v
+	fi
 	old=
 	for k in ROOT_ACCESS_TOKEN JWT_SECRET; do
 		if [ -n "$BUNDLE_DIR" ]; then
