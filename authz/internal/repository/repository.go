@@ -26,12 +26,14 @@ import (
 const attempts = 5
 
 // batch is how many relations one statement writes. After the first fill each
-// is committed by itself: a request about one of its objects waits for it.
+// is committed by itself: a request about one of its objects waits for it, and
+// one that repairs an owner's writes no more of a kind.
 var batch = 5000
 
-// maxRefusals is after how many refused batches of a kind a start gives up on
-// the rest of it.
-const maxRefusals = 100
+// aroundFor is how long a start may spend on writes the database refuses, to
+// go around them: a few milliseconds each for a constraint, and all of it at
+// once when the database is locked.
+var aroundFor = 10 * time.Second
 
 // kind is a type of object: how its relations are stored, and the server's
 // table its rows are in, each with its owner in user_id.
@@ -149,21 +151,17 @@ func (r *repository) RelateOwners(ctx context.Context, t addon.ObjectType, id in
 	if len(owner) == 0 {
 		return 0, ErrNoObject
 	}
-	var created int64
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, k := range kinds {
-			if err := unrelateWrong(tx, k, "object_id IN (SELECT id FROM "+k.table+" WHERE user_id = ?)", owner[0]).Error; err != nil {
-				return err
-			}
-			n, err := relate(tx, k, "o.user_id = ?", owner[0])
-			if err != nil {
-				return err
-			}
-			created += n
-		}
-		return nil
-	})
-	return created, err
+	// The object asked about first, as an owner may have more than a batch. Each
+	// statement by itself: one the database refuses keeps none of the others back.
+	created, err := relate(r.conn(ctx), k, "o.id = ?", id)
+	errs := []error{err}
+	for _, k := range kinds {
+		wrong := unrelateWrong(r.conn(ctx), k, "object_id IN (SELECT id FROM "+k.table+" WHERE user_id = ?)", owner[0])
+		n, err := relate(r.conn(ctx), k, "o.user_id = ?", owner[0])
+		created += n
+		errs = append(errs, wrong.Error, err)
+	}
+	return created, errors.Join(errs...)
 }
 
 func (r *repository) CatchUp(ctx context.Context) (Counts, error) {
@@ -192,7 +190,7 @@ func (r *repository) fill(ctx context.Context) (Counts, error) {
 	var c Counts
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, k := range kinds {
-			if err := settle(tx, k, true, &c); err != nil {
+			if err := settle(tx, k, nil, &c); err != nil {
 				return err
 			}
 		}
@@ -206,16 +204,18 @@ func (r *repository) fill(ctx context.Context) (Counts, error) {
 func (r *repository) repair(ctx context.Context) (Counts, error) {
 	var c Counts
 	var errs []error
+	around := aroundFor
 	for _, k := range kinds {
-		errs = append(errs, settle(r.conn(ctx), k, false, &c))
+		errs = append(errs, settle(r.conn(ctx), k, &around, &c))
 	}
 	return c, errors.Join(errs...)
 }
 
 // settle gives the objects of kind k their organization, and adds to c; ErrCounts
-// when some still have none. A whole fill is in one transaction. It starts with a write, as a transaction on SQLite that read
+// when some still have none. Without around it is part of a whole fill, in one
+// transaction. It starts with a write, as a transaction on SQLite that read
 // first would fail when another one's write lands in between.
-func settle(db *gorm.DB, k kind, whole bool, c *Counts) error {
+func settle(db *gorm.DB, k kind, around *time.Duration, c *Counts) error {
 	wrong := unrelateWrong(db, k, "1 = 1")
 	if wrong.Error != nil {
 		return wrong.Error
@@ -227,9 +227,9 @@ func settle(db *gorm.DB, k kind, whole bool, c *Counts) error {
 	// an object before the count.
 	for pass := 0; pass < attempts && failed == nil; pass++ {
 		var created int64
-		created, failed = relateAll(db, k, whole)
+		created, failed = relateAll(db, k, around)
 		c.Created += created
-		if failed != nil && whole {
+		if failed != nil && around == nil {
 			return failed // Postgres answers nothing more in the transaction
 		}
 		// One statement, which sees one moment: what is made meanwhile is in
@@ -255,11 +255,12 @@ func settle(db *gorm.DB, k kind, whole bool, c *Counts) error {
 // relateAll relates every object of kind k that has no relation, once each in
 // the order of their ids, a batch at a time, and answers how many. A batch the
 // database refuses is halved until the object it refuses is found, which is
-// left; the error is the last refusal. A whole fill ends at the first.
-func relateAll(db *gorm.DB, k kind, whole bool) (created int64, refused error) {
+// left; the error is the last refusal. It ends at the first without around,
+// and else once refusals took that long, which it takes off.
+func relateAll(db *gorm.DB, k kind, around *time.Duration) (created int64, refused error) {
 	after, size := int64(math.MinInt64), batch
 	until := after // where the last batch that was refused at its full size ends
-	for refusals := 0; ; {
+	for {
 		var ids []int64
 		if err := db.Table(k.table+" AS o").Joins("JOIN (?) AS m ON m.id = o.user_id", authn.Memberships(db)).
 			Where("o.id > ? AND NOT EXISTS (SELECT 1 FROM addon_authz_relations AS r WHERE r.object_type = ? AND r.object_id = o.id)", after, k.stored).
@@ -270,10 +271,14 @@ func relateAll(db *gorm.DB, k kind, whole bool) (created int64, refused error) {
 			return created, refused
 		}
 		last := ids[len(ids)-1]
+		began := time.Now()
 		n, err := relate(db, k, "o.id > ? AND o.id <= ?", after, last)
 		if err != nil {
 			refused = err
-			if refusals++; whole || refusals == maxRefusals || writtenMeanwhile(err) {
+			if around == nil {
+				return created, err
+			}
+			if *around -= time.Since(began); *around <= 0 {
 				return created, err
 			}
 			until = max(until, last)
@@ -297,14 +302,15 @@ func writtenMeanwhile(err error) bool {
 }
 
 // relate gives the objects of kind k, o, that where selects and that have no
-// organization their owner's Personal one, in tx, and answers how many. One
-// whose owner has none, as before the sign-in add-on was ever on, is left.
+// organization their owner's Personal one, in tx, a batch at most, and answers
+// how many. One whose owner has none, as before the sign-in add-on was ever on,
+// is left.
 func relate(tx *gorm.DB, k kind, where string, args ...any) (int64, error) {
 	values := append([]any{time.Now().UTC(), k.stored, authn.Memberships(tx), k.stored}, args...)
 	res := tx.Exec(`INSERT INTO addon_authz_relations (created_at, organization_id, object_type, object_id)
 SELECT ?, m.organization_id, ?, o.id FROM `+k.table+` AS o JOIN (?) AS m ON m.id = o.user_id
 WHERE NOT EXISTS (SELECT 1 FROM addon_authz_relations AS r WHERE r.object_type = ? AND r.object_id = o.id) AND `+where+`
-ORDER BY o.id ON CONFLICT DO NOTHING`, values...)
+ORDER BY o.id LIMIT ? ON CONFLICT DO NOTHING`, append(values, batch)...)
 	return res.RowsAffected, res.Error
 }
 

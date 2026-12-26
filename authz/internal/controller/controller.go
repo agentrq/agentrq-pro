@@ -105,12 +105,12 @@ func (c *controller) relate(ctx context.Context, r addon.AuthzRequest) bool {
 	if errors.Is(err, repository.ErrNoObject) {
 		return false
 	}
-	if created == 0 {
+	if created == 0 || err != nil {
 		c.tried.Store(object{r.ObjectType, r.ObjectID}, c.Now())
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).
-			Msg("[authz] an object has no organization and could not be given its owner's: only its owner's organization can open it")
+			Msg("[authz] an object of this one's owner has no organization and could not be given its owner's: only its owner's organization can open it")
 	}
 	if created > 0 {
 		zlog.Info().Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).Int64("created", created).

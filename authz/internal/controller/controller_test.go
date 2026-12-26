@@ -120,14 +120,15 @@ func TestCheck(t *testing.T) {
 // each request, and the log says so as often. Another object is not held back.
 func TestCheckTriesOnceInAWhile(t *testing.T) {
 	for name, c := range map[string]struct {
-		err  error
-		logs int
-	}{"refused": {down, 2}, "dropped": {nil, 0}} {
+		err     error
+		created int64 // the owner's others
+		logs    int
+	}{"refused": {down, 0, 2}, "refused, others not": {down, 2, 4}, "dropped": {nil, 0, 0}} {
 		t.Run(name, func(t *testing.T) {
 			log := logged(t)
 			now := time.Now()
-			f := &fake{memberErr: repository.ErrNoRelation, owners: true, relateErr: c.err}
-			ctl := New(Params{Repository: f, Now: func() time.Time { return now }})
+			f := &fake{memberErr: repository.ErrNoRelation, owners: true, relateErr: c.err, created: c.created}
+			ctl := New(Params{Repository: f, Now: func() time.Time { return now }, Count: func(context.Context, addon.Count) {}})
 			r := addon.AuthzRequest{UserID: 7, ObjectType: addon.ObjectPano, ObjectID: 100}
 			for _, after := range []time.Duration{0, time.Second, retryAfter - 2*time.Second, time.Second} {
 				now = now.Add(after)

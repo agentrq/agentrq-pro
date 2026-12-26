@@ -591,6 +591,8 @@ func refuse(t *testing.T, db *gorm.DB) {
 func TestLaterCatchUpGoesAroundTheOdd(t *testing.T) {
 	smallBatches(t)
 	batch = 8
+	long := aroundFor
+	t.Cleanup(func() { aroundFor = long })
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		_, err := repo(db).CatchUp(ctx)
 		must(t, err)
@@ -607,15 +609,17 @@ func TestLaterCatchUpGoesAroundTheOdd(t *testing.T) {
 		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c != (Counts{Objects: 60, Related: 58, Created: 29}) {
 			t.Errorf("%+v, %v", c, err)
 		}
-		batch = 1
-		for id := range int64(maxRefusals) {
-			must(t, insert(db, kinds[2], id*100+3, ada))
-		}
-		must(t, insert(db, kinds[2], 1e6, ada))
-		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 0 {
+		// The rest of a kind is left once refusals took too long, and that of
+		// every kind after it.
+		aroundFor = time.Nanosecond
+		must(t, insert(db, kinds[0], 1, ada), insert(db, kinds[0], 900, ada), insert(db, kinds[2], 1, ada), insert(db, kinds[2], 903, ada), insert(db, kinds[3], 1, ada))
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 1 {
 			t.Errorf("it did not give up: %+v, %v", c, err)
 		}
-		batch = 8
+		aroundFor = time.Minute
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 3 {
+			t.Errorf("a longer one: %+v, %v", c, err)
+		}
 	})
 }
 
@@ -637,6 +641,28 @@ func TestLaterCatchUpFindsTheOddFast(t *testing.T) {
 		// Seven are refused, 64 down to 1; two before it are not, nor the rest.
 		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 89 || writes > 12 {
 			t.Errorf("%d writes: %+v, %v", writes, c, err)
+		}
+	})
+}
+
+// It is the time of all refusals together that ends a start's way around them,
+// so a locked database does not hold it for long.
+func TestLaterCatchUpGivesUpInAll(t *testing.T) {
+	was, long := batch, aroundFor
+	batch, aroundFor = 1, 200*time.Millisecond
+	t.Cleanup(func() { batch, aroundFor = was, long })
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err)
+		for id := range int64(10) {
+			must(t, insert(db, kinds[0], id*100+3, ada))
+		}
+		must(t, insert(db, kinds[0], 1000, ada))
+		refuse(t, db)
+		must(t, db.Callback().Raw().Before("gorm:raw").Register("authz:slow", func(*gorm.DB) { time.Sleep(25 * time.Millisecond) }))
+		defer func() { _ = db.Callback().Raw().Remove("authz:slow") }()
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 0 {
+			t.Errorf("%+v, %v", c, err)
 		}
 	})
 }
@@ -720,13 +746,27 @@ func TestRelateOwnersRepairs(t *testing.T) {
 			t.Errorf("made %d, %v", n, err)
 		}
 		wantRelations(t, db, "1:100:70", "1:200:70", "2:100:70")
+		// What one statement is refused keeps none of the others back.
+		must(t, insert(db, kinds[0], 201, bob), insert(db, kinds[1], 201, bob))
 		t.Run("the delete fails", func(t *testing.T) {
 			down := errors.New("down")
 			failNth(t, db, "delete", 1, down)
-			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 200); !errors.Is(err, down) {
-				t.Error(err)
+			if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 201); n != 2 || !errors.Is(err, down) {
+				t.Errorf("made %d, %v", n, err)
 			}
+			wantRelations(t, db, "1:100:70", "1:200:70", "1:201:80", "2:100:70", "2:201:80")
 		})
+		// The one asked about is in the first batch, whatever its id.
+		smallBatches(t)
+		for id := range int64(5) {
+			must(t, insert(db, kinds[4], 300+id, ada))
+		}
+		if n, err := repo(db).RelateOwners(ctx, addon.ObjectEvent, 304); n != 3 || err != nil {
+			t.Errorf("made %d, %v", n, err)
+		}
+		if _, err := repo(db).IsMember(ctx, ada, addon.ObjectEvent, 304); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
@@ -764,13 +804,14 @@ func TestReadsFail(t *testing.T) {
 				t.Errorf("%v", err)
 			}
 		})
+		wantRelations(t, db)
 		t.Run("the write", func(t *testing.T) {
 			failNth(t, db, "raw", 2, down)
 			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); !errors.Is(err, down) {
 				t.Errorf("%v", err)
 			}
 		})
-		wantRelations(t, db)
+		wantRelations(t, db, "1:100:70") // by the write before the one that failed
 	})
 }
 
