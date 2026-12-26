@@ -1,0 +1,226 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package authn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/license"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// hasUsers is whether the server's own accounts table is there.
+func (s *site) hasUsers() bool { return s.DB().Migrator().HasTable(addon.AccountsTable) }
+
+// makeUsers makes that table again, as an older release does at its start.
+func (s *site) makeUsers() {
+	s.t.Helper()
+	must(s.t, s.DB().AutoMigrate(&model.ServerAccount{}))
+}
+
+// The first start with the add-on on moves the accounts: a person signs in to
+// the one they had, and a new one gets a new one. With it off again, nobody
+// can but root, and nobody gets a second; on again, everyone is back.
+func TestTheAccountsMove(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		signsInAs := func(t *testing.T, s *site, who person) string {
+			t.Helper()
+			s.who = who
+			b := s.browser()
+			b.signIn("google", "")
+			return b.me().ID
+		}
+		bob := person{email: "bob@example.com", name: "Bob"}
+		st.start("before", false, func(t *testing.T, s *site) {
+			s.addRoot(1)
+			s.AddUser(7, "Ada") // ada@example.com
+		})
+		var bobs string
+		st.start("on", true, func(t *testing.T, s *site) {
+			if s.hasUsers() || !slices.Equal(s.accounts(), []string{ada.email}) {
+				t.Fatalf("the accounts are %v, the users table there: %v", s.accounts(), s.hasUsers())
+			}
+			if id := signsInAs(t, s, ada); id != b62(7) {
+				t.Errorf("Ada is %s now", id)
+			}
+			if bobs = signsInAs(t, s, bob); bobs == "" || bobs == b62(7) {
+				t.Errorf("Bob is %q", bobs)
+			}
+			if !slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
+				text, _ := l["message"].(string)
+				return l["accounts"] == 1.0 && strings.Contains(text, "moved the accounts") && strings.Contains(text, restoreEnv)
+			}) {
+				t.Error("the log does not say the accounts were moved")
+			}
+		})
+		off := func(when string, before func(s *site)) {
+			// Its last start leaves the table for this one.
+			st.start("off, "+when, false, func(t *testing.T, s *site) {
+				for _, who := range []person{ada, bob, {email: "new@example.com"}} {
+					if id := signsInAs(t, s, who); id != "" {
+						t.Errorf("%s is signed in as %s", who.email, id)
+					}
+				}
+				if got := s.accounts(); !slices.Equal(got, []string{ada.email, bob.email}) {
+					t.Errorf("the accounts are %v", got)
+				}
+				before(s)
+			})
+		}
+		off("the table gone", func(s *site) {
+			if s.hasUsers() {
+				s.t.Error("the users table is there again")
+			}
+			s.makeUsers()
+		})
+		// An older release made it again: a sign-up there is refused too.
+		off("the table made again", func(s *site) {
+			var n int64
+			if must(s.t, s.DB().Table("users").Where("id <> 1").Count(&n).Error); n != 0 {
+				s.t.Errorf("%d people have a second account", n)
+			}
+		})
+		st.start("on again", true, func(t *testing.T, s *site) {
+			if signsInAs(t, s, ada) != b62(7) || signsInAs(t, s, bob) != bobs || s.hasUsers() {
+				t.Error("someone is not who they were")
+			}
+			if !slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
+				text, _ := l["message"].(string)
+				return l["level"] == "warn" && strings.Contains(text, "an older release ran")
+			}) {
+				t.Error("the log does not say an older release ran")
+			}
+		})
+	})
+}
+
+// Without a license the accounts stay where they are.
+func TestNotLicensedMovesNothing(t *testing.T) {
+	s := serve(t, nil, nil)
+	s.AddUser(7, "Ada")
+	s.putBack()
+	fakeCover(t, map[string]license.License{})
+	if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, addon.ErrNotLicensed) || !s.hasUsers() || len(s.accounts()) != 0 {
+		t.Errorf("%v; the accounts are %v", err, s.accounts())
+	}
+}
+
+// People an older release signed up after the move stop the start.
+func TestAStartStopsOnPeopleInBothTables(t *testing.T) {
+	s := serve(t, nil, nil)
+	s.AddUser(7, "Ada")
+	s.makeUsers()
+	must(t, s.DB().Exec("INSERT INTO users (id, email) VALUES (8, 'ada@example.com')").Error)
+	if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, repository.ErrBothTables) || !strings.HasSuffix(err.Error(), "[8]") {
+		t.Errorf("%v", err)
+	}
+}
+
+// again opens the server's database a second time.
+func (st *starts) again(t *testing.T) *gorm.DB {
+	t.Helper()
+	var d gorm.Dialector
+	if dsn, ok := st.config["sqlite"]; ok {
+		var file string
+		_, err := fmt.Sscanf(dsn, "dsn: %q", &file)
+		must(t, err)
+		d = sqlite.Open(file)
+	} else {
+		var dsn string
+		_, err := fmt.Sscanf(st.config["postgres"], "enabled: true\ndsn: %q", &dsn)
+		must(t, err)
+		d = postgres.Open(dsn)
+	}
+	db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
+	must(t, err)
+	return db
+}
+
+// The restore command puts the accounts back, root's as the server has it,
+// ends the process, and needs no license; again, it changes nothing.
+func TestTheRestoreCommand(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			s.AddUser(7, "Ada")
+			root, err := s.Host("authn").Users(context.Background(), []int64{1})
+			must(t, err)
+			fakeCover(t, map[string]license.License{})
+			t.Setenv(restoreEnv, "true")
+			ended := exit
+			t.Cleanup(func() { exit = ended })
+			for _, want := range []string{"put the accounts back", "nothing was changed"} {
+				code, log := -1, logged(t)
+				exit = func(c int) { code = c }
+				h, db := s.Host("authn"), st.again(t)
+				h.DB = func(context.Context) *gorm.DB { return db }
+				if _, err := AddOn.Build(h); !errors.Is(err, ErrRestored) || code != 0 || !strings.Contains(log.String(), want) {
+					t.Errorf("%v, ended with %d; logged %s", err, code, log)
+				}
+				if conns, err := db.DB(); err != nil || conns.Ping() == nil {
+					t.Error("the database was left open")
+				}
+				must(t, s.DB().AutoMigrate(AddOn.Models...))
+			}
+			var rows []string
+			must(t, s.DB().Raw("SELECT CONCAT(id, ' ', email, ' ', name) FROM users ORDER BY id").Scan(&rows).Error)
+			if want := []string{"1 " + root[1].Email + " " + root[1].Name, "7 ada@example.com Ada"}; !slices.Equal(rows, want) {
+				t.Errorf("the accounts are %q, want %q", rows, want)
+			}
+			// And one that can't says why, and ends nothing.
+			must(t, s.DB().Exec("INSERT INTO addon_authn_users (id, email) VALUES (9, 'x')").Error)
+			exit = func(int) { t.Error("the process ended") }
+			if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, repository.ErrBothTables) {
+				t.Errorf("with people in both: %v", err)
+			}
+		})
+	})
+}
+
+// The variable that restores turns the add-on on by itself, so that it never
+// starts a server that serves.
+func TestTheRestoreVariable(t *testing.T) {
+	for value, want := range map[string]string{"": enabledEnv, "false": enabledEnv, "0": enabledEnv, "true": restoreEnv, "1": restoreEnv} {
+		if got := turnedOnBy(value); got != want {
+			t.Errorf("%q: the add-on is turned on by %s, want %s", value, got, want)
+		}
+		t.Setenv(restoreEnv, value)
+		if err := AddOn.Check(yamlConfig{}); err != nil {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	t.Setenv(restoreEnv, "yes")
+	if err := AddOn.Check(yamlConfig{}); !errors.Is(err, ErrRestoreEnv) || err.Error() != restoreEnv+" is neither true nor false" {
+		t.Errorf("a misspelled one: %v", err)
+	}
+}
+
+// Every person's requests go on through the move and back, by the id they had.
+func TestASessionOutlivesTheMove(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		works := func(t *testing.T, s *site) {
+			t.Helper()
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+				t.Errorf("Ada is answered %d %s", status, body)
+			}
+		}
+		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); works(t, s) })
+		st.start("moved", true, func(t *testing.T, s *site) { works(t, s); s.putBack() })
+		st.start("put back", false, works)
+		st.start("moved again", true, works)
+	})
+}

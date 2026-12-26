@@ -176,11 +176,11 @@ func (b *browser) me() (u struct{ ID, Email, Name string }) {
 	return u
 }
 
-// accounts are the addresses of the server's accounts, but root's.
+// accounts are the addresses of the add-on's accounts, root's never among them.
 func (s *site) accounts() []string {
 	s.t.Helper()
 	var emails []string
-	if err := s.DB().Raw("SELECT email FROM users WHERE email <> 'root@agentrq.local' ORDER BY id").Scan(&emails).Error; err != nil {
+	if err := s.DB().Raw("SELECT email FROM addon_authn_users ORDER BY id").Scan(&emails).Error; err != nil {
 		s.t.Fatal(err)
 	}
 	return emails

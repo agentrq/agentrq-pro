@@ -25,12 +25,14 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
 // rootEmail is the address the server knows its root account by.
-const rootEmail = "root@agentrq.local"
+const rootEmail = repository.RootEmail
 
 // starts are the starts of one server, one after the other, on one database.
 type starts struct {
@@ -89,6 +91,14 @@ func (st *starts) start(name string, on bool, then func(t *testing.T, s *site)) 
 func (s *site) forgetBlock() {
 	s.t.Helper()
 	must(s.t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'authn'").Error)
+}
+
+// putBack moves the accounts back into the server's own table, as the restore
+// command does, and makes the add-on's again, as the next start does.
+func (s *site) putBack() {
+	s.t.Helper()
+	_, err := mover(s.Host("authn")).GiveBack()
+	must(s.t, err, s.DB().AutoMigrate(&model.Account{}))
 }
 
 // addRoot makes root's account, under id.
@@ -154,8 +164,8 @@ func (s *site) organization(user int64) organization {
 func b62(id int64) string { return monoflake.ID(id).String() }
 
 // An upgrade gives everyone an organization, root too and a deleted account
-// not; another start changes nothing; and an account made while the add-on
-// was off has its own once it is on.
+// not; another start changes nothing; and an account made by an older release,
+// after the accounts were put back for it, has its own once the add-on is on.
 func TestEveryAccountGetsAnOrganization(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		var before []string
@@ -193,6 +203,7 @@ func TestEveryAccountGetsAnOrganization(t *testing.T) {
 				t.Errorf("a second start left %v, want %v", got, before)
 			}
 		})
+		st.start("put back", true, func(_ *testing.T, s *site) { s.putBack() })
 		st.start("off", false, func(t *testing.T, s *site) { s.AddUser(200, "Late"); s.wantOwners("off", want...) })
 		st.start("on again", true, func(t *testing.T, s *site) {
 			s.wantOwners("on again", append(want, 200)...)
@@ -214,7 +225,7 @@ func TestAStartStopsOnAMismatch(t *testing.T) {
 	before := s.organizations()
 	parts, err := AddOn.Build(s.Host("authn"))
 	must(t, err)
-	if err := parts.Start(t.Context()); !errors.Is(err, controller.ErrPersonal) || !strings.Contains(err.Error(), "2 accounts, 2 admins of their own, 1 organizations") {
+	if err := parts.Start(t.Context()); !errors.Is(err, controller.ErrPersonal) || !strings.Contains(err.Error(), "3 accounts, 3 admins of their own, 1 organizations") {
 		t.Errorf("the start says %v", err)
 	}
 	if got := s.organizations(); !slices.Equal(got, before) {
@@ -231,9 +242,10 @@ func TestAFirstSignInMakesAnOrganization(t *testing.T) {
 	callback.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	callback.open(at) // no request after it
 	owners := s.owners()
-	if len(owners) != 1 {
+	if len(owners) != 2 || owners[0] != 1 {
 		t.Fatalf("signed in, the accounts with an organization are %v", owners)
 	}
+	owners = owners[1:] // root's was there
 	first := s.organizations()
 	got := s.organization(owners[0])
 	if got.Name != "Personal" || got.Plan != "free" || len(got.Members) != 1 || got.Members[0] != (struct{ UserID, Name, Email, Role string }{b62(owners[0]), ada.name, ada.email, "admin"}) {
@@ -272,7 +284,7 @@ func TestFirstSignInsAtOnceMakeOneOrganization(t *testing.T) {
 					in[id] = true
 				}
 			}
-			if owners := s.owners(); len(owners) != 1 || len(in) != 1 || !in[b62(owners[0])] {
+			if owners := s.owners(); len(owners) != 2 || len(in) != 1 || !in[b62(owners[1])] {
 				t.Errorf("signed in as %v, with organizations of %v", in, owners)
 			}
 		})
@@ -302,10 +314,10 @@ func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
 	if status, body, _ := b.open(origin + authPath + "user"); status != http.StatusServiceUnavailable {
 		t.Errorf("with no organization, a request answers %d %s", status, body)
 	}
-	s.wantOwners("while it fails")
+	s.wantOwners("while it fails", 1)
 	s.FailDB(nil)
 	var user int64
-	must(t, s.DB().Raw("SELECT id FROM users WHERE email = ?", ada.email).Scan(&user).Error)
+	must(t, s.DB().Raw("SELECT id FROM addon_authn_users WHERE email = ?", ada.email).Scan(&user).Error)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -315,7 +327,7 @@ func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	s.wantOwners("the next requests", user)
+	s.wantOwners("the next requests", 1, user)
 	if who := b.me(); who.ID != b62(user) {
 		t.Errorf("signed in as %+v", who)
 	}
@@ -340,7 +352,7 @@ func TestARequestWithoutAnOrganizationIsRefused(t *testing.T) {
 	if status, _ := s.Call(9, http.MethodGet, "/organization", ""); status != http.StatusUnauthorized {
 		t.Errorf("an account that is not there answers %d", status)
 	}
-	s.wantOwners("after", 7)
+	s.wantOwners("after", 1, 7)
 }
 
 // whoami is an add-on that answers which organization the server says a
@@ -396,30 +408,30 @@ func TestNobodyGetsAnothersOrganization(t *testing.T) {
 	}
 }
 
-// A person who deletes their account takes their organization with them,
-// whether the add-on is on or not, and nobody else's.
+// A person who deletes their account takes their organization with them, and
+// nobody else's: with the add-on on, and off, once the accounts were put back.
 func TestDeletingAnAccountDeletesItsOrganization(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
-		st.start("before", true, func(t *testing.T, s *site) {
+		remove := func(t *testing.T, s *site, user int64, left ...int64) {
+			t.Helper()
+			if status, body := s.Call(user, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+				t.Fatalf("deleting the account answers %d %s", status, body)
+			}
+			for end := time.Now().Add(10 * time.Second); len(s.owners()) > len(left) && time.Now().Before(end); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			s.wantOwners("deleted", left...)
+		}
+		st.start("on", true, func(t *testing.T, s *site) {
 			for id, name := range map[int64]string{7: "Ada", 8: "Bob", 9: "Cy"} {
 				s.AddUser(id, name)
 				s.organization(id)
 			}
+			remove(t, s, 7, 1, 8, 9)
+			s.putBack()
 		})
-		left := []int64{7, 8, 9}
-		for on, user := range map[bool]int64{true: 7, false: 8} {
-			left = slices.DeleteFunc(left, func(id int64) bool { return id == user })
-			st.start(fmt.Sprint("on ", on), on, func(t *testing.T, s *site) {
-				if status, body := s.Call(user, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
-					t.Fatalf("deleting the account answers %d %s", status, body)
-				}
-				for end := time.Now().Add(10 * time.Second); len(s.owners()) > len(left) && time.Now().Before(end); {
-					time.Sleep(20 * time.Millisecond)
-				}
-				s.wantOwners("deleted", left...)
-			})
-		}
-		st.start("after", true, func(t *testing.T, s *site) { s.wantOwners("after", 9) })
+		st.start("off", false, func(t *testing.T, s *site) { remove(t, s, 8, 1, 9) })
+		st.start("after", true, func(t *testing.T, s *site) { s.wantOwners("after", 1, 9) })
 	})
 }
 
@@ -441,7 +453,11 @@ func TestRootKeepsItsOrganization(t *testing.T) {
 					s.AddUser(7, "Ada")
 					s.organization(7)
 					org = s.organization(42).ID
-					must(t, s.DB().Exec("UPDATE users SET email = ? WHERE id = 42", rootEmail).Error)
+					// As an older release left them, root never signed in under 1.
+					s.putBack()
+					must(t, s.DB().Exec("DELETE FROM users WHERE id = 1").Error, s.DB().Exec("UPDATE users SET email = ? WHERE id = 42", rootEmail).Error,
+						s.DB().Exec("DELETE FROM addon_authn_organizations WHERE id = (SELECT organization_id FROM addon_authn_members WHERE id = 1)").Error,
+						s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 1").Error)
 				})
 				during(st)
 				st.start("after", true, func(t *testing.T, s *site) {
