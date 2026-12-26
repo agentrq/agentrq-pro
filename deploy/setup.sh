@@ -1347,6 +1347,8 @@ if [ "$SIGN_IN" = yes ] && [ "$HAD_SIGN_IN" = no ]; then
 	fi
 elif [ "$SIGN_IN" = no ] && [ "$HAD_SIGN_IN" = yes ]; then
 	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, and always from the release built on agentrq v0.31.0, only root can sign in while the add-on is off"
+elif [ "$SIGN_IN" = no ]; then
+	say "sign-in: left to the admin page. From the release built on agentrq v0.31.0, only root can sign in while the add-on is off"
 fi
 if [ -n "$RENDER" ]; then
 	rm -f "$RENDER/host/firewall.rules"

@@ -62,7 +62,7 @@ check, and how to go back.
 **From the release built on agentrq v0.31.0, only root can sign in while
 Sign-in is off.** If people sign in to your server with Google, GitHub or
 another provider, turn Sign-in on, with a license key, before you update to it
-or with that update.
+or with that update ([on AWS, only before it](docs/SIGN-IN-UPGRADE.md#turn-it-on)).
 
 ## AgentRQ
 

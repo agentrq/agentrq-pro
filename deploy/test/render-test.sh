@@ -441,7 +441,14 @@ check "old, then again: still on" sign_in_on "$D"
 check "old --sign-in no: the line gone" sign_in_off "$D"
 check "old --sign-in no: warned" has "$T/old.log" 'only root can sign in while the add-on is off'
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a run after --sign-in no failed"
-check "old, after no: remembered, and not told again" bash -c "! grep -q 'sign-in:' '$T/old.log' && [ \"\$(grep '^SIGN_IN=' '$D/setup.env')\" = SIGN_IN=no ]"
+check "old, after no: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = no
+check "old, after no: told who signs in without it, and not to back up again" bash -c "grep -q 'sign-in: left to the admin page.*only root can sign in' '$T/old.log' && ! grep -q 'back up the database' '$T/old.log'"
+# An update is what brings the release that signs in only root without it.
+mkdir -p "$T/no-docker"
+printf '#!/bin/sh\n' >"$T/no-docker/docker"
+chmod +x "$T/no-docker/docker"
+PATH="$T/no-docker:$PATH" "$D/ctl.sh" update 2>"$T/update.log" || fail "old: update failed"
+check "old, after no: an update says so too" has "$T/update.log" 'only root can sign in unless the sign-in add-on is on'
 
 # The line, put into pro.env by hand, stays.
 R=$T/old-by-hand
