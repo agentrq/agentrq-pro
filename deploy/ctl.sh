@@ -204,7 +204,7 @@ restart() {
 		fi
 		sleep 2
 	done
-	die "the server does not answer (agentrq-rp-pro logs app). $3"
+	die "the server does not answer (agentrq-rp-pro logs app). $3. If a database from before a change of the key was put back, run agentrq-rp-pro rekey --restored instead"
 }
 
 check_exec() { dc exec -T app /agentrq rekey --check </dev/null; }
@@ -280,6 +280,8 @@ keep_old() {
 # is (made: the new key is saved; changed: every value is under it), and what
 # is known of a standby.
 old="" new="" stage="" standby="" skip=""
+# Set by restored() when another kept key has to be run for after this one.
+more_keys=""
 
 # save STAGE: what a run that stops after this is finished from.
 save() {
@@ -343,9 +345,12 @@ begin() {
 # the second, and the change goes on as any other: from then on "old" is the
 # backup's key and "new" the server's.
 restored() {
-	local pro key k next keys=() best="" least="" moved=0 lost=0
+	local pro key k next keys=() best="" least="" moved=0 lost=0 openers=0
 	# A run stopped part way is finished as it was begun.
-	[ -n "$skip" ] || [ "$(kv "$STATE" STANDBY)" != restored ] || skip=$(kv "$STATE" SKIP)
+	if [ -z "$skip" ] && [ "$(kv "$STATE" STANDBY)" = restored ]; then
+		skip=$(kv "$STATE" SKIP)
+		[ -z "$skip" ] || say "leaving the values no key opens, as the run that was stopped here was told to ($skip)"
+	fi
 	pro=$(<"$DIR/pro.env")
 	key=$(key_of "$pro") || key=""
 	if [ -z "$key" ] || ! same "$key" "$(key_of "$(<"$DIR/secrets.env")")"; then
@@ -368,14 +373,25 @@ restored() {
 	# With none kept, the server's key alone is checked.
 	for k in "${keys[@]:-}"; do
 		count_keys check_run "$k" || die "rekey --check failed (above). Nothing was changed"
-		[ -z "$least" ] || [ "$BAD_N" -lt "$least" ] || continue
+		[ "$OTHER_N" = 0 ] || openers=$((openers + 1))
+		# A key that opens more of the settings goes before one that opens
+		# more values: without them the server does not start.
+		[ -z "$least" ] || [ "$SETTINGS_BAD" -lt "$lost" ] ||
+			{ [ "$SETTINGS_BAD" = "$lost" ] && [ "$BAD_N" -lt "$least" ]; } || continue
 		best=$k least=$BAD_N moved=$OTHER_N lost=$SETTINGS_BAD
 		[ "$BAD_N" != 0 ] || break
 	done
 	local more="Add the lines of the old-keys.env that goes with this backup to the end of $OLD_KEYS, and run this again. Nothing was changed"
 	# Without them the server does not start, so they are never left.
-	[ "$lost" = 0 ] ||
+	if [ "$lost" != 0 ]; then
+		[ "$openers" -lt 2 ] ||
+			more="If it has them all, the settings in this database are under more than one key, as in a backup made while a change of the key was unfinished, and this command cannot open it: restore one made before or after that change. $more"
 		die "no key kept here opens the server's settings in this database. $more"
+	fi
+	# Each run reads with one kept key, and this database needs more.
+	[ "$least" = 0 ] || [ "$openers" -lt 2 ] || more_keys=yes
+	[ "$least" = 0 ] || [ -n "$skip" ] || [ -z "$more_keys" ] ||
+		die "this database has values under more than one of the keys kept here, as a backup made while a change of the key was unfinished does, and one run takes one key's. Run agentrq-rp-pro rekey --restored --skip-unreadable, and when it has ended agentrq-rp-pro rekey --restored once more. Nothing was changed"
 	[ "$least" = 0 ] || [ -n "$skip" ] ||
 		die "$least stored values open with neither this server's key nor one kept here. If they could not be read before the backup either, rekey --restored --skip-unreadable leaves them. Else: $more"
 	if [ "$moved" = 0 ]; then
@@ -391,10 +407,12 @@ restored() {
 	[ -z "$next" ] || same "$next" "$key" ||
 		say "the change of key that had not reached this server is dropped: when this is done, begin it again with agentrq-rp-pro rekey"
 	old=$best new=$key standby=restored
-	save made
 	# A second key left by an earlier change is kept, and no part of this one.
+	# Off the files before this one is saved: a plain rekey would find a third
+	# key there, and stop.
 	edit "$DIR/pro.env" "$OTHER"
 	edit "$DIR/secrets.env" "$OTHER"
+	save made
 }
 
 # change: both keys on the server, everything encrypted again with the new one,
@@ -515,6 +533,7 @@ rekey() {
 	rm -f "$STATE"
 	if [ "$standby" = restored ]; then
 		say "done: what was restored is encrypted with this server's key, which did not change. The key that opened it stays in $OLD_KEYS: that backup still needs it."
+		[ -z "$more_keys" ] || say "Another key kept here opens more of what was restored. Run agentrq-rp-pro rekey --restored once more."
 		! has_follower || say "A standby that has this server's key needs nothing for this. One set up before a change made with --no-standby has an older key: set it up again from a new follower bundle before you ever promote it."
 		return
 	fi

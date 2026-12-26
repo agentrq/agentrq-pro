@@ -353,7 +353,8 @@ with it too, while its own key stays where it is. No secret is written.
 **1. Find the secret**: the first one made after the snapshot was taken. With
 none made since, the server's key opens the snapshot, and there is nothing to
 do. A snapshot taken while a change was under way may need the last one made
-before it.
+before it, or hold values under both: then steps 3 to 5 are done twice, first
+with the secret that opens `_app_configurations`, then with the other.
 
 ```sh
 aws rds describe-db-snapshots --db-snapshot-identifier <snapshot> \
@@ -399,7 +400,10 @@ restored_key = 1 # the <number> in its name
 ```
 
 With the wrong secret, the new task does not start either, and nothing is
-changed in the database.
+changed in the database. CloudFormation may then stop at
+`UPDATE_ROLLBACK_FAILED`, as the task before cannot start on this database
+either: run `aws cloudformation continue-update-rollback --stack-name agentrq
+--resources-to-skip Service`, then deploy with the right one.
 
 **4. Encrypt everything again.** Name what you have as in step 2 of [Change the
 encryption key](#change-the-encryption-key) (`earlier` stays empty on
@@ -410,8 +414,9 @@ steady && rekey_task '["rekey","--check"]'
 ```
 
 It must show 0 under **Neither key**. If it does not, the secret is another
-change's: go back to step 1. Only for values that could not be read before the
-snapshot either, none of them in `_app_configurations`, go on, and give `rekey`
+change's: go back to step 1. Go on all the same only when none of those values
+is in `_app_configurations`, and either the other secret of step 1 is for them,
+or they could not be read before the snapshot either: then give `rekey`
 `"--skip-unreadable"` too. Then:
 
 ```sh

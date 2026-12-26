@@ -846,21 +846,33 @@ starts() {
 	local a b db
 	a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
 	[ -z "$a" ] || [ -z "$b" ] || [ "$a" = "$b" ] || return 1
-	db=$(cat "$FAKE/db")
-	[ "$db" = "${a:-$b}" ] || [ "$db" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ]
+	for db in "$(cat "$FAKE/db")" "$(cat "$FAKE/settings2" 2>/dev/null || true)"; do
+		[ -z "$db" ] || [ "$db" = "${a:-$b}" ] || [ "$db" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] || return 1
+	done
 }
 # counts KEY OTHER: what rekey --check says of the database with these two.
+# Its settings are under one key, in the file db; settings2 and hooks, when
+# there, hold the key of 3 more settings and of 100 hook values, as a backup
+# made while a change was unfinished has.
 counts() {
-	local db cur=0 oth=0 none=5 bad
+	local db cur=0 oth=0 none=5 bad k hcur=0 hoth=0
 	db=$(cat "$FAKE/db") bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
 	if [ "$db" = "$1" ]; then
 		cur=5 none=0
 	elif [ "$db" = "$2" ]; then
 		oth=5 none=0
 	fi
+	if [ -e "$FAKE/settings2" ]; then
+		k=$(cat "$FAKE/settings2")
+		if [ "$k" = "$1" ]; then cur=$((cur + 3)); elif [ "$k" = "$2" ]; then oth=$((oth + 3)); else none=$((none + 3)); fi
+	fi
+	if [ -e "$FAKE/hooks" ]; then
+		k=$(cat "$FAKE/hooks")
+		if [ "$k" = "$1" ]; then hcur=100; elif [ "$k" = "$2" ]; then hoth=100; else bad=$((bad + 100)); fi
+	fi
 	printf 'Table                Current key  Other key  Neither key\n'
 	printf '_app_configurations  %s            %s          %s\n' "$cur" "$oth" "$none"
-	printf 'hook_registrations   0            0          %s\n' "$bad"
+	printf 'hook_registrations   %s            %s          %s\n' "$hcur" "$hoth" "$bad"
 	printf 'Nothing is left under the other key.\n'
 }
 case $1 in
@@ -908,6 +920,15 @@ compose)
 		else
 			[ -n "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] && [ ! -e "$FAKE/rekey-fails" ] || exit 1
 			[ "$bad" = 0 ] || [ "${3:-}" = --skip-unreadable ] || exit 1
+			if [ -e "$FAKE/hooks" ]; then
+				h=$(cat "$FAKE/hooks")
+				if [ "$h" = "$key" ] || [ "$h" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ]; then
+					printf '%s\n' "$key" >"$FAKE/hooks"
+				else
+					[ "${3:-}" = --skip-unreadable ] || exit 1
+				fi
+			fi
+			[ ! -e "$FAKE/settings2" ] || printf '%s\n' "$key" >"$FAKE/settings2"
 			printf '%s\n' "$key" >"$FAKE/db"
 			# An editor's hand on secrets.env, while this runs.
 			[ ! -e "$FAKE/edit-during" ] || sed -i "s/^AGENTRQ_SECRETS_ENCRYPTION_KEY=.*/AGENTRQ_SECRETS_ENCRYPTION_KEY=$(cat "$FAKE/edit-during")/" "$dir/secrets.env"
@@ -1448,6 +1469,34 @@ restore "$second"
 echo 2 >"$FAKE/unreadable"
 ctl rekey --restored || fail "rekey --restored run again without --skip-unreadable failed: $(cat "$FAKE/log")"
 check "rekey --restored run again without --skip-unreadable: finished" recovered "$second" "$first"
+check "rekey --restored run again without --skip-unreadable: says it still leaves them" has "$FAKE/log" "as the run that was stopped here was told to"
+
+# A backup made while a change was unfinished: the settings under one key, many
+# more other values under an earlier one. The settings' key goes first, and a
+# second run takes the other.
+changed_once restored-two-keys
+ctl rekey || fail "restored-two-keys: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$second"
+echo "$first" >"$FAKE/hooks"
+if ctl rekey --restored; then fail "rekey --restored, values under two keys: it did not refuse"; fi
+check "rekey --restored, values under two keys: says to run it twice" has "$FAKE/log" "rekey --restored --skip-unreadable, and when it has ended"
+check "rekey --restored, values under two keys: nothing changed" test "$(file_key "$D/secrets.env")" = "$third" -a "$(cat "$FAKE/db")" = "$second" -a ! -e "$D/rekey.state"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable, values under two keys, failed: $(cat "$FAKE/log")"
+check "rekey --restored, values under two keys: the one that opens the settings is taken" test "$(cat "$FAKE/db")" = "$third" -a "$(cat "$FAKE/hooks")" = "$first"
+check "rekey --restored, values under two keys: says to run it once more" has "$FAKE/log" "Run agentrq-rp-pro rekey --restored once more"
+ctl rekey --restored || fail "rekey --restored, the second run for two keys, failed: $(cat "$FAKE/log")"
+check "rekey --restored, values under two keys: the second run recovers the rest" test "$(cat "$FAKE/hooks")" = "$third"
+check "rekey --restored, values under two keys: and the server's key stays" recovered "$third" "$first"
+# The settings themselves under two keys: no run of this can open them.
+changed_once restored-split-settings
+ctl rekey || fail "restored-split-settings: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$second"
+echo "$first" >"$FAKE/settings2"
+if ctl rekey --restored --skip-unreadable; then fail "rekey --restored, settings under two keys: it did not refuse"; fi
+check "rekey --restored, settings under two keys: says so" has "$FAKE/log" "are under more than one key"
+check "rekey --restored, settings under two keys: nothing changed" test "$(file_key "$D/secrets.env")" = "$third" -a "$(cat "$FAKE/db")" = "$second" -a ! -e "$D/rekey.state"
 
 # A key that is only beside the server's in its files is tried, and kept.
 fresh restored-second-line
@@ -1462,7 +1511,7 @@ changed_once restored-after-changed
 printf 'OLD=%s\nNEW=%s\nSTAGE=changed\nSTANDBY=\nSKIP=\n' "$first" "$second" >"$D/rekey.state"
 restore "$first"
 if ctl rekey; then fail "rekey after a restore, a change half ended: it did not stop"; fi
-check "rekey after a restore, a change half ended: says what to run" has "$FAKE/log" "rekey"
+check "rekey after a restore, a change half ended: says what to run" has "$FAKE/log" "rekey --restored"
 ctl rekey --restored || fail "rekey --restored over a change half ended failed: $(cat "$FAKE/log")"
 check "rekey --restored over a change half ended: recovered" recovered "$second" "$first"
 
@@ -1508,6 +1557,37 @@ for how in killed full; do
 	done
 	check "rekey --restored, $how at each of $((n - 1)) places: nothing lost, finished by a second run$bad" test -z "$bad" -a "$n" -gt 5
 done
+
+# A third key left beside the server's by an earlier change: stopped anywhere
+# before the server is restarted, the plain rekey that status names is never
+# stuck on it.
+leftover_stopped() {
+	changed_once "leftover-$1"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/pro.env"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+	restore "$first"
+	! KILL_AT=$1 ctl rekey --restored || return 2
+	[ "$(cat "$FAKE/steps" 2>/dev/null || echo 0)" -ge "$1" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
+	# From the restart on, the files have this change's two keys alone.
+	! grep -q 'up -d app$' "$FAKE/argv" || return 2
+	if [ -e "$D/rekey.state" ]; then
+		ctl rekey || true
+		hasnt "$FAKE/log" "neither the old nor the new one" || { echo "a plain rekey is stuck"; return 1; }
+	fi
+	ctl rekey --restored || { cat "$FAKE/log"; return 1; }
+	recovered "$second" "$first" || { echo "not finished"; return 1; }
+}
+n=1 bad=""
+while :; do
+	rc=0
+	why=$(leftover_stopped "$n" 2>&1) || rc=$?
+	[ "$rc" != 2 ] || break
+	[ "$rc" = 0 ] || bad+=" $n ($why)"
+	[ "$rc" != 3 ] || break
+	rm -rf "$T/rekey-leftover-$n"
+	n=$((n + 1))
+done
+check "rekey --restored with a third key, killed at each of $((n - 1)) places: a plain rekey is never stuck$bad" test -z "$bad" -a "$n" -gt 5
 
 fresh restored-leader "$lead"
 leads=$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
@@ -1570,6 +1650,9 @@ refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETU
 echo
 # sudo can read the lines pasted after it, and they are then never run: a block
 # in the upgrade guide holds one sudo line, or one command with them all inside.
+awk '/^### Or restore the backup/{f=1;next} /^##/{f=0} f' "$HERE/../docs/SIGN-IN-UPGRADE.md" >"$T/restore-section"
+check "upgrade guide: restoring names the server's message after a change of the key" has "$T/restore-section" "cannot decrypt it with auth.secretsEncryptionKey"
+check "upgrade guide: restoring names the command for it" has "$T/restore-section" "^sudo agentrq-rp-pro rekey --restored$"
 check "upgrade guide: no block of two sudo lines" awk '/^```/{n = 0} /^sudo /{if (++n > 1) bad = 1} END{exit bad}' "$HERE/../docs/SIGN-IN-UPGRADE.md"
 
 if [ "$fails" -gt 0 ]; then

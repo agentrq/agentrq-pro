@@ -463,6 +463,12 @@ add the `old-keys.env` that goes with the backup to the server's, as below, and
 run it again. `--skip-unreadable` is for values that could not be read before
 the backup either.
 
+A backup made while a change of the key was unfinished can have values under
+two earlier keys, and one run takes one of them. The command says so: run it
+with `--skip-unreadable`, and when it has ended, run `rekey --restored` once
+more. If the settings themselves are under two earlier keys, it cannot open
+that backup: restore one made before or after that change.
+
 **On a new server**, set it up with your copy of `secrets.env`
 (`--import-secrets`), add your copy of `old-keys.env` to its own with the line
 below, which only adds to it, then do the two steps above.
