@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
 // The team mode's cast: Alice and Bob in the team core, Dave outside it.
@@ -50,7 +51,7 @@ func newTeamMode(t *testing.T) *teamMode {
 	for id, name := range map[int64]string{alice: "Alice", bob: "Bob", dave: "Dave"} {
 		s.AddUser(id, name)
 	}
-	s.exec("UPDATE users SET picture = 'a.png' WHERE id = ?", alice)
+	s.exec("UPDATE "+addontest.AccountsTable+" SET picture = 'a.png' WHERE id = ?", alice)
 	for id, w := range map[int64]struct {
 		owner int64
 		name  string
