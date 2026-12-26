@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
+	zlog "github.com/rs/zerolog/log"
 )
 
 const (
@@ -95,6 +96,9 @@ type Repository interface {
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
 	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
 	DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error
+	// WebhookWorkspaces lists the workspaces that have a webhook.
+	WebhookWorkspaces(ctx context.Context) ([]int64, error)
+	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error
 }
 
 // The add-on's telemetry actions: a person's changes are stored, and the
@@ -194,10 +198,25 @@ func (c *controller) workspace(ctx context.Context, userID, workspaceID int64) (
 	if ws.UserID != userID || userID == 0 {
 		return 0, entity.ErrNotFound
 	}
+	id := ws.ID
 	if ws.ForkOfID != 0 {
-		return ws.ForkOfID, nil
+		id = ws.ForkOfID
 	}
-	return ws.ID, nil
+	// Reset by an instance without the add-on, its webhooks are still under a
+	// former id: moved before they are listed or counted. One that cannot be
+	// now is by the next sweep.
+	resets, err := c.resets(ctx)
+	had := false
+	if err == nil {
+		had, err = c.moveStragglers(ctx, id, resets)
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspaceID", id).Msg("[webhook] failed to follow a workspace's new id")
+	}
+	if had {
+		c.cache.forget(id)
+	}
+	return id, nil
 }
 
 func (c *controller) List(ctx context.Context, userID, workspaceID int64) ([]entity.Webhook, error) {
@@ -263,6 +282,17 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	w.CreatedAt, w.UpdatedAt = now, now
 	if err := c.repo.CreateWebhook(ctx, w); err != nil {
 		return entity.Webhook{}, err
+	}
+	// The id may have been reset while the endpoint was checked, after the
+	// reset's hook ran. One that cannot be moved now is by the next sweep.
+	resets, err := c.resets(ctx)
+	if now := latest(nextIDs(resets), wsID); err == nil && now != wsID {
+		if err = c.repo.MoveWorkspaceWebhooks(ctx, wsID, now); err == nil {
+			w.WorkspaceID, wsID = now, now
+		}
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to follow a workspace's new id")
 	}
 	// Checked again once stored: two creates at once both passed the count
 	// above. Ids grow, so the webhooks past the cap are the newest, and

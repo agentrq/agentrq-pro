@@ -35,9 +35,19 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   as it was made, and names the ids as they are now when it is sent, so no
   reset can pass one by. Only the resets of the webhook's own account count,
   since another's new id is a secret, and only the id fields of the event and
-  its resource change: a text, a card or a file's link stays. An event from before the reset finds its workspace by
-  the id it has now (`loadHooks`). A reset made by a server without the
-  add-on built in runs no hook, and is not caught up on.
+  its resource change: a text, a card or a file's link stays.
+  An event from before the reset finds its workspace by the id it has now
+  (`loadHooks`).
+- **A reset no hook saw is caught up on** (`followResets`): one made by a
+  server without the add-on built in, an older version included, as long as it
+  logged the reset (AgentRQ v0.28.0 on; an earlier one cannot be). It reads the
+  whole reset log at each start, before the first event, and before every
+  sweep. An instance without the add-on may run beside this one, so the sweep
+  reads the log again before it deletes a gone workspace's webhooks, and a
+  request, or a dispatch that finds none, moves any left under a former id
+  (`moveStragglers`). A webhook saved while its workspace was reset is moved
+  as it is stored. The log goes by the ids,
+  never by its order: that is the instances' clocks'.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have

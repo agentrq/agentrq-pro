@@ -5,7 +5,9 @@
 package repository
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,5 +43,25 @@ func TestMoveWorkspaceID(t *testing.T) {
 	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", down))
 	if err := MoveWorkspaceID(db, 1, 101, 102); !errors.Is(err, down) {
 		t.Errorf("with the update failing = %v", err)
+	}
+}
+
+// The workspaces with a webhook, each once, and one of them moved where no
+// hook ran.
+func TestWebhookWorkspaces(t *testing.T) {
+	db, repo := webhookRepo(t)
+	ctx := context.Background()
+	for id, workspace := range map[int64]int64{1: 100, 2: 100, 3: 200} {
+		w := testWebhook(id, workspace)
+		if err := db.Create(&w).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.MoveWorkspaceWebhooks(ctx, 100, 101); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := repo.WebhookWorkspaces(ctx)
+	if slices.Sort(ids); err != nil || !slices.Equal(ids, []int64{101, 200}) {
+		t.Errorf("workspaces = %v (%v)", ids, err)
 	}
 }

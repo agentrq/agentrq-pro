@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -167,9 +168,12 @@ func (m Mover) move(do func(tx *gorm.DB) (Moved, error)) (Moved, error) {
 	}
 }
 
+// tableWait is how long a move waits for the accounts' tables on Postgres.
+var tableWait = time.Minute
+
 // count holds both tables until tx ends, then counts the accounts in the
 // add-on's: ErrBothTables when the server's, which may not be there, has
-// people too.
+// people too, and ErrHeld when another session keeps one of them.
 func count(tx *gorm.DB, there bool) (here int64, err error) {
 	if tx.Name() == "postgres" {
 		// An instance of a release before the server's lock does not take it:
@@ -178,7 +182,14 @@ func count(tx *gorm.DB, there bool) (here int64, err error) {
 		if there {
 			tables += ", " + addon.AccountsTable
 		}
+		if err := tx.Exec("SELECT set_config('lock_timeout', ?, true)", strconv.FormatInt(tableWait.Milliseconds(), 10)).Error; err != nil {
+			return 0, err
+		}
 		if err := tx.Exec("LOCK TABLE " + tables + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+			var pg *pgconn.PgError
+			if errors.As(err, &pg) && pg.Code == "55P03" { // lock not available
+				return 0, fmt.Errorf("%w: %w", ErrHeld, err)
+			}
 			return 0, err
 		}
 	}
@@ -210,8 +221,9 @@ func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
 
 // What of an operator's uses a table: its triggers, the foreign keys to it, and
 // on Postgres the views, rules, policies and publications. SQLite has a trigger
-// or a virtual table, such as a search index, as text only, so there it is each with the table's name in it: one too many
-// costs its owner a minute, one too few is lost or left broken.
+// or a virtual table, such as a search index, as text only, so there it is each
+// with the table's name in it: one too many costs its owner a minute, one too
+// few is lost or left broken.
 const (
 	usesPostgres = `SELECT 'trigger ' || quote_ident(tgname) AS name FROM pg_trigger WHERE tgrelid = to_regclass(@table) AND NOT tgisinternal
 UNION SELECT 'publication ' || quote_ident(p.pubname) FROM pg_publication p JOIN pg_publication_rel r ON r.prpubid = p.oid WHERE r.prrelid = to_regclass(@table)

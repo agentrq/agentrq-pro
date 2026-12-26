@@ -200,6 +200,11 @@ func (c *controller) push(ctx context.Context, tier int, j job) bool {
 }
 
 func (c *controller) Start(ctx context.Context) error {
+	// Before the first event, which would not find a webhook left under a
+	// workspace's former id. A failure is tried again by the sweep.
+	if err := c.followResets(ctx); err != nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
+	}
 	// What the last run held, each at its own due time.
 	for _, j := range c.held.load() {
 		c.wg.Add(1)
@@ -501,6 +506,9 @@ func (c *controller) sweep(ctx context.Context) {
 		}
 		c.checks.sweep(c.now())
 		c.limiter.sweep(c.now())
+		if err := c.followResets(ctx); err != nil && ctx.Err() == nil {
+			zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
+		}
 		if err := c.deleteOrphans(ctx); err != nil && ctx.Err() == nil {
 			zlog.Error().Err(err).Msg("[webhook] failed to delete the webhooks of deleted workspaces")
 		}
@@ -513,7 +521,8 @@ func (c *controller) sweep(ctx context.Context) {
 // deleteOrphans removes the webhooks of workspaces that are gone, with their
 // logs, once they have had no delivery for as long as a delivery is retried:
 // one still being retried needs its webhook. A workspace's delete leaves its
-// webhooks, so they are sent the workspace.deleted event.
+// webhooks, so they are sent the workspace.deleted event. One that is gone
+// because its id was reset is moved instead.
 func (c *controller) deleteOrphans(ctx context.Context) error {
 	ids, err := c.repo.QuietWorkspaces(ctx, c.now().Add(-disableAfter))
 	if err != nil {
@@ -525,6 +534,19 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			continue
+		}
+		// Read once it is known gone: a reset is logged as it is made, so
+		// none, from an instance without the add-on either, is missed.
+		resets, err := c.host.WorkspaceIDResets(ctx, time.Time{})
+		if err != nil {
+			return err
+		}
+		if now := latest(nextIDs(resets), id); now != id {
+			if err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+				return err
+			}
+			c.cache.forget(now)
 			continue
 		}
 		if err := c.repo.DeleteWorkspaceWebhooks(ctx, id); err != nil {

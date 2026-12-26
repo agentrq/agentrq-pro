@@ -4,7 +4,11 @@
 
 package model
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
 
 // The add-on's tables are addon_authn_<table>, as AgentRQ requires.
 func TestTableNames(t *testing.T) {
@@ -12,6 +16,13 @@ func TestTableNames(t *testing.T) {
 		t.Error(n)
 	}
 	if n := (Member{}).TableName(); n != "addon_authn_members" {
+		t.Error(n)
+	}
+	if n := (Account{}).TableName(); n != "addon_authn_users" {
+		t.Error(n)
+	}
+	// The way back is into the server's own.
+	if n := (ServerAccount{}).TableName(); n != addon.AccountsTable {
 		t.Error(n)
 	}
 }

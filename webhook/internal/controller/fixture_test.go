@@ -48,6 +48,8 @@ type repo struct {
 	// stale is what the next GetWebhook returns: a read made before a
 	// change that raced it.
 	stale *model.Webhook
+	// listed runs once, after the next ListWebhooks read.
+	listed func()
 }
 
 // read makes the next GetWebhook return w, as read before a change.
@@ -116,7 +118,15 @@ func (r *repo) ListWebhooks(ctx context.Context, id int64) ([]model.Webhook, err
 	if err := r.err("ListWebhooks"); err != nil {
 		return nil, err
 	}
-	return r.Repository.ListWebhooks(ctx, id)
+	rows, err := r.Repository.ListWebhooks(ctx, id)
+	r.mu.Lock()
+	listed := r.listed
+	r.listed = nil
+	r.mu.Unlock()
+	if listed != nil {
+		listed()
+	}
+	return rows, err
 }
 
 func (r *repo) UpdateWebhook(ctx context.Context, id, ws int64, ch model.WebhookChange) error {
@@ -187,6 +197,20 @@ func (r *repo) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int
 		return nil, err
 	}
 	return r.Repository.QuietWorkspaces(ctx, quietSince)
+}
+
+func (r *repo) WebhookWorkspaces(ctx context.Context) ([]int64, error) {
+	if err := r.err("WebhookWorkspaces"); err != nil {
+		return nil, err
+	}
+	return r.Repository.WebhookWorkspaces(ctx)
+}
+
+func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error {
+	if err := r.err("MoveWorkspaceWebhooks"); err != nil {
+		return err
+	}
+	return r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }
 
 func (r *repo) DeleteWorkspaceWebhooks(ctx context.Context, id int64) error {
@@ -292,7 +316,10 @@ func (h *host) addon() addon.Host {
 		WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			return slices.Clone(h.resets), h.resetsErr
+			if h.resetsErr != nil {
+				return nil, h.resetsErr
+			}
+			return slices.Clone(h.resets), nil
 		},
 		// Events closes its channel when ctx ends, as the server's does.
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {

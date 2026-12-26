@@ -78,6 +78,10 @@ func TestTheAccountsMove(t *testing.T) {
 						t.Errorf("%s is signed in as %s", who.email, id)
 					}
 				}
+				// Who was signed in before stays so, as who they were.
+				if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+					t.Errorf("Ada's open session is answered %d %s", status, body)
+				}
 				if got := s.accounts(); !slices.Equal(got, []string{ada.email, bob.email}) {
 					t.Errorf("the accounts are %v", got)
 				}
