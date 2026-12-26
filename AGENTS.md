@@ -18,6 +18,9 @@ change that add-on**.
 `authn/internal` is the split to copy. The lint has traps:
 
 - A new package is checked only once its path is in a rule of `.golangci.yml`.
+- Of the top files, only those of `authn` and `authz` are checked. Teams,
+  Projects and Webhooks still choose their license key there, and Teams'
+  `api.go` builds queries. Don't copy that.
 - It sees direct imports only, not what a package brings in through another.
 - A repository may take the types of `backend/addon`: the server calls its
   hooks and accounts in its own transaction.
