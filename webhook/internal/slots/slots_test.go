@@ -5,14 +5,19 @@
 package slots
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 func take(t *testing.T, root string) *Slot {
@@ -220,5 +225,48 @@ func TestAnUnreadableFolderHasNoOthers(t *testing.T) {
 	gone := &Slot{root: filepath.Join(root, "gone"), n: 1}
 	if got := gone.Others(); got != nil {
 		t.Errorf("others of no folder = %v", got)
+	}
+}
+
+// A place that cannot be looked into may have deliveries: it is said, once
+// until its lock is taken again.
+func TestAPlaceThatCannotBeLockedIsSaidOnce(t *testing.T) {
+	var logged bytes.Buffer
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&logged)
+
+	root := t.TempDir()
+	a, b := take(t, root), take(t, root)
+	b.Release()
+	// A link to itself: looking past it fails for root too.
+	if err := os.RemoveAll(b.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b.Dir(), b.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	said := func() int { return strings.Count(logged.String(), "failed to lock a file") }
+	a.Others()
+	a.Others()
+	if n := said(); n != 1 {
+		t.Fatalf("said %d times", n)
+	}
+	if err := os.Remove(b.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, b.Dir(), HeldDir)
+	if got := dirs(a.Others()); !slices.Equal(got, []string{b.Dir()}) {
+		t.Fatalf("others = %v", got)
+	}
+	if err := os.RemoveAll(b.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b.Dir(), b.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	a.Others()
+	if n := said(); n != 2 {
+		t.Errorf("said %d times", n)
 	}
 }

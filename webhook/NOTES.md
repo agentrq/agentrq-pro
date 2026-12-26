@@ -67,6 +67,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A running server takes over the places nobody holds**, at its start and
   every 5 seconds (`handover.go`), one server at a time, moving all of them
   before it sends any, since a move cut short can leave a job in two places.
+  **A held file that cannot be read is kept**, never removed as half written
+  is: a passing error would lose its delivery.
   A clean stop moves what waits to the first place, where an older version
   looks, unless a server runs on it. Without file locks a server takes the
   first place and looks at no other.

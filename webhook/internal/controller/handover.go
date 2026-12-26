@@ -138,12 +138,13 @@ func writable(dir string) error {
 // takeHeld moves the held files of dir into another held folder. One that
 // cannot be moved stays, for the next time, and is in the error.
 func takeHeld(into *held, dir string) ([]job, error) {
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	var out []job
-	var errs []error
-	for _, j := range newHeld(dir).load() {
+	jobs, err := newHeld(dir).load()
+	errs := []error{err}
+	for _, j := range jobs {
 		name := heldName(j)
 		path := filepath.Join(dir, name)
 		if !into.reserve(name) {
@@ -168,7 +169,7 @@ func takeHeld(into *held, dir string) ([]job, error) {
 // cannot hold: a stopping server loses it.
 func (c *controller) takeQueued(ctx context.Context, into *held, place string) ([]job, error) {
 	dir := filepath.Join(place, slots.QueueDir)
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	// Before a job leaves the queue: a folder that cannot be written, a full

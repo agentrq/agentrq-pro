@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -64,6 +65,8 @@ type Slot struct {
 	lock *os.File
 	// alone says the folder takes no locks, so no other place is looked at.
 	alone bool
+	// said are the lock files that could not be taken, once logged.
+	said sync.Map
 }
 
 // Take takes the first place no running server holds. Where the folder takes
@@ -162,15 +165,28 @@ func (s *Slot) First() (*Slot, bool) {
 
 func (s *Slot) try(n int) (*Slot, bool) {
 	o := &Slot{root: s.root, n: n}
-	f, err := openLock(filepath.Join(o.Dir(), lockName))
-	if err != nil {
-		if !errors.Is(err, errLocked) {
-			zlog.Error().Err(err).Str("folder", o.Dir()).Msg("[webhook] failed to lock a server's folder")
-		}
+	f, ok := s.look(filepath.Join(o.Dir(), lockName))
+	if !ok {
 		return nil, false
 	}
 	o.lock = f
 	return o, true
+}
+
+// look takes a lock it can do without. What is wrong with one that no server
+// holds is logged once, until it is taken: it is tried again at every look.
+func (s *Slot) look(path string) (*os.File, bool) {
+	f, err := openLock(path)
+	if err == nil {
+		s.said.Delete(path)
+		return f, true
+	}
+	if !errors.Is(err, errLocked) {
+		if _, said := s.said.LoadOrStore(path, true); !said {
+			zlog.Error().Err(err).Str("file", path).Msg("[webhook] failed to lock a file in the storage folder")
+		}
+	}
+	return nil, false
 }
 
 // Others takes each place but s's own that no server holds and that may have
@@ -205,19 +221,18 @@ func (s *Slot) Others() []*Slot {
 	return out
 }
 
+// exists is false only for what is not there: a folder that cannot be looked
+// into may have deliveries, and locking it says why.
 func exists(path string) bool {
 	_, err := os.Stat(path)
-	return err == nil
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // TryGather locks the folder for taking over places, so one server does it
 // at a time, and reports false while another does.
 func (s *Slot) TryGather() (release func(), ok bool) {
-	f, err := openLock(filepath.Join(s.root, gatherName))
-	if err != nil {
-		if !errors.Is(err, errLocked) {
-			zlog.Error().Err(err).Msg("[webhook] failed to lock the storage folder")
-		}
+	f, ok := s.look(filepath.Join(s.root, gatherName))
+	if !ok {
 		return nil, false
 	}
 	return func() { _ = f.Close() }, true

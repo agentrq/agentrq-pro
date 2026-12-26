@@ -5,6 +5,8 @@
 package controller
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,24 +103,31 @@ func (h *held) done(j job) {
 
 // load returns the jobs a last run held, and holds them again. A file that
 // is not a whole job is removed: no other server writes to this folder while
-// this one has it.
-func (h *held) load() []job {
+// this one has it. One that cannot be read may be a whole job: it stays, for
+// the next look, and is in the error.
+func (h *held) load() ([]job, error) {
 	entries, err := os.ReadDir(h.dir)
 	if err != nil {
-		zlog.Error().Err(err).Msg("[webhook] failed to read the held deliveries")
-		return nil
+		return nil, fmt.Errorf("read the held deliveries: %w", err)
 	}
 	var out []job
+	var errs []error
 	for _, e := range entries {
 		path := filepath.Join(h.dir, e.Name())
-		b, err := os.ReadFile(path)
+		var b []byte
+		if !e.IsDir() {
+			if b, err = os.ReadFile(path); err != nil {
+				errs = append(errs, fmt.Errorf("read a held delivery: %w", err))
+				continue
+			}
+		}
 		j, ok := decodeJob(b)
-		if err != nil || !ok || !strings.HasSuffix(e.Name(), heldSuffix) || heldName(j) != e.Name() {
+		if !ok || !strings.HasSuffix(e.Name(), heldSuffix) || heldName(j) != e.Name() {
 			_ = os.RemoveAll(path)
 			continue
 		}
 		h.reserve(e.Name())
 		out = append(out, j)
 	}
-	return out
+	return out, errors.Join(errs...)
 }

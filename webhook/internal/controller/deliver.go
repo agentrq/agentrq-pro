@@ -207,7 +207,11 @@ func (c *controller) Start(ctx context.Context) error {
 	}
 	// What the last run held, and what servers that are gone left, before a
 	// worker reads a queue, which may have some of it again.
-	c.resume(ctx, append(c.held.load(), c.adopt(ctx)...))
+	held, err := c.held.load()
+	if err != nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to read the held deliveries: the next start tries again")
+	}
+	c.resume(ctx, append(held, c.adopt(ctx)...))
 	if c.shares() {
 		c.wg.Add(1)
 		go func() {

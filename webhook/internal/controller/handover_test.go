@@ -627,3 +627,83 @@ func TestJobsResumeInTheOrderTheyAreDue(t *testing.T) {
 		t.Errorf("waited %v", waits)
 	}
 }
+
+// A held file that cannot be read may be a whole job: it is kept, and taken
+// over once it can be read.
+func TestAHeldFileThatCannotBeReadIsKept(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	root := t.TempDir()
+	mine := f.joins(t, root)
+	gone := startServer(t, root)
+	readable, unreadable := testJob(1, f.clock.now()), testJob(2, f.clock.now())
+	gone.hold(readable)
+	gone.dies()
+	// A link to itself: reading it fails for root too.
+	path := filepath.Join(gone.held.dir, heldName(unreadable))
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.c.adopt(ctx); !slices.Equal(ids(got), []int64{1}) {
+		t.Fatalf("took over %v", ids(got))
+	}
+	if files := names(t, gone.held.dir); !slices.Equal(files, []string{heldName(unreadable)}) {
+		t.Fatalf("left %v", files)
+	}
+	enc, err := unreadable.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.c.adopt(ctx); !slices.Equal(ids(got), []int64{2}) {
+		t.Errorf("the next time took over %v", ids(got))
+	}
+	if files := names(t, mine.held.dir); !slices.Equal(files, []string{heldName(readable), heldName(unreadable)}) {
+		t.Errorf("held %v", files)
+	}
+}
+
+// A queue that cannot be looked for is not taken for none.
+func TestAQueueThatCannotBeLookedForIsReported(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	place := t.TempDir()
+	queue := filepath.Join(place, slots.QueueDir)
+	if err := os.Symlink(queue, queue); err != nil {
+		t.Fatal(err)
+	}
+	f.c.openQueue = openQueueIn
+	if _, err := f.c.takeQueued(ctx, newHeld(t.TempDir()), place); err == nil {
+		t.Error("no error")
+	}
+}
+
+// A start says a held file it cannot read, keeps it, and goes on.
+func TestAStartKeepsAHeldFileItCannotRead(t *testing.T) {
+	logged := &syncBuffer{}
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(logged)
+	f := setup(t)
+	path := filepath.Join(f.c.held.dir, heldName(testJob(1, f.clock.now())))
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := f.c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	f.c.Wait()
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("the file is gone: %v", err)
+	}
+	logged.mu.Lock()
+	defer logged.mu.Unlock()
+	if !strings.Contains(logged.buf.String(), "failed to read the held deliveries") {
+		t.Errorf("logged %s", logged.buf.String())
+	}
+}
