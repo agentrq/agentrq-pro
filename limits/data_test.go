@@ -34,6 +34,21 @@ func rows(t *testing.T, s *servertest.Server) map[string][]string {
 	return out
 }
 
+// looked waits until a server has looked at the job after since.
+func looked(t *testing.T, s *servertest.Server, since int64) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var n int64
+		must(t, s.DB().Model(&model.Job{}).Where("name = 'data' AND seen_at > ?", since).Count(&n).Error)
+		if n == 1 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("nobody looks at the job")
+		}
+	}
+}
+
 // Once a number of days is a day old, the finished tasks that nobody touched
 // for longer go, each organization's, with their messages. Every other row of
 // every other table stays as it is. Until a number is set, nothing goes.
@@ -78,12 +93,32 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 					t.Errorf("%s days would delete %d %s, want %s", days, status, body, want)
 				}
 			}
-			before = rows(t, s)
-			if len(before["addon_limits_jobs"]) > 0 {
+			looked(t, s, 0)
+			var done int64
+			must(t, s.DB().Model(&model.Job{}).Where("next_at > 0 OR run <> 0").Count(&done).Error)
+			if done > 0 {
 				t.Error("the job ran without a number")
 			}
-			// As if an admin had set it the day before yesterday.
-			must(t, s.DB().Create(&model.Limit{ID: 1, CreatedAt: now, UpdatedAt: now.Add(-48 * time.Hour), Kind: "data", Value: 30}).Error)
+			before = rows(t, s)
+			// As if an admin had set it a week ago, and no server had looked
+			// since, as with the add-on off.
+			week := now.Add(-7 * 24 * time.Hour)
+			must(t, s.DB().Model(&model.Job{}).Where("name = 'data'").UpdateColumn("seen_at", week.Unix()).Error,
+				s.DB().Create(&model.Limit{ID: 1, CreatedAt: week, UpdatedAt: week, Kind: "data", Value: 30}).Error)
+		})
+		// The number counts as set now, and nothing goes.
+		t.Run("back after a week", func(t *testing.T) {
+			s := start(t, config, true)
+			looked(t, s, time.Now().Add(-time.Hour).Unix())
+			var row model.Limit
+			must(t, s.DB().Where("kind = 'data'").Take(&row).Error)
+			var left int64
+			must(t, s.DB().Table("tasks").Count(&left).Error)
+			if time.Since(row.UpdatedAt) > time.Hour || left != int64(len(before["tasks"])) {
+				t.Errorf("set %s, %d tasks left of %d", row.UpdatedAt, left, len(before["tasks"]))
+			}
+			// A day later, with a server up all along.
+			must(t, s.DB().Model(&model.Limit{}).Where("kind = 'data'").UpdateColumn("updated_at", time.Now().Add(-48*time.Hour)).Error)
 		})
 		t.Run("set", func(t *testing.T) {
 			s := start(t, config, true)
@@ -99,6 +134,8 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 			}
 			after := rows(t, s)
 			gone := map[string]int{}
+			// The job's own row says when it was looked at and done.
+			delete(before, "addon_limits_jobs")
 			for table, all := range before {
 				for _, row := range all {
 					if slices.Contains(after[table], row) {

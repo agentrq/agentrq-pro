@@ -27,6 +27,7 @@ type old struct {
 	ops     []string
 	next    time.Time // when the job is due again
 	taken   bool      // by another server
+	unseen  bool      // no server looked at the job for too long
 	fail    map[string]error
 	at      map[string]func() // done as the operation begins
 	counted time.Duration     // how long one count takes
@@ -62,7 +63,26 @@ func (o *old) StartJob(_ context.Context, name string, by int64, now, until time
 	return !o.taken && !now.Before(o.next), o.did("start")
 }
 
-func (o *old) HoldJob(_ context.Context, _ string, by int64, until time.Time) (bool, error) {
+func (o *old) WatchJob(_ context.Context, name, kind string, now time.Time, unseen time.Duration) (bool, error) {
+	if name != "data" || kind != "data" || unseen != away {
+		return false, errors.New("watched as another")
+	}
+	if !o.unseen {
+		return false, o.fail["watch"]
+	}
+	o.unseen = false
+	for i := range o.rows {
+		if o.rows[i].Kind == kind {
+			o.rows[i].UpdatedAt = now
+		}
+	}
+	return true, nil
+}
+
+func (o *old) HoldJob(_ context.Context, _ string, by int64, now, until time.Time) (bool, error) {
+	if until.Sub(now) != held {
+		return false, errors.New("held for another time")
+	}
 	return !o.taken, o.did("hold")
 }
 
@@ -85,13 +105,12 @@ func (o *old) data() *Data {
 			return int64(len(o.tasks[user])), nil
 		},
 		Delete: func(ctx context.Context, user int64, before time.Time, after int64, most int) (int, int64, error) {
-			if want := at.Add(-30 * day); !before.Equal(want) || most != step {
+			if want := at.Add(-30 * day); !before.Equal(want) || most != atOnce {
 				return 0, 0, fmt.Errorf("asked for %s, %d", before, most)
 			}
 			if !limit.IsExpiring(ctx) {
 				return 0, 0, errors.New("deleted as by a person")
 			}
-			// Two at a time.
 			err := o.did(fmt.Sprintf("delete %d after %d", user, after))
 			if err == errList {
 				return 0, after, err
@@ -99,10 +118,10 @@ func (o *old) data() *Data {
 			if err := ctx.Err(); err != nil {
 				return 0, after, err
 			}
-			n := min(2, len(o.tasks[user]))
+			n := min(most, len(o.tasks[user]))
 			gone := o.tasks[user][:n]
 			o.tasks[user] = o.tasks[user][n:]
-			if n < 2 {
+			if n < most {
 				return n, 0, err
 			}
 			return n, gone[n-1], err
@@ -118,12 +137,18 @@ func TestOldTasksAreDeletedOnceADay(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	want := []string{"start", "count 7", "count 8", "count 9", "delete 7 after 0", "delete 7 after 2", "delete 9 after 0", "end"}
+	want := []string{"start", "count 7", "count 8", "count 9", "delete 7 after 0", "delete 9 after 0", "end"}
 	if !slices.Equal(o.ops, want) || !o.next.Equal(at.Add(day)) {
 		t.Errorf("did %q, due again %s", o.ops, o.next)
 	}
 	if !strings.Contains(line, `"tasks":4,"organizations":2,"days":30`) || strings.Index(line, "deleting the finished") > strings.Index(line, "deleted old") {
 		t.Errorf("logged %s", line)
+	}
+	// And how many went for whom.
+	for _, each := range []string{`"user_id":7,"tasks":3,"days":30`, `"user_id":9,"tasks":1,"days":30`} {
+		if !strings.Contains(line, each) {
+			t.Errorf("no %s in %s", each, line)
+		}
 	}
 	for _, c := range []struct {
 		later time.Duration
@@ -151,6 +176,31 @@ func TestNothingIsDeletedWithoutANumber(t *testing.T) {
 	}
 }
 
+// A number no server looked at for a day, as with the add-on off, deletes
+// nothing until another day has passed.
+func TestANumberNobodyLookedAtWaitsADay(t *testing.T) {
+	o := newOld()
+	o.unseen = true
+	line := logged(t, func() {
+		if err := o.data().once(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if len(o.ops) > 0 || !strings.Contains(line, "counts as set now") {
+		t.Errorf("did %q, logged %s", o.ops, line)
+	}
+	o.rows[1].UpdatedAt = at.Add(-day) // a day later
+	if err := o.data().once(ctx); err != nil || len(o.tasks[7])+len(o.tasks[9]) > 0 {
+		t.Errorf("a day later: %v, left %v", err, o.tasks)
+	}
+	// Where it cannot be told, nothing goes.
+	o = newOld()
+	o.fail["watch"] = down
+	if err := o.data().once(ctx); !errors.Is(err, down) || len(o.ops) > 0 {
+		t.Errorf("%v, did %q", err, o.ops)
+	}
+}
+
 // Another server has the job, before it begins or while this one is slow.
 func TestOneServerAtATime(t *testing.T) {
 	o := newOld()
@@ -173,14 +223,24 @@ func TestOneServerAtATime(t *testing.T) {
 	}
 }
 
-// A number changed or removed meanwhile ends the job at once.
+// many are n old tasks, from 1 on.
+func many(n int) []int64 {
+	out := make([]int64, n)
+	for i := range out {
+		out[i] = int64(i + 1)
+	}
+	return out
+}
+
+// A number changed or removed meanwhile ends the job after the step it is in.
 func TestAnAdminStopsIt(t *testing.T) {
 	for name, rows := range map[string][]model.Limit{
 		"removed": nil, "changed": {{Kind: "data", Value: 60, UpdatedAt: at}}, "changed long ago, on another clock": {{Kind: "data", Value: 60, UpdatedAt: at.Add(-2 * day)}},
 	} {
 		o := newOld()
+		o.tasks[7] = many(45)
 		o.at["delete 7 after 0"] = func() { o.rows = rows }
-		if err := o.data().once(ctx); err != nil || o.ops[len(o.ops)-1] != "end" || !o.next.Equal(at) || len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
+		if err := o.data().once(ctx); err != nil || o.ops[len(o.ops)-1] != "end" || !o.next.Equal(at) || len(o.tasks[7]) != 45-step || len(o.tasks[9]) != 1 {
 			t.Errorf("%s: %v, did %q, due %s, left %v", name, err, o.ops, o.next, o.tasks)
 		}
 	}
@@ -220,8 +280,9 @@ func TestWhatFails(t *testing.T) {
 // An organization whose tasks cannot be counted or listed is left for the
 // next day, said once, and the others' go.
 func TestOneOrganizationThatFailsStopsNoOther(t *testing.T) {
-	for op, ops := range map[string]int{"count 7": 6, "delete 7 after 0": 7, "delete 7 after 2": 8} {
+	for op, ops := range map[string]int{"count 7": 6, "delete 7 after 0": 7, "delete 7 after 5": 8} {
 		o := newOld()
+		o.tasks[7] = many(7)
 		o.fail[op] = errList
 		line := logged(t, func() {
 			if err := o.data().once(ctx); err != nil {
@@ -252,14 +313,32 @@ func TestRun(t *testing.T) {
 	if line := logged(t, func() { o.data().Run(until) }); strings.Count(line, "trying again later") != 1 {
 		t.Errorf("logged %s", line)
 	}
-	// The step that has begun is finished.
+	// The tasks that have begun are finished, and no others begin.
 	o = newOld()
+	o.tasks[7] = many(12)
 	until, stop = context.WithCancel(ctx)
 	o.at["delete 7 after 0"] = stop
 	d := o.data()
 	d.Pause = time.Hour
-	if err := d.once(until); !errors.Is(err, context.Canceled) || len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
+	if err := d.once(until); !errors.Is(err, context.Canceled) || len(o.tasks[7]) != 12-atOnce || len(o.tasks[9]) != 1 {
 		t.Errorf("%v, did %q, left %v", err, o.ops, o.tasks)
+	}
+	// It waits between two steps, and is stopped there too.
+	o = newOld()
+	o.tasks[7] = many(45)
+	d = o.data()
+	d.Pause = time.Millisecond
+	if err := d.once(ctx); err != nil || len(o.tasks[7])+len(o.tasks[9]) > 0 {
+		t.Errorf("%v, left %v", err, o.tasks)
+	}
+	o = newOld()
+	o.tasks[7] = many(45)
+	until, stop = context.WithCancel(ctx)
+	o.at[fmt.Sprintf("delete 7 after %d", step-atOnce)] = stop
+	d = o.data()
+	d.Pause = time.Hour
+	if err := d.once(until); !errors.Is(err, context.Canceled) || len(o.tasks[7]) != 45-step {
+		t.Errorf("%v, left %v", err, o.tasks)
 	}
 	// Stopped while it counts, it deletes nothing.
 	o = newOld()
@@ -271,10 +350,11 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// A server that stops waits for the step in progress for a while, also when
+// A server that stops waits for the tasks in progress for a while, also when
 // its own time is up already.
-func TestStopWaitsForTheStep(t *testing.T) {
+func TestStopWaitsForTheTasks(t *testing.T) {
 	o, begun, goOn := newOld(), make(chan struct{}), make(chan struct{})
+	o.tasks[7] = many(12)
 	o.at["delete 7 after 0"] = func() { close(begun); <-goOn }
 	d := o.data()
 	until, stop := context.WithCancel(ctx)
@@ -292,7 +372,7 @@ func TestStopWaitsForTheStep(t *testing.T) {
 	d.Grace = time.Minute
 	time.AfterFunc(20*time.Millisecond, func() { close(goOn) })
 	must(d.Stop(until), nil)
-	if len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
+	if len(o.tasks[7]) != 12-atOnce || len(o.tasks[9]) != 1 {
 		t.Errorf("left %v", o.tasks)
 	}
 }

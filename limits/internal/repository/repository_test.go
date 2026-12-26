@@ -196,6 +196,14 @@ func TestDefaults(t *testing.T) {
 		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
 		}
+		// What is saved as it is stays as it was, its time too: a number of
+		// days waits a day from when it changed.
+		again := later.Add(time.Minute)
+		did([]model.Outcome{{}}, change(8, again, "agents", 5, 5))
+		did([]model.Outcome{{}}, change(8, again, "agents", 5))
+		if rows, err := r.Defaults(ctx); err != nil || !rows[0].UpdatedAt.Equal(later) {
+			t.Errorf("saved again as it was: %+v, %v", rows, err)
+		}
 		did([]model.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
 		did([]model.Outcome{none}, change(6, later, "machines", model.Unlimited))
 		if n := count(t, db, "addon_limits_limits"); n != 2 {

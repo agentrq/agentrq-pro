@@ -49,7 +49,13 @@ func (f *fake) StartJob(context.Context, string, int64, time.Time, time.Time) (b
 	return false, nil
 }
 
-func (f *fake) HoldJob(context.Context, string, int64, time.Time) (bool, error) { return false, nil }
+func (f *fake) WatchJob(context.Context, string, string, time.Time, time.Duration) (bool, error) {
+	return false, nil
+}
+
+func (f *fake) HoldJob(context.Context, string, int64, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
 
 func (f *fake) EndJob(context.Context, string, int64, time.Time) error { return nil }
 

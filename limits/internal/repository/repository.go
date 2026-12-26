@@ -36,11 +36,16 @@ type (
 		// Accounts are the accounts that have an organization, by id, up to
 		// most from after the id after on.
 		Accounts(ctx context.Context, after int64, most int) ([]int64, error)
+		// WatchJob records that a server looks at the job name now. Where none
+		// has for longer than away, as with the add-on off, the servers down or
+		// their clock moved on, the system default for kind counts as set now,
+		// and that is what it answers.
+		WatchJob(ctx context.Context, name, kind string, now time.Time, away time.Duration) (bool, error)
 		// StartJob gives the job name to by until then, if it is due and
 		// nobody has it, on any server on the database.
 		StartJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
 		// HoldJob keeps it for longer, and is whether it is still by's.
-		HoldJob(ctx context.Context, name string, by int64, until time.Time) (bool, error)
+		HoldJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
 		// EndJob gives it back, to be done again from next on.
 		EndJob(ctx context.Context, name string, by int64, next time.Time) error
 	}
@@ -134,6 +139,9 @@ func save(tx *gorm.DB, c model.Change) (out model.Outcome, changed bool, err err
 				return model.Outcome{}, false, nil
 			}
 			return out, false, defaults(tx).Where("kind = ?", c.Kind).Delete(&model.Limit{}).Error
+		case there && before == c.Value:
+			// No change: a number of days waits a day from when it changed.
+			return model.Outcome{}, false, nil
 		case there:
 			return out, false, defaults(tx).Where("kind = ?", c.Kind).Updates(map[string]any{"value": c.Value, "updated_at": c.UpdatedAt}).Error
 		}

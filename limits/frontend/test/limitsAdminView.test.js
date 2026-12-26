@@ -231,6 +231,8 @@ describe('the Limits page', () => {
     expect(document.activeElement).toBe(one('limit-days'))
     preview = (value) => json({ shorter: value < 60, tasks: 0, all: true })
     await save()
+    // The failure said of the last try is not said of this one.
+    expect(one('field-error')).toBeUndefined()
     await click(button('Save and delete'))
     for (const value of ['60', '']) {
       await type('days', value)

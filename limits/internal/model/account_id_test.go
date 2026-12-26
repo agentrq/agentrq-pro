@@ -21,6 +21,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_limits_jobs.next_at":    "a time",
 			"addon_limits_jobs.run":        "the id of a run",
 			"addon_limits_jobs.held_until": "a time",
+			"addon_limits_jobs.seen_at":    "a time",
 		},
 	}) {
 		t.Error(problem)

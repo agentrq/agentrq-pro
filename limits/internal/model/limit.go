@@ -49,6 +49,9 @@ type Job struct {
 	// that it goes on.
 	Run       int64 `gorm:"not null"`
 	HeldUntil int64 `gorm:"not null"`
+	// SeenAt is when a server last looked at it: none does while the add-on
+	// is off.
+	SeenAt int64 `gorm:"not null;default:0"`
 }
 
 // TableName is the jobs' table.

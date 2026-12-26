@@ -327,6 +327,7 @@ async function save(meant = false, counted = false) {
 async function ask(row) {
   const mine = ++count
   const days = Number(row.value)
+  row.error = ''
   counting.value = true
   let answer, uncounted
   try {

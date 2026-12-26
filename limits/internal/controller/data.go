@@ -22,12 +22,16 @@ const (
 	day = 24 * time.Hour
 	// jobData is the job's name in the table: never renamed.
 	jobData = "data"
-	// step is how many tasks are deleted before the job waits for Pause, and
-	// page how many accounts are read at once.
-	step, page = 20, 200
+	// step is how many tasks are deleted before the job waits for Pause,
+	// atOnce how many a server that stops still waits for, and page how many
+	// accounts are read at once.
+	step, atOnce, page = 20, 5, 200
 	// held is how long the job stays a server's that says nothing, and hold
 	// how often it says that it goes on.
 	held, hold = 10 * time.Minute, time.Minute
+	// away is how long no server may look at the job before the number of
+	// days counts as set anew.
+	away = day
 	// mostDays is the longest time counted back, a hundred years.
 	mostDays = 36500
 )
@@ -132,6 +136,13 @@ func (d *Data) before(days int64) time.Time {
 
 // once does the job if it is due and no other server does it.
 func (d *Data) once(ctx context.Context) error {
+	again, err := d.Repository.WatchJob(ctx, jobData, repository.Data.Key, d.Now(), away)
+	if err != nil {
+		return err
+	}
+	if again {
+		zlog.Warn().Msg("[limits] no server looked at the number of days finished tasks are kept for a day or longer: it counts as set now, and deletes nothing for a day")
+	}
 	days, due, err := d.days(ctx)
 	if err != nil || !due {
 		return err
@@ -204,14 +215,19 @@ func (r *run) hold(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	r.heldAt = now
-	return r.Repository.HoldJob(ctx, jobData, r.me, now.Add(held))
+	return r.Repository.HoldJob(ctx, jobData, r.me, now, now.Add(held))
 }
 
 // delete deletes the account's old finished tasks step by step, and is how
 // many it did and whether the job goes on: not once the admin has changed
 // the number, or another server has the job.
-func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
-	deleted, last := 0, int64(0)
+func (r *run) delete(ctx context.Context, id int64) (deleted int, _ bool, _ error) {
+	defer func() {
+		if deleted > 0 {
+			zlog.Info().Int64("user_id", id).Int("tasks", deleted).Int64("days", r.days).Msg("[limits] deleted an organization's old finished tasks")
+		}
+	}()
+	last := int64(0)
 	for {
 		now, due, err := r.Data.days(ctx)
 		// A server that stops begins no other step.
@@ -225,18 +241,25 @@ func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
 		if mine, err := r.hold(ctx); err != nil || !mine {
 			return deleted, false, err
 		}
-		// A step that has begun is finished, also as the server stops: a task's
-		// files and its audit line follow its row.
-		n, next, err := r.Delete(limit.Expiring(context.WithoutCancel(ctx)), id, r.before, last, step)
-		deleted += n
-		if err != nil {
-			r.passOver(id, err)
+		for range step / atOnce {
+			// A server that stops begins no more of them: the whole step
+			// would outlast it where files are slow to delete.
+			if err := ctx.Err(); err != nil {
+				return deleted, false, err
+			}
+			// What has begun is finished, also as the server stops: a task's
+			// files and its audit line follow its row.
+			n, next, err := r.Delete(limit.Expiring(context.WithoutCancel(ctx)), id, r.before, last, atOnce)
+			deleted += n
+			if err != nil {
+				r.passOver(id, err)
+			}
+			// At the same place still, it could not even list them.
+			if next == 0 || next == last {
+				return deleted, true, nil
+			}
+			last = next
 		}
-		// At the same place still, it could not even list them.
-		if next == 0 || next == last {
-			return deleted, true, nil
-		}
-		last = next
 		select {
 		case <-ctx.Done():
 		case <-time.After(r.Pause):
