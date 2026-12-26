@@ -201,7 +201,7 @@ func (a *accounts) UserByEmail(ctx context.Context, email string) (addon.User, e
 		return addon.User{}, errDB
 	}
 	var rows []userRow
-	if err := a.db.WithContext(ctx).Where("LOWER(email) = ?", strings.ToLower(email)).Limit(1).Find(&rows).Error; err != nil {
+	if err := a.db.WithContext(ctx).Where("LOWER(email) = ?", strings.ToLower(email)).Order("id").Limit(1).Find(&rows).Error; err != nil {
 		return addon.User{}, err
 	}
 	if len(rows) == 0 {
