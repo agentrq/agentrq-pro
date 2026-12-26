@@ -109,7 +109,7 @@ import { createProject } from '../../api';
 import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../../agentrq/frontend/src/utils/formStyles';
 import { PRIORITIES, PROJECT_ICONS, PROJECT_STATUSES } from '../../utils/projects';
 import { KEY_PATTERN, capReached, limitOf, projectProblem, suggestKey, typedKey } from '../../composables/useProjects';
-import { issueKeyOf, loadIssueKey, rememberIssueKey } from '../../composables/useIssueKey';
+import { issueKeyKeeper, issueKeyOf, loadIssueKey } from '../../composables/useIssueKey';
 
 const props = defineProps({
   show: Boolean,
@@ -182,9 +182,10 @@ async function submit() {
     leadUserId: lead.value, startDate: startDate.value, targetDate: targetDate.value,
   };
   if (!teamKey.value) fields.issueKey = key.value;
+  const keepIssueKey = issueKeyKeeper(props.teamId);
   try {
     const detail = await createProject(props.teamId, fields);
-    if (fields.issueKey) rememberIssueKey(props.teamId, fields.issueKey);
+    if (fields.issueKey) keepIssueKey(fields.issueKey);
     emit('created', detail);
   } catch (err) {
     // A teammate set another key meanwhile: it is read again, and the form

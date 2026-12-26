@@ -13,8 +13,9 @@
  * The teams' keys and projects are read once the app installs the linkers,
  * and again when a candidate names none of them: a team joined or a project
  * made since. Never more often than `REFRESH_MS`, as most candidates (an id
- * of something else) never will. `forget()` drops them all, for the next
- * person to sign in on a page that was not reloaded.
+ * of something else) never will. `forget()` drops them all, and
+ * a read under way, once the person leaves: the page is not reloaded for the
+ * next one.
  */
 import { getTeamIssueKey, listTeams, searchProjects } from '../api';
 import { PROJECT_STATUSES } from '../utils/projects';
