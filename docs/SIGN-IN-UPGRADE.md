@@ -48,6 +48,10 @@ root can sign in**, and no account is moved. Root signs in with the root
 access token while **Root login enabled** is on in the Auth block; the admin
 pages, at `/admin/login`, take the token either way.
 
+**The accounts move only with a license that is valid today.** Renew one that
+has ended before you upgrade. For a license that ends after the accounts have
+moved, see the [sign-in add-on's README](../authn/README.md).
+
 **2. Note the version you run**, in case you go back:
 
 ```sh
@@ -198,7 +202,9 @@ Then:
 
 - **The log says `only root can sign in`:** the license does not cover the
   server (see [Before you start](#before-you-start)), and the line before says
-  why. No account was moved. Set the key and restart.
+  why. Set the key and restart. If this is the first start, no account was
+  moved; if the license ended after the move, see the [sign-in add-on's
+  README](../authn/README.md).
 - **It stopped before the log says the accounts moved:** nothing was moved.
   Fix what the log says and start again, or go back to the older version.
 - **It stopped after that:** fix what the log says and start the new version
