@@ -441,6 +441,21 @@ sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentr
 
 With a standby, run the last command there too.
 
+**If the encryption key has been changed since the backup was made**, do not
+run that `setup.sh` line yet. The server does not start on such a database: its
+log says `cannot decrypt it with auth.secretsEncryptionKey`, and to `set
+AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with`. Do not
+change the key. On the release the server has, run:
+
+```sh
+sudo agentrq-rp-pro rekey --restored
+```
+
+The server keeps its key, and starts ([what the command
+does](../deploy/README.md#restore-a-backup-from-before-a-change-of-the-key)).
+To go back a release as well, then follow all of [Going back](#going-back): once
+the server has started, the `setup.sh` line above is not enough by itself.
+
 > **Warning: on AWS, deploying an older image can start the newer version**,
 > which moves the accounts of the restored database again.
 

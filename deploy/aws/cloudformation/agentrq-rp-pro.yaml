@@ -18,7 +18,7 @@ Metadata:
       - Label: { default: Sizes }
         Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
       - Label: { default: Advanced }
-        Parameters: [AcmeDirectory, KeyChange]
+        Parameters: [AcmeDirectory, KeyChange, RestoredKeySecretArn]
 
 Parameters:
   Domain:
@@ -120,6 +120,22 @@ Parameters:
       deploy/aws/README.md ("Change the encryption key"). The stack then copies
       the key into a secret of its own, which it keeps, before you make the new
       one. Needs agentrq-pro v0.7.0 or later.
+  RestoredKeySecretArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+)?$"
+    Description: >-
+      Empty, except after a database from before a change of the encryption key
+      was restored: the ARN of the earlier key's secret this stack kept, which
+      the server then also reads with, until rekey has run (deploy/aws/README.md,
+      "Restore a database from before a change of the key").
+
+Rules:
+  OneSecondKey:
+    RuleCondition: !Not [!Equals [!Ref RestoredKeySecretArn, ""]]
+    Assertions:
+      - Assert: !Equals [!Ref KeyChange, "no"]
+        AssertDescription: Set KeyChange to no, or RestoredKeySecretArn to nothing. The server has one second key.
 
 Conditions:
   HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
@@ -127,6 +143,9 @@ Conditions:
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
   KeyChanging: !Equals [!Ref KeyChange, "yes"]
+  Restoring: !Not [!Equals [!Ref RestoredKeySecretArn, ""]]
+  # The server reads with a second key, and there is a rekey task.
+  TwoKeys: !Or [!Condition KeyChanging, !Condition Restoring]
 
 Resources:
   # ---- one key for everything at rest: the bucket, the database, the
@@ -429,6 +448,7 @@ Resources:
                   - !Ref JwtSecret
                   - !Ref WorkspaceTokenKeySecret
                   - !If [KeyChanging, !Ref EarlierKeySecret, !Ref RpLicenseSecret]
+                  - !If [Restoring, !Ref RestoredKeySecretArn, !Ref RpLicenseSecret]
                   - !Ref RootAccessTokenSecret
                   - !Ref PrometheusTokenSecret
               - Effect: Allow
@@ -559,7 +579,10 @@ Resources:
             - !If
               - KeyChanging
               - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
-              - !Ref AWS::NoValue
+              - !If
+                - Restoring
+                - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }
+                - !Ref AWS::NoValue
             - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
             - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }
           LogConfiguration:
@@ -574,7 +597,7 @@ Resources:
   # nothing else. The image's own entry point is the proxy.
   RekeyTaskDefinition:
     Type: AWS::ECS::TaskDefinition
-    Condition: KeyChanging
+    Condition: TwoKeys
     Properties:
       Family: !Sub "agentrq-${AWS::StackName}-rekey"
       RequiresCompatibilities: [FARGATE]
@@ -602,7 +625,7 @@ Resources:
           Secrets:
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
             - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn] }
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -738,25 +761,26 @@ Outputs:
     Value: !Ref Bucket
   LogGroup:
     Value: !Ref LogGroup
-  # What "Change the encryption key" in deploy/aws/README.md needs.
+  # What "Change the encryption key" and "Restore a database from before a
+  # change of the key" in deploy/aws/README.md need.
   ClusterName:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !Ref Cluster
   ServiceName:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !GetAtt Service.Name
   TaskSubnets:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !Join [",", !Ref PrivateSubnetIds]
   TaskSecurityGroupId:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !Ref TaskSecurityGroup
   EncryptionKeySecret:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !Ref WorkspaceTokenKeySecret
   EarlierKeySecret:
     Condition: KeyChanging
     Value: !Ref EarlierKeySecret
   RekeyTaskDefinition:
-    Condition: KeyChanging
+    Condition: TwoKeys
     Value: !Ref RekeyTaskDefinition
