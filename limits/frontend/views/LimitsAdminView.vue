@@ -8,8 +8,8 @@
      Every limit the server knows is on it, under its category. Laid out as a
      block of the config page, with its sections, Cancel and Save. -->
 <template>
-  <AdminLayout>
-    <div class="flex flex-col w-full">
+  <AdminLayout fill>
+    <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Limits</h1>
@@ -19,7 +19,7 @@
         </div>
       </div>
 
-      <div class="px-4 flex flex-col gap-4 pb-10">
+      <div class="px-4 flex flex-col gap-4 flex-1 min-h-0">
         <div v-if="error" data-test="limits-error" role="alert"
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 break-words">
           {{ error }}
@@ -31,7 +31,8 @@
         </div>
 
         <form v-else ref="panel" tabindex="-1" novalidate aria-labelledby="limits-defaults" data-test="limits-panel" @submit.prevent="save()"
-          class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
+          class="min-h-0 overflow-y-auto scroll-pb-32 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
+          <!-- The panel scrolls; its Cancel and Save stay at its bottom, and never cover the field in focus. -->
           <div class="p-4 sm:p-8 flex flex-col gap-6">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <h2 id="limits-defaults" class="text-base/7 font-semibold text-gray-900 dark:text-white">System defaults</h2>
