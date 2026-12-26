@@ -189,7 +189,7 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			s := serve(t, on, func(*addon.Host) { fakeCover(t, map[string]license.License{}) })
 			inLog := slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
 				text, _ := l["error"].(string)
-				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start a release built on agentrq v0.30.0 or earlier")
+				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start a release built on agentrq v0.30.0 or earlier with this add-on off ("+enabledEnv+" unset")
 			})
 			if page := s.adminPage(); !inLog || !strings.Contains(page, restoreEnv+"=true") {
 				t.Errorf("in the log: %v; the admin's page says %s", inLog, page)

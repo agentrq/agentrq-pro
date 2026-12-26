@@ -54,6 +54,9 @@ done
 } >agentrq/backend/cmd/server/addons_external.go
 
 exclude=$(git -C agentrq rev-parse --git-path info/exclude 2>/dev/null || true)
+# Not in a plain clone of agentrq, whose .git is a folder: Tailwind reads the
+# list there, and would leave the add-ons' classes out of the web app.
+if [ -d agentrq/.git ]; then exclude=""; fi
 case $exclude in
 "" | /*) ;;
 *) exclude="agentrq/$exclude" ;;

@@ -22,7 +22,7 @@ It starts with the providers the server has:
 
 They are the add-on's from then on: change them in the Authn block.
 
-**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
+**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and once it is on everyone can sign in again. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
 
 ### License key
 
@@ -52,7 +52,7 @@ The first start with the add-on on moves every account from the server's `users`
 - **Everyone keeps their account**, under the same id, with their workspaces, sessions, agents and tokens. Deleted accounts move too. Root's is part of the server and is not in the table.
 - **It is all or nothing.** Every column of every row is compared before `users` is dropped. On any difference, or when the server is stopped half way, nothing has changed, and the start ends with the reason in the log.
 - **It is quick.** With 100,000 accounts the move took under a second, on SQLite and on Postgres. That first start usually takes seconds, longer on a slow server. Nobody can sign in during the move.
-- **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then stays off, and the log and the admin config page say why. Renew the key, or turn the add-on off and people sign in as before.
+- **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then does not run, only root can sign in, and the log and the admin config page say why. Renew the key and restart. Until then the release you ran before, with the add-on off, still signs everyone in, as nothing has moved.
 
 ### Before the upgrade
 
@@ -61,7 +61,7 @@ The first start with the add-on on moves every account from the server's `users`
 3. If anything of your own reads the `users` table, change it to read `addon_authn_users`. A view, trigger, foreign key, row policy or publication of yours on `users` stops the move, and the log names it: remove it, and make it again on `addon_authn_users` after the move. On SQLite that is any trigger with the word `users` in it. Indexes and checks you added to `users`, and grants you gave your own database users on it, go with it without a word: make them again too.
 4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait. On Postgres, a session that has the `users` table open, such as a dump still running, stops the start after a minute, and the log says how to find it.
 
-**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
+**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), don't turn the add-on on in the same deploy as a new release. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move). Turn it on while you run a release from v0.5.0 to v0.6.1, and only then go on to one built on agentrq v0.31.0 or later: there, only root can sign in while the add-on is off.
 
 The log then says `moved the accounts to addon_authn_users`, with how many.
 
@@ -96,7 +96,7 @@ When you upgrade again, the accounts move again. People's organizations are kept
 
 ### An older release ran after the move
 
-If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, on the older release's accounts, and signs nobody new up.
+If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, and signs in only root.
 
 1. Stop every instance, and back up the database.
 2. See who signed in to the older release since, and whether they had an account before (`had_one` is then its id):

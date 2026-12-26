@@ -58,7 +58,8 @@ docker.io/agentrq/agentrq-rp-pro:<version>`.
 **Upgrading a server to the new sign-in:** back up the database, load the new
 bundle, then `setup.sh --sign-in yes --image
 docker.io/agentrq/agentrq-rp-pro:<version>`. A server set up before keeps its
-settings until it is told `--sign-in yes`; a new one has it on. Read the
+settings until it is told `--sign-in yes`; a new one has it on. From the release
+built on agentrq v0.31.0, only root can sign in without it. Read the
 [upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first.
 
 `--check-only` does 1 and 2 and loads nothing: for checking a bundle where it

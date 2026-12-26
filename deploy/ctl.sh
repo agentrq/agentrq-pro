@@ -97,6 +97,8 @@ status)
 	;;
 logs) dc logs --tail 200 -f "$@" ;;
 update)
+	[ -n "$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)" ] ||
+		say "sign-in: from the release built on agentrq v0.31.0, only root can sign in unless the sign-in add-on is on: setup.sh --sign-in yes, or Authn on /admin/config"
 	dc pull --quiet
 	dc up -d --remove-orphans
 	;;
