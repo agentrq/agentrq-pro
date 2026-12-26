@@ -204,6 +204,13 @@ func TestTheRestoreVariable(t *testing.T) {
 			t.Errorf("%q: %v", value, err)
 		}
 	}
+	broken := yamlConfig{block: "google: ["}
+	for value, stops := range map[string]bool{"false": true, "true": false} {
+		t.Setenv(restoreEnv, value)
+		if err := AddOn.Check(broken); (err != nil) != stops {
+			t.Errorf("%s, with broken settings: %v", value, err)
+		}
+	}
 	t.Setenv(restoreEnv, "yes")
 	if err := AddOn.Check(yamlConfig{}); !errors.Is(err, ErrRestoreEnv) || err.Error() != restoreEnv+" is neither true nor false" {
 		t.Errorf("a misspelled one: %v", err)

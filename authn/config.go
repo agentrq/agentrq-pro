@@ -107,6 +107,10 @@ func check(c addon.Config) error {
 			return ErrRestoreEnv
 		}
 	}
+	// The way back needs no settings, so broken ones don't stop it.
+	if restoring(os.Getenv(restoreEnv)) {
+		return nil
+	}
 	_, err := load(c)
 	return err
 }

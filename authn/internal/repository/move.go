@@ -7,6 +7,7 @@ package repository
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -68,7 +69,7 @@ func (m Mover) Take() (Moved, error) {
 		if here > 0 {
 			// Nobody but root, whose account is the same on every server:
 			// dropping the table loses nothing.
-			return Moved{DroppedEmpty: true}, tx.Exec("DROP TABLE " + addon.AccountsTable).Error
+			return Moved{DroppedEmpty: true}, drop(tx, addon.AccountsTable)
 		}
 		if err := checkColumns(tx); err != nil {
 			return Moved{}, err
@@ -188,8 +189,51 @@ func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
 	if err != nil {
 		return Moved{}, err
 	}
-	// Never CASCADE: what an operator made on the table stops the move.
-	return out, tx.Exec("DROP TABLE " + from).Error
+	return out, drop(tx, from)
+}
+
+// Every trigger, foreign key and view of an operator's that uses a table.
+// SQLite has them as text only, so there it is each that names it.
+const (
+	usesPostgres = `SELECT 'trigger ' || quote_ident(tgname) AS name FROM pg_trigger WHERE tgrelid = to_regclass(@table) AND NOT tgisinternal
+UNION SELECT 'table ' || conrelid::regclass FROM pg_constraint WHERE contype = 'f' AND confrelid = to_regclass(@table)
+UNION SELECT 'view ' || r.ev_class::regclass FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+	WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = to_regclass(@table)
+ORDER BY name`
+	usesSQLite = `SELECT type || ' ' || name AS name, sql FROM sqlite_master WHERE type IN ('view', 'trigger')
+UNION SELECT 'table ' || m.name, @table FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+	WHERE m.type = 'table' AND lower(f."table") = @table
+ORDER BY name`
+)
+
+// drop drops a table that nothing of the operator's uses, and is ErrInUse with
+// the names of what does. SQLite would drop it all the same: with it a trigger,
+// and by ON DELETE CASCADE another table's rows, and would leave a view broken.
+func drop(tx *gorm.DB, table string) error {
+	query := usesSQLite
+	if tx.Name() == "postgres" {
+		query = usesPostgres
+	}
+	var uses []struct{ Name, SQL string }
+	if err := tx.Raw(query, sql.Named("table", table)).Scan(&uses).Error; err != nil {
+		return err
+	}
+	word := regexp.MustCompile(`(?i)\b` + table + `\b`)
+	var names []string
+	for _, u := range uses {
+		if tx.Name() == "postgres" || word.MatchString(u.SQL) {
+			names = append(names, u.Name)
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("%w: %s, by: %s", ErrInUse, table, strings.Join(names, ", "))
+	}
+	// Never CASCADE: anything else on it stops the move.
+	err := tx.Exec("DROP TABLE " + table).Error
+	if stateOf(err) == "42501" { // insufficient privilege
+		return fmt.Errorf("%w: %s: %w", ErrNotOwner, table, err)
+	}
+	return err
 }
 
 // compare is ErrNotTheSame unless to has every account from has but root's,

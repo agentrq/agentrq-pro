@@ -45,6 +45,9 @@
 
 ## Accounts
 
+- **A table is dropped only when nothing of the operator's uses it.** Postgres
+  drops a trigger with it in silence, and SQLite leaves a view broken and, by
+  `ON DELETE CASCADE`, may empty another table.
 - **`users` is dropped, never left empty.** An older release then makes a new
   one, which is how the next start tells that it ran. Both tables with people
   in them stop the start: the same person may have two accounts, and only the

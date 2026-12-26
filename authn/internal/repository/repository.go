@@ -187,8 +187,17 @@ func snapshot(db *gorm.DB) []*sql.TxOptions {
 // writtenMeanwhile is whether err is another transaction's doing, which a new
 // one gets past.
 func writtenMeanwhile(err error) bool {
+	state := stateOf(err)
+	return state == "40001" || state == "40P01" // serialization failure, deadlock
+}
+
+// stateOf is a Postgres error's code, "" for any other.
+func stateOf(err error) string {
 	var pg interface{ SQLState() string }
-	return errors.As(err, &pg) && (pg.SQLState() == "40001" || pg.SQLState() == "40P01") // serialization failure, deadlock
+	if errors.As(err, &pg) {
+		return pg.SQLState()
+	}
+	return ""
 }
 
 func (r *repository) Organization(ctx context.Context, id int64) (model.Organization, []model.Member, error) {

@@ -22,13 +22,13 @@ It starts with the providers the server has:
 
 Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
 
-**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
+**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
 
 ### License key
 
 Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a server under a licensed edition (`polyform-noncommercial` or `commercial`). It uses the server's own key, or else one set for Teams, Projects or Webhooks, so a server licensed for any of them needs no new key. The key must name the server's host, and be current or no more than 7 days past its end; the log warns through those days.
 
-**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key. Their accounts and sessions are kept. The server's log and the admin config page say why.
+**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key. Their accounts and sessions are kept. The server's log and the admin config page say why. To go on without a license, turning the add-on off is not enough once the accounts have moved: [put them back](#going-back-to-an-older-release) too, which needs no key.
 
 The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
 
@@ -47,7 +47,7 @@ The first start with the add-on on moves every account from the server's `users`
 
 1. **Stop every instance**, of the older release or of this one with the add-on off. One left running answers with errors after the move, so don't restart them one at a time.
 2. **Back up the database**: a copy of its files for SQLite, once the server is stopped, or `pg_dump` for Postgres.
-3. If anything of your own reads the `users` table, change it to read `addon_authn_users`.
+3. If anything of your own reads the `users` table, change it to read `addon_authn_users`. A view, trigger or foreign key of yours on `users` stops the move, and the log names it: remove it, and make it again on `addon_authn_users` after the move.
 4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait.
 
 **Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
@@ -78,7 +78,8 @@ An older release looks for the accounts in `users`. **Started without this step,
    ```
 
    The log says `put the accounts back in the users table`, with how many, and the command's exit status is 0. On any other status nothing has changed, and the log says why.
-4. Start the older release, without that variable.
+4. Start the older release, without that variable. Or start this one with the add-on off.
+5. On an older release, **root signs in again, and connects its agents and MCP clients again**: their sessions and tokens from before the upgrade name an id that root no longer has there. Everyone else's go on working.
 
 When you upgrade again, the accounts move again. People's organizations are kept meanwhile.
 

@@ -28,7 +28,7 @@ import (
 // server's own is tried in the add-on's server tests.
 func lock(tx *gorm.DB) error {
 	if tx.Name() == "postgres" {
-		return tx.Exec("SELECT pg_advisory_xact_lock(7018141361816953187)").Error
+		return tx.Exec("SELECT pg_advisory_xact_lock(7018690069353554787)").Error
 	}
 	return writeFirst(tx)
 }
@@ -356,16 +356,62 @@ func TestAColumnNobodyKnowsStopsTheMove(t *testing.T) {
 	})
 }
 
-// What an operator made on the table is not dropped with it.
-func TestAViewOnTheTableStopsTheMove(t *testing.T) {
+// What an operator made on a table is neither dropped with it nor left broken,
+// on either way, and is named.
+func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
+	made := func(s *store, table string) map[string][2]string {
+		trigger := [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " BEGIN SELECT 1; END", "DROP TRIGGER audit"}
+		if s.db.Name() == "postgres" {
+			s.must(s.db.Exec("CREATE OR REPLACE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$").Error)
+			trigger = [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " FOR EACH ROW EXECUTE FUNCTION nothing()", "DROP TRIGGER audit ON " + table}
+		}
+		return map[string][2]string{
+			"view people":   {"CREATE VIEW people AS SELECT id FROM " + strings.ToUpper(table), "DROP VIEW people"},
+			"table badges":  {"CREATE TABLE badges (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES " + table + "(id) ON DELETE CASCADE)", "DROP TABLE badges"},
+			"trigger audit": trigger,
+		}
+	}
+	onEach(t, func(t *testing.T, s *store) {
+		s.fillUsers(0)
+		// Not on the table, so in nobody's way.
+		s.must(s.db.Exec("CREATE VIEW elsewhere AS SELECT 1 AS all_users").Error)
+		for _, way := range []struct {
+			table string
+			move  func() (Moved, error)
+		}{{"users", s.mover().Take}, {model.AccountsTable, s.mover().GiveBack}} {
+			before := s.tables()
+			var all []string
+			for name, q := range made(s, way.table) {
+				s.must(s.db.Exec(q[0]).Error)
+				all = append(all, name)
+				_, err := way.move()
+				if !errors.Is(err, ErrInUse) || !strings.HasSuffix(err.Error(), ": "+way.table+", by: "+name) || s.tables() != before {
+					t.Errorf("%s on %s: %v", name, way.table, err)
+				}
+				s.must(s.db.Exec(q[1]).Error)
+			}
+			if m, err := way.move(); err != nil || !m.Done || len(all) != 3 {
+				t.Fatalf("without them: %+v, %v", m, err)
+			}
+		}
+	})
+}
+
+// A table of another database user's can't be dropped, and the error says so.
+func TestATableOfAnotherOwnerStopsTheMove(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		if s.db.Name() != "postgres" {
-			t.Skip("SQLite keeps the view, on no table")
+			t.Skip("SQLite has no owners")
 		}
 		s.fillUsers(0)
-		s.must(s.db.Exec("CREATE VIEW people AS SELECT id FROM users").Error)
+		role := fmt.Sprintf("mover_%d", time.Now().UnixNano())
+		s.must(s.db.Exec("CREATE ROLE " + role).Error)
+		t.Cleanup(func() { s.db.Exec("DROP OWNED BY " + role); s.db.Exec("DROP ROLE " + role) })
+		s.must(s.db.Exec("GRANT ALL ON ALL TABLES IN SCHEMA public TO " + role).Error)
 		before := s.tables()
-		if _, err := s.mover().Take(); err == nil || !strings.Contains(err.Error(), "other objects depend on it") || s.tables() != before {
+		m := s.mover()
+		m.Lock = func(tx *gorm.DB) error { return errors.Join(lock(tx), tx.Exec("SET LOCAL ROLE "+role).Error) }
+		if _, err := m.Take(); !errors.Is(err, ErrNotOwner) || !strings.Contains(err.Error(), "must be owner of table users") || s.tables() != before {
 			t.Errorf("%v", err)
 		}
 	})
