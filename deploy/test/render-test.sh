@@ -425,6 +425,7 @@ check "old: told to back up the database first" has "$T/old.log" 'back up the da
 check "old: and how, on the volume, for its owner alone" has "$T/old.log" "umask 077; cd \"$D\" \&\& f=\"$R/before-sign-in-\$(date +%F-%H%M).dump\" \&\& docker compose exec -T postgres pg_dump"
 check "old: the printed backup works from any folder" printed_backup "$T/old.log" "$R"
 check "old: told about the license key" has "$T/old.log" 'without one, only root can sign in'
+check "old: told that only root signs in without it" has "$T/old.log" 'only root can sign in while it is off'
 check "old: and how to turn it on" has "$T/old.log" 'setup.sh --sign-in yes'
 check "old: nothing remembered, so it is told again" test -z "$(kv "$D/setup.env" SIGN_IN)"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a third run failed"

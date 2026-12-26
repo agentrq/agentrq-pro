@@ -32,7 +32,7 @@ func mover(h addon.Host) repository.Mover {
 }
 
 func accountsMove(h addon.Host) controller.AccountsMove {
-	return controller.AccountsMove{Mover: mover(h), RestoreEnv: restoreEnv}
+	return controller.AccountsMove{Mover: mover(h), RestoreEnv: restoreEnv, EnabledEnv: enabledEnv}
 }
 
 // giveBack puts the accounts back in the server's table and ends the process.

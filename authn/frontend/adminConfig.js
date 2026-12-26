@@ -6,7 +6,7 @@
 // setting says, the list of providers, and the callback URLs to copy.
 export const adminConfig = {
   help: {
-    authn: 'Signs people in with Google, GitHub and other OAuth2 or OpenID Connect providers. It starts with the providers this server had before, and their callback URLs stay the same. Any valid AgentRQ Pro license key runs it. Without one, only the root access token can sign in while this is on. The first start with this on moves the accounts here, so back up the database first. Turned off after that, only the root access token signs in.',
+    authn: 'Signs people in with Google, GitHub and other OAuth2 or OpenID Connect providers. It starts with the providers this server had before, and their callback URLs stay the same. Any valid AgentRQ Pro license key runs it. Without one, only the root access token can sign in while this is on. The first start with this on moves the accounts here, so back up the database first. While this is off, only the root access token signs in.',
     'authn.enabled': 'Turns this add-on on: it signs people in, with the providers below. Takes effect at the next start. Off by default, and always on while AGENTRQ_AUTHN_ENABLED is true.',
     'authn.google': 'Sign in with a Google account.',
     'authn.google.clientId': 'The OAuth client ID from the Google Cloud console.',
