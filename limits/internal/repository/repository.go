@@ -157,29 +157,35 @@ func held(tx *gorm.DB, kind string) (int64, bool, error) {
 }
 
 // Place is a limit.Keeper: whether what tx made last, for account, is within
-// the system default for its kind. Who takes a place in the same organization
-// meanwhile waits here until tx ends, on every server on the database, and
-// then counts what tx made too.
-func Place(tx *gorm.DB, account int64, k limit.Kind) (int64, bool, error) {
+// the system default for its kind. Who takes a place in the same organization,
+// or in that of one of others, meanwhile waits here until tx ends, on every
+// server on the database, and then counts what tx made too.
+func Place(tx *gorm.DB, account int64, others []int64, k limit.Kind) (places, over int64, err error) {
 	// Read at each time, so an admin's change counts at once and everywhere.
-	var places []int64
-	if err := defaults(tx).Where("kind = ? AND value >= 0", k.Key).Pluck("value", &places).Error; err != nil {
-		return 0, false, err
-	}
-	if len(places) == 0 {
-		return 0, true, nil
+	var set []int64
+	if err := defaults(tx).Where("kind = ? AND value >= 0", k.Key).Pluck("value", &set).Error; err != nil || len(set) == 0 {
+		return 0, 0, err
 	}
 	// A limit is an organization's. Everyone gets theirs before their first
-	// request is answered, so only an account being deleted has none.
-	held, err := authn.HoldOrganization(tx, account)
-	if writtenMeanwhile(err) {
-		return 0, false, fmt.Errorf("%w: %w", limit.ErrMeanwhile, err)
+	// request is answered, so only an account being deleted has none. Always
+	// held in the order of the accounts, or two people who share a team would
+	// each wait for the other.
+	asked := false
+	for _, a := range slices.Compact(slices.Sorted(slices.Values(append([]int64{account}, others...)))) {
+		held, err := authn.HoldOrganization(tx, a)
+		if writtenMeanwhile(err) {
+			return 0, 0, fmt.Errorf("%w: %w", limit.ErrMeanwhile, err)
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		asked = asked || held && a == account
 	}
-	if err != nil || !held {
-		return 0, err == nil, err
+	if !asked {
+		return 0, 0, nil
 	}
 	n, err := k.Count(tx, account)
-	return places[0], n <= places[0], err
+	return set[0], max(n-set[0], 0), err
 }
 
 // writtenMeanwhile is whether err is another transaction's doing, which a new

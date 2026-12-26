@@ -25,7 +25,9 @@ info:
       and a teammate's change to them is pushed too.
 
     A refusal's `reason` is `teamLimit` for an account already in
-    `teams.maxTeamsPerUser` teams.
+    `teams.maxTeamsPerUser` teams, and `organizationLimit` for one whose
+    organization is in as many teams as the Limits add-on lets it be. The
+    invitation stays open then.
 
     It is not a document on its own: merged into the server's, its paths,
     tags and components are added to that document's, and a `$ref` to
@@ -52,7 +54,7 @@ paths:
     post:
       tags: [Teams]
       summary: Create a team, with the account its first member
-      description: Refused (403) when the account is already in `teams.maxTeamsPerUser` teams; 0 is no cap.
+      description: Refused (403) when the account is already in `teams.maxTeamsPerUser` teams (0 is no cap), or its organization has reached its limit of teams.
       requestBody:
         required: true
         content:
@@ -301,7 +303,7 @@ paths:
     post:
       tags: [Teams]
       summary: Accept an invitation by its link's token
-      description: The account's email must be the invited address, ignoring case (403). Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams.
+      description: The account's email must be the invited address, ignoring case (403). Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams, or its organization has reached its limit of teams.
       requestBody:
         required: true
         content:
@@ -324,7 +326,7 @@ paths:
     post:
       tags: [Teams]
       summary: Accept one of the account's invitations
-      description: Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams.
+      description: Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams, or its organization has reached its limit of teams.
       responses:
         '200':
           description: OK

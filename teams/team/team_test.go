@@ -599,7 +599,7 @@ func TestAnAccountAtItsTeamCapCreatesAndJoinsNoOther(t *testing.T) {
 func TestAnOrganizationWithNoPlaceLeftCreatesAndJoinsNoTeam(t *testing.T) {
 	each(t, func(f *fixture) {
 		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
-		limit.Keep(func(*gorm.DB, int64, limit.Kind) (int64, bool, error) { return 1, false, nil })
+		limit.Keep(func(*gorm.DB, int64, []int64, limit.Kind) (int64, int64, error) { return 1, 1, nil })
 		t.Cleanup(func() { limit.Keep(nil) })
 		for what, err := range map[string]error{
 			"creating":               errOf(f.c.CreateTeam(f.ctx, dave, "ops")),
@@ -611,7 +611,7 @@ func TestAnOrganizationWithNoPlaceLeftCreatesAndJoinsNoTeam(t *testing.T) {
 				t.Errorf("%s: %#v", what, err)
 			}
 		}
-		limit.Keep(func(*gorm.DB, int64, limit.Kind) (int64, bool, error) { return 0, false, limit.ErrMeanwhile })
+		limit.Keep(func(*gorm.DB, int64, []int64, limit.Kind) (int64, int64, error) { return 0, 0, limit.ErrMeanwhile })
 		var again *addon.Refusal
 		if err := errOf(f.c.CreateTeam(f.ctx, dave, "ops")); !errors.As(err, &again) || again.Status != http.StatusConflict {
 			t.Errorf("creating while somebody else does: %#v", err)

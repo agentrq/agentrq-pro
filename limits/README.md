@@ -31,6 +31,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 - **A person signing an agent in** on a machine takes no agent's place.
 - **A team takes a place when it is made or joined.** A refused invitation stays open, so it can be accepted once there is a place.
 - **A project takes a place when it is made or taken out of the archive**, in the organization of the person who does it. Joining a team is not refused for its projects.
+- **A team's projects count for everybody in it.** So a project somebody else makes can bring an organization to its limit of projects, or over it. Nothing is taken away then, but its people can add none, in any of their teams, until enough are archived or deleted, or they leave a team. The refusal says how many.
 - **Lowering a limit stops and removes nothing.** It counts from the next one on.
 - **A change counts at once**, on every server on the same database, without a restart.
 - **The server's own license** may limit the running agents of a person too. Both hold, side by side.

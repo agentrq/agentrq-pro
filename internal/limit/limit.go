@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,9 +45,14 @@ type (
 		Label string
 		// Help says in a sentence what is counted, for the admin's page.
 		Help string
-		// Free is what frees a place, as in "Stop one": a refusal says it.
-		// Empty for a kind that Deletes.
+		// Free is what frees a place, as in "Stop": a refusal says it, with how
+		// many. Empty for a kind that Deletes.
 		Free string
+		// Else is another way out, if there is one, as in "leave a team".
+		Else string
+		// Note is a sentence for who is refused, on what is counted that they
+		// may not expect; "" for most.
+		Note string
 		// Least is the smallest number it can be.
 		Least int64
 		// Deletes is whether it is no number of places but how long something
@@ -61,9 +67,10 @@ type (
 		Count func(tx *gorm.DB, account int64) (int64, error)
 	}
 
-	// Keeper is whether there is a place for what tx made last, and how many
-	// places there are. ErrMeanwhile asks the person to try again.
-	Keeper func(tx *gorm.DB, account int64, k Kind) (places int64, ok bool, err error)
+	// Keeper is how many places there are, and by how many the organization
+	// is over them with what tx made last: 0 when that has a place.
+	// ErrMeanwhile asks the person to try again. others are Take's.
+	Keeper func(tx *gorm.DB, account int64, others []int64, k Kind) (places, over int64, err error)
 )
 
 // TeamsAndProjects has a kind from each of two add-ons.
@@ -109,24 +116,43 @@ func Keep(k Keeper) {
 // Take asks for a place for the thing of the kind k that tx has just made
 // for account. Call it once the thing is saved, and end tx with its error. A
 // refusal is an *addon.Refusal with a text for the person. Until tx ends,
-// whoever else takes a place in the same organization waits.
-func Take(tx *gorm.DB, account int64, k Kind) error {
+// whoever else takes a place in the same organization waits. others are the
+// accounts whose organizations the thing counts in too: they are not asked for
+// a place, but nobody takes one there meanwhile either.
+func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 	keep := keeper.Load()
 	if keep == nil {
 		return nil
 	}
-	places, ok, err := (*keep)(tx, account, k)
+	places, over, err := (*keep)(tx, account, others, k)
 	if errors.Is(err, ErrMeanwhile) {
 		return &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
 	}
 	if err != nil {
 		return fmt.Errorf("limit: %s: %w", k.Key, err)
 	}
-	if !ok {
-		return &addon.Refusal{Status: http.StatusForbidden, Message: fmt.Sprintf(
-			"Your organization has reached its limit of %s (%d). %s first, or ask the admin of this server for more.", strings.ToLower(k.Label), places, k.Free)}
+	if over > 0 {
+		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over)}
 	}
 	return nil
+}
+
+// refusal is what the person is told: over is how many have to go before one
+// more fits, which is more than one after a limit was lowered, say.
+func refusal(k Kind, places, over int64) string {
+	msg := fmt.Sprintf("Your organization has reached its limit of %s (%d). ", strings.ToLower(k.Label), places)
+	if k.Note != "" {
+		msg += k.Note + " "
+	}
+	many := "one"
+	if over > 1 {
+		many = strconv.FormatInt(over, 10)
+	}
+	msg += k.Free + " " + many + " first, "
+	if k.Else != "" {
+		msg += k.Else + ", "
+	}
+	return msg + "or ask the admin of this server for more."
 }
 
 type expiring struct{}

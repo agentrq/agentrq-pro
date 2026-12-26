@@ -9,10 +9,27 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // Projects are those of the teams the organization of the account is in,
-// whoever made them; an archived one takes no place.
-var Projects = limit.Kind{Key: "projects", Label: "Projects", Help: "Projects of the teams an organization is in, without the archived ones.", Free: "Archive or delete one", Category: limit.TeamsAndProjects, Order: 40, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
-	return n, tx.Model(&projectmodel.Project{}).Where("status <> ? AND team_id IN (?)", projectmodel.ProjectStatusArchived, teamsOf(tx, account)).Count(&n).Error
-}}
+// whoever made them; an archived one takes no place. Who counts is decided
+// here and in takePlace alone.
+var Projects = limit.Kind{Key: "projects", Label: "Projects", Help: "Projects of the teams an organization is in, whoever made them, without the archived ones.",
+	Free: "Archive or delete", Else: "leave a team", Note: "Every project of your teams counts, whoever made it.",
+	Category: limit.TeamsAndProjects, Order: 40, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+		return n, tx.Model(&projectmodel.Project{}).Where("status <> ? AND team_id IN (?)", projectmodel.ProjectStatusArchived, teamsOf(tx, account)).Count(&n).Error
+	}}
+
+// takePlace asks for a place for the project tx has just made in the team, or
+// taken out of the archive, in the organization of the account that did. The
+// project counts for everybody in the team, so nobody of them takes a place
+// until tx ends: two at once, in two teams they share, would both get the
+// last one. Call it after every other lock.
+func takePlace(tx *gorm.DB, account, teamID int64) error {
+	var members []int64
+	if err := teams.Members(tx).Select("user_id").Where("team_id = ?", teamID).Pluck("user_id", &members).Error; err != nil {
+		return err
+	}
+	return limit.Take(tx, account, Projects, members...)
+}
