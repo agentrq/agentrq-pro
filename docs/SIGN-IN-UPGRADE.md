@@ -106,9 +106,9 @@ again on `addon_authn_users`.
 
 **5. Back up the database.** Keep the server's secrets with the backup:
 without the encryption key, `AGENTRQ_SECRETS_ENCRYPTION_KEY`, the database
-cannot be read. A server set up earlier may have it under its old name:
-`WORKSPACE_TOKEN_KEY` in the deploy kit's `secrets.env`,
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
+cannot be read. **Never change its value**, in this upgrade or later. A server
+set up earlier may have it under its old name: `WORKSPACE_TOKEN_KEY` in the
+deploy kit's `secrets.env`, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
 
 ```sh
 # The deploy kit, with the database on this server (with a standby: on the leader)

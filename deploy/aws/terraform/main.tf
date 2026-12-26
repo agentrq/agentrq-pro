@@ -140,7 +140,9 @@ ephemeral "random_password" "jwt" {
   special = false
 }
 
-# Exactly 32 bytes: agentrq encrypts its settings with it.
+# Exactly 32 bytes: agentrq encrypts its settings with it. Never rename the
+# secret or raise its version: either makes a new key, and a server that exists
+# cannot read its database with it.
 ephemeral "random_password" "workspace_token_key" {
   length  = 32
   special = false

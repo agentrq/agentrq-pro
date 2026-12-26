@@ -52,6 +52,26 @@ if ! grep -q '^ *workspace-token-key = .* env = "AGENTRQ_SECRETS_ENCRYPTION_KEY"
 	echo "parity: $tf must give the task both names of the key from workspace-token-key" >&2
 	failed=1
 fi
+# And that secret as every stack out there has it: another name, generator or
+# version makes a new key, which cannot read the database.
+if [ "$(grep -A5 '^  WorkspaceTokenKeySecret:$' "$cfn")" != "  WorkspaceTokenKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: agentrq-pro's workspace token key.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }" ]; then
+	echo "parity: WorkspaceTokenKeySecret in $cfn has changed: an update could replace the key of a stack that exists" >&2
+	failed=1
+fi
+# shellcheck disable=SC2016
+if [ "$(grep -A4 '^resource "aws_secretsmanager_secret_version" "workspace_token_key" {$' "$tf")" != 'resource "aws_secretsmanager_secret_version" "workspace_token_key" {
+  secret_id                = aws_secretsmanager_secret.this["workspace-token-key"].id
+  secret_string_wo         = ephemeral.random_password.workspace_token_key.result
+  secret_string_wo_version = 1
+}' ] || ! grep -qF 'name_prefix = "${var.name}/${each.key}-"' "$tf"; then
+	echo "parity: the workspace-token-key secret in $tf has changed: an apply could replace the key of a deployment that exists" >&2
+	failed=1
+fi
 for k in env sys; do
 	if [ ! -s "$work/cfn-$k" ]; then
 		echo "parity: found no $k in $cfn" >&2

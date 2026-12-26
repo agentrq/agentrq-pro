@@ -155,8 +155,9 @@ ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
 
 The task gets the encryption key under two names, from the one secret:
-`AGENTRQ_SECRETS_ENCRYPTION_KEY`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for
-images before agentrq-pro v0.4.5. A newer server's log says the old one can be
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, its current name, and
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, its old one, for images before agentrq-pro
+v0.4.5, which you may go back to. A newer server's log says the old one can be
 removed; leave it in the template. A stack or module updated from an earlier
 template keeps its secret and its value: only the task definition changes.
 

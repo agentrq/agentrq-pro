@@ -23,6 +23,9 @@
 #              --postgres-user, --postgres-password-file, --postgres-db.
 #              --postgres-tls require|verify-full (with --postgres-ca-file)
 #              reaches it over TLS: agentrq-pro connects with TLS itself.
+#              A new server on it needs --postgres-empty yes, when nothing of
+#              AgentRQ's is in it, or --import-secrets, when there is: another
+#              encryption key cannot read what is stored there.
 #
 # The encrypted volume (LUKS2), mounted on /srv/agentrq-rp-pro, holds the
 # database, every file with a secret, and Docker's own state. It unlocks at
@@ -124,7 +127,7 @@ die() {
 
 # ---- options
 
-KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount sign-in"
+KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file postgres-empty import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount sign-in"
 declare -A OPT=()
 YES=no START=yes UPGRADE=yes
 while [ $# -gt 0 ]; do
@@ -437,16 +440,25 @@ esac
 # v0.4.4 and older read the old one alone, and so does an earlier kit, here or
 # on a standby, which makes a new key when it finds none.
 #
+# as_compose VALUE: VALUE as compose hands it to agentrq, without a comment
+# after it, or quotes or spaces around it.
+as_compose() {
+	printf '%s' "$1" |
+		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
+}
 # key_in FILE WHAT: FILE's key, under any of its names; two values stop.
 key_in() {
-	local name v key="" first=""
-	for name in AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY; do
-		v=$(kv "$1" "$name")
+	[ -f "$1" ] || return 0
+	local line name v key="" first=""
+	while IFS= read -r line || [ -n "$line" ]; do
+		name=${line%%=*}
+		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
+		v=$(as_compose "${line#*=}")
 		[ -n "$v" ] || continue
 		[ -z "$key" ] || [ "$v" = "$key" ] ||
 			die "$2 holds two different keys, under $first and $name. The stored settings can be read with one of them only: keep that one, and remove the other line"
 		key=$v first=${first:-$name}
-	done
+	done <"$1"
 	printf '%s' "$key"
 }
 
@@ -475,12 +487,8 @@ random() {
 	done
 	printf '%s' "${s:0:$1}"
 }
-# as_read VALUE: VALUE as compose hands it to agentrq, without a comment after
-# it, quotes or spaces around it, in lower case.
-as_read() {
-	printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
-		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
-}
+# as_read VALUE: the same, in lower case.
+as_read() { as_compose "$1" | tr '[:upper:]' '[:lower:]'; }
 # published_root TOKEN: agentrq refuses TOKEN as the root access token, as its
 # repository has shown it: publishedRootTokens in its security/root_token.go.
 published_root() {
@@ -552,14 +560,57 @@ if [ "$STANDBY" = no ] && [ -n "${SEC[JWT_SECRET]}" ] && refused JWT_SECRET "${S
 	SEC[JWT_SECRET]=
 	say "JWT_SECRET was an example, which agentrq refuses. A random one is made in its place. If the server's database has the example too, the server makes new secrets there by itself, at its next start on agentrq v0.29.0 or later (agentrq-pro v0.5.0): people sign in once more, MCP clients connect again, and each agent is started again by hand"
 fi
-[ -z "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" ] || [ "${#SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" -eq 32 ] ||
-	die "AGENTRQ_SECRETS_ENCRYPTION_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
+# bytes VALUE: its length as agentrq counts it, in bytes.
+bytes() {
+	local LC_ALL=C
+	printf '%s' "${#1}"
+}
+key=${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}
+if [ -n "$key" ]; then
+	[ "$(bytes "$key")" -eq 32 ] ||
+		die "AGENTRQ_SECRETS_ENCRYPTION_KEY must be 32 bytes (agentrq encrypts its settings with it), not $(bytes "$key")"
+	# Compose would hand agentrq something else, and so another key.
+	! [[ $key =~ \$[A-Za-z_{$] || $key =~ ^[\"\'] ]] ||
+		die "AGENTRQ_SECRETS_ENCRYPTION_KEY starts with a quote, or has a \$ before a letter, _, { or another \$: compose would change it on its way to agentrq, which could then not read its settings. This kit cannot run a server with that key"
+fi
+
+# A server that exists never gets another key: what it stored cannot be read
+# with one. pro.env has the key it runs with. Only a standby's may change, to the
+# leader's in a new bundle, as its database is the leader's.
+had=""
+if [ -z "$LEADERS_KEY" ] || [ "$(saved DB)" != follower ] || [ "$(saved PROMOTED)" = yes ]; then
+	had=$(key_in "$DIR/pro.env" "$DIR/pro.env")
+fi
+# set_up_here: files or a database of an earlier setup. A folder that cannot be
+# read counts: ls then says so.
+set_up_here() {
+	[ -e "$SAVED" ] || [ -e "$SECRETS" ] || [ -e "$DIR/pro.env" ] ||
+		{ [ -d "$DATA/postgres" ] && [ -n "$(ls -A "$DATA/postgres" 2>&1)" ]; }
+}
+if [ -n "$key" ]; then
+	[ -z "$had" ] || [ "$had" = "$key" ] ||
+		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete the lines AGENTRQ_SECRETS_ENCRYPTION_KEY and AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY from $DIR/pro.env, and run this again"
+elif [ "$STANDBY" = yes ]; then
+	die "a standby takes the leader's encryption key, and there is none here or in a bundle: run this setup.sh on the leader, make a new bundle there (agentrq-rp-pro follower-bundle), and run setup.sh here with --join-bundle-file"
+elif set_up_here; then
+	die "a server was set up here before, and $SECRETS does not have its encryption key. A new key could not read what is stored, so none is made. Put your copy of that file back, or the line AGENTRQ_SECRETS_ENCRYPTION_KEY=<the server's key> in it${had:+: the key is in $DIR/pro.env}"
+elif [ "$DB" = external ]; then
+	v=$(opt postgres-empty)
+	if [ -z "$v" ] && interactive; then
+		read -r -p "Is the database $PG_DB on $PG_HOST new, with nothing of AgentRQ's in it (yes, no): " v
+	fi
+	[[ $v =~ ^[Yy]([Ee][Ss])?$ ]] ||
+		die "a new encryption key is made only for a new database: say --postgres-empty yes if nothing of AgentRQ's is in $PG_DB on $PG_HOST. If there is, give its secrets with --import-secrets: another key cannot read what is stored there"
+fi
 # The proxy takes a Prometheus token of exactly 32 characters.
 [ -z "${SEC[PROMETHEUS_TOKEN]}" ] || [ "${#SEC[PROMETHEUS_TOKEN]}" -eq 32 ] ||
 	die "PROMETHEUS_TOKEN must be 32 characters (the proxy refuses another length), not ${#SEC[PROMETHEUS_TOKEN]}"
 for kl in JWT_SECRET:48 AGENTRQ_SECRETS_ENCRYPTION_KEY:32 ROOT_ACCESS_TOKEN:40 CLUSTER_SECRET:48 PROMETHEUS_TOKEN:32 POSTGRES_PASSWORD:40 REPLICATION_PASSWORD:40; do
 	k=${kl%%:*}
-	[ -n "${SEC[$k]}" ] || SEC[$k]=$(random "${kl#*:}")
+	[ -z "${SEC[$k]}" ] || continue
+	# A standby's come from the leader, also when they are missing here.
+	case $STANDBY:$k in yes:JWT_SECRET | yes:ROOT_ACCESS_TOKEN) continue ;; esac
+	SEC[$k]=$(random "${kl#*:}")
 done
 # secret_file KEY FLAG PROMPT: a secret read from a file flag, else the kept
 # one, else asked, unechoed.
@@ -1047,17 +1098,11 @@ envline() { printf '%s=%s\n' "$1" "$2"; }
 mkdir -p "$DIR" "$DIR/pg"
 chmod 0755 "$DIR" "$DIR/pg"
 
-{
-	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
-	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION SIGN_IN ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
-		envline "$k" "${!k}"
-	done
-	[ "$(saved PROMOTED)" != yes ] || envline PROMOTED yes
-} | writef "$SAVED" 0600
+# The secrets first: a run cut short after them finds its key again.
 {
 	echo "# Written by setup.sh: the deployment's secrets. Keep a copy somewhere safe:"
 	echo "# AGENTRQ_SECRETS_ENCRYPTION_KEY encrypts agentrq's settings in the database."
-	echo "# WORKSPACE_TOKEN_KEY is its old name: keep both lines, with the one value."
+	echo "# WORKSPACE_TOKEN_KEY is its old name: keep both lines, and never change the value."
 	{
 		for k in "${!SEC[@]}"; do
 			[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
@@ -1065,6 +1110,13 @@ chmod 0755 "$DIR" "$DIR/pg"
 		envline WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
 	} | sort
 } | writef "$SECRETS" 0600
+{
+	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
+	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION SIGN_IN ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
+		envline "$k" "${!k}"
+	done
+	[ "$(saved PROMOTED)" != yes ] || envline PROMOTED yes
+} | writef "$SAVED" 0600
 
 if [ -n "$LICENCE_SRC" ]; then
 	first_line "$LICENCE_SRC" | writef "$DIR/licence.key" 0640 "0:$APP_UID"

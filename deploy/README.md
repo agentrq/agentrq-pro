@@ -128,7 +128,10 @@ agentrq-pro.
 
 After you change a secret on the leader, make a new bundle and run `setup.sh`
 with it on the follower: it takes the leader's encryption key, root access
-token and JWT secret, and makes none of its own.
+token and JWT secret, and makes none of its own. It keeps everything else as it
+was set up. So change these on both servers: the S3 keys
+(`--s3-access-key-file`, `--s3-secret-key-file`), any other secret, and answers
+such as the domain, the S3 bucket or the image.
 
 When the leader is gone for good, run this on the follower:
 
@@ -137,7 +140,9 @@ sudo agentrq-rp-pro promote
 ```
 
 Its Postgres becomes the leader and agentrq-rp-pro starts, with the
-certificate already in the bucket. Point DNS at it. The old leader must never
+certificate already in the bucket. If the admin pages stay closed there, the
+standby had no usable root access token: run `setup.sh` on it once more, and
+sign in with the `ROOT_ACCESS_TOKEN` it then has in `secrets.env`. Point DNS at it. The old leader must never
 serve again: set it up anew, as the new leader's follower.
 
 On the leader, Postgres is published on `--addr` alone, and only for the
@@ -150,8 +155,14 @@ address on a private network, or filter it in the `DOCKER-USER` chain.
 ```sh
 sudo ./setup.sh --db external --postgres-host db.internal --postgres-port 5432 \
   --postgres-user agentrq --postgres-db agentrq --postgres-password-file ./pg-password \
-  --postgres-tls verify-full --postgres-ca-file ./db-ca.pem   # with the answers above
+  --postgres-tls verify-full --postgres-ca-file ./db-ca.pem \
+  --postgres-empty yes   # with the answers above
 ```
+
+`--postgres-empty yes` says that nothing of AgentRQ's is in that database, so
+setup.sh may make a new encryption key. If there is, leave it out and give that
+server's secrets with `--import-secrets` ([Files](#files)): another key cannot
+read what is stored there. A server set up before needs neither.
 
 agentrq-pro connects to the database itself. With `--postgres-tls verify-full`
 it does so over TLS and checks the database's certificate against
@@ -310,14 +321,17 @@ under this kit, give its secrets with `--import-secrets FILE` (`JWT_SECRET`,
 A root access token or a JWT secret that is agentrq's old default or an example
 is replaced by a random one, and `setup.sh` says so.
 
-### The encryption key's old name
+### The encryption key
 
-Before agentrq v0.28.3 (agentrq-pro v0.4.5), the key was
-`WORKSPACE_TOKEN_KEY` in `secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`
-for the server. **setup.sh writes both names, with the one value**, in
-`secrets.env` and `pro.env`, and the AWS templates give the task both. **Leave
-both lines.** The server's log says at each start that the old name can be
-removed; here it cannot yet:
+**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name. Never change its value**: what
+the server has stored can be read with that value only, and with another one
+the server does not start.
+
+Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
+`secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
+(`pro.env`, and the task in the AWS templates). **Leave both lines.** The
+server's log says at each start that the old name can be removed; here it
+cannot yet, as you may go back to a version that knows no other:
 
 - agentrq-pro v0.4.4 and older read the old name alone, and cannot read the
   stored settings without it.
@@ -325,8 +339,17 @@ removed; here it cannot yet:
   here or on a standby, makes a **new** key when it does not find it.
 
 A server set up by an earlier kit gets the new name when this kit's `setup.sh`
-runs again; the key stays the same. `--import-secrets` takes either name. Two
-names with different values stop `setup.sh` before it writes anything.
+runs again; the key stays the same. `--import-secrets` takes either name.
+
+`setup.sh` makes a key only for a new server. It stops, and changes nothing,
+when:
+
+- a server was set up here before and `secrets.env` has lost its key: put your
+  copy of the file back;
+- `secrets.env` or `--import-secrets` has another key than the server runs
+  with, or two different ones;
+- a new server is to use an [external database](#an-external-database), and
+  you have not said that it is empty.
 
 ## With no internet access
 

@@ -227,6 +227,8 @@ Resources:
       GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true }
 
   # Exactly 32 bytes: agentrq encrypts its settings with it.
+  # The encryption key. Never rename it or touch GenerateSecretString: either
+  # makes a new key, and a server that exists cannot read its database with it.
   WorkspaceTokenKeySecret:
     Type: AWS::SecretsManager::Secret
     Properties:
