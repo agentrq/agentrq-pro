@@ -10,6 +10,7 @@ turns on from the admin config page.
 | [Teams](teams/README.md) | Accounts that share their work: workspaces, tasks, memory, skills and Pano docs. |
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 | [Sign-in](authn/README.md) | Signs people in with Google, GitHub and any OAuth2 or OpenID Connect provider. |
+| [Authorization](authz/README.md) | Checks each request for a workspace, a machine, a document and the like against the organization it belongs to. Needs Sign-in. |
 
 ## Running it
 
@@ -26,8 +27,8 @@ docker run -d --name agentrq --restart unless-stopped \
 A new server opens the admin pages on a setup step, where the admin chooses
 the server's license. The add-ons run only under a licensed edition,
 `polyform-noncommercial` or `commercial`, with a license key that names them
-(see [License keys](#license-keys)); Sign-in runs with any valid key,
-whichever add-ons it names. The key is the server's own, on the admin's License
+(see [License keys](#license-keys)); Sign-in and Authorization run
+with any valid key, whichever add-ons it names. The key is the server's own, on the admin's License
 tab or in `AGENTRQ_LICENSE_EDITION` and `AGENTRQ_LICENSE_KEY` before the
 first start, or an add-on's own key in its block. Each add-on is off until an
 admin turns it on, in its block on the admin config page, and takes effect at

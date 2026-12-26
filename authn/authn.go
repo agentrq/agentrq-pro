@@ -46,6 +46,7 @@ var AddOn = addon.AddOn{
 func init() { addon.Register(AddOn) }
 
 func build(h addon.Host) (addon.Parts, error) {
+	built.Store(false)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -76,6 +77,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
 	})
+	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),

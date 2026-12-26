@@ -20,16 +20,16 @@ const (
 // registerWebhookRoutes adds a workspace's webhooks, and the events one may
 // be sent.
 func (h *handler) registerWebhookRoutes(workspaces fiber.Router) {
-	h.router.Get("/webhooks/eventTypes", h.listWebhookEventTypes())
-	workspaces.Get("/:id/webhooks", h.listWebhooks())
-	workspaces.Post("/:id/webhooks", h.createWebhook())
-	workspaces.Get("/:id/webhooks/:webhookId", h.webhookAction(h.webhookGet))
-	workspaces.Patch("/:id/webhooks/:webhookId", h.updateWebhook())
-	workspaces.Delete("/:id/webhooks/:webhookId", h.deleteWebhook())
-	workspaces.Post("/:id/webhooks/:webhookId/secret/reveal", h.webhookAction(h.webhookReveal))
-	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.webhookAction(h.webhookRotate))
-	workspaces.Post("/:id/webhooks/:webhookId/test", h.testWebhook())
-	workspaces.Get("/:id/webhooks/:webhookId/deliveries", h.listWebhookDeliveries())
+	h.router.Get("/webhooks/eventTypes", h.listWebhookEventTypes()).Name("webhook_event_type:list")
+	workspaces.Get("/:id/webhooks", h.listWebhooks()).Name("webhook:list")
+	workspaces.Post("/:id/webhooks", h.createWebhook()).Name("webhook:create")
+	workspaces.Get("/:id/webhooks/:webhookId", h.webhookAction(h.webhookGet)).Name("webhook:read")
+	workspaces.Patch("/:id/webhooks/:webhookId", h.updateWebhook()).Name("webhook:update")
+	workspaces.Delete("/:id/webhooks/:webhookId", h.deleteWebhook()).Name("webhook:delete")
+	workspaces.Post("/:id/webhooks/:webhookId/secret/reveal", h.webhookAction(h.webhookReveal)).Name("webhook_secret:reveal")
+	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.webhookAction(h.webhookRotate)).Name("webhook_secret:rotate")
+	workspaces.Post("/:id/webhooks/:webhookId/test", h.testWebhook()).Name("webhook:test")
+	workspaces.Get("/:id/webhooks/:webhookId/deliveries", h.listWebhookDeliveries()).Name("webhook_delivery:list")
 }
 
 // webhookIDs reads the workspace and webhook a request names, 0 for one

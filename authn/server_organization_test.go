@@ -366,7 +366,7 @@ var whoami = addon.AddOn{
 			r.Get("/whoami", func(c fiber.Ctx) error {
 				id := h.Identity(c)
 				return c.SendString(b62(id.UserID) + " " + b62(id.OrganizationID))
-			})
+			}).Name("whoami:read")
 		}}, nil
 	},
 }
@@ -471,4 +471,23 @@ func TestRootKeepsItsOrganization(t *testing.T) {
 			})
 		})
 	}
+}
+
+// What another add-on joins: each account's own membership, under the
+// account's id, and the organizations there are.
+func TestMembershipsAndOrganizations(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("off", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada") })
+		st.start("on", true, func(t *testing.T, s *site) {
+			if !Built() {
+				t.Error("the add-on runs, and Built says it does not")
+			}
+			var members []struct{ ID, OrganizationID, UserID int64 }
+			var orgs []int64
+			must(t, Memberships(s.DB()).Order("id").Find(&members).Error, Organizations(s.DB()).Pluck("id", &orgs).Error)
+			if len(members) != 2 || members[1].ID != 7 || members[1].UserID != 7 || len(orgs) != 2 || !slices.Contains(orgs, members[1].OrganizationID) {
+				t.Errorf("the memberships are %+v, and the organizations %v", members, orgs)
+			}
+		})
+	})
 }

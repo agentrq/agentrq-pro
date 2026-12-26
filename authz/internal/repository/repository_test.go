@@ -1,0 +1,448 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/authz/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+)
+
+const (
+	ada, bob, stranger = int64(7), int64(8), int64(9)
+	adas, bobs         = int64(70), int64(80) // their organizations
+)
+
+var ctx = context.Background()
+
+func must(t testing.TB, errs ...error) {
+	t.Helper()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// onEachDatabase runs run on SQLite, and on Postgres when
+// AGENTRQ_TEST_POSTGRES_DSN names one, with the server's tables, the sign-in
+// add-on's and this one's, and Ada and Bob in an organization each. SQLite's
+// DSN is an operator's own, without _txlock=immediate.
+func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
+	quiet := &gorm.Config{Logger: logger.Discard, TranslateError: true}
+	start := func(t *testing.T, d gorm.Dialector) {
+		db, err := gorm.Open(d, quiet)
+		must(t, err)
+		conns, err := db.DB()
+		must(t, err)
+		t.Cleanup(func() { _ = conns.Close() })
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Relation{}))
+		for user, org := range map[int64]int64{ada: adas, bob: bobs} {
+			must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", org, time.Now(), time.Now()).Error,
+				join(db, user, org, user))
+		}
+		run(t, db)
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		start(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+		}
+		admin, err := gorm.Open(postgres.Open(dsn), quiet)
+		must(t, err)
+		name := fmt.Sprintf("authz_repo_%d", time.Now().UnixNano())
+		must(t, admin.Exec("CREATE DATABASE "+name).Error)
+		t.Cleanup(func() {
+			admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+			conns, _ := admin.DB()
+			_ = conns.Close()
+		})
+		start(t, postgres.Open(dsn+" dbname="+name))
+	})
+}
+
+// join makes the membership id of an account in an organization.
+func join(db *gorm.DB, id, org, user int64) error {
+	return db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", id, time.Now(), org, user).Error
+}
+
+// insert makes an object as a release without this add-on does: with no
+// relation.
+func insert(db *gorm.DB, k kind, id, owner int64) error {
+	row := map[string]any{"id": id, "user_id": owner, "created_at": time.Now(), "updated_at": time.Now()}
+	switch k.table {
+	case "hooks":
+		for _, c := range []string{"version", "blob_key", "manifest"} {
+			row[c] = "x"
+		}
+		row["name"], row["sha256"], row["size_bytes"], row["abi_version"], row["enabled"] = fmt.Sprint("h", id), "x", 1, 1, true
+	case "hook_registrations":
+		for _, c := range []string{"name", "token_hash", "inputs", "routes"} {
+			row[c] = "x"
+		}
+		row["hook_id"], row["enabled"] = 1, true
+	case "skills", "events", "workflows":
+		row["name"] = fmt.Sprint("n", id)
+	}
+	return db.Table(k.table).Create(row).Error
+}
+
+func repo(db *gorm.DB) Repository { return New(func(context.Context) *gorm.DB { return db }) }
+
+// relations are every relation, as "type:object:organization", by type and
+// object.
+func relations(t testing.TB, db *gorm.DB) []string {
+	t.Helper()
+	var rows []model.Relation
+	must(t, db.Order("object_type, object_id").Find(&rows).Error)
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		if r.ID == 0 || r.CreatedAt.IsZero() {
+			t.Errorf("a relation without an id or a time: %+v", r)
+		}
+		out[i] = fmt.Sprintf("%d:%d:%d", r.ObjectType, r.ObjectID, r.OrganizationID)
+	}
+	return out
+}
+
+func wantRelations(t testing.TB, db *gorm.DB, want ...string) {
+	t.Helper()
+	if got := relations(t, db); !slices.Equal(got, want) {
+		t.Errorf("the relations are %q, want %q", got, want)
+	}
+}
+
+// Every type of the server's is known, under a number of its own that never
+// changes.
+func TestEveryTypeIsKnown(t *testing.T) {
+	want := map[addon.ObjectType]model.ObjectType{
+		"workspace": 1, "machine": 2, "pano": 3, "skill": 4, "event": 5, "workflow": 6, "hook": 7, "hookRegistration": 8,
+	}
+	if len(kinds) != len(want) || len(addon.ObjectTypes()) != len(want) {
+		t.Errorf("%d kinds for the server's %d types, and %d are expected", len(kinds), len(addon.ObjectTypes()), len(want))
+	}
+	for _, of := range addon.ObjectTypes() {
+		if k, err := kindOf(of); err != nil || k.stored != want[of] {
+			t.Errorf("%s is stored as %d, %v", of, k.stored, err)
+		}
+	}
+}
+
+func TestAnUnknownType(t *testing.T) {
+	r := repo(nil)
+	_, member := r.IsMember(ctx, ada, "project", 1)
+	_, relate := r.RelateOwners(ctx, "project", 1)
+	if !errors.Is(member, ErrObjectType) || !errors.Is(relate, ErrObjectType) || !strings.Contains(member.Error(), `"project"`) {
+		t.Errorf("%v; %v", member, relate)
+	}
+	if err := Hooks.ObjectCreated(nil, addon.Object{Type: "project", ID: 1, UserID: ada}); err != nil {
+		t.Errorf("an object of a type of a later release could not be made: %v", err)
+	}
+}
+
+// A member of the object's organization is one whichever membership it is, and
+// nobody else is, the object's owner included.
+func TestIsMember(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada), db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: k.stored, ObjectID: 100}).Error)
+		}
+		must(t, join(db, 555, bobs, stranger), join(db, 556, adas, bob))
+		for _, k := range kinds {
+			for user, want := range map[int64]bool{ada: false, bob: true, stranger: true, 1234: false} {
+				if got, err := repo(db).IsMember(ctx, user, k.of, 100); got != want || err != nil {
+					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
+				}
+			}
+			if _, err := repo(db).IsMember(ctx, ada, k.of, 101); !errors.Is(err, ErrNoRelation) {
+				t.Errorf("%s with no relation: %v", k.of, err)
+			}
+		}
+	})
+}
+
+// The owner's objects get their Personal organization, not another they are
+// in, and nobody else's objects get any.
+func TestRelateOwners(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, join(db, 555, bobs, ada))
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada), insert(db, k, 200, bob))
+		}
+		must(t, insert(db, kinds[0], 300, stranger), insert(db, kinds[6], 400, 0))
+		if n, err := repo(db).RelateOwners(ctx, addon.ObjectPano, 100); n != 8 || err != nil {
+			t.Fatalf("made %d, %v", n, err)
+		}
+		want := []string{"1:100:70", "2:100:70", "3:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70"}
+		wantRelations(t, db, want...)
+		if n, err := repo(db).RelateOwners(ctx, addon.ObjectPano, 100); n != 0 || err != nil {
+			t.Errorf("again: made %d, %v", n, err)
+		}
+		// A person with no organization, one that is gone, and nobody.
+		if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 300); n != 0 || err != nil {
+			t.Errorf("no organization: made %d, %v", n, err)
+		}
+		for what, id := range map[string]int64{"not there": 999, "built in": 400, "no id": 0} {
+			if _, err := repo(db).RelateOwners(ctx, addon.ObjectHook, id); !errors.Is(err, ErrNoObject) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		wantRelations(t, db, want...)
+	})
+}
+
+// The first start fills the table, and a later one repairs what an older
+// release did meanwhile: made, deleted, a workspace's id reset. What is right
+// stays as it is.
+func TestCatchUp(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada), insert(db, k, 200, bob))
+		}
+		// Of nobody with an organization: a deleted account's, and a built-in.
+		must(t, insert(db, kinds[0], 300, stranger), insert(db, kinds[6], 400, 0))
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 16}) {
+			t.Fatalf("%+v, %v", c, err)
+		}
+		first := relations(t, db)
+		if len(first) != 16 || first[0] != "1:100:70" || first[1] != "1:200:80" || first[15] != "8:200:80" {
+			t.Fatalf("the relations are %q", first)
+		}
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16}) {
+			t.Errorf("again: %+v, %v", c, err)
+		}
+		wantRelations(t, db, first...)
+
+		// One of Ada's is in Bob's organization by now, which stays.
+		must(t, db.Exec("UPDATE addon_authz_relations SET organization_id = 80 WHERE object_type = 2 AND object_id = 100").Error,
+			db.Exec("UPDATE workspaces SET id = 101 WHERE id = 100").Error,
+			db.Exec("DELETE FROM machines WHERE id = 200").Error,
+			insert(db, kinds[1], 201, bob),
+			// Its organization is gone, as when root had two.
+			db.Exec("UPDATE addon_authz_relations SET organization_id = 71 WHERE object_type = 3 AND object_id = 100").Error)
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 3, Deleted: 3}) {
+			t.Errorf("after an older release: %+v, %v", c, err)
+		}
+		want := slices.Clone(first)
+		want[0], want[2], want[3] = "1:101:70", "2:100:80", "2:201:80"
+		wantRelations(t, db, want...)
+	})
+}
+
+// failNth fails the nth statement of kind op from now with err, once.
+func failNth(t *testing.T, db *gorm.DB, op string, n int, err error) {
+	t.Helper()
+	fail := func(tx *gorm.DB) {
+		if !tx.DryRun {
+			if n--; n == 0 {
+				_ = tx.AddError(err)
+			}
+		}
+	}
+	const name = "authz:fail"
+	on := db.Callback()
+	switch op {
+	case "raw":
+		must(t, on.Raw().Before("gorm:raw").Register(name, fail))
+		t.Cleanup(func() { _ = on.Raw().Remove(name) })
+	case "delete":
+		must(t, on.Delete().Before("gorm:delete").Register(name, fail))
+		t.Cleanup(func() { _ = on.Delete().Remove(name) })
+	case "row":
+		must(t, on.Row().Before("gorm:row").Register(name, fail))
+		t.Cleanup(func() { _ = on.Row().Remove(name) })
+	default:
+		must(t, on.Query().Before("gorm:query").Register(name, fail))
+		t.Cleanup(func() { _ = on.Query().Remove(name) })
+	}
+}
+
+// conflict is how Postgres says that another transaction was first.
+type conflict string
+
+func (c conflict) Error() string    { return "SQLSTATE " + string(c) }
+func (c conflict) SQLState() string { return string(c) }
+
+// A CatchUp that fails anywhere changes nothing; one that only met another
+// instance's writes starts over.
+func TestCatchUpFails(t *testing.T) {
+	down := errors.New("down")
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada))
+		}
+		must(t, db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: 71, ObjectType: 1, ObjectID: 5}).Error)
+		for _, f := range []struct {
+			op string
+			n  int
+		}{{"delete", 1}, {"delete", 3}, {"raw", 2}, {"row", 2}} {
+			t.Run(fmt.Sprint(f.op, f.n), func(t *testing.T) {
+				failNth(t, db, f.op, f.n, down)
+				if _, err := repo(db).CatchUp(ctx); !errors.Is(err, down) {
+					t.Errorf("err = %v", err)
+				}
+			})
+			wantRelations(t, db, "1:5:71")
+		}
+		for _, code := range []string{"40001", "40P01"} {
+			t.Run(code, func(t *testing.T) {
+				failNth(t, db, "raw", 8, conflict(code))
+				if c, err := repo(db).CatchUp(ctx); err != nil || c.Related != 8 {
+					t.Errorf("%+v, %v", c, err)
+				}
+			})
+			must(t, db.Exec("DELETE FROM addon_authz_relations").Error)
+		}
+		t.Run("another code", func(t *testing.T) {
+			failNth(t, db, "raw", 1, conflict("42501"))
+			if _, err := repo(db).CatchUp(ctx); err == nil {
+				t.Error("started over for an error that stays")
+			}
+		})
+	})
+}
+
+// swallow has the database drop each new relation of a machine's without a
+// word, as an operator's trigger might.
+func swallow(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if db.Name() == "postgres" {
+		must(t, db.Exec("CREATE FUNCTION swallow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.object_type = 2 THEN RETURN NULL; END IF; RETURN NEW; END'").Error,
+			db.Exec("CREATE TRIGGER swallow BEFORE INSERT ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION swallow()").Error)
+		return
+	}
+	must(t, db.Exec("CREATE TRIGGER swallow BEFORE INSERT ON addon_authz_relations WHEN NEW.object_type = 2 BEGIN SELECT RAISE(IGNORE); END").Error)
+}
+
+// A count that does not match leaves nothing behind, and names what is
+// missing.
+func TestCatchUpCounts(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[1], 100, ada), insert(db, kinds[1], 101, bob))
+		swallow(t, db)
+		if _, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 0 have one") {
+			t.Errorf("err = %v", err)
+		}
+		wantRelations(t, db)
+	})
+}
+
+func TestReadsFail(t *testing.T) {
+	down := errors.New("down")
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada))
+		t.Run("the relation", func(t *testing.T) {
+			failNth(t, db, "query", 1, down)
+			if member, err := repo(db).IsMember(ctx, ada, addon.ObjectWorkspace, 100); member || !errors.Is(err, down) || errors.Is(err, ErrNoRelation) {
+				t.Errorf("%v, %v", member, err)
+			}
+		})
+		t.Run("the owner", func(t *testing.T) {
+			failNth(t, db, "query", 1, down)
+			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); !errors.Is(err, down) || errors.Is(err, ErrNoObject) {
+				t.Errorf("%v", err)
+			}
+		})
+		t.Run("the write", func(t *testing.T) {
+			failNth(t, db, "raw", 2, down)
+			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); !errors.Is(err, down) {
+				t.Errorf("%v", err)
+			}
+		})
+		wantRelations(t, db)
+	})
+}
+
+// The hooks follow each change, in its transaction.
+func TestHooks(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, k := range kinds {
+			// Another without a relation, which is not this change's.
+			must(t, insert(db, k, 100, ada), insert(db, k, 101, ada), Hooks.ObjectCreated(db, addon.Object{Type: k.of, ID: 100, UserID: ada}))
+		}
+		all := []string{"1:100:70", "2:100:70", "3:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70"}
+		wantRelations(t, db, all...)
+
+		must(t, Hooks.WorkspaceIDReset(db, ada, 100, 150))
+		all[0] = "1:150:70"
+		wantRelations(t, db, all...)
+		must(t, Hooks.WorkspaceDeleted(db, 150), Hooks.PanoDocDeleted(db, 100))
+		wantRelations(t, db, "2:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70")
+
+		must(t, insert(db, kinds[0], 200, bob), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 200, UserID: bob}),
+			db.Exec("DELETE FROM addon_authn_organizations WHERE id = ?", adas).Error, Hooks.AccountDeleted(db, ada, time.Now()))
+		wantRelations(t, db, "1:200:80")
+
+		// Before anyone has an organization there is none to give.
+		must(t, insert(db, kinds[0], 300, stranger), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 300, UserID: stranger}))
+		wantRelations(t, db, "1:200:80")
+	})
+}
+
+// Several starts at once, beside requests that make and delete objects: each
+// start succeeds, and in the end every object has one relation.
+func TestCatchUpBesideOthers(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for id := range int64(500) {
+			must(t, insert(db, kinds[id%2], 1000+id, ada))
+		}
+		var wg sync.WaitGroup
+		errs := make(chan error, 200)
+		for range 4 {
+			wg.Go(func() {
+				for range 5 {
+					_, err := repo(db).CatchUp(ctx)
+					errs <- err
+				}
+			})
+		}
+		for w := range int64(3) {
+			wg.Go(func() {
+				for i := range int64(30) {
+					id := 5000 + w*100 + i
+					errs <- db.Transaction(func(tx *gorm.DB) error {
+						return errors.Join(insert(tx, kinds[0], id, bob), Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectWorkspace, ID: id, UserID: bob}))
+					})
+					if i%3 == 0 {
+						errs <- db.Transaction(func(tx *gorm.DB) error {
+							return errors.Join(tx.Exec("DELETE FROM workspaces WHERE id = ?", id).Error, Hooks.WorkspaceDeleted(tx, id))
+						})
+					}
+				}
+			})
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		if got := len(relations(t, db)); got != 500+3*20 {
+			t.Errorf("%d relations", got)
+		}
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 560, Related: 560}) {
+			t.Errorf("a last start: %+v, %v", c, err)
+		}
+	})
+}

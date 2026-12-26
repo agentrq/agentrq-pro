@@ -20,18 +20,18 @@ import (
 // on a DELETE. A refusal answers as a team's does.
 func (h *handler) registerIssueRoutes() {
 	r := h.router.Group("/teams/:teamId/issues")
-	r.Get("", h.searchIssues())
-	r.Post("", h.createIssue())
-	r.Get("/:issueId", h.getIssue())
-	r.Patch("/:issueId", h.updateIssue())
-	r.Delete("/:issueId", h.deleteIssue())
-	r.Post("/:issueId/work", h.workOnIssue())
-	r.Delete("/:issueId/tasks/:taskId", h.unlinkIssueTask())
-	r.Get("/:issueId/history", h.issueHistory())
-	r.Post("/:issueId/links", h.addIssueLink())
-	r.Delete("/:issueId/links/:linkId", h.removeIssueLink())
-	r.Post("/:issueId/blockers", h.addIssueBlocker())
-	r.Delete("/:issueId/blockers/:blockerId", h.removeIssueBlocker())
+	r.Get("", h.searchIssues()).Name("issue:list")
+	r.Post("", h.createIssue()).Name("issue:create")
+	r.Get("/:issueId", h.getIssue()).Name("issue:read")
+	r.Patch("/:issueId", h.updateIssue()).Name("issue:update")
+	r.Delete("/:issueId", h.deleteIssue()).Name("issue:delete")
+	r.Post("/:issueId/work", h.workOnIssue()).Name("issue:work")
+	r.Delete("/:issueId/tasks/:taskId", h.unlinkIssueTask()).Name("issue_task:delete")
+	r.Get("/:issueId/history", h.issueHistory()).Name("issue_history:list")
+	r.Post("/:issueId/links", h.addIssueLink()).Name("issue_link:create")
+	r.Delete("/:issueId/links/:linkId", h.removeIssueLink()).Name("issue_link:delete")
+	r.Post("/:issueId/blockers", h.addIssueBlocker()).Name("issue_blocker:create")
+	r.Delete("/:issueId/blockers/:blockerId", h.removeIssueBlocker()).Name("issue_blocker:delete")
 }
 
 // issueRoute answers a request on the issue its path names, with fn's body
