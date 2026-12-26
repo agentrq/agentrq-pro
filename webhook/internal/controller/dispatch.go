@@ -142,10 +142,12 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 			if err != nil {
 				return e, err
 			}
-			moved, err := c.moveStragglers(ctx, e.ws.ID, resets)
-			if err != nil || !moved {
+			had, err := c.moveStragglers(ctx, e.ws.ID, resets)
+			if err != nil || !had {
 				return e, err
 			}
+			// Read again even if this moved none: another may have, since e
+			// was read.
 			return c.readHooks(ctx, workspaceID)
 		}
 		seen, workspaceID = len(resets), latest(nextIDs(resets), workspaceID)
@@ -244,12 +246,15 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	key, val, err := c.host.Snapshot(ctx, ev)
 	if err == nil && key == "" && ev.Resource == "workspace" && ev.ResourceID == entry.in {
 		// Gone under that id: reset since its webhooks were read.
-		var resets []addon.WorkspaceIDReset
-		if resets, err = c.resets(ctx); err == nil {
-			if now := latest(nextIDs(resets), entry.in); now != entry.in {
-				ev.WorkspaceID, ev.ResourceID = now, now
-				key, val, err = c.host.Snapshot(ctx, ev)
-			}
+		// With the log unread it is sent as it is: it may be a deleted
+		// workspace's last.
+		resets, readErr := c.resets(ctx)
+		if readErr != nil {
+			zlog.Error().Err(readErr).Int64("workspaceID", entry.in).Msg("[webhook] failed to read the workspace id resets")
+		}
+		if now := latest(nextIDs(resets), entry.in); now != entry.in {
+			ev.WorkspaceID, ev.ResourceID = now, now
+			key, val, err = c.host.Snapshot(ctx, ev)
 		}
 	}
 	if err != nil {

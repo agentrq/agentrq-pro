@@ -355,6 +355,51 @@ func TestAnEventAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
 	}
 }
 
+// Another dispatcher, the sweep or another instance moves the webhooks after
+// they were read for an event, which is queued all the same.
+func TestAnEventWhoseWebhooksAnotherMovedIsQueued(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) {
+		reset(h, wsID, newWS)
+		reset(h, newWS, newerWS)
+		h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: newerWS}
+	})
+	// After the second read: the first is made again whoever moves them.
+	move := func() {
+		if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newerWS); err != nil {
+			t.Error(err)
+		}
+	}
+	f.repo.listed = func() { f.repo.listed = move }
+	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: forkID}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
+		t.Errorf("queued %v", data)
+	}
+}
+
+// After a reset by an instance without the add-on, a request at the new id
+// lists and counts the webhooks, with no event or sweep first.
+func TestARequestAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
+	for name, c := range map[string]struct{ resets, move error }{
+		"moved": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			h.resetsErr = c.resets
+		})
+		list, err := f.c.List(ctx, owner, newWS)
+		if want := c.resets == nil && c.move == nil; err != nil || want != (len(list) == 1 && list[0].ID == w.ID) {
+			t.Errorf("%s: listed %+v (%v)", name, list, err)
+		}
+	}
+}
+
 // A workspace's own event from before a reset, matched from the cache by its
 // former id, still carries the workspace.
 func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
@@ -381,18 +426,13 @@ func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
 				h.resetsErr = errDown
 			}
 		})
-		err := f.c.dispatch(ctx, ev)
-		if down {
-			if !errors.Is(err, errDown) {
-				t.Errorf("%s: err = %v", name, err)
-			}
-			continue
-		}
-		if err != nil {
+		if err := f.c.dispatch(ctx, ev); err != nil {
 			t.Fatal(err)
 		}
 		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
-		if ws, _ := data["workspace"].(map[string]any); ws == nil || ws["id"] != idString(newWS) {
+		ws, _ := data["workspace"].(map[string]any)
+		// Unread, the event is queued all the same, without the workspace.
+		if data == nil || down != (ws == nil) || !down && ws["id"] != idString(newWS) {
 			t.Errorf("%s: queued %v", name, data)
 		}
 	}

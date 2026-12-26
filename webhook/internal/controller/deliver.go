@@ -543,7 +543,7 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 			return err
 		}
 		if now := latest(nextIDs(resets), id); now != id {
-			if _, err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+			if err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
 				return err
 			}
 			c.cache.forget(now)

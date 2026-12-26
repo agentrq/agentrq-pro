@@ -60,7 +60,7 @@ func (c *controller) followResets(ctx context.Context) error {
 	next := nextIDs(resets)
 	for _, id := range ids {
 		if now := latest(next, id); now != id {
-			if _, err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+			if err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
 				return err
 			}
 			c.cache.forget(now)
@@ -70,22 +70,22 @@ func (c *controller) followResets(ctx context.Context) error {
 }
 
 // moveStragglers moves to workspaceID the webhooks still under an id it had,
-// and reports whether there was one: none, unless it was reset where no hook
-// ran.
+// and reports whether it had one. There are none, unless it was reset where no
+// hook ran. It walks back from the id it has, so it reads no other
+// workspace's resets.
 func (c *controller) moveStragglers(ctx context.Context, workspaceID int64, resets []addon.WorkspaceIDReset) (bool, error) {
-	next := nextIDs(resets)
-	moved := false
-	for id := range next {
-		if latest(next, id) != workspaceID {
-			continue
-		}
-		n, err := c.repo.MoveWorkspaceWebhooks(ctx, id, workspaceID)
-		if err != nil {
+	former := make(map[int64]int64, len(resets))
+	for _, r := range resets {
+		former[r.NewID] = r.OldID
+	}
+	had := false
+	for id, ok := former[workspaceID]; ok; id, ok = former[id] {
+		had = true
+		if err := c.repo.MoveWorkspaceWebhooks(ctx, id, workspaceID); err != nil {
 			return false, err
 		}
-		moved = moved || n > 0
 	}
-	return moved, nil
+	return had, nil
 }
 
 // withIDsNow is a message of userID's with each workspace id in it as it is

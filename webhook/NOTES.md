@@ -32,11 +32,12 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   An event from before the reset finds its workspace by the id it has now
   (`loadHooks`).
 - **A reset no hook saw is caught up on** (`followResets`): one made by a
-  server without the add-on built in, an older version included. It reads the
+  server without the add-on built in, an older version included, as long as it
+  logged the reset (AgentRQ v0.28.0 on; an earlier one cannot be). It reads the
   whole reset log at each start, before the first event, and before every
   sweep. An instance without the add-on may run beside this one, so the sweep
   reads the log again before it deletes a gone workspace's webhooks, and a
-  dispatch that finds none moves any left under a former id
+  request, or a dispatch that finds none, moves any left under a former id
   (`moveStragglers`). A webhook saved while its workspace was reset is moved
   as it is stored. The log goes by the ids,
   never by its order: that is the instances' clocks'.
