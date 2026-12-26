@@ -106,7 +106,7 @@ const MOST = 1000000
 const WRONG = `Type a whole number from 0 to ${MOST}, or leave it empty for no limit.`
 
 const router = useRouter()
-const { addToast } = useToasts()
+const { addToast, notifyError } = useToasts()
 // A row for each limit, its field empty while there is none; null until they
 // are read. `stored` is each field as the server has it.
 const rows = ref(null)
@@ -118,6 +118,8 @@ const panel = ref(null)
 // The limits about to be saved as 0, while the page asks whether that is meant.
 const none = ref([])
 const question = ref(null)
+// A save failed after it may have reached the database: `stored` may be old.
+let unsure = false
 
 const { read, waiting } = useServerWait()
 const field = (key) => document.getElementById(`limit-${key}`)
@@ -127,6 +129,7 @@ function show({ defaults, kinds }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
   rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', error: '' }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
+  unsure = false
 }
 
 /** The rows under their categories, both in the server's order. */
@@ -158,10 +161,11 @@ async function load() {
 /** Cancel and Save are disabled once done: the focus stays in the panel. */
 async function keepFocus() {
   await nextTick()
-  panel.value.focus({ preventScroll: true })
+  panel.value?.focus({ preventScroll: true })
 }
 
-function cancel() {
+async function cancel() {
+  if (unsure) await load()
   for (const r of rows.value) Object.assign(r, { value: stored.value[r.key], error: '' })
   keepFocus()
 }
@@ -170,7 +174,9 @@ function cancel() {
 async function refuse(row, message) {
   row.error = message
   await nextTick()
-  field(row.key).focus()
+  const input = field(row.key)
+  if (input) input.focus()
+  else notifyError(`${row.label}: ${message}`) // the page was left meanwhile
 }
 
 function keepLimits() {
@@ -197,12 +203,14 @@ async function save(meant = false) {
       if (!answer) return signedOut()
       // This one alone: what another admin changed meanwhile is no change here.
       stored.value = { ...stored.value, [row.key]: value }
+      row.error = ''
     }
     show(answer)
     keepFocus()
     addToast('Limits saved. They count from now on.', 'success')
   } catch (err) {
     // What was saved before it is no longer a change; the rest still is.
+    unsure = !(err.status < 500)
     busy.value = false
     await refuse(row, err.message)
   } finally {
