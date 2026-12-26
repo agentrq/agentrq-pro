@@ -173,6 +173,21 @@ describe('the Limits page', () => {
     expect(rows()).toEqual(['Active agents=5', 'Machines=4'])
   })
 
+  it('leaves what another admin set in the meantime alone, also when it saves the rest again', async () => {
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'others', value: '1' }]
+    await open()
+    defaults.push({ kind: 'machines', value: '3' })
+    await type('agents', '5')
+    await type('others', '2')
+    answer = (method, kind) => (kind === 'others' ? json({}, 500) : undefined)
+    await save()
+    answer = null
+    calls = []
+    await save()
+    expect(calls).toEqual(['PUT others 2'])
+    expect(rows()).toEqual(['Active agents=5', 'Machines=3', 'Others=2'])
+  })
+
   it('says it at the top when a limit could not be removed, and keeps the change', async () => {
     defaults = [{ kind: 'agents', value: '20' }]
     await open()

@@ -187,25 +187,32 @@ async function refuse(row, message) {
   field(row.key).focus()
 }
 
+/** Takes only the kind just saved from the answer: another admin's change in
+ *  it would look like one to undo, if a later limit is refused. */
+function saved(kind, answer) {
+  const of = (list, is) => list.filter((d) => (d.kind === kind) === is)
+  stored.value = { ...stored.value, defaults: [...of(stored.value.defaults, false), ...of(answer.defaults, true)] }
+}
+
 async function save() {
   const { save: saving, remove: removing } = changes.value
   const wrong = saving.find((r) => !/^\d*$/.test(r.value.trim()) || Number(r.value) > MOST)
   if (wrong) return refuse(wrong, WRONG)
   busy.value = true
   error.value = ''
-  let row
+  let row, answer
   try {
     for (const key of removing) {
-      const answer = await deleteDefault(key)
+      answer = await deleteDefault(key)
       if (!answer) return signedOut()
-      stored.value = answer
+      saved(key, answer)
     }
     for (row of saving) {
-      const answer = await saveDefault(row.key, row.value.trim() || UNLIMITED)
+      answer = await saveDefault(row.key, row.value.trim() || UNLIMITED)
       if (!answer) return signedOut()
-      stored.value = answer
+      saved(row.key, answer)
     }
-    show(stored.value)
+    show(answer)
     keepFocus()
     addToast('Limits saved. They count from now on.', 'success')
   } catch (err) {

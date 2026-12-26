@@ -5,6 +5,7 @@
 import { createServer } from 'node:http'
 import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
 import { clientAddress, openSidebar } from '../../agentrq/qa/lib/app.js'
+import { goodKey } from '../../agentrq/qa/lib/license.js'
 import { close, listen, newServer } from '../../qa/server.js'
 
 // People sign in with a provider, on the real sign-in add-on. The run's shared
