@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -46,14 +47,40 @@ func TestValues(t *testing.T) {
 }
 
 func TestLimitsToView(t *testing.T) {
-	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents"}), entity.Kind{Key: "machines", Label: "Machines"}
+	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents", Help: "All.", Category: limit.Category{Title: "Agents", Help: "To run."}}), entity.Kind{Key: "machines", Label: "Machines"}
 	for want, l := range map[string]entity.Limits{
 		`{"defaults":[],"kinds":[]}`: {},
-		`{"defaults":[{"kind":"agents","label":"Active agents","value":"3"},{"kind":"machines","label":"Machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents"},{"key":"machines","label":"Machines"}]}`: {
+		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"Agents","help":"To run."}},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""}}]}`: {
 			Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}},
 	} {
 		if got, err := json.Marshal(LimitsToView(l)); err != nil || string(got) != want {
 			t.Errorf("answered %s, %v, want %s", got, err, want)
 		}
+	}
+}
+
+// What a page saves at once: each change with the value it was made over, a
+// missing one being none at all.
+func TestSaveAllRequestToEntity(t *testing.T) {
+	got, ok := SaveAllRequestToEntity([]byte(`{"changes":[{"kind":"agents","value":"3","was":"unlimited"},{"kind":"machines","value":"unlimited"}]}`))
+	unlimited, missing := entity.Unlimited, entity.Unknown
+	want := []entity.Change{{Kind: "agents", Value: 3, Was: &unlimited}, {Kind: "machines", Value: entity.Unlimited, Was: &missing}}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("read %+v, %v", got, ok)
+	}
+	if got, ok := SaveAllRequestToEntity([]byte(`[]`)); ok || got != nil {
+		t.Errorf("no request: %+v, %v", got, ok)
+	}
+}
+
+func TestChangeToModel(t *testing.T) {
+	over := entity.Unlimited
+	row := model.Limit{ID: 1}
+	got := ChangeToModel(entity.Change{Kind: "agents", Value: entity.Unlimited, Was: &over}, row)
+	if got.ID != 1 || got.Kind != "agents" || got.Value != model.Unlimited || got.Was == nil || *got.Was != model.Unlimited {
+		t.Errorf("made %+v", got)
+	}
+	if got := ChangeToModel(entity.Change{Kind: "agents", Value: 4}, row); got.Value != 4 || got.Was != nil {
+		t.Errorf("over whatever there is: %+v", got)
 	}
 }

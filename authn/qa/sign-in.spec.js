@@ -2,15 +2,11 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
 import { clientAddress, openSidebar } from '../../agentrq/qa/lib/app.js'
 import { goodKey } from '../../agentrq/qa/lib/license.js'
+import { close, listen, newServer } from '../../qa/server.js'
 
 // People sign in with a provider, on the real sign-in add-on. The run's shared
 // server has AgentRQ's stand-in for one, and the first start with this one on
@@ -19,9 +15,6 @@ import { goodKey } from '../../agentrq/qa/lib/license.js'
 
 const SECRET = 'qa-client-secret'
 const API = '/api/v1'
-
-const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
-const close = (server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections() })
 
 // A provider whose sign-in page sends straight back, as Ada. down, it drops
 // the server's calls, as one that is unreachable does.
@@ -43,42 +36,6 @@ async function startProvider() {
   provider.url = `http://localhost:${await listen(server)}`
   provider.close = () => close(server)
   return provider
-}
-
-// The add-on's server. start(env) stops the one that runs and starts it again
-// on the same database, as an operator's restart does.
-async function newServer() {
-  const probe = createServer()
-  const port = await listen(probe)
-  await close(probe)
-  const dir = mkdtempSync(join(tmpdir(), 'agentrq-qa-sign-in-'))
-  const rootToken = randomBytes(24).toString('hex')
-  const secrets = { AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: rootToken, AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'), AGENTRQ_SECRETS_ENCRYPTION_KEY: randomBytes(16).toString('hex') }
-  const url = `http://localhost:${port}`
-  let child
-  const stop = async () => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) return
-    const gone = new Promise((resolve) => child.once('exit', resolve))
-    child.kill('SIGTERM')
-    await gone
-  }
-  const start = async (env = { AGENTRQ_AUTHN_ENABLED: 'true' }) => {
-    await stop()
-    child = spawn(`exec ${process.env.QA_BACKEND_CMD}`, {
-      cwd: dir, shell: true, stdio: ['ignore', 'ignore', process.env.QA_SERVER_LOGS ? 'inherit' : 'ignore'],
-      env: {
-        PATH: process.env.PATH, HOME: dir, PORT: String(port), AGENTRQ_BASE_URL: url, ...secrets,
-        AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'), AGENTRQ_STORAGE_DIR: dir,
-        AGENTRQ_RATELIMIT_ENABLED: 'false', AGENTRQ_DDOS_ENABLED: 'false', AGENTRQ_TRUSTED_PROXIES: '127.0.0.1,::1',
-        AGENTRQ_LICENSE_EDITION: 'commercial', AGENTRQ_LICENSE_KEY: goodKey, ...env,
-      },
-    })
-    await expect.poll(async () => {
-      if (child.exitCode !== null) throw new Error(`the server ended with ${child.exitCode}: run with QA_SERVER_LOGS=1`)
-      return fetch(`${url}${API}/auth/config`).then((r) => r.status, () => 0)
-    }, { timeout: 60_000 }).toBe(200)
-  }
-  return { url, rootToken, start, end: async () => { await stop(); rmSync(dir, { recursive: true, force: true }) } }
 }
 
 let provider, server

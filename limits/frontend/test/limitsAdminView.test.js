@@ -1,0 +1,412 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+/** The admins' Limits page: every limit by its category, read, set, changed and emptied. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import addOn from '../index.js'
+
+const DEFAULTS = '/admin/v1/addons/limits/defaults'
+const running = { title: 'Agents and machines', help: 'What runs.' }
+const kinds = [
+  { key: 'agents', label: 'Active agents', help: 'Agents on a machine.', category: running },
+  { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
+  { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
+]
+const UNCONFIRMED = 'The server could not confirm the save. Save again, or press Cancel to see what is stored.'
+const CHANGED = 'Changed by someone else: reload to see it. Nothing was saved.'
+const { toasts } = useToasts()
+const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
+
+let app, page, router, defaults, calls, answer
+
+/** The server: what it is asked of the limits, and what it answers. */
+function serve(path, init) {
+  if (!path.startsWith(DEFAULTS)) return json({}, 404)
+  const method = init?.method ?? 'GET'
+  const changes = init?.body ? JSON.parse(init.body).changes : []
+  calls.push([method, ...changes.map((c) => `${c.kind} ${c.was}>${c.value}`)].join(' '))
+  const other = answer?.(method, changes)
+  if (other) return other
+  const at = (kind) => defaults.find((d) => d.kind === kind)?.value ?? 'unlimited'
+  const stale = changes.filter((c) => at(c.kind) !== c.was && at(c.kind) !== c.value).map((c) => c.kind)
+  if (stale.length) return json({ error: { message: CHANGED }, conflict: true, kinds: stale }, 409)
+  for (const { kind, value } of changes) {
+    defaults = [...defaults.filter((d) => d.kind !== kind), ...(value === 'unlimited' ? [] : [{ kind, value: String(Number(value)) }])]
+  }
+  return json({ defaults, kinds })
+}
+
+beforeEach(() => {
+  defaults = []
+  calls = []
+  answer = null
+  toasts.value = []
+  // jsdom has no layout, and so no scrolling.
+  Element.prototype.scrollIntoView = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => serve(url, init)))
+})
+afterEach(() => {
+  app.unmount()
+  page.remove()
+  vi.unstubAllGlobals()
+})
+
+async function open() {
+  const { default: component } = await addOn.adminPage.component()
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/admin/limits', component }, { path: '/:rest(.*)', component: { render: () => h('p', 'elsewhere') } }],
+  })
+  await router.push('/admin/limits')
+  page = document.createElement('div')
+  document.body.append(page)
+  app = createApp({ render: () => h(RouterView) })
+  app.use(router)
+  app.mount(page)
+  await settled()
+}
+const all = (name) => [...page.querySelectorAll(`[data-test="${name}"]`)]
+const one = (name) => all(name)[0]
+const rows = () => all('limit-row').map((r) => `${r.querySelector('label').textContent}=${r.querySelector('input').value}`)
+const click = async (el) => { el.click(); await settled() }
+const type = async (kind, value) => {
+  const input = one(`limit-${kind}`)
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+  await settled()
+}
+const save = async () => {
+  one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
+  await settled()
+}
+const said = () => one('limits-failed')?.textContent
+const button = (name) => [...page.querySelectorAll('button')].find((b) => b.textContent.trim() === name)
+
+describe('the Limits page', () => {
+  it('shows every limit under its category, in the order of the server, an empty field for each that is not set', async () => {
+    defaults = [{ kind: 'others', value: '4' }, { kind: 'machines', value: 'unlimited' }]
+    await open()
+    expect(calls).toEqual(['GET'])
+    expect(all('limit-category').map((c) => [c.querySelector('legend').textContent, c.querySelector('p').textContent, c.querySelectorAll('input').length]))
+      .toEqual([['Agents and machines', 'What runs.', 2], ['More', 'The rest.', 1]])
+    expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others=4'])
+    expect(all('limit-row').map((r) => r.querySelector('input').placeholder)).toEqual(['Unlimited', 'Unlimited', 'Unlimited'])
+    expect([...page.querySelectorAll('[data-test=limits-panel] button')].map((b) => [b.textContent, b.disabled])).toEqual([['Cancel', true], ['Save', true]])
+  })
+
+  it('saves only what changed, in one request: a number is set, an emptied field is no limit', async () => {
+    defaults = [{ kind: 'machines', value: '3' }, { kind: 'others', value: '1' }]
+    await open()
+    await type('agents', ' 7 ')
+    await type('machines', '')
+    await save()
+    expect(calls).toEqual(['GET', 'PUT agents unlimited>7 machines 3>unlimited'])
+    expect(rows()).toEqual(['Active agents=7', 'Machines=', 'Others=1'])
+    expect(one('limits-save').disabled).toBe(true)
+    expect(document.activeElement).toBe(one('limits-panel'))
+    expect(toasts.value.map((t) => t.message)).toEqual(['Limits saved. They count from now on.'])
+  })
+
+  it('brings all back with Cancel, and asks the server nothing', async () => {
+    defaults = [{ kind: 'agents', value: '20' }]
+    await open()
+    await type('agents', 'x')
+    await type('machines', '3')
+    await save()
+    await click(one('limits-cancel'))
+    expect(rows()).toEqual(['Active agents=20', 'Machines=', 'Others='])
+    expect(all('field-error')).toEqual([])
+    expect(document.activeElement).toBe(one('limits-panel'))
+    expect(calls).toEqual(['GET'])
+  })
+
+  it('asks before it saves a 0, which allows none, and never again once it is saved', async () => {
+    defaults = [{ kind: 'agents', value: '20' }]
+    await open()
+    await type('agents', '5')
+    await type('machines', '0')
+    await type('others', '00')
+    await save()
+    expect(calls).toEqual(['GET'])
+    expect(document.activeElement).toBe(one('limits-none'))
+    expect(one('limits-none').textContent).toContain('every new one is refused, for every organization: Machines, Others.')
+    await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    expect(one('limits-none')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limit-machines'))
+    await type('others', '')
+    await save()
+    await click(button('Allow none'))
+    expect(one('limits-none')).toBeUndefined()
+    expect(calls).toEqual(['GET', 'PUT agents 20>5 machines unlimited>0'])
+    await type('agents', '6')
+    await save()
+    expect(calls.at(-1)).toBe('PUT agents 5>6')
+  })
+
+  it.each(['three', '-1', '1.5', '1,000', '1000001'])('refuses %s at its field, and asks the server nothing', async (value) => {
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '3' }]
+    await open()
+    await type('machines', value)
+    await save()
+    expect(calls).toEqual(['GET'])
+    const input = one('limit-machines')
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const said = document.getElementById(input.getAttribute('aria-describedby').split(' ')[1])
+    expect(said.textContent).toBe('Type a whole number from 0 to 1000000 in digits only, or leave it empty for no limit.')
+    await type('machines', '4')
+    expect(all('field-error')).toEqual([])
+  })
+
+  it('says a refusal of the server beside Save, and keeps what is typed', async () => {
+    await open()
+    answer = () => json({ error: { message: 'There is no such limit.' } }, 404)
+    await type('machines', '4')
+    await save()
+    expect(said()).toBe('There is no such limit.')
+    expect(document.activeElement).toBe(one('limit-machines'))
+    expect(rows()).toEqual(['Active agents=', 'Machines=4', 'Others='])
+    answer = () => json({ error: 'Not Found' }, 404)
+    await save()
+    expect(said()).toBe('Not saved. Reload the page and try again.')
+    answer = null
+    await save()
+    expect(said()).toBeUndefined()
+  })
+
+  it('stores nothing over what another admin changed, and says it at that field', async () => {
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '3' }]
+    await open()
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '50' }]
+    await type('agents', '5')
+    await type('machines', '1')
+    await save()
+    expect(defaults).toEqual([{ kind: 'agents', value: '20' }, { kind: 'machines', value: '50' }])
+    expect(all('field-error').map((e) => e.textContent)).toEqual([CHANGED])
+    expect(document.activeElement).toBe(one('limit-machines'))
+    expect(Element.prototype.scrollIntoView.mock.contexts.at(-1)).toBe(all('limit-row')[1])
+    expect(rows()).toEqual(['Active agents=5', 'Machines=1', 'Others='])
+    expect(toasts.value).toEqual([])
+    // Saving again overwrites nothing either.
+    await save()
+    expect(defaults.find((d) => d.kind === 'machines').value).toBe('50')
+
+    await click(one('limit-machines-reload'))
+    expect(rows()).toEqual(['Active agents=5', 'Machines=50', 'Others='])
+    expect(all('field-error')).toEqual([])
+    expect(one('limit-machines-reload')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limit-machines'))
+    await save()
+    expect(calls.at(-1)).toBe('PUT agents 20>5')
+    expect(toasts.value.map((t) => t.message)).toEqual(['Limits saved. They count from now on.'])
+  })
+
+  it('keeps what is typed over its old value, so a change to that too is refused', async () => {
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '3' }]
+    await open()
+    defaults = [{ kind: 'agents', value: '20' }, { kind: 'machines', value: '50' }]
+    await type('agents', '5')
+    await type('machines', '1')
+    await save()
+    // Changed too, after the save was refused and before the reload.
+    defaults = [{ kind: 'agents', value: '21' }, { kind: 'machines', value: '50' }, { kind: 'others', value: '2' }]
+    await click(one('limit-machines-reload'))
+    expect(rows()).toEqual(['Active agents=5', 'Machines=50', 'Others=2'])
+    await save()
+    expect(all('field-error').map((e) => e.textContent)).toEqual([CHANGED])
+    expect(one('limit-agents-reload')).toBeDefined()
+    expect(defaults.find((d) => d.kind === 'agents').value).toBe('21')
+    // Cancel shows what is stored, never what the page had read before.
+    await click(one('limits-cancel'))
+    expect(rows()).toEqual(['Active agents=21', 'Machines=50', 'Others=2'])
+  })
+
+  it('takes a field typed in again after its refusal as typed, not as read', async () => {
+    defaults = [{ kind: 'machines', value: '3' }]
+    await open()
+    defaults = [{ kind: 'machines', value: '50' }]
+    await type('machines', '1')
+    await type('agents', '2')
+    await save()
+    await type('machines', '7')
+    expect(one('limit-machines-reload')).toBeUndefined()
+    await save()
+    await type('agents', 'x')
+    await click(one('limit-machines-reload'))
+    expect(rows()).toEqual(['Active agents=x', 'Machines=50', 'Others='])
+  })
+
+  it('says that the reload failed, and offers it again', async () => {
+    await open()
+    defaults = [{ kind: 'machines', value: '50' }]
+    await type('machines', '1')
+    await save()
+    answer = () => json({}, 500)
+    await click(one('limit-machines-reload'))
+    expect(one('field-error').textContent).toBe('Reloading failed. Try again.')
+    expect(document.activeElement).toBe(one('limit-machines'))
+    answer = null
+    await click(one('limit-machines-reload'))
+    expect(rows()).toEqual(['Active agents=', 'Machines=50', 'Others='])
+  })
+
+  it('says nothing of a reload once the page is left', async () => {
+    await open()
+    defaults = [{ kind: 'machines', value: '50' }]
+    await type('machines', '1')
+    await save()
+    let go
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { go = () => resolve(json({ defaults, kinds })) }))
+    one('limit-machines-reload').click()
+    await router.push('/elsewhere')
+    go()
+    await settled()
+    expect(toasts.value).toEqual([])
+  })
+
+  it('says what to do when the server fails or is gone, and keeps the changes', async () => {
+    defaults = [{ kind: 'agents', value: '20' }]
+    await open()
+    await type('agents', '')
+    answer = () => json({ error: { message: 'internal server error' } }, 500)
+    await save()
+    expect(said()).toBe(UNCONFIRMED)
+    expect(one('limits-save').disabled).toBe(false)
+    answer = null
+    fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await save()
+    expect(said()).toBe(UNCONFIRMED)
+    expect(document.activeElement).toBe(one('limit-agents'))
+    await save()
+    expect(said()).toBeUndefined()
+    expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others='])
+  })
+
+  it('saves again what was stored though its answer never came', async () => {
+    await open()
+    await type('machines', '1')
+    answer = () => { defaults = [{ kind: 'machines', value: '1' }]; return json({}, 500) }
+    await save()
+    answer = null
+    await save()
+    expect(all('field-error')).toEqual([])
+    expect(toasts.value.map((t) => t.message)).toEqual(['Limits saved. They count from now on.'])
+  })
+
+  it('reads the limits again on Cancel when a failed save may have been stored', async () => {
+    await open()
+    await type('machines', '1')
+    answer = (method) => { if (method === 'PUT') { defaults = [{ kind: 'machines', value: '1' }]; return json({}, 500) } }
+    await save()
+    await click(one('limits-cancel'))
+    expect(calls).toEqual(['GET', 'PUT machines unlimited>1', 'GET'])
+    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(document.activeElement).toBe(one('limits-panel'))
+    expect(said()).toBeUndefined()
+  })
+
+  it('shows Try again, never old values, when Cancel cannot read what may have been saved', async () => {
+    await open()
+    await type('machines', '1')
+    answer = () => json({}, 500)
+    await save()
+    await click(one('limits-cancel'))
+    expect(one('limits-panel')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limits-retry'))
+    await click(one('limits-retry'))
+    expect(document.activeElement).toBe(one('limits-retry'))
+    answer = null
+    defaults = [{ kind: 'machines', value: '1' }]
+    await click(one('limits-retry'))
+    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(document.activeElement).toBe(one('limits-panel'))
+    expect(one('limits-error')).toBeUndefined()
+  })
+
+  it('keeps Cancel to read again when the old value is typed back after a failed save', async () => {
+    await open()
+    await type('machines', '1')
+    answer = (method) => { if (method === 'PUT') { defaults = [{ kind: 'machines', value: '1' }]; return json({}, 500) } }
+    await save()
+    await type('machines', '')
+    expect(one('limits-save').disabled).toBe(true)
+    expect(one('limits-cancel').disabled).toBe(false)
+    await click(one('limits-cancel'))
+    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(one('limits-cancel').disabled).toBe(true)
+  })
+
+  it('says in a notice what happened to a save, once the page is left', async () => {
+    await open()
+    await type('machines', '1')
+    for (const [status, body, told] of [
+      [500, {}, 'Limits: The server could not confirm the save. Open Limits to see what is stored.'],
+      [409, { error: { message: CHANGED }, conflict: true, kinds: ['machines'] }, `Machines: ${CHANGED}`],
+      [404, { error: { message: 'There is no such limit.' } }, 'Limits: There is no such limit.'],
+      [200, { defaults: [], kinds }, 'Limits saved. They count from now on.'],
+    ]) {
+      let go
+      fetch.mockImplementationOnce(() => new Promise((resolve) => { go = () => resolve(json(body, status)) }))
+      one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
+      // Left, and opened again before the answer: the new page's fields are not this one's.
+      await router.push('/elsewhere')
+      await router.push('/admin/limits')
+      await settled()
+      go()
+      await settled()
+      expect(toasts.value.map((t) => t.message)).toEqual([told])
+      expect(all('field-error')).toEqual([])
+      toasts.value = []
+      await type('machines', '1')
+    }
+  })
+
+  it('says that the limits could not be read, and reads them again', async () => {
+    answer = () => new Response('<html>', { status: 500 })
+    await open()
+    expect(one('limits-error').textContent.trim()).toBe('Failed to load the limits')
+    expect(one('limits-panel')).toBeUndefined()
+    answer = null
+    await click(one('limits-retry'))
+    expect(one('limits-error')).toBeUndefined()
+    expect(rows()).toHaveLength(3)
+  })
+
+  it('waits while the server is away, and shows the limits once it answers', async () => {
+    answer = () => json({}, 503)
+    await open()
+    expect(page.textContent).toContain('The server is not available right now')
+    answer = null
+    await vi.waitFor(() => expect(rows()).toHaveLength(3), 3000)
+    expect(calls).toEqual(['GET', 'GET'])
+  })
+
+  it('goes to the sign-in once the session has ended, whatever it was doing', async () => {
+    const signedOut = () => json({}, 401)
+    for (const act of [
+      async () => { answer = signedOut; await open() },
+      async () => { await open(); answer = signedOut; await type('machines', '2'); await save() },
+      async () => {
+        await open()
+        defaults = [{ kind: 'machines', value: '50' }]
+        await type('machines', '2')
+        await save()
+        answer = signedOut
+        await click(one('limit-machines-reload'))
+        defaults = []
+      },
+      async () => { defaults = [{ kind: 'agents', value: '1' }]; await open(); answer = signedOut; await type('agents', ''); await save() },
+    ]) {
+      app?.unmount()
+      answer = null
+      await act()
+      expect(router.currentRoute.value.path).toBe('/admin/login')
+    }
+  })
+})

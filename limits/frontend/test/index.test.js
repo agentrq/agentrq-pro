@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest'
 import addOn from '../index.js'
 
 describe('the limits add-on', () => {
-  it('registers under the name the server knows it by, with its settings alone', () => {
-    expect(Object.keys(addOn)).toEqual(['name', 'adminConfig'])
+  it('registers under the name the server knows it by, with its settings and its page', () => {
+    expect(Object.keys(addOn)).toEqual(['name', 'adminConfig', 'adminPage'])
+    expect(addOn.adminPage.label).toBe('Limits')
     expect(addOn.name).toBe('limits')
   })
 

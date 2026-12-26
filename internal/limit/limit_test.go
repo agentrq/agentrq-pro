@@ -31,13 +31,17 @@ func only(t *testing.T, all ...Kind) {
 }
 
 func TestRegister(t *testing.T) {
-	things := Kind{"things", "Things", "Drop one", none}
-	only(t, things, Kind{"others", "Others", "Drop one", none})
-	if all := Kinds(); len(all) != 2 || all[0].Key != "things" || all[1].Key != "others" {
-		t.Errorf("the kinds are %+v", all)
+	at := Category{"All", "All there is."}
+	things := Kind{"things", "Things", "Every thing.", "Drop one", at, 20, none}
+	only(t, things, Kind{"others", "Others", "The others.", "Drop one", at, 10, none})
+	if all := Kinds(); len(all) != 2 || all[0].Key != "others" || all[1].Key != "things" {
+		t.Errorf("the kinds are %+v, want them in their order", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {"", "Things", "Drop one", none}, "no label": {"more", "", "Drop one", none}, "no advice": {"more", "More", "", none}, "no count": {"more", "More", "Drop one", nil}, "there already": things,
+		"no key": {"", "More", "More.", "Drop one", at, 1, none}, "no label": {"more", "", "More.", "Drop one", at, 1, none},
+		"no help": {"more", "More", "", "Drop one", at, 1, none}, "no advice": {"more", "More", "More.", "", at, 1, none},
+		"no category": {"more", "More", "More.", "Drop one", Category{Help: "More."}, 1, none}, "a category without its line": {"more", "More", "More.", "Drop one", Category{Title: "More"}, 1, none},
+		"no count": {"more", "More", "More.", "Drop one", at, 1, nil}, "there already": things,
 	} {
 		func() {
 			defer func() {
@@ -55,7 +59,7 @@ func TestRegister(t *testing.T) {
 
 func TestTake(t *testing.T) {
 	only(t)
-	things := Kind{"things", "Active things", "Drop one", none}
+	things := Kind{Key: "things", Label: "Active things", Free: "Drop one"}
 	if err := Take(nil, 7, things); err != nil {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}

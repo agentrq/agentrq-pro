@@ -7,9 +7,11 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,25 +27,29 @@ type fake struct {
 }
 
 func (f *fake) Limits(context.Context) (entity.Limits, error) {
-	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents"}}}, f.errs["list"]
+	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents", Help: "All."}}}, f.errs["list"]
 }
 
-func (f *fake) Save(_ context.Context, kind string, v entity.Value) error {
-	f.did += "save " + kind
-	if v != 3 {
+func (f *fake) Save(_ context.Context, changes ...entity.Change) error {
+	for _, c := range changes {
+		was := "any"
+		if c.Was != nil {
+			was = strconv.Itoa(int(*c.Was))
+		}
+		f.did += fmt.Sprintf("%s=%d over %s;", c.Kind, c.Value, was)
+	}
+	switch {
+	case changes[0].Value == entity.Unlimited:
+		return f.errs["delete"]
+	case changes[0].Value != 3:
 		return controller.ErrValue
 	}
 	return f.errs["save"]
 }
 
-func (f *fake) Delete(_ context.Context, kind string) error {
-	f.did += "delete " + kind
-	return f.errs["delete"]
-}
-
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents"}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""}}]}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)
 	down := errors.New("the database's address")
@@ -55,13 +61,17 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"GET", "/defaults", "", nil, 200, listed, ""},
 		{"GET", "/defaults", "", map[string]error{"list": down}, 500, failed, ""},
-		{"PUT", "/defaults/agents", `{"value":"3"}`, nil, 200, listed, "save agents"},
-		{"PUT", "/defaults/agents", `{"value":"many"}`, nil, 400, `{"error":{"message":"` + controller.ErrValue.Error() + `","code":400}}`, "save agents"},
-		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": controller.ErrDefault}, 400, `{"error":{"message":"` + controller.ErrDefault.Error() + `","code":400}}`, "save agents"},
+		{"PUT", "/defaults/agents", `{"value":"3"}`, nil, 200, listed, "agents=3 over any;"},
+		{"PUT", "/defaults/agents", `{"value":"many"}`, nil, 400, `{"error":{"message":"` + controller.ErrValue.Error() + `","code":400}}`, "agents=-3 over any;"},
+		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": controller.ErrDefault}, 400, `{"error":{"message":"` + controller.ErrDefault.Error() + `","code":400}}`, "agents=3 over any;"},
 		{"PUT", "/defaults/agents", `3`, nil, 400, `{"error":{"message":"The request is not valid JSON.","code":400}}`, ""},
-		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": down}, 500, failed, "save agents"},
-		{"DELETE", "/defaults/agents", "", nil, 200, listed, "delete agents"},
-		{"DELETE", "/defaults/others", "", map[string]error{"delete": controller.ErrNoKind}, 404, `{"error":{"message":"There is no such limit.","code":404}}`, "delete others"},
+		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": down}, 500, failed, "agents=3 over any;"},
+		{"DELETE", "/defaults/agents", "", nil, 200, listed, "agents=-1 over any;"},
+		{"DELETE", "/defaults/others", "", map[string]error{"delete": controller.ErrNoKind}, 404, `{"error":{"message":"There is no such limit.","code":404}}`, "others=-1 over any;"},
+		{"PUT", "/defaults", `{"changes":[{"kind":"agents","value":"3","was":"unlimited"},{"kind":"machines","value":"unlimited","was":"5"}]}`, nil, 200, listed, "agents=3 over -1;machines=-1 over 5;"},
+		{"PUT", "/defaults", `{"changes":[{"kind":"agents","value":"3","was":"4"}]}`, map[string]error{"save": controller.ChangedError{Kinds: []string{"agents"}}}, 409, `{"error":{"message":"Changed by someone else: reload to see it. Nothing was saved.","code":409},"conflict":true,"kinds":["agents"]}`, "agents=3 over 4;"},
+		{"PUT", "/defaults", `{"changes":[{"kind":"agents","value":"3"}]}`, map[string]error{"save": controller.ErrTwice}, 400, `{"error":{"message":"` + controller.ErrTwice.Error() + `","code":400}}`, "agents=3 over -3;"},
+		{"PUT", "/defaults", `[]`, nil, 400, `{"error":{"message":"The request is not valid JSON.","code":400}}`, ""},
 	} {
 		f := &fake{errs: c.errs}
 		app := fiber.New()

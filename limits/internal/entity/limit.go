@@ -21,13 +21,28 @@ const (
 	MaxValue Value = 1_000_000
 )
 
+// Category is the heading a kind is shown under.
+type Category struct{ Title, Help string }
+
 // Kind is a thing that can have a limit.
-type Kind struct{ Key, Label string }
+type Kind struct {
+	Key, Label, Help string
+	Category         Category
+}
 
 // Limit is the system default for a kind.
 type Limit struct {
 	Kind  Kind
 	Value Value
+}
+
+// Change is a system default to set, Unlimited to remove it.
+type Change struct {
+	Kind  string
+	Value Value
+	// Was is the value it is set over, as whoever sets it saw it, and nil to
+	// set it whatever it is now.
+	Was *Value
 }
 
 // Limits are the system defaults that are set, and every kind there is.

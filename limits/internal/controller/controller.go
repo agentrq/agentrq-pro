@@ -30,7 +30,20 @@ const (
 	ErrValue err = "A limit is a whole number from 0 to 1000000, or unlimited."
 	// ErrDefault is a system default that would follow itself.
 	ErrDefault err = "__DEFAULT__ stands for the system default, so the system default itself must be a number or unlimited."
+	// ErrTwice is one kind set twice at once.
+	ErrTwice err = "A limit is there twice in the request."
 )
+
+// ChangedError is a save over values that someone has changed since they were
+// read: nothing of it is stored.
+type ChangedError struct {
+	// Kinds are those that changed.
+	Kinds []string
+}
+
+func (ChangedError) Error() string {
+	return "Changed by someone else: reload to see it. Nothing was saved."
+}
 
 const (
 	// AuditLimitSave is the audit line of a system default set.
@@ -43,14 +56,13 @@ type (
 	// Controller keeps the system defaults.
 	Controller interface {
 		// Limits are the system defaults that are set, and every kind there
-		// is, each in the order the add-ons registered them.
+		// is, each in the kinds' Order.
 		Limits(ctx context.Context) (entity.Limits, error)
-		// Save sets the system default for a kind: ErrNoKind, ErrValue or
-		// ErrDefault for what cannot be. It counts from the next thing made;
-		// what there is already stays.
-		Save(ctx context.Context, kind string, v entity.Value) error
-		// Delete removes it, so that there is no limit.
-		Delete(ctx context.Context, kind string) error
+		// Save sets system defaults, all of them or none: ErrNoKind, ErrValue,
+		// ErrDefault or ErrTwice for what cannot be, and a ChangedError for a
+		// change over a value that is another by now. Each counts from the
+		// next thing made; what there is already stays.
+		Save(ctx context.Context, changes ...entity.Change) error
 	}
 
 	// Params are what New makes a Controller from.
@@ -89,32 +101,51 @@ func (c *controller) known(kind string) bool {
 	return slices.ContainsFunc(c.Kinds(), func(k limit.Kind) bool { return k.Key == kind })
 }
 
-func (c *controller) Save(ctx context.Context, kind string, v entity.Value) error {
-	if !c.known(kind) {
+// check is why ch cannot be made, if it cannot.
+func (c *controller) check(ch entity.Change) error {
+	settable := func(v entity.Value) bool { return v == entity.Unlimited || v >= 0 && v <= entity.MaxValue }
+	switch {
+	case !c.known(ch.Kind):
 		return ErrNoKind
-	}
-	if v == entity.Default {
+	case ch.Value == entity.Default:
 		return ErrDefault
-	}
-	if v != entity.Unlimited && (v < 0 || v > entity.MaxValue) {
+	case !settable(ch.Value) || ch.Was != nil && !settable(*ch.Was):
 		return ErrValue
 	}
-	now := c.Now()
-	if err := c.Repository.SaveDefault(ctx, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now, Kind: kind, Value: mapper.ValueToModel(v)}); err != nil {
-		return err
-	}
-	audit.SuccessFromContext(ctx, AuditLimitSave).Str("limit", kind).Str("value", mapper.ValueToView(v)).Msg("a system default limit was set")
 	return nil
 }
 
-func (c *controller) Delete(ctx context.Context, kind string) error {
-	if !c.known(kind) {
-		return ErrNoKind
+func (c *controller) Save(ctx context.Context, changes ...entity.Change) error {
+	now := c.Now()
+	rows := make([]model.Change, len(changes))
+	for i, ch := range changes {
+		if err := c.check(ch); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(changes[:i], func(o entity.Change) bool { return o.Kind == ch.Kind }) {
+			return ErrTwice
+		}
+		rows[i] = mapper.ChangeToModel(ch, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now})
 	}
-	there, err := c.Repository.DeleteDefault(ctx, kind)
-	if err != nil || !there {
+	done, stale, err := c.Repository.SaveDefaults(ctx, rows)
+	if err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, AuditLimitDelete).Str("limit", kind).Msg("a system default limit was removed")
+	if len(stale) > 0 {
+		return ChangedError{Kinds: stale}
+	}
+	for i, o := range done {
+		if !o.Written {
+			continue
+		}
+		action, msg := AuditLimitSave, "a system default limit was set"
+		if changes[i].Value == entity.Unlimited {
+			action, msg = AuditLimitDelete, "a system default limit was removed"
+		}
+		audit.SuccessFromContext(ctx, action).Str("limit", changes[i].Kind).Str("before", shown(o.Before)).Str("after", mapper.ValueToView(changes[i].Value)).Msg(msg)
+	}
 	return nil
 }
+
+// shown is a stored value as the API, and the audit trail, write it.
+func shown(stored int64) string { return mapper.ValueToView(mapper.ValueToEntityFromModel(stored)) }

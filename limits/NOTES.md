@@ -29,6 +29,16 @@
   write others: they must stay as they are, and limit nothing here.
 - **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
   any other is a later release's, and is taken for unlimited.
+- **One Save is one request and one transaction**, each change with the value
+  it was made over (`was`): where that is another by now, nothing is written.
+  Saved one by one, or without `was`, an admin overwrites another unseen.
+- **A change to what is there already is not refused**, whatever its `was`: a
+  save whose answer was lost is sent again.
+- **A reload after a refusal keeps a typed field's old `was`.** Given the new
+  one, the next Save would overwrite a change the admin never saw.
+- **A kind's words, category and order are the server's** (`limit.Kind`), so a
+  new kind needs no change to the page. Register one only once it is enforced:
+  the page shows every kind there is.
 - **The hooks run while the add-on is off.** `build` sets the keeper, so they
   give every place then.
 - **`model.Session` and `model.Machine` are the server's tables.** The tests

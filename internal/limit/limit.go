@@ -31,14 +31,24 @@ func (e err) Error() string { return string(e) }
 const ErrMeanwhile err = "somebody else took a place meanwhile"
 
 type (
+	// Category is a heading on the admin's page, and a line on what is under
+	// it.
+	Category struct{ Title, Help string }
+
 	// Kind is a thing an organization can have only so many of.
 	Kind struct {
 		// Key is the name the limit is stored under: never renamed.
 		Key string
 		// Label is its name for people, as in "Active agents".
 		Label string
+		// Help says in a sentence what is counted, for the admin's page.
+		Help string
 		// Free is what frees a place, as in "Stop one": a refusal says it.
 		Free string
+		// Category is where the admin's page shows it, and Order its place
+		// among all kinds. Those of a category come one after another.
+		Category Category
+		Order    int
 		// Count is how many the organization of account has in tx, with what
 		// tx has made so far.
 		Count func(tx *gorm.DB, account int64) (int64, error)
@@ -60,16 +70,17 @@ var (
 func Register(k Kind) {
 	mu.Lock()
 	defer mu.Unlock()
-	if k.Key == "" || k.Label == "" || k.Free == "" || k.Count == nil {
-		panic(fmt.Sprintf("limit: the kind %q needs a key, a label, what frees a place and a count", k.Key))
+	if k.Key == "" || k.Label == "" || k.Help == "" || k.Free == "" || k.Category.Title == "" || k.Category.Help == "" || k.Count == nil {
+		panic(fmt.Sprintf("limit: the kind %q needs a key, a label, a line of help, what frees a place, a category and a count", k.Key))
 	}
 	if slices.ContainsFunc(kinds, func(o Kind) bool { return o.Key == k.Key }) {
 		panic(fmt.Sprintf("limit: the kind %q is registered twice", k.Key))
 	}
 	kinds = append(kinds, k)
+	slices.SortStableFunc(kinds, func(a, b Kind) int { return a.Order - b.Order })
 }
 
-// Kinds are the registered kinds, in the order they were.
+// Kinds are the registered kinds, in their Order.
 func Kinds() []Kind {
 	mu.RLock()
 	defer mu.RUnlock()

@@ -57,6 +57,33 @@ func SaveRequestToEntity(body []byte) (entity.Value, bool) {
 	return ValueToEntity(rq.Value), true
 }
 
+// SaveAllRequestToEntity are the changes in a request to save several; false
+// for a body that is none.
+func SaveAllRequestToEntity(body []byte) ([]entity.Change, bool) {
+	var rq view.SaveDefaultsRequest
+	if json.Unmarshal(body, &rq) != nil {
+		return nil, false
+	}
+	out := make([]entity.Change, len(rq.Changes))
+	for i, c := range rq.Changes {
+		was := ValueToEntity(c.Was)
+		out[i] = entity.Change{Kind: c.Kind, Value: ValueToEntity(c.Value), Was: &was}
+	}
+	return out, true
+}
+
+// ChangeToModel is a change as the repository makes it, l being its row when
+// it has none.
+func ChangeToModel(c entity.Change, l model.Limit) model.Change {
+	l.Kind, l.Value = c.Kind, ValueToModel(c.Value)
+	out := model.Change{Limit: l}
+	if c.Was != nil {
+		was := ValueToModel(*c.Was)
+		out.Was = &was
+	}
+	return out
+}
+
 // ValueToModel is how v is stored.
 func ValueToModel(v entity.Value) int64 {
 	if v == entity.Unlimited {
@@ -75,16 +102,18 @@ func ValueToEntityFromModel(v int64) entity.Value {
 }
 
 // KindToEntity is a kind without its count.
-func KindToEntity(k limit.Kind) entity.Kind { return entity.Kind{Key: k.Key, Label: k.Label} }
+func KindToEntity(k limit.Kind) entity.Kind {
+	return entity.Kind{Key: k.Key, Label: k.Label, Help: k.Help, Category: entity.Category(k.Category)}
+}
 
 // LimitsToView is the system defaults as the API answers them.
 func LimitsToView(l entity.Limits) view.DefaultsResponse {
 	out := view.DefaultsResponse{Defaults: make([]view.Limit, len(l.Set)), Kinds: make([]view.Kind, len(l.Kinds))}
 	for i, s := range l.Set {
-		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Label: s.Kind.Label, Value: ValueToView(s.Value)}
+		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value)}
 	}
 	for i, k := range l.Kinds {
-		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label}
+		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label, Help: k.Help, Category: view.Category(k.Category)}
 	}
 	return out
 }
