@@ -72,8 +72,9 @@ func TestWayBack(t *testing.T) {
 		fake fakeMover
 		told bool
 	}{"moved": {fakeMover{there: true}, true}, "not moved": {fakeMover{}, false}, "not known": {fakeMover{err: errDown}, false}} {
-		err := AccountsMove{Mover: &c.fake, RestoreEnv: env}.WayBack(why)
-		if !errors.Is(err, why) || errors.Is(err, errDown) != (c.fake.err != nil) || strings.Contains(err.Error(), env+"=true") != c.told {
+		err := AccountsMove{Mover: &c.fake, RestoreEnv: env, EnabledEnv: "ENABLED"}.WayBack(why)
+		if !errors.Is(err, why) || errors.Is(err, errDown) != (c.fake.err != nil) || strings.Contains(err.Error(), env+"=true") != c.told ||
+			strings.Contains(err.Error(), "with this add-on off (ENABLED unset") != c.told {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

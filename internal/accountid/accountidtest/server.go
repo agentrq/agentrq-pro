@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -116,6 +117,15 @@ func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 	})
 }
 
+// SigningIn is addOns, with the server's stand-in sign-in add-on beside them
+// when none of them signs people in: a server without one lets only root in.
+func SigningIn(addOns ...addon.AddOn) []addon.AddOn {
+	if slices.ContainsFunc(addOns, func(a addon.AddOn) bool { return a.SignsIn }) {
+		return addOns
+	}
+	return append(slices.Clone(addOns), addontest.SignInAddOn())
+}
+
 // rootEmail is the address the server knows its root account by.
 const rootEmail = "root@agentrq.local"
 
@@ -155,7 +165,7 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					config[a.Block] = "enabled: true"
 				}
 				t.Run("before", func(t *testing.T) {
-					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
+					s := servertest.Start(t, servertest.Options{AddOns: SigningIn(c.addOns...), Config: during})
 					for _, a := range all(r.AddOn) {
 						// A server it was linked into before left its tables.
 						must(t, s.DB().AutoMigrate(a.Models...))
@@ -166,7 +176,7 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					must(t, s.DB().Exec("UPDATE users SET email = ? WHERE id = ?", rootEmail, r.Root).Error)
 				})
 				t.Run("the reset", func(t *testing.T) {
-					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
+					s := servertest.Start(t, servertest.Options{AddOns: SigningIn(c.addOns...), Config: during})
 					// The server keeps its first config; without these blocks,
 					// the next start takes those that turn the add-ons on.
 					for _, a := range all(r.AddOn) {
@@ -174,7 +184,7 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					}
 				})
 				t.Run("the next start", func(t *testing.T) {
-					r.After(t, servertest.Start(t, servertest.Options{AddOns: all(r.AddOn), Config: config}))
+					r.After(t, servertest.Start(t, servertest.Options{AddOns: SigningIn(all(r.AddOn)...), Config: config}))
 				})
 			})
 		})

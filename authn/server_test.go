@@ -509,8 +509,8 @@ func TestTheLoginPageOffersTheProviders(t *testing.T) {
 }
 
 // Root signs in with its token whether the add-on is on, off or not licensed.
-// With no license the server's log says so, and nobody else gets in: neither by
-// a provider nor with a session from before.
+// Off or with no license nobody else gets in, neither by a provider nor with a
+// session from before; with no license the server's log says so.
 func TestRootAlwaysSignsIn(t *testing.T) {
 	for name, c := range map[string]struct {
 		block    string
@@ -532,7 +532,7 @@ func TestRootAlwaysSignsIn(t *testing.T) {
 			t.Errorf("%s: root's sign-in: %v %v", name, res, err)
 		}
 		s.AddUser(7, "Ada")
-		letIn := name != "not licensed"
+		letIn := name == "on"
 		if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); (status == http.StatusOK) != letIn {
 			t.Errorf("%s: a session from before answers %d %s", name, status, body)
 		}

@@ -79,7 +79,9 @@ cosign verify docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
 has no default. A new deployment sets it `true`. **Updating an existing one,
 set it `false` with the new template and image, and `true` only in a later
 deploy**, after an RDS snapshot: its first start moves every account, and ECS
-must not be able to roll back to an older image across it. Read the
+must not be able to roll back to an older image across it. Do both on a release from
+v0.5.0 to v0.6.1, before an image built on agentrq v0.31.0 or later, which
+signs in only root while the setting is `false`. Read the
 [upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
 need agentrq-pro's license key, on the admin's License tab, to sign in with it.
 
@@ -166,7 +168,9 @@ never with it.** Its first start moves the accounts to where an older release
 does not look. If that start then failed, ECS would bring the older image back
 on its own, and everyone would get a new, empty account there. Update first
 with Authn off, wait until the service is steady, snapshot the database, then
-turn Authn on and let a new task start.
+turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
+v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
+no Authn, and from that one on only root can sign in while it is off.
 
 To go back to an older image after that, [put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If

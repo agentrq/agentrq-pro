@@ -79,8 +79,8 @@ func TestTheAccountsMove(t *testing.T) {
 						t.Errorf("%s is signed in as %s", who.email, id)
 					}
 				}
-				// Who was signed in before stays so, as who they were.
-				if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+				// Nor does a session from before hold: only root's does.
+				if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized {
 					t.Errorf("Ada's open session is answered %d %s", status, body)
 				}
 				if got := s.accounts(); !slices.Equal(got, []string{ada.email, bob.email}) {
@@ -188,7 +188,7 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			s := serve(t, on, func(*addon.Host) { fakeCover(t, map[string]license.License{}) })
 			inLog := slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
 				text, _ := l["error"].(string)
-				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start with the add-on off")
+				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start a release built on agentrq v0.30.0 or earlier with this add-on off ("+enabledEnv+" unset")
 			})
 			if page := s.adminPage(); !inLog || !strings.Contains(page, restoreEnv+"=true") {
 				t.Errorf("in the log: %v; the admin's page says %s", inLog, page)
@@ -203,7 +203,8 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			s.forgetBlock()
 		})
 		st.start("off", false, func(t *testing.T, s *site) {
-			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+			// Put back for an older release: this one, off, signs in only root.
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized || !s.hasUsers() {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 			if strings.Contains(s.adminPage(), restoreEnv) {
@@ -314,15 +315,15 @@ func TestTheRestoreVariable(t *testing.T) {
 // Every person's requests go on through the move and back, by the id they had.
 func TestASessionOutlivesTheMove(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
-		works := func(t *testing.T, s *site) {
+		answered := func(t *testing.T, s *site, want int) {
 			t.Helper()
-			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != want || (want == http.StatusOK && !strings.Contains(body, b62(7))) {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 		}
-		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); works(t, s) })
-		st.start("moved", true, func(t *testing.T, s *site) { works(t, s); s.putBack() })
-		st.start("put back", false, works)
-		st.start("moved again", true, works)
+		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); answered(t, s, http.StatusUnauthorized) })
+		st.start("moved", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK); s.putBack() })
+		st.start("put back", false, func(t *testing.T, s *site) { answered(t, s, http.StatusUnauthorized) })
+		st.start("moved again", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK) })
 	})
 }

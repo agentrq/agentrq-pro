@@ -42,6 +42,12 @@ function qaLicense() {
 // The add-ons' settings for the run: a licensed edition, which they need,
 // on, and caps low enough for a check to reach them.
 const addOns = {
+  // These checks sign their people in by the session AgentRQ's rig makes, which
+  // holds only with a sign-in add-on on: AgentRQ's stand-in for one, so the
+  // accounts stay where the rig writes them.
+  AGENTRQ_QA_SIGNIN: 'true',
+  // Off by default while an add-on signs people in; the checks use it too.
+  AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
   AGENTRQ_LICENSE_EDITION: 'polyform-noncommercial',
   AGENTRQ_LICENSE_KEY: qaLicense(),
   AGENTRQ_TEAMS_ENABLED: 'true',

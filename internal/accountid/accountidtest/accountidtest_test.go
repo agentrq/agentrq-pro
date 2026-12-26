@@ -240,6 +240,25 @@ func TestDiff(t *testing.T) {
 
 // A reset is seen by an add-on on, off, without a license and not linked:
 // its hook runs in the first three, and the log is there for the last.
+func TestSigningIn(t *testing.T) {
+	names := func(addOns []addon.AddOn) (out []string) {
+		for _, a := range addOns {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	x, signs := addon.AddOn{Name: "x"}, addon.AddOn{Name: "signs", SignsIn: true}
+	for _, c := range []struct{ given, want []addon.AddOn }{
+		{nil, []addon.AddOn{addontest.SignInAddOn()}},
+		{[]addon.AddOn{x}, []addon.AddOn{x, addontest.SignInAddOn()}},
+		{[]addon.AddOn{x, signs}, []addon.AddOn{x, signs}},
+	} {
+		if got := names(SigningIn(c.given...)); !slices.Equal(got, names(c.want)) {
+			t.Errorf("%v: the server's add-ons are %v", names(c.given), got)
+		}
+	}
+}
+
 func TestOnEveryServer(t *testing.T) {
 	var heard, starts []string
 	on := addon.AddOn{
