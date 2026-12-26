@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -145,6 +146,47 @@ func TestAnEventFromBeforeAResetIsSent(t *testing.T) {
 			if data == nil || data["workspaceId"] != c.wantWS || fork != c.wantIn || data["resourceId"] != ev.about {
 				t.Errorf("%s, %s: queued %v", c.name, ev.event.Type, data)
 			}
+		}
+	}
+}
+
+// A fork's events name its parent by its new id, and follow its webhooks'
+// changes, from the parent's reset on, though the fork was read just before.
+func TestAForksEventsFollowItsParentsReset(t *testing.T) {
+	const old = int64(9001)
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	now := addon.Workspace{ID: wsID, UserID: owner}
+	f.host.set(func(h *host) { h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: old} })
+	f.host.set(func(h *host) { h.workspaces[old] = addon.Workspace{ID: old, UserID: owner} })
+	if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, old); err != nil {
+		t.Fatal(err)
+	}
+	send := func(typ string, workspace int64) any {
+		t.Helper()
+		if err := f.c.dispatch(ctx, addon.Event{Type: typ, WorkspaceID: workspace}); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
+		return data["workspaceId"]
+	}
+	if got := send("workspace.updated", forkID); got != idString(old) {
+		t.Fatalf("before the reset it names %v", got)
+	}
+	f.host.set(func(h *host) {
+		delete(h.workspaces, old)
+		h.workspaces[wsID], h.workspaces[forkID] = now, addon.Workspace{ID: forkID, UserID: owner, ForkOfID: wsID}
+		h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: wsID}}
+	})
+	if err := repository.MoveWorkspaceID(f.repo.db, owner, old, wsID); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct {
+		typ string
+		in  int64
+	}{{"workspace.idReset", wsID}, {"workspace.updated", forkID}} {
+		if got := send(ev.typ, ev.in); got != idString(wsID) {
+			t.Errorf("%s names %v, want %s", ev.typ, got, idString(wsID))
 		}
 	}
 }

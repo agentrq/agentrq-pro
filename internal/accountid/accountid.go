@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 
+	"github.com/agentrq/agentrq-pro/internal/retrytx"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -57,7 +58,7 @@ func CatchUp(ctx context.Context, h addon.Host, move Step) error {
 	if len(resets) == 0 {
 		return nil
 	}
-	err = h.DB(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = retrytx.Run(ctx, h.DB(ctx), func(tx *gorm.DB) error {
 		for _, r := range resets {
 			if err := move(tx, r.OldID, r.NewID); err != nil {
 				return err

@@ -120,6 +120,8 @@ func TestMoveWorkspaceIDsPassesOnWhatFails(t *testing.T) {
 	}{
 		{"query", "addon_projects_project_workspaces", 0}, // the ids it holds
 		{"query", "addon_projects_project_workspaces", 1}, // the places by them
+		{"raw", "", 0}, // the team held
+		{"query", "workspaces", 0},
 		{"query", "workspace_shares", 0},
 		{"query", "tasks", 0},
 		{"query", "addon_projects_projects", 0}, // the ids it holds

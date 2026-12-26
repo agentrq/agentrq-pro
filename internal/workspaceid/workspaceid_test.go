@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,14 @@ func rows(t *testing.T, db *gorm.DB) string {
 // owner's last word. A team workspace of the same id, and every other row,
 // stays.
 func TestColumns(t *testing.T) {
+	resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}, {OldID: 300, NewID: 301}, {OldID: 101, NewID: 102}, {OldID: 7, NewID: 8}}
+	t.Run("in order", func(t *testing.T) { testColumns(t, resets) })
+	// As two instances whose clocks differ log them.
+	slices.Reverse(resets)
+	t.Run("in another order", func(t *testing.T) { testColumns(t, resets) })
+}
+
+func testColumns(t *testing.T, resets []addon.WorkspaceIDReset) {
 	db := openDB(t)
 	day := func(n int) time.Time { return time.Date(2026, 12, n, 9, 0, 0, 0, time.UTC) }
 	first, mid, none := int64(100), int64(101), int64(0)
@@ -94,7 +103,6 @@ func TestColumns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resets := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}, {OldID: 300, NewID: 301}, {OldID: 101, NewID: 102}, {OldID: 7, NewID: 8}}
 	want := "2:102/0 3:102/0 4:200/0 5:301/300 7:102/0 e1:102 e2:102 e3:0 e4:none"
 	for i := range 2 {
 		if err := Columns(db, resets, &place{}, &entry{}); err != nil {
@@ -103,6 +111,13 @@ func TestColumns(t *testing.T) {
 		if all := rows(t, db); all != want {
 			t.Errorf("after run %d the rows are %s, want %s", i, all, want)
 		}
+	}
+}
+
+// A log that goes round, which no server writes, ends all the same.
+func TestLatestEnds(t *testing.T) {
+	if got := Latest([]addon.WorkspaceIDReset{{OldID: 1, NewID: 2}, {OldID: 2, NewID: 1}}); len(got) != 2 {
+		t.Errorf("got %v", got)
 	}
 }
 

@@ -69,8 +69,9 @@ them, which a member's task works on.
   when Projects is off: an event before `Start` would take a task moved by
   then off its issue. A workspace no longer shared with its tasks, or
   archived, leaves its projects then, and its tasks their issues, as its hook
-  never ran. It locks every row it will change first, in the lock order: another
-  instance is serving, and a deadlock would fail this one's start.
+  never ran. It holds the teams and workspaces before it reads who leaves, as an
+  archive on another instance looks for the new id, then the rest in the lock
+  order.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.

@@ -224,6 +224,18 @@ func TestIssueLockOrderUnderConcurrency(t *testing.T) {
 			task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
 			return holdThenTry(t, g.db, "tasks", task.ID, "addon_projects_issues", iss.ID, resetSince(t, g, true))
 		},
+		// One archived, or its tasks held back, meanwhile leaves its project:
+		// that change looked for it by its new id, and did not find it.
+		"a catch-up, the workspace archived": func(t *testing.T, g issueRig) error {
+			return leftBy(g, holdIssueLock(t, g.db, "workspaces", pjBackend, func(tx *gorm.DB) error {
+				return tx.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error
+			}, resetSince(t, g, false)))
+		},
+		"a catch-up, its tasks held back": func(t *testing.T, g issueRig) error {
+			return leftBy(g, holdIssueLock(t, g.db, "addon_teams_teams", 1, func(tx *gorm.DB) error {
+				return tx.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", pjBackend).UpdateColumn("hide_tasks", true).Error
+			}, resetSince(t, g, false)))
+		},
 		"a catch-up, the project before the issue": func(t *testing.T, g issueRig) error {
 			iss := g.issue(t, g.p.ID, "Made by it", nil)
 			return holdThenTry(t, g.db, "addon_projects_projects", g.p.ID, "addon_projects_issues", iss.ID, resetSince(t, g, false))
@@ -260,15 +272,24 @@ func TestIssueLockOrderUnderConcurrency(t *testing.T) {
 	}
 }
 
+// leftBy is err, or that a workspace is still on the rig's project.
+func leftBy(g issueRig, err error) error {
+	var n int64
+	g.db.Model(&projectmodel.ProjectWorkspace{}).Where("project_id = ?", g.p.ID).Count(&n)
+	if err != nil || n != 0 {
+		return fmt.Errorf("got %v, with %d workspaces on the project", err, n)
+	}
+	return nil
+}
+
 // resetSince puts every row back under an id pjBackend had before a reset,
-// its agent the maker of each project and issue, archives it when it is to
+// its agent the maker of each issue, archives it when it is to
 // leave, and answers the catch-up on that reset.
 func resetSince(t *testing.T, g issueRig, leaves bool) func() error {
 	t.Helper()
 	const old = int64(9001)
 	for _, err := range []error{
 		g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).UpdateColumn("workspace_id", old).Error,
-		g.db.Model(&projectmodel.Project{}).Where("1 = 1").UpdateColumn("created_by_workspace_id", old).Error,
 		g.db.Model(&projectmodel.Issue{}).Where("1 = 1").UpdateColumn("created_by_workspace_id", old).Error,
 	} {
 		if err != nil {

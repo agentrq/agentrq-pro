@@ -112,6 +112,13 @@ func (h *hookCache) expire(now time.Time) {
 	}
 }
 
+// clear drops every entry.
+func (h *hookCache) clear() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	clear(h.m)
+}
+
 // forget drops the entries of a workspace's webhooks after a change on
 // this instance, so it is matched from the change at once.
 func (h *hookCache) forget(workspaceID int64) {
@@ -210,6 +217,10 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	wsID := ev.WorkspaceID
 	if !ok || wsID == 0 {
 		return nil
+	}
+	if ev.Type == "workspace.idReset" {
+		// Its forks' entries are by ids that did not change.
+		c.cache.clear()
 	}
 	entry, err := c.cache.get(ctx, wsID)
 	if err != nil {

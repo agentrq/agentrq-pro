@@ -8,6 +8,7 @@
 package workspaceid
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -18,13 +19,14 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/retrytx"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // Move moves an add-on's rows by the resets, oldest first, in tx.
 type Move func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error
 
-// CatchUp runs move, in one transaction, with every workspace id reset the
+// CatchUp runs move, in one transaction (retrytx), with every workspace id reset the
 // server logged. It reads the whole log each time: an add-on that is off
 // has no start to remember, and moving a row moved already changes nothing.
 //
@@ -39,7 +41,7 @@ func CatchUp(ctx context.Context, h addon.Host, move Move) error {
 	if len(resets) == 0 {
 		return nil
 	}
-	err = h.DB(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error { return move(tx, resets) })
+	err = retrytx.Run(ctx, h.DB(ctx), func(tx *gorm.DB) error { return move(tx, resets) })
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMoveRows, err)
 	}
@@ -49,15 +51,35 @@ func CatchUp(ctx context.Context, h addon.Host, move Move) error {
 // Latest is the id each workspace reset has now, by every id it had: one
 // reset twice has the last from either.
 func Latest(resets []addon.WorkspaceIDReset) map[int64]int64 {
-	now := make(map[int64]int64, len(resets))
-	for _, r := range slices.Backward(resets) {
-		id := r.NewID
-		if later, ok := now[id]; ok {
-			id = later
-		}
-		now[r.OldID] = id
+	next := nextIDs(resets)
+	now := make(map[int64]int64, len(next))
+	for id := range next {
+		now[id], _ = last(next, id)
 	}
 	return now
+}
+
+// nextIDs is the id that replaced each one. An id is reset once, and never
+// used again.
+func nextIDs(resets []addon.WorkspaceIDReset) map[int64]int64 {
+	next := make(map[int64]int64, len(resets))
+	for _, r := range resets {
+		next[r.OldID] = r.NewID
+	}
+	return next
+}
+
+// last follows id to the one it has now, and counts the resets on the way.
+// It goes by the ids alone: the log is in the order of the instances'
+// clocks, and two that differ list a workspace's resets the wrong way round.
+func last(next map[int64]int64, id int64) (int64, int) {
+	for n := 0; ; n++ {
+		to, ok := next[id]
+		if !ok || n == len(next) {
+			return id, n
+		}
+		id = to
+	}
 }
 
 // Held are the ids in a table's column that a reset replaced, by now, the
@@ -77,7 +99,7 @@ func Held(tx *gorm.DB, table, column string, now map[int64]int64) ([]int64, erro
 // shared it again, that one stays: it was made after the reset, so its
 // settings, such as tasks held back, are the owner's last word.
 func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) error {
-	now := Latest(resets)
+	next, now := nextIDs(resets), Latest(resets)
 	for _, m := range models {
 		s, err := accountid.Schema(tx, m)
 		if err != nil {
@@ -91,16 +113,14 @@ func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) error 
 			if err != nil {
 				return err
 			}
-			holds := make(map[int64]bool, len(ids))
+			// The latest id first, so of one reset twice its row stays.
+			slices.SortFunc(ids, func(a, b int64) int {
+				_, x := last(next, a)
+				_, y := last(next, b)
+				return cmp.Or(cmp.Compare(x, y), cmp.Compare(a, b))
+			})
 			for _, id := range ids {
-				holds[id] = true
-			}
-			// The last id first, so of one reset twice its row stays.
-			for _, r := range slices.Backward(resets) {
-				if !holds[r.OldID] {
-					continue
-				}
-				if err := accountid.MoveField(tx, s, f, r.OldID, now[r.OldID], accountid.KeepNew); err != nil {
+				if err := accountid.MoveField(tx, s, f, id, now[id], accountid.KeepNew); err != nil {
 					return err
 				}
 			}
