@@ -62,6 +62,8 @@
                             :class="row.error ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400' : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white'" />
                           <p v-if="row.from" :data-test="`limit-${row.key}-from`" class="mt-2 text-xs/5 text-gray-500 dark:text-zinc-400">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
                           <FieldError v-if="row.error" :id="`limit-${row.key}-error`" role="alert" :message="row.error" />
+                          <button v-if="row.stale" type="button" :data-test="`limit-${row.key}-reload`" :disabled="busy" :aria-describedby="`limit-${row.key}-error`"
+                            :class="SECONDARY_BUTTON" class="mt-2" @click="refresh(row.key)">Reload</button>
                         </div>
                       </div>
                     </div>
@@ -71,6 +73,7 @@
             </div>
 
             <StickyActions>
+              <p v-if="failed" data-test="limits-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
               <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
               <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
             </StickyActions>
@@ -111,15 +114,16 @@ import StickyActions from '../../../agentrq/frontend/src/components/StickyAction
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { withClock } from '../../../agentrq/frontend/src/composables/useTimeFormat'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
-import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { deleteDefault, fetchDefaults, previewDefault, saveDefault } from '../api'
+import { ACTIONS_MESSAGE } from '../../../agentrq/frontend/src/utils/adminRegions'
+import { CANCEL_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { fetchDefaults, previewDefault, saveDefaults } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
 const DAY = 24 * 60 * 60 * 1000
 const wrong = (r) => `Type a whole number from ${r.least} to ${MOST} in digits only, or leave it empty for no limit.`
 // For a save the server did not answer, or answered with a failure of its own.
-const UNCONFIRMED = 'The server could not confirm this was saved.'
+const UNCONFIRMED = 'The server could not confirm the save.'
 
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
@@ -140,7 +144,10 @@ const question = ref(null)
 // is no longer the last is ignored.
 const counting = ref(false)
 let count = 0
-// A save failed after it may have reached the database: `stored` may be old.
+// Why the last save as a whole failed.
+const failed = ref('')
+// `stored` may be old: a save may have reached the database though it failed,
+// or another admin changed a limit.
 const unsure = ref(false)
 const retry = ref(null)
 
@@ -155,9 +162,10 @@ const signedOut = () => router.replace('/admin/login')
 function show({ defaults, kinds }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
   const from = new Map(defaults.map((d) => [d.kind, d.deletesFrom]))
-  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '' }))
+  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '', stale: false }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
   unsure.value = false
+  failed.value = ''
 }
 
 /** The rows under their categories, both in the server's order. */
@@ -204,7 +212,7 @@ function stopCounting() {
 }
 
 function edited(row) {
-  row.error = ''
+  Object.assign(row, { error: '', stale: false })
   stopCounting()
 }
 
@@ -215,17 +223,50 @@ async function cancel() {
     rows.value = null
     return reload()
   }
+  failed.value = ''
   for (const r of rows.value) Object.assign(r, { value: stored.value[r.key], error: '' })
   keepFocus()
 }
 
-/** Marks the row, whose field takes the focus, and says what to do next. */
-async function refuse(row, message, next, away = next) {
-  row.error = `${message} ${next}`.trim()
+/** The row's field takes the focus, the whole row in view; `away` is said
+ *  once the page is left. */
+async function focusField(key, away) {
   await nextTick()
-  const input = field(row.key)
-  if (input) input.focus()
-  else notifyError(`${row.label}: ${message} ${away}`.trim()) // the page was left meanwhile
+  const input = field(key)
+  if (input) {
+    input.focus()
+    // Its Reload too, which the Save bar covers on a phone.
+    input.closest('[data-test="limit-row"]').scrollIntoView({ block: 'nearest' })
+  } else if (away) notifyError(away)
+}
+
+/**
+ * Reads what another admin changed. What is typed in a field that was not
+ * refused stays, over the value it was typed over: had that changed too, the
+ * next save says so.
+ */
+async function refresh(key) {
+  stopCounting()
+  busy.value = true
+  let answer
+  try {
+    answer = await fetchDefaults()
+  } catch {
+    busy.value = false
+    rows.value.find((r) => r.key === key).error = 'Reloading failed. Try again.'
+    return focusField(key)
+  }
+  busy.value = false
+  if (!answer) return signedOut()
+  const typed = rows.value.filter((r) => !r.stale && r.value.trim() !== stored.value[r.key])
+  const over = stored.value
+  show(answer)
+  for (const { key: kept, value } of typed) {
+    unsure.value ||= stored.value[kept] !== over[kept]
+    stored.value[kept] = over[kept]
+    rows.value.find((r) => r.key === kept).value = value
+  }
+  focusField(key)
 }
 
 function keepLimits() {
@@ -238,12 +279,15 @@ function keepTasks() {
   losing.value = null
 }
 
-/** Saves what changed, one limit after another; meant is that a 0 is, and
- *  counted that the admin knows what a shorter time deletes. */
+/** Saves what changed, all of it or nothing; meant is that a 0 is, and counted
+ *  that the admin knows what a shorter time deletes. */
 async function save(meant = false, counted = false) {
   const saving = changes.value
   const bad = saving.find((r) => !/^\d*$/.test(r.value.trim()) || (r.value.trim() && Number(r.value) < r.least) || Number(r.value) > MOST)
-  if (bad) return refuse(bad, wrong(bad), '')
+  if (bad) {
+    bad.error = wrong(bad)
+    return focusField(bad.key, `${bad.label}: ${bad.error}`) // gone if Allow none outlived the page
+  }
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
   if (none.value.length) {
     await nextTick()
@@ -251,28 +295,27 @@ async function save(meant = false, counted = false) {
   }
   losing.value = null
   const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
+  failed.value = ''
   if (deleting) return ask(deleting)
   busy.value = true
-  let row, answer
+  for (const r of rows.value) Object.assign(r, { error: '', stale: false })
   try {
-    for (row of saving) {
-      const value = row.value.trim()
-      answer = await (value ? saveDefault(row.key, value) : deleteDefault(row.key))
-      if (!answer) return signedOut()
-      // This one alone: what another admin changed meanwhile is no change here.
-      stored.value = { ...stored.value, [row.key]: value }
-      row.error = ''
-    }
+    const answer = await saveDefaults(saving.map((r) => ({ kind: r.key, value: r.value.trim() || UNLIMITED, was: stored.value[r.key] || UNLIMITED })))
+    if (!answer) return signedOut()
     show(answer)
     keepFocus()
     addToast('Limits saved. They count from now on.', 'success')
   } catch (err) {
-    // What was saved before it is no longer a change; the rest still is.
-    const maybe = !(err.status < 500)
-    unsure.value ||= maybe
-    busy.value = false
-    if (maybe) await refuse(row, UNCONFIRMED, 'Save again, or press Cancel to see what is stored.', 'Open Limits to see what is stored.')
-    else await refuse(row, err.message, '')
+    busy.value = false // the fields take the focus again
+    if (err.conflict) return refuseStale(saving.filter((r) => err.kinds.includes(r.key)), err.message)
+    let away = `Limits: ${err.message}`
+    if (err.status < 500) failed.value = err.message
+    else {
+      unsure.value = true
+      failed.value = `${UNCONFIRMED} Save again, or press Cancel to see what is stored.`
+      away = `Limits: ${UNCONFIRMED} Open Limits to see what is stored.`
+    }
+    await focusField(saving[0].key, away)
   } finally {
     busy.value = false
   }
@@ -285,20 +328,30 @@ async function ask(row) {
   const mine = ++count
   const days = Number(row.value)
   counting.value = true
-  let answer, failed
+  let answer, uncounted
   try {
     answer = await previewDefault(row.key, days)
   } catch (err) {
-    failed = err
+    uncounted = err
   }
   if (mine !== count) return
   counting.value = false
-  if (failed) return refuse(row, 'Nothing was saved: what this deletes could not be counted.', 'Try again.')
+  if (uncounted) {
+    row.error = 'Nothing was saved: what this deletes could not be counted. Try again.'
+    return focusField(row.key)
+  }
   if (!answer) return signedOut()
   if (!answer.shorter) return save(true, true)
   losing.value = { ...answer, key: row.key, days, from: Date.now() + DAY }
   await nextTick()
   question.value.focus()
+}
+
+/** Another admin changed these since the page read them: nothing was saved. */
+function refuseStale(stale, message) {
+  unsure.value = true
+  for (const r of stale) Object.assign(r, { error: message, stale: true })
+  return focusField(stale[0].key, `${stale.map((r) => r.label).join(', ')}: ${message}`)
 }
 
 onMounted(load)

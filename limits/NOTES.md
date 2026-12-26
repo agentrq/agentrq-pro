@@ -29,10 +29,13 @@
   write others: they must stay as they are, and limit nothing here.
 - **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
   any other is a later release's, and is taken for unlimited.
-- **The page saves one limit at a time.** When one is refused, those before it
-  are saved and no longer a change: Save goes on with the rest. It never takes
-  the other limits from the answer before all are saved: another admin's change
-  would look like one to undo.
+- **One Save is one request and one transaction**, each change with the value
+  it was made over (`was`): where that is another by now, nothing is written.
+  Saved one by one, or without `was`, an admin overwrites another unseen.
+- **A change to what is there already is not refused**, whatever its `was`: a
+  save whose answer was lost is sent again.
+- **A reload after a refusal keeps a typed field's old `was`.** Given the new
+  one, the next Save would overwrite a change the admin never saw.
 - **A kind's words, category and order are the server's** (`limit.Kind`), so a
   new kind needs no change to the page. Register one only once it is enforced:
   the page shows every kind there is.

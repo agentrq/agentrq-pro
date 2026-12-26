@@ -50,14 +50,15 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 Set them on the **Limits** page, which is in the admin pages' menu while the add-on is on. Every limit is there, and nothing changes before **Save**.
 
-A limit is a whole number from 0 to 1000000. An empty field is no limit. With 0, no new one is let in, so the page asks before it saves one. Days start from 1.
+A limit is a whole number from 0 to 1000000. An empty field is no limit. With 0, no new one is let in, so the page asks before it saves one. If another admin changed a limit meanwhile, Save stores nothing and says which. Days start from 1.
 
 The page uses the admins' API, for a signed-in admin. There, `unlimited` is a value too:
 
 | Request | What it does |
 |---|---|
 | `GET /admin/v1/addons/limits/defaults` | The limits that are set, and everything that can have one. |
-| `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one. |
+| `PUT /admin/v1/addons/limits/defaults` with `{"changes": [{"kind": "machines", "value": "3", "was": "unlimited"}]}` | Sets several, all or none. Answers 409 where a limit is no longer what `was` says, and names those in `kinds`. The page saves this way. |
+| `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one, whatever it is now. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
 | `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. |
 

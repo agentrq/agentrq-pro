@@ -29,24 +29,18 @@ var (
 )
 
 type fake struct {
-	rows    []model.Limit
-	saved   []model.Limit
-	deleted []string
-	there   bool
-	before  int64
-	err     error
+	rows  []model.Limit
+	saved []model.Change
+	done  []model.Outcome
+	stale []string
+	err   error
 }
 
 func (f *fake) Defaults(context.Context) ([]model.Limit, error) { return f.rows, f.err }
 
-func (f *fake) SaveDefault(_ context.Context, l model.Limit) (int64, error) {
-	f.saved = append(f.saved, l)
-	return f.before, f.err
-}
-
-func (f *fake) DeleteDefault(_ context.Context, kind string) (int64, bool, error) {
-	f.deleted = append(f.deleted, kind)
-	return f.before, f.there, f.err
+func (f *fake) SaveDefaults(_ context.Context, changes []model.Change) ([]model.Outcome, []string, error) {
+	f.saved = append(f.saved, changes...)
+	return f.done, f.stale, f.err
 }
 
 func (f *fake) Accounts(context.Context, int64, int) ([]int64, error) { return nil, nil }
@@ -108,54 +102,78 @@ func TestDeletesFrom(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
+	ptr := func(v entity.Value) *entity.Value { return &v }
+	row := func(kind string, value int64) model.Limit {
+		return model.Limit{ID: 5, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value}
+	}
 	for _, c := range []struct {
-		kind   string
-		value  entity.Value
-		stored int64
+		change entity.Change
+		stored model.Change
 		err    error
 	}{
-		{"agents", 0, 0, nil}, {"agents", entity.MaxValue, 1_000_000, nil}, {"machines", entity.Unlimited, -1, nil},
-		{"agents", entity.MaxValue + 1, 0, ErrValue}, {"agents", entity.Unknown, 0, ErrValue}, {"agents", entity.Default, 0, ErrDefault},
-		{"nothing", 3, 0, ErrNoKind}, {"agents", 3, 3, down}, {"data", 0, 0, ErrLeast}, {"data", 1, 1, nil}, {"data", entity.Unlimited, -1, nil},
+		{change: entity.Change{Kind: "agents"}, stored: model.Change{Limit: row("agents", 0)}},
+		{change: entity.Change{Kind: "agents", Value: entity.MaxValue, Was: ptr(entity.Unlimited)}, stored: model.Change{Limit: row("agents", 1_000_000), Was: new(int64)}},
+		{change: entity.Change{Kind: "machines", Value: entity.Unlimited}, stored: model.Change{Limit: row("machines", -1)}},
+		{change: entity.Change{Kind: "agents", Value: entity.MaxValue + 1}, err: ErrValue},
+		{change: entity.Change{Kind: "agents", Value: entity.Unknown}, err: ErrValue},
+		{change: entity.Change{Kind: "agents", Value: 1, Was: ptr(entity.Unknown)}, err: ErrValue},
+		{change: entity.Change{Kind: "agents", Value: entity.Default}, err: ErrDefault},
+		{change: entity.Change{Kind: "nothing", Value: 3}, err: ErrNoKind},
+		{change: entity.Change{Kind: "data"}, err: ErrLeast},
+		{change: entity.Change{Kind: "data", Value: 1}, stored: model.Change{Limit: row("data", 1)}},
+		{change: entity.Change{Kind: "data", Value: entity.Unlimited}, stored: model.Change{Limit: row("data", -1)}},
 	} {
-		f := &fake{before: model.Unlimited}
-		if c.err == down {
-			f.err = down
+		if c.stored.Was != nil {
+			*c.stored.Was = -1
 		}
+		f := &fake{done: []model.Outcome{{Before: model.Unlimited, Written: true}}}
 		var err error
-		line := logged(t, func() { err = newOn(f).Save(ctx, c.kind, c.value) })
-		if !errors.Is(err, c.err) || err == nil != (c.err == nil) {
-			t.Errorf("%s to %d: %v, want %v", c.kind, c.value, err, c.err)
+		line := logged(t, func() { err = newOn(f).Save(ctx, c.change) })
+		if !errors.Is(err, c.err) {
+			t.Errorf("%+v: %v, want %v", c.change, err, c.err)
 		}
-		if tried := c.err == nil || c.err == down; tried != (len(f.saved) == 1) {
-			t.Errorf("%s to %d saved %+v", c.kind, c.value, f.saved)
-		} else if want := (model.Limit{ID: 5, CreatedAt: at, UpdatedAt: at, Kind: c.kind, Value: c.stored}); tried && f.saved[0] != want {
-			t.Errorf("saved %+v, want %+v", f.saved[0], want)
+		if c.err != nil {
+			if len(f.saved) != 0 || line != "" {
+				t.Errorf("%+v saved %+v and logged %q", c.change, f.saved, line)
+			}
+			continue
 		}
-		if strings.Contains(line, `"action":"admin.limit.save"`) != (c.err == nil) || c.err == nil && !strings.Contains(line, `"limit":"`+c.kind+`","before":"unlimited","after":"`+mapper.ValueToView(c.value)+`"`) {
-			t.Errorf("%s to %d is logged as %q", c.kind, c.value, line)
+		if !reflect.DeepEqual(f.saved, []model.Change{c.stored}) {
+			t.Errorf("saved %+v, want %+v", f.saved, c.stored)
+		}
+		action, after := "admin.limit.save", mapper.ValueToView(c.change.Value)
+		if c.change.Value == entity.Unlimited {
+			action = "admin.limit.delete"
+		}
+		if !strings.Contains(line, `"action":"`+action+`"`) || !strings.Contains(line, `"limit":"`+c.change.Kind+`","before":"unlimited","after":"`+after+`"`) {
+			t.Errorf("%+v is logged as %q", c.change, line)
 		}
 	}
 }
 
-func TestDelete(t *testing.T) {
-	for _, c := range []struct {
-		kind  string
-		there bool
-		err   error
-	}{{"agents", true, nil}, {"agents", false, nil}, {"agents", false, down}, {"nothing", true, ErrNoKind}} {
-		f := &fake{there: c.there, before: 4}
-		if c.err == down {
-			f.err = down
-		}
+// Several are saved as one, and only what was written is in the audit trail.
+func TestSaveSeveral(t *testing.T) {
+	both := []entity.Change{{Kind: "agents", Value: 2}, {Kind: "machines", Value: 3}}
+	one := []model.Outcome{{}, {Before: 4, Written: true}}
+	for name, c := range map[string]struct {
+		changes []entity.Change
+		f       fake
+		err     error
+		lines   int
+	}{
+		"one written":           {both, fake{done: one}, nil, 1},
+		"a change since":        {both, fake{stale: []string{"agents"}}, ChangedError{Kinds: []string{"agents"}}, 0},
+		"not saved":             {both, fake{err: down}, down, 0},
+		"one of them cannot be": {[]entity.Change{both[0], {Kind: "nothing"}}, fake{done: one}, ErrNoKind, 0},
+		"the same limit twice":  {[]entity.Change{both[0], both[0]}, fake{done: one}, ErrTwice, 0},
+	} {
 		var err error
-		line := logged(t, func() { err = newOn(f).Delete(ctx, c.kind) })
-		if !errors.Is(err, c.err) || err == nil != (c.err == nil) || (len(f.deleted) == 1) == (c.err == ErrNoKind) {
-			t.Errorf("%+v: %v, asked for %q", c, err, f.deleted)
+		line := logged(t, func() { err = newOn(&c.f).Save(ctx, c.changes...) })
+		if !reflect.DeepEqual(err, c.err) || strings.Count(line, `"audit":1`) != c.lines {
+			t.Errorf("%s: %v, logged %q", name, err, line)
 		}
-		logs := c.there && c.err == nil
-		if strings.Contains(line, `"action":"admin.limit.delete"`) != logs || logs && !strings.Contains(line, `"before":"4","after":"unlimited"`) {
-			t.Errorf("%+v is logged as %q", c, line)
+		if c.lines == 1 && !strings.Contains(line, `"limit":"machines","before":"4","after":"3"`) {
+			t.Errorf("%s is logged as %q", name, line)
 		}
 	}
 }
@@ -163,5 +181,8 @@ func TestDelete(t *testing.T) {
 func TestErrorsReadAsTheirText(t *testing.T) {
 	if ErrNoKind.Error() != "There is no such limit." {
 		t.Error(ErrNoKind.Error())
+	}
+	if (ChangedError{}).Error() != "Changed by someone else: reload to see it. Nothing was saved." {
+		t.Error((ChangedError{}).Error())
 	}
 }

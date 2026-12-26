@@ -55,6 +55,19 @@ type (
 		Value string `json:"value"`
 	}
 
+	// Change is one system default to set: a number or "unlimited", over Was,
+	// the value it had when it was read.
+	Change struct {
+		Kind  string `json:"kind"`
+		Value string `json:"value"`
+		Was   string `json:"was"`
+	}
+
+	// SaveDefaultsRequest sets several system defaults, all of them or none.
+	SaveDefaultsRequest struct {
+		Changes []Change `json:"changes"`
+	}
+
 	// Error is why a request failed.
 	Error struct {
 		Message string `json:"message"`
@@ -64,5 +77,9 @@ type (
 	// ErrorResponse is a failed request's answer.
 	ErrorResponse struct {
 		Error Error `json:"error"`
+		// Conflict is a save over values that are others by now, and Kinds
+		// are those.
+		Conflict bool     `json:"conflict,omitempty"`
+		Kinds    []string `json:"kinds,omitempty"`
 	}
 )

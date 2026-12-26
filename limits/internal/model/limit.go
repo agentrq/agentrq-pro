@@ -54,6 +54,19 @@ type Job struct {
 // TableName is the jobs' table.
 func (Job) TableName() string { return "addon_limits_jobs" }
 
+// Change is a row to set, Value Unlimited to remove it, over Was: nil for
+// whatever it holds.
+type Change struct {
+	Limit
+	Was *int64
+}
+
+// Outcome is what a Change did: whether it wrote, and over which value.
+type Outcome struct {
+	Before  int64
+	Written bool
+}
+
 // Session is what is read of the server's sessions, an agent's on a machine.
 type Session struct {
 	UserID       int64

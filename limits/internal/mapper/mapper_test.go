@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -62,5 +63,31 @@ func TestLimitsToView(t *testing.T) {
 func TestPreviewToView(t *testing.T) {
 	if got := PreviewToView(entity.Preview{Shorter: true, Tasks: 3, All: true}); got != (view.PreviewResponse{Shorter: true, Tasks: 3, All: true}) {
 		t.Errorf("answered %+v", got)
+	}
+}
+
+// What a page saves at once: each change with the value it was made over, a
+// missing one being none at all.
+func TestSaveAllRequestToEntity(t *testing.T) {
+	got, ok := SaveAllRequestToEntity([]byte(`{"changes":[{"kind":"agents","value":"3","was":"unlimited"},{"kind":"machines","value":"unlimited"}]}`))
+	unlimited, missing := entity.Unlimited, entity.Unknown
+	want := []entity.Change{{Kind: "agents", Value: 3, Was: &unlimited}, {Kind: "machines", Value: entity.Unlimited, Was: &missing}}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("read %+v, %v", got, ok)
+	}
+	if got, ok := SaveAllRequestToEntity([]byte(`[]`)); ok || got != nil {
+		t.Errorf("no request: %+v, %v", got, ok)
+	}
+}
+
+func TestChangeToModel(t *testing.T) {
+	over := entity.Unlimited
+	row := model.Limit{ID: 1}
+	got := ChangeToModel(entity.Change{Kind: "agents", Value: entity.Unlimited, Was: &over}, row)
+	if got.ID != 1 || got.Kind != "agents" || got.Value != model.Unlimited || got.Was == nil || *got.Was != model.Unlimited {
+		t.Errorf("made %+v", got)
+	}
+	if got := ChangeToModel(entity.Change{Kind: "agents", Value: 4}, row); got.Value != 4 || got.Was != nil {
+		t.Errorf("over whatever there is: %+v", got)
 	}
 }
