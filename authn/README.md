@@ -22,7 +22,7 @@ It starts with the providers the server has:
 
 They are the add-on's from then on: change them in the Authn block.
 
-**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
+**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and once it is on everyone can sign in again. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
 
 ### License key
 
