@@ -74,9 +74,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   one that is gone, and a hook has no host to ask. The locks, how long an
   address was theirs, and a member's `<id>@deleted` address go by it. An
   account deleted before the table came gets its row when it is first cleared:
-  until then its workspaces go without the locks, and its address is erased up
-  to that moment, not to when it was deleted, with what a new account of the
-  same address was sent in between. The server clears an account within minutes.
+  until then its workspaces go without the locks. Its address went as it was
+  deleted, if Teams' `AccountDeleting` ran (v0.4.7 on); else, and any other
+  address it answered at, goes up to the clearing, with what a new account of
+  the same address was sent in between. The server clears an account within
+  minutes.
 
 ## People (`internal/people`)
 

@@ -65,13 +65,12 @@ func activityPeople(rows []projectrepo.IssueActivityRow) []people.Person {
 }
 
 // withOwner is err naming the owner of the open task it refuses another
-// for, when it does. It is read here, once the change has rolled back.
+// for, when it does. It is read here, once the change has rolled back, and
+// left out when it cannot be: the refusal stands without it.
 func (c *controller) withOwner(ctx context.Context, err error) error {
 	var open *projectrepo.IssueOpenTask
 	if errors.As(err, &open) {
-		if err := c.users.Name(ctx, []people.Person{{ID: open.OwnerID, Name: &open.OwnerName}}); err != nil {
-			return err
-		}
+		_ = c.users.Name(ctx, []people.Person{{ID: open.OwnerID, Name: &open.OwnerName}})
 	}
 	return err
 }

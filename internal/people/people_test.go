@@ -51,6 +51,36 @@ func TestName(t *testing.T) {
 	}
 }
 
+// More people than a statement takes values are read in as many parts.
+func TestNameReadsManyInBatches(t *testing.T) {
+	var asked []int
+	users := Users(func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+		asked = append(asked, len(ids))
+		out := make(map[int64]addon.User, len(ids))
+		for _, id := range ids {
+			out[id] = addon.User{ID: id, Name: fmt.Sprint(id)}
+		}
+		return out, nil
+	})
+	rows := make([]row, batch+5)
+	everyone := make([]Person, len(rows))
+	for i := range rows {
+		rows[i].id = int64(i + 1)
+		everyone[i] = rows[i].person()
+	}
+	if err := users.Name(context.Background(), everyone); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(asked) != fmt.Sprint([]int{batch, 5}) || batch > 32766 {
+		t.Errorf("asked for %v at once", asked)
+	}
+	for _, r := range rows {
+		if r.name != fmt.Sprint(r.id) {
+			t.Fatalf("%d is named %q", r.id, r.name)
+		}
+	}
+}
+
 func TestNameWithoutAnAnswer(t *testing.T) {
 	r := row{id: 1, name: "as it was"}
 	down := errors.New("database unavailable")

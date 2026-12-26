@@ -9,6 +9,8 @@ package people
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -24,8 +26,12 @@ type Person struct {
 	Name, Email, Picture *string
 }
 
-// Name fills in everyone in one read, however many rows name them, and reads
-// nothing for nobody. Someone gone or deleted keeps what the row has. A nil
+// batch is how many accounts one read asks for: SQLite takes at most 32766
+// values in a statement.
+const batch = 30000
+
+// Name fills in everyone in one read of up to batch accounts, however many
+// rows name them, and reads nothing for nobody. Someone gone or deleted keeps what the row has. A nil
 // Users leaves the rows as they are.
 func (u Users) Name(ctx context.Context, everyone []Person) error {
 	if u == nil {
@@ -39,12 +45,13 @@ func (u Users) Name(ctx context.Context, everyone []Person) error {
 			ids = append(ids, p.ID)
 		}
 	}
-	if len(ids) == 0 {
-		return nil
-	}
-	users, err := u(ctx, ids)
-	if err != nil {
-		return err
+	users := make(map[int64]addon.User, len(ids))
+	for some := range slices.Chunk(ids, batch) {
+		read, err := u(ctx, some)
+		if err != nil {
+			return err
+		}
+		maps.Copy(users, read)
 	}
 	for _, p := range everyone {
 		if a, ok := users[p.ID]; ok {

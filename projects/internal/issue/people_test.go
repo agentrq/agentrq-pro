@@ -203,7 +203,7 @@ func TestWithoutTheAccounts(t *testing.T) {
 }
 
 // An issue that is worked on already says in whose workspace, named by the
-// server's accounts; failing to read them fails the refusal.
+// server's accounts; failing to read them leaves the refusal without the name.
 func TestAnOpenTaskIsItsOwners(t *testing.T) {
 	f := newFixture(t)
 	d := f.create(t, "One", nil)
@@ -215,7 +215,7 @@ func TestAnOpenTaskIsItsOwners(t *testing.T) {
 		t.Errorf("working on it twice: %v", err)
 	}
 	f.counted(t).down = errDB
-	if _, err := f.c.WorkOnIssue(f.ctx, work); !errors.Is(err, errDB) {
-		t.Errorf("without the accounts: %v, want %v", err, errDB)
+	if _, err := f.c.WorkOnIssue(f.ctx, work); !teamErr(err, projectentity.TeamConflict, "already has an open task in ") {
+		t.Errorf("without the accounts: %v, want the same conflict", err)
 	}
 }
