@@ -10,7 +10,7 @@ Sign-in is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](.
 
 **Back up the database first**: the first start with the add-on on [moves the accounts](#where-the-accounts-are).
 
-Turn on **Enabled** in the **Authn** block of the admin config page and restart the server, or set `AGENTRQ_AUTHN_ENABLED=true` and restart. The variable turns the add-on on at every start, even over a block saved as off. To turn the add-on off on the admin page, unset the variable first.
+Turn on **Enabled** in the **Sign-in** block of the admin config page and restart the server, or set `AGENTRQ_AUTHN_ENABLED=true` and restart. The variable turns the add-on on at every start, even over a block saved as off. To turn the add-on off on the admin page, unset the variable first.
 
 It starts with the providers the server has:
 
@@ -20,7 +20,7 @@ It starts with the providers the server has:
 
 **Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in, up to v0.30.0, followed it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
 
-They are the add-on's from then on: change them in the Authn block.
+They are the add-on's from then on: change them in the Sign-in block.
 
 **Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and once it is on everyone can sign in again. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
 
@@ -37,7 +37,7 @@ For 7 days everything goes on, and the log warns at every start. After that, onl
 To go on without a license, turning the add-on off is not enough: this release then signs in only root. Go back to a release built on agentrq v0.30.0 or earlier, which signs people in with the Auth block's providers. Stop every instance, and:
 
 1. Start once with `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`. This [puts the accounts back](#going-back-to-an-older-release) and ends. It needs no license key.
-2. Start that release without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block.
+2. Start that release without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Sign-in block.
 
 The server's log and the admin config page name these steps too.
 

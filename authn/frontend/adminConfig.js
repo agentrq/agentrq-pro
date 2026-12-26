@@ -5,6 +5,9 @@
 // The `authn` block of the server's config on the admin pages: what each
 // setting says, the list of providers, and the callback URLs to copy.
 export const adminConfig = {
+  titles: { authn: 'Sign-in' },
+  // As the login page's buttons.
+  order: { authn: ['google', 'github', 'oauth2Providers'] },
   help: {
     authn: 'Signs people in with Google, GitHub and other OAuth2 or OpenID Connect providers. It starts with the providers this server had before, and their callback URLs stay the same. Any valid AgentRQ Pro license key runs it. Without one, only the root access token can sign in while this is on. The first start with this on moves the accounts here, so back up the database first. While this is off, only the root access token signs in.',
     'authn.enabled': 'Turns this add-on on: it signs people in, with the providers below. Takes effect at the next start. Off by default, and always on while AGENTRQ_AUTHN_ENABLED is true.',

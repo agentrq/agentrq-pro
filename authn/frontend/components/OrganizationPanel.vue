@@ -7,12 +7,12 @@
 <!-- The person's organization in the account's settings: its name, its plan
      and its people with their role, to read. Laid out as the Profile tab. -->
 <template>
-  <div data-test="settings-organization" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+  <div ref="panel" data-test="settings-organization" tabindex="-1" class="outline-none space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="!organization" data-test="organization-error" role="alert">
       <p :class="ERROR">Your organization could not be loaded.</p>
-      <button type="button" data-test="organization-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="load">Try again</button>
+      <button type="button" data-test="organization-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="retry">Try again</button>
     </div>
 
     <template v-else>
@@ -29,11 +29,12 @@
 
       <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3" aria-labelledby="organization-people">
         <h2 id="organization-people" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">People</h2>
-        <ul>
-          <li v-for="m in organization.members" :key="m.userId" data-test="organization-member" class="py-2 flex items-center gap-3">
+        <!-- A team's members list, row for row. -->
+        <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
+          <li v-for="m in organization.members" :key="m.userId" data-test="organization-member" class="py-2.5 flex items-center gap-3">
             <OwnerAvatar :owner="m" size="md" />
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="m.name || m.email">{{ m.name || m.email }}</p>
+              <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="m.name || m.email">{{ m.name || m.email }}<span v-if="m.userId === user?.id" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
               <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate" :title="m.email">{{ m.email }}</p>
             </div>
             <span data-test="organization-role" class="w-16 shrink-0 text-right text-[11px] font-medium text-gray-500 dark:text-zinc-400">{{ named(m.role) }}</span>
@@ -45,7 +46,8 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { fetchUser } from '../../../agentrq/frontend/src/api'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
@@ -67,4 +69,17 @@ async function load() {
   loading.value = false
 }
 onMounted(load)
+
+// Who is signed in, to say which row is theirs; unread, no row says so.
+const user = ref(null)
+onMounted(async () => { user.value = await read(() => fetchUser()).catch(() => null) })
+
+// The button goes while it loads: the keyboard's place is kept on the panel.
+const panel = useTemplateRef('panel')
+async function retry() {
+  const loaded = load()
+  await nextTick()
+  panel.value?.focus()
+  await loaded
+}
 </script>

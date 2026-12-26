@@ -23,6 +23,11 @@ describe('the sign-in add-on', () => {
     ])
   })
 
+  it('is called by its name on the config page, its providers in the order of the login page', () => {
+    expect(addOn.adminConfig.titles).toEqual({ authn: 'Sign-in' })
+    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers'] })
+  })
+
   it('edits the other providers as a list, their secret hidden', () => {
     const list = addOn.adminConfig.lists['authn.oauth2Providers']
     expect(list.noun).toBe('provider')

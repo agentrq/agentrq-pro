@@ -8,7 +8,7 @@ Authorization is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.
 
 ## Turning it on
 
-It needs the [Sign-in add-on](../authn/README.md) on, which has the organizations. Then turn on **Enabled** in the **Authz** block of the admin config page and restart the server, or set `AGENTRQ_AUTHZ_ENABLED=true` and restart.
+It needs the [Sign-in add-on](../authn/README.md) on, which has the organizations. Then turn on **Enabled** in the **Authorization** block of the admin config page and restart the server, or set `AGENTRQ_AUTHZ_ENABLED=true` and restart.
 
 Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It is the key Sign-in runs with.
 
