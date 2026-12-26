@@ -178,6 +178,13 @@ func TestIsMember(t *testing.T) {
 				t.Errorf("%s with no relation: %v", k.of, err)
 			}
 		}
+		// The same id is another object under another type.
+		must(t, db.Model(&model.Relation{}).Where("object_type = ?", model.ObjectMachine).Update("organization_id", adas).Error)
+		for of, want := range map[addon.ObjectType]bool{addon.ObjectWorkspace: false, addon.ObjectMachine: true, addon.ObjectPano: false} {
+			if got, err := repo(db).IsMember(ctx, ada, of, 100); got != want || err != nil {
+				t.Errorf("Ada and the %s with the machine's id: %v, %v", of, got, err)
+			}
+		}
 	})
 }
 
@@ -185,7 +192,7 @@ func TestIsMember(t *testing.T) {
 // in, and nobody else's objects get any.
 func TestRelateOwners(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		must(t, join(db, 555, bobs, ada))
+		must(t, join(db, 555, bobs, ada), join(db, 556, adas, stranger))
 		for _, k := range kinds {
 			must(t, insert(db, k, 100, ada), insert(db, k, 200, bob))
 		}
@@ -198,7 +205,8 @@ func TestRelateOwners(t *testing.T) {
 		if n, err := repo(db).RelateOwners(ctx, addon.ObjectPano, 100); n != 0 || err != nil {
 			t.Errorf("again: made %d, %v", n, err)
 		}
-		// A person with no organization, one that is gone, and nobody.
+		// A person with none of their own, whose things are not another's they
+		// are in; one that is gone; and nobody.
 		if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 300); n != 0 || err != nil {
 			t.Errorf("no organization: made %d, %v", n, err)
 		}
