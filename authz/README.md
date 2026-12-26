@@ -31,6 +31,14 @@ An object is a workspace, a machine, a Pano doc, a skill of an account, an event
 
 The first start gives every object its owner's organization, all in one transaction, and counts them. After that each new object gets its organization as it is made, also while the add-on is off or not licensed.
 
-Every later start looks for objects without one, such as those an older release made, and removes what is left of deleted ones. A request that meets such an object does the same for its owner, and the log says so once.
+**If the first start cannot give every object its organization, the server does not start.** Nothing is changed, and the error gives the reason with the numbers. The next start is the first again. To start without the check, turn the add-on off.
 
-If an object would still be without one, the start stops, changes nothing, and gives the reason with the numbers. To start without the check, turn the add-on off.
+**A later start never stops for this.** It repairs by itself:
+
+- **An object without an organization**, such as one an older release made: it gets its owner's. A request that meets one does the same, and the log says so.
+- **An object in an organization its owner is not in**: it gets its owner's.
+- **What is left of an object that is gone.**
+
+What it cannot repair, it leaves, and the server starts. The log then has one error line with how many objects there are and how many have their organization, and what to look for: a trigger, a rule or a constraint of your own on the table `addon_authz_relations`. Remove it and restart the server.
+
+**Until then nobody gets an object that is not theirs.** Such an object goes by its owner: the owner, and who is in the owner's own organization, can open it, and to anyone else it does not exist.

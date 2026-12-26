@@ -16,6 +16,7 @@ const (
 	ErrNoObject err = "no such object"
 	// ErrObjectType is a kind of object this add-on does not know.
 	ErrObjectType err = "no such type of object"
-	// ErrCounts is a start after which some object would have no organization.
-	ErrCounts err = "not every object has an organization, so nothing was changed: look for a trigger or a rule of your own on addon_authz_relations, then start again, or turn the add-on off"
+	// ErrCounts is a CatchUp after which some object has no organization, or
+	// one its owner is not in.
+	ErrCounts err = "not every object has its organization"
 )

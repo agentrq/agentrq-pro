@@ -53,7 +53,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Relation{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Relation{}, &model.Fill{}))
 		for user, org := range map[int64]int64{ada: adas, bob: bobs} {
 			must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", org, time.Now(), time.Now()).Error,
 				join(db, user, org, user))
@@ -152,7 +152,8 @@ func TestAnUnknownType(t *testing.T) {
 	r := repo(nil)
 	_, member := r.IsMember(ctx, ada, "project", 1)
 	_, relate := r.RelateOwners(ctx, "project", 1)
-	if !errors.Is(member, ErrObjectType) || !errors.Is(relate, ErrObjectType) || !strings.Contains(member.Error(), `"project"`) {
+	_, owners := r.IsOwners(ctx, ada, "project", 1)
+	if !errors.Is(member, ErrObjectType) || !errors.Is(relate, ErrObjectType) || !errors.Is(owners, ErrObjectType) || !strings.Contains(member.Error(), `"project"`) {
 		t.Errorf("%v; %v", member, relate)
 	}
 	if err := Hooks.ObjectCreated(nil, addon.Object{Type: "project", ID: 1, UserID: ada}); err != nil {
@@ -161,7 +162,8 @@ func TestAnUnknownType(t *testing.T) {
 }
 
 // A member of the object's organization is one whichever membership it is, and
-// nobody else is, the object's owner included.
+// nobody else is. A relation to an organization the object's owner is not in is
+// none: it gives the object to nobody.
 func TestIsMember(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		for _, k := range kinds {
@@ -169,7 +171,15 @@ func TestIsMember(t *testing.T) {
 		}
 		must(t, join(db, 555, bobs, stranger), join(db, 556, adas, bob))
 		for _, k := range kinds {
-			for user, want := range map[int64]bool{ada: false, bob: true, stranger: true, 1234: false} {
+			for _, user := range []int64{ada, bob, stranger} {
+				if got, err := repo(db).IsMember(ctx, user, k.of, 100); got || !errors.Is(err, ErrNoRelation) {
+					t.Errorf("%s, in an organization its owner is not in, account %d: %v, %v", k.of, user, got, err)
+				}
+			}
+		}
+		must(t, join(db, 557, bobs, ada))
+		for _, k := range kinds {
+			for user, want := range map[int64]bool{ada: true, bob: true, stranger: true, 1234: false} {
 				if got, err := repo(db).IsMember(ctx, user, k.of, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
@@ -180,9 +190,33 @@ func TestIsMember(t *testing.T) {
 		}
 		// The same id is another object under another type.
 		must(t, db.Model(&model.Relation{}).Where("object_type = ?", model.ObjectMachine).Update("organization_id", adas).Error)
-		for of, want := range map[addon.ObjectType]bool{addon.ObjectWorkspace: false, addon.ObjectMachine: true, addon.ObjectPano: false} {
-			if got, err := repo(db).IsMember(ctx, ada, of, 100); got != want || err != nil {
-				t.Errorf("Ada and the %s with the machine's id: %v, %v", of, got, err)
+		for of, want := range map[addon.ObjectType]bool{addon.ObjectWorkspace: true, addon.ObjectMachine: false, addon.ObjectPano: true} {
+			if got, err := repo(db).IsMember(ctx, stranger, of, 100); got != want || err != nil {
+				t.Errorf("the stranger and the %s with the machine's id: %v, %v", of, got, err)
+			}
+		}
+	})
+}
+
+// Without a relation an object is its owner's, and of who is in the owner's
+// Personal organization: not in another the owner is in.
+func TestIsOwners(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, join(db, 555, bobs, ada), join(db, 556, adas, stranger))
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada), insert(db, k, 101, 1234))
+			for user, want := range map[int64]bool{ada: true, bob: false, stranger: true, 1234: false} {
+				if got, err := repo(db).IsOwners(ctx, user, k.of, 100); got != want || err != nil {
+					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
+				}
+			}
+			for user, want := range map[int64]bool{1234: true, ada: false} {
+				if got, err := repo(db).IsOwners(ctx, user, k.of, 101); got != want || err != nil {
+					t.Errorf("%s of a person without an organization, account %d: %v, %v", k.of, user, got, err)
+				}
+			}
+			if got, err := repo(db).IsOwners(ctx, ada, k.of, 102); got || err != nil {
+				t.Errorf("%s that is not there: %v, %v", k.of, got, err)
 			}
 		}
 	})
@@ -229,7 +263,7 @@ func TestCatchUp(t *testing.T) {
 		}
 		// Of nobody with an organization: a deleted account's, and a built-in.
 		must(t, insert(db, kinds[0], 300, stranger), insert(db, kinds[6], 400, 0))
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 16}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 16, First: true}) {
 			t.Fatalf("%+v, %v", c, err)
 		}
 		first := relations(t, db)
@@ -241,12 +275,12 @@ func TestCatchUp(t *testing.T) {
 		}
 		wantRelations(t, db, first...)
 
-		// One of Ada's is in Bob's organization by now, which stays.
-		must(t, db.Exec("UPDATE addon_authz_relations SET organization_id = 80 WHERE object_type = 2 AND object_id = 100").Error,
+		// One of Ada's is in Bob's organization by now, as she is, which stays.
+		must(t, join(db, 555, bobs, ada), db.Exec("UPDATE addon_authz_relations SET organization_id = 80 WHERE object_type = 2 AND object_id = 100").Error,
 			db.Exec("UPDATE workspaces SET id = 101 WHERE id = 100").Error,
 			db.Exec("DELETE FROM machines WHERE id = 200").Error,
 			insert(db, kinds[1], 201, bob),
-			// Its organization is gone, as when root had two.
+			// Its organization is not there.
 			db.Exec("UPDATE addon_authz_relations SET organization_id = 71 WHERE object_type = 3 AND object_id = 100").Error)
 		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 3, Deleted: 3}) {
 			t.Errorf("after an older release: %+v, %v", c, err)
@@ -279,6 +313,9 @@ func failNth(t *testing.T, db *gorm.DB, op string, n int, err error) {
 	case "row":
 		must(t, on.Row().Before("gorm:row").Register(name, fail))
 		t.Cleanup(func() { _ = on.Row().Remove(name) })
+	case "create":
+		must(t, on.Create().Before("gorm:create").Register(name, fail))
+		t.Cleanup(func() { _ = on.Create().Remove(name) })
 	default:
 		must(t, on.Query().Before("gorm:query").Register(name, fail))
 		t.Cleanup(func() { _ = on.Query().Remove(name) })
@@ -299,18 +336,19 @@ func TestCatchUpFails(t *testing.T) {
 		for _, k := range kinds {
 			must(t, insert(db, k, 100, ada))
 		}
-		must(t, db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: 71, ObjectType: 1, ObjectID: 5}).Error)
+		// Of a type of a later release, which none of this is about.
+		must(t, db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: 71, ObjectType: 9, ObjectID: 5}).Error)
 		for _, f := range []struct {
 			op string
 			n  int
-		}{{"delete", 1}, {"delete", 3}, {"raw", 2}, {"row", 2}} {
+		}{{"query", 1}, {"delete", 1}, {"delete", 3}, {"raw", 2}, {"row", 2}, {"create", 1}} {
 			t.Run(fmt.Sprint(f.op, f.n), func(t *testing.T) {
 				failNth(t, db, f.op, f.n, down)
-				if _, err := repo(db).CatchUp(ctx); !errors.Is(err, down) {
-					t.Errorf("err = %v", err)
+				if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || !c.First {
+					t.Errorf("%+v, %v", c, err)
 				}
 			})
-			wantRelations(t, db, "1:5:71")
+			wantRelations(t, db, "9:5:71")
 		}
 		for _, code := range []string{"40001", "40P01"} {
 			t.Run(code, func(t *testing.T) {
@@ -323,8 +361,8 @@ func TestCatchUpFails(t *testing.T) {
 		}
 		t.Run("another code", func(t *testing.T) {
 			failNth(t, db, "raw", 1, conflict("42501"))
-			if _, err := repo(db).CatchUp(ctx); err == nil {
-				t.Error("started over for an error that stays")
+			if c, err := repo(db).CatchUp(ctx); err == nil || c.First {
+				t.Errorf("%+v, %v: started over for an error that stays, or as the first", c, err)
 			}
 		})
 	})
@@ -342,16 +380,207 @@ func swallow(t *testing.T, db *gorm.DB) {
 	must(t, db.Exec("CREATE TRIGGER swallow BEFORE INSERT ON addon_authz_relations WHEN NEW.object_type = 2 BEGIN SELECT RAISE(IGNORE); END").Error)
 }
 
-// A count that does not match leaves nothing behind, and names what is
-// missing.
-func TestCatchUpCounts(t *testing.T) {
+// unswallow takes swallow's trigger away.
+func unswallow(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	on := ""
+	if db.Name() == "postgres" {
+		on = " ON addon_authz_relations"
+	}
+	must(t, db.Exec("DROP TRIGGER swallow"+on).Error)
+}
+
+// A count that does not match leaves nothing of the first fill behind, and
+// names what is missing. The next one is still the first, though a hook wrote
+// a relation before.
+func TestFirstCatchUpCounts(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[1], 100, ada), insert(db, kinds[1], 101, bob),
+			insert(db, kinds[0], 102, bob), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 102, UserID: bob}))
+		swallow(t, db)
+		for range 2 {
+			if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 0 have one") || !c.First {
+				t.Errorf("%+v, %v", c, err)
+			}
+			wantRelations(t, db, "1:102:80")
+		}
+		unswallow(t, db)
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 4, Related: 4, Created: 3, First: true}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+	})
+}
+
+// A first fill that is cut off at any of its statements, its connection and
+// all, leaves nothing behind, and the next one is still the first.
+func TestFirstCatchUpCutOff(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada))
+		}
+		for _, at := range []struct {
+			op string
+			n  int
+		}{{"raw", 5}, {"create", 1}} {
+			t.Run(at.op, func(t *testing.T) {
+				gone, cancel := context.WithCancel(ctx)
+				defer cancel()
+				n := 0
+				cut := func(tx *gorm.DB) {
+					if n++; n == at.n {
+						cancel()
+					}
+				}
+				on := db.Callback()
+				if at.op == "raw" {
+					must(t, on.Raw().After("gorm:raw").Register("authz:cut", cut))
+					defer func() { _ = on.Raw().Remove("authz:cut") }()
+				} else {
+					must(t, on.Create().After("gorm:create").Register("authz:cut", cut))
+					defer func() { _ = on.Create().Remove("authz:cut") }()
+				}
+				if c, err := repo(db).CatchUp(gone); err == nil || !c.First {
+					t.Errorf("%+v, %v", c, err)
+				}
+				wantRelations(t, db)
+			})
+		}
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 8, Related: 8, Created: 8, First: true}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+		if c, err := repo(db).CatchUp(ctx); err != nil || c.First {
+			t.Errorf("the next is the first too: %+v, %v", c, err)
+		}
+	})
+}
+
+// A later start repairs each odd row there may be, and leaves the others.
+func TestLaterCatchUpRepairs(t *testing.T) {
+	const relation = "INSERT INTO addon_authz_relations (created_at, organization_id, object_type, object_id) VALUES (CURRENT_TIMESTAMP, ?, ?, ?)"
+	for name, c := range map[string]struct {
+		odd  func(db *gorm.DB) error
+		want Counts
+	}{
+		"a missing row": {func(db *gorm.DB) error {
+			return db.Exec("DELETE FROM addon_authz_relations WHERE object_type = 2 AND object_id = 100").Error
+		}, Counts{Objects: 4, Related: 4, Created: 1}},
+		"a row too many": {func(db *gorm.DB) error { return db.Exec(relation, adas, 2, 999).Error }, Counts{Objects: 4, Related: 4, Deleted: 1}},
+		"a row of nobody's object": {func(db *gorm.DB) error {
+			return errors.Join(insert(db, kinds[6], 400, 0), db.Exec(relation, adas, 7, 400).Error)
+		}, Counts{Objects: 4, Related: 4, Deleted: 1}},
+		"a wrong owner": {func(db *gorm.DB) error {
+			return db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_type = 2 AND object_id = 100", bobs).Error
+		}, Counts{Objects: 4, Related: 4, Created: 1, Deleted: 1}},
+		"a row of a deleted object": {func(db *gorm.DB) error {
+			return errors.Join(insert(db, kinds[1], 500, bob), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectMachine, ID: 500, UserID: bob}),
+				db.Exec("DELETE FROM machines WHERE id = 500").Error)
+		}, Counts{Objects: 4, Related: 4, Deleted: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+				for _, k := range kinds[:2] {
+					must(t, insert(db, k, 100, ada), insert(db, k, 200, bob))
+				}
+				_, err := repo(db).CatchUp(ctx)
+				must(t, err, c.odd(db))
+				if got, err := repo(db).CatchUp(ctx); err != nil || got != c.want {
+					t.Errorf("%+v, %v", got, err)
+				}
+				wantRelations(t, db, "1:100:70", "1:200:80", "2:100:70", "2:200:80")
+			})
+		})
+	}
+}
+
+// A later start that cannot settle a row keeps what it could repair, and says
+// what is missing. The object is its owner's all the same, and nobody else's.
+func TestLaterCatchUpCounts(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[1], 100, ada), insert(db, kinds[1], 101, bob))
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err)
 		swallow(t, db)
-		if _, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 0 have one") {
-			t.Errorf("err = %v", err)
+		must(t, insert(db, kinds[0], 102, ada), db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_type = 2 AND object_id = 100", bobs).Error)
+		for user := range map[int64]bool{ada: true, bob: true} { // before a start repairs it
+			if _, err := repo(db).IsMember(ctx, user, addon.ObjectMachine, 100); !errors.Is(err, ErrNoRelation) {
+				t.Errorf("account %d: %v", user, err)
+			}
 		}
-		wantRelations(t, db)
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 1 have one") || c != (Counts{Objects: 4, Related: 3, Created: 1, Deleted: 1}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+		wantRelations(t, db, "1:100:70", "1:102:70", "2:101:80")
+		for user, want := range map[int64]bool{ada: true, bob: false} {
+			if got, err := repo(db).IsOwners(ctx, user, addon.ObjectMachine, 100); got != want || err != nil {
+				t.Errorf("account %d: %v, %v", user, got, err)
+			}
+		}
+	})
+}
+
+// A wrong row that the database does not let go is counted as missing.
+func TestLaterCatchUpCannotDelete(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[0], 101, bob))
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err, db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_id = 100", bobs).Error)
+		if db.Name() == "postgres" {
+			must(t, db.Exec("CREATE RULE keep AS ON DELETE TO addon_authz_relations DO INSTEAD NOTHING").Error)
+		} else {
+			must(t, db.Exec("CREATE TRIGGER keep BEFORE DELETE ON addon_authz_relations BEGIN SELECT RAISE(IGNORE); END").Error)
+		}
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 workspaces, 1 have one") || c != (Counts{Objects: 2, Related: 1}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+	})
+}
+
+// More than a batch is given to all, the first time and later. A later one is
+// committed batch by batch: what fails leaves the batches and kinds before and
+// after it.
+func TestCatchUpInBatches(t *testing.T) {
+	was := batch
+	batch = 1
+	t.Cleanup(func() { batch = was })
+	down := errors.New("down")
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for id := range int64(7) {
+			must(t, insert(db, kinds[0], 100+id, ada), insert(db, kinds[1], 100+id, ada), insert(db, kinds[2], 100+id, bob))
+		}
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 21, First: true}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+		must(t, db.Exec("DELETE FROM addon_authz_relations").Error)
+		t.Run("one fails", func(t *testing.T) {
+			failNth(t, db, "raw", 9, down) // after the workspaces' seven, the machines' second
+			if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || c.Created != 15 || c.First {
+				t.Errorf("%+v, %v", c, err)
+			}
+			if got := len(relations(t, db)); got != 15 {
+				t.Errorf("%d relations", got)
+			}
+		})
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 6}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+	})
+}
+
+// An older release that makes an object between the fill and its count is no
+// mismatch.
+func TestCatchUpCountsAgain(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		made := false
+		must(t, db.Callback().Raw().After("gorm:raw").Register("authz:made", func(tx *gorm.DB) {
+			if !made && strings.Contains(tx.Statement.SQL.String(), "FROM workspaces AS o") {
+				made = true
+				_ = tx.AddError(insert(tx.Session(&gorm.Session{NewDB: true}), kinds[0], 101, bob))
+			}
+		}))
+		defer func() { _ = db.Callback().Raw().Remove("authz:made") }()
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 1, Related: 1, Created: 1, First: true}) {
+			t.Errorf("%+v, %v", c, err)
+		}
 	})
 }
 
@@ -404,6 +633,29 @@ func TestHooks(t *testing.T) {
 		// Before anyone has an organization there is none to give.
 		must(t, insert(db, kinds[0], 300, stranger), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 300, UserID: stranger}))
 		wantRelations(t, db, "1:200:80")
+	})
+}
+
+// Two first starts at once both succeed, and record one fill.
+func TestTwoFirstCatchUps(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for id := range int64(300) {
+			must(t, insert(db, kinds[id%3], 1000+id, ada))
+		}
+		var wg sync.WaitGroup
+		var errs [2]error
+		var counts [2]Counts
+		for i := range errs {
+			wg.Go(func() { counts[i], errs[i] = repo(db).CatchUp(ctx) })
+		}
+		wg.Wait()
+		if must(t, errs[:]...); counts[0].Created+counts[1].Created != 300 || counts[0].Related != 300 || counts[1].Related != 300 {
+			t.Errorf("%+v", counts)
+		}
+		var fills int64
+		if must(t, db.Model(&model.Fill{}).Count(&fills).Error); fills != 1 || len(relations(t, db)) != 300 {
+			t.Errorf("%d fills, %d relations", fills, len(relations(t, db)))
+		}
 	})
 }
 

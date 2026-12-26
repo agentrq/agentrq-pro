@@ -35,5 +35,18 @@ type Relation struct {
 	ObjectID       int64      `gorm:"not null;uniqueIndex:uk_addon_authz_relations_object_type_object_id,priority:2"`
 }
 
+// FillID is the id of the one Fill row.
+const FillID = 1
+
+// Fill is there once every object was given its organization, by the first
+// start that did. The relations do not say it: the hooks write some before.
+type Fill struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt time.Time `gorm:"not null"`
+}
+
+// TableName is the fill's table.
+func (Fill) TableName() string { return "addon_authz_fills" }
+
 // TableName is the relations' table: an add-on's are addon_<add-on>_<table>.
 func (Relation) TableName() string { return "addon_authz_relations" }

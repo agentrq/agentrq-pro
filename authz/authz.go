@@ -24,7 +24,7 @@ var AddOn = addon.AddOn{
 	Block:      "authz",
 	Defaults:   []byte("enabled: false\n"),
 	EnabledEnv: "AGENTRQ_AUTHZ_ENABLED",
-	Models:     []any{&model.Relation{}},
+	Models:     []any{&model.Relation{}, &model.Fill{}},
 	Hooks:      repository.Hooks,
 	Authorizes: true,
 	Build:      build,

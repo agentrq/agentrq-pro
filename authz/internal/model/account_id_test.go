@@ -13,8 +13,9 @@ import (
 // No column names an account, so nothing here moves when root's id does: the
 // organization stays the same.
 func TestEveryAccountColumnMoves(t *testing.T) {
-	for _, problem := range accountidtest.Problems([]any{&Relation{}}, accountidtest.Columns{
+	for _, problem := range accountidtest.Problems([]any{&Relation{}, &Fill{}}, accountidtest.Columns{
 		Others: map[string]string{
+			"addon_authz_fills.id":                  "always FillID",
 			"addon_authz_relations.id":              "its own id",
 			"addon_authz_relations.organization_id": "an organization",
 			"addon_authz_relations.object_id":       "a workspace, or another object an account has",

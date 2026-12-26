@@ -21,8 +21,13 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
-// ErrCatchUp is a start that could not give every object its organization.
-const ErrCatchUp err = "give every object its organization"
+const (
+	// ErrCatchUp is a first start that could not give every object its
+	// organization.
+	ErrCatchUp err = "the first start could not give every object its organization, so it changed nothing; " + advice + ", or turn the add-on off"
+
+	advice = "look for a trigger, a rule or a constraint of your own on addon_authz_relations, then start the server again"
+)
 
 // ActionRelate counts the times a request met an object with no organization.
 const ActionRelate = "relate"
@@ -36,8 +41,9 @@ type (
 		// Check is whether the person is in the organization the object
 		// belongs to; true when the request names none.
 		Check(ctx context.Context, r addon.AuthzRequest) (bool, error)
-		// CatchUp gives every object without an organization its owner's. A
-		// start that cannot must not go on.
+		// CatchUp gives every object without an organization its owner's. The
+		// first start that cannot must not go on. A later one does, as Check
+		// answers without: an odd row keeps nobody out of a server that ran.
 		CatchUp(ctx context.Context) error
 	}
 
@@ -69,24 +75,30 @@ func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, err
 		return true, nil // the server answers for what is not there
 	}
 	if err != nil {
-		return false, err
+		zlog.Error().Err(err).Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).
+			Msg("[authz] an object has no organization and could not be given its owner's: only its owner's organization can open it")
 	}
 	if created > 0 {
 		zlog.Info().Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).Int64("created", created).
 			Msg("[authz] an object had no organization: it has its owner's now, as do the owner's others")
 		c.Count(ctx, addon.Count{Action: ActionRelate, UserID: r.UserID, Actor: "human"})
 	}
-	member, err = c.Repository.IsMember(ctx, r.UserID, r.ObjectType, r.ObjectID)
-	if errors.Is(err, repository.ErrNoRelation) {
-		return false, nil // its owner has no organization, or it was just deleted
-	}
-	return member, err
+	// Not by the relation, which may not have been written.
+	return c.Repository.IsOwners(ctx, r.UserID, r.ObjectType, r.ObjectID)
 }
 
 func (c *controller) CatchUp(ctx context.Context) error {
 	n, err := c.Repository.CatchUp(ctx)
-	if err != nil {
+	if err != nil && n.First {
 		return fmt.Errorf("%w: %w", ErrCatchUp, err)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err() // the server is stopping
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).
+			Msg("[authz] not every object could be given its organization: the server goes on, and only its owner's organization can open such an object; " + advice)
+		return nil
 	}
 	zlog.Info().Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).
 		Msg("[authz] every object has its organization")

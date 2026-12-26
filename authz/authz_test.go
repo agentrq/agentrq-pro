@@ -232,13 +232,13 @@ func (s *site) people() map[addon.ObjectType]int64 {
 	return ids
 }
 
-// Every route about an object of another organization is refused, to the one
-// who made it as well, and nothing happens to it.
+// Every route about an object of another organization is refused, and nothing
+// happens to it.
 func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		// The refusals are counted at the add-on: a 404 alone could be the
 		// server's, and its audit log leaves out a client's many.
-		refusals := 0
+		refusals, asBob := 0, false
 		counted := AddOn
 		counted.Build = func(h addon.Host) (addon.Parts, error) {
 			parts, err := AddOn.Build(h)
@@ -247,6 +247,9 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 			}
 			check := parts.Authz.Check
 			parts.Authz = &addon.Authz{Check: func(ctx context.Context, r addon.AuthzRequest) (bool, error) {
+				if asBob {
+					r.UserID = bob
+				}
 				ok, err := check(ctx, r)
 				if !ok && err == nil {
 					refusals++
@@ -257,7 +260,8 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 		}
 		s := start(t, config, true, authntest.AddOn(t, time.Time{}), counted)
 		ids := s.people()
-		adas, bobs := s.organization(ada), s.organization(bob)
+		adas := s.organization(ada)
+		s.organization(bob)
 		// The first request about one gives all of them their organization.
 		if code, _ := s.Call(ada, "GET", "/workspaces/"+b62(ids[addon.ObjectWorkspace]), ""); code != 200 {
 			t.Fatalf("Ada's own workspace answers %d", code)
@@ -281,7 +285,9 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 		if len(seen) != len(tables)+1 || len(calls) < 90 {
 			t.Errorf("%d routes were asked: %v", len(calls), seen)
 		}
-		must(t, s.DB().Exec("UPDATE addon_authz_relations SET organization_id = ?", bobs).Error)
+		// The server finds the objects for Ada, so each refusal is the add-on's:
+		// it is asked what it would answer Bob.
+		asBob = true
 		for _, c := range calls {
 			before := refusals
 			if code, body := s.Call(ada, c.method, c.path, ""); code != refused || refusals != before+1 {
@@ -406,6 +412,85 @@ func TestOnOffAndOnAgain(t *testing.T) {
 			}
 			if s.relation(addon.ObjectMachine, 501) == 0 {
 				t.Error("the machine an older release made has no organization")
+			}
+		})
+	})
+}
+
+// swallow has the database drop each new relation without a word, as an
+// operator's trigger might.
+func (s *site) swallow() {
+	s.t.Helper()
+	if s.DB().Name() == "postgres" {
+		must(s.t, s.DB().Exec("CREATE FUNCTION swallow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'").Error,
+			s.DB().Exec("CREATE TRIGGER swallow BEFORE INSERT ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION swallow()").Error)
+		return
+	}
+	must(s.t, s.DB().Exec("CREATE TRIGGER swallow BEFORE INSERT ON addon_authz_relations BEGIN SELECT RAISE(IGNORE); END").Error)
+}
+
+// Rows that cannot be settled stop the first start alone. A later one goes on,
+// says so once, and each such object stays its owner's and refused to others.
+func TestALaterStartGoesOn(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		var ids map[addon.ObjectType]int64
+		var first error
+		kept := AddOn
+		kept.Build = func(h addon.Host) (addon.Parts, error) {
+			parts, err := AddOn.Build(h)
+			if err == nil {
+				begin := parts.Start
+				parts.Start = func(ctx context.Context) error { first = begin(ctx); return nil }
+			}
+			return parts, err
+		}
+		signIn := authntest.AddOn(t, time.Time{})
+		t.Run("off", func(t *testing.T) {
+			s := start(t, config, false)
+			ids = s.people()
+			s.swallow()
+		})
+		t.Run("the first", func(t *testing.T) {
+			if start(t, config, true, signIn, kept); first == nil || !strings.Contains(first.Error(), "changed nothing") {
+				t.Errorf("the start's error is %v", first)
+			}
+		})
+		t.Run("the first, repaired", func(t *testing.T) {
+			s := start(t, config, false)
+			on := map[string]string{"postgres": " ON addon_authz_relations"}[s.DB().Name()]
+			must(t, s.DB().Exec("DROP TRIGGER swallow"+on).Error)
+			if s.DB().Name() == "postgres" {
+				must(t, s.DB().Exec("DROP FUNCTION swallow").Error)
+			}
+		})
+		t.Run("the first again", func(t *testing.T) {
+			if start(t, config, true, signIn, kept); first != nil {
+				t.Fatal(first)
+			}
+		})
+		t.Run("a later one", func(t *testing.T) {
+			s := start(t, config, false)
+			must(t, s.DB().Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_type = 1", s.organization(bob)).Error,
+				s.DB().Exec("DELETE FROM addon_authz_relations WHERE object_type = 2").Error)
+			s.swallow()
+		})
+		t.Run("a later one, on", func(t *testing.T) {
+			s := start(t, config, true)
+			if s.logged("not every object could be given its organization") != 1 {
+				t.Error("the start does not say, once, what it left")
+			}
+			for _, path := range []string{"/workspaces/" + b62(ids[addon.ObjectWorkspace]), "/machines/" + b62(ids[addon.ObjectMachine])} {
+				if code, body := s.Call(ada, "GET", path, ""); code != 200 {
+					t.Errorf("Ada: %s: %d %s", path, code, body)
+				}
+				if code, _ := s.Call(bob, "GET", path, ""); code != refused {
+					t.Errorf("Bob: %s: %d", path, code)
+				}
+			}
+			for of, want := range map[addon.ObjectType]bool{addon.ObjectWorkspace: false, addon.ObjectMachine: false, addon.ObjectPano: false} {
+				if ok, err := s.h.Authorize(t.Context(), addon.AuthzRequest{UserID: bob, Scope: "lister:read", ObjectType: of, ObjectID: ids[of]}); ok != want || err != nil {
+					t.Errorf("another add-on, about Bob and the %s: %v, %v", of, ok, err)
+				}
 			}
 		})
 	})

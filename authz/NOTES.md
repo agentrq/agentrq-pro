@@ -21,9 +21,19 @@
   id that is never used again, so it gives nobody anything.
 - **An object without a relation is not refused.** `RelateOwners` relates all
   its owner's at once, so a person of an older release costs one write, not
-  one a page.
-- **One query a request, and no cache.** The query reads two unique indexes.
-  A cache would have to hear of a change on every instance.
+  one a page. `IsOwners` then answers, whether the relation was written or not.
+- **A relation counts only while the object's owner is in its organization.**
+  Any other is wrong today: the check takes it for none, and the next start
+  replaces it. What lets a person leave an organization has to give the objects
+  they made there another owner first, or change this.
+- **`addon_authz_fills` has one row once the first fill is complete**, written
+  in its transaction. An empty `addon_authz_relations` cannot say it: the hooks
+  write to it before. Only without that row does `CatchUp` stop a start.
+- **One query a request, and no cache.** The query reads by unique indexes and
+  primary keys. A cache would have to hear of a change on every instance.
+- **A later start commits batch by batch.** A request that meets an object
+  without a relation waits for whoever writes the same row, so one transaction
+  over 100,000 objects held people up for over a second.
 - **`kinds` holds every `addon.ObjectType`**; a test fails on one left out.
   Their numbers are stored: append, never renumber.
 - **`Host.Authorize` is the check for the other add-ons.** There is no second
