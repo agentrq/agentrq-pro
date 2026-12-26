@@ -5,6 +5,7 @@
 package authz
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -28,8 +29,9 @@ import (
 
 const (
 	ada, bob = int64(482467435371298817), int64(482467435371298818)
-	// refused is how the server answers a request the add-on says no to.
-	refused = http.StatusForbidden
+	// refused is how the server answers a request the add-on says no to: as one
+	// for an object that is not there, so nobody learns which ids exist.
+	refused = http.StatusNotFound
 )
 
 // tables are the server's, by the type of the objects in them.
@@ -109,6 +111,8 @@ func (s *site) insert(of addon.ObjectType, id, owner int64) {
 		row["size_bytes"], row["abi_version"], row["enabled"] = 1, 1, true
 	case addon.ObjectHookRegistration:
 		row["name"], row["token_hash"], row["inputs"], row["routes"], row["hook_id"], row["enabled"] = "r", b62(id), "{}", "[]", 1, true
+	case addon.ObjectPano:
+		row["expires_at"] = time.Now().Add(time.Hour)
 	case addon.ObjectMachine:
 		row["name"], row["token_hash"] = "m", b62(id)
 	case addon.ObjectSkill:
@@ -169,8 +173,9 @@ func objects(from int64) map[addon.ObjectType]int64 {
 	return out
 }
 
-// calls are every signed-in route that names an object, about ids.
-func (s *site) calls(ids map[addon.ObjectType]int64) []call {
+// calls are every signed-in route that names an object, about ids and the
+// session.
+func (s *site) calls(ids map[addon.ObjectType]int64, session int64) []call {
 	s.t.Helper()
 	if code, _ := s.Call(ada, "GET", "/lister", ""); code != 200 {
 		s.t.Fatal("the routes were not listed")
@@ -220,7 +225,10 @@ func (s *site) people() map[addon.ObjectType]int64 {
 		s.insert(of, id, ada)
 	}
 	must(s.t, s.DB().Table("sessions").Create(map[string]any{"id": session, "user_id": ada, "machine_id": ids[addon.ObjectMachine],
-		"workspace_id": ids[addon.ObjectWorkspace], "kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		"workspace_id": ids[addon.ObjectWorkspace], "kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error,
+		// What the walk's paths name inside an object is "1".
+		s.DB().Table("event_triggers").Create(map[string]any{"id": 1, "user_id": ada, "event_id": ids[addon.ObjectEvent],
+			"workspace_id": ids[addon.ObjectWorkspace], "title": "t", "created_at": time.Now(), "updated_at": time.Now()}).Error)
 	return ids
 }
 
@@ -228,7 +236,26 @@ func (s *site) people() map[addon.ObjectType]int64 {
 // who made it as well, and nothing happens to it.
 func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
-		s := start(t, config, true)
+		// The refusals are counted at the add-on: a 404 alone could be the
+		// server's, and its audit log leaves out a client's many.
+		refusals := 0
+		counted := AddOn
+		counted.Build = func(h addon.Host) (addon.Parts, error) {
+			parts, err := AddOn.Build(h)
+			if err != nil {
+				return parts, err
+			}
+			check := parts.Authz.Check
+			parts.Authz = &addon.Authz{Check: func(ctx context.Context, r addon.AuthzRequest) (bool, error) {
+				ok, err := check(ctx, r)
+				if !ok && err == nil {
+					refusals++
+				}
+				return ok, err
+			}}
+			return parts, nil
+		}
+		s := start(t, config, true, authntest.AddOn(t, time.Time{}), counted)
 		ids := s.people()
 		adas, bobs := s.organization(ada), s.organization(bob)
 		// The first request about one gives all of them their organization.
@@ -240,18 +267,15 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 				t.Fatalf("the %s is in %d, not Ada's organization", of, s.relation(of, id))
 			}
 		}
-		calls := s.calls(ids)
+		calls, missing := s.calls(ids, session), s.calls(objects(800), 991)
 		seen := map[addon.ObjectType]int{}
-		for _, c := range calls {
+		for i, c := range calls {
 			seen[c.of]++
-			// Someone else's: a skill and a session are looked up as the
-			// caller's own first.
-			want := refused
-			if c.of == addon.ObjectSkill || c.of == "session" {
-				want = http.StatusNotFound
-			}
-			if code, body := s.Call(bob, c.method, c.path, ""); code != want {
-				t.Errorf("Bob: %s %s: %d %s", c.method, c.path, code, body)
+			// Someone else's is answered as one that is not there.
+			code, body := s.Call(bob, c.method, c.path, "")
+			none, noBody := s.Call(bob, c.method, missing[i].path, "")
+			if code != refused || none != code || noBody != body {
+				t.Errorf("Bob: %s %s: %d %s; one that is not there: %d %s", c.method, c.path, code, body, none, noBody)
 			}
 		}
 		if len(seen) != len(tables)+1 || len(calls) < 90 {
@@ -259,8 +283,9 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 		}
 		must(t, s.DB().Exec("UPDATE addon_authz_relations SET organization_id = ?", bobs).Error)
 		for _, c := range calls {
-			if code, body := s.Call(ada, c.method, c.path, ""); code != refused {
-				t.Errorf("Ada: %s %s: %d %s", c.method, c.path, code, body)
+			before := refusals
+			if code, body := s.Call(ada, c.method, c.path, ""); code != refused || refusals != before+1 {
+				t.Errorf("Ada: %s %s: %d %s, or not by the add-on", c.method, c.path, code, body)
 			}
 		}
 		for of, id := range ids {
@@ -279,16 +304,18 @@ func TestNothingChangesForTheOwner(t *testing.T) {
 		t.Run(fmt.Sprintf("on=%v", on), func(t *testing.T) {
 			accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 				s := start(t, config, on)
-				calls := s.calls(s.people())
-				// What ends an object comes last.
+				calls := s.calls(s.people(), session)
+				// What is in an object goes first, then its id, then the object.
 				rank := func(c call) int {
 					switch {
-					case c.method == http.MethodDelete && strings.Count(strings.TrimPrefix(c.path, "/hooks/registrations"), "/") <= 2:
-						return 2
 					case strings.HasSuffix(c.path, "/reset-id"), strings.HasSuffix(c.path, "/merge"), strings.HasSuffix(c.path, "/archive"):
-						return 1
+						return 2
+					case c.method != http.MethodDelete:
+						return 0
+					case strings.Count(strings.TrimPrefix(c.path, "/hooks/registrations"), "/") <= 2:
+						return 3
 					}
-					return 0
+					return 1
 				}
 				slices.SortStableFunc(calls, func(a, b call) int { return rank(a) - rank(b) })
 				var answers []string

@@ -1,6 +1,6 @@
 # Authorization
 
-Every request of a signed-in person for an object is checked against the organization the object belongs to: a member of it goes on, anyone else is refused.
+Every request of a signed-in person at the address of an object is checked against the organization the object belongs to: a member of it goes on, and anyone else is told there is no such object.
 
 Everyone is in the [organization](../authn/README.md#organizations) of their own, and what they make belongs to it, so **nothing changes for anyone today**. It is the base for organizations that more than one person is in.
 
@@ -20,6 +20,8 @@ It can be turned off and on again at any time.
 
 An object is a workspace, a machine, a Pano doc, a skill of an account, an event, a workflow, a hook or a hook's registration. Tasks, messages and files follow their workspace, and an agent's session follows its workspace and its machine.
 
+- **The object is the one in the request's address.** Another one named inside a request, such as the workspace a task is copied to, is held to the server's and each add-on's own rules, as before.
+- **A refused object is answered as one that does not exist**, so nobody can tell which ids there are.
 - **The check comes on top of the server's own rules**, and never lets anyone do more than those do.
 - **Root is not asked about.**
 - **What people share in [Teams](../teams/README.md) goes on working**, by Teams' own rules.
