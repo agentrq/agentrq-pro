@@ -109,6 +109,17 @@ func Latest(resets []addon.WorkspaceIDReset) map[int64]int64 {
 	return now
 }
 
+// Age is how many resets ago a workspace had each id: 0, or none, for the
+// one it has now. A row by a younger id was made later.
+func Age(resets []addon.WorkspaceIDReset) map[int64]int {
+	next := nextIDs(resets)
+	age := make(map[int64]int, len(next))
+	for id := range next {
+		_, age[id] = last(next, id)
+	}
+	return age
+}
+
 // nextIDs is the id that replaced each one. An id is reset once, and never
 // used again.
 func nextIDs(resets []addon.WorkspaceIDReset) map[int64]int64 {
@@ -149,7 +160,7 @@ func Held(tx *gorm.DB, table, column string, now map[int64]int64) ([]int64, erro
 // shared it again, that one stays: it was made after the reset, so its
 // settings, such as tasks held back, are the owner's last word.
 func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) error {
-	next, now := nextIDs(resets), Latest(resets)
+	now, age := Latest(resets), Age(resets)
 	for _, m := range models {
 		s, err := accountid.Schema(tx, m)
 		if err != nil {
@@ -165,9 +176,7 @@ func Columns(tx *gorm.DB, resets []addon.WorkspaceIDReset, models ...any) error 
 			}
 			// The latest id first, so of one reset twice its row stays.
 			slices.SortFunc(ids, func(a, b int64) int {
-				_, x := last(next, a)
-				_, y := last(next, b)
-				return cmp.Or(cmp.Compare(x, y), cmp.Compare(a, b))
+				return cmp.Or(cmp.Compare(age[a], age[b]), cmp.Compare(a, b))
 			})
 			for _, id := range ids {
 				if err := accountid.MoveField(tx, s, f, id, now[id], accountid.KeepNew); err != nil {

@@ -57,8 +57,11 @@ type hookCache struct {
 	now  func() time.Time
 	load func(ctx context.Context, workspaceID int64) (cacheEntry, error)
 
-	mu     sync.Mutex
-	m      map[int64]*cacheEntry
+	mu sync.Mutex
+	m  map[int64]*cacheEntry
+	// gen counts the changes that dropped entries: a load begun before one
+	// may have read what it changed, so it is neither kept nor shared after.
+	gen    int
 	fifo   []fifoItem
 	flight singleflight.Group
 }
@@ -73,11 +76,12 @@ func (h *hookCache) get(ctx context.Context, workspaceID int64) (*cacheEntry, er
 	h.mu.Lock()
 	h.expire(now)
 	e, ok := h.m[workspaceID]
+	gen := h.gen
 	h.mu.Unlock()
 	if ok {
 		return e, nil
 	}
-	v, err, _ := h.flight.Do(strconv.FormatInt(workspaceID, 10), func() (any, error) {
+	v, err, _ := h.flight.Do(strconv.FormatInt(workspaceID, 10)+"/"+strconv.Itoa(gen), func() (any, error) {
 		// Detached, so one caller giving up does not fail the others.
 		entry, err := h.load(context.WithoutCancel(ctx), workspaceID)
 		if err != nil {
@@ -85,9 +89,11 @@ func (h *hookCache) get(ctx context.Context, workspaceID int64) (*cacheEntry, er
 		}
 		entry.expires = h.now().Add(h.ttl)
 		h.mu.Lock()
-		h.m[workspaceID] = &entry
-		h.fifo = append(h.fifo, fifoItem{workspaceID, entry.expires})
-		h.mu.Unlock()
+		defer h.mu.Unlock()
+		if h.gen == gen {
+			h.m[workspaceID] = &entry
+			h.fifo = append(h.fifo, fifoItem{workspaceID, entry.expires})
+		}
 		return &entry, nil
 	})
 	if err != nil {
@@ -116,6 +122,7 @@ func (h *hookCache) expire(now time.Time) {
 func (h *hookCache) clear() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.gen++
 	clear(h.m)
 }
 
@@ -124,6 +131,7 @@ func (h *hookCache) clear() {
 func (h *hookCache) forget(workspaceID int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.gen++
 	for k, e := range h.m {
 		if e.ws.ID == workspaceID {
 			delete(h.m, k)

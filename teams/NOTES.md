@@ -95,6 +95,9 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   (`Hooks.WorkspaceIDResets`), as they read its shares. In `Build`, as an
   account's are. Where a row of the later id is there already, as when its
   owner shared it again, that one stays: what it holds back is their last word.
+  The skill choices of the one before go with it, and an older share with
+  another team keeps the workspace's own mission and note where a later one
+  uses its team's (`settleShares`).
 - **A change made in a build goes through `internal/retrytx`**, as both
   catch-ups do: another instance may be serving, and a build that fails stops
   the server. It gives way to a request it meets, and is made again. The

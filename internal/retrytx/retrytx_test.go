@@ -58,6 +58,7 @@ func counts(t *testing.T, db *gorm.DB) (n [2]int) {
 // failure is passed on at once, and nothing of a failed try is kept.
 func TestRun(t *testing.T) {
 	down := errors.New("database unavailable")
+	retrytx.Limit(t, 5, time.Minute)
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		db := start(t, config)
 		want := 0
@@ -74,7 +75,7 @@ func TestRun(t *testing.T) {
 			{"a row there already", gorm.ErrDuplicatedKey, 1, nil, 2},
 			{"another state", stateErr("42P01"), 1, stateErr("42P01"), 1},
 			{"another failure", down, 1, down, 1},
-			{"a conflict that stays", stateErr("23505"), 99, stateErr("23505"), 50},
+			{"a conflict that stays", stateErr("23505"), 99, stateErr("23505"), 5},
 		} {
 			runs := 0
 			err := retrytx.Run(context.Background(), db, func(tx *gorm.DB) error {
@@ -177,19 +178,48 @@ func TestRunWaitsItsTurn(t *testing.T) {
 	})
 }
 
-// A transaction whose lock wait cannot be set is not run.
-func TestRunSaysTheLockWaitFailed(t *testing.T) {
+// One whose transaction never ends, as on a host that hangs, does not keep
+// another from starting; and a server told to stop does not wait for it.
+func TestRunDoesNotWaitForEver(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		db := start(t, config)
+		if db.Name() != "postgres" {
+			t.Skip("SQLite takes one writer at a time")
+		}
+		if err := retrytx.Run(context.Background(), db, func(*gorm.DB) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if err := retrytx.Run(ctx, db, func(*gorm.DB) error { t.Error("it ran, though told to stop"); return nil }); err == nil {
+				t.Error("told to stop, it says it made its change")
+			}
+			retrytx.Limit(t, 1, 200*time.Millisecond)
+			return retrytx.Run(context.Background(), db, func(tx *gorm.DB) error { return add(tx, 1) })
+		}); err != nil || counts(t, db)[0] != 1 {
+			t.Errorf("beside one that hangs: %v, the rows %v", err, counts(t, db))
+		}
+	})
+}
+
+// A transaction whose turn or lock wait cannot be had is not run.
+func TestRunSaysTheWaitFailed(t *testing.T) {
 	down := errors.New("database unavailable")
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		db := start(t, config)
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has no lock wait")
 		}
-		if err := db.Callback().Raw().Before("gorm:raw").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(down) }); err != nil {
-			t.Fatal(err)
-		}
-		if err := retrytx.Run(context.Background(), db, func(*gorm.DB) error { t.Error("it ran"); return nil }); !errors.Is(err, down) {
-			t.Errorf("err = %v", err)
+		fail := func(tx *gorm.DB) { _ = tx.AddError(down) }
+		for name, register := range map[string]func() error{
+			"the lock wait": func() error { return db.Callback().Raw().Before("gorm:raw").Register("test:raw", fail) },
+			"the turn":      func() error { return db.Callback().Row().Before("gorm:row").Register("test:row", fail) },
+		} {
+			if err := register(); err != nil {
+				t.Fatal(err)
+			}
+			if err := retrytx.Run(context.Background(), db, func(*gorm.DB) error { t.Error("it ran"); return nil }); !errors.Is(err, down) {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			_ = db.Callback().Raw().Remove("test:raw")
 		}
 	})
 }

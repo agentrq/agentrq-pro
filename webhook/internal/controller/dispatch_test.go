@@ -386,3 +386,31 @@ func TestLoopbackHosts(t *testing.T) {
 		}
 	}
 }
+
+// An entry read while a change dropped the others may be from before it: it
+// is not kept, nor given to who asks after the change.
+func TestCacheKeepsNoEntryReadBeforeAChange(t *testing.T) {
+	for name, change := range map[string]func(h *hookCache){
+		"a reset": func(h *hookCache) { h.clear() }, "a webhook changed": func(h *hookCache) { h.forget(wsID) },
+	} {
+		var h *hookCache
+		loads := int64(0)
+		h = newHookCache(time.Minute, time.Now, func(ctx context.Context, id int64) (cacheEntry, error) {
+			loads++
+			if loads == 1 {
+				change(h)
+				if e, err := h.get(ctx, id); err != nil || e.in != 2 {
+					t.Errorf("%s: asked after it: %+v, %v", name, e, err)
+				}
+				return cacheEntry{in: 1}, nil
+			}
+			return cacheEntry{in: loads}, nil
+		})
+		if _, err := h.get(context.Background(), forkID); err != nil {
+			t.Fatal(err)
+		}
+		if e, err := h.get(context.Background(), forkID); err != nil || e.in != 2 || loads != 2 {
+			t.Errorf("%s: kept %+v after %d loads, %v", name, e, loads, err)
+		}
+	}
+}

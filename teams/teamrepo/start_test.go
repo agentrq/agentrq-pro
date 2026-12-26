@@ -122,6 +122,74 @@ func TestAShareMadeAfterTheResetKeepsWhatItHoldsBack(t *testing.T) {
 	})
 }
 
+// A workspace shared again after a reset starts afresh in that team, without
+// the skills turned off in the share before; those of a team it was not
+// shared with again stay off. The mission and note its agent had from the
+// later share stay the ones: an older share with another team keeps the
+// workspace's own.
+func TestAShareMadeAfterTheResetIsTheLastWord(t *testing.T) {
+	const a, b, c = 91, 92, 93
+	share := func(id, team, workspace int64, ownMission, ownNote bool) *teammodel.WorkspaceShare {
+		return &teammodel.WorkspaceShare{ID: id, TeamID: team, WorkspaceID: workspace, UserID: 10, OwnMission: ownMission, OwnSelfLearningNote: ownNote}
+	}
+	seed := func(t *testing.T, db *gorm.DB) {
+		t.Helper()
+		for _, row := range []any{
+			&teammodel.Team{ID: a, Name: "a", Version: 1}, &teammodel.Team{ID: b, Name: "b", Version: 1}, // c is gone
+			&teammodel.TeamWorkspace{ID: 951, TeamID: a, Name: "w", NameKey: "w"}, &teammodel.TeamWorkspace{ID: 952, TeamID: b, Name: "w", NameKey: "w"},
+			&teammodel.TeamSkill{ID: 961, TeamWorkspaceID: 951, Name: "of-a"}, &teammodel.TeamSkill{ID: 962, TeamWorkspaceID: 952, Name: "of-b"},
+			&teammodel.TeamSkillChoice{ID: 971, SkillID: 961, WorkspaceID: 9100, UserID: 10, Off: true},
+			&teammodel.TeamSkillChoice{ID: 972, SkillID: 962, WorkspaceID: 9100, UserID: 10, Off: true},
+			share(901, a, 9100, false, false), share(902, b, 9100, false, false),
+			share(903, a, 9102, false, true), // again, after two resets
+			share(904, c, 9101, true, false), // after the first
+			share(905, b, 9200, false, false),
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	resets := []addon.WorkspaceIDReset{{OldID: 9100, NewID: 9101}, {OldID: 9101, NewID: 9102}}
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		seed(t, db)
+		for range 2 {
+			if err := db.Transaction(func(tx *gorm.DB) error { return MoveWorkspaceIDs(tx, resets) }); err != nil {
+				t.Fatal(err)
+			}
+			var shares []teammodel.WorkspaceShare
+			var choices []teammodel.TeamSkillChoice
+			if err := errors.Join(db.Where("id > 900").Order("id").Find(&shares).Error, db.Where("id > 970").Find(&choices).Error); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, s := range shares {
+				got = append(got, fmt.Sprint(s.ID, s.WorkspaceID, s.OwnMission, s.OwnSelfLearningNote))
+			}
+			if want := []string{"902 9102 true true", "903 9102 false true", "904 9102 true false", "905 9200 false false"}; !slices.Equal(got, want) {
+				t.Errorf("the shares are %q, want %q", got, want)
+			}
+			if len(choices) != 1 || choices[0].ID != 972 || choices[0].WorkspaceID != 9102 {
+				t.Errorf("the choices are %+v", choices)
+			}
+		}
+	})
+	for _, f := range []struct {
+		kind, table string
+		skip        int
+	}{
+		{"query", "addon_teams_workspace_shares", 0}, {"query", "addon_teams_workspace_shares", 1}, {"query", "addon_teams_workspace_shares", 2},
+		{"raw", "", 0}, {"delete", "addon_teams_skill_choices", 0}, {"update", "addon_teams_workspace_shares", 0},
+	} {
+		db := teamDBs(t)["sqlite"]
+		seed(t, db)
+		failTeamStatement(t, db, f.kind, f.table, f.skip)
+		if err := db.Transaction(func(tx *gorm.DB) error { return MoveWorkspaceIDs(tx, resets) }); err == nil {
+			t.Errorf("%s %d of %s failed, and it did not", f.kind, f.skip, f.table)
+		}
+	}
+}
+
 // Whoever shares a workspace is named once, however many they share.
 func TestTheOwnersOfSharedWorkspaces(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
