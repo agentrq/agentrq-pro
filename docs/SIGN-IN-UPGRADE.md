@@ -363,9 +363,9 @@ both names.
 2. Make a revision of its task definition with the entry point `/agentrq`, no
    health check, and `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added. Run one task
    of it on the service's subnets and security group, and check its log.
-3. Point the service at the older image, with the count still 0. Register
-   another revision of its task definition, with the older image and without
-   `AGENTRQ_AUTHN_ENABLED`, then:
+3. Point the service at the older image, with the count still 0. Register one
+   more revision, copied from the one the service uses (not the one from step
+   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, then:
 
    ```sh
    aws ecs update-service --cluster <cluster> --service <service> \
