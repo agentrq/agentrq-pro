@@ -55,7 +55,7 @@ variable "pro_licence_edition" {
 
 # No default: a deployment from an earlier module is never turned on unasked.
 variable "sign_in_enabled" {
-  description = "The new sign-in (AGENTRQ_AUTHN_ENABLED). true for a new deployment. Updating an existing one, read docs/SIGN-IN-UPGRADE.md first: true moves every account, and needs a license key, without which only root can sign in. Keep it true once the accounts have moved."
+  description = "The new sign-in (AGENTRQ_AUTHN_ENABLED). true for a new deployment. Updating an existing one, set false with the new module and image, and true only in a later apply (docs/SIGN-IN-UPGRADE.md): it moves every account. It needs a license key, without which only root can sign in. Keep it true once the accounts have moved."
   type        = bool
   nullable    = false
 }

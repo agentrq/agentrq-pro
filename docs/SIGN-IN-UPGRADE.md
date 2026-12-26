@@ -58,7 +58,11 @@ sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{{printf "%.7s" (index .Config.Labels "com.agentrq.agentrq.revision")}}' agentrq
 ```
 
-**3. Back up the database.** Keep the server's secrets with the backup:
+**3. Anything of your own on the `users` table** (a view, a trigger, a foreign
+key, an added column) stops the move, and the log names it. Remove it first,
+and make it again on `addon_authn_users` after the move.
+
+**4. Back up the database.** Keep the server's secrets with the backup:
 without `WORKSPACE_TOKEN_KEY` the database cannot be read.
 
 ```sh
@@ -80,9 +84,10 @@ With an external Postgres, take a snapshot or a `pg_dump` of it.
 
 ## Stop every older instance
 
-**No instance of an older version may run while the new one starts, or after.**
-An older one goes on writing accounts where the new one no longer looks, and
-can give a person a second, empty account.
+**No instance of an older version, or of the new one with the add-on off, may
+run while the new one starts, or after.** An older one goes on writing accounts
+where the new one no longer looks, and can give a person a second, empty
+account.
 
 This includes **a rolling deploy of a single server**, which starts the new
 instance before it stops the old one. Stop first, then start:
@@ -123,11 +128,17 @@ bundle](../deploy/offline/README.md), then
 pull the new image, stop and remove the old container, and run the new one as
 before.
 
-**AWS**: deploy the new release's template or module with
-`SignInEnabled=true` (CloudFormation) or `sign_in_enabled = true`
-(Terraform), and the new image, in one deploy. Neither has a default, so a
-deployment from an earlier template is never turned on unasked: `false` keeps
-it as it is.
+**AWS**, in two deploys. **Never turn it on in the same deploy as the new
+image**: if that first start failed, ECS would bring the older image back by
+itself, after the accounts may have moved.
+
+1. Deploy the new release's template or module, and the new image, with
+   `SignInEnabled=false` (CloudFormation) or `sign_in_enabled = false`
+   (Terraform). Wait until the service is steady.
+2. Take the RDS snapshot, then deploy again with `true`.
+
+Neither setting has a default, so a deployment from an earlier template is
+never turned on unasked.
 
 **The admin page**: turn on **Enabled** in the Authn block, then restart the
 new version.
@@ -153,10 +164,10 @@ that has none.
 
 ## How long it can take
 
-The server answers nothing until the first start is done. The work grows with
-the number of accounts: seconds on a small server, longer on a large one. To
-know yours in advance, time it on a copy of the server that cannot reach your
-mail, webhooks or agents.
+The server answers nothing, and nobody can sign in, until the first start is
+done. It is quick: the add-on's authors measured 100,000 accounts, on SQLite
+and on Postgres, at under a second for the move and about 5 seconds for that
+whole first start. A slow database takes longer.
 
 Don't stop it. A start stopped during the move has moved nothing, and the next
 one does it again. On AWS, ECS stops a task that is not healthy after about five
@@ -193,23 +204,29 @@ Then:
 - **It stopped after that:** fix what the log says and start the new version
   again, or go back as below. **Do not start the older version as it is**: it
   finds no accounts and makes new, empty ones.
-- **AWS rolled back to the older task after the accounts moved:** stop it at
-  once (`aws ecs update-service --cluster <cluster> --service <service>
-  --desired-count 0`), then deploy the new version again or go back as below.
-- **An older version has run since the move**, and the new one says people
-  have accounts in both tables: restore the backup.
+- **An older version is running after the accounts moved:** stop it at once
+  (on AWS, `aws ecs update-service --cluster <cluster> --service <service>
+  --desired-count 0`). If nobody but root signed in there, the next start of
+  the new version tidies up by itself. Otherwise it does not start with the
+  add-on on, and says people have accounts in both tables: restore the backup,
+  or follow "An older release ran after the move" in the add-on's
+  `authn/README.md`, which keeps what was made in both.
 
 ## Going back
 
 Going back to an older version takes **one start of the new version with
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`**, which puts the accounts back where
 the older one reads them, then ends. It serves nothing, and needs no license
-key. Everything done since the upgrade is kept.
+key. Everything done since the upgrade is kept. On the older version, **root
+signs in again, and connects its agents and MCP clients again**: its sessions
+and tokens from before the upgrade no longer match there. Everyone else's go on
+working.
 
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
 
-Stop every instance first. Then:
+Stop every instance and back up the database first. The run ends with exit
+status 0; on any other, nothing has changed, and the log says why. Then:
 
 **The deploy kit** (with the older version's image tag):
 

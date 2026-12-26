@@ -72,6 +72,16 @@ cosign verify docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
   --certificate-identity-regexp '^https://github\.com/agentrq/agentrq-(rp/\.github/workflows/docker\.yml@refs/tags/v.+|pro/\.github/workflows/release\.yml@refs/heads/main)$'
 ```
 
+## The sign-in setting
+
+`SignInEnabled` (`sign_in_enabled`) turns on agentrq-pro's sign-in add-on, and
+has no default. A new deployment sets it `true`. **Updating an existing one,
+set it `false` with the new template and image, and `true` only in a later
+deploy**, after an RDS snapshot: its first start moves every account, and ECS
+must not be able to roll back to an older image across it. Read the
+[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
+need agentrq-pro's license key to sign in with it.
+
 ## CloudFormation
 
 ```sh
@@ -102,7 +112,7 @@ module "agentrq" {
   image          = "docker.io/agentrq/agentrq-rp-pro@sha256:<digest>"
   rp_licence_key = var.rp_licence_key # ephemeral
 
-  sign_in_enabled = true # an existing deployment: read "Updating" first
+  sign_in_enabled = true # an existing deployment: see "The sign-in setting"
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]
@@ -136,16 +146,6 @@ Keep the state in an encrypted backend all the same.
 Set the new image digest and deploy (the `Image` parameter, or `image`).
 ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
-
-**From a template or module without the sign-in setting:** `SignInEnabled`
-(`sign_in_enabled`) has no default, so the update asks for it. `false` keeps
-the deployment as it is. `true` turns on agentrq-pro's sign-in add-on, whose
-first start moves every account: take an RDS snapshot and read the
-[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. It needs agentrq-pro's
-license key (`ProLicenseKey`, `pro_licence_key`, or one set on the admin's
-License tab): without one, only root can sign in. **ECS rolls back a new task
-that does not become healthy, and an older image must not run once the
-accounts have moved**: watch that deployment.
 
 ## For an audit
 

@@ -55,9 +55,10 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: >-
       The new sign-in (AGENTRQ_AUTHN_ENABLED). true for a new stack. Updating an
-      existing stack, read docs/SIGN-IN-UPGRADE.md first: true moves every account,
-      and needs a license key, without which only root can sign in. Keep it true
-      once the accounts have moved.
+      existing one, set false with the new template and image, and true only in a
+      later update (docs/SIGN-IN-UPGRADE.md): it moves every account. It needs a
+      license key, without which only root can sign in. Keep it true once the
+      accounts have moved.
   VpcId:
     Type: AWS::EC2::VPC::Id
   PublicSubnetIds:
