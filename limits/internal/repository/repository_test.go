@@ -450,6 +450,13 @@ func TestOthersAreHeldInOneOrder(t *testing.T) {
 				t.Errorf("%d, with %v, held %q, want Ada's, then Bob's, then nobody's", who, others, held)
 			}
 		}
+		// Without a number nobody is held, so nobody waits.
+		held = nil
+		without := shared
+		without.Key = "unset"
+		if err := limit.Take(db, ada, without, bob); err != nil || len(held) != 0 {
+			t.Errorf("without a number: %v, held %q", err, held)
+		}
 		// Only whoever makes it is asked for a place.
 		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 0).Error, machine(db, 1, ada))
 		if err := limit.Take(db, nobody, shared, ada, bob); err != nil {
