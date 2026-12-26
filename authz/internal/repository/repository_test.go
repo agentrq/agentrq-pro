@@ -913,6 +913,34 @@ func TestHooksAreRefused(t *testing.T) {
 	})
 }
 
+// A database that gives up the whole transaction, not the one statement, stops
+// the change: what the server writes next would be outside of it, and stay.
+func TestHooksOfALostTransaction(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() == "postgres" {
+			must(t, db.Exec("CREATE FUNCTION lose() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$").Error,
+				db.Exec("CREATE TRIGGER lose BEFORE INSERT ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION lose()").Error)
+		} else {
+			must(t, db.Exec("CREATE TRIGGER lose BEFORE INSERT ON addon_authz_relations BEGIN SELECT RAISE(ROLLBACK, 'lost'); END").Error)
+		}
+		var hook error
+		err := db.Transaction(func(tx *gorm.DB) error {
+			must(t, insert(tx, kinds[0], 100, ada))
+			if hook = Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectWorkspace, ID: 100, UserID: ada}); hook != nil {
+				return hook
+			}
+			return insert(tx, kinds[0], 101, ada)
+		})
+		if hook == nil || err == nil {
+			t.Errorf("the hook answered %v, the change %v", hook, err)
+		}
+		var n int64
+		if must(t, db.Table(kinds[0].table).Count(&n).Error); n != 0 {
+			t.Errorf("%d rows of a change that failed were kept", n)
+		}
+	})
+}
+
 // Two first starts at once both succeed, and record one fill.
 func TestTwoFirstCatchUps(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {

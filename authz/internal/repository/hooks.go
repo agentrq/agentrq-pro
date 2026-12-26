@@ -5,6 +5,7 @@
 package repository
 
 import (
+	"errors"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -49,16 +50,24 @@ var Hooks = addon.Hooks{
 }
 
 // unlessRefused runs write in a savepoint of tx, and logs what the database
-// refuses: Postgres would take nothing more in tx without one. It fails only
-// when the request is over. A tx that is lost fails at its own next statement,
-// or its commit.
+// refuses: Postgres would take nothing more in tx without one. It fails when tx
+// itself is lost, as SQLite gives it up for a full disk or a trigger's
+// RAISE(ROLLBACK): what is written next would be outside of it, and stay. The
+// savepoint is its own, since gorm's says nothing when there is no way back to
+// it.
 func unlessRefused(tx *gorm.DB, write func(tx *gorm.DB) error) error {
-	err := tx.Transaction(write)
-	if over := tx.Statement.Context.Err(); err == nil || over != nil {
-		return over
-	}
-	zlog.Error().Err(err).Msg("[authz] the database refused to keep which organization an object belongs to: the change itself is kept, and the next start repairs the rest. Look for a trigger, a rule or a constraint of your own on the table addon_authz_relations")
-	return nil
+	return tx.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SAVEPOINT addon_authz").Error; err != nil {
+			return err
+		}
+		if refused := write(tx); refused != nil {
+			if err := tx.Exec("ROLLBACK TO SAVEPOINT addon_authz").Error; err != nil {
+				return errors.Join(refused, err)
+			}
+			zlog.Error().Err(refused).Msg("[authz] the database refused to keep which organization an object belongs to: the change itself is kept, and the next start repairs the rest. Look for a trigger, a rule or a constraint of your own on the table addon_authz_relations")
+		}
+		return tx.Exec("RELEASE SAVEPOINT addon_authz").Error
+	})
 }
 
 func unrelate(tx *gorm.DB, t model.ObjectType, id int64) error {
