@@ -54,7 +54,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}
@@ -330,12 +330,11 @@ func host(t *testing.T, c addon.Config) addon.Host {
 	fakeCover(t)
 	return addon.Host{
 		LicenseEdition: "commercial", LicenseKey: "good", Origin: "https://agentrq.example.com", LicenseNames: []string{"agentrq.example.com"},
-		Config:            c,
-		DataDir:           t.TempDir(),
-		UserID:            func(fiber.Ctx) string { return "" },
-		HTTPClient:        func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
-		AccountIDResets:   func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
-		WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) { return nil, nil },
+		Config:          c,
+		DataDir:         t.TempDir(),
+		UserID:          func(fiber.Ctx) string { return "" },
+		HTTPClient:      func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
+		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 	}
 }
 

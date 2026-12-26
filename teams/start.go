@@ -35,6 +35,7 @@ type startStore interface {
 	teamlive.Repository
 	LastStart(ctx context.Context) (time.Time, bool, error)
 	MarkStart(ctx context.Context, at time.Time) error
+	MoveWorkspaceIDs(ctx context.Context, resets []addon.WorkspaceIDReset) error
 	SharedWorkspaceOwners(ctx context.Context) ([]int64, error)
 	DeletedFiles(ctx context.Context) ([]string, error)
 	FileDeleted(ctx context.Context, storageID string) error
@@ -97,17 +98,28 @@ func (w *worker) stop(ctx context.Context) error {
 	}
 }
 
-// catchUp brings Git Sync up to what Teams now gives it, then records the
-// start. The ids reset while the server ran without Teams moved in the build
-// (accountid.CatchUp, workspaceid.CatchUp).
-// The first start marks the Git Sync of every account with a shared
+// catchUp brings the team rows up to what the server did while Teams could
+// not hear of it, then records the start. Its hooks run while Teams is off
+// too, so only a server that ran without Teams linked reset a workspace's id
+// without moving its team rows: a start moves them by the reset log, since
+// the last start, or the whole log at the first, as Teams' tables may be
+// older than its first start; moving a row moved already changes nothing.
+// An account's reset id moved in the build (accountid.CatchUp).
+// The first start also marks the Git Sync of every account with a shared
 // workspace changed, so each push sends what Teams now gives it, as a push
 // sends only what changed since the last.
 func (w *worker) catchUp(ctx context.Context) error {
 	began := w.now()
-	_, started, err := w.store.LastStart(ctx)
+	since, started, err := w.store.LastStart(ctx)
 	if err != nil {
 		return fmt.Errorf("read the last start: %w", err)
+	}
+	resets, err := w.h.WorkspaceIDResets(ctx, since)
+	if err != nil {
+		return fmt.Errorf("read the workspace id resets: %w", err)
+	}
+	if err := w.store.MoveWorkspaceIDs(ctx, resets); err != nil {
+		return fmt.Errorf("move the team rows by the workspace id resets: %w", err)
 	}
 	if !started {
 		owners, err := w.store.SharedWorkspaceOwners(ctx)
@@ -118,7 +130,8 @@ func (w *worker) catchUp(ctx context.Context) error {
 			w.h.GitSyncChanged(ctx, uid)
 		}
 	}
-	// Recorded last: a start that fails before it does it all again.
+	// Recorded last: a start that fails before it does it all again, and
+	// neither step minds that.
 	if err := w.store.MarkStart(ctx, began); err != nil {
 		return fmt.Errorf("record the start: %w", err)
 	}

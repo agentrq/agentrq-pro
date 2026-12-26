@@ -14,7 +14,6 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -102,130 +101,6 @@ func TestADeletedWorkspacesWebhooksAreSentItsDelete(t *testing.T) {
 	}
 }
 
-// An event still waiting when its workspace's id was reset is sent to the
-// webhooks the reset moved, by the ids now: its own, or its parent's for a
-// fork. So is the delete of one deleted since.
-func TestAnEventFromBeforeAResetIsSent(t *testing.T) {
-	const old, oldFork = int64(9001), int64(9002)
-	for _, c := range []struct {
-		name           string
-		was            int64
-		gone           bool
-		wantWS, wantIn string
-	}{
-		{"its own", old, false, idString(wsID), ""},
-		{"a fork's", oldFork, false, idString(wsID), idString(forkID)},
-		{"deleted since", old, true, idString(wsID), ""},
-	} {
-		f, ctx := setup(t), context.Background()
-		w := f.create(t, "https://a.io", "*")
-		f.host.set(func(h *host) {
-			h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: 9003}, {OldID: oldFork, NewID: forkID}, {OldID: 9003, NewID: wsID}}
-		})
-		if c.gone {
-			f.host.remove(wsID)
-		}
-		// What the event is about is the workspace itself, or a task.
-		in := c.wantWS
-		if c.wantIn != "" {
-			in = c.wantIn
-		}
-		for _, ev := range []struct {
-			event addon.Event
-			about string
-		}{
-			{addon.Event{Type: "task.created", Resource: "task", ResourceID: 55}, idString(55)},
-			{addon.Event{Type: "workspace.updated", Resource: "workspace", ResourceID: c.was}, in},
-		} {
-			ev.event.WorkspaceID = c.was
-			if err := f.c.dispatch(ctx, ev.event); err != nil {
-				t.Fatal(err)
-			}
-			data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
-			fork, _ := data["forkId"].(string)
-			if data == nil || data["workspaceId"] != c.wantWS || fork != c.wantIn || data["resourceId"] != ev.about {
-				t.Errorf("%s, %s: queued %v", c.name, ev.event.Type, data)
-			}
-		}
-	}
-}
-
-// A fork's events name its parent by its new id, and follow its webhooks'
-// changes, from the parent's reset on, though the fork was read just before.
-func TestAForksEventsFollowItsParentsReset(t *testing.T) {
-	const old = int64(9001)
-	f, ctx := setup(t), context.Background()
-	w := f.create(t, "https://a.io", "*")
-	now := addon.Workspace{ID: wsID, UserID: owner}
-	f.host.set(func(h *host) { h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: old} })
-	f.host.set(func(h *host) { h.workspaces[old] = addon.Workspace{ID: old, UserID: owner} })
-	if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, old); err != nil {
-		t.Fatal(err)
-	}
-	send := func(typ string, workspace int64) any {
-		t.Helper()
-		if err := f.c.dispatch(ctx, addon.Event{Type: typ, WorkspaceID: workspace}); err != nil {
-			t.Fatal(err)
-		}
-		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
-		return data["workspaceId"]
-	}
-	if got := send("workspace.updated", forkID); got != idString(old) {
-		t.Fatalf("before the reset it names %v", got)
-	}
-	f.host.set(func(h *host) {
-		delete(h.workspaces, old)
-		h.workspaces[wsID], h.workspaces[forkID] = now, addon.Workspace{ID: forkID, UserID: owner, ForkOfID: wsID}
-		h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: wsID}}
-	})
-	if err := repository.MoveWorkspaceID(f.repo.db, owner, old, wsID); err != nil {
-		t.Fatal(err)
-	}
-	for _, ev := range []struct {
-		typ string
-		in  int64
-	}{{"workspace.idReset", wsID}, {"workspace.updated", forkID}} {
-		if got := send(ev.typ, ev.in); got != idString(wsID) {
-			t.Errorf("%s names %v, want %s", ev.typ, got, idString(wsID))
-		}
-	}
-}
-
-// A reset between the reads of an event's workspace and of its webhooks, or
-// of its parent, loses it nothing: they are read again.
-func TestAnEventIsSentThoughItsWorkspaceIsResetMeanwhile(t *testing.T) {
-	const old = int64(9001)
-	for _, from := range []int64{old, forkID} {
-		f, ctx := setup(t), context.Background()
-		w := f.create(t, "https://a.io", "*")
-		f.host.set(func(h *host) {
-			now := h.workspaces[wsID]
-			fork := h.workspaces[forkID]
-			delete(h.workspaces, wsID)
-			h.workspaces[old] = addon.Workspace{ID: old, UserID: owner, Name: now.Name}
-			h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: old}
-			h.next = func(h *host) {
-				delete(h.workspaces, old)
-				h.workspaces[wsID], h.workspaces[forkID] = now, fork
-				h.resets = []addon.WorkspaceIDReset{{OldID: old, NewID: wsID}}
-			}
-		})
-		if err := f.c.dispatch(ctx, addon.Event{Type: "task.created", WorkspaceID: from, Resource: "task", ResourceID: 55}); err != nil {
-			t.Fatal(err)
-		}
-		if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(wsID) {
-			t.Errorf("from %d: queued %v", from, data)
-		}
-	}
-	// A server that cannot say whether it was reset does not take it for
-	// one without webhooks.
-	f := setup(t)
-	f.host.set(func(h *host) { h.next = func(h *host) { h.wsErr = errDown } })
-	if err := f.c.dispatch(context.Background(), addon.Event{Type: "task.created", WorkspaceID: wsID}); !errors.Is(err, errDown) {
-		t.Errorf("err = %v", err)
-	}
-}
-
 func TestDispatchPassesOnWhatFails(t *testing.T) {
 	ev := addon.Event{Type: "task.created", WorkspaceID: wsID, Resource: "task", ResourceID: 1}
 	f := setup(t)
@@ -247,12 +122,6 @@ func TestDispatchPassesOnWhatFails(t *testing.T) {
 	f.host.set(func(h *host) { h.wsErr = errDown })
 	if err := f.c.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
 		t.Errorf("workspace: err = %v", err)
-	}
-	f = setup(t)
-	f.host.remove(wsID)
-	f.host.set(func(h *host) { h.resetsErr = errDown })
-	if err := f.c.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
-		t.Errorf("resets: err = %v", err)
 	}
 	f = setup(t)
 	f.repo.failOn("ListWebhooks", errDown)
@@ -383,34 +252,6 @@ func TestLoopbackHosts(t *testing.T) {
 	} {
 		if got := isLoopbackHost(host); got != want {
 			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
-		}
-	}
-}
-
-// An entry read while a change dropped the others may be from before it: it
-// is not kept, nor given to who asks after the change.
-func TestCacheKeepsNoEntryReadBeforeAChange(t *testing.T) {
-	for name, change := range map[string]func(h *hookCache){
-		"a reset": func(h *hookCache) { h.clear() }, "a webhook changed": func(h *hookCache) { h.forget(wsID) },
-	} {
-		var h *hookCache
-		loads := int64(0)
-		h = newHookCache(time.Minute, time.Now, func(ctx context.Context, id int64) (cacheEntry, error) {
-			loads++
-			if loads == 1 {
-				change(h)
-				if e, err := h.get(ctx, id); err != nil || e.in != 2 {
-					t.Errorf("%s: asked after it: %+v, %v", name, e, err)
-				}
-				return cacheEntry{in: 1}, nil
-			}
-			return cacheEntry{in: loads}, nil
-		})
-		if _, err := h.get(context.Background(), forkID); err != nil {
-			t.Fatal(err)
-		}
-		if e, err := h.get(context.Background(), forkID); err != nil || e.in != 2 || loads != 2 {
-			t.Errorf("%s: kept %+v after %d loads, %v", name, e, loads, err)
 		}
 	}
 }

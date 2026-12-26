@@ -183,21 +183,29 @@ func TestTheOlderOfTwoRowsStays(t *testing.T) {
 	}
 }
 
-// KeepNew leaves the new id's row, though the other is older.
-func TestKeepNew(t *testing.T) {
+// badge is a table that does not say when a row was created.
+type badge struct {
+	ID     int64 `gorm:"primaryKey;autoIncrement:false"`
+	RoomID int64 `gorm:"uniqueIndex:uk_badges"`
+	UserID int64 `gorm:"uniqueIndex:uk_badges"`
+}
+
+// Where a table does not say which of two rows is older, the new id's
+// stays, and the move goes on.
+func TestTheNewIDsRowStaysWithoutACreationTime(t *testing.T) {
 	onEach(t, func(t *testing.T, db *gorm.DB) {
-		create(t, db, &seat{ID: 1, RoomID: 5, UserID: was, CreatedAt: t0}, &seat{ID: 2, RoomID: 5, UserID: now, CreatedAt: t0.Add(time.Hour)}, &seat{ID: 3, RoomID: 6, UserID: was, CreatedAt: t0})
-		s, err := Schema(db, &seat{})
-		if err != nil {
+		if err := db.AutoMigrate(&badge{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			return MoveField(tx, s, s.LookUpField("UserID"), was, now, KeepNew)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if got, want := seats(t, db), "2 5 1 0 0 0, 3 6 1 0 0 0"; got != want {
-			t.Errorf("left %s, want %s", got, want)
+		create(t, db, &badge{1, 5, was}, &badge{2, 5, now}, &badge{3, 6, was}, &badge{4, 7, now}, &badge{5, 5, other})
+		for range 2 {
+			if err := db.Transaction(func(tx *gorm.DB) error { return Move(tx, was, now, Columns(&badge{})) }); err != nil {
+				t.Fatal(err)
+			}
+			var got []badge
+			if err := db.Order("id").Find(&got).Error; err != nil || !slices.Equal(got, []badge{{2, 5, now}, {3, 6, now}, {4, 7, now}, {5, 5, other}}) {
+				t.Errorf("left %v, %v", got, err)
+			}
 		}
 	})
 }

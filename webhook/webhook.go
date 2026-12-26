@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
-	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/handler"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -50,7 +49,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte(defaults),
 	Models:     model.Models(),
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID, WorkspaceIDReset: repository.MoveWorkspaceID},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -189,9 +188,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	if err := accountid.CatchUp(context.Background(), h, repository.MoveAccountID); err != nil {
-		return addon.Parts{}, err
-	}
-	if err := workspaceid.CatchUp(context.Background(), h, repository.MoveWorkspaceIDs); err != nil {
 		return addon.Parts{}, err
 	}
 	heldDir := filepath.Join(h.DataDir, "held")
