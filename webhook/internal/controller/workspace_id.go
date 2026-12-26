@@ -5,8 +5,8 @@
 package controller
 
 import (
-	"bytes"
 	"context"
+	"regexp"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -27,13 +27,16 @@ func idNow(workspaceID int64, resets []addon.WorkspaceIDReset) int64 {
 	return workspaceID
 }
 
-// withIDsNow is a message with each workspace id in it as it is after the
-// resets. An id is a whole string in its JSON: one that a person quoted in a
-// text has its quotes escaped, and stays.
-func withIDsNow(payload []byte, resets []addon.WorkspaceIDReset) []byte {
-	quoted := func(id int64) []byte { return []byte(`"` + idString(id) + `"`) }
+// withIDsNow is a message of userID's with each workspace id in it as it is
+// after the account's own resets: another's new id is a secret. Only a field
+// named as an id changes, never a text, though it is a former id and no more:
+// a quote within a text is escaped, so none reads as a field.
+func withIDsNow(payload []byte, userID int64, resets []addon.WorkspaceIDReset) []byte {
 	for _, r := range resets {
-		payload = bytes.ReplaceAll(payload, quoted(r.OldID), quoted(r.NewID))
+		if r.UserID == userID {
+			field := regexp.MustCompile(`("(?:id|\w*Id)":")` + idString(r.OldID) + `"`)
+			payload = field.ReplaceAll(payload, []byte(`${1}`+idString(r.NewID)+`"`))
+		}
 	}
 	return payload
 }
