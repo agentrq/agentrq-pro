@@ -20,55 +20,96 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-// saysPostgres is SQLite under Postgres' name: it is asked what Postgres is,
-// and refuses it. The move on a real Postgres is tested where one is there,
-// which is not where coverage is measured.
+// saysPostgres is SQLite under Postgres' name, for what the add-on asks only
+// there. The move on a real Postgres is tested where one is there, which is
+// not where coverage is measured.
 type saysPostgres struct{ gorm.Dialector }
 
 func (saysPostgres) Name() string { return "postgres" }
 
-// What only Postgres is asked names the tables it is about, and its refusal
-// ends the move.
-func TestWhatPostgresRefusesStopsTheMove(t *testing.T) {
+// openSaysPostgres has answer reply to each statement in place of the
+// database, and SQLite refuse the queries.
+func openSaysPostgres(t *testing.T, answer func(asked string, vars []any) error) *gorm.DB {
+	t.Helper()
 	db, err := gorm.Open(saysPostgres{sqlite.Open(filepath.Join(t.TempDir(), "x.db"))}, &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if conn, err := db.DB(); err == nil {
-			_ = conn.Close()
-		}
-	})
-	var asked string
-	var vars []any
-	record := func(tx *gorm.DB) { asked, vars = tx.Statement.SQL.String(), tx.Statement.Vars }
-	if err := errors.Join(db.Callback().Raw().After("*").Register("asked", record), db.Callback().Row().After("*").Register("asked", record),
-		db.Callback().Query().After("*").Register("asked", record)); err != nil {
+	conn, err := db.DB()
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = conn.Close() })
+	reply := func(tx *gorm.DB) { _ = tx.AddError(answer(tx.Statement.SQL.String(), tx.Statement.Vars)) }
+	if err := errors.Join(db.Callback().Raw().Replace("gorm:raw", reply), db.Callback().Row().After("gorm:row").Register("asked", reply),
+		db.Callback().Query().After("gorm:query").Register("asked", reply)); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// Both tables are held, for a minute's wait at most. A table another session
+// keeps is ErrHeld, and any other refusal itself.
+func TestHoldingTheTablesOnPostgres(t *testing.T) {
+	held, down := &pgconn.PgError{Code: "55P03"}, errors.New("connection lost")
 	for name, c := range map[string]struct {
-		do   func() error
+		there         bool
+		wait, lock    error
+		want          error
+		asked, tables string
+	}{
+		"kept by another":          {true, nil, held, ErrHeld, "LOCK TABLE", model.AccountsTable + ", " + addon.AccountsTable + " IN"},
+		"the add-on's alone, kept": {false, nil, held, ErrHeld, "LOCK TABLE", model.AccountsTable + " IN"},
+		"another refusal":          {true, nil, down, down, "LOCK TABLE", addon.AccountsTable},
+		"the wait can't be set":    {true, down, nil, down, "lock_timeout", ""},
+	} {
+		var last string
+		var wait []any
+		db := openSaysPostgres(t, func(asked string, vars []any) error {
+			last = asked
+			if strings.Contains(asked, "lock_timeout") {
+				wait = vars
+				return c.wait
+			}
+			return c.lock
+		})
+		_, err := count(db, c.there)
+		if !errors.Is(err, c.want) || c.want == down && errors.Is(err, ErrHeld) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+		if !strings.Contains(last, c.asked) || !strings.Contains(last, c.tables) {
+			t.Errorf("%s: asked %q", name, last)
+		}
+		if len(wait) != 1 || wait[0] != "60000" {
+			t.Errorf("%s: waits %v ms", name, wait)
+		}
+	}
+}
+
+// What uses a table, and whether it is there, is asked of Postgres' own
+// catalog, and its refusal ends the move.
+func TestAskingPostgresCatalog(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(db *gorm.DB) error
 		want string
 		vars []any
 	}{
-		"holding both tables": {func() error { _, err := count(db, true); return err },
-			"LOCK TABLE " + model.AccountsTable + ", " + addon.AccountsTable + " IN ACCESS EXCLUSIVE MODE", nil},
-		"holding the add-on's alone": {func() error { _, err := count(db, false); return err },
-			"LOCK TABLE " + model.AccountsTable + " IN ACCESS EXCLUSIVE MODE", nil},
-		"what uses the table": {func() error { return drop(db, addon.AccountsTable) }, "FROM pg_trigger", []any{addon.AccountsTable}},
-		"whether it is there": {func() error { _, err := hasTable(db, addon.AccountsTable); return err },
+		"what uses the table": {func(db *gorm.DB) error { return drop(db, addon.AccountsTable) }, "FROM pg_trigger", []any{addon.AccountsTable}},
+		"whether it is there": {func(db *gorm.DB) error { _, err := hasTable(db, addon.AccountsTable); return err },
 			"FROM information_schema.tables", []any{"BASE TABLE", addon.AccountsTable}},
 	} {
-		asked, vars = "", nil
-		if err := c.do(); err == nil {
+		var asked string
+		var with []any
+		db := openSaysPostgres(t, func(a string, v []any) error { asked, with = a, v; return nil })
+		if err := c.do(db); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 		if !strings.Contains(asked, c.want) {
 			t.Errorf("%s: asked %q, want %q", name, asked, c.want)
 		}
 		for _, v := range c.vars {
-			if !slices.Contains(vars, v) {
-				t.Errorf("%s: asked with %v, want %v", name, vars, c.vars)
+			if !slices.Contains(with, v) {
+				t.Errorf("%s: asked with %v, want %v", name, with, c.vars)
 			}
 		}
 	}
