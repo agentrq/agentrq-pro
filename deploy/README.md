@@ -408,7 +408,8 @@ so; `--skip-unreadable` leaves those as they are and changes the rest.
 **Afterwards** keep a new copy of `secrets.env`. A backup of the database made
 before the change opens only with the key of its time: `old-keys.env` (root
 only) has them, and any key `setup.sh` has since taken off this server. Keep it for as long as you keep such a backup, and a copy of it
-with those of `secrets.env`.
+with those of `secrets.env`. To run on such a backup, see
+[Restore a backup from before a change of the key](#restore-a-backup-from-before-a-change-of-the-key).
 
 **With a hot standby**, its database is a copy of the leader's, so it gets the
 new key before the leader uses it. Its image has to be agentrq-pro v0.7.0 or
@@ -429,6 +430,54 @@ If the leader is lost on the way, [promote](#a-hot-standby) the standby and run
 If the standby is gone already, or will be set up anew, use
 `rekey --no-standby` and set it up again from a new bundle: until then it has
 the old key only, and must not be promoted.
+
+### Restore a backup from before a change of the key
+
+Such a database opens with the key of its time, not the server's, so the server
+does not start on it: its log says `cannot decrypt it with
+auth.secretsEncryptionKey`.
+
+1. Restore the database, as in the upgrade guide's [block for the
+   kit](../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup): it stops the server,
+   and ends with `restored`. Leave out the `setup.sh` line after it, which goes
+   back a release.
+2. Run:
+
+   ```sh
+   sudo agentrq-rp-pro rekey --restored
+   ```
+
+**The server keeps its key.** The command tries the keys in `old-keys.env` on
+the restored database, gives the server the one that opens it as a second key,
+to read with only, encrypts everything with the server's own key and takes the
+second one off again. Then it starts everything. Edit no file by hand. Stopped
+at any point, run it again with `--restored`. The backup's key stays in
+`old-keys.env`, as the backup still needs it. A standby that has the server's
+key needs nothing for this; one set up before a change made with `--no-standby`
+has an older key, and needs a new bundle before it is ever promoted. A change
+that was still waiting for its standby is dropped, and the command says so:
+begin it again.
+
+If it says that no key opens the settings, or some values, nothing was changed:
+add the `old-keys.env` that goes with the backup to the server's, as below, and
+run it again. `--skip-unreadable` is for values that could not be read before
+the backup either.
+
+**On a new server**, set it up with your copy of `secrets.env`
+(`--import-secrets`), add your copy of `old-keys.env` to its own with the line
+below, which only adds to it, then do the two steps above.
+
+```sh
+sudo sh -c 'umask 077; cat old-keys.env >>/srv/agentrq-rp-pro/deploy/old-keys.env'
+```
+
+**To go back a release as well**, do the two steps first, on the release the
+server has, and then [go back](../docs/SIGN-IN-UPGRADE.md#going-back): a
+release older than v0.7.0 reads one key only.
+
+A copy of the whole volume brings back its own key files with its database, and
+needs none of this. Before you put one back, keep a copy of `secrets.env` and
+`old-keys.env`: the backups made since a change open with the keys in them.
 
 ## With no internet access
 

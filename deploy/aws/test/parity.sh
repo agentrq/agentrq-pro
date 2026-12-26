@@ -101,7 +101,17 @@ must "$work/tf-earlier" 'secret_string_wo_version = 1' "Terraform writes each co
 must "$work/tf-earlier" 'prevent_destroy = true' "Terraform keeps the earlier keys"
 must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }' "CloudFormation's second key is the earlier one"
 must "$tf" '[for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }]' "Terraform's second key is the earlier one"
-must "$tf" 'other_key_arns = var.key_changing ? [aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn] : []' "Terraform's second key only while changing"
+must "$tf" 'second_key     = var.restored_key > 0 ? var.restored_key : var.key_changing ? var.key_changes : 0' "Terraform's second key only while changing or restoring"
+must "$tf" 'other_key_arns = local.second_key > 0 ? [aws_secretsmanager_secret.earlier_key[local.second_key - 1].arn] : []' "Terraform's second key is a kept one"
+# After a restore from before a change: a kept key's secret as the second key,
+# asked for only.
+awk '/^  RestoredKeySecretArn:/ { f = 1; print; next } f && /^$/ { exit } f' "$cfn" >"$work/cfn-restore"
+must "$work/cfn-restore" 'Default: ""' "CloudFormation reads with no earlier key unasked"
+awk '$0 == "variable \"restored_key\" {" { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-restore"
+must "$work/tf-restore" 'default     = 0' "Terraform's restored_key"
+must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }' "CloudFormation reads with the restored database's key"
+must "$cfn" '!If [Restoring, !Ref RestoredKeySecretArn, !Ref RpLicenseSecret]' "CloudFormation lets the task read it"
+must "$work/cfn-rekey" 'ValueFrom: !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]' "CloudFormation's rekey task has the server's second key"
 must "$work/cfn-rekey" 'EntryPoint: [/agentrq]' "CloudFormation's rekey task"
 must "$work/cfn-rekey" 'Command: [rekey]' "CloudFormation's rekey task"
 must "$work/tf-rekey" 'entryPoint  = ["/agentrq"]' "Terraform's rekey task"
