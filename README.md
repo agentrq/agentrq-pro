@@ -34,9 +34,6 @@ admin turns it on, in its block on the admin config page, and takes effect at
 the next start. One the license does not cover stays off, the server starts
 without it, and its log says why.
 
-Upgrading a server to the release with the new sign-in: back up the database
-and read [the upgrade guide](docs/SIGN-IN-UPGRADE.md) first.
-
 To run several instances as one server, behind the cluster proxy, see
 [Cluster mode](docs/CLUSTER-MODE.md).
 
@@ -48,9 +45,9 @@ volume, and an optional hot standby or an external database), see
 ## Upgrading
 
 Back up the database first. The first start with Sign-in on moves the accounts
-into the add-on, and an older release can't read them there: see
-[what happens](authn/README.md#where-the-accounts-are) and
-[how to go back](authn/README.md#going-back-to-an-older-release).
+into the add-on, and an older release can't read them there. Read [the upgrade
+guide](docs/SIGN-IN-UPGRADE.md) before that start: what to stop, what to
+check, and how to go back.
 
 ## AgentRQ
 
