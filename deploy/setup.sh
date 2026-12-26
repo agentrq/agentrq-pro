@@ -581,19 +581,21 @@ had=""
 if [ -z "$LEADERS_KEY" ] || [ "$(saved DB)" != follower ] || [ "$(saved PROMOTED)" = yes ]; then
 	had=$(key_in "$DIR/pro.env" "$DIR/pro.env")
 fi
-# set_up_here: files or a database of an earlier setup. A folder that cannot be
-# read counts: ls then says so.
-set_up_here() {
-	[ -e "$SAVED" ] || [ -e "$SECRETS" ] || [ -e "$DIR/pro.env" ] ||
-		{ [ -d "$DATA/postgres" ] && [ -n "$(ls -A "$DATA/postgres" 2>&1)" ]; }
-}
+# database_here: a folder that cannot be read counts, as ls then says so.
+database_here() { [ -d "$DATA/postgres" ] && [ -n "$(ls -A "$DATA/postgres" 2>&1)" ]; }
+# set_up_here: files or a database of an earlier setup.
+set_up_here() { [ -e "$SAVED" ] || [ -e "$SECRETS" ] || [ -e "$DIR/pro.env" ] || database_here; }
+from_leader="run this setup.sh on the leader, make a new bundle there (agentrq-rp-pro follower-bundle), and run setup.sh here with --join-bundle-file"
 if [ -n "$key" ]; then
+	# Which of the two is the leader's, only the leader can say.
+	[ -z "$had" ] || [ "$had" = "$key" ] || [ "$STANDBY" = no ] || [ -n "$LEADERS_KEY" ] ||
+		die "this standby has two encryption keys, one given or in $SECRETS and one in $DIR/pro.env. It needs the leader's: $from_leader"
 	[ -z "$had" ] || [ "$had" = "$key" ] ||
 		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete the lines AGENTRQ_SECRETS_ENCRYPTION_KEY and AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY from $DIR/pro.env, and run this again"
 elif [ "$STANDBY" = yes ]; then
-	die "a standby takes the leader's encryption key, and there is none here or in a bundle: run this setup.sh on the leader, make a new bundle there (agentrq-rp-pro follower-bundle), and run setup.sh here with --join-bundle-file"
+	die "a standby takes the leader's encryption key, and there is none here or in a bundle: $from_leader"
 elif set_up_here; then
-	die "a server was set up here before, and $SECRETS does not have its encryption key. A new key could not read what is stored, so none is made. Put your copy of that file back, or the line AGENTRQ_SECRETS_ENCRYPTION_KEY=<the server's key> in it${had:+: the key is in $DIR/pro.env}"
+	die "a server was set up here before, and $SECRETS does not have its encryption key. A new key could not read what is stored, so none is made. Put your copy of that file back. With no copy, put its lines AGENTRQ_SECRETS_ENCRYPTION_KEY and POSTGRES_PASSWORD back${had:+: the key is in $DIR/pro.env, and the password in $DIR/postgres.env}"
 elif [ "$DB" = external ]; then
 	v=$(opt postgres-empty)
 	if [ -z "$v" ] && interactive; then
@@ -601,6 +603,14 @@ elif [ "$DB" = external ]; then
 	fi
 	[[ $v =~ ^[Yy]([Ee][Ss])?$ ]] ||
 		die "a new encryption key is made only for a new database: say --postgres-empty yes if nothing of AgentRQ's is in $PG_DB on $PG_HOST. If there is, give its secrets with --import-secrets: another key cannot read what is stored there"
+fi
+# Postgres takes its password when the database is made: another one later only
+# locks agentrq out. A standby's two are the leader's.
+if [ "$STANDBY" = yes ]; then
+	[ -n "${SEC[POSTGRES_PASSWORD]}" ] && [ -n "${SEC[REPLICATION_PASSWORD]}" ] ||
+		die "a standby takes the leader's POSTGRES_PASSWORD and REPLICATION_PASSWORD, and $SECRETS lacks one: $from_leader"
+elif [ "$DB" != external ] && [ -z "${SEC[POSTGRES_PASSWORD]}" ] && database_here; then
+	die "there is a database in $DATA/postgres, and $SECRETS does not have its POSTGRES_PASSWORD. Put your copy of that file back, or that line: a running server has it in $DIR/postgres.env"
 fi
 # The proxy takes a Prometheus token of exactly 32 characters.
 [ -z "${SEC[PROMETHEUS_TOKEN]}" ] || [ "${#SEC[PROMETHEUS_TOKEN]}" -eq 32 ] ||
@@ -693,10 +703,10 @@ backup_first() {
 	say "  It ends by listing the file. After an error there is no backup: delete the .part file."
 }
 
-# Set up before: this folder's answers, a leader's bundle, or the secrets of a
-# database that exists.
+# Set up before: anything of an earlier setup here, a leader's bundle, or the
+# secrets of a database that exists.
 SET_UP_BEFORE=no
-if [ -f "$SAVED" ] || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
+if set_up_here || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
 HAD_SIGN_IN=no
 # A line put in by hand may be quoted, or have a comment after it, which compose
 # takes off.

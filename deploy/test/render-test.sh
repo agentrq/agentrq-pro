@@ -649,6 +649,23 @@ stops "secrets.env empty" "$none" "$R"
 again no-folder
 rm -r "$D"
 stops "the deploy folder gone, the database there" "$none" "$R" "${common[@]}"
+# With no copy of secrets.env, what the message names is enough; the key alone is
+# not, as Postgres keeps the password it was made with.
+again rebuilt
+as_current_release "$D"
+pw=$(kv "$D/postgres.env" POSTGRES_PASSWORD)
+echo "AGENTRQ_SECRETS_ENCRYPTION_KEY=$K" >"$D/secrets.env"
+s3=(--s3-access-key-file "$T/s3-ak" --s3-secret-key-file "$T/s3-sk")
+stops "secrets.env with the key alone" "does not have its POSTGRES_PASSWORD" "$R" "${s3[@]}"
+rm "$D/secrets.env"
+stops "an import without the database's password" "does not have its POSTGRES_PASSWORD" "$R" "${s3[@]}" --import-secrets "$T/k.env"
+printf 'AGENTRQ_SECRETS_ENCRYPTION_KEY=%s\nPOSTGRES_PASSWORD=%s\n' "$K" "$pw" >"$D/secrets.env"
+rm "$D/setup.env"
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>"$T/rebuilt.log" || fail "rebuilt: setup.sh failed"
+check "secrets.env made again as it says: the key" both_names "$D" "$K"
+check "secrets.env made again as it says: the password" test "$(kv "$D/postgres.env" POSTGRES_PASSWORD) $(kv "$D/pro.env" AGENTRQ_POSTGRES_PASSWORD)" = "$pw $pw"
+check "without setup.env: the new sign-in not added without a yes" sign_in_off "$D"
+check "without setup.env: told to back up" has "$T/rebuilt.log" 'back up the database first'
 again edited
 other_key "$D/secrets.env"
 stops "secrets.env with another key than the server's" "not the one this server runs with" "$R"
@@ -726,7 +743,18 @@ own="takes the leader's encryption key"
 refuses "a new standby, a bundle with no key" "$own" join "$T/x23" "$T/no-key-bundle"
 S=$T/key-standby
 join "$S" "$T/good-bundle" </dev/null >/dev/null 2>&1 || fail "key-standby: setup.sh failed"
-stops "a standby, an import of another key" "not the one this server runs with" "$S" --import-secrets "$T/other.env"
+stops "a standby, an import of another key" "two encryption keys.*new bundle" "$S" --import-secrets "$T/other.env"
+# The key put right in secrets.env, pro.env still with a wrong one: only the
+# leader knows which it is.
+other_key "$S/deploy/pro.env"
+stops "a standby with another key in pro.env" "two encryption keys.*new bundle" "$S"
+for k in POSTGRES_PASSWORD REPLICATION_PASSWORD; do
+	cp "$S/deploy/secrets.env" "$T/standby.secrets"
+	sed -i "s/^$k=.*/$k=/" "$S/deploy/secrets.env"
+	cp "$S/deploy/secrets.env" "$S/deploy/pro.env"
+	stops "a standby without $k" "$k.*lacks one.*new bundle" "$S"
+	cp "$T/standby.secrets" "$S/deploy/secrets.env"
+done
 no_key "$S/deploy/secrets.env"
 stops "a standby without a key" "$own" "$S"
 join "$S" "$T/good-bundle" </dev/null >/dev/null 2>&1 || fail "key-standby: the bundle again failed"

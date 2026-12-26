@@ -128,10 +128,11 @@ agentrq-pro.
 
 After you change a secret on the leader, make a new bundle and run `setup.sh`
 with it on the follower: it takes the leader's encryption key, root access
-token and JWT secret, and makes none of its own. It keeps everything else as it
-was set up. So change these on both servers: the S3 keys
-(`--s3-access-key-file`, `--s3-secret-key-file`), any other secret, and answers
-such as the domain, the S3 bucket or the image.
+token and JWT secret, and makes none of its own. The agentrq-rp licence key and
+the sign-in setting come with the bundle too. **Everything else it keeps as it
+was set up, without a word**, so change it on both servers: the S3 keys
+(`--s3-access-key-file`, `--s3-secret-key-file`), the Prometheus token, and
+answers such as the domain, the S3 bucket or the image.
 
 When the leader is gone for good, run this on the follower:
 
@@ -140,10 +141,12 @@ sudo agentrq-rp-pro promote
 ```
 
 Its Postgres becomes the leader and agentrq-rp-pro starts, with the
-certificate already in the bucket. If the admin pages stay closed there, the
-standby had no usable root access token: run `setup.sh` on it once more, and
-sign in with the `ROOT_ACCESS_TOKEN` it then has in `secrets.env`. Point DNS at it. The old leader must never
+certificate already in the bucket. Point DNS at it. The old leader must never
 serve again: set it up anew, as the new leader's follower.
+
+If the admin pages stay closed after `promote`, the follower had no root access
+token that agentrq accepts: run `setup.sh` on it once more, and sign in with
+the `ROOT_ACCESS_TOKEN` it then has in `secrets.env`.
 
 On the leader, Postgres is published on `--addr` alone, and only for the
 follower: `pg_hba.conf` admits replication from `--follower-addr` alone,
@@ -344,8 +347,8 @@ runs again; the key stays the same. `--import-secrets` takes either name.
 `setup.sh` makes a key only for a new server. It stops, and changes nothing,
 when:
 
-- a server was set up here before and `secrets.env` has lost its key: put your
-  copy of the file back;
+- a server was set up here before and `secrets.env` has lost its key, or its
+  database's password: put your copy of the file back;
 - `secrets.env` or `--import-secrets` has another key than the server runs
   with, or two different ones;
 - a new server is to use an [external database](#an-external-database), and
