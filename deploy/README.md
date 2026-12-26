@@ -377,6 +377,14 @@ restarts the server twice on the way. Before it:
   once, which installs it.
 - Back up the database.
 
+**Until it has finished, run no `setup.sh` of an earlier release**, here or on
+a standby: it takes one of the two keys off the server, which then cannot read
+all of its database and does not start. Nothing is lost by it: run this kit's
+`sudo ./setup.sh --yes --no-upgrade` again, then `sudo agentrq-rp-pro rekey`.
+
+`setup.sh`, `rekey`, `promote` and `follower-bundle` take turns: while one
+runs, the others say which it is and change nothing.
+
 What it does, and what is left if it stops there:
 
 | Step | Stopped there |
@@ -399,7 +407,7 @@ so; `--skip-unreadable` leaves those as they are and changes the rest.
 
 **Afterwards** keep a new copy of `secrets.env`. A backup of the database made
 before the change opens only with the key of its time: `old-keys.env` (root
-only) has them. Keep it for as long as you keep such a backup, and a copy of it
+only) has them, and any key `setup.sh` has since taken off this server. Keep it for as long as you keep such a backup, and a copy of it
 with those of `secrets.env`.
 
 **With a hot standby**, its database is a copy of the leader's, so it gets the

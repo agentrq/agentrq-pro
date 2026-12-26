@@ -46,7 +46,7 @@ write() {
 	local tmp
 	tmp=$(mktemp "$1.tmp.XXXXXX")
 	{ printf '%s' "$2" >"$tmp" && [ "$(cat "$tmp" && echo .)" = "$2." ]; } ||
-		die "could not write $1, which is as it was: is the disk full?"
+		die "could not write $1, which is as it was: is the disk full? Put that right, and run the command again"
 	if [ -e "$1" ]; then
 		chmod --reference="$1" "$tmp"
 		chown --reference="$1" "$tmp"
@@ -104,6 +104,19 @@ SQL
 	say "the follower's replication role is ready"
 }
 has_follower() { [ "$(role)" = leader ] && [ -n "$(kv "$DIR/setup.env" FOLLOWER_ADDR)" ]; }
+
+# lock WHO: the one lock on the deployment's files, which setup.sh takes too:
+# of two that write them at once, the last would undo the other. It goes with
+# the process, however that ends.
+lock() {
+	local who
+	exec 9>>"$DIR/rekey.lock"
+	if ! flock -n 9; then
+		who=$(cat "$DIR/rekey.lock" 2>/dev/null || true)
+		die "${who:-another run} is working on this server's files: wait until it has ended, or end it, then run this again. Nothing was changed"
+	fi
+	printf '%s (process %s)\n' "$1" $$ >"$DIR/rekey.lock"
+}
 
 # ---- a change of the encryption key
 #
@@ -261,6 +274,21 @@ save() {
 	write "$STATE" "OLD=$old"$'\n'"NEW=$new"$'\n'"STAGE=$stage"$'\n'"STANDBY=$standby"$'\n'"SKIP=$skip"$'\n'
 }
 
+# known: every key in pro.env and secrets.env is one of the two of this change.
+# Another one, put there since by hand or by a restore, is not for this to
+# take away.
+known() {
+	local f line
+	for f in "$DIR/pro.env" "$DIR/secrets.env"; do
+		while IFS= read -r line || [ -n "$line" ]; do
+			case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=* | "$OTHER"=*) ;; *) continue ;; esac
+			[ -n "$(as_compose "${line#*=}")" ] || continue
+			same "${line#*=}" "$old" || same "${line#*=}" "$new" ||
+				die "$f has a key that is neither the old nor the new one of this change (both are in $STATE): put one of them back. If the server's key was changed another way since, remove $STATE and run rekey again. Neither file was written"
+		done <"$f"
+	done
+}
+
 # begin: what is checked before a change, then its new key saved.
 begin() {
 	local pro secrets key second other
@@ -333,7 +361,7 @@ EOF
 }
 
 rekey() {
-	local code="" alone=no text now
+	local code="" alone=no text
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--skip-unreadable) skip=$1 ;;
@@ -351,9 +379,12 @@ rekey() {
 		die "run it as root: sudo agentrq-rp-pro rekey"
 	[ "$(role)" != follower ] || [ "$(kv "$DIR/setup.env" PROMOTED)" = yes ] ||
 		die "a standby's key is changed from the leader: run agentrq-rp-pro rekey there, which says what to do here"
-	exec 9>>"$DIR/rekey.lock"
-	flock -n 9 || die "a rekey is running here already"
+	lock "agentrq-rp-pro rekey"
 	rm -f "$DIR"/{pro.env,secrets.env,rekey.state,old-keys.env}.tmp.??????
+
+	# A code repeated from the shell's history must not begin another change.
+	[ -z "$code" ] || [ -e "$STATE" ] ||
+		die "no change of the key is under way, so there is none for --standby-ready to finish: nothing was changed. agentrq-rp-pro rekey begins one"
 
 	if [ -e "$STATE" ]; then
 		text=$(<"$STATE")
@@ -374,6 +405,7 @@ rekey() {
 	else
 		begin
 	fi
+	say "until the change has finished, run no other release's setup.sh here or on a standby: an older one takes a key off the server"
 
 	if [ "$stage" = made ] && has_follower && [ -z "$standby" ]; then
 		if [ "$alone" = yes ]; then
@@ -389,12 +421,10 @@ rekey() {
 		save made
 	fi
 
-	# A key put there since, by hand or by a restore, is not for this to
-	# overwrite.
-	now=$(key_of "$(<"$DIR/pro.env")") || now=""
-	same "$now" "$old" || same "$now" "$new" ||
-		die "pro.env has a key that is neither the old nor the new one of this change (both are in $STATE): put one of them back. If the server's key was changed another way since, remove $STATE and run rekey again"
+	known
 	[ "$stage" != made ] || change
+	# Again: that took a while, and what comes next takes keys away.
+	known
 
 	# Every value is under the new key: the old one comes off the server.
 	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY="$new" WORKSPACE_TOKEN_KEY "$OTHER"
@@ -460,6 +490,8 @@ follower-bundle)
 	[ "$(role)" = leader ] || die "follower-bundle is the leader's"
 	[ -n "$(kv "$DIR/setup.env" FOLLOWER_ADDR)" ] || die "run setup.sh here with --follower-addr first"
 	[ ! -t 1 ] || die "it holds the deployment's secrets: write it to a file (ctl.sh follower-bundle >bundle), and copy that to the follower only"
+	# Not half before a change of key and half after it.
+	lock "agentrq-rp-pro follower-bundle"
 	# In memory where there is a tmpfs: it holds every secret.
 	if [ -d /dev/shm ] && [ -w /dev/shm ]; then tmp=$(mktemp -d -p /dev/shm); else tmp=$(mktemp -d); fi
 	trap 'rm -rf "$tmp"' EXIT
@@ -478,6 +510,8 @@ follower-bundle)
 	;;
 promote)
 	[ "$(role)" = follower ] || die "promote is a follower's"
+	# setup.sh here would write setup.env and .env as they were before.
+	lock "agentrq-rp-pro promote"
 	if [ "$(kv "$DIR/setup.env" PROMOTED)" != yes ]; then
 		wait_db postgres-follower
 		if [ "$(dc exec -T postgres-follower psql -tA -U agentrq -d agentrq -c 'SELECT pg_is_in_recovery()')" = t ]; then

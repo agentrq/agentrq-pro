@@ -241,6 +241,8 @@ key=$(out key_secret) earlier=$(out earlier_key_secret)
 
 Then, for both. `rekey_task` runs one task and shows what it said, and it fails
 when the task did, or when there was none; `$task` is the last one's name.
+`same_key` fails unless the two secrets hold the same key. It reads both, and
+keeps only a digest of each.
 
 ```sh
 steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
@@ -249,26 +251,47 @@ rekey_task() {
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
     --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
-    --query 'tasks[0].taskArn' --output text) &&
+    --query 'tasks[0].taskArn' --output text) || return 1
   aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task" &&
   code=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
-    --query 'tasks[0].containers[0].exitCode' --output text) &&
-  aws logs tail "$group" --since 15m --log-stream-names "rekey/agentrq/${task##*/}"
+    --query 'tasks[0].containers[0].exitCode' --output text)
+  aws logs tail "$group" --since 1h --log-stream-names "rekey/agentrq/${task##*/}"
   echo "exit code: ${code:-none}"
   [ "$code" = 0 ]
+}
+digest() {
+  local v
+  v=$(aws secretsmanager get-secret-value --secret-id "$1" \
+    --query SecretString --output text) && printf %s "$v" | sha256sum
+}
+same_key() {
+  local now was
+  now=$(digest "$key") && was=$(digest "$earlier") && [ "$now" = "$was" ]
 }
 ```
 
 **3. Check, before the new key is made.**
 
 ```sh
-steady && rekey_task '["rekey","--check"]'
+steady && rekey_task '["rekey","--check"]' &&
+  same_key && echo "the copy is of the key in use"
 ```
 
 It must end with exit code 0, everything under **Current key** and 0 under
-**Neither key**. If values are under **Neither key**, find out why first: they
-cannot be read now. If the task does not stop and its log shows a server
-starting, the image is older than v0.7.0: stop it with `aws ecs stop-task`.
+**Neither key**, and then say `the copy is of the key in use`. If values are
+under **Neither key**, find out why first: they cannot be read now. If values
+are under **Other key**, a change stopped before: finish it from step 5.
+
+**If it does not say so, and nothing is under Other key, stop here.** The copy
+is of an earlier key (`key_changes` was not raised, or step 7 of the last
+change was not done), and step 4 would change nothing while seeming to. Deploy
+`KeyChange=no` (Terraform: raise `key_changes` by one, and apply), and begin
+again at step 1.
+
+If the log has no end and the exit code is `none`, the task may still be
+running: wait with `aws ecs wait tasks-stopped --cluster "$cluster" --tasks
+"$task"` before you start another. A log that shows a server starting means the
+image is older than v0.7.0: stop it with `aws ecs stop-task`.
 
 **4. Make the new key**, once. The first command fails unless the copy is
 there. The token is made from the copy's name, so running this again cannot

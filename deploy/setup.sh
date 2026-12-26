@@ -211,6 +211,26 @@ SECRETS=$DIR/secrets.env
 saved() { kv "$SAVED" "$1"; }
 secret() { kv "$SECRETS" "$1"; }
 
+# lock: ctl.sh's rekey, promote and follower-bundle wait while this runs, from
+# before anything of this server's files is read, and this stops while one of
+# them runs: the last to write would undo the other, and could take the only
+# copy of a new encryption key with it. The lock goes with the process,
+# however that ends.
+LOCKED=no
+lock() {
+	[ "$LOCKED" = no ] && [ -d "$DIR" ] && [ -w "$DIR" ] || return 0
+	local who
+	exec 9>>"$DIR/rekey.lock"
+	if ! flock -n 9; then
+		who=$(cat "$DIR/rekey.lock" 2>/dev/null || true)
+		die "${who:-another run} is working on this server's files: wait until it has ended, or end it, then run this again. Nothing was changed"
+	fi
+	printf 'setup.sh (process %s)\n' $$ >"$DIR/rekey.lock"
+	LOCKED=yes
+}
+# The files with the keys, as they are now.
+keys_now() { cat "$SECRETS" "$DIR/pro.env" 2>/dev/null || true; }
+
 # ask VAR PROMPT DEFAULT [CHECK [FLAG]]: the flag's value, else the answer,
 # else the default (the last run's answer first). With --yes, no answer is
 # the default, and no default an error. FLAG defaults to VAR, lowercased.
@@ -334,6 +354,10 @@ if [ -z "$RENDER" ]; then
 		packages "$UNLOCK"
 	fi
 fi
+# Now that a server set up before has its volume open, and before anything of
+# its secrets is read.
+lock
+seen=$(keys_now)
 
 # ---- a follower's bundle: the leader's answers and secrets
 
@@ -607,8 +631,8 @@ from_leader="run this setup.sh on the leader, make a new bundle there (agentrq-r
 if [ -n "$key" ]; then
 	# Which of the two is the leader's, only the leader can say.
 	# A change of key stopped between its two files leaves pro.env with the
-	# second one.
-	[ "$had" != "$other" ] || had=$key
+	# second one. Only secrets.env can say so, never an imported file.
+	[ "$had" != "$other" ] || [ -n "$(opt import-secrets)" ] || had=$key
 	[ -z "$had" ] || [ "$had" = "$key" ] || [ "$STANDBY" = no ] || [ -n "$LEADERS_KEY" ] ||
 		die "this standby has two encryption keys, one given or in $SECRETS and one in $DIR/pro.env. It needs the leader's: $from_leader"
 	[ -z "$had" ] || [ "$had" = "$key" ] ||
@@ -1142,6 +1166,34 @@ envline() { printf '%s=%s\n' "$1" "$2"; }
 # file says who reads it.
 mkdir -p "$DIR" "$DIR/pg"
 chmod 0755 "$DIR" "$DIR/pg"
+lock
+
+# Another look, for what holds no lock: an older kit's scripts, or an editor.
+[ "$(keys_now)" = "$seen" ] ||
+	die "$SECRETS or $DIR/pro.env changed while this ran, by another run or by hand. Neither was written: run setup.sh again"
+
+# A key that is no longer wanted here, as on a standby given another bundle, is
+# kept in old-keys.env: its database may still need it.
+keep_dropped() {
+	local f n v text="" added="" old=$DIR/old-keys.env
+	[ ! -e "$old" ] || text=$(<"$old")$'\n'
+	for f in "$SECRETS" "$DIR/pro.env"; do
+		for n in AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY; do
+			v=$(kv "$f" "$n")
+			[ -n "$(as_compose "$v")" ] || continue
+			[ "$(as_compose "$v")" != "$(as_compose "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}")" ] || continue
+			[ "$(as_compose "$v")" != "$other" ] || continue
+			[[ $'\n'$text != *$'\n'"AGENTRQ_SECRETS_ENCRYPTION_KEY=$v"$'\n'* ]] || continue
+			text+="# a key setup.sh took off this server on $(date -u +%F):"$'\n'
+			text+="AGENTRQ_SECRETS_ENCRYPTION_KEY=$v"$'\n'
+			added=yes
+		done
+	done
+	[ -n "$added" ] || return 0
+	printf '%s' "$text" | writef "$old" 0600
+	say "an encryption key this server had is no longer on it: it is kept in $old"
+}
+keep_dropped
 
 # The secrets first: a run cut short after them finds its key again.
 {
