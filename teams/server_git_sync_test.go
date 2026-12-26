@@ -65,7 +65,10 @@ func serveGit(t *testing.T, o serving) *gitServed {
 	}}}
 	g.served = serve(t, o)
 	g.GitHub.Commit(repo, "main", map[string]string{"README.md": "# skills"})
-	g.ConnectGitHub(alice, "acme")
+	// Without the cast there is no Alice.
+	if !o.empty {
+		g.ConnectGitHub(alice, "acme")
+	}
 	return g
 }
 

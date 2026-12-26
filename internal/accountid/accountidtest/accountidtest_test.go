@@ -84,6 +84,32 @@ func TestProblems(t *testing.T) {
 	}
 }
 
+// An account id is one whatever its type: one that would not move says so.
+// Nor may an account be in a unique index over some rows only.
+func TestProblemsOfAnAccountThatWouldNotMoveRight(t *testing.T) {
+	type odd struct {
+		ID          int64  `gorm:"primaryKey;autoIncrement:false"`
+		OwnerUserID int    `gorm:"column:owner_user_id"`
+		SeenBy      uint32 `gorm:"column:seen_by"`
+		UserID      int64  `gorm:"uniqueIndex:uk_odd,where:ended = false"`
+		TeamID      int64  `gorm:"uniqueIndex:uk_odd"`
+		Ended       bool
+	}
+	got := Problems([]any{&odd{}}, Columns{
+		Accounts: []string{"odds.user_id"}, Unique: []string{"odds.user_id"},
+		Others: map[string]string{"odds.id": "its own", "odds.team_id": "a team"},
+	})
+	want := []string{"odds.owner_user_id may name an account", "odds.seen_by may name an account", "odds.user_id is in a unique index over some rows only"}
+	if len(got) != len(want) {
+		t.Fatalf("the problems are %q, want %q", got, want)
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			t.Errorf("the problem is %q, want %q", got[i], want[i])
+		}
+	}
+}
+
 // Two servers started on one database are one server started again.
 func TestOnEachDatabaseKeepsItsRowsBetweenServers(t *testing.T) {
 	OnEachDatabase(t, func(t *testing.T, config map[string]string) {
@@ -161,6 +187,8 @@ func TestResetAccount(t *testing.T) {
 	must(t, addontest.Migrate(db))
 	must(t, db.Exec("CREATE TABLE addon_x_things (user_id integer)").Error)
 	must(t, db.Exec("INSERT INTO addon_x_things VALUES (42)").Error)
+	must(t, db.Exec("CREATE TABLE notes (author_user_id integer, chat_user_id text)").Error)
+	must(t, db.Exec("INSERT INTO notes VALUES (42, '42')").Error)
 	must(t, db.Table("users").Create(map[string]any{"id": 42, "email": "root@example.com"}).Error)
 	must(t, db.Table("workspaces").Create(map[string]any{"id": 5, "user_id": 42}).Error)
 	state := func() []int64 {
@@ -176,9 +204,17 @@ func TestResetAccount(t *testing.T) {
 	if err := ResetAccount(db, 42, 1, hook(nil), hook(refused)); !errors.Is(err, refused) || !slices.Equal(state(), []int64{42, 42, 0}) {
 		t.Errorf("a hook refusing: %v, and the server's rows are %v", err, state())
 	}
-	must(t, ResetAccount(db, 42, 1, hook(nil)))
+	// An add-on with no hook has nothing to move.
+	must(t, ResetAccount(db, 42, 1, hook(nil), addon.Hooks{}))
 	if !slices.Equal(state(), []int64{1, 1, 1}) {
 		t.Errorf("reset, the server's rows are %v", state())
+	}
+	var author, addOns int64
+	var chat string
+	must(t, errors.Join(db.Table("notes").Select("author_user_id").Scan(&author).Error, db.Table("notes").Select("chat_user_id").Scan(&chat).Error,
+		db.Table("addon_x_things").Select("user_id").Scan(&addOns).Error))
+	if author != 1 || chat != "42" || addOns != 42 {
+		t.Errorf("a column ending _user_id names %d, another service's text %q, and the add-on's, which its hook moves, %d", author, chat, addOns)
 	}
 }
 

@@ -79,9 +79,10 @@ func must(t testing.TB, err error) {
 }
 
 // ResetAccount moves the account oldID to newID as the server does at a
-// start: its own tables, its log of the reset and the add-ons' hooks, in one
-// transaction. It is for a test that makes one fail, which would stop the
-// server's own (Reset).
+// start: its own tables' columns, its log of the reset and the add-ons'
+// hooks, in one transaction. Not the keys the server makes from an id, and a
+// server running by then has not learned the former one. It is for a test
+// that makes a hook fail, which would stop the server's own (Reset).
 func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		tables, err := tx.Migrator().GetTables()
@@ -97,14 +98,19 @@ func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 			columns, err := tx.Migrator().ColumnTypes(table)
 			errs = append(errs, err)
 			for _, c := range columns {
-				if c.Name() == "user_id" {
-					move(table, "user_id")
+				// As the server, by name and type: slack_user_id is Slack's, a text.
+				named := c.Name() == "user_id" || strings.HasSuffix(c.Name(), "_user_id")
+				if named && strings.Contains(strings.ToLower(c.DatabaseTypeName()), "int") {
+					move(table, c.Name())
 				}
 			}
 		}
 		errs = append(errs, tx.Table("account_id_resets").Create(map[string]any{"old_id": oldID, "new_id": newID, "reset_at": time.Now()}).Error)
 		for _, h := range hooks {
-			errs = append(errs, h.AccountIDReset(tx, oldID, newID))
+			// An add-on with no account in its tables needs none.
+			if h.AccountIDReset != nil {
+				errs = append(errs, h.AccountIDReset(tx, oldID, newID))
+			}
 		}
 		return errors.Join(errs...)
 	})

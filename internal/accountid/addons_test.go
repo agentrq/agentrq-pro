@@ -7,7 +7,10 @@ package accountid_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -42,14 +45,60 @@ const (
 func linked(t *testing.T) (all []addon.AddOn, config map[string]string) {
 	t.Helper()
 	config = map[string]string{}
+	var names []string
 	for _, a := range addon.Registered() {
 		all = append(all, a)
+		names = append(names, a.Name)
 		config[a.Block] = "enabled: false"
 	}
-	if len(all) != 3 {
-		t.Fatalf("%d add-ons are registered, want Teams, Projects and Webhooks", len(all))
+	slices.Sort(names)
+	if folders := addOnFolders(t); !slices.Equal(names, folders) {
+		t.Fatalf("the add-ons imported here are %q, and the folders that hold one %q: import the new one above", names, folders)
 	}
 	return all, config
+}
+
+// addOnFolders are the folders that hold an add-on's backend, as
+// scripts/link.sh finds them, by name.
+func addOnFolders(t *testing.T) (folders []string) {
+	t.Helper()
+	root := filepath.Join("..", "..")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || slices.Contains([]string{"agentrq", "node_modules", "scripts", "coverage"}, e.Name()) {
+			continue
+		}
+		if files, _ := filepath.Glob(filepath.Join(root, e.Name(), "*.go")); len(files) > 0 {
+			folders = append(folders, e.Name())
+		}
+	}
+	return folders
+}
+
+// Each add-on has a test that says what its columns hold
+// (accountidtest.Problems). Without one, a column that names an account under
+// another name, such as a member's id, moves nowhere and fails nothing.
+func TestEveryAddOnSaysWhatItsColumnsHold(t *testing.T) {
+	for _, folder := range addOnFolders(t) {
+		found := false
+		err := filepath.WalkDir(filepath.Join("..", "..", folder), func(path string, _ fs.DirEntry, err error) error {
+			if err != nil || !strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			found = found || strings.Contains(string(src), "accountidtest.Problems(")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			t.Errorf("%s has no TestEveryAccountColumnMoves: add one that gives accountidtest.Problems its models", folder)
+		}
+	}
 }
 
 func modelsOf(all []addon.AddOn) (models []any) {
@@ -174,7 +223,10 @@ func TestEveryAddOnFollowsRootsReset(t *testing.T) {
 
 		// Each add-on's own tables in turn cannot be written.
 		boom := errors.New("disk full")
-		for _, a := range all {
+		// An add-on with no account in its tables needs no hook: one with an
+		// account and none is found by its rows, below.
+		hooked := slices.DeleteFunc(slices.Clone(all), func(a addon.AddOn) bool { return a.Hooks.AccountIDReset == nil })
+		for _, a := range hooked {
 			prefix := addon.TablePrefix(a.Name)
 			left := 1 // The first write goes through, so there is one to undo.
 			s.FailDB(func(op string, tx *gorm.DB) error {
@@ -206,7 +258,7 @@ func TestEveryAddOnFollowsRootsReset(t *testing.T) {
 		if d := accountidtest.Diff(want, rowsOf(t, db, models)); len(d) != 0 || !slices.Equal(owners(), []int64{root, bob}) {
 			t.Errorf("the workspaces are of %v, and these rows are not as they should be\n%s", owners(), strings.Join(d, "\n"))
 		}
-		for _, a := range all {
+		for _, a := range hooked {
 			if err := db.Transaction(func(tx *gorm.DB) error { return a.Hooks.AccountIDReset(tx, rootWas, root) }); err != nil {
 				t.Errorf("%s again: %v", a.Name, err)
 			}

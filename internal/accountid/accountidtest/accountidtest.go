@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,10 +51,13 @@ func Problems(models []any, want Columns) []string {
 				if len(accountid.UniqueWith(s, f)) > 0 {
 					unique = append(unique, name)
 				}
-			case f.DBName != "" && mayName(f.IndirectFieldType):
+				if inPartialIndex(s, f) {
+					problems = append(problems, name+" is in a unique index over some rows only: a move takes it for all of them, and would delete a row the index allows")
+				}
+			case f.DBName != "" && mayName(f):
 				others[name] = true
 				if want.Others[name] == "" {
-					problems = append(problems, name+" may name an account: call it ...UserID or ...By to have it moved, or say what it holds")
+					problems = append(problems, name+" may name an account: make it an int64 called ...UserID or ...By to have it moved, or say what it holds")
 				}
 			}
 		}
@@ -76,9 +80,22 @@ func Problems(models []any, want Columns) []string {
 	return problems
 }
 
-// mayName is whether a column of type t could hold an account id: any but a
-// flag, a time, a count, an enum or a fraction.
-func mayName(t reflect.Type) bool {
+// inPartialIndex is whether f is in a unique index with a condition.
+func inPartialIndex(s *schema.Schema, f *schema.Field) bool {
+	return slices.ContainsFunc(s.ParseIndexes(), func(idx *schema.Index) bool {
+		return idx.Class == "UNIQUE" && idx.Where != "" &&
+			slices.ContainsFunc(idx.Fields, func(o schema.IndexOption) bool { return o.DBName == f.DBName })
+	})
+}
+
+// mayName is whether a column could hold an account id: any called as an id
+// is, whatever its type, and any other but a flag, a time, a count, an enum
+// or a fraction.
+func mayName(f *schema.Field) bool {
+	if strings.HasSuffix(f.Name, "ID") || strings.HasSuffix(f.Name, "By") {
+		return true
+	}
+	t := f.IndirectFieldType
 	switch t.Kind() {
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Uint8, reflect.Uint16, reflect.Float32, reflect.Float64:
 		return false

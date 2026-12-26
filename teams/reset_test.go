@@ -42,29 +42,33 @@ func TestServer_RootsNewIDPushesNoTeamWorkspaceAgain(t *testing.T) {
 }
 
 // A workspace's own sync, which is the server's, keeps each person's memory
-// and skills in a folder of their id. A teammate's, which has root's memory
-// from Teams, moves root's to its new folder at the next sync, in one push,
-// and has nothing to push after it.
-func TestServer_RootsNewIDMovesItsFolderInATeammatesPush(t *testing.T) {
-	g := serveGit(t, serving{})
-	memory := func(user, ws int64) string { return "memories/" + b62(user) + "/" + b62(ws) + "/memory.md" }
-	for i, m := range [][2]int64{{alice, alpha}, {bob, theirs}} {
-		g.exec("INSERT INTO memories (id, user_id, workspace_id, name, content, version, created_at, updated_at) VALUES (?, ?, ?, 'memory.md', ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", 901+i, m[0], m[1], "of "+b62(m[0]))
-	}
-	g.ConnectGitHub(bob, "acme")
-	g.synced(bob, func() {
-		g.ok(bob, "PUT", "/workspaces/"+b62(theirs)+"/git-sync", `{"provider":"github","repo":"`+repo+`"}`)
+// in a folder of their id, and a moved root's in the folder of its former
+// one. A teammate's push, which has root's memory from Teams, has it there
+// still once the server moved root at its start.
+func TestServer_ATeammatesPushKeepsRootsFolder(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		memory := func(user, ws int64) string { return "memories/" + b62(user) + "/" + b62(ws) + "/memory.md" }
+		t.Run("before", func(t *testing.T) {
+			s := serve(t, serving{config: config})
+			for i, m := range [][2]int64{{alice, alpha}, {bob, theirs}} {
+				s.exec("INSERT INTO memories (id, user_id, workspace_id, name, content, version, created_at, updated_at) VALUES (?, ?, ?, 'memory.md', ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", 901+i, m[0], m[1], "of "+b62(m[0]))
+			}
+			s.exec("UPDATE users SET email = 'root@agentrq.local' WHERE id = ?", alice)
+		})
+		t.Run("the next start", func(t *testing.T) {
+			g := serveGit(t, serving{config: config, empty: true})
+			var member teammodel.TeamMember
+			if err := g.db.First(&member, 1).Error; err != nil || member.UserID != root {
+				t.Fatalf("root's membership names %d, %v", member.UserID, err)
+			}
+			g.ConnectGitHub(bob, "acme")
+			g.synced(bob, func() {
+				g.ok(bob, "PUT", "/workspaces/"+b62(theirs)+"/git-sync", `{"provider":"github","repo":"`+repo+`"}`)
+			})
+			g.wantPushed("after the move", 2, memory(alice, alpha), memory(bob, theirs))
+			if got := g.GitHub.Files(repo, branch)[".agentrq/"+memory(alice, alpha)]; got != "of "+b62(alice) {
+				t.Errorf("root's memory was pushed as %q", got)
+			}
+		})
 	})
-	g.wantPushed("before", 2, memory(alice, alpha), memory(bob, theirs))
-
-	if err := accountidtest.ResetAccount(g.db, alice, root, AddOn.Hooks); err != nil {
-		t.Fatal(err)
-	}
-	for _, when := range []string{"at the next sync", "at the one after"} {
-		g.settle(bob)
-		g.wantPushed(when, 3, memory(root, alpha), memory(bob, theirs))
-	}
-	if got := g.GitHub.Files(repo, branch)[".agentrq/"+memory(root, alpha)]; got != "of "+b62(alice) {
-		t.Errorf("root's memory was pushed as %q", got)
-	}
 }
