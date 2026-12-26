@@ -101,10 +101,11 @@ func (h *held) done(j job) {
 	h.forget(name)
 }
 
-// load returns the jobs a last run held, and holds them again. A file that
-// is not a whole job is removed: no other server writes to this folder while
-// this one has it. One that cannot be read may be a whole job: it stays, for
-// the next look, and is in the error.
+// load returns the jobs in the folder that are not held yet, as a last run
+// left them, and holds them. A file that is not a whole job is removed: no
+// other server writes to this folder while this one has it. One that cannot
+// be read may be a whole job: it stays, for the next look, and is in the
+// error.
 func (h *held) load() ([]job, error) {
 	entries, err := os.ReadDir(h.dir)
 	if err != nil {
@@ -113,20 +114,27 @@ func (h *held) load() ([]job, error) {
 	var out []job
 	var errs []error
 	for _, e := range entries {
+		whole := strings.TrimSuffix(e.Name(), tmpSuffix)
+		if !h.reserve(whole) {
+			continue // held, or being written
+		}
 		path := filepath.Join(h.dir, e.Name())
 		var b []byte
 		if !e.IsDir() {
 			if b, err = os.ReadFile(path); err != nil {
-				errs = append(errs, fmt.Errorf("read a held delivery: %w", err))
+				h.forget(whole)
+				if !errors.Is(err, os.ErrNotExist) { // done just now
+					errs = append(errs, fmt.Errorf("read a held delivery: %w", err))
+				}
 				continue
 			}
 		}
 		j, ok := decodeJob(b)
-		if !ok || !strings.HasSuffix(e.Name(), heldSuffix) || heldName(j) != e.Name() {
+		if !ok || heldName(j) != e.Name() {
+			h.forget(whole)
 			_ = os.RemoveAll(path)
 			continue
 		}
-		h.reserve(e.Name())
 		out = append(out, j)
 	}
 	return out, errors.Join(errs...)

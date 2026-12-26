@@ -44,10 +44,18 @@ func (c *controller) resume(ctx context.Context, jobs []job) {
 	}()
 }
 
-// watch takes over, until ctx ends, the deliveries of servers that are gone.
-func (c *controller) watch(ctx context.Context) {
-	for c.sleep(ctx, handOverEvery) && ctx.Err() == nil {
-		c.resume(ctx, c.adopt(ctx))
+// watch takes over, until ctx ends, the deliveries of servers that are gone,
+// and, while unread, reads again what this server's own held folder would not
+// give: left to the next start, its row could be gone by then.
+func (c *controller) watch(ctx context.Context, unread bool) {
+	for (unread || c.shares()) && c.sleep(ctx, handOverEvery) && ctx.Err() == nil {
+		var own []job
+		if unread {
+			var err error
+			own, err = c.held.load()
+			unread = err != nil
+		}
+		c.resume(ctx, append(own, c.adopt(ctx)...))
 	}
 }
 
@@ -158,8 +166,12 @@ func takeHeld(into *held, dir string) ([]job, error) {
 		}
 		out = append(out, j)
 	}
-	_ = os.Remove(dir) // only once it is empty
-	return out, errors.Join(errs...)
+	// Only once all is out of it: a link to a folder is removed however full.
+	err = errors.Join(errs...)
+	if err == nil {
+		_ = os.Remove(dir)
+	}
+	return out, err
 }
 
 // takeQueued holds every job of the queue in a place's folder, until ctx ends,

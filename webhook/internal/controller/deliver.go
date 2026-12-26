@@ -209,16 +209,15 @@ func (c *controller) Start(ctx context.Context) error {
 	// worker reads a queue, which may have some of it again.
 	held, err := c.held.load()
 	if err != nil {
-		zlog.Error().Err(err).Msg("[webhook] failed to read the held deliveries: the next start tries again")
+		zlog.Error().Err(err).Msg("[webhook] failed to read the held deliveries: they are read again")
 	}
+	unread := err != nil
 	c.resume(ctx, append(held, c.adopt(ctx)...))
-	if c.shares() {
-		c.wg.Add(1)
-		go func() {
-			defer c.wg.Done()
-			c.watch(ctx)
-		}()
-	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch(ctx, unread)
+	}()
 	for tier := range tiers {
 		n := retryWorkers
 		if tier == 0 {

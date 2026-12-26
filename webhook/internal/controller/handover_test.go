@@ -707,3 +707,104 @@ func TestAStartKeepsAHeldFileItCannotRead(t *testing.T) {
 		t.Errorf("logged %s", logged.buf.String())
 	}
 }
+
+// What a start cannot read of its own held folder is read again while it
+// runs, with or without other servers.
+func TestAHeldFileUnreadAtStartIsSentOnceItCanBeRead(t *testing.T) {
+	f := setup(t)
+	rcv := newReceiver(t, 200)
+	j := f.firstAttempt(t, f.create(t, rcv.URL, "*"))
+	path := filepath.Join(f.c.held.dir, heldName(j))
+	if err := os.Symlink(path, path); err != nil {
+		t.Fatal(err)
+	}
+	// asleep says a look is over, look lets the next begin.
+	asleep, look := make(chan struct{}), make(chan struct{})
+	f.c.sleep = func(ctx context.Context, d time.Duration) bool {
+		switch d {
+		case sweepEvery:
+			return sleepCtx(ctx, d)
+		case handOverEvery:
+			select {
+			case asleep <- struct{}{}:
+			case <-ctx.Done():
+				return false
+			}
+			select {
+			case <-look:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		return ctx.Err() == nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := f.c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-asleep
+	look <- struct{}{}
+	<-asleep // still unreadable
+	enc, err := j.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Whole at once: a look may be reading.
+	whole := filepath.Join(t.TempDir(), "job")
+	if err := os.WriteFile(whole, enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(whole, path); err != nil {
+		t.Fatal(err)
+	}
+	look <- struct{}{}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.delivery(t, j.id).Status == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := f.delivery(t, j.id).Status; got != 200 {
+		t.Fatalf("delivery = %d", got)
+	}
+	cancel()
+	f.c.Wait()
+	if rcv.count() != 1 {
+		t.Errorf("sent %d", rcv.count())
+	}
+}
+
+// A held folder that is a link stays while what it leads to cannot be read.
+func TestALinkedHeldFolderThatCannotBeReadStays(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "held")
+	if err := os.Symlink(dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeHeld(newHeld(t.TempDir()), dir); err == nil {
+		t.Error("no error")
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the link is gone: %v", err)
+	}
+}
+
+// A load while the server runs leaves alone what is being written. A file
+// gone between the listing and the read, done just now, is no error: a link
+// to nothing reads that way.
+func TestALoadLeavesWhatIsBeingWrittenOrGone(t *testing.T) {
+	h := newHeld(t.TempDir())
+	h.reserve("2-0-1" + heldSuffix)
+	writing := filepath.Join(h.dir, "2-0-1"+heldSuffix+tmpSuffix)
+	if err := os.WriteFile(writing, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h.dir, "missing"), filepath.Join(h.dir, "1-0-1"+heldSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.load(); got != nil || err != nil {
+		t.Errorf("loaded %v, %v", got, err)
+	}
+	if _, err := os.Stat(writing); err != nil {
+		t.Errorf("the file being written is gone: %v", err)
+	}
+}
