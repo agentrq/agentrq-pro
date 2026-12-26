@@ -28,14 +28,14 @@ import (
 // once the pinned release no longer calls it.
 const replaceInJSON = `CREATE FUNCTION replace(jsonb, text, text) RETURNS jsonb LANGUAGE sql AS 'SELECT replace($1::text, $2, $3)::jsonb'`
 
-// receiver is an endpoint that passes its endpoint checks, and holds every
+// resetEndpoint is an endpoint that passes its endpoint checks, and holds every
 // other request until answer closes, then answers it 200.
-type receiver struct {
+type resetEndpoint struct {
 	got    chan string
 	answer chan struct{}
 }
 
-func (r receiver) RoundTrip(q *http.Request) (*http.Response, error) {
+func (r resetEndpoint) RoundTrip(q *http.Request) (*http.Response, error) {
 	b, err := io.ReadAll(q.Body)
 	if err != nil {
 		return nil, err
@@ -52,7 +52,7 @@ func (r receiver) RoundTrip(q *http.Request) (*http.Response, error) {
 }
 
 // next is the next event the endpoint is sent.
-func (r receiver) next(t *testing.T) string {
+func (r resetEndpoint) next(t *testing.T) string {
 	t.Helper()
 	select {
 	case got := <-r.got:
@@ -73,7 +73,7 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 	for _, onPostgres := range []bool{false, true} {
 		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
 			fakeCover(t)
-			to := receiver{got: make(chan string, 10), answer: make(chan struct{})}
+			to := resetEndpoint{got: make(chan string, 10), answer: make(chan struct{})}
 			licensed := AddOn
 			licensed.Build = func(h addon.Host) (addon.Parts, error) {
 				h.LicenseEdition, h.LicenseKey, h.LicenseNames = "commercial", "good", []string{"agentrq.example"}
