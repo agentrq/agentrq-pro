@@ -77,11 +77,11 @@ func (f failing) RemoveTeamMember(ctx context.Context, teamID, callerID, userID,
 	return f.Repository.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, keep)
 }
 
-func (f failing) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
+func (f failing) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, invitee, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
 	if f.method == "CreateTeamInvitation" {
 		return 0, errDB
 	}
-	return f.Repository.CreateTeamInvitation(ctx, inv, version, since, teamLimit, userLimit, act)
+	return f.Repository.CreateTeamInvitation(ctx, inv, invitee, version, since, teamLimit, userLimit, act)
 }
 
 func (f failing) ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]teammodel.TeamInvitation, error) {

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -56,12 +55,15 @@ type TeamWithCount struct {
 }
 
 // TeamMemberWithUser is a member with their account's name, email and
-// picture.
+// picture, which the controller fills in, as it does the people's names and
+// pictures on every row here: accounts are the server's, not Teams' to read.
 type TeamMemberWithUser struct {
 	teammodel.TeamMember
 	Name    string
 	Email   string
 	Picture string
+	// Deleted is a member whose account was deleted, until what it left is.
+	Deleted bool
 }
 
 // WorkspaceShareWithTeam is a share with its team's name.
@@ -376,23 +378,12 @@ func (r *Repo) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberW
 	rows := []TeamMemberWithUser{}
 	err := r.conn(ctx).Model(&teammodel.TeamMember{}).
 		Select("addon_teams_members.id, addon_teams_members.created_at, addon_teams_members.updated_at, addon_teams_members.team_id, "+
-			"addon_teams_members.user_id, users.name, users.email, users.picture").
-		Joins("LEFT JOIN users ON users.id = addon_teams_members.user_id").
+			"addon_teams_members.user_id, deleted.user_id IS NOT NULL AS deleted").
+		Joins("LEFT JOIN addon_teams_deleted_accounts AS deleted ON deleted.user_id = addon_teams_members.user_id").
 		Where("addon_teams_members.team_id = ?", teamID).
 		Order("addon_teams_members.created_at ASC, addon_teams_members.id ASC").
 		Scan(&rows).Error
 	return rows, err
-}
-
-// teamHasMemberWithEmail reports whether an account with the email, in any
-// case, is in the team.
-func teamHasMemberWithEmail(tx *gorm.DB, teamID int64, email string) (bool, error) {
-	var n int64
-	err := tx.Model(&teammodel.TeamMember{}).
-		Joins("JOIN users ON users.id = addon_teams_members.user_id").
-		Where("addon_teams_members.team_id = ? AND lower(users.email) = ?", teamID, strings.ToLower(email)).
-		Count(&n).Error
-	return n > 0, err
 }
 
 // member is the user's membership of the team; addon.ErrNotFound when they are
@@ -468,8 +459,8 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 }
 
 // CreateTeamInvitation stores an invitation from version, as the inviter, a
-// member, unless the team already has a member with the address
-// (ErrAlreadyTeamMember), the team created teamLimit or more since `since`
+// member, unless invitee, the account with the address or 0 for none, is in
+// the team (ErrAlreadyTeamMember), the team created teamLimit or more since `since`
 // (ErrInvitationCapReached), or its inviter created userLimit or more in any
 // team (ErrUserInvitationCapReached; 0 is no such cap), counting revoked
 // ones, or the team has a live pending one for the address
@@ -477,19 +468,19 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 // first. The team, and the inviter when userLimit is set, stay locked from
 // the checks and counts to the insert, so requests at once cannot pass a
 // cap or invite an existing member together.
-func (r *Repo) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
+func (r *Repo) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, invitee, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
 	var next int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, inv.TeamID, inv.InvitedBy, version, inv.CreatedAt); err != nil {
 			return err
 		}
-		in, err := teamHasMemberWithEmail(tx, inv.TeamID, inv.Email)
-		if err != nil {
-			return err
-		}
-		if in {
-			return ErrAlreadyTeamMember
+		if invitee != 0 {
+			if _, err := Member(tx, inv.TeamID, invitee); err == nil {
+				return ErrAlreadyTeamMember
+			} else if !errors.Is(err, addon.ErrNotFound) {
+				return err
+			}
 		}
 		var n int64
 		if err := tx.Model(&teammodel.TeamInvitation{}).Where("team_id = ? AND created_at > ?", inv.TeamID, since).Count(&n).Error; err != nil {
@@ -949,11 +940,6 @@ func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, us
 func (r *Repo) ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]TeamActivityRow, error) {
 	rows := []TeamActivityRow{}
 	q := r.conn(ctx).Model(&teammodel.TeamManagementActivity{}).
-		Select("addon_teams_management_activities.*, "+
-			"COALESCE(actors.name, '') AS actor_name, COALESCE(actors.picture, '') AS actor_picture, "+
-			"COALESCE(targets.name, '') AS target_name, COALESCE(targets.picture, '') AS target_picture").
-		Joins("LEFT JOIN users AS actors ON actors.id = addon_teams_management_activities.actor_user_id").
-		Joins("LEFT JOIN users AS targets ON targets.id = addon_teams_management_activities.target_user_id").
 		Where("addon_teams_management_activities.team_id = ?", teamID)
 	if before != 0 {
 		b, err := first[teammodel.TeamManagementActivity](r.conn(ctx).Where("id = ? AND team_id = ?", before, teamID))
@@ -1013,11 +999,10 @@ func (r *Repo) ListTeamWorkspaces(ctx context.Context, teamID int64) ([]TeamWork
 	err := r.conn(ctx).Model(&workspaceRow{}).
 		Select("workspaces.id, workspaces.name, workspaces.fork_of_id, workspaces.user_id, "+
 			"addon_teams_workspace_shares.team_workspace_id, addon_teams_workspaces.name AS shared_name, "+
-			"users.name AS owner_name, users.picture AS owner_picture, addon_teams_workspace_shares.hide_tasks").
+			"addon_teams_workspace_shares.hide_tasks").
 		Joins(SharedWorkspace).
 		Where("addon_teams_workspace_shares.team_id = ?", teamID).
 		Joins("JOIN addon_teams_workspaces ON addon_teams_workspaces.id = addon_teams_workspace_shares.team_workspace_id").
-		Joins("LEFT JOIN users ON users.id = workspaces.user_id").
 		Where("workspaces.archived_at IS NULL").
 		Order("addon_teams_workspaces.name_key ASC, workspaces.name ASC, workspaces.id ASC").
 		Scan(&rows).Error
@@ -1030,16 +1015,6 @@ func MemberTeamWorkspace(tx *gorm.DB, userID, teamID, teamWorkspaceID int64) (te
 	return first[teammodel.TeamWorkspace](tx.Model(&teammodel.TeamWorkspace{}).
 		Joins("JOIN addon_teams_members AS m ON m.team_id = addon_teams_workspaces.team_id AND m.user_id = ?", userID).
 		Where("addon_teams_workspaces.id = ? AND addon_teams_workspaces.team_id = ?", teamWorkspaceID, teamID))
-}
-
-// InvitedSeats counts the addresses other than email, none of them an
-// account's, that an open invitation holds a seat for at now.
-func (r *Repo) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
-	var invited int64
-	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
-		Where("expires_at > ? AND email <> ? AND "+PendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
-		Distinct("email").Count(&invited).Error
-	return invited, err
 }
 
 // OwnPanoDoc is the user's own Pano doc, while it has not expired by now;

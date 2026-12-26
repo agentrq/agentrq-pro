@@ -47,11 +47,10 @@ func TestCoreReadsOfTheTeams(t *testing.T) {
 			}
 		}
 		w, err := r.TeamWorkspaceInfo(ctx, pjFork)
-		if err != nil || w.Name != "backend-fork" || w.SharedName != "backend" || w.ForkOfID != pjBackend || w.UserID != pjAlice ||
-			w.OwnerName != "Alice" || w.OwnerPicture != "a.png" {
+		if err != nil || w.Name != "backend-fork" || w.SharedName != "backend" || w.ForkOfID != pjBackend || w.UserID != pjAlice {
 			t.Errorf("the fork: %+v, %v", w, err)
 		}
-		if w, err := r.TeamWorkspaceInfo(ctx, pjBobs); err != nil || w.SharedName != "docs" || w.OwnerPicture != "" {
+		if w, err := r.TeamWorkspaceInfo(ctx, pjBobs); err != nil || w.SharedName != "docs" || w.UserID != pjBob {
 			t.Errorf("Bob's: %+v, %v", w, err)
 		}
 		if _, err := r.TeamWorkspaceInfo(ctx, 999); !errors.Is(err, coredb.ErrNotFound) {

@@ -84,7 +84,7 @@ func TestAcceptStopsAtTheAccountsTeamCap(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		joiner(t, db, 2)
-		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		m := teammodel.TeamMember{ID: 30, TeamID: 1, UserID: 11, CreatedAt: teamT0}
@@ -116,7 +116,7 @@ func TestAcceptIntoATeamAlreadyInIsNotCapped(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		joiner(t, db, 0)
-		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		db.Create(&teammodel.TeamMember{ID: 30, TeamID: 1, UserID: 11})
@@ -163,7 +163,7 @@ func TestTeamCapFailures(t *testing.T) {
 	ctx := context.Background()
 	invite := func(t *testing.T, r *Repo) {
 		t.Helper()
-		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 	}

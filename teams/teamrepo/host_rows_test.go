@@ -55,14 +55,10 @@ func TestReadingTheServersRows(t *testing.T) {
 	})
 }
 
-// An open invitation holds a seat for its address once, until the address is
-// an account's, the invitation ends, or it is the address being asked about.
+// An open invitation holds a seat for its address once, until it ends.
 func TestTheSeatsInvitationsHold(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
-		if err := db.Create(&userRow{ID: 11, Name: "Bob", Email: "Bob@x.test"}).Error; err != nil {
-			t.Fatal(err)
-		}
 		ended := teamT0
 		accepted, revoked, twice := invitation(3, "in@x.test", teamT0), invitation(4, "out@x.test", teamT0), invitation(6, "new@x.test", teamT0)
 		accepted.AcceptedAt, revoked.RevokedAt, twice.TeamID = &ended, &ended, 2
@@ -74,11 +70,8 @@ func TestTheSeatsInvitationsHold(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if n, err := r.InvitedSeats(ctx, "asked@x.test", teamT0); err != nil || n != 1 {
-			t.Errorf("%d seats held (%v), want new@x.test's alone", n, err)
-		}
-		if n, err := r.InvitedSeats(ctx, "other@x.test", teamT0); err != nil || n != 2 {
-			t.Errorf("%d seats held (%v), want new@x.test's and asked@x.test's", n, err)
+		if held, err := r.InvitedEmails(ctx, teamT0); err != nil || !slices.Equal(held, []string{"asked@x.test", "bob@x.test", "new@x.test"}) {
+			t.Errorf("seats held for %v (%v), want the three open ones, each once", held, err)
 		}
 	})
 }

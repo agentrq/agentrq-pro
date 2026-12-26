@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -19,6 +20,15 @@ import (
 type Peers interface {
 	ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]teamrepo.TeamWorkspacePeer, error)
 	ListMemoryExclusions(ctx context.Context, userID, workspaceID int64) ([]int64, error)
+}
+
+// PeerOwners are the peers' owners, for people.Users to name where they are.
+func PeerOwners(peers []teamrepo.TeamWorkspacePeer) []people.Person {
+	out := make([]people.Person, len(peers))
+	for i := range peers {
+		out[i] = people.Person{ID: peers[i].UserID, Name: &peers[i].OwnerName, Picture: &peers[i].OwnerPicture}
+	}
+	return out
 }
 
 // TeamPeers is the members' workspaces in a workspace's team workspaces:
@@ -102,6 +112,9 @@ func (c *controller) teammateMemories(ctx context.Context, userID, workspaceID i
 	}
 	updates, err := c.repo.MemoryUpdates(ctx, ids)
 	if err != nil {
+		return nil, err
+	}
+	if err := c.users.Name(ctx, PeerOwners(peers)); err != nil {
 		return nil, err
 	}
 	out := []teamentity.TeammateMemory{}

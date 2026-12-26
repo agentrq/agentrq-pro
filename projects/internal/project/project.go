@@ -22,6 +22,7 @@ package project
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -147,6 +149,8 @@ type Params struct {
 	Caller  func(ctx context.Context) addon.Caller
 	Limiter Limiter
 	Caps    Caps
+	// Users names the people the rows record; nil leaves the rows' names.
+	Users people.Users
 	// Origin is this server's, whose task, issue and Pano links are its own.
 	Origin string
 	// Origins are the server's other origins (Host.Origins): a link at any of
@@ -158,6 +162,7 @@ type Params struct {
 
 type controller struct {
 	repo    Repository
+	users   people.Users
 	nextID  func() int64
 	events  projectevent.Publisher
 	caller  func(ctx context.Context) addon.Caller
@@ -169,7 +174,7 @@ type controller struct {
 
 // New returns a projects controller.
 func New(p Params) Controller {
-	c := &controller{repo: p.Repository, nextID: p.NextID, events: p.Events, caller: p.Caller, limiter: p.Limiter, caps: p.Caps,
+	c := &controller{repo: p.Repository, users: p.Users, nextID: p.NextID, events: p.Events, caller: p.Caller, limiter: p.Limiter, caps: p.Caps,
 		origins: linkclass.Origins(p.Origin, p.Origins), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -353,8 +358,9 @@ func projectColumns(f projectentity.ProjectFields) (map[string]any, error) {
 	return set, nil
 }
 
+// projectEntity is a row as a page shows it, once projectPeople are named.
 func projectEntity(r projectrepo.ProjectRow) projectentity.Project {
-	return projectmapper.FromProjectModelToProjectEntity(r.Project, r.LeadName, r.LeadPicture, r.CreatorName, r.CreatorPicture)
+	return projectmapper.FromProjectModelToProjectEntity(r.Project, "", "", "", "")
 }
 
 // maxWorking is how many of the people working on a project its row shows.
@@ -395,7 +401,7 @@ func (c *controller) withIssues(ctx context.Context, ps []projectentity.Project)
 	for _, w := range workers {
 		p := &ps[at[w.ProjectID]]
 		if p.Working.Total++; p.Working.Total <= maxWorking {
-			p.Working.People = append(p.Working.People, projectentity.TeamOwner{UserID: w.UserID, Name: w.Name, Picture: w.Picture})
+			p.Working.People = append(p.Working.People, projectentity.TeamOwner{UserID: w.UserID})
 		}
 	}
 	return nil
@@ -486,10 +492,14 @@ func (c *controller) SearchProjects(ctx context.Context, req projectentity.Searc
 	if err := c.withIssues(ctx, out.Projects); err != nil {
 		return projectentity.ProjectPage{}, err
 	}
+	if err := c.users.Name(ctx, projectPeople(out.Projects)); err != nil {
+		return projectentity.ProjectPage{}, err
+	}
 	return out, nil
 }
 
-// detail is a project with its milestones, links and workspaces.
+// detail is a project with its milestones, links and workspaces. Everyone on
+// it is named in one read.
 func (c *controller) detail(ctx context.Context, r projectrepo.ProjectRow) (projectentity.ProjectDetail, error) {
 	out := projectentity.ProjectDetail{Project: projectEntity(r), Caps: c.projectCaps(),
 		Milestones: []projectentity.ProjectMilestone{}, Links: []projectentity.ProjectLink{}, Workspaces: []projectentity.ProjectWorkspace{}}
@@ -512,12 +522,15 @@ func (c *controller) detail(ctx context.Context, r projectrepo.ProjectRow) (proj
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
-	for _, l := range links {
-		out.Links = append(out.Links, projectmapper.FromProjectLinkModelToEntity(l.ProjectLink, l.AdderName, l.AdderPicture))
-	}
 	ws, err := c.repo.ListProjectWorkspaces(ctx, r.ID)
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
+	}
+	if err := c.users.Name(ctx, slices.Concat(ownPeople(&out.Project), linkPeople(links), workspacePeople(ws))); err != nil {
+		return projectentity.ProjectDetail{}, err
+	}
+	for _, l := range links {
+		out.Links = append(out.Links, projectmapper.FromProjectLinkModelToEntity(l.ProjectLink, l.AdderName, l.AdderPicture))
 	}
 	for _, w := range ws {
 		out.Workspaces = append(out.Workspaces, projectmapper.FromProjectWorkspaceModelToEntity(w.ProjectWorkspace, w.Name, w.TeamWorkspaceID, w.SharedName, w.OwnerName, w.OwnerPicture))
@@ -666,6 +679,9 @@ func (c *controller) UpdateProject(ctx context.Context, req projectentity.Update
 	c.emit(ctx, projectevent.ActionProjectUpdate, req.UserID, req.TeamID, req.ProjectID, 0)
 	out := []projectentity.Project{projectEntity(row)}
 	if err := c.withIssues(ctx, out); err != nil {
+		return projectentity.Project{}, err
+	}
+	if err := c.users.Name(ctx, projectPeople(out)); err != nil {
 		return projectentity.Project{}, err
 	}
 	return out[0], nil
@@ -850,6 +866,8 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddProjectLi
 		return projectentity.ProjectLink{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionProjectLinkAdd, req.Ref.UserID, req.Ref.TeamID, req.Ref.ProjectID, 0)
+	// The link is stored: without a name rather than as one that failed.
+	_ = c.users.Name(ctx, []people.Person{{ID: row.UserID, Name: &row.AdderName, Picture: &row.AdderPicture}})
 	return projectmapper.FromProjectLinkModelToEntity(row.ProjectLink, row.AdderName, row.AdderPicture), nil
 }
 
@@ -873,6 +891,8 @@ func (c *controller) AddWorkspace(ctx context.Context, ref projectentity.Project
 		// Not when it was on the project already: nothing changed.
 		c.emit(ctx, projectevent.ActionProjectWorkspaceAdd, ref.UserID, ref.TeamID, ref.ProjectID, row.WorkspaceID)
 	}
+	// The workspace is added: without a name rather than as one that failed.
+	_ = c.users.Name(ctx, []people.Person{{ID: row.UserID, Name: &row.OwnerName, Picture: &row.OwnerPicture}})
 	return projectmapper.FromProjectWorkspaceModelToEntity(row.ProjectWorkspace, row.Name, row.TeamWorkspaceID, row.SharedName, row.OwnerName, row.OwnerPicture), nil
 }
 

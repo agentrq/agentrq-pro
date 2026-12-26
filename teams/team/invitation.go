@@ -13,11 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -98,7 +100,13 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
-	if err := c.licenseRoom(ctx, email); err != nil {
+	// Before the change, which holds the database: someone who joins the team
+	// meanwhile moves its version, and the change is refused.
+	invitee, err := c.accountAt(ctx, email)
+	if err != nil {
+		return teamentity.CreateTeamInvitationResponse{}, err
+	}
+	if err := c.licenseRoom(ctx, email, invitee); err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
 	team, err := c.repo.GetTeam(ctx, ch.TeamID)
@@ -110,7 +118,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 		ID: c.ids.NextID(), TeamID: ch.TeamID, Email: email, InvitedBy: ch.UserID,
 		TokenHash: HashToken(token), ExpiresAt: now.Add(InvitationTTL), CreatedAt: now,
 	}
-	next, err := c.repo.CreateTeamInvitation(ctx, inv, ch.Version, now.Add(-capWindow), int64(c.maxInvite), int64(c.maxByUser), c.activity())
+	next, err := c.repo.CreateTeamInvitation(ctx, inv, invitee, ch.Version, now.Add(-capWindow), int64(c.maxInvite), int64(c.maxByUser), c.activity())
 	switch {
 	case errors.Is(err, teamrepo.ErrAlreadyTeamMember):
 		return teamentity.CreateTeamInvitationResponse{}, teamErr(teamentity.TeamConflict, "%s is already in this team", email)
@@ -159,10 +167,14 @@ func invitationEntity(i teammodel.TeamInvitation, team, inviter string) teamenti
 	}
 }
 
-// invitationEntities names each invitation's team and inviter, reading each
-// once.
+// invitationEntities names each invitation's team, reading each once, and
+// inviter, reading them all at once; one who cannot be read has no name.
 func (c *controller) invitationEntities(ctx context.Context, rows []teammodel.TeamInvitation) ([]teamentity.TeamInvitation, error) {
-	teams, names := map[int64]string{}, map[int64]string{}
+	teams, names, inviters := map[int64]string{}, make([]string, len(rows)), make([]people.Person, len(rows))
+	for i, inv := range rows {
+		inviters[i] = people.Person{ID: inv.InvitedBy, Name: &names[i]}
+	}
+	_ = c.users.Name(ctx, inviters)
 	out := make([]teamentity.TeamInvitation, len(rows))
 	for i, inv := range rows {
 		if _, ok := teams[inv.TeamID]; !ok {
@@ -172,10 +184,7 @@ func (c *controller) invitationEntities(ctx context.Context, rows []teammodel.Te
 			}
 			teams[inv.TeamID] = t.Name
 		}
-		if _, ok := names[inv.InvitedBy]; !ok {
-			names[inv.InvitedBy] = c.userName(ctx, inv.InvitedBy)
-		}
-		out[i] = invitationEntity(inv, teams[inv.TeamID], names[inv.InvitedBy])
+		out[i] = invitationEntity(inv, teams[inv.TeamID], names[i])
 	}
 	return out, nil
 }
@@ -400,28 +409,46 @@ func auditInvitation(ctx context.Context, a audit.Action, inv teammodel.TeamInvi
 		Str("invitation_id", monoflake.ID(inv.ID).String()).Msg("team access changed")
 }
 
+// accountAt is the id of the account with the address, in any case, or 0.
+func (c *controller) accountAt(ctx context.Context, email string) (int64, error) {
+	u, err := c.accounts.UserByEmail(ctx, email)
+	if errors.Is(err, addon.ErrNotFound) {
+		return 0, nil
+	}
+	return u.ID, err
+}
+
 // licenseRoom refuses an invitation to an address with no account when the
 // license's accounts are all taken, or held by open invitations: an
 // invitation is an account to be, and accepting it must not fail later.
-func (c *controller) licenseRoom(ctx context.Context, email string) error {
+// invitee is the address's account, which holds its seat already, or 0.
+func (c *controller) licenseRoom(ctx context.Context, email string, invitee int64) error {
 	seats, err := c.accounts.Seats(ctx)
 	if err != nil {
 		return err
 	}
-	if seats.Max <= 0 {
+	if seats.Max <= 0 || invitee != 0 {
 		return nil
 	}
-	switch _, err := c.accounts.UserByEmail(ctx, email); {
-	case err == nil:
-		return nil // an account already holds its seat
-	case !errors.Is(err, addon.ErrNotFound):
-		return err
-	}
-	invited, err := c.repo.InvitedSeats(ctx, email, c.now())
+	invited, err := c.repo.InvitedEmails(ctx, c.now())
 	if err != nil {
 		return fromRepo(err)
 	}
-	if seats.Taken+invited >= int64(seats.Max) {
+	invited = slices.DeleteFunc(invited, func(e string) bool { return e == email })
+	free := int64(seats.Max) - seats.Taken
+	// An invited address that has an account by now holds no other seat.
+	// They are looked up one by one, as the host reads them, and only while
+	// those left could fill the license.
+	for ; free > 0 && int64(len(invited)) >= free; invited = invited[1:] {
+		id, err := c.accountAt(ctx, invited[0])
+		if err != nil {
+			return err
+		}
+		if id == 0 {
+			free--
+		}
+	}
+	if free <= 0 {
 		return teamErr(teamentity.TeamForbidden, "this server's license allows %d accounts, and every one is taken or invited", seats.Max)
 	}
 	return nil

@@ -37,6 +37,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -107,7 +108,7 @@ type Controller interface {
 
 // Repository is what the controller reads and writes.
 type Repository interface {
-	InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error)
+	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
 	OwnWorkspace(ctx context.Context, id, userID int64) (teamrepo.Workspace, error)
 
 	CreateTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, maxTeams int64, act teammodel.TeamManagementActivity) error
@@ -119,7 +120,7 @@ type Repository interface {
 	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	ListTeamMembers(ctx context.Context, teamID int64) ([]teamrepo.TeamMemberWithUser, error)
 	RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act teammodel.TeamManagementActivity, deletedID int64, keep Keep) (int64, bool, []string, error)
-	CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error)
+	CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, invitee, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error)
 	ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]teammodel.TeamInvitation, error)
 	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]teammodel.TeamInvitation, error)
 	GetTeamInvitation(ctx context.Context, id int64) (teammodel.TeamInvitation, error)
@@ -212,6 +213,7 @@ type controller struct {
 	emitEvent func(ctx context.Context, e addon.Event) error
 	skills    SkillKeeper
 	accounts  Accounts
+	users     people.Users
 	mail      func(ctx context.Context, to, subject, body string) error
 	baseURL   string
 	maxInvite int
@@ -226,6 +228,9 @@ func New(p Params) Controller {
 		repo: p.Repository, ids: p.IDGen, count: p.Count, emitEvent: p.Emit, skills: p.Skills, accounts: p.Accounts, mail: p.Mail,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
 		maxByUser: p.MaxInvitesPerUserPerDay, maxTeams: p.MaxTeamsPerUser, now: p.Now,
+	}
+	if p.Accounts != nil {
+		c.users = p.Accounts.Users
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -411,6 +416,10 @@ func (c *controller) keeping(ctx context.Context, sel teamrepo.SkillsLeaving, ch
 	}
 }
 
+// deletedEmailSuffix follows a deleted account's id in place of its address,
+// as the server has it: the account itself is not read any more.
+const deletedEmailSuffix = "@deleted"
+
 func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (teamentity.TeamMembers, error) {
 	if err := c.member(ctx, userID, teamID); err != nil {
 		return teamentity.TeamMembers{}, err
@@ -421,6 +430,17 @@ func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (tea
 	}
 	v, err := c.version(ctx, teamID)
 	if err != nil {
+		return teamentity.TeamMembers{}, err
+	}
+	everyone := make([]people.Person, len(rows))
+	for i := range rows {
+		m := &rows[i]
+		if m.Deleted {
+			m.Email = monoflake.ID(m.UserID).String() + deletedEmailSuffix
+		}
+		everyone[i] = people.Person{ID: m.UserID, Name: &m.Name, Email: &m.Email, Picture: &m.Picture}
+	}
+	if err := c.users.Name(ctx, everyone); err != nil {
 		return teamentity.TeamMembers{}, err
 	}
 	out := teamentity.TeamMembers{Members: make([]teamentity.TeamMember, len(rows)), Version: v}
@@ -468,6 +488,17 @@ func (c *controller) ListActivities(ctx context.Context, req teamentity.ListTeam
 	}
 	v, err := c.version(ctx, req.TeamID)
 	if err != nil {
+		return teamentity.TeamActivities{}, err
+	}
+	everyone := make([]people.Person, 0, 2*len(rows))
+	for i := range rows {
+		r := &rows[i]
+		everyone = append(everyone, people.Person{ID: r.ActorUserID, Name: &r.ActorName, Picture: &r.ActorPicture})
+		if r.TargetUserID != nil {
+			everyone = append(everyone, people.Person{ID: *r.TargetUserID, Name: &r.TargetName, Picture: &r.TargetPicture})
+		}
+	}
+	if err := c.users.Name(ctx, everyone); err != nil {
 		return teamentity.TeamActivities{}, err
 	}
 	out := teamentity.TeamActivities{Activities: make([]teamentity.TeamActivity, len(rows)), Version: v}

@@ -4,7 +4,8 @@
 
 // Package coremodel is the rows of AgentRQ's own tables the add-on reads
 // and writes, each the columns it names: an add-on imports none of AgentRQ's
-// internals. Teams' rows are not among them: the add-on reaches them through
+// internals. Accounts are not among them: the add-on reads people through
+// AgentRQ's Host (package people). Nor are Teams' rows: the add-on reaches them through
 // the Teams add-on's API (package teams). They are never migrated here, nor listed in the add-on's
 // Models, which AgentRQ would refuse; the tests migrate AgentRQ's real
 // schema (addontest.Migrate) and check each column, so a change there that
@@ -18,16 +19,6 @@ import (
 )
 
 type (
-	// User is an account.
-	User struct {
-		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
-		CreatedAt time.Time
-		UpdatedAt time.Time
-		Email     string
-		Name      string
-		Picture   string
-	}
-
 	// Workspace is an account's workspace; ForkOfID is its parent, for a
 	// fork.
 	Workspace struct {
@@ -108,7 +99,6 @@ type (
 	}
 )
 
-func (User) TableName() string                { return "users" }
 func (Workspace) TableName() string           { return "workspaces" }
 func (Task) TableName() string                { return "tasks" }
 func (PanoDoc) TableName() string             { return "pano_docs" }
@@ -119,7 +109,7 @@ func (AgentModel) TableName() string          { return "agent_models" }
 
 // All are the rows, for a test that checks them against AgentRQ's schema.
 func All() []any {
-	return []any{&User{}, &Workspace{}, &Task{}, &PanoDoc{}, &EventTrigger{}, &TaskStateTransition{}, &Agent{}, &AgentModel{}}
+	return []any{&Workspace{}, &Task{}, &PanoDoc{}, &EventTrigger{}, &TaskStateTransition{}, &Agent{}, &AgentModel{}}
 }
 
 // TriggerKind is the add-on's trigger target kind, a trigger's target_kind.

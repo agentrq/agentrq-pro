@@ -47,8 +47,10 @@ var (
 const CapIssues = "issues"
 
 // IssueOpenTask refuses a task for an issue that has one open: who has it,
-// and in which workspace, as the team sees it.
+// and in which workspace, as the team sees it. The controller fills in the
+// owner's name.
 type IssueOpenTask struct {
+	OwnerID       int64
 	OwnerName     string
 	WorkspaceName string
 }
@@ -59,19 +61,15 @@ func (e *IssueOpenTask) Error() string {
 
 // IssueRow is an issue with what its rows show: its team's key, project and
 // milestone, its assignee, worker, creator and agent, and its current task's
-// workspace with the team workspace it shows in.
+// workspace with the team workspace it shows in. People are ids alone, on
+// every row of the repository's: accounts are AgentRQ's, and the controller
+// names them.
 type IssueRow struct {
 	projectmodel.Issue
 	TeamKey           string
 	ProjectName       string
 	ProjectStatus     projectmodel.ProjectStatus
 	MilestoneName     string
-	AssigneeName      string
-	AssigneePicture   string
-	WorkerName        string
-	WorkerPicture     string
-	CreatorName       string
-	CreatorPicture    string
 	AgentName         string
 	TaskWorkspaceID   int64
 	TaskStatus        string
@@ -173,8 +171,6 @@ type MilestoneIssueCount struct {
 type ProjectWorkerRow struct {
 	ProjectID int64
 	UserID    int64
-	Name      string
-	Picture   string
 }
 
 // IssueChange is a change to an issue, as a member, from the version they
@@ -232,18 +228,12 @@ func issueRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.Issue{}).
 		Select("addon_projects_issues.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key, addon_projects_projects.name AS project_name, addon_projects_projects.status AS project_status, "+
 			"COALESCE(addon_projects_project_milestones.name, '') AS milestone_name, "+
-			"COALESCE(assignees.name, '') AS assignee_name, COALESCE(assignees.picture, '') AS assignee_picture, "+
-			"COALESCE(workers.name, '') AS worker_name, COALESCE(workers.picture, '') AS worker_picture, "+
-			"COALESCE(creators.name, '') AS creator_name, COALESCE(creators.picture, '') AS creator_picture, "+
 			"COALESCE(agents.name, '') AS agent_name, "+
 			"COALESCE(cur.workspace_id, 0) AS task_workspace_id, COALESCE(cur.status, '') AS task_status, "+
 			"COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, COALESCE(team_workspaces.name, '') AS team_workspace_name").
 		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = addon_projects_issues.team_id").
 		Joins("JOIN addon_projects_projects ON addon_projects_projects.id = addon_projects_issues.project_id").
 		Joins("LEFT JOIN addon_projects_project_milestones ON addon_projects_project_milestones.id = addon_projects_issues.milestone_id AND addon_projects_issues.milestone_id <> 0").
-		Joins("LEFT JOIN users AS assignees ON assignees.id = addon_projects_issues.assignee_user_id AND addon_projects_issues.assignee_user_id <> 0").
-		Joins("LEFT JOIN users AS workers ON workers.id = addon_projects_issues.worker_user_id AND addon_projects_issues.worker_user_id <> 0").
-		Joins("LEFT JOIN users AS creators ON creators.id = addon_projects_issues.creator_user_id").
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issues.agent_id AND addon_projects_issues.agent_id <> 0").
 		Joins("LEFT JOIN tasks AS cur ON cur.id = addon_projects_issues.task_id AND addon_projects_issues.task_id <> 0").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = cur.workspace_id").
@@ -504,7 +494,7 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 	db := r.conn(ctx)
 	err := db.Model(&coremodel.Task{}).
 		Select("tasks.id AS task_id, tasks.user_id, tasks.workspace_id, tasks.title, tasks.status, "+
-			"tasks.created_at, tasks.updated_at, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture, "+
+			"tasks.created_at, tasks.updated_at, "+
 			"COALESCE(curws.name, '') AS workspace_name, COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, "+
 			"COALESCE(team_workspaces.name, '') AS team_workspace_name, "+
 			// The name is the last mover's, read from the same transition as its
@@ -515,7 +505,6 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 			"ORDER BY tst.id DESC LIMIT 1), 0) AS agent_id").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_tasks.issue_id").
-		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
 		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(db)).
 		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(db)).
@@ -530,21 +519,18 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 // hid its tasks or its owner left, is no longer the team's to read.
 func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error) {
 	rows := []IssueActivityRow{}
-	member, linked, unlinked := projectmodel.IssueActionAssigneeChanged, projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked
+	linked, unlinked := projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked
 	db := r.conn(ctx)
 	err := db.Model(&projectmodel.IssueActivity{}).
-		Select("addon_projects_issue_activities.*, COALESCE(actors.name, '') AS actor_name, COALESCE(actors.picture, '') AS actor_picture, "+
+		Select("addon_projects_issue_activities.*, "+
 			"COALESCE(agents.name, '') AS agent_name, "+
-			"COALESCE(fu.name, fp.name, fm.name, '') AS from_name, COALESCE(tu.name, tp.name, tm.name, '') AS to_name, "+
+			"COALESCE(fp.name, fm.name, '') AS from_name, COALESCE(tp.name, tm.name, '') AS to_name, "+
 			"COALESCE(fi.number, 0) AS from_number, COALESCE(ti.number, 0) AS to_number, "+
 			"CASE WHEN lit.issue_id = addon_projects_issue_activities.issue_id THEN lt.title ELSE '' END AS task_title, "+
 			"COALESCE(team_workspaces.name, '') AS team_workspace_name, "+
 			"COALESCE(li.kind, 0) AS link_kind, COALESCE(li.title, '') AS link_title, COALESCE(li.url, '') AS link_url").
 		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_activities.issue_id").
-		Joins("LEFT JOIN users AS actors ON actors.id = addon_projects_issue_activities.actor_user_id").
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issue_activities.agent_id AND addon_projects_issue_activities.agent_id <> 0").
-		Joins("LEFT JOIN users AS fu ON fu.id = addon_projects_issue_activities.from_value AND addon_projects_issue_activities.action = ?", member).
-		Joins("LEFT JOIN users AS tu ON tu.id = addon_projects_issue_activities.to_value AND addon_projects_issue_activities.action = ?", member).
 		Joins("LEFT JOIN addon_projects_projects AS fp ON fp.id = addon_projects_issue_activities.from_value AND addon_projects_issue_activities.action = ?", projectmodel.IssueActionProjectChanged).
 		Joins("LEFT JOIN addon_projects_projects AS tp ON tp.id = addon_projects_issue_activities.to_value AND addon_projects_issue_activities.action = ?", projectmodel.IssueActionProjectChanged).
 		Joins("LEFT JOIN addon_projects_project_milestones AS fm ON fm.id = addon_projects_issue_activities.from_value AND addon_projects_issue_activities.action = ?", projectmodel.IssueActionMilestoneChanged).
@@ -596,13 +582,11 @@ func (r *repository) ProjectWorkers(ctx context.Context, projectIDs []int64) ([]
 		return rows, nil
 	}
 	err := r.conn(ctx).Model(&projectmodel.Issue{}).
-		Select("addon_projects_issues.project_id, tasks.user_id, COALESCE(users.name, '') AS name, COALESCE(users.picture, '') AS picture, "+
-			"MAX(tasks.updated_at) AS last_at").
+		Select("addon_projects_issues.project_id, tasks.user_id, MAX(tasks.updated_at) AS last_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.issue_id = addon_projects_issues.id").
 		Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
-		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Where("addon_projects_issues.project_id IN ? AND tasks.status IN ?", projectIDs, projectmodel.OpenTaskStatuses).
-		Group("addon_projects_issues.project_id, tasks.user_id, users.name, users.picture").
+		Group("addon_projects_issues.project_id, tasks.user_id").
 		Order("addon_projects_issues.project_id ASC, last_at DESC, tasks.user_id ASC").Scan(&rows).Error
 	return rows, err
 }
@@ -611,11 +595,10 @@ func (r *repository) ProjectWorkers(ctx context.Context, projectIDs []int64) ([]
 // ErrNotFound when it has none.
 func openTaskOf(tx *gorm.DB, issueID int64) (IssueTaskRow, error) {
 	return coredb.First[IssueTaskRow](tx.Model(&coremodel.Task{}).
-		Select("tasks.id AS task_id, tasks.user_id, COALESCE(users.name, '') AS owner_name, COALESCE(curws.name, '') AS workspace_name, "+
+		Select("tasks.id AS task_id, tasks.user_id, COALESCE(curws.name, '') AS workspace_name, "+
 			"COALESCE(team_workspaces.name, '') AS team_workspace_name").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_tasks.issue_id").
-		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
 		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(tx)).
 		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
@@ -1020,7 +1003,7 @@ func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Ta
 	}
 	if open, err := openTaskOf(tx, iss.ID); !errors.Is(err, coredb.ErrNotFound) {
 		if err == nil {
-			err = &IssueOpenTask{OwnerName: open.OwnerName, WorkspaceName: open.ShownIn()}
+			err = &IssueOpenTask{OwnerID: open.UserID, WorkspaceName: open.ShownIn()}
 		}
 		return out, err
 	}

@@ -53,20 +53,20 @@ func TestEscapeLike(t *testing.T) {
 
 func TestFirst(t *testing.T) {
 	db := openDB(t)
-	if err := db.Create(&coremodel.User{ID: 10, Name: "Ada", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
+	if err := db.Create(&coremodel.Workspace{ID: 10, Name: "Ada", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if u, err := First[coremodel.User](db.Where("id = ?", 10)); err != nil || u.Name != "Ada" {
+	if u, err := First[coremodel.Workspace](db.Where("id = ?", 10)); err != nil || u.Name != "Ada" {
 		t.Errorf("First = %+v, %v", u, err)
 	}
-	if _, err := First[coremodel.User](db.Where("id = ?", 11)); !errors.Is(err, ErrNotFound) {
+	if _, err := First[coremodel.Workspace](db.Where("id = ?", 11)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("First of no row: %v", err)
 	}
 
 	// A failing statement is First's error.
 	bad := db.Session(&gorm.Session{NewDB: true})
 	_ = bad.Callback().Query().Before("gorm:query").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(errors.New("down")) })
-	if _, err := First[coremodel.User](bad.Where("id = ?", 10)); err == nil || errors.Is(err, ErrNotFound) {
+	if _, err := First[coremodel.Workspace](bad.Where("id = ?", 10)); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("First on a failing database: %v", err)
 	}
 }

@@ -55,14 +55,9 @@ func (e *ProjectCapReached) Error() string {
 	return fmt.Sprintf("the %s cap of %d is reached", e.Cap, e.Limit)
 }
 
-// ProjectRow is a project with its lead's and creator's names and pictures,
-// empty for none or an account that is gone.
+// ProjectRow is a project, its people ids alone, as on IssueRow.
 type ProjectRow struct {
 	projectmodel.Project
-	LeadName       string
-	LeadPicture    string
-	CreatorName    string
-	CreatorPicture string
 }
 
 // ProjectLinkRow is a project's link with the name and picture of who added
@@ -123,13 +118,9 @@ func lockProject(tx *gorm.DB, teamID, projectID int64) error {
 	return nil
 }
 
-// projectRows selects projects with their lead's and creator's names.
+// projectRows selects projects.
 func projectRows(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&projectmodel.Project{}).
-		Select("addon_projects_projects.*, COALESCE(leads.name, '') AS lead_name, COALESCE(leads.picture, '') AS lead_picture, " +
-			"COALESCE(creators.name, '') AS creator_name, COALESCE(creators.picture, '') AS creator_picture").
-		Joins("LEFT JOIN users AS leads ON leads.id = addon_projects_projects.lead_user_id AND addon_projects_projects.lead_user_id <> 0").
-		Joins("LEFT JOIN users AS creators ON creators.id = addon_projects_projects.created_by_user_id")
+	return tx.Model(&projectmodel.Project{}).Select("addon_projects_projects.*")
 }
 
 // countProjects counts the team's projects, and those in statuses when
@@ -621,11 +612,9 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 		Select("addon_projects_project_links.id, addon_projects_project_links.team_id, addon_projects_project_links.project_id, addon_projects_project_links.kind, addon_projects_project_links.provider, "+
 			"addon_projects_project_links.url, addon_projects_project_links.target_id, addon_projects_project_links.key_hash, "+
 			"COALESCE(pano_docs.title, addon_projects_project_links.title) AS title, "+linkTaskTitle+", addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
-			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at, "+
-			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture").
+			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_project_links.target_id AND addon_projects_project_links.kind = ?", projectmodel.LinkKindPano).
 		Joins(projectLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
-		Joins("LEFT JOIN users ON users.id = addon_projects_project_links.user_id").
 		Where("(addon_projects_project_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
 }
 
@@ -753,13 +742,11 @@ func (r *repository) RemoveProjectLink(ctx context.Context, ch ProjectChange) er
 func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectWorkspace{}).
 		Select("addon_projects_project_workspaces.*, workspaces.name, workspace_shares.team_workspace_id, "+
-			"COALESCE(team_workspaces.name, '') AS shared_name, "+
-			"COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
+			"COALESCE(team_workspaces.name, '') AS shared_name").
 		Joins("JOIN workspaces ON workspaces.id = addon_projects_project_workspaces.workspace_id").
 		Joins("JOIN (?) AS workspace_shares ON workspace_shares.team_id = addon_projects_project_workspaces.team_id AND workspace_shares.workspace_id = addon_projects_project_workspaces.workspace_id",
 			teams.WorkspaceShares(tx)).
-		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
-		Joins("LEFT JOIN users ON users.id = addon_projects_project_workspaces.user_id")
+		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx))
 }
 
 // AddProjectWorkspace puts one of its owner's workspaces to work on a

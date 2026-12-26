@@ -72,7 +72,6 @@ func TestHooksTeamChangesRunTheHooks(t *testing.T) {
 			r := storeOver(db, rec.deps())
 			ctx := context.Background()
 			for _, row := range []any{
-				&userRow{ID: 10, Email: "alice@x.io"}, &userRow{ID: 11, Email: "bob@x.io"},
 				&Workspace{ID: 100, UserID: 10, Name: "api"}, &Workspace{ID: 103, UserID: 10, Name: "docs"},
 				&PanoDoc{ID: 7, UserID: 10, Title: "plan", ExpiresAt: time.Now().Add(time.Hour)},
 				&PanoDoc{ID: 8, UserID: 10, Title: "notes", ExpiresAt: time.Now().Add(time.Hour)},

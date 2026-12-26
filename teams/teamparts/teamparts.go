@@ -17,6 +17,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamview"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -36,14 +37,15 @@ type Repository interface {
 // consent page names the teams each workspace is shared with, and a
 // workspace's agent may read its team workspace's mission and note, and an
 // account may read a Pano doc shared with a team it is in, and a team
-// workspace's agents read each other's memory.
-func Parts(repo Repository) addon.Parts {
+// workspace's agents read each other's memory. users names a memory's owner;
+// nil leaves the rows' names.
+func Parts(repo Repository, users people.Users) addon.Parts {
 	return addon.Parts{
 		ReservedSeats:   repo.InvitedEmails,
 		ConsentLabels:   &addon.ConsentLabels{Labels: teamNames(repo), Unnamed: "a team", Find: "team"},
 		WorkspaceTexts:  teamTexts(repo),
 		PanoAccess:      sharedPanoOwner(repo),
-		WorkspaceMemory: teamMemory(repo),
+		WorkspaceMemory: teamMemory(repo, users),
 	}
 }
 
@@ -63,11 +65,14 @@ const (
 // teamMemory is a team workspace's memory: each member's workspace there,
 // less the teammates its owner left out, read as their owner, with an index
 // of them in place of memory.md.
-func teamMemory(repo Repository) *addon.WorkspaceMemory {
+func teamMemory(repo Repository, users people.Users) *addon.WorkspaceMemory {
 	return &addon.WorkspaceMemory{
 		Peers: func(ctx context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error) {
 			peers, err := teamview.MemoryPeers(ctx, repo, userID, workspaceID)
 			if err != nil {
+				return nil, err
+			}
+			if err := users.Name(ctx, teamview.PeerOwners(peers)); err != nil {
 				return nil, err
 			}
 			out := make([]addon.MemoryPeer, len(peers))
@@ -77,7 +82,7 @@ func teamMemory(repo Repository) *addon.WorkspaceMemory {
 			return out, nil
 		},
 		Index:    teamIndex,
-		Readable: readablePeer(repo),
+		Readable: readablePeer(repo, users),
 		NotPeer:  notTeammate,
 		ReadOnly: readOnly,
 		IndexBuilt: func(own string) string {
@@ -94,13 +99,13 @@ func memoryPeer(p teamrepo.TeamWorkspacePeer) addon.MemoryPeer {
 // readablePeer is the member's workspace the agent may read, by id: one of
 // its workspace's memory peers, which CanReadWorkspaceInTeam allows its
 // owner to read in that team; addon.ErrNotFound otherwise.
-func readablePeer(repo Repository) func(context.Context, int64, int64, int64) (addon.MemoryPeer, error) {
+func readablePeer(repo Repository, users people.Users) func(context.Context, int64, int64, int64) (addon.MemoryPeer, error) {
 	return func(ctx context.Context, userID, workspaceID, peerID int64) (addon.MemoryPeer, error) {
 		peers, err := teamview.MemoryPeers(ctx, repo, userID, workspaceID)
 		if err != nil {
 			return addon.MemoryPeer{}, err
 		}
-		for _, p := range peers {
+		for i, p := range peers {
 			if p.WorkspaceID != peerID {
 				continue
 			}
@@ -109,7 +114,8 @@ func readablePeer(repo Repository) func(context.Context, int64, int64, int64) (a
 				return addon.MemoryPeer{}, err
 			}
 			if ok {
-				return memoryPeer(p), nil
+				err := users.Name(ctx, teamview.PeerOwners(peers[i:i+1]))
+				return memoryPeer(peers[i]), err
 			}
 		}
 		return addon.MemoryPeer{}, addon.ErrNotFound

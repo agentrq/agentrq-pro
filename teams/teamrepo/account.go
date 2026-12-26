@@ -39,10 +39,11 @@ func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 // teams, before the server deletes its first workspace, whose add-ons' hooks
 // lock what the tasks work on: every other change locks a task, then its
 // team, then the rest, and one the other way round would deadlock with it. A
-// workspace deleted by an account that stays locks nothing here.
+// workspace deleted by an account that stays locks nothing here, nor one of
+// an account deleted before Teams noted it.
 func lockDeleted(tx *gorm.DB, userID int64) error {
 	var deleted int64
-	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Count(&deleted).Error; err != nil || deleted == 0 {
+	if err := tx.Model(&teammodel.DeletedAccount{}).Where("user_id = ?", userID).Count(&deleted).Error; err != nil || deleted == 0 {
 		return err
 	}
 	var tasks, teams []int64
@@ -144,22 +145,28 @@ func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
 // own things and those of the teams it deleted, which nobody can read.
 func deleteAccountRows(tx *gorm.DB, userID int64) error {
 	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
-	// An account deleted before Teams heard of it: the address it answered
-	// its invitations at.
-	var answered []string
+	// The addresses it answered its invitations at, until it was deleted, or
+	// for one deleted before Teams noted it, until its last answer there: it
+	// was its own that long, at least.
+	var answered []teammodel.TeamManagementActivity
 	if err := log().Where("actor_user_id = ? AND target_email IS NOT NULL AND action IN ?", userID,
-		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
+		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Order("created_at, id").Find(&answered).Error; err != nil {
 		return err
 	}
-	var deletedAt []time.Time
-	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Pluck("deleted_at", &deletedAt).Error; err != nil {
+	var deletedAt []time.Time // one at most, its row's
+	if err := tx.Model(&teammodel.DeletedAccount{}).Where("user_id = ?", userID).Pluck("deleted_at", &deletedAt).Error; err != nil {
 		return err
 	}
-	for _, until := range deletedAt { // one, its row's
-		for _, email := range answered {
-			if err := eraseAddress(tx, email, until); err != nil {
-				return err
-			}
+	until := map[string]time.Time{}
+	for _, a := range answered {
+		until[*a.TargetEmail] = a.CreatedAt
+		if len(deletedAt) != 0 {
+			until[*a.TargetEmail] = deletedAt[0]
+		}
+	}
+	for email, at := range until {
+		if err := eraseAddress(tx, email, at); err != nil {
+			return err
 		}
 	}
 	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)

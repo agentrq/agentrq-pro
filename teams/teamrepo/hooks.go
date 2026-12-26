@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -18,7 +19,8 @@ import (
 // workspace's shares, memory exclusions and team skill choices go, after its
 // row; a reset id moves them and the team log's targets; a deleted Pano
 // doc's shares go, after its row; a person deleting their account has their
-// address erased here (the rest is DeleteAccount's). They run whether Teams is on or not, so
+// address erased here, and their deletion noted for later (the rest is
+// DeleteAccount's). They run whether Teams is on or not, so
 // its rows follow the server's while it is off.
 func Hooks() addon.Hooks {
 	return addon.Hooks{
@@ -39,7 +41,10 @@ func Hooks() addon.Hooks {
 		WorkspaceDeleting: func(tx *gorm.DB, _, userID int64, _ time.Time) error {
 			return lockDeleted(tx, userID)
 		},
-		AccountDeleting: func(tx *gorm.DB, _ int64, email string, at time.Time) error {
+		AccountDeleting: func(tx *gorm.DB, userID int64, email string, at time.Time) error {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&teammodel.DeletedAccount{UserID: userID, DeletedAt: at}).Error; err != nil {
+				return err
+			}
 			// The address is still theirs: another instance's clock may run
 			// ahead of this one's.
 			return eraseAddress(tx, email, at.Add(time.Hour))

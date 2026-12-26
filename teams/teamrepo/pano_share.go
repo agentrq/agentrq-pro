@@ -22,7 +22,7 @@ type PanoDocShareWithTeam struct {
 }
 
 // TeamPanoDocRow is a Pano doc shared with a team, without its markdown,
-// with its owner.
+// with its owner, whose name and picture the controller fills in.
 type TeamPanoDocRow struct {
 	PanoDoc
 	OwnerName    string
@@ -118,17 +118,16 @@ func (r *Repo) ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time
 	err := r.conn(ctx).Model(&PanoDoc{}).
 		Select("pano_docs.id, pano_docs.created_at, pano_docs.updated_at, pano_docs.user_id, pano_docs.title, pano_docs.excerpt, "+
 			"pano_docs.size_bytes, pano_docs.created_by_workspace_id, pano_docs.updated_by_workspace_id, pano_docs.ttl_days, "+
-			"pano_docs.expires_at, pano_docs.color, pano_docs.checklist_done, pano_docs.checklist_total, pano_docs.version, "+
-			"COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
+			"pano_docs.expires_at, pano_docs.color, pano_docs.checklist_done, pano_docs.checklist_total, pano_docs.version").
 		Joins("JOIN addon_teams_pano_doc_shares ON addon_teams_pano_doc_shares.doc_id = pano_docs.id AND addon_teams_pano_doc_shares.team_id = ?", teamID).
-		Joins("LEFT JOIN users ON users.id = pano_docs.user_id").
 		Where("pano_docs.expires_at > ?", now).
 		Order("pano_docs.updated_at DESC, pano_docs.id DESC").
 		Scan(&rows).Error
 	return rows, err
 }
 
-// PanoDocOwner is the owner of a Pano doc a teammate reads.
+// PanoDocOwner is the owner of a Pano doc a teammate reads. The controller
+// fills in the name and picture.
 type PanoDocOwner struct {
 	UserID  int64
 	Name    string
@@ -140,9 +139,8 @@ type PanoDocOwner struct {
 func (r *Repo) PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error) {
 	rows := []PanoDocOwner{}
 	err := r.conn(ctx).Model(&teammodel.PanoDocShare{}).
-		Select("addon_teams_pano_doc_shares.user_id, COALESCE(users.name, '') AS name, COALESCE(users.picture, '') AS picture").
+		Select("addon_teams_pano_doc_shares.user_id").
 		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_pano_doc_shares.team_id AND addon_teams_members.user_id = ?", userID).
-		Joins("LEFT JOIN users ON users.id = addon_teams_pano_doc_shares.user_id").
 		Where("addon_teams_pano_doc_shares.team_id = ? AND addon_teams_pano_doc_shares.doc_id = ?", teamID, docID).
 		Limit(1).Scan(&rows).Error
 	if err != nil {
@@ -159,9 +157,8 @@ func (r *Repo) PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int
 func (r *Repo) SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error) {
 	rows := []PanoDocOwner{}
 	err := r.conn(ctx).Model(&teammodel.PanoDocShare{}).
-		Select("addon_teams_pano_doc_shares.user_id, COALESCE(users.name, '') AS name, COALESCE(users.picture, '') AS picture").
+		Select("addon_teams_pano_doc_shares.user_id").
 		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_pano_doc_shares.team_id AND addon_teams_members.user_id = ?", userID).
-		Joins("LEFT JOIN users ON users.id = addon_teams_pano_doc_shares.user_id").
 		Where("addon_teams_pano_doc_shares.doc_id = ?", docID).
 		Limit(1).Scan(&rows).Error
 	if err != nil {

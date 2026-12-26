@@ -14,11 +14,11 @@ import (
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 )
 
-func (f failing) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
-	if f.method == "InvitedSeats" {
-		return 0, errDB
+func (f failing) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
+	if f.method == "InvitedEmails" {
+		return nil, errDB
 	}
-	return f.Repository.InvitedSeats(ctx, email, now)
+	return f.Repository.InvitedEmails(ctx, now)
 }
 
 func wantLicenseRefusal(t *testing.T, err error) {
@@ -64,7 +64,7 @@ func TestCreateInvitation_AFullLicenseRefusesANewAddress(t *testing.T) {
 		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new@example.com")
 		wantLicenseRefusal(t, err)
 
-		f.c.(*controller).repo = failing{f.repo, "InvitedSeats"}
+		f.c.(*controller).repo = failing{f.repo, "InvitedEmails"}
 		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new@example.com"); err == nil {
 			t.Fatal("a failing count let the invitation through")
 		}

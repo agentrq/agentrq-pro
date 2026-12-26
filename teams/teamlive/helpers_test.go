@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -55,6 +56,7 @@ func (p *pages) live(liveTask func(ctx context.Context, e addon.Event) (addon.Li
 		Listening:    func(userID int64) bool { return p.open[userID] },
 		AnyListening: func() bool { return len(p.open) > 0 },
 		LiveTask:     liveTask,
+		Users:        peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 2, Name: "Bob"}, addon.User{ID: 3, Name: "Dave"}),
 	}
 }
 
