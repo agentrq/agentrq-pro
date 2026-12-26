@@ -19,6 +19,7 @@ import { TIMELINE } from './utils/projectGlyphs';
 import { ISSUE_LINK_PATH, PROJECT_LINK_PATH, issueStatusLabel } from './utils/projects';
 import { projectTextLinks } from './composables/useTextLinks';
 import { linkNames } from './composables/useLinkNames';
+import { forgetIssueKeys } from './composables/useIssueKey';
 import { findTriggerProject, loadTriggerTeams } from './composables/useTriggerProjects';
 import ProjectIcon from './components/projects/ProjectIcon.vue';
 import StatusIcon from './components/projects/StatusIcon.vue';
@@ -26,6 +27,11 @@ import TeamIssueKey from './components/projects/TeamIssueKey.vue';
 
 const names = linkNames();
 const textLinks = projectTextLinks();
+
+function forgetLinks() {
+  names.forget();
+  textLinks.forget();
+}
 
 export default {
   name: 'projects',
@@ -114,12 +120,14 @@ export default {
   // An issue key or a project's id, written bare, links to its page.
   textLinks,
 
-  // Another person may have signed in on a page that was not reloaded: what
-  // was read for the last one is not theirs to see.
+  // Neither signing out nor in reloads the page, and what was read for one
+  // person is not the next one's to see. It is all in memory only, so it goes
+  // whether the person is gone or only their session ended.
   shell: {
-    signedIn() {
-      names.forget();
-      textLinks.forget();
+    signedIn: forgetLinks,
+    forgetPerson() {
+      forgetLinks();
+      forgetIssueKeys();
     },
   },
 

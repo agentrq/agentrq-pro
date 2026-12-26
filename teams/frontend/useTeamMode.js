@@ -116,6 +116,17 @@ export function lastPage(teamId, storage = globalThis.sessionStorage) {
   }
 }
 
+/** Forgets the last page of every mode in this tab. */
+export function forgetPages(storage = globalThis.sessionStorage) {
+  try {
+    for (const key of Object.keys(storage)) {
+      if (key.startsWith(LAST_PAGE_KEY)) storage.removeItem(key);
+    }
+  } catch {
+    // Storage blocked: none was kept.
+  }
+}
+
 /**
  * Where the Me | Team switch takes the page on screen, `route`, into team
  * `teamId` ('' for Me): the same page when both modes have it (Kanban, Pano,

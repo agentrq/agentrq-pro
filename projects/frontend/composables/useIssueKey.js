@@ -8,29 +8,43 @@
  * the New project dialog agree. A team's key is `undefined` until read (or
  * when it cannot be), '' while the team has none.
  */
-import { reactive } from 'vue';
+import { reactive, shallowRef } from 'vue';
 import { getTeamIssueKey, setTeamIssueKey } from '../projectApi';
 
-const keys = reactive({});
+// Replaced whole when the person is forgotten: an answer still on its way
+// writes to the ones it was asked for, which nothing reads any more.
+const keys = shallowRef(reactive({}));
 
 /** Team `teamId`'s key as last read: undefined, '' or 'PLT'. */
-export const issueKeyOf = (teamId) => keys[teamId];
+export const issueKeyOf = (teamId) => keys.value[teamId];
+
+/**
+ * What keeps a key for team `teamId`, and returns it. Taken before the server
+ * is asked, so that an answer is only ever kept for who asked.
+ */
+export function issueKeyKeeper(teamId) {
+  const mine = keys.value;
+  return (key) => {
+    mine[teamId] = key;
+    return key;
+  };
+}
 
 /** Reads team `teamId`'s key: '' while it has none. */
 export async function loadIssueKey(teamId) {
+  const keep = issueKeyKeeper(teamId);
   const { issueKey = '' } = await getTeamIssueKey(teamId);
-  keys[teamId] = issueKey;
-  return issueKey;
+  return keep(issueKey);
 }
 
 /** Sets team `teamId`'s key, once: the key the server answers. */
 export async function setIssueKey(teamId, key) {
+  const keep = issueKeyKeeper(teamId);
   const { issueKey } = await setTeamIssueKey(teamId, key);
-  keys[teamId] = issueKey;
-  return issueKey;
+  return keep(issueKey);
 }
 
-/** Notes a key the server took another way, as with a team's first project. */
-export function rememberIssueKey(teamId, key) {
-  keys[teamId] = key;
+/** Forgets every key: the person has left. */
+export function forgetIssueKeys() {
+  keys.value = reactive({});
 }

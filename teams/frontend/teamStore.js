@@ -52,6 +52,9 @@ export const useTeamStore = defineStore('team', () => {
   // Reads overlap (an accept reloads while the shell's first read is out), so
   // only the latest may write, as in the workspace store.
   let latest = 0;
+  // Whose lists these are, as a count: a read begun for the person before is
+  // not kept for the next.
+  let person = 0;
 
   /**
    * Teams and invitations together: the switch shows both. A failure leaves
@@ -68,7 +71,9 @@ export const useTeamStore = defineStore('team', () => {
   }
 
   async function loadWorkspaces(teamId) {
+    const asked = person;
     const res = await api.fetchTeamWorkspaces(teamId);
+    if (asked !== person) return [];
     workspacesByTeam.value = { ...workspacesByTeam.value, [teamId]: listOf(res, 'workspaces') };
     return workspacesByTeam.value[teamId];
   }
@@ -84,7 +89,9 @@ export const useTeamStore = defineStore('team', () => {
 
   /** The team read again: after someone else changed it. */
   async function refresh(teamId) {
+    const asked = person;
     const team = await api.getTeam(teamId);
+    if (asked !== person) return null;
     upsert(team);
     return getTeam(teamId);
   }
@@ -107,6 +114,16 @@ export const useTeamStore = defineStore('team', () => {
     invitations.value = invitations.value.filter((i) => String(i.id) !== String(invitationId));
   }
 
+  /** The person has signed out, or another is signing in: nothing of theirs stays. */
+  function forget() {
+    latest += 1;
+    person += 1;
+    teams.value = [];
+    invitations.value = [];
+    loaded.value = false;
+    workspacesByTeam.value = {};
+  }
+
   return {
     teams,
     invitations,
@@ -122,5 +139,6 @@ export const useTeamStore = defineStore('team', () => {
     setVersion,
     drop,
     dropInvitation,
+    forget,
   };
 });
