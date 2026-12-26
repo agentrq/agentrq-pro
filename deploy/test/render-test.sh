@@ -634,7 +634,7 @@ again() { # again NAME: a copy of that server, to damage
 none="does not have its encryption key"
 again both
 no_key "$D/secrets.env"
-stops "secrets.env without either name" "$none.*the key is in $D/pro.env" "$R"
+stops "secrets.env without either name" "$none.*AGENTRQ_SECRETS_ENCRYPTION_KEY and ROOT_ACCESS_TOKEN (pro.env" "$R"
 no_key "$D/pro.env"
 stops "no key in secrets.env nor pro.env" "$none" "$R"
 echo "WORKSPACE_TOKEN_KEY=$K" >>"$D/secrets.env"
@@ -664,6 +664,10 @@ rm "$D/setup.env"
 "$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>"$T/rebuilt.log" || fail "rebuilt: setup.sh failed"
 check "secrets.env made again as it says: the key" both_names "$D" "$K"
 check "secrets.env made again as it says: the password" test "$(kv "$D/postgres.env" POSTGRES_PASSWORD) $(kv "$D/pro.env" AGENTRQ_POSTGRES_PASSWORD)" = "$pw $pw"
+check "secrets.env made again: said which secrets are new" has "$T/rebuilt.log" 'had no JWT_SECRET, ROOT_ACCESS_TOKEN, CLUSTER_SECRET, PROMETHEUS_TOKEN, REPLICATION_PASSWORD: made new'
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/rebuilt.log" || fail "rebuilt: a second run failed"
+check "secrets.env made again, then again: nothing new" hasnt "$T/rebuilt.log" 'made new'
+check "a new server: not told of new secrets" hasnt "$T/leader.log" 'made new'
 check "without setup.env: the new sign-in not added without a yes" sign_in_off "$D"
 check "without setup.env: told to back up" has "$T/rebuilt.log" 'back up the database first'
 again edited
@@ -739,6 +743,10 @@ no_key "$L/secrets.env"
 R=$T/key-leader bundle "$T/no-key-bundle"
 cp "$T/key.secrets" "$L/secrets.env"
 R=$T/key-leader bundle "$T/good-bundle"
+# The leader's own replication password lost: its standby has the old one.
+cp -a "$T/key-leader" "$T/leader-lost"
+sed -i '/^REPLICATION_PASSWORD=/d' "$T/leader-lost/deploy/secrets.env"
+stops "a leader without its standby's password" "REPLICATION_PASSWORD, which the standby at 10.0.0.32" "$T/leader-lost"
 own="takes the leader's encryption key"
 refuses "a new standby, a bundle with no key" "$own" join "$T/x23" "$T/no-key-bundle"
 S=$T/key-standby

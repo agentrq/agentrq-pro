@@ -595,7 +595,7 @@ if [ -n "$key" ]; then
 elif [ "$STANDBY" = yes ]; then
 	die "a standby takes the leader's encryption key, and there is none here or in a bundle: $from_leader"
 elif set_up_here; then
-	die "a server was set up here before, and $SECRETS does not have its encryption key. A new key could not read what is stored, so none is made. Put your copy of that file back. With no copy, put its lines AGENTRQ_SECRETS_ENCRYPTION_KEY and POSTGRES_PASSWORD back${had:+: the key is in $DIR/pro.env, and the password in $DIR/postgres.env}"
+	die "a server was set up here before, and $SECRETS does not have its encryption key. A new key could not read what is stored, so none is made. Put your copy of that file back. With no copy, put its lines back: AGENTRQ_SECRETS_ENCRYPTION_KEY and ROOT_ACCESS_TOKEN (pro.env beside it has them, the second as AGENTRQ_AUTH_ROOT_ACCESS_TOKEN), POSTGRES_PASSWORD (postgres.env), PROMETHEUS_TOKEN (rp.env, as AGENTRQ_PROMETHEUS_TOKEN), and with a standby REPLICATION_PASSWORD (secrets.env there)"
 elif [ "$DB" = external ]; then
 	v=$(opt postgres-empty)
 	if [ -z "$v" ] && interactive; then
@@ -612,16 +612,26 @@ if [ "$STANDBY" = yes ]; then
 elif [ "$DB" != external ] && [ -z "${SEC[POSTGRES_PASSWORD]}" ] && database_here; then
 	die "there is a database in $DATA/postgres, and $SECRETS does not have its POSTGRES_PASSWORD. Put your copy of that file back, or that line: a running server has it in $DIR/postgres.env"
 fi
+# A standby signs in with the one it was given: with another here it would stop
+# copying, and nobody would notice before promote.
+if [ "$DB" = leader ] && [ -n "$FOLLOWER_ADDR" ] && [ -z "${SEC[REPLICATION_PASSWORD]}" ] && set_up_here; then
+	die "$SECRETS does not have REPLICATION_PASSWORD, which the standby at $FOLLOWER_ADDR signs in with. Put your copy of that file back, or that line: the standby has it in its own secrets.env"
+fi
 # The proxy takes a Prometheus token of exactly 32 characters.
 [ -z "${SEC[PROMETHEUS_TOKEN]}" ] || [ "${#SEC[PROMETHEUS_TOKEN]}" -eq 32 ] ||
 	die "PROMETHEUS_TOKEN must be 32 characters (the proxy refuses another length), not ${#SEC[PROMETHEUS_TOKEN]}"
+made=
 for kl in JWT_SECRET:48 AGENTRQ_SECRETS_ENCRYPTION_KEY:32 ROOT_ACCESS_TOKEN:40 CLUSTER_SECRET:48 PROMETHEUS_TOKEN:32 POSTGRES_PASSWORD:40 REPLICATION_PASSWORD:40; do
 	k=${kl%%:*}
 	[ -z "${SEC[$k]}" ] || continue
 	# A standby's come from the leader, also when they are missing here.
 	case $STANDBY:$k in yes:JWT_SECRET | yes:ROOT_ACCESS_TOKEN) continue ;; esac
 	SEC[$k]=$(random "${kl#*:}")
+	[ -n "$(secret "$k")" ] || made+=${made:+, }$k
 done
+if [ -n "$made" ] && set_up_here; then
+	say "$SECRETS had no $made: made new. Whatever used an old one needs the new one"
+fi
 # secret_file KEY FLAG PROMPT: a secret read from a file flag, else the kept
 # one, else asked, unechoed.
 secret_file() {

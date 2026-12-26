@@ -348,7 +348,7 @@ runs again; the key stays the same. `--import-secrets` takes either name.
 when:
 
 - a server was set up here before and `secrets.env` has lost its key, or its
-  database's password: put your copy of the file back;
+  database's or its standby's password: put your copy of the file back;
 - `secrets.env` or `--import-secrets` has another key than the server runs
   with, or two different ones;
 - a new server is to use an [external database](#an-external-database), and
