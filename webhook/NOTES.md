@@ -29,6 +29,10 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   account: another field of the host's `Snapshot` that does must move there
   too. A job queued before messages waited in rows carries its own, and is
   sent as it is.
+- **A workspace's reset id moves its webhooks** (`repository.MoveWorkspaceID`),
+  in the `WorkspaceIDReset` hook and again at each build. Left under the old
+  id they are sent nothing, and the sweep deletes them after a quiet day. An
+  event still waiting names the old id: `loadHooks` looks up the one it has now.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have

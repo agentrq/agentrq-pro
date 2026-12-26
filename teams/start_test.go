@@ -20,7 +20,6 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // liveStore is a team store whose members list calls members, of no one.
@@ -39,13 +38,10 @@ func (s liveStore) ListTeamMembers(_ context.Context, teamID int64) ([]teamrepo.
 	return nil, nil
 }
 
-// startWorker is a worker on db, as build makes one, whose host reports the
-// resets given and records what it is told.
-func startWorker(db *gorm.DB, resets func(since time.Time) []addon.WorkspaceIDReset, now time.Time) (*worker, *heard) {
+// startWorker is a worker on db, as build makes one, whose host records what
+// it is told.
+func startWorker(db *gorm.DB, now time.Time) (*worker, *heard) {
 	h, got := testHost(db, nil)
-	h.WorkspaceIDResets = func(_ context.Context, since time.Time) ([]addon.WorkspaceIDReset, error) {
-		return resets(since), nil
-	}
 	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) }, teamrepo.Deps{})
 	return &worker{h: h, store: store, teams: noExpiry{}, sweep: time.Hour, now: func() time.Time { return now }}, got
 }
@@ -54,83 +50,37 @@ type noExpiry struct{}
 
 func (noExpiry) CountExpiredInvitations(context.Context) (int, error) { return 0, nil }
 
-// The first start moves the team rows by every reset logged, and tells the
-// Git Sync of each account with a shared workspace, once, that it changed; a
-// later one moves them by the resets since the last start, which moves
-// nothing moved already, and tells nothing.
+// The first start tells the Git Sync of each account with a shared
+// workspace, once, that it changed; a later one tells nothing. Each records
+// when it began, and one that began before the start recorded leaves it.
 func TestCatchUp(t *testing.T) {
 	db := teamDB(t)
 	for _, row := range []any{
 		&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10},
 		&teammodel.WorkspaceShare{ID: 2, TeamID: 2, WorkspaceID: 100, UserID: 10},
 		&teammodel.WorkspaceShare{ID: 3, TeamID: 1, WorkspaceID: 200, UserID: 20},
-		&teammodel.MemoryExclusion{WorkspaceID: 100, UserID: 10, ExcludedUserID: 20},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	first := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	var asked []time.Time
-	resets := func(since time.Time) []addon.WorkspaceIDReset {
-		asked = append(asked, since)
-		return []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}, {OldID: 101, NewID: 102, UserID: 10}}
-	}
-	ctx := context.Background()
-
-	w, got := startWorker(db, resets, first)
-	if err := w.catchUp(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.synced, []int64{10, 20}) || !slices.Equal(asked, []time.Time{{}}) {
-		t.Errorf("the first start told the Git Sync of %v and read the resets since %v; want 10 and 20, and since ever", got.synced, asked)
-	}
-	if ids := workspaceIDs(t, db); ids != "102 102 200 102" {
-		t.Errorf("after the first start the rows are of %s", ids)
-	}
-
 	later := first.Add(time.Hour)
-	w, got = startWorker(db, resets, later)
-	if err := w.catchUp(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.synced) != 0 || !slices.Equal(asked, []time.Time{{}, first}) {
-		t.Errorf("a later start told the Git Sync of %v and read the resets since %v; want none, and since %v", got.synced, asked, first)
-	}
-	if ids := workspaceIDs(t, db); ids != "102 102 200 102" {
-		t.Errorf("after a later start the rows are of %s", ids)
-	}
-	// The next start catches up from this one.
-	w, _ = startWorker(db, resets, later.Add(time.Hour))
-	if err := w.catchUp(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(asked, []time.Time{{}, first, later}) {
-		t.Errorf("the starts read the resets since %v", asked)
-	}
-	// One that began before the start recorded leaves it.
-	w, _ = startWorker(db, resets, first)
-	if err := w.catchUp(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var row teammodel.Start
-	if err := db.First(&row, teammodel.StartID).Error; err != nil || !row.CaughtUpAt.Equal(later.Add(time.Hour)) {
-		t.Errorf("the start recorded is %v (%v), want %v", row.CaughtUpAt, err, later.Add(time.Hour))
-	}
-}
-
-// A start whose catch-up fails says why and records no start, so the next
-// one does it again.
-func TestCatchUpFails(t *testing.T) {
-	db := teamDB(t)
-	w, _ := startWorker(db, nil, time.Now())
-	unavailable := errors.New("reset log unavailable")
-	w.h.WorkspaceIDResets = func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) { return nil, unavailable }
-	if err := w.store.MarkStart(context.Background(), time.Now().Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.start(context.Background()); !errors.Is(err, unavailable) {
-		t.Errorf("start = %v, want the reset log's error", err)
+	for i, c := range []struct {
+		began, recorded time.Time
+		synced          []int64
+	}{{first, first, []int64{10, 20}}, {later, later, nil}, {first, later, nil}} {
+		w, got := startWorker(db, c.began)
+		if err := w.catchUp(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.synced, c.synced) {
+			t.Errorf("start %d told the Git Sync of %v, want %v", i, got.synced, c.synced)
+		}
+		var row teammodel.Start
+		if err := db.First(&row, teammodel.StartID).Error; err != nil || !row.CaughtUpAt.Equal(c.recorded) {
+			t.Errorf("after start %d the one recorded is %v (%v), want %v", i, row.CaughtUpAt, err, c.recorded)
+		}
 	}
 }
 
@@ -138,7 +88,7 @@ func TestCatchUpFails(t *testing.T) {
 // context ends, and its stop waits for both.
 func TestStartAndStop(t *testing.T) {
 	db := teamDB(t)
-	w, _ := startWorker(db, func(time.Time) []addon.WorkspaceIDReset { return nil }, time.Now())
+	w, _ := startWorker(db, time.Now())
 	counter := &sweepCounter{}
 	w.teams, w.sweep = counter, time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
@@ -159,7 +109,7 @@ func TestStartAndStop(t *testing.T) {
 // and one whose delete failed at the next sweep.
 func TestTheWorkerDeletesTheFilesOfTeamsGone(t *testing.T) {
 	db := teamDB(t)
-	w, _ := startWorker(db, func(time.Time) []addon.WorkspaceIDReset { return nil }, time.Now())
+	w, _ := startWorker(db, time.Now())
 	files := &purgedFiles{errs: map[string]error{"t-2": errors.New("disk down")}}
 	w.h.Files = files
 	add := func(key string) {

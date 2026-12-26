@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
@@ -35,7 +36,9 @@ type hookEntry struct {
 // owns the webhooks (a fork's parent for a fork), only its ID when it was
 // deleted, and its webhooks that are on.
 type cacheEntry struct {
-	ws      addon.Workspace
+	ws addon.Workspace
+	// in is the workspace it happened in, by its id now.
+	in      int64
 	hooks   []hookEntry
 	expires time.Time
 }
@@ -54,8 +57,11 @@ type hookCache struct {
 	now  func() time.Time
 	load func(ctx context.Context, workspaceID int64) (cacheEntry, error)
 
-	mu     sync.Mutex
-	m      map[int64]*cacheEntry
+	mu sync.Mutex
+	m  map[int64]*cacheEntry
+	// gen counts the changes that dropped entries: a load begun before one
+	// may have read what it changed, so it is neither kept nor shared after.
+	gen    int
 	fifo   []fifoItem
 	flight singleflight.Group
 }
@@ -70,11 +76,12 @@ func (h *hookCache) get(ctx context.Context, workspaceID int64) (*cacheEntry, er
 	h.mu.Lock()
 	h.expire(now)
 	e, ok := h.m[workspaceID]
+	gen := h.gen
 	h.mu.Unlock()
 	if ok {
 		return e, nil
 	}
-	v, err, _ := h.flight.Do(strconv.FormatInt(workspaceID, 10), func() (any, error) {
+	v, err, _ := h.flight.Do(strconv.FormatInt(workspaceID, 10)+"/"+strconv.Itoa(gen), func() (any, error) {
 		// Detached, so one caller giving up does not fail the others.
 		entry, err := h.load(context.WithoutCancel(ctx), workspaceID)
 		if err != nil {
@@ -82,9 +89,11 @@ func (h *hookCache) get(ctx context.Context, workspaceID int64) (*cacheEntry, er
 		}
 		entry.expires = h.now().Add(h.ttl)
 		h.mu.Lock()
-		h.m[workspaceID] = &entry
-		h.fifo = append(h.fifo, fifoItem{workspaceID, entry.expires})
-		h.mu.Unlock()
+		defer h.mu.Unlock()
+		if h.gen == gen {
+			h.m[workspaceID] = &entry
+			h.fifo = append(h.fifo, fifoItem{workspaceID, entry.expires})
+		}
 		return &entry, nil
 	})
 	if err != nil {
@@ -109,11 +118,20 @@ func (h *hookCache) expire(now time.Time) {
 	}
 }
 
+// clear drops every entry.
+func (h *hookCache) clear() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.gen++
+	clear(h.m)
+}
+
 // forget drops the entries of a workspace's webhooks after a change on
 // this instance, so it is matched from the change at once.
 func (h *hookCache) forget(workspaceID int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.gen++
 	for k, e := range h.m {
 		if e.ws.ID == workspaceID {
 			delete(h.m, k)
@@ -121,25 +139,53 @@ func (h *hookCache) forget(workspaceID int64) {
 	}
 }
 
-// loadHooks reads the entry of the workspace an event happened in.
+// loadHooks reads the entry of the workspace an event happened in, by the id
+// it has now: a reset may have moved its webhooks while the event waited,
+// or as they were read here, which reads them again.
 func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
+	e, moved, err := c.readHooks(ctx, workspaceID)
+	if moved {
+		e, _, err = c.readHooks(ctx, workspaceID)
+	}
+	return e, err
+}
+
+// readHooks is loadHooks once, and true when a workspace it had read was
+// gone before its webhooks were: reset, or deleted.
+func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEntry, bool, error) {
 	ws, err := c.host.Workspace(ctx, workspaceID)
+	if isNotFound(err) {
+		resets, err2 := c.host.WorkspaceIDResets(ctx, time.Time{})
+		if err2 != nil {
+			return cacheEntry{}, false, err2
+		}
+		if now, ok := workspaceid.Latest(resets)[workspaceID]; ok {
+			workspaceID = now
+			ws, err = c.host.Workspace(ctx, workspaceID)
+		}
+	}
+	deleted := isNotFound(err)
 	switch {
-	case isNotFound(err):
-		// Deleted: its webhooks stay until they are sent workspace.deleted.
+	case deleted:
+		// Its webhooks stay until they are sent workspace.deleted.
 		ws = addon.Workspace{ID: workspaceID}
 	case err != nil:
-		return cacheEntry{}, err
+		return cacheEntry{}, false, err
 	case ws.ForkOfID != 0:
 		if ws, err = c.host.Workspace(ctx, ws.ForkOfID); err != nil {
-			return cacheEntry{}, err
+			return cacheEntry{}, isNotFound(err), err
 		}
 	}
 	rows, err := c.repo.ListWebhooks(ctx, ws.ID)
 	if err != nil {
-		return cacheEntry{}, err
+		return cacheEntry{}, false, err
 	}
-	e := cacheEntry{ws: ws}
+	if len(rows) == 0 && !deleted {
+		if _, err := c.host.Workspace(ctx, ws.ID); err != nil {
+			return cacheEntry{}, isNotFound(err), err
+		}
+	}
+	e := cacheEntry{ws: ws, in: workspaceID}
 	for _, w := range rows {
 		if !w.Enabled {
 			continue
@@ -148,7 +194,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		_ = json.Unmarshal([]byte(w.Events), &list) // written by apply, a JSON list
 		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(list)})
 	}
-	return e, nil
+	return e, false, nil
 }
 
 // subscribe reads the server's events, for the dispatchers.
@@ -180,6 +226,10 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	if !ok || wsID == 0 {
 		return nil
 	}
+	if ev.Type == "workspace.idReset" {
+		// Its forks' entries are by ids that did not change.
+		c.cache.clear()
+	}
 	entry, err := c.cache.get(ctx, wsID)
 	if err != nil {
 		return err
@@ -201,8 +251,11 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		"actor":       ev.Actor,
 		"origin":      ev.Origin,
 	}
-	if entry.ws.ID != wsID {
-		data["forkId"] = idString(wsID)
+	if entry.ws.ID != entry.in {
+		data["forkId"] = idString(entry.in)
+	}
+	if ev.Resource == "workspace" && ev.ResourceID == wsID {
+		ev.ResourceID = entry.in
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)

@@ -87,6 +87,25 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   twice. A table without `created_at` keeps the new id's. An account in a new
   unique index must be as safe to drop.
 
+## A workspace whose id is reset (`teamrepo/start.go`, `internal/workspaceid`)
+
+- **Its owner can reset it at any time**, and Teams' rows move in the
+  `WorkspaceIDReset` hook, on or off. Those reset on a server without Teams
+  are caught up on in each build, by the whole log and to the last id each
+  has now, then the add-ons' on Teams in the same transaction
+  (`Hooks.WorkspaceIDResets`), as they read its shares. In `Build`, as an
+  account's are. Where a row of the later id is there already, as when its
+  owner shared it again, that one stays: what it holds back is their last word.
+  The skill choices of the one before go with it, and an older share with
+  another team keeps the workspace's own mission and note where a later one
+  uses its team's (`settleShares`).
+- **A change made in a build goes through `internal/retrytx`**, as both
+  catch-ups do: another instance may be serving, and a build that fails stops
+  the server. It gives way to a request it meets, and is made again. The
+  workspaces' ids are held meanwhile: a reset then would find no row to move.
+- **A column that names a workspace is called `...WorkspaceID`**, and moves by
+  that alone; `...TeamWorkspaceID` is a team workspace, whose id never changes.
+
 ## Its tests
 
 - **Read the log with `internal/logtest`, never by setting `zlog.Logger`.** A

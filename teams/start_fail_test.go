@@ -20,9 +20,9 @@ import (
 // set, and which records whether a start was marked.
 type failingStart struct {
 	liveStore
-	last, move, owners, mark error
-	started                  bool
-	marked                   bool
+	last, owners, mark error
+	started            bool
+	marked             bool
 	// files are to be deleted; reading them fails with list, and forgetting
 	// one with forget.
 	files        []string
@@ -50,17 +50,13 @@ func (s *failingStart) MarkStart(context.Context, time.Time) error {
 	return nil
 }
 
-func (s *failingStart) MoveWorkspaceIDs(context.Context, []addon.WorkspaceIDReset) error {
-	return s.move
-}
-
 func (s *failingStart) SharedWorkspaceOwners(context.Context) ([]int64, error) {
 	return nil, s.owners
 }
 
-// A catch-up that cannot read the last start, move the team rows, list the
-// shared workspaces' owners or record the start says which, with the
-// store's error, and records no start.
+// A catch-up that cannot read the last start, list the shared workspaces'
+// owners or record the start says which, with the store's error, and records
+// no start. The start fails with it.
 func TestCatchUpSaysWhichStepFailed(t *testing.T) {
 	unavailable := errors.New("database unavailable")
 	for _, tc := range []struct {
@@ -68,13 +64,12 @@ func TestCatchUpSaysWhichStepFailed(t *testing.T) {
 		want  string
 	}{
 		{&failingStart{last: unavailable}, "read the last start: database unavailable"},
-		{&failingStart{move: unavailable}, "move the team rows by the workspace id resets: database unavailable"},
 		{&failingStart{owners: unavailable}, "list the shared workspaces' owners: database unavailable"},
 		{&failingStart{mark: unavailable}, "record the start: database unavailable"},
 	} {
 		h, _ := testHost(nil, nil)
 		w := &worker{h: h, store: tc.store, now: time.Now}
-		err := w.catchUp(context.Background())
+		err := w.start(context.Background())
 		if !errors.Is(err, unavailable) || err.Error() != tc.want {
 			t.Errorf("catchUp = %v, want %q", err, tc.want)
 		}
