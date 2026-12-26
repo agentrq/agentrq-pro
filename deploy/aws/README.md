@@ -158,13 +158,15 @@ with Authn off, wait until the service is steady, snapshot the database, then
 turn Authn on and let a new task start.
 
 To go back to an older image after that, [put the accounts
-back](../../authn/README.md#going-back-to-an-older-release) first: turn
-**Enabled** off in the Authn block on `/admin/config`, or the next update would
-start with it on, and set the service's desired count to 0. Register a revision of the current task
+back](../../authn/README.md#going-back-to-an-older-release) first. If
+Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
+update would start with it on. Set the service's desired count to 0. Register a revision of the current task
 definition with the container's `entryPoint` set to `["/agentrq"]` and
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
 once as a task of its own, in the service's subnets and security group. When
-its container has ended with exit code 0, deploy the older image.
+its container has ended with exit code 0, deploy the older image, with
+`SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
+would move the accounts in the same deploy as its new image.
 
 ## For an audit
 

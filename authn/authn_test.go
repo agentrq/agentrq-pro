@@ -5,7 +5,6 @@
 package authn
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -14,13 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -93,15 +91,6 @@ func fakeCover(t *testing.T, good map[string]license.License) *[]string {
 	return &tried
 }
 
-func logged(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var b bytes.Buffer
-	before := zlog.Logger
-	zlog.Logger = zerolog.New(&b)
-	t.Cleanup(func() { zlog.Logger = before })
-	return &b
-}
-
 func licenseHost(serverKey string, blocks yamlConfig) addon.Host {
 	return addon.Host{Config: blocks, LicenseEdition: "commercial", LicenseKey: serverKey, LicenseNames: []string{"agentrq.example"}}
 }
@@ -109,6 +98,7 @@ func licenseHost(serverKey string, blocks yamlConfig) addon.Host {
 // A server licensed through any one of the add-ons signs people in with the
 // key it has.
 func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
+	log := logtest.Of(t, "[authn]")
 	good := map[string]license.License{"good": {Type: "commercial", ServerName: "agentrq.example"}}
 	for name, h := range map[string]addon.Host{
 		"the server's": licenseHost(" good ", nil),
@@ -116,7 +106,6 @@ func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
 		"Projects'":    licenseHost("", yamlConfig{"projects": "licenseKey: good"}),
 		"Webhooks'":    licenseHost("other", yamlConfig{"teams": "licenseKey: other", "webhooks": "licenseKey: good"}),
 	} {
-		log := logged(t)
 		tried := fakeCover(t, good)
 		if ended, err := licensed(h); err != nil || ended {
 			t.Errorf("%s: ended %v, %v", name, ended, err)
@@ -127,21 +116,21 @@ func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
 		if name == "Webhooks'" && len(*tried) != 2 {
 			t.Errorf("%s: a key was tried twice: %q", name, *tried)
 		}
-		if !strings.Contains(log.String(), "[authn] licensed") {
-			t.Errorf("%s: logged %s", name, log)
+		if got := log.Next(); !strings.Contains(got, "[authn] licensed") {
+			t.Errorf("%s: logged %s", name, got)
 		}
 	}
 }
 
 func TestLicensedSaysWhenTheKeyEnds(t *testing.T) {
+	log := logtest.Of(t, "[authn]")
 	for want, ends := range map[string]time.Time{
 		`"until":`: time.Now().Add(time.Hour), "only root can sign in from the first start after its grace": time.Now().Add(-time.Hour),
 	} {
-		log := logged(t)
 		fakeCover(t, map[string]license.License{"good": {ExpiresAt: ends}})
 		ended, err := licensed(licenseHost("good", nil))
-		if err != nil || ended != ends.Before(time.Now()) || !strings.Contains(log.String(), want) {
-			t.Errorf("ended %v, %v; logged %s, want %s", ended, err, log, want)
+		if got := log.Next(); err != nil || ended != ends.Before(time.Now()) || !strings.Contains(got, want) {
+			t.Errorf("ended %v, %v; logged %s, want %s", ended, err, got, want)
 		}
 	}
 }
@@ -149,15 +138,15 @@ func TestLicensedSaysWhenTheKeyEnds(t *testing.T) {
 // A key that is valid today goes before one that has ended, whichever is the
 // server's, and of two that have ended the last to end is named.
 func TestLicensedPrefersAKeyThatIsValid(t *testing.T) {
+	log := logtest.Of(t, "[authn]")
 	day := 24 * time.Hour
 	fakeCover(t, map[string]license.License{
 		"good": {ServerName: "good"}, "old": {ServerName: "old", ExpiresAt: time.Now().Add(-2 * day)}, "older": {ServerName: "older", ExpiresAt: time.Now().Add(-3 * day)},
 	})
 	for keys, want := range map[[2]string]string{{"old", "good"}: "good", {"older", "old"}: "old", {"old", "older"}: "old"} {
-		log := logged(t)
 		ended, err := licensed(licenseHost(keys[0], yamlConfig{"teams": "licenseKey: " + keys[1]}))
-		if err != nil || ended != (want == "old") || strings.Count(log.String(), "\n") != 1 || !strings.Contains(log.String(), `"server":"`+want+`"`) {
-			t.Errorf("%v: ended %v, %v; logged %s", keys, ended, err, log)
+		if got := log.Next(); err != nil || ended != (want == "old") || strings.Contains(got, "\n") || !strings.Contains(got, `"server":"`+want+`"`) {
+			t.Errorf("%v: ended %v, %v; logged %s", keys, ended, err, got)
 		}
 	}
 }
@@ -165,14 +154,14 @@ func TestLicensedPrefersAKeyThatIsValid(t *testing.T) {
 // Without a license Build answers why, and the server starts without the
 // add-on.
 func TestNotLicensed(t *testing.T) {
-	log := logged(t)
+	log := logtest.Of(t, "[authn]")
 	fakeCover(t, map[string]license.License{})
 	_, err := licensed(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
 	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email hi@agentrq.com") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(log.String(), `"accepted":["agentrq.example"]`) || strings.Contains(log.String()+err.Error(), "another-servers-key") {
-		t.Errorf("logged %s; err = %v", log, err)
+	if got := log.Next(); !strings.Contains(got, `"accepted":["agentrq.example"]`) || strings.Contains(got+err.Error(), "another-servers-key") {
+		t.Errorf("logged %s; err = %v", got, err)
 	}
 	if _, err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
 		t.Errorf("no key: %v", err)

@@ -207,7 +207,7 @@ Then:
 ## If it does not start, or only root can sign in
 
 - **The log says `only root can sign in`:** the license does not cover the
-  server (see [Before you start](#before-you-start)), and the line before says
+  server (see [Before you start](#before-you-start)), and a line above it says
   why. Set the key and restart. If this is the first start, no account was
   moved; if the license ended after the move, see the [sign-in add-on's
   README](../authn/README.md).

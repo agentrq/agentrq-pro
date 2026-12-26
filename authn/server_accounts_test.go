@@ -257,11 +257,12 @@ func TestTheRestoreCommand(t *testing.T) {
 			ended := exit
 			t.Cleanup(func() { exit = ended })
 			for _, want := range []string{"put the accounts back", "nothing was changed"} {
-				code, log := -1, logged(t)
+				code, before := -1, len(s.Log())
 				exit = func(c int) { code = c }
 				h, db := s.Host("authn"), st.again(t)
 				h.DB = func(context.Context) *gorm.DB { return db }
-				if _, err := AddOn.Build(h); !errors.Is(err, ErrRestored) || code != 0 || !strings.Contains(log.String(), want) {
+				_, err := AddOn.Build(h)
+				if log := fmt.Sprint(s.Log()[before:]); !errors.Is(err, ErrRestored) || code != 0 || !strings.Contains(log, want) {
 					t.Errorf("%v, ended with %d; logged %s", err, code, log)
 				}
 				if conns, err := db.DB(); err != nil || conns.Ping() == nil {
