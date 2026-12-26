@@ -173,14 +173,17 @@ turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
 no Authn, and from that one on only root can sign in while it is off.
 
-To go back to an older image after that, [put the accounts
+To go back to an older image after that, follow the order in the [upgrade
+guide](../../docs/SIGN-IN-UPGRADE.md#going-back): deploying the older image
+while the count is 0 starts the newer one first. [Put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If
 Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
 update would start with it on. Set the service's desired count to 0. Register a revision of the current task
 definition with the container's `entryPoint` set to `["/agentrq"]` and
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
 once as a task of its own, in the service's subnets and security group. When
-its container has ended with exit code 0, deploy the older image, with
+its container has ended with exit code 0, point the service at the older image
+with the count still 0 (step 3 in the guide), then deploy that image, with
 `SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
 would move the accounts in the same deploy as its new image.
 
