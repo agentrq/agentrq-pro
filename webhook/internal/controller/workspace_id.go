@@ -5,8 +5,9 @@
 package controller
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -27,13 +28,36 @@ func idNow(workspaceID int64, resets []addon.WorkspaceIDReset) int64 {
 	return workspaceID
 }
 
-// withIDsNow is a message with each workspace id in it as it is after the
-// resets. An id is a whole string in its JSON: one that a person quoted in a
-// text has its quotes escaped, and stays.
-func withIDsNow(payload []byte, resets []addon.WorkspaceIDReset) []byte {
-	quoted := func(id int64) []byte { return []byte(`"` + idString(id) + `"`) }
-	for _, r := range resets {
-		payload = bytes.ReplaceAll(payload, quoted(r.OldID), quoted(r.NewID))
+// withIDsNow is a message of userID's with each workspace id in it as it is
+// after the account's own resets: another's new id is a secret. Only the id
+// fields of the event and of its resource change, never a text nor what an
+// agent or a person stored within the resource, such as a card.
+func withIDsNow(payload []byte, userID int64, resets []addon.WorkspaceIDReset) []byte {
+	changed := false
+	var fields func(raw json.RawMessage, deeper int) json.RawMessage
+	fields = func(raw json.RawMessage, deeper int) json.RawMessage {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return raw // not an object
+		}
+		for k, v := range m {
+			if k == "id" || strings.HasSuffix(k, "Id") {
+				for _, r := range resets {
+					if r.UserID == userID && string(v) == `"`+idString(r.OldID)+`"` {
+						v, changed = json.RawMessage(`"`+idString(r.NewID)+`"`), true
+					}
+				}
+				m[k] = v
+			} else if deeper > 0 {
+				m[k] = fields(v, deeper-1)
+			}
+		}
+		b, _ := json.Marshal(m) // every value was decoded from JSON
+		return b
+	}
+	// The envelope, its data and the resource there.
+	if now := fields(payload, 2); changed {
+		return now
 	}
 	return payload
 }

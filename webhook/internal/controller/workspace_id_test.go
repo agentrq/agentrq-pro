@@ -6,7 +6,9 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -35,7 +37,7 @@ func (f fixture) was(t *testing.T) func(h *host) {
 		delete(h.workspaces, wasFork)
 		h.workspaces[wsID] = addon.Workspace{ID: wsID, UserID: owner}
 		h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: wsID}
-		h.resets = []addon.WorkspaceIDReset{{OldID: wasWS, NewID: between}, {OldID: wasFork, NewID: forkID}, {OldID: between, NewID: wsID}}
+		h.resets = []addon.WorkspaceIDReset{{OldID: wasWS, NewID: between, UserID: owner}, {OldID: wasFork, NewID: forkID, UserID: owner}, {OldID: between, NewID: wsID, UserID: owner}}
 		if err := repository.MoveWorkspaceID(f.repo.db, owner, wasWS, wsID); err != nil {
 			t.Error(err)
 		}
@@ -127,6 +129,31 @@ func TestAWaitingMessageIsSentWithTheIDsNow(t *testing.T) {
 		if got := string(b); !strings.Contains(got, `"workspaceId":"`+idString(wsID)+`"`) || !strings.Contains(got, `"forkId":"`+idString(forkID)+`"`) ||
 			!strings.Contains(got, `"actor":"\"`+idString(wasWS)+`\""`) {
 			t.Errorf("sent %s", got)
+		}
+	}
+}
+
+// Only the account's own resets change its messages, or one could name
+// another's former id to be sent the new one; and only in the fields that are
+// ids, whatever a person wrote or an agent stored. Any other message stays
+// byte for byte.
+func TestOnlyItsOwnIDsChangeInAMessage(t *testing.T) {
+	const theirs, theirsNow = int64(9004), int64(9005)
+	message := func(own int64) string {
+		return `{"type":"message.created","data":{"message":{"id":"` + idString(55) + `","text":"` + idString(wasWS) + `","workspaceId":"` + idString(own) +
+			`","metadata":{"id":"` + idString(wasWS) + `","children":["` + idString(wasWS) + `"]}},"resourceId":"` + idString(theirs) + `","workspaceId":"` + idString(own) + `"}}`
+	}
+	resets := []addon.WorkspaceIDReset{{OldID: wasWS, NewID: wsID, UserID: owner}, {OldID: theirs, NewID: theirsNow, UserID: stranger}}
+	var got, want any
+	if err := errors.Join(json.Unmarshal(withIDsNow([]byte(message(wasWS)), owner, resets), &got), json.Unmarshal([]byte(message(wsID)), &want)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sent %v, want %v", got, want)
+	}
+	for _, same := range []string{message(wsID), "null", "not JSON"} {
+		if got := string(withIDsNow([]byte(same), owner, resets)); got != same {
+			t.Errorf("sent %s, want %s", got, same)
 		}
 	}
 }
