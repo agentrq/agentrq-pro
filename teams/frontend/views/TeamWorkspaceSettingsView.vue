@@ -53,6 +53,7 @@ import { useTeamStore } from '../teamStore';
 import { lostTeam, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
 import { gitHosts } from '../../../agentrq/frontend/src/composables/useGitHosts';
+import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import SettingsTabs from '../../../agentrq/frontend/src/components/SettingsTabs.vue';
 import TeamWorkspaceSkills from '../components/TeamWorkspaceSkills.vue';
 import TeamWorkspaceTexts from '../components/TeamWorkspaceTexts.vue';
@@ -72,17 +73,23 @@ const current = computed(() => teamWorkspacesOf(store.workspacesOf(teamId.value)
 
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
-gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
+const showGitSync = () => gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
+showGitSync();
 const tabs = computed(() => (canGitSync.value ? [GENERAL, SKILLS, GIT] : [GENERAL, SKILLS]));
 const tab = computed(() => tabs.value.find((t) => t.id === route.query.tab)?.id || 'general');
 const select = (id) => router.replace(teamWorkspaceSettings(teamId.value, teamWorkspaceId.value, id));
 
+// Tried again while the server is away; each tab's content says so itself.
+const { read, abandon } = useServerWait();
 watch(teamId, async (id) => {
+  abandon();
   try {
-    await store.loadWorkspaces(id);
+    await read(() => store.loadWorkspaces(id));
   } catch (err) {
     // Removed from the team, or it is gone: back to Me.
     if (lostTeam(err)) leaveTeam();
   }
+  // Asked again: a server that was away could not say.
+  showGitSync();
 }, { immediate: true });
 </script>

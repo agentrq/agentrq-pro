@@ -59,15 +59,20 @@ export const useTeamStore = defineStore('team', () => {
   /**
    * Teams and invitations together: the switch shows both. A failure leaves
    * both as they were — teams are an addition to the app, and a team API that
-   * is down must not take the sidebar with it.
+   * is down must not take the sidebar with it. `rethrow` is for a page that
+   * tries again: it is told of a failure, overtaken by a newer read or not.
    */
-  async function load() {
+  async function load({ rethrow = false } = {}) {
     const id = ++latest;
-    const [t, i] = await Promise.allSettled([api.listTeams(), api.listMyInvitations()]);
-    if (id !== latest) return;
-    if (t.status === 'fulfilled') teams.value = listOf(t.value, 'teams');
-    if (i.status === 'fulfilled') invitations.value = listOf(i.value, 'invitations');
-    loaded.value = true;
+    const answers = await Promise.allSettled([api.listTeams(), api.listMyInvitations()]);
+    const [t, i] = answers;
+    if (id === latest) {
+      if (t.status === 'fulfilled') teams.value = listOf(t.value, 'teams');
+      if (i.status === 'fulfilled') invitations.value = listOf(i.value, 'invitations');
+      loaded.value = true;
+    }
+    const failed = answers.find((a) => a.status === 'rejected');
+    if (rethrow && failed) throw failed.reason;
   }
 
   async function loadWorkspaces(teamId) {

@@ -478,3 +478,33 @@ describe('IssuesTab', () => {
     expect(api.searchIssues).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('IssuesTab while the server is away', () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => failure(503, 'server is busy, try again shortly');
+  // The first retry comes within a second.
+  const back = (check) => vi.waitFor(check, { timeout: 5000 });
+
+  it('reads the issues by itself once the server is back, with nothing to press', async () => {
+    api.searchIssues.mockRejectedValueOnce(away()).mockResolvedValue(page([issue()]));
+    await mount();
+
+    expect($('[data-test="issues-tab"]').textContent).toContain(AWAY);
+    expect($('[data-test="issues-retry"]')).toBeNull();
+    expect($('[data-test="issues-waiting"]')).toBeNull();
+    await back(() => expect($$('[data-test="row"]')).toHaveLength(1));
+    expect($('[data-test="issues-tab"]').textContent).not.toContain(AWAY);
+  });
+
+  it('says so over the rows it has when a filter cannot be read yet, and reads it then', async () => {
+    await mount();
+    api.searchIssues.mockRejectedValueOnce(away()).mockResolvedValue(page([issue({ title: 'Mine' })]));
+    await emit('IssuesToolbar', 'update:who', 'me');
+
+    expect($('[data-test="issues-waiting"]').textContent.trim()).toBe(AWAY);
+    expect($$('[data-test="row"]')).toHaveLength(2);
+    expect(toasts()).toEqual([]);
+    await back(() => expect($$('[data-test="row"]').map((r) => r.textContent)).toEqual(['Mine']));
+    expect($('[data-test="issues-waiting"]')).toBeNull();
+  });
+});

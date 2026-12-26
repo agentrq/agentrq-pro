@@ -381,3 +381,53 @@ describe('a doc shared with the team', () => {
     expect(text($('[data-test=team-pano-error]'))).toBe('Pano down');
   });
 });
+
+describe("the team's Pano while the server is away", () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => failure(503, 'server is busy, try again shortly');
+  // The first retry comes within a second.
+  const back = (check) => vi.waitFor(check, { timeout: 5000 });
+  const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+  const doc = { id: 'd1', title: 'Plan', markdown: 'ship', excerpt: 'ship', color: 'blue', updatedAt: new Date().toISOString(), ownerId: 'u1' };
+
+  it('lists the docs by itself once the server is back', async () => {
+    teamApi.listTeamPanoDocs.mockRejectedValueOnce(away()).mockResolvedValue({ docs: [doc] });
+    await mount(TeamPanoView, { path: '/teams/tm1/pano' });
+
+    expect(text(document.body)).toContain(AWAY);
+    expect($('[data-test=team-pano-empty]')).toBeNull();
+    await back(() => expect($$('[data-test=team-pano-card]')).toHaveLength(1));
+  });
+
+  it('reads a doc by itself once the server is back', async () => {
+    teamApi.getTeamPanoDoc.mockRejectedValueOnce(away()).mockResolvedValue({ doc });
+    await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });
+
+    expect(text(document.body)).toContain(AWAY);
+    await back(() => expect(text($('[data-test=team-pano-title]'))).toBe('Plan'));
+  });
+
+  it("reads an agent's change after another team was opened while one waited", async () => {
+    teamApi.listTeamPanoDocs.mockResolvedValue({ docs: [doc] });
+    await mount(TeamPanoView, { path: '/teams/tm1/pano' });
+    teamApi.listTeamPanoDocs.mockRejectedValueOnce(away());
+    notifyWebMCPChange();
+    await flush();
+    await router.push('/teams/tm2/pano');
+    await flush();
+    teamApi.listTeamPanoDocs.mockClear();
+    notifyWebMCPChange();
+    await flush();
+
+    expect(teamApi.listTeamPanoDocs).toHaveBeenCalledWith('tm2');
+  });
+
+  it('takes a refusal as the answer: a doc that is not shared with you is asked for once', async () => {
+    teamApi.getTeamPanoDoc.mockRejectedValue(failure(404));
+    await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });
+    await longEnough();
+
+    expect(teamApi.getTeamPanoDoc).toHaveBeenCalledTimes(1);
+    expect(here().path).toBe('/teams/tm1/pano');
+  });
+});

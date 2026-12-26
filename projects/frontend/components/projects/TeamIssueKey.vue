@@ -32,6 +32,7 @@
 
 <script setup>
 import { computed, ref, useId, watch } from 'vue';
+import { useServerWait } from '../../../../agentrq/frontend/src/composables/useServerWait';
 import { issueKeyOf, loadIssueKey, setIssueKey } from '../../composables/useIssueKey';
 import { KEY_PATTERN, projectProblem, suggestKey, typedKey } from '../../composables/useProjects';
 
@@ -48,8 +49,11 @@ const error = ref('');
 const issueKey = computed(() => (props.team ? issueKeyOf(props.team.id) : undefined));
 // Suggested from the name, until something is typed.
 watch(() => props.team?.name, (name) => { key.value = suggestKey(name); }, { immediate: true });
+// Tried again while the server is away, for the team on screen only.
+const { read, abandon } = useServerWait();
 watch(() => props.team?.id, (teamId) => {
-  if (teamId) loadIssueKey(teamId).catch(() => {});
+  abandon();
+  if (teamId) read(() => loadIssueKey(teamId)).catch(() => {});
 }, { immediate: true });
 
 function type(e) {

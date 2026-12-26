@@ -954,3 +954,83 @@ describe("the team's Skills page", () => {
     expect($('[data-test=tws-skill]')).toBe(null);
   });
 });
+
+// ---------------------------------------------------------------------------
+
+describe("the team's Skills page while the server is away", () => {
+  const AWAY = 'The server is not available right now. Trying again…';
+  const away = () => failure(503, 'server is busy');
+  // The first retry comes within a second.
+  const back = (check) => vi.waitFor(check, { timeout: 5000 });
+  const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+  const rows = [{ id: 'w1', name: 'api', sharedName: 'backend', teamWorkspaceId: 'tw1', owner: { userId: 'u1' } }];
+  const deploy = { id: 's1', name: 'deploy', description: 'Ship it.', fileCount: 1, totalBytes: 100 };
+  const files = [{ path: 'SKILL.md', sizeBytes: 100, version: 3 }, { path: 'run.sh', sizeBytes: 20, version: 1 }];
+  const open = () => mount(SkillsView, { path: '/teams/tm1/skills?workspace=backend' });
+  const page = () => text($('[data-test=team-workspace-skills]'));
+
+  beforeEach(() => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: rows });
+    api.listTeamWorkspaceSkills.mockResolvedValue({ skills: [deploy] });
+    api.getTeamWorkspaceSkill.mockResolvedValue({ skill: { ...deploy, files } });
+    api.getTeamWorkspaceSkillFile.mockImplementation((_t, _tw, _s, path) => Promise.resolve({ file: { path, content: `content of ${path}`, version: 1 } }));
+  });
+
+  it('reads the team workspaces, then their skills, by itself once the server is back', async () => {
+    api.fetchTeamWorkspaces.mockRejectedValueOnce(away());
+    api.listTeamWorkspaceSkills.mockRejectedValueOnce(away());
+    await open();
+
+    expect(page()).toBe(AWAY);
+    await back(() => expect(page()).toContain(AWAY));
+    expect($('[data-test=tws-empty]')).toBe(null);
+    await back(() => expect($$('[data-test=tws-row]')).toHaveLength(1));
+  });
+
+  it('opens a skill and its SKILL.md once the server is back, a reconnect in between or not', async () => {
+    await open();
+    api.getTeamWorkspaceSkill.mockRejectedValueOnce(away());
+    await click($('[data-test=tws-open]'));
+    expect(page()).toContain(AWAY);
+
+    // The stream opens again, and its read takes the place of the waiting one.
+    connected.value = true;
+    await settle();
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+
+    await back(() => expect($('[data-test=tws-content]')?.value).toBe('content of SKILL.md'));
+  });
+
+  it('reads a file by itself once the server is back, and drops it when another is opened', async () => {
+    await open();
+    await click($('[data-test=tws-open]'));
+    api.getTeamWorkspaceSkillFile.mockRejectedValueOnce(away());
+    await click($$('[data-test=tws-file-open]')[1]);
+    expect(page()).toContain(AWAY);
+
+    await back(() => expect($('[data-test=tws-content]')?.value).toBe('content of run.sh'));
+  });
+
+  it('asks for nothing more of a skill that was closed', async () => {
+    await open();
+    api.getTeamWorkspaceSkill.mockRejectedValue(away());
+    await click($('[data-test=tws-open]'));
+    await click($('[data-test=tws-back]'));
+    await longEnough();
+
+    expect(api.getTeamWorkspaceSkill).toHaveBeenCalledTimes(1);
+    expect(api.getTeamWorkspaceSkillFile).not.toHaveBeenCalled();
+  });
+
+  it('takes a refusal as the answer, asked for once', async () => {
+    api.listTeamWorkspaceSkills.mockRejectedValue(failure(404, 'not found'));
+    await open();
+    await longEnough();
+
+    expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(1);
+    expect($('[data-test=tws-list-error]')).not.toBe(null);
+  });
+});

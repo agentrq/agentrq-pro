@@ -20,7 +20,7 @@
 
     <div class="px-4 pb-10 min-w-0">
       <p v-if="error && !doc" data-test="team-pano-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
-      <p v-else-if="!doc" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
+      <p v-else-if="!doc" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading…' }}</p>
 
       <div v-else data-test="team-pano-layout" :data-enlarged="enlarged" class="grid gap-8 items-start" :class="layout">
         <article :class="[paper, color.card, color.body]" :style="{ '--pano-ink': color.inkHex, '--pano-tag': color.tagHex, '--pano-tag-ink': color.tagInkHex }" class="mt-3 px-6 @min-[40rem]:px-10 pt-10 pb-8 min-w-0">
@@ -62,6 +62,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { serverOrigin } from '../../../agentrq/frontend/src/api';
 import { getTeamPanoDoc, teamFileUrl } from '../api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { usePanoEnlarged, usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../../../agentrq/frontend/src/composables/usePano';
 import { renderMarkdown } from '../../../agentrq/frontend/src/utils/markdown';
 import { usePanoA2ui } from '../../../agentrq/frontend/src/composables/usePanoA2ui';
@@ -100,9 +101,13 @@ const bodyEl = ref(null);
 usePanoA2ui(() => bodyEl.value, () => ({ html: doc.value ? body.value : '', files: doc.value ? files.value : [], color: doc.value ? color.value : panoColor() }));
 const owner = computed(() => ({ userId: doc.value.ownerId, name: doc.value.ownerName || 'A teammate', picture: doc.value.ownerPicture }));
 
+// Tried again while the server is away; a newer read drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
 async function load() {
+  abandon();
   try {
-    doc.value = (await getTeamPanoDoc(teamId.value, docId)).doc;
+    doc.value = (await read(() => getTeamPanoDoc(teamId.value, docId))).doc;
     error.value = '';
   } catch (err) {
     // No longer shared, or you are no longer in the team: the team's Pano
@@ -117,7 +122,8 @@ async function load() {
 }
 
 onMounted(load);
-onWebMCPChange(load);
+// Not handed the read: a dropped one never ends, and would hold the next.
+onWebMCPChange(() => { load(); });
 
 const paper = 'pano-paper relative rounded-md border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_16px_32px_-16px_rgba(0,0,0,0.3)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.3),0_20px_40px_-16px_rgba(0,0,0,0.45)]';
 </script>

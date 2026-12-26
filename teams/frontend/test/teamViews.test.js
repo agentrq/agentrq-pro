@@ -1015,3 +1015,137 @@ describe('the invitation link', () => {
     expect(card().dataset.state).toBe('ready');
   });
 });
+
+// ---------------------------------------------------------------------------
+
+const AWAY = 'The server is not available right now. Trying again…';
+const away = () => fail(503, 'server is busy, try again shortly');
+// The first retry comes within a second.
+const back = (check) => vi.waitFor(check, { timeout: 5000 });
+const longEnough = () => new Promise((resolve) => setTimeout(resolve, 1200));
+
+describe('the team settings page while the server is away', () => {
+  it('reads the members and the team workspaces by itself once the server is back, claiming nothing meanwhile', async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    teamApi.fetchTeamWorkspaces.mockRejectedValueOnce(away());
+    await mount('/teams/tm1/settings', setup);
+
+    expect(text(d$('[data-test=team-settings-waiting]'))).toBe(AWAY);
+    expect(text(d$('[data-test=team-settings] h1 + p'))).toBe('Team settings');
+    expect(toasts()).toEqual([]);
+    await back(() => expect(d$$('[data-test=member-row]')).toHaveLength(3));
+    expect(d$('[data-test=team-settings-waiting]')).toBe(null);
+  });
+
+  it('says neither that no invitation waits nor that no workspace is shared until it knows', async () => {
+    await mount('/teams/tm1/settings?tab=invitations', (s) => { asTeam()(s); teamApi.listTeamInvitations.mockRejectedValue(away()); });
+    expect(d$('[data-test=invitations-empty]')).toBe(null);
+    app.unmount();
+    app = null;
+
+    await mount('/teams/tm1/settings?tab=workspaces', (s) => { asTeam()(s); teamApi.fetchTeamWorkspaces.mockRejectedValue(away()); });
+    expect(d$('[data-test=texts-empty]')).toBe(null);
+    expect(text(d$('[data-test=team-settings]'))).toContain(AWAY);
+  });
+
+  it('reads the activity by itself once the server is back', async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockRejectedValueOnce(away()).mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+
+    expect(text(d$('[data-test=team-settings] section'))).toBe(AWAY);
+    await back(() => expect(d$$('[data-test=activity-row]')).toHaveLength(1));
+  });
+
+  it("drops the team before's waiting reads when another team is opened", async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    await mount('/teams/tm1/settings', setup);
+    await router.push('/teams/tm2/settings');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.listTeamMembers.mock.calls.map(([id]) => id)).toEqual(['tm1', 'tm2']);
+  });
+
+  it("never shows the team before's history under another team's name", async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockRejectedValueOnce(away()).mockResolvedValue({ activities: activity(1) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    await router.push('/teams/tm2/settings?tab=members');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.fetchTeamActivities.mock.calls.map(([id]) => id)).toEqual(['tm1']);
+  });
+
+  it('keeps the buttons usable when the read after a conflict has to wait', async () => {
+    teamApi.revokeTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await click(d$('[data-test=invitation-revoke]'));
+
+    expect(d$('[data-test=invitation-revoke]').disabled).toBe(false);
+  });
+
+  it('asks for nothing more once the page is gone, as at a sign-out', async () => {
+    const setup = asTeam();
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await mount('/teams/tm1/settings', setup);
+    app.unmount();
+    app = null;
+    await longEnough();
+
+    expect(teamApi.listTeamMembers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the invitations inbox while the server is away', () => {
+  it('does not say there are none, and lists them by itself once the server is back', async () => {
+    teamApi.listMyInvitations.mockRejectedValueOnce(away()).mockResolvedValue({ invitations: inbox() });
+    await mount('/invitations');
+
+    expect(text(el)).toContain(AWAY);
+    expect($('[data-test=invitations-empty]')).toBe(null);
+    await back(() => expect($$('[data-test=invitation-card]')).toHaveLength(2));
+    expect(text(el)).not.toContain(AWAY);
+  });
+
+  it('takes an error as the answer, asked for once', async () => {
+    teamApi.listMyInvitations.mockRejectedValue(fail(500));
+    await mount('/invitations');
+    await longEnough();
+
+    expect(teamApi.listMyInvitations).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the invitation link while the server is away', () => {
+  const card = () => $('[data-test=accept-card]');
+  const preview = { teamId: 'tm1', teamName: 'Core', invitedByName: 'Ann', email: 'm***@acme.com', emailMatches: true };
+
+  it('does not offer a sign-in while it cannot say who is here, and reads the invitation once it can', async () => {
+    api.fetchUser.mockRejectedValueOnce(away()).mockResolvedValue(ME);
+    teamApi.previewInvitation.mockRejectedValueOnce(away()).mockResolvedValue(preview);
+    await mount('/invite#t1');
+
+    expect(card().dataset.state).toBe('loading');
+    expect(text(card())).toContain(AWAY);
+    await back(() => expect(card().dataset.state).toBe('ready'));
+    expect(teamApi.previewInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the waiting read when another link is opened', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    teamApi.previewInvitation.mockRejectedValueOnce(away()).mockResolvedValue(preview);
+    await mount('/invite#t1');
+    await router.push('/invite#t2');
+    await flush();
+    await longEnough();
+
+    expect(teamApi.previewInvitation.mock.calls).toEqual([['t1'], ['t2']]);
+    expect(card().dataset.state).toBe('ready');
+  });
+});

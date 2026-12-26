@@ -16,7 +16,7 @@
      a team workspace's settings, it shows that one and offers no other. -->
 <template>
   <section data-test="team-workspace-skills" class="space-y-5">
-    <p v-if="groups === null" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">Loading…</p>
+    <p v-if="groups === null" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">{{ groupsWaiting ? SERVER_AWAY : 'Loading…' }}</p>
     <p v-else-if="loadError" data-test="tws-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ loadError }}</p>
     <div v-else-if="!current" data-test="tws-none" class="p-6 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 text-center">
       <p class="text-[11px] font-bold text-gray-700 dark:text-zinc-200">No team workspaces yet.</p>
@@ -42,7 +42,7 @@
         <button type="button" data-test="tws-back" @click="closeSkill"
                 class="text-[9px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">← Team skills</button>
         <p v-if="skillError" data-test="tws-skill-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ skillError }}</p>
-        <p v-else-if="!skill" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
+        <p v-else-if="!skill" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ skillWaiting ? SERVER_AWAY : 'Loading…' }}</p>
         <template v-else>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0">
@@ -80,7 +80,7 @@
             </label>
             <input v-if="editor.isNew" v-model="editor.path" data-test="tws-new-path" type="text" placeholder="references/notes.md" autocomplete="off" spellcheck="false"
                    class="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-sm text-gray-900 dark:text-zinc-100 placeholder-gray-300 dark:placeholder-zinc-600 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
-            <p v-if="editor.loading" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
+            <p v-if="editor.loading" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ fileWaiting ? SERVER_AWAY : 'Loading…' }}</p>
             <textarea v-else id="tws-file-content" v-model="editor.content" data-test="tws-content" rows="16" spellcheck="false"
                       class="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500"></textarea>
             <div v-if="editor.error" data-test="tws-save-error" role="alert" class="flex flex-wrap items-center gap-3 text-[11px] font-bold text-red-600 dark:text-red-400">
@@ -132,7 +132,7 @@
         <SkillImportForm :key="current.id" :run="runImport" test-prefix="tws" overwrite-label="Overwrite team skills of the same name"
                          @imported="loadSkills({ quiet: true })" />
 
-        <p v-if="skills === null" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">Loading skills…</p>
+        <p v-if="skills === null" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">{{ listWaiting ? SERVER_AWAY : 'Loading skills…' }}</p>
         <p v-else-if="listError" data-test="tws-list-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ listError }}</p>
         <div v-else-if="skills.length === 0" data-test="tws-empty" class="p-6 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 text-center">
           <p class="text-[11px] font-bold text-gray-700 dark:text-zinc-200">No team skills yet.</p>
@@ -170,6 +170,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
 import { useEventBus } from '../../../agentrq/frontend/src/useEventBus';
 import { useStreamReconnect } from '../../../agentrq/frontend/src/composables/useStreamReconnect';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 
 const props = defineProps({
   // The one team workspace to show; else the route's ?workspace=, with a picker.
@@ -208,10 +209,19 @@ function pick(id) {
   if (g) router.replace({ path: route.path, query: { ...route.query, workspace: g.name } });
 }
 
+// Each read is tried again while the server is away; a newer one drops the one
+// waiting. What a read asks for is taken before it, as the page may move on.
+const { read: readGroups, abandon: abandonGroups, waiting: groupsWaiting } = useServerWait();
+const { read: readList, abandon: abandonList, waiting: listWaiting } = useServerWait();
+const { read: readSkill, abandon: abandonSkill, waiting: skillWaiting } = useServerWait();
+const { read: readFile, abandon: abandonFile, waiting: fileWaiting } = useServerWait();
+
 async function loadGroups() {
+  const team = teamId.value;
+  abandonGroups();
   loadError.value = '';
   try {
-    groups.value = teamWorkspacesOf((await fetchTeamWorkspaces(teamId.value))?.workspaces || []);
+    groups.value = teamWorkspacesOf((await readGroups(() => fetchTeamWorkspaces(team)))?.workspaces || []);
   } catch (err) {
     if (lostTeam(err)) return leaveTeam();
     groups.value = [];
@@ -223,19 +233,18 @@ async function loadGroups() {
 // ── Its skills ──────────────────────────────────────────────────────────────
 const skills = ref(null);
 const listError = ref('');
-let listSeq = 0;
 
 async function loadSkills({ quiet = false } = {}) {
-  const mine = ++listSeq;
+  const team = teamId.value;
   const tw = current.value;
+  abandonList();
   if (!tw) return;
   if (!quiet) skills.value = null;
   listError.value = '';
   try {
-    const res = await listTeamWorkspaceSkills(teamId.value, tw.id);
-    if (mine === listSeq) skills.value = res?.skills || [];
+    const res = await readList(() => listTeamWorkspaceSkills(team, tw.id));
+    skills.value = res?.skills || [];
   } catch (err) {
-    if (mine !== listSeq) return;
     skills.value = [];
     listError.value = err.message;
   }
@@ -261,7 +270,8 @@ async function create() {
     notifySuccess(`Created ${res?.skill?.name || 'the skill'} in ${current.value.name}`);
     creating.value = false;
     newContent.value = TEMPLATE;
-    await loadSkills({ quiet: true });
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    loadSkills({ quiet: true });
     if (res?.skill?.id) openSkill(res.skill.id);
   } catch (err) {
     createError.value = err.message;
@@ -291,17 +301,24 @@ const files = computed(() => [...(skill.value?.files || [])].sort((a, b) => {
 }));
 const dirty = computed(() => !!editor.value && editor.value.content !== editor.value.original);
 
-// Reads overlap (a change, the stream reopening): only the latest may write.
-let skillSeq = 0;
+// Reads overlap (a change, the stream reopening): a newer one drops the older.
+// Set until the skill just opened has been read, by whichever read brings it:
+// then its SKILL.md opens.
+let opening = false;
 
 async function loadSkill() {
-  const mine = ++skillSeq;
+  abandonSkill();
   skillError.value = '';
   try {
-    const res = await getTeamWorkspaceSkill(teamId.value, current.value.id, openId.value);
-    if (mine === skillSeq) skill.value = res?.skill || null;
+    const at = [teamId.value, current.value.id, openId.value];
+    const res = await readSkill(() => getTeamWorkspaceSkill(...at));
+    skill.value = res?.skill || null;
+    if (opening && skill.value) {
+      opening = false;
+      openFile(SKILL_FILE);
+    }
   } catch (err) {
-    if (mine === skillSeq) skillError.value = err.message;
+    skillError.value = err.message;
   }
 }
 
@@ -309,12 +326,19 @@ function openSkill(id) {
   openId.value = String(id);
   skill.value = null;
   editor.value = null;
-  return loadSkill().then(() => {
-    if (skill.value) openFile(SKILL_FILE);
-  });
+  opening = true;
+  return loadSkill();
+}
+
+// Nothing of the skill that was open is waited for any more.
+function dropSkillReads() {
+  opening = false;
+  abandonSkill();
+  abandonFile();
 }
 
 function closeSkill() {
+  dropSkillReads();
   openId.value = '';
   skill.value = null;
   editor.value = null;
@@ -328,8 +352,10 @@ async function openFile(path, { force = false } = {}) {
     return;
   }
   editor.value = { path, content: '', original: '', version: undefined, isNew: false, loading: true, saving: false, error: '', stale: false };
+  abandonFile();
   try {
-    const res = await getTeamWorkspaceSkillFile(teamId.value, current.value.id, openId.value, path);
+    const at = [teamId.value, current.value.id, openId.value, path];
+    const res = await readFile(() => getTeamWorkspaceSkillFile(...at));
     if (editor.value?.path !== path) return;
     const content = res?.file?.content ?? '';
     editor.value = { ...editor.value, content, original: content, version: res?.file?.version, loading: false };
@@ -339,6 +365,7 @@ async function openFile(path, { force = false } = {}) {
 }
 
 function newFile() {
+  abandonFile();
   editor.value = { path: '', content: '', original: '', version: undefined, isNew: true, loading: false, saving: false, error: '', stale: false };
 }
 
@@ -420,6 +447,8 @@ watch(teamId, async () => {
 }, { immediate: true });
 // Another team workspace: its list, with nothing open.
 watch(() => current.value?.id, (id) => {
+  dropSkillReads();
+  abandonList();
   openId.value = '';
   skill.value = null;
   editor.value = null;

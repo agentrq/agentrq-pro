@@ -8,6 +8,7 @@ import { API_BASE_URL, apiFetch } from '../../agentrq/frontend/src/api'
 
 export async function fetchOrganization() {
   const res = await apiFetch(`${API_BASE_URL}/organization`)
-  if (!res.ok) throw new Error('Failed to load your organization')
+  // With its status: the page tries again only while the server is away.
+  if (!res.ok) throw Object.assign(new Error('Failed to load your organization'), { status: res.status })
   return (await res.json()).organization
 }

@@ -26,7 +26,11 @@
       <button type="button" class="shrink-0 font-semibold underline underline-offset-2" data-test="issues-reload" @click="reload">Reload</button>
     </div>
 
-    <LoadingState v-if="loading" class="py-16" />
+    <!-- A list is up while the server is away: its rows may not match the
+         filters yet. -->
+    <p v-if="waiting && !loading" role="status" class="flex items-center px-3 h-9 rounded-md bg-gray-100 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100" data-test="issues-waiting">{{ SERVER_AWAY }}</p>
+
+    <LoadingState v-if="loading" class="py-16" :label="waiting ? SERVER_AWAY : undefined" />
     <div v-else-if="failed" class="py-16 flex flex-col items-center text-center" data-test="issues-failed">
       <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200">The issues didn't load</p>
       <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">{{ failed }}</p>
@@ -49,6 +53,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import LoadingState from '../../../../agentrq/frontend/src/components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../../../../agentrq/frontend/src/composables/useServerWait';
 import PageActionButton from '../../../../agentrq/frontend/src/components/PageActionButton.vue';
 import IssueBoard from './IssueBoard.vue';
 import IssueList from './IssueList.vue';
@@ -109,27 +114,27 @@ watch(view, (v) => {
   }
 });
 
-// Reads overlap (typing, a teammate's change): only the latest may write.
-let latest = 0;
+// Tried again while the server is away. Reads overlap (typing, a teammate's
+// change): a newer one drops the older, so only the latest writes.
+const { read, abandon, waiting } = useServerWait();
+
 async function load({ quiet = false } = {}) {
-  const id = ++latest;
+  abandon();
   if (!quiet) loading.value = true;
   try {
-    const rows = await loadAllIssues(api, props.teamId, issueQuery({
+    const rows = await read(() => loadAllIssues(api, props.teamId, issueQuery({
       projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, blocked: blocked.value, q: query.value,
-    }));
-    if (id !== latest) return;
+    })));
     // A row the tab saved since this read left is newer than the read's.
     const held = new Map(issues.value.map((i) => [i.id, i]));
     issues.value = rows.map((r) => (held.get(r.id)?.version > r.version ? held.get(r.id) : r));
     failed.value = '';
   } catch (err) {
-    if (id !== latest) return;
     // A list on screen stays; a first read that failed says so, with Try again.
     if (quiet && !failed.value) notifyError(issueProblem(err));
     else failed.value = issueProblem(err);
   } finally {
-    if (id === latest) loading.value = false;
+    loading.value = false;
   }
 }
 

@@ -17,7 +17,9 @@
      each from one team at most. -->
 <template>
   <div data-test="workspace-sharing">
-    <p v-if="rows.length === 0 && !loading" data-test="sharing-empty" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
+    <!-- Which are shared is not known while the server is away: no switch says. -->
+    <p v-if="waiting" role="status" data-test="sharing-waiting" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">{{ SERVER_AWAY }}</p>
+    <p v-else-if="rows.length === 0 && !loading" data-test="sharing-empty" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
       <template v-if="workspaceId">You are not in a team yet. <router-link to="/team/new" class="font-semibold underline text-gray-900 dark:text-white">Create one</router-link> or accept an invitation to share this workspace.</template>
       <template v-else>You have no workspaces to share.</template>
     </p>
@@ -86,6 +88,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import ToggleSwitch from '../../../agentrq/frontend/src/components/ToggleSwitch.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { listWorkspaceShares, shareWorkspace, unshareWorkspace } from '../api';
 import { useTeamStore } from '../teamStore';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
@@ -197,27 +200,36 @@ function row(ws, t) {
   };
 }
 
-async function load() {
-  loading.value = true;
+/** What `workspaceId` is shared with, or which of yours `teamId` sees. */
+async function fetchShares(workspaceId, teamId) {
   const next = new Set();
   const nextParts = new Map();
-  try {
-    if (props.workspaceId) {
-      const res = await listWorkspaceShares(props.workspaceId);
-      for (const s of res?.shares || []) {
-        next.add(keyOf(props.workspaceId, s.teamId));
-        nextParts.set(keyOf(props.workspaceId, s.teamId), partsOf(s));
-      }
-    } else {
-      if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
-      // Yours among the team's shared workspaces are the ones shared.
-      const mine = new Set(workspaceStore.workspaces.map((w) => String(w.id)));
-      for (const w of await teamStore.loadWorkspaces(props.teamId)) {
-        if (mine.has(String(w.id))) next.add(keyOf(w.id, props.teamId));
-      }
+  if (workspaceId) {
+    const res = await listWorkspaceShares(workspaceId);
+    for (const s of res?.shares || []) {
+      next.add(keyOf(workspaceId, s.teamId));
+      nextParts.set(keyOf(workspaceId, s.teamId), partsOf(s));
     }
-    shared.value = next;
-    parts.value = nextParts;
+  } else {
+    if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces({ rethrow: true });
+    // Yours among the team's shared workspaces are the ones shared.
+    const mine = new Set(workspaceStore.workspaces.map((w) => String(w.id)));
+    for (const w of await teamStore.loadWorkspaces(teamId)) {
+      if (mine.has(String(w.id))) next.add(keyOf(w.id, teamId));
+    }
+  }
+  return [next, nextParts];
+}
+
+// Tried again while the server is away; a newer read drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
+async function load() {
+  const { workspaceId, teamId } = props;
+  abandon();
+  loading.value = true;
+  try {
+    [shared.value, parts.value] = await read(() => fetchShares(workspaceId, teamId));
   } catch (err) {
     notifyError(err.message);
   } finally {
@@ -238,7 +250,8 @@ async function change(row, work, done) {
     done(res);
     emit('changed');
   } catch (err) {
-    if (await changeFailed(err, row.teamId) === 'conflict') await load();
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    if (await changeFailed(err, row.teamId) === 'conflict') load();
   } finally {
     const next = new Set(pending.value);
     next.delete(row.key);

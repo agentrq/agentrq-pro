@@ -69,7 +69,7 @@
         <button type="button" @click="load" class="text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Try again</button>
       </template>
 
-      <p v-else class="text-sm text-gray-500 dark:text-zinc-400">Reading the invitation…</p>
+      <p v-else class="text-sm text-gray-500 dark:text-zinc-400">{{ waiting ? SERVER_AWAY : 'Reading the invitation…' }}</p>
     </div>
   </div>
 </template>
@@ -79,6 +79,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { BUTTON_ROW, CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchUser } from '../../../agentrq/frontend/src/api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { acceptInvitation, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { invitationState, joinedHome } from '../useTeamMode';
@@ -124,17 +125,22 @@ const state = computed(() => {
 // Both through the router, so a server under a base path keeps it.
 const signInHref = computed(() => router.resolve({ path: '/login', query: { redirect_url: router.resolve('/invite').href } }).href);
 
+// Tried again while the server is away: another link drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
 async function load() {
+  abandon();
   err.value = null;
   preview.value = null;
   try {
-    signedIn.value = !!(await fetchUser());
+    signedIn.value = !!(await read(() => fetchUser()));
   } catch {
     signedIn.value = false;
   }
   if (!signedIn.value || !token.value) return;
   try {
-    preview.value = await previewInvitation(token.value);
+    // A POST so the token is in no log, but a read: safe to ask again.
+    preview.value = await read(() => previewInvitation(token.value));
   } catch (e) {
     err.value = e;
   }

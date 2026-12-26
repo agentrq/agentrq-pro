@@ -14,7 +14,7 @@
     </div>
 
     <div class="px-4 pb-10">
-      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading the Pano…</p>
+      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading the Pano…' }}</p>
       <p v-else-if="!docs.length" data-test="team-pano-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">
         Nothing shared yet. A member shares one of their docs from its page on their Pano.
       </p>
@@ -46,6 +46,7 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
 import { listTeamPanoDocs } from '../api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { panoAssignees, panoColor, panoTilt, timeAgo } from '../../../agentrq/frontend/src/composables/usePano';
 import { renderMarkdown } from '../../../agentrq/frontend/src/utils/markdown';
 import { lostTeam, useTeamMode } from '../useTeamMode';
@@ -63,11 +64,16 @@ const loading = ref(true);
 /** The doc's owner, as OwnerAvatar takes one. */
 const ownerOf = (doc) => ({ userId: doc.ownerId, name: doc.ownerName || 'A teammate', picture: doc.ownerPicture });
 
+// Tried again while the server is away; a newer read, or another team's,
+// drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+
 // Quietly, without the loading state, once the page is up.
 async function load({ quiet = false } = {}) {
+  abandon();
   if (!quiet) loading.value = true;
   try {
-    docs.value = (await listTeamPanoDocs(teamId.value))?.docs || [];
+    docs.value = (await read(() => listTeamPanoDocs(teamId.value)))?.docs || [];
   } catch (err) {
     if (lostTeam(err)) leaveTeam();
     else notifyError(err.message);
@@ -79,5 +85,7 @@ async function load({ quiet = false } = {}) {
 onMounted(load);
 // Picking another team in the switch changes only the query.
 watch(teamId, (id) => { if (id) load(); });
-onWebMCPChange(() => load({ quiet: true }));
+// Not handed the read: it waits for what it is handed, and a dropped read
+// never ends, so no later change would be read.
+onWebMCPChange(() => { load({ quiet: true }); });
 </script>

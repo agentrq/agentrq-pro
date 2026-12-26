@@ -16,7 +16,7 @@
       <h1 class="flex text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight min-w-0">
         <TeamNameEditor :team="team" input-class="text-lg md:text-2xl h-9 font-black" />
       </h1>
-      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</p>
+      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings<span v-if="!waiting"> · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</span></p>
       <component :is="part" v-for="(part, i) in addOnParts" :key="i" :team="team" />
     </div>
 
@@ -28,6 +28,8 @@
 
         <div class="flex-1 min-w-0">
           <div role="tabpanel" :aria-labelledby="`settings-tab-${tab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
+            <p v-if="waiting" role="status" data-test="team-settings-waiting" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
+
             <!-- Members: anyone removes anyone else. -->
             <section v-if="tab === 'members'" class="space-y-5">
               <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
@@ -57,8 +59,8 @@
                 </div>
                 <p v-if="inviteErr" data-test="invite-error" role="alert" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ inviteErr }}</p>
               </form>
-              <p v-if="invitations.length === 0" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
-              <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800">
+              <p v-if="invitations.length === 0 && !waiting" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
+              <ul v-else-if="invitations.length" class="divide-y divide-gray-100 dark:divide-zinc-800">
                 <li v-for="i in invitations" :key="i.id" data-test="invitation-row" class="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
                   <div class="flex-1 min-w-0">
                     <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ i.email }}</p>
@@ -74,7 +76,7 @@
 
             <!-- Activity: every change to the team, newest first. -->
             <section v-else-if="tab === 'activity'">
-              <p v-if="activities === null" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
+              <p v-if="activities === null" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waitingActivity ? SERVER_AWAY : 'Loading…' }}</p>
               <p v-else-if="activities.length === 0" data-test="activity-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">Nothing yet.</p>
               <ol v-else class="space-y-3">
                 <li v-for="a in activities" :key="a.id" data-test="activity-row" class="flex items-start gap-2.5">
@@ -94,10 +96,11 @@
             <!-- Your workspaces, each with a switch for this team. -->
             <section v-else-if="tab === 'workspaces'" class="space-y-3">
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Teammates in {{ team?.name }} see the workspaces you share here, and their tasks, read-only.</p>
-              <WorkspaceSharing :team-id="teamId" @changed="store.loadWorkspaces(teamId)" />
+              <WorkspaceSharing :team-id="teamId" @changed="loadTeamWorkspaces()" />
               <h4 class="pt-4 text-sm font-bold text-gray-900 dark:text-zinc-100">Team workspaces</h4>
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Each one's settings: the mission and self-learning strategy it gives the agents of the workspaces shared into it, and where its skills are pushed.</p>
-              <p v-if="teamWorkspaces.length === 0" data-test="texts-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No workspace is shared with the team yet.</p>
+              <p v-if="waitingWorkspaces && teamWorkspaces.length === 0" class="text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
+              <p v-else-if="teamWorkspaces.length === 0" data-test="texts-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No workspace is shared with the team yet.</p>
               <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800 border border-gray-100 dark:border-zinc-800 rounded-sm">
                 <li v-for="tw in teamWorkspaces" :key="tw.id">
                   <router-link :to="teamWorkspaceSettings(teamId, tw.id)" data-test="team-workspace"
@@ -151,6 +154,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchUser } from '../../../agentrq/frontend/src/api';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
 import { rememberTeam, useTeamStore } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
@@ -215,12 +219,28 @@ const isMe = (m) => String(m.userId) === String(me.value?.id);
 
 const select = (id) => router.replace(teamSettings(teamId.value, id));
 
+// The page's reads are tried again while the server is away; a newer one, or
+// another team's, drops the one waiting.
+const { read, abandon, waiting } = useServerWait();
+const { read: readActivity, abandon: abandonActivity, waiting: waitingActivity } = useServerWait();
+const { read: readWorkspaces, abandon: abandonWorkspaces, waiting: waitingWorkspaces } = useServerWait();
+
+// The team workspaces the Workspaces tab links to.
+function loadTeamWorkspaces() {
+  const id = teamId.value;
+  abandonWorkspaces();
+  return readWorkspaces(() => store.loadWorkspaces(id)).catch(() => {});
+}
+
 // The lists, read together, each also saying the version the team is at.
 async function load() {
   const id = teamId.value;
+  abandon();
   try {
-    me.value ??= await fetchUser();
-    const [m, i] = await Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
+    const [m, i] = await read(async () => {
+      me.value ??= await fetchUser();
+      return Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
+    });
     members.value = m?.members || [];
     invitations.value = i?.invitations || [];
     store.setVersion(id, i?.version ?? m?.version);
@@ -231,11 +251,15 @@ async function load() {
 }
 
 async function loadActivity(more = false) {
+  const id = teamId.value;
+  if (!more) abandonActivity();
   loadingActivity.value = true;
   try {
     // "Show older" is there only under a full page, so there is a last one.
     const before = more ? activities.value.at(-1).id : '';
-    const res = await fetchTeamActivities(teamId.value, { limit: ACTIVITY_PAGE, before });
+    const fetch = () => fetchTeamActivities(id, { limit: ACTIVITY_PAGE, before });
+    // A later page has its button to try again with.
+    const res = await (more ? fetch() : readActivity(fetch));
     const page = res?.activities || [];
     activities.value = more ? [...activities.value, ...page] : page;
     moreActivity.value = page.length === ACTIVITY_PAGE;
@@ -259,7 +283,8 @@ async function change(work, done) {
     await done?.(res);
     return true;
   } catch (err) {
-    if (await changeFailed(err) === 'conflict') await load();
+    // Not waited for: a newer read drops it, and the rest of this with it.
+    if (await changeFailed(err) === 'conflict') load();
     return false;
   } finally {
     busy.value = false;
@@ -280,7 +305,7 @@ async function send(email) {
   } catch (err) {
     if (isVersionConflict(err)) {
       await changeFailed(err);
-      await load();
+      load();
     } else {
       inviteErr.value = inviteError(err);
     }
@@ -334,10 +359,12 @@ const destroy = () => goodbye((v) => deleteTeam(teamId.value, v), `${team.value?
 // Opened, or moved to another team: read it. Each tab's own list when shown.
 watch(teamId, (id) => {
   if (!id) return;
+  // The team before's history may still be waiting for the server.
+  abandonActivity();
   activities.value = null;
+  loadingActivity.value = false;
   load();
-  // The team workspaces the Workspaces tab links to.
-  store.loadWorkspaces(id).catch(() => {});
+  loadTeamWorkspaces();
 }, { immediate: true });
 watch(tab, (t, before) => {
   if (t === 'activity' && before !== 'activity') loadActivity();

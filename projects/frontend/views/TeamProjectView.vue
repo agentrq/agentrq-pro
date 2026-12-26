@@ -12,7 +12,7 @@
      moving an issue, shows as it is made. -->
 <template>
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-project">
-    <LoadingState v-if="loading" class="py-20" />
+    <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <!-- The read failed, which says nothing about the project: try again. -->
     <div v-else-if="failed" class="px-4 py-20 flex flex-col items-center text-center" data-test="project-failed">
@@ -198,6 +198,7 @@ import { useRoute, useRouter } from 'vue-router';
 import * as api from '../api';
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import MarkdownBody from '../../../agentrq/frontend/src/components/MarkdownBody.vue';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import IssuesTab from '../components/projects/IssuesTab.vue';
@@ -287,18 +288,19 @@ const deleteMessage = computed(() => {
   return `Delete ${project.value.name} for the whole team? ${goes} go with it.${archived.value ? '' : ' Archiving keeps it, out of the way.'}`;
 });
 
-// Reads overlap (a teammate's change while the first is out): only the latest may write.
-let latest = 0;
+// Tried again while the server is away. Reads overlap (a teammate's change
+// while the first is out): a newer one drops the older, so only the latest writes.
+const { read, abandon, waiting } = useServerWait();
+
 async function load({ quiet = false } = {}) {
-  const id = ++latest;
+  abandon();
   if (!quiet) loading.value = true;
   try {
-    const [detail, roster, user] = await Promise.all([
+    const [detail, roster, user] = await read(() => Promise.all([
       api.getProject(teamId.value, projectId),
       api.listTeamMembers(teamId.value),
       api.fetchUser(),
-    ]);
-    if (id !== latest) return;
+    ]));
     // A read that left before this page's own save answered is older than
     // what the page holds: its version would make the next change a conflict.
     if (!project.value || project.value.id !== detail.project.id || detail.project.version >= project.value.version) project.value = detail.project;
@@ -310,14 +312,13 @@ async function load({ quiet = false } = {}) {
     conflict.value = false;
     failed.value = '';
   } catch (err) {
-    if (id !== latest) return;
     // The project is gone, or not this team's (404), the team's too: the page
     // says so, and the Projects page it links back to finds out which.
     if (err.status === 404) project.value = null;
     else if (project.value) notifyError(err.message);
     else failed.value = projectProblem(err);
   } finally {
-    if (id === latest) loading.value = false;
+    loading.value = false;
   }
 }
 
