@@ -506,13 +506,10 @@ func (c *controller) sweep(ctx context.Context) {
 		}
 		c.checks.sweep(c.now())
 		c.limiter.sweep(c.now())
-		// Followed first: a reset workspace's webhooks, still under its
-		// former id, would be deleted as a deleted one's.
-		err := c.followResets(ctx)
-		if err == nil {
-			err = c.deleteOrphans(ctx)
+		if err := c.followResets(ctx); err != nil && ctx.Err() == nil {
+			zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
 		}
-		if err != nil && ctx.Err() == nil {
+		if err := c.deleteOrphans(ctx); err != nil && ctx.Err() == nil {
 			zlog.Error().Err(err).Msg("[webhook] failed to delete the webhooks of deleted workspaces")
 		}
 		if !c.sleep(ctx, sweepEvery) {
@@ -524,7 +521,8 @@ func (c *controller) sweep(ctx context.Context) {
 // deleteOrphans removes the webhooks of workspaces that are gone, with their
 // logs, once they have had no delivery for as long as a delivery is retried:
 // one still being retried needs its webhook. A workspace's delete leaves its
-// webhooks, so they are sent the workspace.deleted event.
+// webhooks, so they are sent the workspace.deleted event. One that is gone
+// because its id was reset is moved instead.
 func (c *controller) deleteOrphans(ctx context.Context) error {
 	ids, err := c.repo.QuietWorkspaces(ctx, c.now().Add(-disableAfter))
 	if err != nil {
@@ -536,6 +534,19 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			continue
+		}
+		// Read once it is known gone: a reset is logged as it is made, so
+		// none, from an instance without the add-on either, is missed.
+		resets, err := c.host.WorkspaceIDResets(ctx, time.Time{})
+		if err != nil {
+			return err
+		}
+		if now := latest(nextIDs(resets), id); now != id {
+			if _, err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+				return err
+			}
+			c.cache.forget(now)
 			continue
 		}
 		if err := c.repo.DeleteWorkspaceWebhooks(ctx, id); err != nil {

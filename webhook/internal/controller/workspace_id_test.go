@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,33 +154,36 @@ func (f fixture) workspaceOf(t *testing.T, id int64) int64 {
 }
 
 // A workspace reset where no hook ran, by a server without the add-on, keeps
-// its webhooks: the sweep moves them, however long ago it was, and deletes
-// none while it cannot.
-func TestAResetNoHookSawIsFollowedBeforeTheSweepDeletes(t *testing.T) {
-	f, ctx := setup(t), context.Background()
-	w := f.create(t, "https://a.io", "*")
-	f.host.set(func(h *host) { reset(h, wsID, newWS) })
-	f.clock.add(disableAfter + 30*24*time.Hour)
-	f.c.sleep = func(context.Context, time.Duration) bool { return false }
-	for name, fail := range map[string]func(err error){
-		"reading the resets":    func(err error) { f.host.set(func(h *host) { h.resetsErr = err }) },
-		"reading the webhooks'": func(err error) { f.repo.failOn("WebhookWorkspaces", err) },
-		"moving them":           func(err error) { f.repo.failOn("MoveWorkspaceWebhooks", err) },
+// its webhooks: the sweep moves them, however long ago it was, and never
+// deletes them, whatever fails.
+func TestAResetNoHookSawIsFollowedByTheSweep(t *testing.T) {
+	for name, fail := range map[string]func(f fixture){
+		"nothing":               func(fixture) {},
+		"reading the resets":    func(f fixture) { f.host.set(func(h *host) { h.resetsErr = errDown }) },
+		"reading the webhooks'": func(f fixture) { f.repo.failOn("WebhookWorkspaces", errDown) },
+		"moving them":           func(f fixture) { f.repo.failOn("MoveWorkspaceWebhooks", errDown) },
 	} {
-		fail(errDown)
-		f.c.sweep(ctx)
-		if err := f.c.followResets(ctx); !errors.Is(err, errDown) {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) { reset(h, wsID, newWS) })
+		f.clock.add(disableAfter + 30*24*time.Hour)
+		f.c.sleep = func(context.Context, time.Duration) bool { return false }
+		fail(f)
+		if err := f.c.followResets(ctx); (name == "nothing") != (err == nil) || err != nil && !errors.Is(err, errDown) {
 			t.Errorf("%s: err = %v", name, err)
 		}
-		if got := f.workspaceOf(t, w.ID); got != wsID {
-			t.Errorf("%s: the webhook is in %d", name, got)
+		// Put back, for the sweep to follow or to leave.
+		if err := repository.MoveWorkspaceID(f.repo.db, owner, newWS, wsID); err != nil {
+			t.Fatal(err)
 		}
-		fail(nil)
-	}
-	f.c.sweep(ctx)
-	list, err := f.c.List(ctx, owner, newWS)
-	if err != nil || len(list) != 1 || list[0].ID != w.ID {
-		t.Errorf("after the sweep the owner sees %+v (%v)", list, err)
+		f.c.sweep(ctx)
+		want := newWS
+		if name == "reading the resets" || name == "moving them" {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want {
+			t.Errorf("%s: the webhook is in %d, want %d", name, got, want)
+		}
 	}
 }
 
@@ -272,23 +276,124 @@ func TestResetsListedOutOfOrderAreFollowed(t *testing.T) {
 }
 
 // A webhook turned off by a delivery during which its workspace was reset is
-// still its owner's to hear of; one that cannot be read again is not sent.
+// still its owner's to hear of, moved by the reset's hook or not yet.
 func TestAWebhookTurnedOffDuringAResetIsEmailed(t *testing.T) {
-	for _, down := range []bool{false, true} {
+	for name, c := range map[string]struct{ moved, down bool }{
+		"moved": {moved: true}, "not yet moved": {}, "the resets down": {down: true},
+	} {
 		f, ctx := setup(t), context.Background()
 		w := f.create(t, "https://a.io", "*")
-		f.host.set(func(h *host) { reset(h, wsID, newWS) })
 		old := f.webhook(t, w.ID)
-		if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newWS); err != nil {
-			t.Fatal(err)
-		}
-		if down {
-			f.repo.failOn("GetWebhookByID", errDown)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if c.down {
+				h.resetsErr = errDown
+			}
+		})
+		if c.moved {
+			if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newWS); err != nil {
+				t.Fatal(err)
+			}
 		}
 		f.c.notifyDisabled(ctx, old, 500)
 		sent := f.host.sent()
-		if down && len(sent) != 0 || !down && (len(sent) != 1 || !strings.Contains(sent[0].body, "/workspaces/"+idString(newWS)+"/")) {
-			t.Errorf("down %v: emailed %+v", down, sent)
+		if c.down && len(sent) != 0 || !c.down && (len(sent) != 1 || !strings.Contains(sent[0].body, "/workspaces/"+idString(newWS)+"/")) {
+			t.Errorf("%s: emailed %+v", name, sent)
+		}
+	}
+}
+
+// The sweep moves, and does not delete, the webhooks of a workspace reset
+// after it read the reset log, by an instance without the add-on.
+func TestTheSweepMovesAWorkspaceResetUnderIt(t *testing.T) {
+	for name, c := range map[string]struct{ resets, move error }{
+		"moved": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.clock.add(disableAfter + time.Hour)
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			h.resetsErr = c.resets
+		})
+		if err := f.c.deleteOrphans(ctx); !errors.Is(err, cmp.Or(c.resets, c.move)) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		want := newWS
+		if c.resets != nil || c.move != nil {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want {
+			t.Errorf("%s: the webhook is in %d, want %d", name, got, want)
+		}
+	}
+}
+
+// An instance without the add-on resets a workspace while this one runs: the
+// first event at the new id, the workspace's or a fork's, finds the webhooks.
+func TestAnEventAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
+	for name, c := range map[string]struct {
+		in   int64
+		move error
+	}{"the workspace's": {in: newWS}, "a fork's": {in: forkID}, "the move failing": {in: newWS, move: errDown}} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, otherWS, newerWS) // another's, with no webhook
+			reset(h, wsID, newWS)
+			h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: newWS}
+		})
+		err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: c.in})
+		if !errors.Is(err, c.move) || (err == nil) != (c.move == nil) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); c.move == nil && (data == nil || data["workspaceId"] != idString(newWS)) {
+			t.Errorf("%s: queued %v", name, data)
+		}
+	}
+}
+
+// A workspace's own event from before a reset, matched from the cache by its
+// former id, still carries the workspace.
+func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
+	for name, down := range map[string]bool{"read": false, "the resets down": true} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		ev := addon.Event{Type: "workspace.updated", WorkspaceID: wsID, Resource: "workspace", ResourceID: wsID}
+		// The server's Snapshot, which has nothing for an id that is gone.
+		f.c.host.Snapshot = func(_ context.Context, e addon.Event) (string, any, error) {
+			f.host.mu.Lock()
+			defer f.host.mu.Unlock()
+			if _, ok := f.host.workspaces[e.ResourceID]; !ok {
+				return "", nil, nil
+			}
+			return "workspace", map[string]any{"id": idString(e.ResourceID)}, nil
+		}
+		if err := f.c.dispatch(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+		f.queued(t)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if down {
+				h.resetsErr = errDown
+			}
+		})
+		err := f.c.dispatch(ctx, ev)
+		if down {
+			if !errors.Is(err, errDown) {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
+		if ws, _ := data["workspace"].(map[string]any); ws == nil || ws["id"] != idString(newWS) {
+			t.Errorf("%s: queued %v", name, data)
 		}
 	}
 }

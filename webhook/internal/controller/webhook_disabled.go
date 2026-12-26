@@ -39,11 +39,13 @@ const SettingsTab = "addon-webhook-webhooks"
 func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook, status int16) {
 	ws, err := c.host.Workspace(ctx, w.WorkspaceID)
 	if isNotFound(err) {
-		// Its id may have been reset while the delivery was being sent.
-		if now, readErr := c.repo.GetWebhookByID(ctx, w.ID); readErr == nil {
-			w = now
-			ws, err = c.host.Workspace(ctx, w.WorkspaceID)
+		// Its id may have been reset while the delivery was being sent. With
+		// the log unread the id stays, and the workspace not found.
+		resets, readErr := c.resets(ctx)
+		if readErr != nil {
+			zlog.Error().Err(readErr).Int64("webhookID", w.ID).Msg("[webhook] failed to read the workspace id resets")
 		}
+		ws, err = c.host.Workspace(ctx, latest(nextIDs(resets), w.WorkspaceID))
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", w.WorkspaceID).Msg("[webhook] failed to get the workspace of a turned off webhook")

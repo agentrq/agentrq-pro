@@ -34,9 +34,11 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A reset no hook saw is caught up on** (`followResets`): one made by a
   server without the add-on built in, an older version included. It reads the
   whole reset log at each start, before the first event, and before every
-  sweep, which would otherwise delete those webhooks as a deleted
-  workspace's: a sweep that cannot follow deletes none. A webhook saved while
-  its workspace was reset is moved as it is stored. The log goes by the ids,
+  sweep. An instance without the add-on may run beside this one, so the sweep
+  reads the log again before it deletes a gone workspace's webhooks, and a
+  dispatch that finds none moves any left under a former id
+  (`moveStragglers`). A webhook saved while its workspace was reset is moved
+  as it is stored. The log goes by the ids,
   never by its order: that is the instances' clocks'.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and

@@ -98,7 +98,8 @@ type Repository interface {
 	DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error
 	// WebhookWorkspaces lists the workspaces that have a webhook.
 	WebhookWorkspaces(ctx context.Context) ([]int64, error)
-	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error
+	// MoveWorkspaceWebhooks reports how many it moved.
+	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) (int64, error)
 }
 
 // The add-on's telemetry actions: a person's changes are stored, and the
@@ -272,7 +273,7 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	// reset's hook ran. One that cannot be moved now is by the next sweep.
 	resets, err := c.resets(ctx)
 	if now := latest(nextIDs(resets), wsID); err == nil && now != wsID {
-		if err = c.repo.MoveWorkspaceWebhooks(ctx, wsID, now); err == nil {
+		if _, err = c.repo.MoveWorkspaceWebhooks(ctx, wsID, now); err == nil {
 			w.WorkspaceID, wsID = now, now
 		}
 	}

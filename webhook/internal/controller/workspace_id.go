@@ -60,13 +60,32 @@ func (c *controller) followResets(ctx context.Context) error {
 	next := nextIDs(resets)
 	for _, id := range ids {
 		if now := latest(next, id); now != id {
-			if err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+			if _, err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
 				return err
 			}
 			c.cache.forget(now)
 		}
 	}
 	return nil
+}
+
+// moveStragglers moves to workspaceID the webhooks still under an id it had,
+// and reports whether there was one: none, unless it was reset where no hook
+// ran.
+func (c *controller) moveStragglers(ctx context.Context, workspaceID int64, resets []addon.WorkspaceIDReset) (bool, error) {
+	next := nextIDs(resets)
+	moved := false
+	for id := range next {
+		if latest(next, id) != workspaceID {
+			continue
+		}
+		n, err := c.repo.MoveWorkspaceWebhooks(ctx, id, workspaceID)
+		if err != nil {
+			return false, err
+		}
+		moved = moved || n > 0
+	}
+	return moved, nil
 }
 
 // withIDsNow is a message of userID's with each workspace id in it as it is

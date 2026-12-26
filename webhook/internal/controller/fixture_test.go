@@ -196,9 +196,9 @@ func (r *repo) WebhookWorkspaces(ctx context.Context) ([]int64, error) {
 	return r.Repository.WebhookWorkspaces(ctx)
 }
 
-func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error {
+func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) (int64, error) {
 	if err := r.err("MoveWorkspaceWebhooks"); err != nil {
-		return err
+		return 0, err
 	}
 	return r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }
@@ -306,7 +306,10 @@ func (h *host) addon() addon.Host {
 		WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			return slices.Clone(h.resets), h.resetsErr
+			if h.resetsErr != nil {
+				return nil, h.resetsErr
+			}
+			return slices.Clone(h.resets), nil
 		},
 		// Events closes its channel when ctx ends, as the server's does.
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {

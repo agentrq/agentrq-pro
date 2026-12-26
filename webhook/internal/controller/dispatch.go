@@ -126,6 +126,8 @@ func (h *hookCache) forget(workspaceID int64) {
 // loadHooks reads the entry of the workspace an event happened in. One that
 // has no webhooks may have been reset since the event, or as it was read: it
 // is read again, by the id it has now, until no other reset came meanwhile.
+// Webhooks still under a former id, reset by an instance without the add-on
+// running beside this one, are moved first.
 func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
 	for seen := 0; ; {
 		e, err := c.readHooks(ctx, workspaceID)
@@ -137,7 +139,14 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 			return cacheEntry{}, err2
 		}
 		if len(resets) <= seen {
-			return e, err
+			if err != nil {
+				return e, err
+			}
+			moved, err := c.moveStragglers(ctx, e.ws.ID, resets)
+			if err != nil || !moved {
+				return e, err
+			}
+			return c.readHooks(ctx, workspaceID)
 		}
 		seen, workspaceID = len(resets), latest(nextIDs(resets), workspaceID)
 	}
@@ -233,6 +242,16 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		data["resourceId"] = idString(ev.ResourceID)
 	}
 	key, val, err := c.host.Snapshot(ctx, ev)
+	if err == nil && key == "" && ev.Resource == "workspace" && ev.ResourceID == entry.in {
+		// Gone under that id: reset since its webhooks were read.
+		var resets []addon.WorkspaceIDReset
+		if resets, err = c.resets(ctx); err == nil {
+			if now := latest(nextIDs(resets), entry.in); now != entry.in {
+				ev.WorkspaceID, ev.ResourceID = now, now
+				key, val, err = c.host.Snapshot(ctx, ev)
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}

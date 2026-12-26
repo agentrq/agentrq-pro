@@ -57,8 +57,10 @@ func TestWebhookWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.MoveWorkspaceWebhooks(ctx, 100, 101); err != nil {
-		t.Fatal(err)
+	for _, want := range []int64{2, 0} {
+		if n, err := repo.MoveWorkspaceWebhooks(ctx, 100, 101); err != nil || n != want {
+			t.Fatalf("moved %d (%v), want %d", n, err, want)
+		}
 	}
 	ids, err := repo.WebhookWorkspaces(ctx)
 	if slices.Sort(ids); err != nil || !slices.Equal(ids, []int64{101, 200}) {
