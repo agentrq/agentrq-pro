@@ -430,4 +430,20 @@ describe("the team's Pano while the server is away", () => {
     expect(teamApi.getTeamPanoDoc).toHaveBeenCalledTimes(1);
     expect(here().path).toBe('/teams/tm1/pano');
   });
+
+  it.each([
+    ['the list', TeamPanoView, '/teams/tm1/pano'],
+    ['a doc', TeamPanoDocView, '/teams/tm1/pano/d1'],
+  ])('says so over %s it has while that is read again', async (_, view, path) => {
+    teamApi.listTeamPanoDocs.mockResolvedValueOnce({ docs: [doc] }).mockRejectedValueOnce(away()).mockResolvedValue({ docs: [doc] });
+    teamApi.getTeamPanoDoc.mockResolvedValueOnce({ doc }).mockRejectedValueOnce(away()).mockResolvedValue({ doc });
+    await mount(view, { path });
+    expect($('[data-test=team-pano-waiting]')).toBeNull();
+    notifyWebMCPChange();
+    await flush();
+
+    expect(text($('[data-test=team-pano-waiting]'))).toBe(AWAY);
+    expect(text(document.body)).toContain('Plan');
+    await back(() => expect($('[data-test=team-pano-waiting]')).toBeNull());
+  });
 });

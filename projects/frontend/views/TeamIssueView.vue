@@ -15,6 +15,9 @@
      read; a teammate's or an agent's change shows as it is made. -->
 <template>
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-issue">
+    <!-- What is up may be old while the server is away. -->
+    <p v-if="waiting && !loading" role="status" class="mx-4 mb-3 shrink-0 flex items-center px-3 h-9 rounded-md bg-gray-100 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100" data-test="issue-waiting">{{ SERVER_AWAY }}</p>
+
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="failed" class="px-4 py-20 flex flex-col items-center text-center" data-test="issue-failed">

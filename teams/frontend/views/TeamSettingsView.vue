@@ -52,7 +52,7 @@
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
                          :class="['min-w-0 flex-1', FIELD]" />
-                  <button type="submit" :disabled="inviting"
+                  <button type="submit" :disabled="inviting || rereading"
                           :class="PRIMARY_BUTTON">
                     {{ inviting ? 'Sending…' : 'Send' }}
                   </button>
@@ -369,6 +369,7 @@ watch(teamId, (id) => {
   invitations.value = [];
   abandonActivity();
   activities.value = null;
+  moreActivity.value = false;
   loadingActivity.value = false;
   load();
   loadTeamWorkspaces();

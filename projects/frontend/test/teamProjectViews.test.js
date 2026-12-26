@@ -1234,4 +1234,37 @@ describe('the Projects pages while the server is away', () => {
     await back(() => expect(text($('[data-test="team-issue-key-value"]'))).toBe('PLT'));
     expect(api.getTeamIssueKey).toHaveBeenCalledTimes(2);
   });
+
+  it('says so over the projects, or the project, it has while they are read again', async () => {
+    api.searchProjects.mockResolvedValue({ projects: LIST, caps: {} });
+    api.getProject.mockResolvedValue(detail());
+    await mountList();
+    api.searchProjects.mockRejectedValueOnce(away());
+    await reconnect();
+    expect(text($('[data-test="projects-waiting"]'))).toBe(AWAY);
+    expect($$('[data-test="project-row"]').length).toBeGreaterThan(0);
+    await back(() => expect($('[data-test="projects-waiting"]')).toBeNull());
+    app.unmount();
+    el.remove();
+
+    await mountProject();
+    api.getProject.mockRejectedValueOnce(away());
+    await reconnect();
+    expect(text($('[data-test="project-waiting"]'))).toBe(AWAY);
+    expect($('[data-test="project-title"]')).not.toBeNull();
+    await back(() => expect($('[data-test="project-waiting"]')).toBeNull());
+  });
+
+  it('leaves saying so to the Issues tab while that is up', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ issues: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1?tab=issues');
+    api.getProject.mockClear().mockRejectedValueOnce(away());
+    await reconnect();
+
+    expect(api.getProject).toHaveBeenCalledTimes(1);
+    expect($('[data-test="project-title"]')).not.toBeNull();
+    expect($('[data-test="project-waiting"]')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

@@ -1033,4 +1033,16 @@ describe("the team's Skills page while the server is away", () => {
     expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(1);
     expect($('[data-test=tws-list-error]')).not.toBe(null);
   });
+
+  it('does not say there are none when a list that failed is read again', async () => {
+    api.listTeamWorkspaceSkills.mockRejectedValueOnce(failure(500, 'broken')).mockRejectedValueOnce(away());
+    await open();
+    expect($('[data-test=tws-list-error]')).not.toBe(null);
+    for (const handler of stream.handlers) handler({ type: 'team.skill.updated', teamId: 'tm1', payload: { id: 's1' } });
+    await settle();
+
+    expect($('[data-test=tws-empty]')).toBe(null);
+    expect(page()).toContain(AWAY);
+    await back(() => expect($$('[data-test=tws-row]')).toHaveLength(1));
+  });
 });

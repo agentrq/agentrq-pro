@@ -19,6 +19,7 @@
     </div>
 
     <div class="px-4 pb-10 min-w-0">
+      <p v-if="waiting && doc" role="status" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400" data-test="team-pano-waiting">{{ SERVER_AWAY }}</p>
       <p v-if="error && !doc" data-test="team-pano-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
       <p v-else-if="!doc" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading…' }}</p>
 

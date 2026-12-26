@@ -14,6 +14,7 @@
     </div>
 
     <div class="px-4 pb-10">
+      <p v-if="waiting && !loading" role="status" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400" data-test="team-pano-waiting">{{ SERVER_AWAY }}</p>
       <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading the Pano…' }}</p>
       <p v-else-if="!docs.length" data-test="team-pano-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">
         Nothing shared yet. A member shares one of their docs from its page on their Pano.

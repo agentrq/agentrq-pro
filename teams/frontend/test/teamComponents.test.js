@@ -47,7 +47,7 @@ vi.mock('../../../agentrq/frontend/src/components/StatsPanels.vue', async () => 
       props: ['stats', 'loading', 'activeRange', 'customFrom', 'customTo'],
       emits: ['update:activeRange', 'update:customFrom', 'update:customTo', 'apply'],
       setup(props, { emit }) {
-        return () => hh('div', { 'data-test': 'stats-panels', 'data-range': props.activeRange }, [
+        return () => hh('div', { 'data-test': 'stats-panels', 'data-range': props.activeRange, 'data-stats': String(!!props.stats) }, [
           hh('button', { 'data-test': 'range-custom', onClick: () => emit('update:activeRange', 'custom') }),
           hh('button', { 'data-test': 'custom-from', onClick: () => emit('update:customFrom', '2026-01-01') }),
           hh('button', { 'data-test': 'custom-to', onClick: () => emit('update:customTo', '2026-01-31') }),
@@ -1669,5 +1669,17 @@ describe('team mode while the server is away', () => {
     await longEnough();
 
     expect(teamApi.fetchTeamStats).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no numbers of the range before under another range's name", async () => {
+    teamApi.fetchTeamStats.mockResolvedValue({ summary: {} });
+    await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
+    expect($('[data-test=stats-panels]').dataset.stats).toBe('true');
+    teamApi.fetchTeamStats.mockRejectedValueOnce(away());
+    await router.push('/teams/tm2/analytics');
+    await flush();
+
+    expect($('[data-test=stats-panels]').dataset.stats).toBe('false');
+    await back(() => expect($('[data-test=stats-panels]').dataset.stats).toBe('true'));
   });
 });

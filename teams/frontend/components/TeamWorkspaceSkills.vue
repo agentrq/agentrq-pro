@@ -239,7 +239,8 @@ async function loadSkills({ quiet = false } = {}) {
   const tw = current.value;
   abandonList();
   if (!tw) return;
-  if (!quiet) skills.value = null;
+  // After a failed read there is no list to keep up while this one waits.
+  if (!quiet || listError.value) skills.value = null;
   listError.value = '';
   try {
     const res = await readList(() => listTeamWorkspaceSkills(team, tw.id));

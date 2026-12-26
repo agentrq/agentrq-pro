@@ -1115,6 +1115,32 @@ describe('the team settings page while the server is away', () => {
 
     expect(teamApi.listTeamMembers).toHaveBeenCalledTimes(1);
   });
+
+  it('sends no invitation while the lists are read again after a conflict', async () => {
+    teamApi.createTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
+    await mount('/teams/tm1/settings?tab=invitations', asTeam());
+    const send = () => d$('[data-test=invite-form] button[type=submit]');
+    d$('#invite-email').value = 'new@acme.com';
+    d$('#invite-email').dispatchEvent(new Event('input'));
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
+    await click(send());
+
+    expect(send().disabled).toBe(true);
+    await back(() => expect(send().disabled).toBe(false));
+  });
+
+  it("offers no older activity of a team whose activity is not read yet", async () => {
+    const setup = asTeam();
+    teamApi.fetchTeamActivities.mockResolvedValue({ activities: activity(20) });
+    await mount('/teams/tm1/settings?tab=activity', setup);
+    expect(d$('[data-test=activity-more]')).not.toBe(null);
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await router.push('/teams/tm2/settings?tab=activity');
+    await flush();
+
+    expect(d$('[data-test=activity-more]')).toBe(null);
+  });
 });
 
 describe('the invitations inbox while the server is away', () => {

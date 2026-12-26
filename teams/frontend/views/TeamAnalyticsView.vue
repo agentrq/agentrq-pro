@@ -24,9 +24,10 @@
       <TeamWorkspaceActions current="analytics" />
     </div>
     <div class="flex-1 overflow-y-auto custom-scrollbar px-4">
+      <!-- Nor the numbers of the range before under this one's name. -->
       <p v-if="waiting" role="status" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400" data-test="team-analytics-waiting">{{ SERVER_AWAY }}</p>
       <StatsPanels
-        :stats="stats"
+        :stats="waiting ? null : stats"
         :loading="loading"
         :active-range="activeRange"
         :range-options="rangeOptions"

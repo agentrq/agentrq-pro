@@ -1088,4 +1088,14 @@ describe('TeamIssueView while the server is away', () => {
 
     expect(api.updateIssue).toHaveBeenCalledTimes(2);
   });
+
+  it('says so over the issue it has while that is read again', async () => {
+    await mount();
+    api.getIssue.mockRejectedValueOnce(away());
+    await streamed(issueEvent('issue.updated', 'i1'));
+
+    await back(() => expect(text($('[data-test="issue-waiting"]'))).toBe(AWAY));
+    expect($('[data-test="issue-header"]')).not.toBeNull();
+    await back(() => expect($('[data-test="issue-waiting"]')).toBeNull());
+  });
 });
