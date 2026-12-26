@@ -20,8 +20,9 @@ import (
 // event, workflow, hook or registration has no hook: its relation stays until
 // the next CatchUp, naming an id that is never used again.
 //
-// What the database refuses them, as an operator's trigger might, never stops
-// the change itself: a request or the next CatchUp repairs what is left.
+// What the database refuses them, as an operator's trigger might, does not stop
+// the change itself, unless it is checked only at the commit: a request or the
+// next CatchUp repairs what is left.
 var Hooks = addon.Hooks{
 	ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
 		k, err := kindOf(o.Type)
@@ -50,17 +51,22 @@ var Hooks = addon.Hooks{
 }
 
 // unlessRefused runs write in a savepoint of tx, and logs what the database
-// refuses: Postgres would take nothing more in tx without one. It fails when tx
-// itself is lost, as SQLite gives it up for a full disk or a trigger's
-// RAISE(ROLLBACK): what is written next would be outside of it, and stay. The
-// savepoint is its own, since gorm's says nothing when there is no way back to
-// it.
+// refuses: Postgres would take nothing more in tx without one. It passes on
+// another transaction's doing, such as a deadlock, which the server tries again.
+// It fails when tx itself is lost, as SQLite gives it up for a full disk or a
+// trigger's RAISE(ROLLBACK): what is written next would be outside of it, and
+// stay. The savepoint is its own: gorm's says nothing when there is no way back
+// to it, and is never released, so deleting an account would keep one open for
+// each of its docs.
 func unlessRefused(tx *gorm.DB, write func(tx *gorm.DB) error) error {
-	return tx.Transaction(func(tx *gorm.DB) error {
+	return tx.Session(&gorm.Session{DisableNestedTransaction: true}).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec("SAVEPOINT addon_authz").Error; err != nil {
 			return err
 		}
 		if refused := write(tx); refused != nil {
+			if writtenMeanwhile(refused) {
+				return refused
+			}
 			if err := tx.Exec("ROLLBACK TO SAVEPOINT addon_authz").Error; err != nil {
 				return errors.Join(refused, err)
 			}

@@ -7,6 +7,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -937,6 +938,58 @@ func TestHooksOfALostTransaction(t *testing.T) {
 		var n int64
 		if must(t, db.Table(kinds[0].table).Count(&n).Error); n != 0 {
 			t.Errorf("%d rows of a change that failed were kept", n)
+		}
+	})
+}
+
+// Another transaction's doing is no refusal: the hook passes it on, and the
+// server makes the change again where it does so for its own statements.
+func TestHooksPassOnAnotherTransactionsDoing(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, state := range []conflict{"40001", "40P01"} {
+			t.Run(string(state), func(t *testing.T) {
+				failNth(t, db, "delete", 1, state)
+				err := db.Transaction(func(tx *gorm.DB) error { return Hooks.WorkspaceDeleted(tx, 100) })
+				if !errors.Is(err, state) {
+					t.Errorf("the hook answered %v", err)
+				}
+			})
+		}
+		if db.Name() != "postgres" {
+			return
+		}
+		// As two accounts deleted at once meet one gone organization.
+		must(t, db.Create(&model.Relation{OrganizationID: 999, ObjectType: model.ObjectPano, ObjectID: 1}).Error)
+		tx := db.Begin(&sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		defer tx.Rollback()
+		var n int64
+		must(t, tx.Model(&model.Relation{}).Count(&n).Error, db.Where("organization_id = ?", 999).Delete(&model.Relation{}).Error)
+		if err := Hooks.AccountDeleted(tx, ada, time.Now()); !writtenMeanwhile(err) {
+			t.Errorf("a relation deleted meanwhile: %v", err)
+		}
+	})
+}
+
+// A change that makes or deletes much leaves no savepoint open for each: past
+// 64 of them Postgres gets slower for everyone.
+func TestHooksLeaveNoSavepoint(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		var all []string
+		must(t, db.Session(&gorm.Session{Logger: sqlLog{logger.Discard, &all}}).Transaction(func(tx *gorm.DB) error {
+			return errors.Join(insert(tx, kinds[0], 100, ada),
+				Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectWorkspace, ID: 100, UserID: ada}), Hooks.WorkspaceDeleted(tx, 100))
+		}))
+		var opened, released []string
+		for _, s := range all {
+			if name, ok := strings.CutPrefix(s, "SAVEPOINT "); ok {
+				opened = append(opened, name)
+			}
+			if name, ok := strings.CutPrefix(s, "RELEASE SAVEPOINT "); ok {
+				released = append(released, name)
+			}
+		}
+		if len(opened) != 2 || !slices.Equal(opened, released) {
+			t.Errorf("opened %q, released %q", opened, released)
 		}
 	})
 }
