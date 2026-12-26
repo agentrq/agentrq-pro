@@ -747,6 +747,17 @@ R=$T/key-leader bundle "$T/good-bundle"
 cp -a "$T/key-leader" "$T/leader-lost"
 sed -i '/^REPLICATION_PASSWORD=/d' "$T/leader-lost/deploy/secrets.env"
 stops "a leader without its standby's password" "REPLICATION_PASSWORD, which the standby at 10.0.0.32" "$T/leader-lost"
+mv "$T/leader-lost/deploy/setup.env" "$T/lost.setup"
+stops "a leader without that password or setup.env" "REPLICATION_PASSWORD, which the standby at 10.0.0.32" "$T/leader-lost" "${common[@]}" --follower-addr 10.0.0.32 --addr 10.0.0.31
+mv "$T/lost.setup" "$T/leader-lost/deploy/setup.env"
+echo REPLICATION_PASSWORD=0a1b2c3d4e5f60718293a4b5c6d7e8f901234567 >>"$T/leader-lost/deploy/secrets.env"
+"$SETUP" --render "$T/leader-lost" --yes </dev/null >/dev/null 2>&1 || fail "leader-lost: a new password failed"
+check "a leader whose standby is gone: the new password kept" has "$T/leader-lost/deploy/secrets.env" '^REPLICATION_PASSWORD=0a1b2c3d4e5f60718293a4b5c6d7e8f901234567$'
+# Without a standby so far, its first one gets a new password.
+again first-standby
+sed -i '/^REPLICATION_PASSWORD=/d' "$D/secrets.env"
+"$SETUP" --render "$R" --yes --follower-addr 10.0.0.32 --addr 10.0.0.31 </dev/null >/dev/null 2>&1 || fail "first-standby: setup.sh failed"
+check "a first standby: a password made for it" test -n "$(kv "$D/secrets.env" REPLICATION_PASSWORD || true)"
 own="takes the leader's encryption key"
 refuses "a new standby, a bundle with no key" "$own" join "$T/x23" "$T/no-key-bundle"
 S=$T/key-standby

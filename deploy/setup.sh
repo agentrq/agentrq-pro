@@ -613,9 +613,11 @@ elif [ "$DB" != external ] && [ -z "${SEC[POSTGRES_PASSWORD]}" ] && database_her
 	die "there is a database in $DATA/postgres, and $SECRETS does not have its POSTGRES_PASSWORD. Put your copy of that file back, or that line: a running server has it in $DIR/postgres.env"
 fi
 # A standby signs in with the one it was given: with another here it would stop
-# copying, and nobody would notice before promote.
-if [ "$DB" = leader ] && [ -n "$FOLLOWER_ADDR" ] && [ -z "${SEC[REPLICATION_PASSWORD]}" ] && set_up_here; then
-	die "$SECRETS does not have REPLICATION_PASSWORD, which the standby at $FOLLOWER_ADDR signs in with. Put your copy of that file back, or that line: the standby has it in its own secrets.env"
+# copying, and nobody would notice before promote. One named for the first time
+# now has none yet; without setup.env, nothing says which it is.
+if [ "$DB" = leader ] && [ -n "$FOLLOWER_ADDR" ] && [ -z "${SEC[REPLICATION_PASSWORD]}" ] && set_up_here &&
+	{ [ -n "$(saved FOLLOWER_ADDR)" ] || [ ! -e "$SAVED" ]; }; then
+	die "$SECRETS does not have REPLICATION_PASSWORD, which the standby at $FOLLOWER_ADDR signs in with. Put your copy of that file back, or that line: the standby has it in its own secrets.env. If there is no standby, or it is gone, put a new one there, REPLICATION_PASSWORD=<what openssl rand -hex 20 prints>, and set the standby up from a new bundle"
 fi
 # The proxy takes a Prometheus token of exactly 32 characters.
 [ -z "${SEC[PROMETHEUS_TOKEN]}" ] || [ "${#SEC[PROMETHEUS_TOKEN]}" -eq 32 ] ||
