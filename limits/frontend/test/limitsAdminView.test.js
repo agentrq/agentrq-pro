@@ -12,16 +12,17 @@ import addOn from '../index.js'
 
 const DEFAULTS = '/admin/v1/addons/limits/defaults'
 const running = { title: 'Agents and machines', help: 'What runs.' }
-const kinds = [
+const KINDS = [
   { key: 'agents', label: 'Active agents', help: 'Agents on a machine.', category: running },
   { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
   { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
-]
+].map((k) => ({ ...k, least: 0, deletes: false }))
+const days = { key: 'days', label: 'Days', help: 'Days kept.', least: 1, deletes: true, category: { title: 'Data', help: 'What is kept.' } }
 const { toasts } = useToasts()
 const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
-let app, page, router, defaults, calls, answer
+let app, page, router, defaults, kinds, calls, answer
 
 /** The server: what it is asked of the limits, and what it answers. */
 function serve(path, init) {
@@ -38,6 +39,7 @@ function serve(path, init) {
 
 beforeEach(() => {
   defaults = []
+  kinds = KINDS
   calls = []
   answer = null
   toasts.value = []
@@ -185,6 +187,54 @@ describe('the Limits page', () => {
     expect(rows()).toEqual(['Active agents=5', 'Machines=3', 'Others=2'])
   })
 
+  it.each([
+    [{ tasks: 1234, all: true }, '90', '1,234 finished tasks would go now, with their messages and files. From a day after you save, each finished task that nobody touched for 90 days is deleted'],
+    [{ tasks: 5000, all: false }, '90', 'More than 5,000 finished tasks would go now, with their'],
+    [{ tasks: 1, all: true }, '1', '1 finished task would go now, with its messages and files. From a day after you save, each finished task that nobody touched for a day is deleted'],
+    [{ tasks: 0, all: true }, '90', 'No finished task is that old now. From'],
+  ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (preview, value, said) => {
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '365' }]
+    await open()
+    await type('days', value)
+    await type('machines', '0')
+    answer = (method, kind) => (kind.includes('/preview') ? json(preview) : undefined)
+    await save()
+    await click(button('Allow none'))
+    expect(one('limits-deletes').textContent.replace(/\s+/g, ' ').trim()).toContain(said)
+    expect(document.activeElement).toBe(one('limits-deletes'))
+    await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    expect(one('limits-deletes')).toBeUndefined()
+    expect(document.activeElement).toBe(one('limit-days'))
+    await type('machines', '')
+    await save()
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+    await click(button('Delete them'))
+    expect(calls).toEqual(['GET', `GET days/preview?value=${value}`, `GET days/preview?value=${value}`, `PUT days ${value}`])
+    expect(one('limits-deletes')).toBeUndefined()
+  })
+
+  it('asks for a first number of days, never for a longer time or none', async () => {
+    kinds = [...KINDS, days]
+    await open()
+    answer = (method, kind) => (kind.includes('/preview') ? json({}, 500) : undefined)
+    await type('days', '0')
+    await save()
+    expect(one('field-error').textContent).toContain('from 1 to 1000000')
+    await type('days', '30')
+    await save()
+    expect(one('field-error').textContent).toBe('Failed to count what would be deleted')
+    expect(document.activeElement).toBe(one('limit-days'))
+    answer = (method, kind) => (kind.includes('/preview') ? json({ tasks: 0, all: true }) : undefined)
+    await save()
+    await click(button('Delete them'))
+    for (const value of ['60', '']) {
+      await type('days', value)
+      await save()
+    }
+    expect(calls.slice(-3)).toEqual(['PUT days 30', 'PUT days 60', 'DELETE days'])
+  })
+
   it('says it at the field when a limit could not be removed, and keeps the change', async () => {
     defaults = [{ kind: 'agents', value: '20' }]
     await open()
@@ -261,6 +311,7 @@ describe('the Limits page', () => {
       async () => { answer = signedOut; await open() },
       async () => { await open(); answer = signedOut; await type('machines', '2'); await save() },
       async () => { defaults = [{ kind: 'agents', value: '1' }]; await open(); answer = signedOut; await type('agents', ''); await save() },
+      async () => { kinds = [...KINDS, days]; await open(); answer = signedOut; await type('days', '3'); await save() },
     ]) {
       app?.unmount()
       answer = null

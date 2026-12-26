@@ -83,6 +83,14 @@
             With 0, every new one is refused, for every organization: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
           </p>
         </DeleteModal>
+
+        <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Delete them" @close="keepTasks" @confirm="save(true, true)">
+          <p ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
+            <template v-if="losing.tasks"><span class="text-black dark:text-white font-semibold">{{ losing.all ? '' : 'More than ' }}{{ losing.tasks.toLocaleString('en-US') }} finished {{ losing.tasks === 1 && losing.all ? 'task' : 'tasks' }}</span> would go now, with {{ losing.tasks === 1 && losing.all ? 'its' : 'their' }} messages and files.</template>
+            <template v-else>No finished task is that old now.</template>
+            From a day after you save, each finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, in every organization. A deleted task cannot be brought back.
+          </p>
+        </DeleteModal>
       </div>
     </div>
   </AdminLayout>
@@ -99,7 +107,7 @@ import StickyActions from '../../../agentrq/frontend/src/components/StickyAction
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { deleteDefault, fetchDefaults, saveDefault } from '../api'
+import { deleteDefault, fetchDefaults, previewDefault, saveDefault } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
@@ -117,6 +125,8 @@ const busy = ref(false)
 const panel = ref(null)
 // The limits about to be saved as 0, while the page asks whether that is meant.
 const none = ref([])
+// What a shorter time to keep things would delete, while the page asks.
+const losing = ref(null)
 const question = ref(null)
 // A save failed after it may have reached the database: `stored` may be old.
 let unsure = false
@@ -184,8 +194,14 @@ function keepLimits() {
   none.value = []
 }
 
-/** Saves what changed, one limit after another; meant is that a 0 is. */
-async function save(meant = false) {
+function keepTasks() {
+  field(losing.value.key).focus()
+  losing.value = null
+}
+
+/** Saves what changed, one limit after another; meant is that a 0 is, and
+ *  counted that the admin knows what a shorter time deletes. */
+async function save(meant = false, counted = false) {
   const saving = changes.value
   const bad = saving.find((r) => !/^\d*$/.test(r.value.trim()) || (r.value.trim() && Number(r.value) < r.least) || Number(r.value) > MOST)
   if (bad) return refuse(bad, wrong(bad))
@@ -194,7 +210,10 @@ async function save(meant = false) {
     await nextTick()
     return question.value.focus()
   }
+  losing.value = null
+  const shorter = counted ? null : saving.find((r) => r.deletes && r.value.trim() && !(stored.value[r.key] && Number(r.value) >= Number(stored.value[r.key])))
   busy.value = true
+  if (shorter) return ask(shorter)
   let row, answer
   try {
     for (row of saving) {
@@ -211,6 +230,22 @@ async function save(meant = false) {
   } catch (err) {
     // What was saved before it is no longer a change; the rest still is.
     unsure = !(err.status < 500)
+    busy.value = false
+    await refuse(row, err.message)
+  } finally {
+    busy.value = false
+  }
+}
+
+/** Counts what the row's number would delete, and asks whether to save it. */
+async function ask(row) {
+  try {
+    const answer = await previewDefault(row.key, Number(row.value))
+    if (!answer) return signedOut()
+    losing.value = { ...answer, key: row.key, days: Number(row.value) }
+    await nextTick()
+    question.value?.focus()
+  } catch (err) {
     busy.value = false
     await refuse(row, err.message)
   } finally {

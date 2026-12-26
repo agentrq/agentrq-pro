@@ -27,16 +27,16 @@ func (r *repository) StartJob(ctx context.Context, name string, by int64, now, u
 		return false, err
 	}
 	res := db.Model(&model.Job{}).Where("name = ? AND next_at <= ? AND held_until <= ?", name, now.Unix(), now.Unix()).
-		UpdateColumns(map[string]any{"held_by": by, "held_until": until.Unix()})
+		UpdateColumns(map[string]any{"run": by, "held_until": until.Unix()})
 	return res.RowsAffected == 1, res.Error
 }
 
 func (r *repository) HoldJob(ctx context.Context, name string, by int64, until time.Time) (bool, error) {
-	res := r.conn(ctx).Model(&model.Job{}).Where("name = ? AND held_by = ?", name, by).UpdateColumn("held_until", until.Unix())
+	res := r.conn(ctx).Model(&model.Job{}).Where("name = ? AND run = ?", name, by).UpdateColumn("held_until", until.Unix())
 	return res.RowsAffected == 1, res.Error
 }
 
 func (r *repository) EndJob(ctx context.Context, name string, by int64, next time.Time) error {
-	return r.conn(ctx).Model(&model.Job{}).Where("name = ? AND held_by = ?", name, by).
+	return r.conn(ctx).Model(&model.Job{}).Where("name = ? AND run = ?", name, by).
 		UpdateColumns(map[string]any{"held_until": 0, "next_at": next.Unix()}).Error
 }

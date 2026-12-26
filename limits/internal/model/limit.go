@@ -45,9 +45,9 @@ type Job struct {
 	CreatedAt time.Time `gorm:"not null"`
 	// NextAt is from when on it is to be done again.
 	NextAt int64 `gorm:"not null"`
-	// HeldBy is the run that does it, until HeldUntil, unless it says that it
-	// goes on.
-	HeldBy    int64 `gorm:"not null"`
+	// Run is the id of the run that does it, until HeldUntil, unless it says
+	// that it goes on.
+	Run       int64 `gorm:"not null"`
 	HeldUntil int64 `gorm:"not null"`
 }
 

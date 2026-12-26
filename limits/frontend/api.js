@@ -24,4 +24,8 @@ export const fetchDefaults = () => defaults('', undefined, 'Failed to load the l
 export const saveDefault = (kind, value) =>
   defaults(`/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, 'Failed to save the limit')
 
+// How many finished tasks a number of days would delete now: { tasks, all },
+// more than tasks unless all were counted. It changes nothing.
+export const previewDefault = (kind, value) => defaults(`/${kind}/preview?value=${value}`, undefined, 'Failed to count what would be deleted')
+
 export const deleteDefault = (kind) => defaults(`/${kind}`, { method: 'DELETE' }, 'Failed to remove the limit')
