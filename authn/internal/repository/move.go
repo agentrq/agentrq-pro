@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -90,13 +91,30 @@ func (m Mover) GiveBack() (Moved, error) {
 			return Moved{}, err
 		}
 		if roots == 0 {
-			row := model.ServerAccount{ID: addon.RootAccountID, Email: RootEmail, Name: RootName}
+			made, err := rootMade(tx)
+			if err != nil {
+				return Moved{}, err
+			}
+			row := model.ServerAccount{ID: addon.RootAccountID, CreatedAt: made, UpdatedAt: made, Email: RootEmail, Name: RootName}
 			if err := tx.Create(&row).Error; err != nil {
 				return Moved{}, err
 			}
 		}
 		return moveRows(tx, model.AccountsTable, addon.AccountsTable)
 	})
+}
+
+// rootMade is when root's account was made, which the server keeps while there
+// is no users table; zero when it kept nothing. At the next upgrade it would
+// take the restored row's date for it.
+func rootMade(tx *gorm.DB) (time.Time, error) {
+	there, err := hasTable(tx, "root_accounts")
+	if err != nil || !there {
+		return time.Time{}, err
+	}
+	var root struct{ CreatedAt time.Time }
+	err = tx.Table("root_accounts").Where("id = ?", addon.RootAccountID).Limit(1).Find(&root).Error
+	return root.CreatedAt, err
 }
 
 // move holds the accounts and has do move them, given whether the server's

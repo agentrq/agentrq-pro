@@ -107,6 +107,9 @@ func TestTakeAndGiveBack(t *testing.T) {
 		s.must(Accounts{}.MarkDeleted(s.db, addon.Account{ID: 1000, Email: "1000@deleted", UpdatedAt: at, DeletedAt: &at}))
 		since := s.dump(model.AccountsTable)
 
+		// As the server does while there is no users table.
+		made := at.Add(-24 * time.Hour)
+		s.must(s.db.Exec("INSERT INTO root_accounts VALUES (1, ?)", made).Error)
 		if m, err := s.mover().GiveBack(); err != nil || m != (Moved{Accounts: 1208, Deleted: 3, Done: true}) {
 			t.Fatalf("put back %+v, %v", m, err)
 		}
@@ -118,7 +121,7 @@ func TestTakeAndGiveBack(t *testing.T) {
 		}
 		var root model.ServerAccount
 		s.must(s.db.First(&root, 1).Error)
-		if root.Email != RootEmail || root.Name != RootName || root.CreatedAt.IsZero() {
+		if root.Email != RootEmail || root.Name != RootName || !root.CreatedAt.Equal(made) {
 			t.Errorf("root is %+v", root)
 		}
 		s.must(s.db.AutoMigrate(&model.Account{})) // as the next start does

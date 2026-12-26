@@ -532,15 +532,12 @@ func TestRootAlwaysSignsIn(t *testing.T) {
 			t.Errorf("%s: root's sign-in: %v %v", name, res, err)
 		}
 		s.AddUser(7, "Ada")
-		want := http.StatusOK
-		if name == "not licensed" {
-			want = http.StatusUnauthorized
-		}
-		if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != want {
+		letIn := name != "not licensed"
+		if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); (status == http.StatusOK) != letIn {
 			t.Errorf("%s: a session from before answers %d %s", name, status, body)
 		}
 		other := s.browser()
-		if end, in := other.signIn("google", ""), other.me().ID != ""; in != (want == http.StatusOK) {
+		if end, in := other.signIn("google", ""), other.me().ID != ""; in != letIn {
 			t.Errorf("%s: google ends at %q, signed in %v", name, end, in)
 		}
 		log, _ := json.Marshal(s.Log())

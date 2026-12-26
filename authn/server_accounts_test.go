@@ -157,6 +157,7 @@ func TestTheRestoreCommand(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.start("on", true, func(t *testing.T, s *site) {
 			s.AddUser(7, "Ada")
+			must(t, s.DB().Exec("INSERT INTO root_accounts (id, created_at) VALUES (1, CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING").Error)
 			root, err := s.Host("authn").Users(context.Background(), []int64{1})
 			must(t, err)
 			fakeCover(t, map[string]license.License{})
