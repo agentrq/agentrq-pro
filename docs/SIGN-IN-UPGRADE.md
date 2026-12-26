@@ -153,8 +153,8 @@ instance before it stops the old one. Stop first, then start:
 - The AWS templates: the service stops the old task before it starts the new
   one.
 - Kubernetes: the `Recreate` strategy, not `RollingUpdate`.
-- [Cluster mode](CLUSTER-MODE.md): stop all instances, start one, wait until
-  it serves, then start the others.
+- [Cluster mode](CLUSTER-MODE.md#upgrading-with-it-on): stop all instances,
+  start one, wait until it serves, then start the others.
 
 ## Turn it on
 
