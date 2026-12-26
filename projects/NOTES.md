@@ -39,6 +39,10 @@ them, which a member's task works on.
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.
+- **An organization's limit is asked for with `limit.Take` once the project
+  is saved** (`Projects`, `projectrepo/limit.go`), after every lock above: it
+  holds the organization's row. A project made archived asks for nothing, and
+  one taken out of the archive asks, whatever its new status.
 - **The issue follows its task in `Hooks.TaskChanged`**, in the task's
   transaction. A task on no issue costs one read by key of
   `addon_projects_issue_tasks`: AgentRQ's task row knows no issue.
