@@ -546,11 +546,13 @@ resource "aws_ecs_task_definition" "this" {
       { containerPort = 9090, protocol = "tcp", name = "probes" },
     ]
     healthCheck = {
-      command     = ["CMD", "/agentrq-rp", "health"]
-      interval    = 10
-      timeout     = 5
-      retries     = 3
-      startPeriod = 120
+      command  = ["CMD", "/agentrq-rp", "health"]
+      interval = 10
+      timeout  = 5
+      retries  = 3
+      # The longest ECS allows: an upgrade's first start may move every
+      # account before it answers.
+      startPeriod = 300
     }
     ulimits = [{ name = "nofile", softLimit = 1048576, hardLimit = 1048576 }]
     # The deploy kit's tuning.yaml: many long-lived connections, and a
@@ -654,7 +656,7 @@ resource "aws_ecs_service" "this" {
   desired_count                      = 1
   deployment_minimum_healthy_percent = 0
   deployment_maximum_percent         = 100
-  health_check_grace_period_seconds  = 300
+  health_check_grace_period_seconds  = 360
   enable_execute_command             = false
   propagate_tags                     = "SERVICE"
   tags                               = var.tags

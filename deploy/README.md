@@ -40,7 +40,8 @@ Terraform module ([aws/README.md](aws/README.md)).
   there. MinIO is used only in this kit's tests.
 - An **agentrq-rp licence key** (`--licence-key-file`). The proxy refuses to
   start without one. agentrq-pro's own licence key is optional
-  (`--pro-licence-key-file` with `--pro-licence-edition`).
+  (`--pro-licence-key-file` with `--pro-licence-edition`), but a new server
+  lets only root sign in without it ([The new sign-in](#the-new-sign-in)).
 
 ## One server
 

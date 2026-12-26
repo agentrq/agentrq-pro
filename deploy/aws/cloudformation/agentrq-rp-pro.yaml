@@ -458,7 +458,9 @@ Resources:
             Interval: 10
             Timeout: 5
             Retries: 3
-            StartPeriod: 120
+            # The longest ECS allows: an upgrade's first start may move
+            # every account before it answers.
+            StartPeriod: 300
           Ulimits:
             - { Name: nofile, SoftLimit: 1048576, HardLimit: 1048576 }
           # The deploy kit's tuning.yaml: many long-lived connections, and a
@@ -606,7 +608,7 @@ Resources:
         MinimumHealthyPercent: 0
         MaximumPercent: 100
         DeploymentCircuitBreaker: { Enable: true, Rollback: true }
-      HealthCheckGracePeriodSeconds: 300
+      HealthCheckGracePeriodSeconds: 360
       EnableExecuteCommand: false
       PropagateTags: SERVICE
       NetworkConfiguration:

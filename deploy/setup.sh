@@ -522,13 +522,22 @@ fi
 
 # The server's database as it is, to be kept before the accounts move.
 backup_first() {
+	local db=postgres
 	case $DB in
-	leader)
-		say "  sudo sh -c 'umask 077; docker compose --project-directory $DIR exec -T postgres pg_dump -U agentrq -Fc agentrq >$MOUNT/before-sign-in-\$(date +%F-%H%M).dump'"
+	external)
+		say "  a snapshot, or pg_dump, of the database $PG_DB on $PG_HOST"
+		return
 		;;
-	follower) say "  on the leader, whose database this is (docs/SIGN-IN-UPGRADE.md)" ;;
-	external) say "  a snapshot, or pg_dump, of the database $PG_DB on $PG_HOST" ;;
+	follower)
+		if [ "$(saved PROMOTED)" != yes ]; then
+			say "  on the leader, whose database this is (docs/SIGN-IN-UPGRADE.md)"
+			return
+		fi
+		# Promoted, it is the leader, under its own service's name.
+		db=postgres-follower
+		;;
 	esac
+	say "  sudo sh -c 'umask 077; docker compose --project-directory $DIR exec -T $db pg_dump -U agentrq -Fc agentrq >$MOUNT/before-sign-in-\$(date +%F-%H%M).dump'"
 }
 
 # Set up before: this folder's answers, a leader's bundle, or the secrets of a
@@ -536,14 +545,16 @@ backup_first() {
 SET_UP_BEFORE=no
 if [ -f "$SAVED" ] || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
 HAD_SIGN_IN=no
-case $(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED) in
+# A line put in by hand may be quoted, which compose takes off.
+line=$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)
+case ${line//[$' \t\r\'"']/} in
 1 | t | T | true | TRUE | True) HAD_SIGN_IN=yes ;;
 esac
 
-# The flag; else the leader's yes, as there is one database; else the last
-# answer; else the line someone put in pro.env.
+# The flag; else the leader's answer, yes or no, as there is one database; else
+# the last answer; else the line someone put in pro.env.
 SIGN_IN=$(opt sign-in)
-if [ -z "$SIGN_IN" ] && [ "$(from_bundle SIGN_IN)" = yes ]; then SIGN_IN=yes; fi
+[ -n "$SIGN_IN" ] || SIGN_IN=$(from_bundle SIGN_IN)
 [ -n "$SIGN_IN" ] || SIGN_IN=$(saved SIGN_IN)
 if [ -z "$SIGN_IN" ] && [ "$HAD_SIGN_IN" = yes ]; then SIGN_IN=yes; fi
 [ -n "$SIGN_IN" ] || [ "$SET_UP_BEFORE" = yes ] || SIGN_IN=yes
@@ -555,6 +566,10 @@ if [ -z "$SIGN_IN" ]; then
 	say "/admin, License, counts. Read docs/SIGN-IN-UPGRADE.md before you say yes."
 	if interactive; then
 		read -r -p "Is the database backed up, and the new sign-in to be turned on (yes, no; Enter: not now): " SIGN_IN
+		case $SIGN_IN in
+		[Yy] | [Yy][Ee][Ss]) SIGN_IN=yes ;;
+		[Nn] | [Nn][Oo]) SIGN_IN=no ;;
+		esac
 	fi
 	[ -n "$SIGN_IN" ] || say "sign-in: left as it is. To turn it on later: setup.sh --sign-in yes"
 fi

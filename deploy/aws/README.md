@@ -59,7 +59,9 @@ DNS must point at the load balancer before it can be issued.
 - A **domain**. With a Route 53 hosted zone the stack creates `app.<domain>`
   and `mcp.<domain>`; otherwise point both at the load balancer's DNS name.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
-  you have one.
+  you have one. **With the sign-in setting `true`, people other than root need
+  it to sign in**: give it here, or set it on the admin's License tab and
+  start a new task.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
 task runs exactly what you checked. Copy it into your own ECR if you prefer:

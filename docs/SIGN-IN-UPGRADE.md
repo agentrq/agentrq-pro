@@ -75,6 +75,9 @@ docker stop agentrq && sudo cp -a _storage _storage.before-sign-in
 
 With an external Postgres, take a snapshot or a `pg_dump` of it.
 
+**A standby that was promoted** is the leader, but its database's service is
+`postgres-follower`: use that name in place of `postgres` in the commands here.
+
 ## Stop every older instance
 
 **No instance of an older version may run while the new one starts, or after.**
@@ -156,9 +159,9 @@ know yours in advance, time it on a copy of the server that cannot reach your
 mail, webhooks or agents.
 
 Don't stop it. A start stopped during the move has moved nothing, and the next
-one does it again. On AWS, ECS stops a task that is not healthy after about two
-and a half minutes, and after several such tries rolls back to the earlier
-task definition.
+one does it again. On AWS, ECS stops a task that is not healthy after about five
+and a half minutes (two and a half with an earlier template or module), and
+after several such tries rolls back to the earlier task definition.
 
 ## Check it worked
 
@@ -205,6 +208,11 @@ key. Everything done since the upgrade is kept.
 
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
+
+**With a standby, go back there too**: after the leader, run the same
+`setup.sh ... --sign-in no --image ...` on the standby. Otherwise a later
+`promote` starts the new version with the add-on on, and moves the accounts
+again.
 
 Stop every instance first. Then:
 

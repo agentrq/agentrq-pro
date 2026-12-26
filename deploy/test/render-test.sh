@@ -172,8 +172,10 @@ check "leader: the firewall stays off" test "$(kv "$D/setup.env" FIREWALL)" = no
 R=$T/leader2
 "$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 --nofile 524288 \
 	--acme-directory https://pebble.test/dir --acme-ca-certs "$T/ca.crt" --s3-path-style on \
-	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>&1 || fail "leader2: setup.sh failed"
+	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>"$T/leader2.log" || fail "leader2: setup.sh failed"
 D=$R/deploy
+check "leader2: the new sign-in on" sign_in_on "$D"
+check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key'
 check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
 check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
 check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
@@ -186,8 +188,6 @@ check "leader2: compose reads it" compose_ok "$D"
 refuses "follower-bundle refuses a terminal" "write it to a file" script -qec "$D/ctl.sh follower-bundle" /dev/null
 "$D/ctl.sh" follower-bundle >"$T/bundle" 2>/dev/null || fail "leader2: follower-bundle failed"
 refuses "a leader without a follower makes no bundle" "follower-addr first" "$T/leader/deploy/ctl.sh" follower-bundle
-
-check "leader2: with a license key, none is asked for" hasnt <("$SETUP" --render "$R" --yes </dev/null 2>&1) 'license key'
 
 # ---- the follower, from the bundle
 R=$T/follower
@@ -310,7 +310,7 @@ R=$T/old-by-hand
 D=$R/deploy
 "$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-by-hand: setup.sh failed"
 as_current_release "$D"
-echo AGENTRQ_AUTHN_ENABLED=true >>"$D/pro.env"
+echo 'AGENTRQ_AUTHN_ENABLED="true" ' >>"$D/pro.env"
 echo AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true >>"$D/pro.env"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-by-hand: a second run failed"
 check "old, the line added by hand: kept" sign_in_on "$D"
@@ -329,8 +329,11 @@ out=$(printf '\n\n\n\n\n\ny\n' | script -qec "$asked" /dev/null) || true
 check "old, asked, Enter: not turned on" sign_in_off "$D"
 check "old, asked, Enter: not remembered" test -z "$(kv "$D/setup.env" SIGN_IN)"
 check "old, asked: told to back up before the question" before "back up the database first" "Is the database backed up" "$out"
-out=$(printf '\n\n\n\n\nyes\ny\n' | script -qec "$asked" /dev/null) || true
-check "old, asked, yes: turned on" sign_in_on "$D"
+out=$(printf '\n\n\n\n\ny\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, y: turned on" sign_in_on "$D"
+as_current_release "$D"
+out=$(printf '\n\n\n\n\nNo\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, No: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = no
 
 # A follower of a leader without it gets none; with the leader's yes it does,
 # whatever it answered before.
@@ -348,6 +351,16 @@ check "follower of a leader without it: told where to back up" has "$T/old.log" 
 "$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/new-bundle" 2>/dev/null || fail "old-leader: a second follower-bundle failed"
 "$SETUP" --render "$R" --yes --join-bundle-file "$T/new-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the new bundle failed"
 check "follower: the leader's yes wins" sign_in_on "$D"
+"$SETUP" --render "$T/old-leader" --yes --sign-in no </dev/null >/dev/null 2>&1 || fail "old-leader: --sign-in no failed"
+"$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/no-bundle" 2>/dev/null || fail "old-leader: a third follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/no-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the bundle with a no failed"
+check "follower: the leader's no wins" sign_in_off "$D"
+# Promoted, it is told how to back up its own database.
+as_current_release "$D"
+echo PROMOTED=yes >>"$D/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: a run after promote failed"
+check "promoted follower: told to back up its own database" has "$T/old.log" 'exec -T postgres-follower pg_dump'
+check "promoted follower: not sent to the old leader" hasnt "$T/old.log" 'on the leader, whose database this is'
 
 # An external database, and a database that exists under a new server.
 R=$T/old-external
