@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
 
@@ -105,14 +107,16 @@ func (d *Data) Run(ctx context.Context) {
 	}
 }
 
-// days is how many days are kept, and whether that counts yet: a number is
-// a day old before anything is deleted by it, so that a mistake can be taken
-// back.
+// deletesFrom is when the number in r begins to delete: once it is a day old,
+// so that a mistake can be taken back.
+func deletesFrom(r model.Limit) time.Time { return r.UpdatedAt.Add(day) }
+
+// days is how many days are kept, and whether that counts yet.
 func (d *Data) days(ctx context.Context) (int64, bool, error) {
 	rows, err := d.Repository.Defaults(ctx)
 	for _, r := range rows {
 		if r.Kind == repository.Data.Key && r.Value >= repository.Data.Least {
-			return r.Value, !d.Now().Before(r.UpdatedAt.Add(day)), err
+			return r.Value, !d.Now().Before(deletesFrom(r)), err
 		}
 	}
 	return 0, false, err
@@ -206,7 +210,8 @@ func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
 	deleted, last := 0, int64(0)
 	for {
 		now, due, err := r.Data.days(ctx)
-		if err != nil {
+		// A server that stops begins no other step.
+		if err = cmp.Or(ctx.Err(), err); err != nil {
 			return deleted, false, err
 		}
 		if !due || now != r.days {
@@ -230,7 +235,6 @@ func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
 		last = next
 		select {
 		case <-ctx.Done():
-			return deleted, false, ctx.Err()
 		case <-time.After(r.Pause):
 		}
 	}

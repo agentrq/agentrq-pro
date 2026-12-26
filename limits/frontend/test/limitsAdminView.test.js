@@ -49,6 +49,7 @@ afterEach(() => {
   app.unmount()
   page.remove()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 async function open() {
@@ -188,12 +189,13 @@ describe('the Limits page', () => {
   })
 
   it.each([
-    [{ tasks: 1234, all: true }, '90', '1,234 finished tasks would go now, with their messages and files. From a day after you save, each finished task that nobody touched for 90 days is deleted'],
-    [{ tasks: 5000, all: false }, '90', 'More than 5,000 finished tasks would go now, with their'],
-    [{ tasks: 1, all: true }, '1', '1 finished task would go now, with its messages and files. From a day after you save, each finished task that nobody touched for a day is deleted'],
+    [{ tasks: 1234, all: true }, '90', '1,234 finished tasks would go now. From Dec 27, 10:30 AM on, finished tasks that nobody touched for 90 days are deleted in every organization, with their messages and files.'],
+    [{ tasks: 5000, all: false }, '90', 'More than 5,000 finished tasks would go now. From'],
+    [{ tasks: 1, all: true }, '1', '1 finished task would go now. From Dec 27, 10:30 AM on, finished tasks that nobody touched for a day are deleted'],
     [{ tasks: 0, all: true }, '90', 'No finished task is that old now. From'],
     [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many would go now. From'],
   ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (preview, value, said) => {
+    vi.setSystemTime(new Date(2026, 11, 26, 10, 30))
     kinds = [...KINDS, days]
     defaults = [{ kind: 'days', value: '365' }]
     await open()
@@ -210,7 +212,7 @@ describe('the Limits page', () => {
     await type('machines', '')
     await save()
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
-    await click(button('Delete them'))
+    await click(button('Save and delete'))
     expect(calls).toEqual(['GET', `GET days/preview?value=${value}`, `GET days/preview?value=${value}`, `PUT days ${value}`])
     expect(one('limits-deletes')).toBeUndefined()
   })
@@ -228,12 +230,43 @@ describe('the Limits page', () => {
     expect(document.activeElement).toBe(one('limit-days'))
     answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: Number(kind.split('=')[1]) < 60, tasks: 0, all: true }) : undefined)
     await save()
-    await click(button('Delete them'))
+    await click(button('Save and delete'))
     for (const value of ['60', '']) {
       await type('days', value)
       await save()
     }
     expect(calls.slice(-4)).toEqual(['PUT days 30', 'GET days/preview?value=60', 'PUT days 60', 'DELETE days'])
+  })
+
+  it('locks nothing while it counts, and forgets the count once a field is changed, cancelled or left', async () => {
+    kinds = [...KINDS, days]
+    await open()
+    const ways = [() => type('agents', '4'), () => click(one('limits-cancel')), () => { app.unmount(); return settled() }]
+    for (const [i, leave] of ways.entries()) {
+      let done
+      answer = (method, kind) => (kind.includes('/preview') ? new Promise((r) => { done = () => r(json({ shorter: i === 0, tasks: 3, all: true })) }) : undefined)
+      await type('days', `${30 + i}`)
+      await save()
+      expect(one('limits-save').textContent).toBe('Counting…')
+      expect([one('limits-save').disabled, one('limit-days').disabled, one('limits-cancel').disabled]).toEqual([true, false, false])
+      await leave()
+      if (i < 2) expect(one('limits-save').textContent).toBe('Save')
+      done()
+      await settled()
+      expect(one('limits-deletes')).toBeUndefined()
+    }
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+  })
+
+  it('says from when a number deletes, as long as that is to come', async () => {
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '30', deletesFrom: new Date(2026, 11, 27, 9, 5).toISOString() }]
+    await open()
+    expect(one('limit-days-from').textContent).toBe('Deletes from Dec 27, 09:05 AM on. Change it until then, and nothing is lost.')
+    defaults = [{ kind: 'days', value: '30' }]
+    await type('agents', '4')
+    await save()
+    expect(one('limit-days-from')).toBeUndefined()
   })
 
   it('asks by the time the server has now, not by the one the page was read with', async () => {

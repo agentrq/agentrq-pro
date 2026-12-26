@@ -81,7 +81,11 @@ func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
 		kind := mapper.KindToEntity(k)
 		out.Kinds = append(out.Kinds, kind)
 		if i := slices.IndexFunc(rows, func(r model.Limit) bool { return r.Kind == k.Key }); i >= 0 {
-			out.Set = append(out.Set, entity.Limit{Kind: kind, Value: mapper.ValueToEntityFromModel(rows[i].Value)})
+			l := entity.Limit{Kind: kind, Value: mapper.ValueToEntityFromModel(rows[i].Value)}
+			if from := deletesFrom(rows[i]); k.Deletes && l.Value > 0 && c.Now().Before(from) {
+				l.DeletesFrom = from.UTC()
+			}
+			out.Set = append(out.Set, l)
 		}
 	}
 	return out, nil

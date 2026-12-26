@@ -5,6 +5,8 @@
 // Package entity is what the limits add-on's controller works on.
 package entity
 
+import "time"
+
 // Value is how many of a thing there may be: a number from 0 to MaxValue, or
 // one of the values below.
 type Value int64
@@ -47,6 +49,8 @@ type Preview struct {
 type Limit struct {
 	Kind  Kind
 	Value Value
+	// DeletesFrom is when it begins to delete, if it does and has not yet.
+	DeletesFrom time.Time
 }
 
 // Limits are the system defaults that are set, and every kind there is.

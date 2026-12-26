@@ -83,7 +83,7 @@ func KindToEntity(k limit.Kind) entity.Kind {
 func LimitsToView(l entity.Limits) view.DefaultsResponse {
 	out := view.DefaultsResponse{Defaults: make([]view.Limit, len(l.Set)), Kinds: make([]view.Kind, len(l.Kinds))}
 	for i, s := range l.Set {
-		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value)}
+		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value), DeletesFrom: s.DeletesFrom}
 	}
 	for i, k := range l.Kinds {
 		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label, Help: k.Help, Category: view.Category(k.Category), Least: int64(k.Least), Deletes: k.Deletes}

@@ -5,6 +5,8 @@
 // Package view is the limits add-on's part of the admins' API.
 package view
 
+import "time"
+
 type (
 	// Category is the heading a kind is shown under.
 	Category struct {
@@ -36,8 +38,10 @@ type (
 
 	// Limit is the system default for a kind: a number, or "unlimited".
 	Limit struct {
-		Kind  string `json:"kind"`
-		Value string `json:"value"`
+		// DeletesFrom is when it begins to delete, while that is to come.
+		DeletesFrom time.Time `json:"deletesFrom,omitzero"`
+		Kind        string    `json:"kind"`
+		Value       string    `json:"value"`
 	}
 
 	// DefaultsResponse is the system defaults that are set, and every kind.

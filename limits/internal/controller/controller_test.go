@@ -90,6 +90,21 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+// Until a number deletes, the admin is told from when.
+func TestDeletesFrom(t *testing.T) {
+	for _, c := range []struct {
+		kind  string
+		value int64
+		age   time.Duration
+		want  time.Time
+	}{{"data", 30, day - time.Second, at.Add(time.Second)}, {"data", 30, day, time.Time{}}, {"data", model.Unlimited, 0, time.Time{}}, {"agents", 30, 0, time.Time{}}} {
+		got, err := newOn(&fake{rows: []model.Limit{{Kind: c.kind, Value: c.value, UpdatedAt: at.Add(-c.age)}}}).Limits(ctx)
+		if err != nil || len(got.Set) != 1 || !got.Set[0].DeletesFrom.Equal(c.want) {
+			t.Errorf("%s of %d, %s old: %+v, %v", c.kind, c.value, c.age, got.Set, err)
+		}
+	}
+}
+
 func TestSave(t *testing.T) {
 	for _, c := range []struct {
 		kind   string

@@ -57,9 +57,10 @@
                         </div>
                         <div class="min-w-0 self-start">
                           <input :id="`limit-${row.key}`" v-model="row.value" :data-test="`limit-${row.key}`" type="text" inputmode="numeric" autocomplete="off" placeholder="Unlimited"
-                            :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="row.error = ''"
+                            :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="edited(row)"
                             class="block w-full pointer-coarse:min-h-11 rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 disabled:opacity-50"
                             :class="row.error ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400' : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white'" />
+                          <p v-if="row.from" :data-test="`limit-${row.key}-from`" class="mt-2 text-xs/5 text-gray-500 dark:text-zinc-400">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
                           <FieldError v-if="row.error" :id="`limit-${row.key}-error`" role="alert" :message="row.error" />
                         </div>
                       </div>
@@ -71,7 +72,7 @@
 
             <StickyActions>
               <button type="button" data-test="limits-cancel" :disabled="busy || !changes.length" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
-              <button type="submit" data-test="limits-save" :disabled="busy || !changes.length" :class="PRIMARY_BUTTON">Save</button>
+              <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
             </StickyActions>
           </div>
         </form>
@@ -84,12 +85,12 @@
           </p>
         </DeleteModal>
 
-        <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Delete them" @close="keepTasks" @confirm="save(true, true)">
+        <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Save and delete" @close="keepTasks" @confirm="save(true, true)">
           <p ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
-            <template v-if="losing.tasks"><span class="text-black dark:text-white font-semibold">{{ losing.all ? '' : 'More than ' }}{{ losing.tasks.toLocaleString('en-US') }} finished {{ losing.tasks === 1 && losing.all ? 'task' : 'tasks' }}</span> would go now, with {{ losing.tasks === 1 && losing.all ? 'its' : 'their' }} messages and files.</template>
+            <template v-if="losing.tasks"><span class="text-black dark:text-white font-semibold">{{ losing.all ? '' : 'More than ' }}{{ losing.tasks.toLocaleString('en-US') }} finished {{ losing.tasks === 1 && losing.all ? 'task' : 'tasks' }}</span> would go now.</template>
             <template v-else-if="losing.all">No finished task is that old now.</template>
             <template v-else>There are too many tasks to count how many would go now.</template>
-            From a day after you save, each finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, in every organization. A deleted task cannot be brought back.
+            From {{ when(losing.from) }} on, finished tasks that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} are deleted in every organization, with their messages and files. Change it until then, and nothing is lost. A deleted task cannot be brought back.
           </p>
         </DeleteModal>
       </div>
@@ -98,7 +99,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../../../agentrq/frontend/src/components/AdminLayout.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
@@ -106,12 +107,14 @@ import FieldError from '../../../agentrq/frontend/src/components/FieldError.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import StickyActions from '../../../agentrq/frontend/src/components/StickyActions.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
+import { withClock } from '../../../agentrq/frontend/src/composables/useTimeFormat'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { deleteDefault, fetchDefaults, previewDefault, saveDefault } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
+const DAY = 24 * 60 * 60 * 1000
 const wrong = (r) => `Type a whole number from ${r.least} to ${MOST}, or leave it empty for no limit.`
 
 const router = useRouter()
@@ -129,16 +132,22 @@ const none = ref([])
 // What a shorter time to keep things would delete, while the page asks.
 const losing = ref(null)
 const question = ref(null)
+// Whether that is being counted. An edit ends a count: the answer to one that
+// is no longer the last is ignored.
+const counting = ref(false)
+let count = 0
 // A save failed after it may have reached the database: `stored` may be old.
 let unsure = false
 
 const { read, waiting } = useServerWait()
 const field = (key) => document.getElementById(`limit-${key}`)
+const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 const signedOut = () => router.replace('/admin/login')
 
 function show({ defaults, kinds }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
-  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', error: '' }))
+  const from = new Map(defaults.map((d) => [d.kind, d.deletesFrom]))
+  rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '' }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
   unsure = false
 }
@@ -175,7 +184,19 @@ async function keepFocus() {
   panel.value?.focus({ preventScroll: true })
 }
 
+/** What was asked is no longer so: an answer on its way is not waited for. */
+function stopCounting() {
+  count++
+  counting.value = false
+}
+
+function edited(row) {
+  row.error = ''
+  stopCounting()
+}
+
 async function cancel() {
+  stopCounting()
   if (unsure) await load()
   for (const r of rows.value) Object.assign(r, { value: stored.value[r.key], error: '' })
   keepFocus()
@@ -213,8 +234,8 @@ async function save(meant = false, counted = false) {
   }
   losing.value = null
   const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
-  busy.value = true
   if (deleting) return ask(deleting)
+  busy.value = true
   let row, answer
   try {
     for (row of saving) {
@@ -239,23 +260,28 @@ async function save(meant = false, counted = false) {
 }
 
 /** Counts what the row's number would delete, and asks whether to save it.
- *  Whether it is shorter is the server's to say: another admin may have
- *  changed it since this page was read. */
+ *  Nothing is locked meanwhile. Whether it is shorter is the server's to say:
+ *  another admin may have changed it since this page was read. */
 async function ask(row) {
+  const mine = ++count
+  const days = Number(row.value)
+  counting.value = true
+  let answer, failed
   try {
-    const answer = await previewDefault(row.key, Number(row.value))
-    if (!answer) return signedOut()
-    if (!answer.shorter) return await save(true, true)
-    losing.value = { ...answer, key: row.key, days: Number(row.value) }
-    await nextTick()
-    question.value?.focus()
+    answer = await previewDefault(row.key, days)
   } catch (err) {
-    busy.value = false
-    await refuse(row, err.message)
-  } finally {
-    busy.value = false
+    failed = err
   }
+  if (mine !== count) return
+  counting.value = false
+  if (failed) return refuse(row, failed.message)
+  if (!answer) return signedOut()
+  if (!answer.shorter) return save(true, true)
+  losing.value = { ...answer, key: row.key, days, from: Date.now() + DAY }
+  await nextTick()
+  question.value.focus()
 }
 
 onMounted(load)
+onBeforeUnmount(stopCounting)
 </script>
