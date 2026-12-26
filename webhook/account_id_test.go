@@ -59,8 +59,8 @@ func TestServer_RootKeepsItsWebhooksAtItsNewID(t *testing.T) {
 	accountidtest.Reset{
 		AddOn: licensed, Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, dir string) {
-			s.AddUser(rootWas, "Root")
-			s.AddUser(bob, "Bob")
+			accountidtest.AddUser(t, s, rootWas, "Root")
+			accountidtest.AddUser(t, s, bob, "Bob")
 			s.AddWorkspace(100, rootWas, "roots")
 			s.AddWorkspace(200, bob, "bobs")
 			now := time.Now()

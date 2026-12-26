@@ -45,11 +45,13 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 	team.Build = func(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, accountid.CatchUp(context.Background(), h, team.Hooks.AccountIDReset)
 	}
+	// Root's name where an accounts add-on keeps the accounts: the server's.
+	const rootName = "Root Administrator"
 	accountidtest.Reset{
 		AddOn: licensed, Needs: []addon.AddOn{team}, Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, _ string) {
-			s.AddUser(rootWas, "Root")
-			s.AddUser(bob, "Bob")
+			accountidtest.AddUser(t, s, rootWas, "Root")
+			accountidtest.AddUser(t, s, bob, "Bob")
 			s.AddWorkspace(100, rootWas, "roots")
 			now := time.Now()
 			issue := func(id, number, by, to int64) *projectmodel.Issue {
@@ -104,7 +106,7 @@ func TestServer_RootKeepsItsProjectsAtItsNewID(t *testing.T) {
 				if err := json.Unmarshal(history, &acts); err != nil {
 					t.Fatal(err)
 				}
-				if a := acts.Activities; len(a) != 3 || a[1].FromID != b62(bob) || a[1].ToID != b62(root) || a[1].To != "Root" || a[2].TaskID != b62(rootWas) {
+				if a := acts.Activities; len(a) != 3 || a[1].FromID != b62(bob) || a[1].ToID != b62(root) || a[1].To != rootName || a[2].TaskID != b62(rootWas) {
 					t.Errorf("the history reads %s", history)
 				}
 				for what, body := range map[string]string{"project": string(project), "issue": string(issue)} {

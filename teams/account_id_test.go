@@ -44,8 +44,8 @@ func TestServer_RootKeepsItsTeamsAtItsNewID(t *testing.T) {
 	accountidtest.Reset{
 		AddOn: licensedAddOn(), Root: rootWas,
 		Before: func(t *testing.T, s *servertest.Server, _ string) {
-			s.AddUser(rootWas, "Root")
-			s.AddUser(bob, "Bob")
+			accountidtest.AddUser(t, s, rootWas, "Root")
+			accountidtest.AddUser(t, s, bob, "Bob")
 			s.AddWorkspace(workspace, rootWas, "roots")
 			s.AddWorkspace(theirs, bob, "theirs")
 			now := time.Now()

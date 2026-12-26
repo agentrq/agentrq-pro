@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -51,7 +52,7 @@ func TestTheAccountsMove(t *testing.T) {
 		bob := person{email: "bob@example.com", name: "Bob"}
 		st.start("before", false, func(t *testing.T, s *site) {
 			s.addRoot(1)
-			s.AddUser(7, "Ada") // ada@example.com
+			accountidtest.AddUser(t, s.Server, 7, "Ada") // ada@example.com
 		})
 		var bobs string
 		st.start("on", true, func(t *testing.T, s *site) {
@@ -321,7 +322,10 @@ func TestASessionOutlivesTheMove(t *testing.T) {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 		}
-		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); answered(t, s, http.StatusUnauthorized) })
+		st.start("before", false, func(t *testing.T, s *site) {
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			answered(t, s, http.StatusUnauthorized)
+		})
 		st.start("moved", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK); s.putBack() })
 		st.start("put back", false, func(t *testing.T, s *site) { answered(t, s, http.StatusUnauthorized) })
 		st.start("moved again", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK) })

@@ -11,12 +11,13 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
 
-// Migrate creates the server's own tables in db (addontest.Migrate) and the
-// Teams add-on's after them, as a server with Teams migrates them.
+// Migrate creates the server's own tables in db, with the users table of an
+// upgraded server (peopletest.Migrate), and the Teams add-on's after them, as
+// a server with Teams migrates them.
 func Migrate(db *gorm.DB) error {
-	return errors.Join(addontest.Migrate(db), db.AutoMigrate(teammodel.Models()...))
+	return errors.Join(peopletest.Migrate(db), db.AutoMigrate(teammodel.Models()...))
 }
