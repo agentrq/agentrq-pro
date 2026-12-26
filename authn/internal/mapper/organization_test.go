@@ -12,7 +12,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
-	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
 
 var at = time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
@@ -33,7 +32,7 @@ func TestPlansAndRolesAreStored(t *testing.T) {
 
 // The default membership has the account's id for its own.
 func TestPersonalToModel(t *testing.T) {
-	want := repository.Personal{
+	want := model.Personal{
 		Organization: model.Organization{ID: 70, CreatedAt: at, UpdatedAt: at, Name: "Personal", Plan: 1},
 		Member:       model.Member{ID: 7, CreatedAt: at, OrganizationID: 70, UserID: 7, Role: 1},
 	}

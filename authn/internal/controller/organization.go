@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -83,7 +84,7 @@ func NewOrganizations(p OrganizationsParams) Organizations { return &organizatio
 
 // personal is a new Personal organization for the account, which is its
 // admin.
-func (o *organizations) personal(userID int64) repository.Personal {
+func (o *organizations) personal(userID int64) model.Personal {
 	return mapper.PersonalToModel(entity.NewPersonal(o.NextID(), userID, time.Now().UTC()))
 }
 
@@ -136,11 +137,7 @@ func (o *organizations) CatchUp(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrReadResets, err)
 	}
-	moves := make([]repository.Move, len(resets))
-	for i, r := range resets {
-		moves[i] = repository.Move{OldID: r.OldID, NewID: r.NewID}
-	}
-	if err := o.Repository.MoveAccounts(ctx, moves); err != nil {
+	if err := o.Repository.MoveAccounts(ctx, mapper.ResetsToModel(resets)); err != nil {
 		return fmt.Errorf("%w: %w", ErrMoveMembers, err)
 	}
 	c, err := o.Repository.CreateMissingPersonal(ctx, o.personal)
