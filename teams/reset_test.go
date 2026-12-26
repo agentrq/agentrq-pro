@@ -5,11 +5,77 @@
 package teams
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"testing"
+	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
+
+// Built, Teams has moved its rows by the workspace id resets, before it
+// starts and an event reaches an add-on on it; then those add-ons' rows,
+// which read its shares, or neither: one that is off is not built.
+func TestBuildMovesTheWorkspacesOfTheAddOnsOnTeams(t *testing.T) {
+	added.mu.Lock()
+	saved := added.all
+	added.all = nil
+	added.mu.Unlock()
+	t.Cleanup(func() {
+		added.mu.Lock()
+		added.all = saved
+		added.mu.Unlock()
+		built.Store(false)
+	})
+	built.Store(false)
+	db := teamDB(t)
+	if err := db.Create(&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10}).Error; err != nil {
+		t.Fatal(err)
+	}
+	shared := func(db *gorm.DB) (id int64) {
+		if err := db.Model(&teammodel.WorkspaceShare{}).Pluck("workspace_id", &id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	var refuse error
+	var heard []string
+	AddHooks(Hooks{})
+	AddHooks(Hooks{WorkspaceIDResets: func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error {
+		heard = append(heard, fmt.Sprint(len(resets), resets[0].OldID, resets[0].NewID, shared(tx)))
+		return refuse
+	}})
+	h, _ := testHost(db, yamlConfig{yaml: "teams:\n  enabled: true\n"})
+	h.WorkspaceIDResets = func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
+		return []addon.WorkspaceIDReset{{OldID: 100, NewID: 101, UserID: 10}}, nil
+	}
+	for _, c := range []struct {
+		refuse error
+		want   int64
+	}{{errors.New("refused"), 100}, {nil, 101}} {
+		refuse, heard = c.refuse, nil
+		_, err := build(h)
+		if got := shared(db); !errors.Is(err, c.refuse) || Built() != (c.refuse == nil) || got != c.want || !slices.Equal(heard, []string{"1 100 101 101"}) {
+			t.Errorf("refused with %v: build = %v, the share is of %d, and the add-on heard %q", c.refuse, err, got, heard)
+		}
+	}
+
+	// Teams' own rows failing, the add-ons' are not asked for.
+	heard = nil
+	if err := db.Migrator().DropTable(&teammodel.MemoryExclusion{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(h); !errors.Is(err, workspaceid.ErrMoveRows) || len(heard) != 0 {
+		t.Errorf("without a table of its own build = %v, and the add-on heard %q", err, heard)
+	}
+}
 
 // A team workspace's sync names no account in what it pushes, so root's new
 // id leaves its fingerprint as it was, and the next sync has nothing to

@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 
+	"github.com/agentrq/agentrq-pro/internal/retrytx"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -57,7 +58,7 @@ func CatchUp(ctx context.Context, h addon.Host, move Step) error {
 	if len(resets) == 0 {
 		return nil
 	}
-	err = h.DB(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = retrytx.Run(ctx, h.DB(ctx), func(tx *gorm.DB) error {
 		for _, r := range resets {
 			if err := move(tx, r.OldID, r.NewID); err != nil {
 				return err
@@ -90,18 +91,30 @@ func Columns(models ...any) Step {
 				if !IsAccount(f) {
 					continue
 				}
-				for _, key := range UniqueWith(s, f) {
-					if err := keepOne(tx, s, f.DBName, key, oldID, newID); err != nil {
-						return err
-					}
-				}
-				if err := moveColumn(tx.Table(s.Table), f.DBName, oldID, newID); err != nil {
+				if err := MoveField(tx, s, f, oldID, newID, KeepOlder); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
+}
+
+// Keep deletes one of each two rows of the table that would be one under a
+// unique index once column moves from oldID to newID. key are the index's
+// other columns.
+type Keep func(tx *gorm.DB, s *schema.Schema, column string, key []string, oldID, newID int64) error
+
+// MoveField moves the id oldID in f's column of s's table to newID. Of two
+// rows that would then be one under a unique index, keep picks the one that
+// stays.
+func MoveField(tx *gorm.DB, s *schema.Schema, f *schema.Field, oldID, newID int64, keep Keep) error {
+	for _, key := range UniqueWith(s, f) {
+		if err := keep(tx, s, f.DBName, key, oldID, newID); err != nil {
+			return err
+		}
+	}
+	return moveColumn(tx.Table(s.Table), f.DBName, oldID, newID)
 }
 
 // Values moves the account ids in columns of m's table that hold one only
@@ -127,30 +140,38 @@ func moveColumn(rows *gorm.DB, column string, oldID, newID int64) error {
 	return rows.Where(clause.Eq{Column: clause.Column{Name: column}, Value: oldID}).UpdateColumn(column, newID).Error
 }
 
-// keepOne deletes, of each two rows of the table that would be one under a
-// unique index once column moves, the one created last, or the new id's
-// when neither is older. A table that does not say when a row was created
-// keeps the new id's. key are the index's other columns.
-func keepOne(tx *gorm.DB, s *schema.Schema, column string, key []string, oldID, newID int64) error {
-	table := s.Table
-	twin := func(id int64) *gorm.DB {
-		q := tx.Table(table + " AS twin").Select("1").Where(clause.Eq{Column: clause.Column{Table: "twin", Name: column}, Value: id})
-		for _, k := range key {
-			q = q.Where(clause.Eq{Column: clause.Column{Table: "twin", Name: k}, Value: clause.Column{Table: table, Name: k}})
-		}
-		return q
-	}
-	of := func(id int64) *gorm.DB {
-		return tx.Table(table).Where(clause.Eq{Column: clause.Column{Table: table, Name: column}, Value: id})
-	}
+// KeepOlder keeps the row created first, or the old id's when neither is
+// older. A table that does not say when a row was created keeps the new
+// id's.
+func KeepOlder(tx *gorm.DB, s *schema.Schema, column string, key []string, oldID, newID int64) error {
 	if s.LookUpField("created_at") == nil {
-		return of(oldID).Where("EXISTS (?)", twin(newID)).Delete(nil).Error
+		return KeepNew(tx, s, column, key, oldID, newID)
 	}
-	older := twin(newID).Where(clause.Lt{Column: clause.Column{Table: "twin", Name: "created_at"}, Value: clause.Column{Table: table, Name: "created_at"}})
-	if err := of(oldID).Where("EXISTS (?)", older).Delete(nil).Error; err != nil {
+	table := s.Table
+	older := twin(tx, table, column, key, newID).
+		Where(clause.Lt{Column: clause.Column{Table: "twin", Name: "created_at"}, Value: clause.Column{Table: table, Name: "created_at"}})
+	if err := rowsOf(tx, table, column, oldID).Where("EXISTS (?)", older).Delete(nil).Error; err != nil {
 		return err
 	}
-	return of(newID).Where("EXISTS (?)", twin(oldID)).Delete(nil).Error
+	return rowsOf(tx, table, column, newID).Where("EXISTS (?)", twin(tx, table, column, key, oldID)).Delete(nil).Error
+}
+
+// KeepNew keeps the row of the new id.
+func KeepNew(tx *gorm.DB, s *schema.Schema, column string, key []string, oldID, newID int64) error {
+	return rowsOf(tx, s.Table, column, oldID).Where("EXISTS (?)", twin(tx, s.Table, column, key, newID)).Delete(nil).Error
+}
+
+// twin selects id's row that key's columns make the same as the table's.
+func twin(tx *gorm.DB, table, column string, key []string, id int64) *gorm.DB {
+	q := tx.Table(table + " AS twin").Select("1").Where(clause.Eq{Column: clause.Column{Table: "twin", Name: column}, Value: id})
+	for _, k := range key {
+		q = q.Where(clause.Eq{Column: clause.Column{Table: "twin", Name: k}, Value: clause.Column{Table: table, Name: k}})
+	}
+	return q
+}
+
+func rowsOf(tx *gorm.DB, table, column string, id int64) *gorm.DB {
+	return tx.Table(table).Where(clause.Eq{Column: clause.Column{Table: table, Name: column}, Value: id})
 }
 
 // Schema is how GORM reads the model m.

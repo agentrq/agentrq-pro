@@ -210,6 +210,25 @@ func TestTheNewIDsRowStaysWithoutACreationTime(t *testing.T) {
 	})
 }
 
+// KeepNew leaves the new id's row, though the other is older.
+func TestKeepNew(t *testing.T) {
+	onEach(t, func(t *testing.T, db *gorm.DB) {
+		create(t, db, &seat{ID: 1, RoomID: 5, UserID: was, CreatedAt: t0}, &seat{ID: 2, RoomID: 5, UserID: now, CreatedAt: t0.Add(time.Hour)}, &seat{ID: 3, RoomID: 6, UserID: was, CreatedAt: t0})
+		s, err := Schema(db, &seat{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			return MoveField(tx, s, s.LookUpField("UserID"), was, now, KeepNew)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := seats(t, db), "2 5 1 0 0 0, 3 6 1 0 0 0"; got != want {
+			t.Errorf("left %s, want %s", got, want)
+		}
+	})
+}
+
 // Two accounts in one key move each on its own.
 func TestTwoAccountsInOneKey(t *testing.T) {
 	onEach(t, func(t *testing.T, db *gorm.DB) {
