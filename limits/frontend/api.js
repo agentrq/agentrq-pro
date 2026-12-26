@@ -24,6 +24,11 @@ async function defaults(path, init, fallback) {
 
 export const fetchDefaults = () => defaults('', undefined, 'Failed to load the limits')
 
+// What a number of days would delete now: { shorter, tasks, all }. Nothing
+// unless it is shorter than the time now, else that many finished tasks, or
+// more unless all were counted. It changes nothing.
+export const previewDefault = (kind, value) => defaults(`/${kind}/preview?value=${value}`, undefined, 'Failed to count what would be deleted')
+
 // Sets several at once, all of them or none: [{ kind, value, was }], was being
 // the value each was set over. Refused, with `conflict` and the `kinds`, where
 // one is another by now.

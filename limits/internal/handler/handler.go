@@ -21,6 +21,8 @@ import (
 // Params are what Routes serves with.
 type Params struct {
 	Controller controller.Controller
+	// Preview is how much a value would delete.
+	Preview func(ctx context.Context, kind string, v entity.Value) (entity.Preview, error)
 	// Request is the context a request runs in.
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
@@ -33,6 +35,7 @@ func Routes(p Params) func(r fiber.Router) {
 		r.Put("/defaults", p.saveAll)
 		r.Put("/defaults/:kind", p.save)
 		r.Delete("/defaults/:kind", p.remove)
+		r.Get("/defaults/:kind/preview", p.preview)
 	}
 }
 
@@ -64,20 +67,23 @@ func (p Params) remove(c fiber.Ctx) error {
 	})
 }
 
+// preview answers what the value in the query would delete, and changes
+// nothing.
+func (p Params) preview(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	out, err := p.Preview(ctx, c.Params("kind"), mapper.ValueToEntity(c.Query("value")))
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.PreviewToView(out))
+}
+
 // answer does what is asked, and answers the defaults.
 func (p Params) answer(c fiber.Ctx, do func(ctx context.Context) error) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	err := do(ctx)
-	var changed controller.ChangedError
-	switch {
-	case errors.As(err, &changed):
-		return c.Status(fiber.StatusConflict).JSON(view.ErrorResponse{Error: view.Error{Message: err.Error(), Code: fiber.StatusConflict}, Conflict: true, Kinds: changed.Kinds})
-	case errors.Is(err, controller.ErrNoKind):
-		return refused(c, fiber.StatusNotFound, err.Error())
-	case errors.Is(err, controller.ErrValue), errors.Is(err, controller.ErrDefault), errors.Is(err, controller.ErrTwice):
-		return refused(c, fiber.StatusBadRequest, err.Error())
-	case err != nil:
+	if err := do(ctx); err != nil {
 		return failed(c, err)
 	}
 	limits, err := p.Controller.Limits(ctx)
@@ -87,7 +93,17 @@ func (p Params) answer(c fiber.Ctx, do func(ctx context.Context) error) error {
 	return c.JSON(mapper.LimitsToView(limits))
 }
 
+// failed answers why it could not be done: the admin's doing, or an error.
 func failed(c fiber.Ctx, err error) error {
+	var changed controller.ChangedError
+	switch {
+	case errors.As(err, &changed):
+		return c.Status(fiber.StatusConflict).JSON(view.ErrorResponse{Error: view.Error{Message: err.Error(), Code: fiber.StatusConflict}, Conflict: true, Kinds: changed.Kinds})
+	case errors.Is(err, controller.ErrNoKind):
+		return refused(c, fiber.StatusNotFound, err.Error())
+	case errors.Is(err, controller.ErrValue), errors.Is(err, controller.ErrLeast), errors.Is(err, controller.ErrDefault), errors.Is(err, controller.ErrTwice):
+		return refused(c, fiber.StatusBadRequest, err.Error())
+	}
 	zlog.Error().Err(err).Msg("[limits] an admin's request failed")
 	return refused(c, fiber.StatusInternalServerError, "internal server error")
 }

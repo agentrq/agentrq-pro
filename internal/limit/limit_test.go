@@ -34,15 +34,15 @@ func only(t *testing.T, all ...Kind) {
 func TestRegister(t *testing.T) {
 	at := Category{"All", "All there is."}
 	things := Kind{Key: "things", Label: "Things", Help: "Every thing.", Free: "Drop", Category: at, Order: 20, Count: none}
-	only(t, things, Kind{Key: "others", Label: "Others", Help: "The others.", Free: "Drop", Category: at, Order: 10, Count: none})
+	only(t, things, Kind{Key: "others", Label: "Others", Help: "The others.", Category: at, Order: 10, Least: 1, Deletes: true})
 	if all := Kinds(); len(all) != 2 || all[0].Key != "others" || all[1].Key != "things" {
 		t.Errorf("the kinds are %+v, want them in their order", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {Key: "", Label: "More", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: none}, "no label": {Key: "more", Label: "", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: none},
-		"no help": {Key: "more", Label: "More", Help: "", Free: "Drop", Category: at, Order: 1, Count: none}, "no advice": {Key: "more", Label: "More", Help: "More.", Free: "", Category: at, Order: 1, Count: none},
-		"no category": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Help: "More."}, Order: 1, Count: none}, "a category without its line": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Title: "More"}, Order: 1, Count: none},
-		"no count": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: nil}, "there already": things,
+		"no key": {Label: "More", Help: "More.", Free: "Drop", Category: at, Count: none}, "no label": {Key: "more", Help: "More.", Free: "Drop", Category: at, Count: none},
+		"no help": {Key: "more", Label: "More", Free: "Drop", Category: at, Count: none}, "no advice": {Key: "more", Label: "More", Help: "More.", Category: at, Count: none},
+		"no category": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Help: "More."}, Count: none}, "a category without its line": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Title: "More"}, Count: none},
+		"no count": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: at}, "there already": things,
 	} {
 		func() {
 			defer func() {
@@ -98,5 +98,11 @@ func TestTake(t *testing.T) {
 	}
 	if ErrMeanwhile.Error() != "somebody else took a place meanwhile" {
 		t.Errorf("the error reads %q", ErrMeanwhile)
+	}
+}
+
+func TestExpiring(t *testing.T) {
+	if ctx := t.Context(); IsExpiring(ctx) || !IsExpiring(Expiring(ctx)) {
+		t.Error("what expires is not told from what a person deletes")
 	}
 }

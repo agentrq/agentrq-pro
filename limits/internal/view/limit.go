@@ -5,6 +5,8 @@
 // Package view is the limits add-on's part of the admins' API.
 package view
 
+import "time"
+
 type (
 	// Category is the heading a kind is shown under.
 	Category struct {
@@ -18,12 +20,28 @@ type (
 		Label    string   `json:"label"`
 		Help     string   `json:"help"`
 		Category Category `json:"category"`
+		// Least is the smallest number it can be.
+		Least int64 `json:"least"`
+		// Deletes is whether a lower number deletes something.
+		Deletes bool `json:"deletes"`
+	}
+
+	// PreviewResponse is how many finished tasks a number of days would
+	// delete: Tasks, or more unless All were counted.
+	PreviewResponse struct {
+		// Shorter is whether it is less than the time kept now: only then
+		// anything is counted, and deleted.
+		Shorter bool  `json:"shorter"`
+		Tasks   int64 `json:"tasks"`
+		All     bool  `json:"all"`
 	}
 
 	// Limit is the system default for a kind: a number, or "unlimited".
 	Limit struct {
-		Kind  string `json:"kind"`
-		Value string `json:"value"`
+		// DeletesFrom is when it begins to delete, while that is to come.
+		DeletesFrom time.Time `json:"deletesFrom,omitzero"`
+		Kind        string    `json:"kind"`
+		Value       string    `json:"value"`
 	}
 
 	// DefaultsResponse is the system defaults that are set, and every kind.

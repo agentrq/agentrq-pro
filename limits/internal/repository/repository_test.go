@@ -57,7 +57,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Limit{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Limit{}, &model.Job{}))
 		for _, user := range []int64{ada, bob} {
 			must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", user*10, time.Now(), time.Now()).Error,
 				db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", user, time.Now(), user*10, user).Error)
@@ -195,6 +195,14 @@ func TestDefaults(t *testing.T) {
 		rows, err := r.Defaults(ctx)
 		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
+		}
+		// What is saved as it is stays as it was, its time too: a number of
+		// days waits a day from when it changed.
+		again := later.Add(time.Minute)
+		did([]model.Outcome{{}}, change(8, again, "agents", 5, 5))
+		did([]model.Outcome{{}}, change(8, again, "agents", 5))
+		if rows, err := r.Defaults(ctx); err != nil || !rows[0].UpdatedAt.Equal(later) {
+			t.Errorf("saved again as it was: %+v, %v", rows, err)
 		}
 		did([]model.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
 		did([]model.Outcome{none}, change(6, later, "machines", model.Unlimited))

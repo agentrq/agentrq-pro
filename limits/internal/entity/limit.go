@@ -5,6 +5,8 @@
 // Package entity is what the limits add-on's controller works on.
 package entity
 
+import "time"
+
 // Value is how many of a thing there may be: a number from 0 to MaxValue, or
 // one of the values below.
 type Value int64
@@ -28,12 +30,27 @@ type Category struct{ Title, Help string }
 type Kind struct {
 	Key, Label, Help string
 	Category         Category
+	// Least is the smallest number it can be, and Deletes whether a lower one
+	// deletes something.
+	Least   Value
+	Deletes bool
+}
+
+// Preview is what a number of days would delete: nothing unless it is Shorter
+// than the time now, else Tasks finished tasks, or more unless All were
+// counted.
+type Preview struct {
+	Shorter bool
+	Tasks   int64
+	All     bool
 }
 
 // Limit is the system default for a kind.
 type Limit struct {
 	Kind  Kind
 	Value Value
+	// DeletesFrom is when it begins to delete, if it does and has not yet.
+	DeletesFrom time.Time
 }
 
 // Change is a system default to set, Unlimited to remove it.

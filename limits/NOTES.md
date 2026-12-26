@@ -46,3 +46,20 @@
   give every place then.
 - **`model.Session` and `model.Machine` are the server's tables.** The tests
   run on the server's own migration, so a renamed column fails there.
+- **A number of days is looked at only once it is a day old**, by the row's
+  `updated_at`: what it deletes cannot be brought back, and a typed 3 for 365
+  can be corrected until then. A changed number waits for a day again.
+- **A number no server looked at for a day counts as set now**: the add-on
+  was off, the servers were down or the clock moved on, and nobody could see or
+  change it on the way. Saving what is there already is no change, or a script
+  that saves daily would keep it from ever deleting.
+- **A server that stops waits for the few tasks it is deleting, not for a
+  step.** Not one by one: the server lists the tasks anew each time, which on
+  Postgres reads the whole table.
+- **The job is a row in `addon_limits_jobs`, given to one run at a time** by a
+  conditional update. A run that says nothing for 10 minutes loses it. Two at
+  once would do no harm: a task is deleted once.
+- **The number is read again before every step**, so that an admin can stop it.
+- **What counts as finished and untouched is the server's to say**
+  (`Host.CountFinishedTasks`, `DeleteFinishedTasks`), and so is the audit line
+  of each task. Never delete a task's rows from here.

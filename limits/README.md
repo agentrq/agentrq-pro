@@ -14,7 +14,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 **Without the Sign-in add-on running, this one does not run either,** and nothing is limited. The server's log and the admin config page say why.
 
-**Nothing is limited until you set a limit.** The add-on can be turned off and on again at any time: what you set is kept, and not looked at while it is off. A release without the add-on does not look at it either, so going back to one needs no step by hand.
+**Nothing is limited until you set a limit.** The add-on can be turned off and on again at any time: what you set is kept, and not looked at while it is off. How long finished work is kept waits a day again after a day or longer off. A release without the add-on does not look at it either, so going back to one needs no step by hand.
 
 ## What can be limited
 
@@ -32,15 +32,27 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 - **A team takes a place when it is made or joined.** A refused invitation stays open, so it can be accepted once there is a place.
 - **A project takes a place when it is made or taken out of the archive**, in the organization of the person who does it. Joining a team is not refused for its projects.
 - **A team's projects count for everybody in it.** So a project somebody else makes can bring an organization to its limit of projects, or over it. Nothing is taken away then, but its people can add none, in any of their teams, until enough are archived or deleted, or they leave a team. The refusal says how many.
-- **Lowering a limit stops and removes nothing.** It counts from the next one on.
-- **A change counts at once**, on every server on the same database, without a restart.
+- **Lowering one of these limits stops and removes nothing.** It counts from the next one on.
+- **A change to one of them counts at once**, on every server on the same database, without a restart. How long finished work is kept is different: see below.
 - **The server's own license** may limit the running agents of a person too. Both hold, side by side.
+
+## How long finished work is kept
+
+**Data kept (days)** is no number of places but a time. Once it is set, finished tasks, completed or rejected, that nobody touched for longer are deleted, with their messages and files.
+
+- **Nothing is deleted until you set a number**, and nothing by a new number before it is a day old. Until then, change it back or empty the field, and nothing is lost.
+- **The page counts first.** Before it saves a shorter time, it says how many finished tasks would go now and from when, and asks. The time stays beside the field until then.
+- **Nothing else is ever deleted**: no open task, workspace, doc, memory or skill. A finished task that a doc links to stays too, and one that other tasks sit under, its runs or sub-tasks, until those are gone. So the page says "about" how many.
+- **A day without a look counts as a new number.** When the add-on was off, the servers were down or their clock moved on for a day or longer, nothing goes for another day, and the page says from when.
+- **Once a day, by one server**, however many are on the database, 20 tasks at a time with a pause in between. The server's log says how many there are before it begins, how many went for each organization, by the id of its account, and how many in all.
+- **Emptying the field or changing the number stops it**, also while it is at work.
+- A deleted task cannot be brought back, except from a backup of yours.
 
 ## The system defaults
 
 Set them on the **Limits** page, which is in the admin pages' menu while the add-on is on. Every limit is there, and nothing changes before **Save**.
 
-A limit is a whole number from 0 to 1000000. An empty field is no limit. With 0, no new one is let in, so the page asks before it saves one. If another admin changed a limit meanwhile, Save stores nothing and says which.
+A limit is a whole number from 0 to 1000000. An empty field is no limit. With 0, no new one is let in, so the page asks before it saves one. If another admin changed a limit meanwhile, Save stores nothing and says which. Days start from 1.
 
 The page uses the admins' API, for a signed-in admin. There, `unlimited` is a value too:
 
@@ -50,5 +62,6 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 | `PUT /admin/v1/addons/limits/defaults` with `{"changes": [{"kind": "machines", "value": "3", "was": "unlimited"}]}` | Sets several, all or none. Answers 409 where a limit is no longer what `was` says, and names those in `kinds`. The page saves this way. |
 | `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one, whatever it is now. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
+| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. |
 
 Each change is in the audit log, as `admin.limit.save` or `admin.limit.delete`, with the admin who made it.
