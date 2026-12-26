@@ -14,8 +14,8 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
 	"github.com/agentrq/agentrq-pro/authn/internal/provider"
-	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 type err string
@@ -95,8 +95,7 @@ func (c *controller) Offer(context.Context) entity.Offer {
 		GitHub: c.Has(entity.Provider{Method: entity.MethodGitHub}),
 	}
 	for _, p := range c.oauth2 {
-		// An icon saved at a bucket that is private now reads at the server.
-		o.OAuth2 = append(o.OAuth2, entity.OAuth2Offer{ID: p.ID, Name: p.Name, IconURL: storedlink.Read(p.IconURL)})
+		o.OAuth2 = append(o.OAuth2, mapper.OAuth2ToOffer(p))
 	}
 	return o
 }
@@ -126,7 +125,7 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	if err != nil {
 		return entity.Account{}, fmt.Errorf("%w: %w", ErrNotIdentified, err)
 	}
-	a, err := c.accounts.Account(ctx, entity.Person{Email: who.Email, Name: who.Name, Picture: who.Picture, SignUpRegion: rq.SignUpRegion})
+	a, err := c.accounts.Account(ctx, mapper.PersonToEntity(who, rq.SignUpRegion))
 	if err != nil {
 		return entity.Account{}, err
 	}
