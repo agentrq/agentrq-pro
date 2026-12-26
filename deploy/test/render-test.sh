@@ -554,6 +554,8 @@ done
 printf 'JWT_SECRET=x\nAGENTRQ_SECRETS_ENCRYPTION_KEY=%s\nWORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210\n' "$key" >"$T/two-keys.env"
 refuses "two keys in an import" "two-keys.env holds two different keys" "$SETUP" --render "$T/x16" "${common[@]}" --import-secrets "$T/two-keys.env"
 check "two keys in an import: nothing written" test ! -e "$T/x16/deploy/secrets.env"
+printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=%s\nAGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=fedcba9876543210fedcba9876543210\n' "$key" >"$T/two-old.env"
+refuses "two keys under the old names: it names them" "under WORKSPACE_TOKEN_KEY and AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY" "$SETUP" --render "$T/x19" "${common[@]}" --import-secrets "$T/two-old.env"
 printf 'JWT_SECRET=x\n' >"$T/no-key.env"
 refuses "an import with no key" "must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY" "$SETUP" --render "$T/x17" "${common[@]}" --import-secrets "$T/no-key.env"
 
@@ -590,6 +592,13 @@ sed -i 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=fedcba9
 check "standby: without a bundle, the key it has" both_names "$F/deploy" fedcba9876543210fedcba9876543210
 join "$F" "$T/older-kit-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower: the bundle again failed"
 check "standby: the leader's key over its own" both_names "$F/deploy" "$key"
+# Two keys of its own do not stop it either, with the leader's in a bundle.
+echo AGENTRQ_SECRETS_ENCRYPTION_KEY=fedcba9876543210fedcba9876543210 >"$T/key.two"
+sed -i '/^AGENTRQ_SECRETS_ENCRYPTION_KEY=/d' "$F/deploy/secrets.env"
+cat "$T/key.two" >>"$F/deploy/secrets.env"
+refuses "standby with two keys, no bundle" "holds two different keys" "$SETUP" --render "$F" --yes
+join "$F" "$T/older-kit-bundle" </dev/null >/dev/null 2>&1 || fail "key-follower: two keys of its own and a bundle failed"
+check "standby with two keys: the leader's" both_names "$F/deploy" "$key"
 # Promoted, its own database is what it reads: its key stays.
 sed -i 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=fedcba9876543210fedcba9876543210/' "$F/deploy/secrets.env"
 echo PROMOTED=yes >>"$F/deploy/setup.env"

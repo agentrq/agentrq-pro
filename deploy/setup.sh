@@ -439,21 +439,27 @@ esac
 #
 # key_in FILE WHAT: FILE's key, under any of its names; two values stop.
 key_in() {
-	local name v key=""
+	local name v key="" first=""
 	for name in AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY; do
 		v=$(kv "$1" "$name")
 		[ -n "$v" ] || continue
 		[ -z "$key" ] || [ "$v" = "$key" ] ||
-			die "$2 holds two different keys, under AGENTRQ_SECRETS_ENCRYPTION_KEY and its old name. The stored settings can be read with one of them only: keep that one, and remove the other line"
-		key=$v
+			die "$2 holds two different keys, under $first and $name. The stored settings can be read with one of them only: keep that one, and remove the other line"
+		key=$v first=${first:-$name}
 	done
 	printf '%s' "$key"
 }
 
 declare -A SEC=()
-SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$(key_in "$SECRETS" "$SECRETS")
-if [ -z "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" ] && [ -n "$BUNDLE_DIR" ]; then
-	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$(key_in "$BUNDLE_DIR/secrets.env" "the leader's secrets.env, in the bundle,")
+LEADERS_KEY=""
+[ -z "$BUNDLE_DIR" ] || LEADERS_KEY=$(key_in "$BUNDLE_DIR/secrets.env" "the leader's secrets.env, in the bundle,")
+# A standby's database is a copy of the leader's: with the leader's key, what
+# the file here holds does not matter.
+if [ -n "$LEADERS_KEY" ] && [ "$DB" = follower ] && [ "$(saved PROMOTED)" != yes ]; then
+	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$LEADERS_KEY
+else
+	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$(key_in "$SECRETS" "$SECRETS")
+	[ -n "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}" ] || SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$LEADERS_KEY
 fi
 for k in JWT_SECRET ROOT_ACCESS_TOKEN CLUSTER_SECRET PROMETHEUS_TOKEN POSTGRES_PASSWORD REPLICATION_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY PRO_LICENCE_KEY EXTERNAL_PG_PASSWORD; do
 	SEC[$k]=$(secret "$k")
@@ -522,11 +528,8 @@ fi
 STANDBY=no
 if [ "$DB" = follower ] && [ "$(saved PROMOTED)" != yes ]; then
 	STANDBY=yes
-	# The key too: the database here is a copy of the leader's.
-	if [ -n "$BUNDLE_DIR" ]; then
-		v=$(key_in "$BUNDLE_DIR/secrets.env" "the leader's secrets.env, in the bundle,")
-		[ -z "$v" ] || SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$v
-	fi
+	# The key too, over an imported one.
+	[ -z "$LEADERS_KEY" ] || SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$LEADERS_KEY
 	old=
 	for k in ROOT_ACCESS_TOKEN JWT_SECRET; do
 		if [ -n "$BUNDLE_DIR" ]; then

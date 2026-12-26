@@ -289,13 +289,6 @@ there](#after-going-back) before you start.
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
 
-**Going back to v0.4.4 or older**, the encryption key must be there under its
-old name: those versions do not read `AGENTRQ_SECRETS_ENCRYPTION_KEY`, and
-cannot read the stored settings without the old one. The deploy kit and the AWS
-templates give both names, so there is nothing to do with them. In a `.env` of
-your own, add `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` with the same value before you
-start the older version.
-
 Stop every instance and back up the database first. The run ends with exit
 status 0; on any other, nothing has changed, and the log says why. Then:
 
@@ -338,6 +331,12 @@ Add the network and other flags you run the server with.
 
 Then take `AGENTRQ_AUTHN_ENABLED=true` out of `.env` and run the older image
 as before.
+
+**v0.4.4 and older read the encryption key under its old name only.** If your
+`.env` has it as `AGENTRQ_SECRETS_ENCRYPTION_KEY`, add
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` with the same value before you start one, or
+it cannot read the stored settings. The deploy kit and the AWS templates give
+both names.
 
 **AWS**:
 
