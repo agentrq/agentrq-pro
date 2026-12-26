@@ -352,6 +352,10 @@ both names.
 
 **AWS**:
 
+> **Warning: on AWS, with the count at 0, one deploy of an older image starts
+> the newer version first**, which moves the accounts again. Don't deploy it
+> while the service still points at the newer version.
+
 1. Set the service's desired count to 0.
 2. Make a revision of its task definition with the entry point `/agentrq`, no
    health check, and `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added. Run one task
@@ -403,6 +407,10 @@ sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentr
 ```
 
 With a standby, run the last command there too.
+
+> **Warning: on AWS, with the count at 0, one deploy of an older image starts
+> the newer version first**, which moves the accounts again. Don't deploy it
+> while the service still points at the newer version.
 
 On AWS, restore the snapshot to a new instance and point the server at it. On
 SQLite, put the copy of `_storage` back.
