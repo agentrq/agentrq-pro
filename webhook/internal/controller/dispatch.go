@@ -139,7 +139,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		if len(resets) <= seen {
 			return e, err
 		}
-		seen, workspaceID = len(resets), idNow(workspaceID, resets)
+		seen, workspaceID = len(resets), latest(nextIDs(resets), workspaceID)
 	}
 }
 

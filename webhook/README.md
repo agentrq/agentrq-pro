@@ -24,7 +24,7 @@ Open the workspace's settings and choose the **Webhooks** tab, then **Add webhoo
 
 A workspace holds up to 10 webhooks. A fork's events go to its parent's webhooks, and a fork's settings page shows them read-only. An event from a fork carries the parent's id as `data.workspaceId`, and the fork's as `data.forkId`; the parent's own events have no `forkId`.
 
-Resetting a workspace's id keeps its webhooks. From then on their events carry the new id, those still waiting to be sent or retried included.
+Resetting a workspace's id keeps its webhooks. From then on their events carry the new id, those still waiting to be sent or retried included. That includes a reset made while the server ran without the add-on: the webhooks follow at the next start with it.
 
 ### The endpoint check
 

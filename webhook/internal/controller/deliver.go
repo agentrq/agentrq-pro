@@ -200,6 +200,11 @@ func (c *controller) push(ctx context.Context, tier int, j job) bool {
 }
 
 func (c *controller) Start(ctx context.Context) error {
+	// Before the first event, which would not find a webhook left under a
+	// workspace's former id. A failure is tried again by the sweep.
+	if err := c.followResets(ctx); err != nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
+	}
 	// What the last run held, each at its own due time.
 	for _, j := range c.held.load() {
 		c.wg.Add(1)
@@ -501,7 +506,13 @@ func (c *controller) sweep(ctx context.Context) {
 		}
 		c.checks.sweep(c.now())
 		c.limiter.sweep(c.now())
-		if err := c.deleteOrphans(ctx); err != nil && ctx.Err() == nil {
+		// Followed first: a reset workspace's webhooks, still under its
+		// former id, would be deleted as a deleted one's.
+		err := c.followResets(ctx)
+		if err == nil {
+			err = c.deleteOrphans(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
 			zlog.Error().Err(err).Msg("[webhook] failed to delete the webhooks of deleted workspaces")
 		}
 		if !c.sleep(ctx, sweepEvery) {

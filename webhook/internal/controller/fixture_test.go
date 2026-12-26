@@ -189,6 +189,20 @@ func (r *repo) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int
 	return r.Repository.QuietWorkspaces(ctx, quietSince)
 }
 
+func (r *repo) WebhookWorkspaces(ctx context.Context) ([]int64, error) {
+	if err := r.err("WebhookWorkspaces"); err != nil {
+		return nil, err
+	}
+	return r.Repository.WebhookWorkspaces(ctx)
+}
+
+func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error {
+	if err := r.err("MoveWorkspaceWebhooks"); err != nil {
+		return err
+	}
+	return r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID)
+}
+
 func (r *repo) DeleteWorkspaceWebhooks(ctx context.Context, id int64) error {
 	if err := r.err("DeleteWorkspaceWebhooks"); err != nil {
 		return err

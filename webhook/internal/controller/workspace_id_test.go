@@ -11,7 +11,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -129,6 +131,164 @@ func TestAWaitingMessageIsSentWithTheIDsNow(t *testing.T) {
 		if got := string(b); !strings.Contains(got, `"workspaceId":"`+idString(wsID)+`"`) || !strings.Contains(got, `"forkId":"`+idString(forkID)+`"`) ||
 			!strings.Contains(got, `"actor":"\"`+idString(wasWS)+`\""`) {
 			t.Errorf("sent %s", got)
+		}
+	}
+}
+
+// newWS and newerWS are ids that wsID is given.
+const newWS, newerWS = int64(9100), int64(9101)
+
+// reset gives from the id to, as a server does where no hook of the add-on's
+// runs: the workspace moves, its webhooks do not.
+func reset(h *host, from, to int64) {
+	delete(h.workspaces, from)
+	h.workspaces[to] = addon.Workspace{ID: to, UserID: owner}
+	h.resets = append(h.resets, addon.WorkspaceIDReset{OldID: from, NewID: to, UserID: owner})
+}
+
+// workspaceOf is the workspace a webhook is stored under.
+func (f fixture) workspaceOf(t *testing.T, id int64) int64 {
+	t.Helper()
+	return f.webhook(t, id).WorkspaceID
+}
+
+// A workspace reset where no hook ran, by a server without the add-on, keeps
+// its webhooks: the sweep moves them, however long ago it was, and deletes
+// none while it cannot.
+func TestAResetNoHookSawIsFollowedBeforeTheSweepDeletes(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) { reset(h, wsID, newWS) })
+	f.clock.add(disableAfter + 30*24*time.Hour)
+	f.c.sleep = func(context.Context, time.Duration) bool { return false }
+	for name, fail := range map[string]func(err error){
+		"reading the resets":    func(err error) { f.host.set(func(h *host) { h.resetsErr = err }) },
+		"reading the webhooks'": func(err error) { f.repo.failOn("WebhookWorkspaces", err) },
+		"moving them":           func(err error) { f.repo.failOn("MoveWorkspaceWebhooks", err) },
+	} {
+		fail(errDown)
+		f.c.sweep(ctx)
+		if err := f.c.followResets(ctx); !errors.Is(err, errDown) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if got := f.workspaceOf(t, w.ID); got != wsID {
+			t.Errorf("%s: the webhook is in %d", name, got)
+		}
+		fail(nil)
+	}
+	f.c.sweep(ctx)
+	list, err := f.c.List(ctx, owner, newWS)
+	if err != nil || len(list) != 1 || list[0].ID != w.ID {
+		t.Errorf("after the sweep the owner sees %+v (%v)", list, err)
+	}
+}
+
+// Start follows before it subscribes to the events, so the first one finds
+// its webhooks; one that cannot goes on all the same.
+func TestStartFollowsTheResetsNoHookSaw(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		f := setup(t)
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if down {
+				h.resetsErr = errDown
+			}
+		})
+		want := newWS
+		if down {
+			want = wsID
+		}
+		var at int64
+		f.c.host.Events = func(context.Context) (<-chan addon.Event, error) {
+			at = f.workspaceOf(t, w.ID)
+			return nil, errDown
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		err := f.c.Start(ctx)
+		cancel()
+		f.c.Wait()
+		if !errors.Is(err, errDown) || at != want {
+			t.Errorf("down %v: subscribed with the webhook in %d, want %d (%v)", down, at, want, err)
+		}
+	}
+}
+
+// A webhook saved as its workspace is reset, after the reset's hook ran, goes
+// to the new id. One that cannot be moved then is by the next sweep.
+func TestAWebhookSavedDuringAResetFollowsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		resets, move error
+	}{"followed": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown}} {
+		f, ctx := setup(t), context.Background()
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			h.resetsErr = c.resets
+			h.next = func(h *host) { reset(h, wsID, newWS) }
+		})
+		w, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr("https://a.io"), Events: &[]string{"*"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := newWS
+		if c.resets != nil || c.move != nil {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want || w.WorkspaceID != want {
+			t.Errorf("%s: answered %d, stored %d, want %d", name, w.WorkspaceID, got, want)
+		}
+		f.repo.failOn("MoveWorkspaceWebhooks", nil)
+		f.host.set(func(h *host) { h.resetsErr = nil })
+		if err := f.c.followResets(ctx); err != nil || f.workspaceOf(t, w.ID) != newWS {
+			t.Errorf("%s: then in %d (%v)", name, f.workspaceOf(t, w.ID), err)
+		}
+	}
+}
+
+// Two instances' clocks differ, so the second of two resets is listed first:
+// an event and a message still reach the id the workspace has now.
+func TestResetsListedOutOfOrderAreFollowed(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	resets := []addon.WorkspaceIDReset{{OldID: newWS, NewID: newerWS, UserID: owner}, {OldID: wsID, NewID: newWS, UserID: owner}}
+	if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newerWS); err != nil {
+		t.Fatal(err)
+	}
+	f.host.set(func(h *host) {
+		delete(h.workspaces, wsID)
+		h.workspaces[newerWS] = addon.Workspace{ID: newerWS, UserID: owner}
+		h.resets = resets
+	})
+	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
+		t.Errorf("queued %v", data)
+	}
+	got := string(withIDsNow([]byte(`{"data":{"workspaceId":"`+idString(wsID)+`"}}`), owner, resets))
+	if want := `{"data":{"workspaceId":"` + idString(newerWS) + `"}}`; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+}
+
+// A webhook turned off by a delivery during which its workspace was reset is
+// still its owner's to hear of; one that cannot be read again is not sent.
+func TestAWebhookTurnedOffDuringAResetIsEmailed(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) { reset(h, wsID, newWS) })
+		old := f.webhook(t, w.ID)
+		if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newWS); err != nil {
+			t.Fatal(err)
+		}
+		if down {
+			f.repo.failOn("GetWebhookByID", errDown)
+		}
+		f.c.notifyDisabled(ctx, old, 500)
+		sent := f.host.sent()
+		if down && len(sent) != 0 || !down && (len(sent) != 1 || !strings.Contains(sent[0].body, "/workspaces/"+idString(newWS)+"/")) {
+			t.Errorf("down %v: emailed %+v", down, sent)
 		}
 	}
 }
