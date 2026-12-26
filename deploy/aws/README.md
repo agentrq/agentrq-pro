@@ -374,7 +374,9 @@ aws secretsmanager list-secrets --output text --query \
 ```
 
 **2. Restore** the snapshot, and make the deployment's database the restored one
-([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). The
+([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). Keep the
+image the deployment has: to go back a release as well, do that after step 5,
+as under [Going back](../../docs/SIGN-IN-UPGRADE.md#going-back). The
 templates have no setting for the database's address: the server and the
 `rekey` task both use the stack's own, and a task definition edited by hand is
 put back by step 3. So the restored instance has to take the old one's address,

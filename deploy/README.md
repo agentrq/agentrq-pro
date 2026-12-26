@@ -439,8 +439,8 @@ auth.secretsEncryptionKey`.
 
 1. Restore the database, as in the upgrade guide's [block for the
    kit](../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup): it stops the server,
-   and ends with `restored`. The `setup.sh` line after it is for going back a
-   release: leave it out unless you are.
+   and ends with `restored`. Leave out the `setup.sh` line after it, which goes
+   back a release.
 2. Run:
 
    ```sh
@@ -470,6 +470,10 @@ below, which only adds to it, then do the two steps above.
 ```sh
 sudo sh -c 'umask 077; cat old-keys.env >>/srv/agentrq-rp-pro/deploy/old-keys.env'
 ```
+
+**To go back a release as well**, do the two steps first, on the release the
+server has, and then [go back](../docs/SIGN-IN-UPGRADE.md#going-back): a
+release older than v0.7.0 reads one key only.
 
 A copy of the whole volume brings back its own key files with its database, and
 needs none of this. Before you put one back, keep a copy of `secrets.env` and
