@@ -172,7 +172,9 @@ turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
 no Authn, and from that one on only root can sign in while it is off.
 
-To go back to an older image after that, [put the accounts
+To go back to an older image after that, follow the order in the [upgrade
+guide](../../docs/SIGN-IN-UPGRADE.md#going-back): deploying the older image
+while the count is 0 starts the newer one first. [Put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If
 Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
 update would start with it on. Set the service's desired count to 0. Register a revision of the current task

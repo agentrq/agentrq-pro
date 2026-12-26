@@ -288,7 +288,10 @@ to fetch workspace" until it is reloaded.
   the new version tidies up by itself. Otherwise it does not start with the
   add-on on, and says people have accounts in both tables: restore the backup,
   or follow "An older release ran after the move" in the add-on's
-  `authn/README.md`, which keeps what was made in both.
+  `authn/README.md`, which keeps what was made in both. On AWS, point the
+  service at the new image before you raise the count, as in step 3 of [Going
+  back](#going-back) with the new image, or the next deploy starts the older one
+  first.
 
 ## Going back
 
@@ -353,15 +356,24 @@ both names.
 **AWS**:
 
 > **Warning: on AWS, with the count at 0, one deploy of an older image starts
-> the newer version first**, which moves the accounts again. Don't deploy it
-> while the service still points at the newer version.
+> the newer version first**, which moves the accounts again. Do step 3 before
+> you deploy.
 
 1. Set the service's desired count to 0.
 2. Make a revision of its task definition with the entry point `/agentrq`, no
    health check, and `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added. Run one task
    of it on the service's subnets and security group, and check its log.
-3. Deploy the older image with `SignInEnabled=false` or
-   `sign_in_enabled = false`, and set the desired count back to 1.
+3. Point the service at the older image, with the count still 0. Register
+   another revision of its task definition, with the older image and without
+   `AGENTRQ_AUTHN_ENABLED`, then:
+
+   ```sh
+   aws ecs update-service --cluster <cluster> --service <service> \
+     --task-definition <that revision> --desired-count 0
+   ```
+
+4. Deploy the older image with `SignInEnabled=false` or
+   `sign_in_enabled = false`, and check that the desired count is 1 again.
 
 Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too, and if the
 add-on was turned on on the admin page, turn **Enabled** off in the Authn block
@@ -409,8 +421,9 @@ sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentr
 With a standby, run the last command there too.
 
 > **Warning: on AWS, with the count at 0, one deploy of an older image starts
-> the newer version first**, which moves the accounts again. Don't deploy it
-> while the service still points at the newer version.
+> the newer version first**, which moves the accounts of the restored database
+> again.
 
-On AWS, restore the snapshot to a new instance and point the server at it. On
-SQLite, put the copy of `_storage` back.
+On AWS, set the desired count to 0, restore the snapshot to a new instance and
+point the server at it, then do steps 3 and 4 of the AWS list in [Going
+back](#going-back). On SQLite, put the copy of `_storage` back.
