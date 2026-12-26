@@ -148,7 +148,8 @@ const { read, waiting } = useServerWait()
 // This page's own: one opened since it was left has a field of the same id.
 const field = (key) => panel.value?.querySelector(`#limit-${key}`)
 const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
-const howMany = ({ tasks, all }) => `${all ? '' : 'more than '}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
+// About: one that others sit under is counted, and goes, only after those.
+const howMany = ({ tasks, all }) => `${!all ? 'more than ' : tasks ? 'about ' : ''}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
 const signedOut = () => router.replace('/admin/login')
 
 function show({ defaults, kinds }) {

@@ -190,9 +190,9 @@ describe('the Limits page', () => {
   })
 
   it.each([
-    [{ tasks: 1234, all: true }, '90', 'From Dec 27, 10:30 AM on, every finished task that nobody touched for 90 days is deleted, with its messages and files. That is 1,234 tasks now.'],
+    [{ tasks: 1234, all: true }, '90', 'From Dec 27, 10:30 AM on, every finished task that nobody touched for 90 days is deleted, with its messages and files. That is about 1,234 tasks now.'],
     [{ tasks: 5000, all: false }, '90', 'That is more than 5,000 tasks now.'],
-    [{ tasks: 1, all: true }, '1', 'every finished task that nobody touched for a day is deleted, with its messages and files. That is 1 task now.'],
+    [{ tasks: 1, all: true }, '1', 'every finished task that nobody touched for a day is deleted, with its messages and files. That is about 1 task now.'],
     [{ tasks: 0, all: true }, '90', 'That is 0 tasks now.'],
     [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many that is now.'],
   ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (preview, value, said) => {
@@ -278,7 +278,7 @@ describe('the Limits page', () => {
     answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: true, tasks: 9, all: true }) : undefined)
     await type('days', '60')
     await save()
-    expect(one('limits-deletes').textContent).toContain('9 tasks')
+    expect(one('limits-deletes').textContent).toContain('about 9 tasks')
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
   })
 
