@@ -86,12 +86,14 @@
         </DeleteModal>
 
         <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Save and delete" @close="keepTasks" @confirm="save(true, true)">
-          <p ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
-            <template v-if="losing.tasks"><span class="text-black dark:text-white font-semibold">{{ losing.all ? '' : 'More than ' }}{{ losing.tasks.toLocaleString('en-US') }} finished {{ losing.tasks === 1 && losing.all ? 'task' : 'tasks' }}</span> would go now.</template>
-            <template v-else-if="losing.all">No finished task is that old now.</template>
-            <template v-else>There are too many tasks to count how many would go now.</template>
-            From {{ when(losing.from) }} on, finished tasks that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} are deleted in every organization, with their messages and files. Change it until then, and nothing is lost. A deleted task cannot be brought back.
-          </p>
+          <div ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
+            <p>
+              From {{ when(losing.from) }} on, every finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, with its messages and files.
+              <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
+              <template v-else>There are too many tasks to count how many that is now.</template>
+            </p>
+            <p class="mt-3">Change it until then, and nothing is lost. A deleted task cannot be brought back.</p>
+          </div>
         </DeleteModal>
       </div>
     </div>
@@ -142,6 +144,7 @@ let unsure = false
 const { read, waiting } = useServerWait()
 const field = (key) => document.getElementById(`limit-${key}`)
 const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
+const howMany = ({ tasks, all }) => `${all ? '' : 'more than '}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
 const signedOut = () => router.replace('/admin/login')
 
 function show({ defaults, kinds }) {

@@ -189,11 +189,11 @@ describe('the Limits page', () => {
   })
 
   it.each([
-    [{ tasks: 1234, all: true }, '90', '1,234 finished tasks would go now. From Dec 27, 10:30 AM on, finished tasks that nobody touched for 90 days are deleted in every organization, with their messages and files.'],
-    [{ tasks: 5000, all: false }, '90', 'More than 5,000 finished tasks would go now. From'],
-    [{ tasks: 1, all: true }, '1', '1 finished task would go now. From Dec 27, 10:30 AM on, finished tasks that nobody touched for a day are deleted'],
-    [{ tasks: 0, all: true }, '90', 'No finished task is that old now. From'],
-    [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many would go now. From'],
+    [{ tasks: 1234, all: true }, '90', 'From Dec 27, 10:30 AM on, every finished task that nobody touched for 90 days is deleted, with its messages and files. That is 1,234 tasks now.'],
+    [{ tasks: 5000, all: false }, '90', 'That is more than 5,000 tasks now.'],
+    [{ tasks: 1, all: true }, '1', 'every finished task that nobody touched for a day is deleted, with its messages and files. That is 1 task now.'],
+    [{ tasks: 0, all: true }, '90', 'That is 0 tasks now.'],
+    [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many that is now.'],
   ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (preview, value, said) => {
     vi.setSystemTime(new Date(2026, 11, 26, 10, 30))
     kinds = [...KINDS, days]
@@ -277,7 +277,7 @@ describe('the Limits page', () => {
     answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: true, tasks: 9, all: true }) : undefined)
     await type('days', '60')
     await save()
-    expect(one('limits-deletes').textContent).toContain('9 finished tasks')
+    expect(one('limits-deletes').textContent).toContain('9 tasks')
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
   })
 
