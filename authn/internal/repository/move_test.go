@@ -92,14 +92,14 @@ func TestTakeAndGiveBack(t *testing.T) {
 		s.fillUsers(1200)
 		before := s.dump("users")
 		schema := s.usersSchema()
-		if m, err := s.mover().Take(); err != nil || m != (Moved{Accounts: 1207, Deleted: 2, Done: true}) {
+		if m, err := s.mover().Take(); err != nil || m != (model.Moved{Accounts: 1207, Deleted: 2, Done: true}) {
 			t.Fatalf("moved %+v, %v", m, err)
 		}
 		for range 2 {
 			if s.dump("users") != "" || s.dump(model.AccountsTable) != in(model.AccountsTable, before) {
 				t.Fatal("the accounts are not what they were")
 			}
-			if m, err := s.mover().Take(); err != nil || m != (Moved{}) {
+			if m, err := s.mover().Take(); err != nil || m != (model.Moved{}) {
 				t.Fatalf("again, moved %+v, %v", m, err)
 			}
 		}
@@ -111,7 +111,7 @@ func TestTakeAndGiveBack(t *testing.T) {
 		// As the server does while there is no users table.
 		made := at.Add(-24 * time.Hour)
 		s.must(s.db.Exec("INSERT INTO root_accounts VALUES (1, ?)", made).Error)
-		if m, err := s.mover().GiveBack(); err != nil || m != (Moved{Accounts: 1208, Deleted: 3, Done: true}) {
+		if m, err := s.mover().GiveBack(); err != nil || m != (model.Moved{Accounts: 1208, Deleted: 3, Done: true}) {
 			t.Fatalf("put back %+v, %v", m, err)
 		}
 		if s.dump(model.AccountsTable) != "" || s.dump("users") != in("users", since) {
@@ -126,7 +126,7 @@ func TestTakeAndGiveBack(t *testing.T) {
 			t.Errorf("root is %+v", root)
 		}
 		s.must(s.db.AutoMigrate(&model.Account{})) // as the next start does
-		if m, err := s.mover().GiveBack(); err != nil || m != (Moved{}) {
+		if m, err := s.mover().GiveBack(); err != nil || m != (model.Moved{}) {
 			t.Errorf("again, put back %+v, %v", m, err)
 		}
 		if m, err := s.mover().Take(); err != nil || m.Accounts != 1208 || s.dump(model.AccountsTable) != since {
@@ -152,10 +152,10 @@ func (s *store) usersSchema() string {
 func TestTakeNobody(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.must(s.db.Table("users").Create(map[string]any{"id": 1, "email": RootEmail}).Error)
-		if m, err := s.mover().Take(); err != nil || m != (Moved{Done: true}) || s.tables() != "\naddon_authn_users:\n" {
+		if m, err := s.mover().Take(); err != nil || m != (model.Moved{Done: true}) || s.tables() != "\naddon_authn_users:\n" {
 			t.Errorf("moved %+v, %v: %q", m, err, s.tables())
 		}
-		if m, err := s.mover().GiveBack(); err != nil || m != (Moved{Done: true}) || s.tables() != "users:\n\n" {
+		if m, err := s.mover().GiveBack(); err != nil || m != (model.Moved{Done: true}) || s.tables() != "users:\n\n" {
 			t.Errorf("put back %+v, %v: %q", m, err, s.tables())
 		}
 	})
@@ -178,9 +178,9 @@ func TestAnOlderReleaseRan(t *testing.T) {
 		}
 		older(30)
 		before := s.tables()
-		for _, do := range []func() (Moved, error){s.mover().Take, s.mover().GiveBack} {
+		for _, do := range []func() (model.Moved, error){s.mover().Take, s.mover().GiveBack} {
 			m, err := do()
-			if m != (Moved{}) || !errors.Is(err, ErrBothTables) || !strings.Contains(err.Error(), "30 there, the first ids: [700 701") ||
+			if m != (model.Moved{}) || !errors.Is(err, ErrBothTables) || !strings.Contains(err.Error(), "30 there, the first ids: [700 701") ||
 				strings.Contains(err.Error(), "720") || strings.Contains(err.Error(), "secret") {
 				t.Errorf("%+v, %v", m, err)
 			}
@@ -196,7 +196,7 @@ func TestAnOlderReleaseRan(t *testing.T) {
 		}
 		s.must(s.db.Exec("DROP TABLE users").Error)
 		older(0)
-		if m, err := s.mover().Take(); err != nil || m != (Moved{DroppedEmpty: true}) || s.dump("users") != "" || s.dump(model.AccountsTable) != moved {
+		if m, err := s.mover().Take(); err != nil || m != (model.Moved{DroppedEmpty: true}) || s.dump("users") != "" || s.dump(model.AccountsTable) != moved {
 			t.Errorf("with nobody in it: %+v, %v", m, err)
 		}
 		// The older release was started before the accounts were put back.
@@ -219,16 +219,41 @@ func TestARefusedMove(t *testing.T) {
 		s.fillUsers(3)
 		before, m := s.tables(), s.mover()
 		m.Refuse = errors.New("not today")
-		if got, err := m.Take(); got != (Moved{}) || !errors.Is(err, m.Refuse) || s.tables() != before {
+		if got, err := m.Take(); got != (model.Moved{}) || !errors.Is(err, m.Refuse) || s.tables() != before {
 			t.Fatalf("%+v, %v", got, err)
 		}
 		_, err := s.mover().Take()
 		s.must(err)
 		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
-		for _, want := range []Moved{{DroppedEmpty: true}, {}} {
+		for _, want := range []model.Moved{{DroppedEmpty: true}, {}} {
 			if got, err := m.Take(); got != want || err != nil {
 				t.Errorf("%+v, %v, want %+v", got, err, want)
 			}
+		}
+	})
+}
+
+// What the controller calls: the same moves, on the mover's own database, which
+// it closes.
+func TestTheMoversOwnDatabase(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.fillUsers(3)
+		before, m, refuse := s.tables(), s.mover(), errors.New("not today")
+		if got, err := m.TakeUnless(refuse); got != (model.Moved{}) || !errors.Is(err, refuse) || s.tables() != before {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		if moved, err := m.HaveMoved(); moved || err != nil {
+			t.Errorf("before: moved %v, %v", moved, err)
+		}
+		if got, err := m.TakeUnless(nil); !got.Done || err != nil {
+			t.Errorf("%+v, %v", got, err)
+		}
+		if moved, err := m.HaveMoved(); !moved || err != nil {
+			t.Errorf("after: moved %v, %v", moved, err)
+		}
+		m.Close()
+		if conns, err := s.db.DB(); err != nil || conns.Ping() == nil {
+			t.Error("the database was left open")
 		}
 	})
 }
@@ -244,7 +269,7 @@ func TestAViewNamedUsersIsNoTable(t *testing.T) {
 		_, err := s.mover().Take()
 		s.must(err)
 		s.must(s.db.Exec("CREATE VIEW users AS SELECT * FROM addon_authn_users").Error)
-		if m, err := s.mover().Take(); err != nil || m != (Moved{}) {
+		if m, err := s.mover().Take(); err != nil || m != (model.Moved{}) {
 			t.Errorf("the next start: %+v, %v", m, err)
 		}
 		if moved, err := HaveMoved(s.db); !moved || err != nil {
@@ -315,7 +340,7 @@ func TestTheReadmeSettlesWhatAnOlderReleaseLeft(t *testing.T) {
 			}
 			return nil
 		}))
-		if got, err := s.mover().Take(); err != nil || got != (Moved{}) {
+		if got, err := s.mover().Take(); err != nil || got != (model.Moved{}) {
 			t.Fatalf("the next start: %+v, %v", got, err)
 		}
 		s.must(s.db.Table("users_of_older_release").Where("id = 500").Take(&map[string]any{}).Error)
@@ -367,7 +392,7 @@ func TestAMoveThatChangesAnAccountIsUndone(t *testing.T) {
 				s.spoil(model.AccountsTable, column)
 				before := s.tables()
 				m, err := s.mover().Take()
-				if m != (Moved{}) || !errors.Is(err, ErrNotTheSame) || !strings.HasSuffix(err.Error(), "the first ids that differ: [21]") || strings.Contains(err.Error(), "@") {
+				if m != (model.Moved{}) || !errors.Is(err, ErrNotTheSame) || !strings.HasSuffix(err.Error(), "the first ids that differ: [21]") || strings.Contains(err.Error(), "@") {
 					t.Errorf("%+v, %v", m, err)
 				}
 				if s.tables() != before {
@@ -456,7 +481,7 @@ func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
 		}
 		for _, way := range []struct {
 			table string
-			move  func() (Moved, error)
+			move  func() (model.Moved, error)
 		}{{"users", s.mover().Take}, {model.AccountsTable, s.mover().GiveBack}} {
 			before := s.tables()
 			var all []string
@@ -501,7 +526,7 @@ func TestATableOfAnotherOwnerStopsTheMove(t *testing.T) {
 func TestAMoveThatFailsIsUndone(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.fillUsers(3)
-		ways := map[string]func() (Moved, error){"take": s.mover().Take, "give back": s.mover().GiveBack}
+		ways := map[string]func() (model.Moved, error){"take": s.mover().Take, "give back": s.mover().GiveBack}
 		for _, way := range []string{"take", "give back"} {
 			before, failed := s.tables(), 0
 			for _, op := range []string{"raw", "row", "query", "create", "update"} {
@@ -519,7 +544,7 @@ func TestAMoveThatFailsIsUndone(t *testing.T) {
 						break
 					}
 					failed++
-					if m != (Moved{}) || !errors.Is(err, errDown) {
+					if m != (model.Moved{}) || !errors.Is(err, errDown) {
 						t.Errorf("%s, %s %d failing: %+v, %v", way, op, nth, m, err)
 					}
 					if s.tables() != before {
@@ -620,7 +645,7 @@ func TestAMoveGivesUpOnAHeldTable(t *testing.T) {
 		s.fillUsers(3)
 		for _, way := range []struct {
 			held string
-			move func(Mover) (Moved, error)
+			move func(Mover) (model.Moved, error)
 		}{{"users", Mover.Take}, {model.AccountsTable, Mover.GiveBack}} {
 			was, dump := s.tables(), s.again().db.Begin()
 			var n int64
@@ -657,7 +682,7 @@ func TestTakeWaitsForAnOlderInstance(t *testing.T) {
 		}
 		older, mover := s.again(), s.again()
 		held, moved := make(chan struct{}), make(chan error, 1)
-		var got Moved
+		var got model.Moved
 		go func() {
 			<-held
 			var err error
@@ -679,7 +704,7 @@ func TestTakeWaitsForAnOlderInstance(t *testing.T) {
 				return nil
 			}
 		}))
-		if err := <-moved; err != nil || got != (Moved{Accounts: 8, Deleted: 3, Done: true}) {
+		if err := <-moved; err != nil || got != (model.Moved{Accounts: 8, Deleted: 3, Done: true}) {
 			t.Errorf("moved %+v, %v", got, err)
 		}
 		if a, err := (Accounts{}).Get(s.db, 800); err != nil || a.Name != "Late" {

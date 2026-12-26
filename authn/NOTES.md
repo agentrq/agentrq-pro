@@ -7,8 +7,8 @@
 - **The server keeps the state, the session and the refusals**
   (`Host.SignIn`). The add-on only talks to the provider in between, so a
   person signed in before it was on stays signed in.
-- **`accounts.go` is the only place that asks for an account** by its id. The
-  list of every one is `repository.AccountIDs`.
+- **`internal/controller/accounts.go` is the only place that asks for an
+  account** by its id. The list of every one is `repository.AccountIDs`.
 - **`Check` never refuses what the server's `auth` block accepts.** It runs
   at every start, on settings copied from there: stricter, the provider would
   be dropped at an upgrade. It reads no database, either.

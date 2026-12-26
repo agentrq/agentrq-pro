@@ -33,37 +33,16 @@ type (
 		PersonalID(ctx context.Context, userID int64) (int64, error)
 		// CreatePersonal stores p, and reports whether it did: not when the
 		// person has one already. ErrNotFound when there is no such account.
-		CreatePersonal(ctx context.Context, p Personal) (bool, error)
+		CreatePersonal(ctx context.Context, p model.Personal) (bool, error)
 		// CreateMissingPersonal stores what personal gives for each account
 		// without a Personal organization, all of them or, when any account
 		// would still not have one, none: ErrCounts.
-		CreateMissingPersonal(ctx context.Context, personal func(userID int64) Personal) (Counts, error)
+		CreateMissingPersonal(ctx context.Context, personal func(userID int64) model.Personal) (model.Counts, error)
 		// Organization is an organization and its members, the first to join
 		// first; ErrNotFound when there is none. It does not ask who reads.
 		Organization(ctx context.Context, id int64) (model.Organization, []model.Member, error)
 		// MoveAccounts is MoveAccount for each, in turn, all or none.
-		MoveAccounts(ctx context.Context, moves []Move) error
-	}
-
-	// Personal is a person's Personal organization with their membership of
-	// it, whose ID is the account's.
-	Personal struct {
-		Organization model.Organization
-		Member       model.Member
-	}
-
-	// Counts are what CreateMissingPersonal compared, and how many
-	// organizations it Created.
-	Counts struct {
-		Accounts      int64
-		Members       int64
-		Organizations int64
-		Created       int64 `gorm:"-"`
-	}
-
-	// Move is an account that got NewID in place of OldID.
-	Move struct {
-		OldID, NewID int64
+		MoveAccounts(ctx context.Context, moves []model.Move) error
 	}
 
 	// Params are what New makes a Repository from.
@@ -80,6 +59,17 @@ type (
 // New is a Repository on p's database.
 func New(p Params) Repository { return &repository{p} }
 
+// Memberships selects who is in which organization: id, organization_id and
+// user_id.
+func Memberships(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
+}
+
+// Organizations selects the id of every organization.
+func Organizations(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Organization{}).Select("id")
+}
+
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.DB(ctx).WithContext(ctx) }
 
 func (r *repository) PersonalID(ctx context.Context, userID int64) (int64, error) {
@@ -93,7 +83,7 @@ func (r *repository) PersonalID(ctx context.Context, userID int64) (int64, error
 	return ids[0], nil
 }
 
-func (r *repository) CreatePersonal(ctx context.Context, p Personal) (bool, error) {
+func (r *repository) CreatePersonal(ctx context.Context, p model.Personal) (bool, error) {
 	created := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		// The membership first: of two at once the second waits here for the
@@ -115,9 +105,9 @@ func (r *repository) CreatePersonal(ctx context.Context, p Personal) (bool, erro
 	return created && err == nil, err
 }
 
-func (r *repository) CreateMissingPersonal(ctx context.Context, personal func(userID int64) Personal) (Counts, error) {
+func (r *repository) CreateMissingPersonal(ctx context.Context, personal func(userID int64) model.Personal) (model.Counts, error) {
 	for attempt := 1; ; attempt++ {
-		var c Counts
+		var c model.Counts
 		err := r.conn(ctx).Transaction(func(tx *gorm.DB) (err error) {
 			if err := writeFirst(tx); err != nil {
 				return err
@@ -131,8 +121,8 @@ func (r *repository) CreateMissingPersonal(ctx context.Context, personal func(us
 	}
 }
 
-func (r *repository) createMissingPersonal(tx *gorm.DB, personal func(userID int64) Personal) (Counts, error) {
-	var c Counts
+func (r *repository) createMissingPersonal(tx *gorm.DB, personal func(userID int64) model.Personal) (model.Counts, error) {
+	var c model.Counts
 	var missing []int64
 	if err := tx.Table("(?) AS a", r.Accounts(tx)).Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id").
 		Where("m.id IS NULL").Order("a.id").Pluck("a.id", &missing).Error; err != nil {
@@ -206,7 +196,7 @@ func (r *repository) Organization(ctx context.Context, id int64) (model.Organiza
 	return found[0], members, nil
 }
 
-func (r *repository) MoveAccounts(ctx context.Context, moves []Move) error {
+func (r *repository) MoveAccounts(ctx context.Context, moves []model.Move) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := writeFirst(tx); err != nil {
 			return err

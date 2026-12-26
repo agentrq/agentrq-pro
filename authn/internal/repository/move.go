@@ -43,91 +43,96 @@ type (
 		// still sees to a table an older release left beside those moved.
 		Refuse error
 	}
-
-	// Moved is what a Mover did.
-	Moved struct {
-		// Accounts is how many it moved, Deleted those among them that were
-		// deleted.
-		Accounts, Deleted int64
-		// Done is whether it moved the accounts, if only none: false when
-		// they were where they are to be.
-		Done bool
-		// DroppedEmpty is whether it dropped a server's table that had nobody
-		// in it but root, beside the accounts in the add-on's.
-		DroppedEmpty bool
-	}
 )
 
 // Take moves the accounts into the add-on's table. ErrBothTables when people
 // are in both, as after an older release ran on accounts moved before.
-func (m Mover) Take() (Moved, error) {
-	return m.move(func(tx *gorm.DB) (Moved, error) {
+func (m Mover) Take() (model.Moved, error) {
+	return m.move(func(tx *gorm.DB) (model.Moved, error) {
 		// Every start asks. With nothing to move it locks no table: behind a
 		// long read, such as a backup, every sign-in would then wait too.
 		there, err := hasTable(tx, addon.AccountsTable)
 		if err != nil || !there {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		here, err := count(tx, there)
 		if err != nil {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		if here > 0 {
 			// Nobody but root, whose account is the same on every server:
 			// dropping the table loses nothing.
-			return Moved{DroppedEmpty: true}, drop(tx, addon.AccountsTable)
+			return model.Moved{DroppedEmpty: true}, drop(tx, addon.AccountsTable)
 		}
 		if m.Refuse != nil {
-			return Moved{}, m.Refuse
+			return model.Moved{}, m.Refuse
 		}
 		if err := checkColumns(tx); err != nil {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		return moveRows(tx, addon.AccountsTable, model.AccountsTable)
 	})
+}
+
+// TakeUnless is Take, but that refuse, when not nil, is why the accounts may
+// not move now (Refuse).
+func (m Mover) TakeUnless(refuse error) (model.Moved, error) {
+	m.Refuse = refuse
+	return m.Take()
+}
+
+// HaveMoved is HaveMoved of its database.
+func (m Mover) HaveMoved() (bool, error) { return HaveMoved(m.DB) }
+
+// Close closes the database: a SQLite one is one file again then, for another
+// release to read.
+func (m Mover) Close() {
+	if conns, err := m.DB.DB(); err == nil {
+		_ = conns.Close()
+	}
 }
 
 // GiveBack moves the accounts back into the server's table, made as an older
 // release makes it, with root's account in it, and drops the add-on's, which
 // the next start makes again: empty, so that it moves the accounts again.
 // ErrBothTables as for Take.
-func (m Mover) GiveBack() (Moved, error) {
-	return m.move(func(tx *gorm.DB) (Moved, error) {
+func (m Mover) GiveBack() (model.Moved, error) {
+	return m.move(func(tx *gorm.DB) (model.Moved, error) {
 		there, err := hasTable(tx, addon.AccountsTable)
 		if err != nil {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		here, err := count(tx, there)
 		if err != nil || there && here == 0 {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		if !there {
 			// One an operator made for reports of their own has the name.
 			view, err := has(tx, "view", addon.AccountsTable)
 			if err != nil {
-				return Moved{}, err
+				return model.Moved{}, err
 			}
 			if view {
-				return Moved{}, inUse(addon.AccountsTable, "view "+addon.AccountsTable)
+				return model.Moved{}, inUse(addon.AccountsTable, "view "+addon.AccountsTable)
 			}
 			if err := tx.Migrator().CreateTable(&model.ServerAccount{}); err != nil {
-				return Moved{}, err
+				return model.Moved{}, err
 			}
 		}
 		// Without it, an older release would give root another id, and none of
 		// what it has.
 		var roots int64
 		if err := tx.Table(addon.AccountsTable).Where("id = ?", addon.RootAccountID).Count(&roots).Error; err != nil {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 		if roots == 0 {
 			made, err := rootMade(tx)
 			if err != nil {
-				return Moved{}, err
+				return model.Moved{}, err
 			}
 			row := model.ServerAccount{ID: addon.RootAccountID, CreatedAt: made, UpdatedAt: made, Email: RootEmail, Name: RootName}
 			if err := tx.Create(&row).Error; err != nil {
-				return Moved{}, err
+				return model.Moved{}, err
 			}
 		}
 		return moveRows(tx, model.AccountsTable, addon.AccountsTable)
@@ -149,9 +154,9 @@ func rootMade(tx *gorm.DB) (time.Time, error) {
 
 // move holds the accounts on this release's instances and has do move them.
 // It starts over from a deadlock with an instance of an older release.
-func (m Mover) move(do func(tx *gorm.DB) (Moved, error)) (Moved, error) {
+func (m Mover) move(do func(tx *gorm.DB) (model.Moved, error)) (model.Moved, error) {
 	for attempt := 1; ; attempt++ {
-		var out Moved
+		var out model.Moved
 		err := m.DB.Transaction(func(tx *gorm.DB) error {
 			err := m.Lock(tx)
 			if err == nil {
@@ -163,7 +168,7 @@ func (m Mover) move(do func(tx *gorm.DB) (Moved, error)) (Moved, error) {
 			return out, nil
 		}
 		if !writtenMeanwhile(err) || attempt == attempts {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 	}
 }
@@ -208,13 +213,13 @@ func count(tx *gorm.DB, there bool) (here int64, err error) {
 
 // moveRows copies every account but root's between the two tables, inside the
 // database, which converts no value; compares them; and drops from.
-func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
+func moveRows(tx *gorm.DB, from, to string) (model.Moved, error) {
 	if err := tx.Exec("INSERT INTO "+to+" ("+model.AccountColumns+") SELECT "+model.AccountColumns+" FROM "+from+" WHERE id <> ? ORDER BY id", addon.RootAccountID).Error; err != nil {
-		return Moved{}, err
+		return model.Moved{}, err
 	}
 	out, err := compare(tx, from, to)
 	if err != nil {
-		return Moved{}, err
+		return model.Moved{}, err
 	}
 	return out, drop(tx, from)
 }
@@ -320,12 +325,12 @@ func whyKept(err error, table string) error {
 
 // compare is ErrNotTheSame unless to has every account from has but root's,
 // each column the same, and no other.
-func compare(tx *gorm.DB, from, to string) (Moved, error) {
+func compare(tx *gorm.DB, from, to string) (model.Moved, error) {
 	var was, is struct{ Accounts, Deleted int64 }
 	for table, n := range map[string]any{from: &was, to: &is} {
 		if err := tx.Table(table).Where("id <> ?", addon.RootAccountID).
 			Select("COUNT(*) AS accounts, COUNT(deleted_at) AS deleted").Scan(n).Error; err != nil {
-			return Moved{}, err
+			return model.Moved{}, err
 		}
 	}
 	differs := []string{"b.id IS NULL"}
@@ -336,13 +341,13 @@ func compare(tx *gorm.DB, from, to string) (Moved, error) {
 	if err := tx.Table(from+" AS a").Joins("LEFT JOIN "+to+" AS b ON b.id = a.id").
 		Where("a.id <> ?", addon.RootAccountID).Where("("+strings.Join(differs, " OR ")+")").
 		Order("a.id").Limit(namedIDs).Pluck("a.id", &ids).Error; err != nil {
-		return Moved{}, err
+		return model.Moved{}, err
 	}
 	if len(ids) > 0 || was != is {
-		return Moved{}, fmt.Errorf("%w: %d accounts, %d of them deleted, became %d and %d; the first ids that differ: %v",
+		return model.Moved{}, fmt.Errorf("%w: %d accounts, %d of them deleted, became %d and %d; the first ids that differ: %v",
 			ErrNotTheSame, was.Accounts, was.Deleted, is.Accounts, is.Deleted, ids)
 	}
-	return Moved{Accounts: is.Accounts, Deleted: is.Deleted, Done: true}, nil
+	return model.Moved{Accounts: is.Accounts, Deleted: is.Deleted, Done: true}, nil
 }
 
 // bothTables is ErrBothTables with the ids in the server's table, people of

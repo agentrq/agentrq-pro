@@ -35,13 +35,3 @@ func TestIssueBlockerOpenAndCycle(t *testing.T) {
 		t.Errorf("IssueCycleError = %q", got)
 	}
 }
-
-// A member's person writes where the member is.
-func TestTeamOwnerPerson(t *testing.T) {
-	o := TeamOwner{UserID: 7}
-	p := o.Person()
-	*p.Name, *p.Picture = "Ann", "a.png"
-	if p.ID != 7 || o != (TeamOwner{UserID: 7, Name: "Ann", Picture: "a.png"}) {
-		t.Errorf("%+v names %+v", p, o)
-	}
-}

@@ -79,6 +79,7 @@ describes. `scripts/link.sh` builds every add-on here into the submodule:
 (cd agentrq/frontend && npm ci)
 sh scripts/link.sh
 go test ./...                       # the add-ons' Go tests
+golangci-lint run                   # which layer may use which (.golangci.yml)
 npm test                            # their web tests
 (cd agentrq/frontend && npm run build)
 go build -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server

@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
@@ -124,7 +125,7 @@ func TestTheAccountsMoveOnlyWithAValidLicense(t *testing.T) {
 	ended := map[string]license.License{"": {ExpiresAt: time.Now().Add(-time.Hour)}}
 	key := func(h addon.Host) addon.Host { h.LicenseKey = "a-key"; return h }
 	for want, good := range map[string]map[string]license.License{
-		license.ErrNotThisServer.Error(): {}, ErrEnded.Error(): {"a-key": ended[""]},
+		license.ErrNotThisServer.Error(): {}, controller.ErrEnded.Error(): {"a-key": ended[""]},
 	} {
 		fakeCover(t, good)
 		_, err := AddOn.Build(key(s.Host("authn")))
