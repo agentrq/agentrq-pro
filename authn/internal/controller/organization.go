@@ -1,0 +1,153 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
+)
+
+const (
+	// ErrNoAccount is a person whose account is not there, or was deleted.
+	ErrNoAccount err = "no such account"
+	// ErrReadResets is a start that could not read which accounts got a new
+	// id.
+	ErrReadResets err = "read the account id resets"
+	// ErrMoveMembers is a start that could not move those accounts' rows.
+	ErrMoveMembers err = "move the memberships by the account id resets"
+	// ErrPersonal is a start that could not give everyone their organization.
+	ErrPersonal err = "give every account its Personal organization"
+)
+
+const (
+	// ActionOrganizationCreate counts a person's organization made as they
+	// sign in or work; those a start makes are in its log line.
+	ActionOrganizationCreate = "organization_create"
+	// AuditOrganizationCreate is its audit line.
+	AuditOrganizationCreate audit.Action = "organization.create"
+)
+
+// Telemetry are the actions the add-on counts.
+var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}}
+
+type (
+	// Organizations knows which organization a person works in.
+	Organizations interface {
+		// IDOf is the id of the organization a person works in, their
+		// Personal one, which is made when they have none: ErrNoAccount when
+		// there is no such account.
+		IDOf(ctx context.Context, userID int64) (int64, error)
+		// Of is that organization, with its people.
+		Of(ctx context.Context, userID int64) (entity.Organization, error)
+		// CatchUp gives every account its Personal organization, once the
+		// rows of an account that got another id have followed it. A start
+		// that cannot must not go on.
+		CatchUp(ctx context.Context) error
+	}
+
+	// People finds accounts by id; one that is not there is left out.
+	People interface {
+		People(ctx context.Context, ids []int64) (map[int64]entity.Account, error)
+	}
+
+	// OrganizationsParams are what NewOrganizations makes an Organizations
+	// from.
+	OrganizationsParams struct {
+		Repository repository.Repository
+		People     People
+		// NextID, Count and AccountIDResets are the server's, as addon.Host
+		// has them.
+		NextID          func() int64
+		Count           func(ctx context.Context, c addon.Count)
+		AccountIDResets func(ctx context.Context, since time.Time) ([]addon.AccountIDReset, error)
+	}
+
+	organizations struct{ OrganizationsParams }
+)
+
+// NewOrganizations is an Organizations on p.
+func NewOrganizations(p OrganizationsParams) Organizations { return &organizations{p} }
+
+// personal is a new Personal organization for the account, which is its
+// admin.
+func (o *organizations) personal(userID int64) repository.Personal {
+	return mapper.PersonalToModel(entity.NewPersonal(o.NextID(), userID, time.Now().UTC()))
+}
+
+func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
+	id, err := o.Repository.PersonalID(ctx, userID)
+	if !errors.Is(err, repository.ErrNotFound) {
+		return id, err
+	}
+	created, err := o.Repository.CreatePersonal(ctx, o.personal(userID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return 0, ErrNoAccount
+	}
+	if err != nil {
+		return 0, err
+	}
+	// Read again: another request may have made it first.
+	if id, err = o.Repository.PersonalID(ctx, userID); err != nil {
+		return 0, err
+	}
+	if created {
+		o.Count(ctx, addon.Count{Action: ActionOrganizationCreate, UserID: userID, Actor: "human"})
+		audit.SuccessFromContext(ctx, AuditOrganizationCreate).Str("user_id", monoflake.ID(userID).String()).
+			Str("organization_id", monoflake.ID(id).String()).Msg("a Personal organization was created")
+	}
+	return id, nil
+}
+
+func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organization, error) {
+	id, err := o.IDOf(ctx, userID)
+	if err != nil {
+		return entity.Organization{}, err
+	}
+	org, members, err := o.Repository.Organization(ctx, id)
+	if err != nil {
+		return entity.Organization{}, err
+	}
+	ids := make([]int64, len(members))
+	for i, m := range members {
+		ids[i] = m.UserID
+	}
+	people, err := o.People.People(ctx, ids)
+	if err != nil {
+		return entity.Organization{}, err
+	}
+	return mapper.OrganizationToEntity(org, members, people), nil
+}
+
+func (o *organizations) CatchUp(ctx context.Context) error {
+	resets, err := o.AccountIDResets(ctx, time.Time{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrReadResets, err)
+	}
+	moves := make([]repository.Move, len(resets))
+	for i, r := range resets {
+		moves[i] = repository.Move{OldID: r.OldID, NewID: r.NewID}
+	}
+	if err := o.Repository.MoveAccounts(ctx, moves); err != nil {
+		return fmt.Errorf("%w: %w", ErrMoveMembers, err)
+	}
+	c, err := o.Repository.CreateMissingPersonal(ctx, o.personal)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPersonal, err)
+	}
+	zlog.Info().Int64("accounts", c.Accounts).Int64("organizations", c.Organizations).Int64("admins", c.Members).Int64("created", c.Created).
+		Msg("[authn] every account has its Personal organization")
+	return nil
+}

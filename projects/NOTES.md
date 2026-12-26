@@ -58,6 +58,12 @@ them, which a member's task works on.
   through `PanoDocDeleted`, so they go while Teams is off too.
   A trigger into a project goes with the project, the team and its owner
   leaving; AgentRQ's own sweep never deletes it. Archiving keeps it.
+- **An account's reset id moves by its column's name**, `...UserID` or
+  `...By` (`internal/accountid`), in the `AccountIDReset` hook and again at
+  each build, for the resets a server without Projects made: not in `Start`,
+  as an event before it would delete root's trigger. An activity's
+  from and to values move only under `projectmodel.AccountActions`: a new
+  action whose values are accounts goes there, and a test asks.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.
@@ -83,6 +89,9 @@ them, which a member's task works on.
   supervisor's (`projectmcp`) and a workspace's (`workspacetools`). A
   workspace's agent reaches only the projects its workspace is on, read again
   on every call.
+- **People are named by the controllers, never in SQL**: rows hold account
+  ids, and one `people.Users.Name` a page puts the names in, after its last
+  read ([Teams' notes](../teams/NOTES.md#people-internalpeople)).
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.

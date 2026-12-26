@@ -1,0 +1,93 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package mapper turns what one layer of the sign-in add-on holds into what
+// the next one takes.
+package mapper
+
+import (
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/authn/internal/view"
+)
+
+// PlanToModel is how the plan is stored; 0, which no plan is, for an unknown
+// one.
+func PlanToModel(p entity.Plan) model.Plan {
+	switch p {
+	case entity.PlanFree:
+		return model.PlanFree
+	}
+	return 0
+}
+
+// PlanToEntity is the plan a row holds.
+func PlanToEntity(p model.Plan) entity.Plan {
+	switch p {
+	case model.PlanFree:
+		return entity.PlanFree
+	}
+	return entity.PlanUnknown
+}
+
+// RoleToModel is how the role is stored; 0, which no role is, for an unknown
+// one.
+func RoleToModel(r entity.Role) model.Role {
+	switch r {
+	case entity.RoleAdmin:
+		return model.RoleAdmin
+	case entity.RoleMember:
+		return model.RoleMember
+	}
+	return 0
+}
+
+// RoleToEntity is the role a row holds.
+func RoleToEntity(r model.Role) entity.Role {
+	switch r {
+	case model.RoleAdmin:
+		return entity.RoleAdmin
+	case model.RoleMember:
+		return entity.RoleMember
+	}
+	return entity.RoleUnknown
+}
+
+// PersonalToModel is how a Personal organization with its one member is
+// stored: the membership under the account's own id, which marks it as the
+// person's default.
+func PersonalToModel(o entity.Organization) repository.Personal {
+	owner := o.Members[0]
+	return repository.Personal{
+		Organization: model.Organization{ID: o.ID, CreatedAt: o.CreatedAt, UpdatedAt: o.CreatedAt, Name: o.Name, Plan: PlanToModel(o.Plan)},
+		Member:       model.Member{ID: owner.Account.ID, CreatedAt: o.CreatedAt, OrganizationID: o.ID, UserID: owner.Account.ID, Role: RoleToModel(owner.Role)},
+	}
+}
+
+// OrganizationToEntity is an organization and its members, each with the
+// account accounts has for them.
+func OrganizationToEntity(o model.Organization, members []model.Member, accounts map[int64]entity.Account) entity.Organization {
+	out := entity.Organization{ID: o.ID, Name: o.Name, Plan: PlanToEntity(o.Plan), CreatedAt: o.CreatedAt, Members: make([]entity.Member, len(members))}
+	for i, m := range members {
+		a := accounts[m.UserID]
+		a.ID = m.UserID
+		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role)}
+	}
+	return out
+}
+
+// OrganizationToView is an organization as the API answers it.
+func OrganizationToView(o entity.Organization) view.OrganizationResponse {
+	out := view.Organization{ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), Members: make([]view.Member, len(o.Members))}
+	for i, m := range o.Members {
+		out.Members[i] = view.Member{
+			UserID: monoflake.ID(m.Account.ID).String(), Name: m.Account.Name, Email: m.Account.Email,
+			Picture: m.Account.Picture, Role: m.Role.String(),
+		}
+	}
+	return view.OrganizationResponse{Organization: out}
+}

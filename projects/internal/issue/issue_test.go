@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
@@ -216,15 +217,16 @@ type fixture struct {
 	bodies *bodies
 }
 
+// accounts are the server's.
+var accounts = peopletest.Users(addon.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
+	addon.User{ID: bob, Email: "b@x.io", Name: "Bob"}, addon.User{ID: carol, Email: "c@x.io", Name: "Carol"})
+
 // newFixture is team 1 with the key ENG, Alice and Bob, their shared
 // workspaces and the project P with Alice's on it.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := openDB(t)
 	for _, row := range []any{
-		&coremodel.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
-		&coremodel.User{ID: bob, Email: "b@x.io", Name: "Bob"},
-		&coremodel.User{ID: carol, Email: "c@x.io", Name: "Carol"},
 		&teammodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
 		&projectmodel.TeamKey{TeamID: 1, IssueKey: "ENG"},
 		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
@@ -246,7 +248,7 @@ func newFixture(t *testing.T) *fixture {
 	ev := &events{}
 	tk := &tasks{db: db, nextID: ids}
 	bd := &bodies{}
-	c := New(Params{Repository: newRepo(db), CreateTask: tk.create, Bodies: bd, NextID: ids, Events: ev, Caller: caller, Limiter: &limiter{n: 100}, Caps: caps(),
+	c := New(Params{Repository: newRepo(db), CreateTask: tk.create, Bodies: bd, NextID: ids, Events: ev, Caller: caller, Limiter: &limiter{n: 100}, Caps: caps(), Users: accounts,
 		Origin: origin + "/", Origins: []string{homeOrigin}, Now: func() time.Time { return t0 }})
 	return &fixture{ctx: context.Background(), db: db, c: c, events: ev, tasks: tk, bodies: bd}
 }

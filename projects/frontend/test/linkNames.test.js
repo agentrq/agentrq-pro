@@ -98,6 +98,35 @@ describe("the Projects add-on's link names", () => {
     expect(api.getIssue).toHaveBeenCalledTimes(2)
   })
 
+  it('drops an answer that comes after the names were forgotten, and asks again', async () => {
+    const answers = []
+    const api = { getIssue: vi.fn(() => new Promise((resolve, reject) => answers.push({ resolve, reject }))) }
+    const { issue, forget } = linkNames({ api, now: () => 0 })
+    const name = computed(() => issue(issueMatch('PLT-12')))
+    expect(name.value).toBe('')
+    forget()
+    // Nothing was known yet: what draws the name asks for the next person all the same.
+    expect(name.value).toBe('')
+    expect(api.getIssue).toHaveBeenCalledTimes(2)
+    answers[0].resolve({ issue: { title: "The last person's" } })
+    await flush()
+    expect(name.value).toBe('')
+    answers[1].resolve({ issue: { title: 'Crash on save' } })
+    await flush()
+    expect(name.value).toBe('Crash on save')
+
+    // Nor does a late refusal take the next person's name away.
+    forget()
+    expect(name.value).toBe('')
+    forget()
+    expect(name.value).toBe('')
+    answers[3].resolve({ issue: { title: 'Crash on save' } })
+    await flush()
+    answers[2].reject(Object.assign(new Error('no'), { status: 403 }))
+    await flush()
+    expect(name.value).toBe('Crash on save')
+  })
+
   it("reads over the app's API when given none", () => {
     expect(Object.keys(linkNames())).toEqual(['issue', 'project', 'forget'])
   })

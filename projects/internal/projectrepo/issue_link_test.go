@@ -136,7 +136,7 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 			t.Fatalf("%v %v", rows, err)
 		}
 		got := rows[0]
-		if got.AdderName != "Alice" || got.AdderPicture != "a.png" || got.AgentName != "coder" || got.WorkspaceName != "Backend" ||
+		if got.AddedByUserID != pjAlice || got.AgentName != "coder" || got.WorkspaceName != "Backend" ||
 			got.FromTaskTitle != "t" || got.Source != projectmodel.IssueLinkSourceAuto {
 			t.Errorf("row %+v", got)
 		}
@@ -178,7 +178,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		pr := urlLink("https://github.com/o/r/pull/1")
 		pr.Title = "Fix it"
 		row, shared, err := add(pr, 0)
-		if err != nil || shared || row.Title != "Fix it" || row.Source != projectmodel.IssueLinkSourceManual || row.AdderName != "Alice" {
+		if err != nil || shared || row.Title != "Fix it" || row.Source != projectmodel.IssueLinkSourceManual || row.AddedByUserID != pjAlice {
 			t.Fatalf("add: %+v %v %v", row, shared, err)
 		}
 		prRow := row

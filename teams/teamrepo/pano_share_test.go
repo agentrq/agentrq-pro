@@ -22,7 +22,6 @@ import (
 func TestPanoDocShares(t *testing.T) {
 	ctx := context.Background()
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-		db.Create(&userRow{ID: 10, Name: "Alice", Email: "a@x.io", Picture: "a.png"})
 		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 11})
 		db.Create(&PanoDoc{ID: 7, UserID: 10, Title: "plan", Excerpt: "steps", UpdatedAt: teamT0, ExpiresAt: teamT0.Add(time.Hour)})
 		db.Create(&PanoDoc{ID: 8, UserID: 11, Title: "bob's", ExpiresAt: teamT0.Add(time.Hour)})
@@ -41,10 +40,10 @@ func TestPanoDocShares(t *testing.T) {
 			t.Errorf("another account sees the shares: %+v", shares)
 		}
 		docs, err := r.ListTeamPanoDocs(ctx, 1, teamT0)
-		if err != nil || len(docs) != 1 || docs[0].Title != "plan" || docs[0].Excerpt != "steps" || docs[0].OwnerName != "Alice" || docs[0].OwnerPicture != "a.png" {
+		if err != nil || len(docs) != 1 || docs[0].Title != "plan" || docs[0].Excerpt != "steps" || docs[0].UserID != 10 {
 			t.Errorf("the team's docs: %+v %v", docs, err)
 		}
-		if o, err := r.PanoDocOwnerInTeam(ctx, 11, 1, 7); err != nil || o.UserID != 10 || o.Name != "Alice" {
+		if o, err := r.PanoDocOwnerInTeam(ctx, 11, 1, 7); err != nil || o.UserID != 10 {
 			t.Errorf("a teammate reading: %+v %v", o, err)
 		}
 		for name, ids := range map[string][3]int64{"an outsider": {12, 1, 7}, "another team": {11, 2, 7}, "an unshared doc": {11, 1, 8}} {
@@ -52,7 +51,7 @@ func TestPanoDocShares(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
-		if o, err := r.SharedPanoDocOwner(ctx, 11, 7); err != nil || o.UserID != 10 || o.Name != "Alice" || o.Picture != "a.png" {
+		if o, err := r.SharedPanoDocOwner(ctx, 11, 7); err != nil || o.UserID != 10 {
 			t.Errorf("a teammate's agent reading: %+v %v", o, err)
 		}
 		// Dan is in another team, which the doc is not shared with.

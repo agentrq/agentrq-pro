@@ -104,6 +104,7 @@ func (w *worker) stop(ctx context.Context) error {
 // without moving its team rows: a start moves them by the reset log, since
 // the last start, or the whole log at the first, as Teams' tables may be
 // older than its first start; moving a row moved already changes nothing.
+// An account's reset id moved in the build (accountid.CatchUp).
 // The first start also marks the Git Sync of every account with a shared
 // workspace changed, so each push sends what Teams now gives it, as a push
 // sends only what changed since the last.

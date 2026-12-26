@@ -8,6 +8,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -127,6 +128,13 @@ func (c *controller) ListTeamWorkspaces(ctx context.Context, userID, teamID int6
 	}
 	rows, err := c.repo.ListTeamWorkspaces(ctx, teamID)
 	if err != nil {
+		return nil, err
+	}
+	owners := make([]people.Person, len(rows))
+	for i := range rows {
+		owners[i] = people.Person{ID: rows[i].UserID, Name: &rows[i].OwnerName, Picture: &rows[i].OwnerPicture}
+	}
+	if err := c.users.Name(ctx, owners); err != nil {
 		return nil, err
 	}
 	out := make([]teamentity.TeamWorkspace, len(rows))

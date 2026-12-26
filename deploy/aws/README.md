@@ -59,7 +59,10 @@ DNS must point at the load balancer before it can be issued.
 - A **domain**. With a Route 53 hosted zone the stack creates `app.<domain>`
   and `mcp.<domain>`; otherwise point both at the load balancer's DNS name.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
-  you have one.
+  you have one. **With the sign-in setting `true`, people other than root need
+  it to sign in**: give it here for a new deployment. For one that has started
+  before, set it on the admin's License tab and start a new task: a key given
+  here is no longer read.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
 task runs exactly what you checked. Copy it into your own ECR if you prefer:
@@ -69,6 +72,16 @@ cosign verify docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/agentrq/agentrq-(rp/\.github/workflows/docker\.yml@refs/tags/v.+|pro/\.github/workflows/release\.yml@refs/heads/main)$'
 ```
+
+## The sign-in setting
+
+`SignInEnabled` (`sign_in_enabled`) turns on agentrq-pro's sign-in add-on, and
+has no default. A new deployment sets it `true`. **Updating an existing one,
+set it `false` with the new template and image, and `true` only in a later
+deploy**, after an RDS snapshot: its first start moves every account, and ECS
+must not be able to roll back to an older image across it. Read the
+[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
+need agentrq-pro's license key, on the admin's License tab, to sign in with it.
 
 ## CloudFormation
 
@@ -81,6 +94,7 @@ aws cloudformation deploy \
     Domain=agentrq.example.com AdminEmail=admin@example.com \
     Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
     RpLicenseKey="$(cat agentrq-rp.key)" \
+    SignInEnabled=true \
     VpcId=vpc-... PublicSubnetIds=subnet-a,subnet-b PrivateSubnetIds=subnet-c,subnet-d \
     HostedZoneId=Z...
 ```
@@ -98,6 +112,8 @@ module "agentrq" {
   admin_email    = "admin@example.com"
   image          = "docker.io/agentrq/agentrq-rp-pro@sha256:<digest>"
   rp_licence_key = var.rp_licence_key # ephemeral
+
+  sign_in_enabled = true # an existing deployment: see "The sign-in setting"
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]
@@ -122,15 +138,37 @@ Keep the state in an encrypted backend all the same.
    or `root_access_token_secret_arn`). Read it in the console rather than
    printing it to a terminal.
 3. agentrq keeps its own settings in its database from its first start: from
-   then on, change them on `/admin/config`. Changing the JWT secret, the
-   workspace token key or the root access token in Secrets Manager does
-   nothing.
+   then on, change them on `/admin/config`. Changing the JWT secret in
+   Secrets Manager does nothing. A new root access token there counts from the
+   service's next task. **Never change the workspace token key**: it encrypts
+   those settings, and without it they cannot be read.
+4. To let people sign in with Google, GitHub or your own provider, turn on
+   **Authn** on `/admin/config`, then let the service start a new task (see
+   [Sign-in](../../authn/README.md)).
 
 ## Updating
 
 Set the new image digest and deploy (the `Image` parameter, or `image`).
 ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
+
+**Turn [Authn](../../authn/README.md#before-the-upgrade) on after an update,
+never with it.** Its first start moves the accounts to where an older release
+does not look. If that start then failed, ECS would bring the older image back
+on its own, and everyone would get a new, empty account there. Update first
+with Authn off, wait until the service is steady, snapshot the database, then
+turn Authn on and let a new task start.
+
+To go back to an older image after that, [put the accounts
+back](../../authn/README.md#going-back-to-an-older-release) first. If
+Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
+update would start with it on. Set the service's desired count to 0. Register a revision of the current task
+definition with the container's `entryPoint` set to `["/agentrq"]` and
+`AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
+once as a task of its own, in the service's subnets and security group. When
+its container has ended with exit code 0, deploy the older image, with
+`SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
+would move the accounts in the same deploy as its new image.
 
 ## For an audit
 

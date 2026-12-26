@@ -5,7 +5,6 @@
 package projects
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,12 +21,12 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/logtest"
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -76,7 +75,7 @@ func TestItRegisters(t *testing.T) {
 	}
 	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" ||
 		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
-		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil {
+		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil || got.Hooks.AccountIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||
@@ -172,16 +171,6 @@ func TestLicensed(t *testing.T) {
 	cover = real
 }
 
-// logs are what zlog writes until the test ends.
-func logs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	real := zlog.Logger
-	zlog.Logger = zerolog.New(&buf)
-	t.Cleanup(func() { zlog.Logger = real })
-	return &buf
-}
-
 // TestLicensedInARegion: a key names one of the names the server's own
 // license accepts, as core lists them in Host.LicenseNames: its web app's
 // host always; in a region also its app and MCP hosts, the home region's
@@ -189,6 +178,7 @@ func logs(t *testing.T) *bytes.Buffer {
 // Any other name, a look-alike included, leaves the add-on off with one line
 // saying why.
 func TestLicensedInARegion(t *testing.T) {
+	log := logtest.Of(t, "[projects]")
 	real := cover
 	t.Cleanup(func() { cover = real })
 	// The key is the name it gives the server; the real check compares it.
@@ -237,17 +227,17 @@ func TestLicensedInARegion(t *testing.T) {
 		{"an existing key, in the home region at its own host", homeRegion, "app.agentrq.com"},
 		{"the home region's own host", homeRegion, "US.app.agentrq.com"},
 	} {
-		buf := logs(t)
 		c.h.LicenseKey = c.key
 		if err := licensed(c.h, ""); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
-		if strings.Contains(buf.String(), "another server") {
-			t.Errorf("%s: logged %s", c.name, buf)
+		logged := log.Next()
+		if strings.Contains(logged, "another server") {
+			t.Errorf("%s: logged %s", c.name, logged)
 		}
 		// The licensed line names the key this build verifies with.
-		if !strings.Contains(buf.String(), `"public_key":"`+license.PublicKey()+`"`) || !strings.Contains(buf.String(), "[projects] licensed") {
-			t.Errorf("%s: no public key in %s", c.name, buf)
+		if !strings.Contains(logged, `"public_key":"`+license.PublicKey()+`"`) || !strings.Contains(logged, "[projects] licensed") {
+			t.Errorf("%s: no public key in %s", c.name, logged)
 		}
 	}
 	for _, c := range []struct {
@@ -272,33 +262,31 @@ func TestLicensedInARegion(t *testing.T) {
 		{"the host with a port", eu, "eu.app.agentrq.com:443"},
 		{"a host under this region's", eu, "x.eu.app.agentrq.com"},
 	} {
-		buf := logs(t)
 		c.h.LicenseKey = c.key
 		err := licensed(c.h, "")
 		if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}
-		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		lines := strings.Split(log.Next(), "\n")
 		if len(lines) != 1 || !strings.Contains(lines[0], `"level":"warn"`) || !strings.Contains(lines[0], "[projects] off: the license key names another server") ||
 			!strings.Contains(lines[0], `it names \"`+c.key+`\"`) {
 			t.Errorf("%s: logged %q", c.name, lines)
 		}
 	}
 	// Two keys for other servers: still one line, naming both.
-	buf := logs(t)
 	eu.LicenseKey = "agentrq.example.com"
 	if err := licensed(eu, "us.app.agentrq.com"); !errors.Is(err, license.ErrNotThisServer) {
 		t.Errorf("two keys for other servers: %v", err)
 	}
-	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
+	if lines := strings.Split(log.Next(), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
 		!strings.Contains(lines[0], `"accepted":["eu.app.agentrq.com","eu.mcp.agentrq.com","agentrq.com"]`) {
 		t.Errorf("two keys for other servers: logged %q", lines)
 	}
 	// A key that is not this server's own reason to refuse logs nothing here.
-	buf = logs(t)
 	eu.LicenseEdition = ""
-	if err := licensed(eu, ""); !errors.Is(err, license.ErrEdition) || buf.Len() != 0 {
-		t.Errorf("no edition: %v, logged %q", err, buf)
+	err := licensed(eu, "")
+	if logged := log.Next(); !errors.Is(err, license.ErrEdition) || logged != "" {
+		t.Errorf("no edition: %v, logged %q", err, logged)
 	}
 }
 
@@ -358,8 +346,6 @@ func openDB(t *testing.T) *gorm.DB {
 	}
 	now := time.Now()
 	for _, row := range []any{
-		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
-		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
 		&teammodel.Team{ID: 10, Name: "core", Version: 1},
 		&teammodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
 		&projectmodel.TeamKey{TeamID: 10, IssueKey: "ENG"},
@@ -381,19 +367,21 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 	next.Store(5000)
 	var live []addon.LiveEvent
 	return addon.Host{
-		Config:         yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
-		LicenseEdition: "commercial",
-		LicenseKey:     "good",
-		DB:             func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
-		NextID:         func() int64 { return next.Add(1) },
-		Origin:         "https://agentrq.example.com",
-		LicenseNames:   []string{"agentrq.example.com"},
-		UserID:         func(c fiber.Ctx) string { return c.Get("X-Test-User") },
-		Caller:         func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
-		Count:          func(context.Context, addon.Count) {},
-		Live:           func(_ int64, e addon.LiveEvent) { live = append(live, e) },
-		Listening:      func(int64) bool { return true },
-		AnyListening:   func() bool { return true },
+		Config:          yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
+		LicenseEdition:  "commercial",
+		LicenseKey:      "good",
+		DB:              func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+		NextID:          func() int64 { return next.Add(1) },
+		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
+		Origin:          "https://agentrq.example.com",
+		LicenseNames:    []string{"agentrq.example.com"},
+		UserID:          func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Users:           peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
+		Caller:          func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:           func(context.Context, addon.Count) {},
+		Live:            func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:       func(int64) bool { return true },
+		AnyListening:    func() bool { return true },
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {
 			ch := make(chan addon.Event)
 			go func() { <-ctx.Done(); close(ch) }()
@@ -502,24 +490,22 @@ func TestBuild(t *testing.T) {
 			t.Errorf("checking %s: %v, want %v", what, err, c.want)
 		}
 	}
-	var trail bytes.Buffer
-	oldLog := zlog.Logger
-	zlog.Logger = zerolog.New(&trail)
+	log := logtest.Of(t, "issue.trigger_create")
 	err = tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 20}, "Deploy failed", "on main")
-	zlog.Logger = oldLog
 	if err != nil {
 		t.Fatal(err)
 	}
+	trail := log.Next()
 	// Its log line, not an audit line, names the trigger that fired and the
 	// event it heard.
 	for _, field := range []string{`"action":"issue.trigger_create"`, `"project_id":"` + monoflake.ID(20).String() + `"`,
 		`"event_id":"` + monoflake.ID(30).String() + `"`, `"event_trigger_id":"` + monoflake.ID(7).String() + `"`} {
-		if !strings.Contains(trail.String(), field) {
-			t.Errorf("the triggered issue's line has no %s: %s", field, trail.String())
+		if !strings.Contains(trail, field) {
+			t.Errorf("the triggered issue's line has no %s: %s", field, trail)
 		}
 	}
-	if strings.Contains(trail.String(), `"audit":1`) {
-		t.Errorf("a triggered issue was audited: %s", trail.String())
+	if strings.Contains(trail, `"audit":1`) {
+		t.Errorf("a triggered issue was audited: %s", trail)
 	}
 	if err := tr.Fire(ctx, addon.Trigger{ID: 7, UserID: 1, EventID: 30, TargetID: 21}, "Deploy failed", ""); err == nil {
 		t.Error("an archived project took a triggered issue")

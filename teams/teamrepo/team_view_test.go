@@ -25,10 +25,10 @@ func TestTeamWorkspaceInfo(t *testing.T) {
 		ctx := context.Background()
 		seedTeamWorkspaces(t, db)
 		w, err := r.TeamWorkspaceInfo(ctx, 101)
-		if err != nil || w.ID != 101 || w.Name != "backend-fork" || w.ForkOfID != 100 || w.SharedName != "backend" || w.UserID != 10 || w.OwnerName != "Alice" || w.OwnerPicture != "a.png" {
+		if err != nil || w.ID != 101 || w.Name != "backend-fork" || w.ForkOfID != 100 || w.SharedName != "backend" || w.UserID != 10 {
 			t.Errorf("the fork reads %+v, %v: want its parent's name and its owner", w, err)
 		}
-		if w, err := r.TeamWorkspaceInfo(ctx, 200); err != nil || w.SharedName != "docs" || w.OwnerName != "Bob" {
+		if w, err := r.TeamWorkspaceInfo(ctx, 200); err != nil || w.SharedName != "docs" || w.UserID != 11 {
 			t.Errorf("a shared workspace reads %+v, %v: want its own name", w, err)
 		}
 		// A fork whose parent is gone shows under its own name.
@@ -49,7 +49,6 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 		ctx := context.Background()
 		seedTeamWorkspaces(t, db)
 		db.Create(&teammodel.Team{ID: 2, Name: "ops", Version: 1})
-		// 201's owner has no account any more.
 		db.Create(&Workspace{ID: 201, UserID: 12, Name: "notes"})
 		for _, s := range []teammodel.WorkspaceShare{
 			{ID: 10, TeamID: 2, WorkspaceID: 103, UserID: 10},
@@ -61,9 +60,9 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 			}
 		}
 		for ws, want := range map[int64]string{
-			100: "1/100/10/backend/Alice 1/200/11/docs/Bob",
-			200: "1/100/10/backend/Alice 1/200/11/docs/Bob 2/103/10/private/Alice 2/200/11/docs/Bob 2/201/12/notes/",
-			103: "2/103/10/private/Alice 2/200/11/docs/Bob 2/201/12/notes/",
+			100: "1/100/10/backend 1/200/11/docs",
+			200: "1/100/10/backend 1/200/11/docs 2/103/10/private 2/200/11/docs 2/201/12/notes",
+			103: "2/103/10/private 2/200/11/docs 2/201/12/notes",
 			101: "", // a fork is not itself shared
 			104: "", // shared, and archived
 			999: "",
@@ -71,14 +70,11 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 			rows, err := r.ListTeamPeerWorkspaces(ctx, ws)
 			got := []string{}
 			for _, p := range rows {
-				got = append(got, fmt.Sprintf("%d/%d/%d/%s/%s", p.TeamID, p.WorkspaceID, p.UserID, p.Name, p.OwnerName))
+				got = append(got, fmt.Sprintf("%d/%d/%d/%s", p.TeamID, p.WorkspaceID, p.UserID, p.Name))
 			}
 			if err != nil || strings.Join(got, " ") != want {
 				t.Errorf("peers of %d: %v, %v; want %s", ws, got, err, want)
 			}
-		}
-		if rows, _ := r.ListTeamPeerWorkspaces(ctx, 100); len(rows) == 0 || rows[0].OwnerPicture != "a.png" {
-			t.Errorf("peers of 100 carry their owner's picture: %+v", rows)
 		}
 		// A peer holding its memory back from a team drops out of that
 		// team's peers (200 from team 1, 103 from team 2); a workspace

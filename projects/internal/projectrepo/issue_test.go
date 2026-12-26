@@ -128,7 +128,7 @@ func TestIssueIsNumberedPerTeamAndKeepsItsIdentifier(t *testing.T) {
 		if a.Number != 1 || b.Number != 2 || a.TeamKey != "ENG" {
 			t.Fatalf("numbers %d and %d, key %q; want 1, 2 and ENG", a.Number, b.Number, a.TeamKey)
 		}
-		if b.AssigneeName != "Bob" || a.CreatorName != "Alice" || a.ProjectName != "P" || a.Version != 1 {
+		if b.AssigneeUserID != pjBob || a.CreatorUserID != pjAlice || a.ProjectName != "P" || a.Version != 1 {
 			t.Errorf("rows %+v and %+v name the wrong people", a, b)
 		}
 		if got := g.history(b.ID); strings.Join(got, ",") != "created 0>0,assigneeChanged 0>11" {
@@ -248,12 +248,12 @@ func TestIssueFollowsItsTask(t *testing.T) {
 			t.Errorf("history\n %s\nwant\n %s", got, want)
 		}
 		row, err := g.r.GetIssue(ctx, pjBob, 1, iss.ID)
-		if err != nil || row.AgentName != "claude" || row.WorkerName != "Alice" || row.TaskStatus != "rejected" ||
+		if err != nil || row.AgentName != "claude" || row.WorkerUserID != pjAlice || row.TaskStatus != "rejected" ||
 			row.TaskWorkspaceID != pjBackend || row.TeamWorkspaceID != 50 || row.TeamWorkspaceName != "Backend" {
 			t.Errorf("the row: %+v, %v", row, err)
 		}
 		tasks, err := g.r.ListIssueTasks(ctx, iss.ID)
-		if err != nil || len(tasks) != 1 || tasks[0].AgentName != "claude" || tasks[0].AgentID == 0 || tasks[0].OwnerName != "Alice" || tasks[0].TeamWorkspaceName != "Backend" {
+		if err != nil || len(tasks) != 1 || tasks[0].AgentName != "claude" || tasks[0].AgentID == 0 || tasks[0].UserID != pjAlice || tasks[0].TeamWorkspaceName != "Backend" {
 			t.Errorf("its tasks: %+v, %v", tasks, err)
 		}
 		// A new agent, its name not in its table yet, moves it: the row names
@@ -329,7 +329,7 @@ func TestIssueOneOpenTaskAtATime(t *testing.T) {
 		first := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
 		_, err := g.workOn(ctx, iss.ID, pjBobs, pjBob)
 		var open *IssueOpenTask
-		if !errors.As(err, &open) || open.OwnerName != "Alice" || open.WorkspaceName != "Backend" {
+		if !errors.As(err, &open) || open.OwnerID != pjAlice || open.WorkspaceName != "Backend" {
 			t.Fatalf("a second task while one is open: %v, want IssueOpenTask naming Alice's Backend", err)
 		}
 		if open.Error() == "" {
@@ -846,7 +846,7 @@ func TestIssueSearch(t *testing.T) {
 			t.Errorf("a project with no issue on a milestone counted: %v, %v", none, err)
 		}
 		w, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID, archived.ID})
-		if err != nil || len(w) != 1 || w[0].UserID != pjBob || w[0].Name != "Bob" || w[0].ProjectID != g.p.ID {
+		if err != nil || len(w) != 1 || w[0].UserID != pjBob || w[0].ProjectID != g.p.ID {
 			t.Errorf("workers %+v, %v", w, err)
 		}
 		if none, err := g.r.ProjectWorkers(ctx, nil); err != nil || len(none) != 0 {
@@ -890,19 +890,19 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 		}
 		var got []string
 		for _, a := range rows {
-			got = append(got, fmt.Sprintf("%s:%s>%s#%d>%d[%s|%s] by %s", a.Action, a.FromName, a.ToName, a.FromNumber, a.ToNumber, a.TaskTitle, a.TeamWorkspaceName, a.ActorName))
+			got = append(got, fmt.Sprintf("%s:%s>%s#%d>%d[%s|%s] by %d", a.Action, a.FromName, a.ToName, a.FromNumber, a.ToNumber, a.TaskTitle, a.TeamWorkspaceName, a.ActorUserID))
 		}
 		want := []string{
-			"created:>#0>0[|] by Alice",
-			"assigneeChanged:>Alice#0>0[|] by Alice",
-			"taskLinked:>#0>0[|Backend] by Alice",
-			"statusChanged:>#0>0[|] by Alice",
-			"statusChanged:>#0>0[|] by Alice",
-			"projectChanged:P>Q#0>0[|] by Alice",
-			"parentChanged:>#0>" + fmt.Sprint(parent.Number) + "[|] by Alice",
-			"milestoneChanged:>Beta#0>0[|] by Alice",
+			"created:>#0>0[|] by 10",
+			"assigneeChanged:>#0>0[|] by 10",
+			"taskLinked:>#0>0[|Backend] by 10",
+			"statusChanged:>#0>0[|] by 10",
+			"statusChanged:>#0>0[|] by 10",
+			"projectChanged:P>Q#0>0[|] by 10",
+			"parentChanged:>#0>" + fmt.Sprint(parent.Number) + "[|] by 10",
+			"milestoneChanged:>Beta#0>0[|] by 10",
 			// Off the issue, the task's title is its owner's again.
-			"taskUnlinked:>#0>0[|Backend] by Alice",
+			"taskUnlinked:>#0>0[|Backend] by 10",
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("history\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

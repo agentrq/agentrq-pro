@@ -125,7 +125,9 @@ func serve(t *testing.T, o serving) *served {
 	for name, block := range o.config {
 		config[name] = block
 	}
-	s.Server = servertest.Start(t, servertest.Options{AddOns: append([]addon.AddOn{teams}, o.after...), Config: config, Postgres: os.Getenv("AGENTRQ_TEST_POSTGRES_DSN") != ""})
+	s.Server = servertest.Start(t, servertest.Options{AddOns: append([]addon.AddOn{teams}, o.after...), Config: config,
+		// A config that names its database has it: two starts of one server.
+		Postgres: os.Getenv("AGENTRQ_TEST_POSTGRES_DSN") != "" && config["sqlite"] == "" && config["postgres"] == ""})
 	s.db = s.DB()
 	if !o.empty {
 		s.cast()

@@ -46,6 +46,60 @@ compose_ok() {
 	docker compose version >/dev/null 2>&1 || return 0
 	(cd "$1" && docker compose config -q)
 }
+# sign_in_on DIR, sign_in_off DIR: what agentrq-pro's container is given.
+app_config() { (cd "$1" && docker compose --profile app config app); }
+sign_in_on() {
+	grep -qx 'AGENTRQ_AUTHN_ENABLED=true' "$1/pro.env" || return 1
+	docker compose version >/dev/null 2>&1 || return 0
+	local c
+	c=$(app_config "$1") && grep -q '^ *AGENTRQ_AUTHN_ENABLED: "true"$' <<<"$c"
+}
+sign_in_off() {
+	! grep -q AGENTRQ_AUTHN "$1/pro.env" || return 1
+	docker compose version >/dev/null 2>&1 || return 0
+	local c
+	c=$(app_config "$1") && ! grep -q AGENTRQ_AUTHN <<<"$c"
+}
+line_of() { grep -n -m1 -- "$1" <<<"$2" | cut -d: -f1; }
+# before FIRST SECOND TEXT: TEXT says FIRST on an earlier line than SECOND.
+before() {
+	local a b
+	a=$(line_of "$1" "$3") && b=$(line_of "$2" "$3") && [ "$a" -lt "$b" ]
+}
+# printed_backup LOG DUMPS: the backup command LOG prints, run from another
+# folder, leaves a dump in DUMPS for its owner alone, and one that fails leaves
+# no .dump. sudo and docker are stubs; the docker one has the real compose load
+# the project the command names, with the service it asks for.
+printed_backup() {
+	docker compose version >/dev/null 2>&1 || return 0
+	local cmd real dumps=$2
+	real=$(command -v docker)
+	cmd=$(sed -n 's/.*\(sudo sh -c .*pg_dump.*\)/\1/p' "$1")
+	[ -n "$cmd" ] || return 1
+	mkdir -p "$T/stubs" "$T/elsewhere"
+	printf '#!/bin/sh\nexec "$@"\n' >"$T/stubs/sudo"
+	cat >"$T/stubs/docker" <<-'STUB'
+		#!/usr/bin/env bash
+		args=()
+		while [ $# -gt 0 ] && [ "$1" != exec ]; do args+=("$1"); shift; done
+		"$REAL_DOCKER" "${args[@]}" config --services | grep -qx -- "${3:-}" || exit 1
+		echo dump
+		[ -z "${DUMP_FAILS:-}" ]
+	STUB
+	chmod +x "$T/stubs/sudo" "$T/stubs/docker"
+	rm -f "$dumps"/before-sign-in-*
+	(cd "$T/elsewhere" && REAL_DOCKER=$real PATH=$T/stubs:$PATH bash -c "$cmd") || return 1
+	set -- "$dumps"/before-sign-in-*
+	[ $# = 1 ] && [[ $1 == *.dump ]] && [ -s "$1" ] && mode "$1" 600 || return 1
+	rm -f "$1"
+	! (cd "$T/elsewhere" && DUMP_FAILS=1 REAL_DOCKER=$real PATH=$T/stubs:$PATH bash -c "$cmd") || return 1
+	! compgen -G "$dumps/before-sign-in-*.dump"
+}
+# as_current_release DIR: the files as a kit before the new sign-in wrote them.
+as_current_release() {
+	sed -i '/^SIGN_IN=/d' "$1/setup.env"
+	sed -i '/^AGENTRQ_AUTHN_ENABLED=/d' "$1/pro.env"
+}
 
 printf 'licence-key-for-tests\n' >"$T/licence.key"
 printf 'AKIATEST\n' >"$T/s3-ak"
@@ -58,8 +112,13 @@ common=(--yes --domain example.test --licence-key-file "$T/licence.key"
 
 # ---- a leader alone
 R=$T/leader
-"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "leader: setup.sh failed"
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>"$T/leader.log" || fail "leader: setup.sh failed"
 D=$R/deploy
+check "leader: a new server has the new sign-in on" sign_in_on "$D"
+check "leader: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = yes
+check "leader: told it needs a license key" has "$T/leader.log" 'sign-in: it needs a license key'
+check "leader: nothing to back up on a new server" hasnt "$T/leader.log" 'back.* up'
+check "leader: the renewer is not given it" hasnt "$D/cert.env" AGENTRQ_AUTHN
 check "leader: profiles leader,app" test "$(kv "$D/.env" COMPOSE_PROFILES)" = leader,app
 check "leader: compose.yaml with the container's tuning" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:tuning.yaml
 check "leader: no db-publish.yaml" test ! -e "$D/db-publish.yaml"
@@ -121,6 +180,7 @@ crt1=$(cat "$D/pg/server.crt")
 check "leader again: the secrets kept" test "$(cat "$D/secrets.env")" = "$secrets1"
 check "leader again: the certificate kept" test "$(cat "$D/pg/server.crt")" = "$crt1"
 check "leader again: the answers kept" test "$(kv "$D/setup.env" DOMAIN)" = example.test
+check "leader again: the new sign-in kept" sign_in_on "$D"
 check "leader again: the tuning kept" test -s "$D/tuning.yaml"
 prev1=$(cat "$R/host/tuning.previous")
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "leader: a third run failed"
@@ -141,8 +201,10 @@ check "leader: the firewall stays off" test "$(kv "$D/setup.env" FIREWALL)" = no
 R=$T/leader2
 "$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 --nofile 524288 \
 	--acme-directory https://pebble.test/dir --acme-ca-certs "$T/ca.crt" --s3-path-style on \
-	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>&1 || fail "leader2: setup.sh failed"
+	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>"$T/leader2.log" || fail "leader2: setup.sh failed"
 D=$R/deploy
+check "leader2: the new sign-in on" sign_in_on "$D"
+check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key\|license: a server'
 check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
 check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
 check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
@@ -174,7 +236,40 @@ check "follower: its entrypoint" test -s "$D/pg/follower-entrypoint.sh"
 check "follower: never published" test ! -e "$D/db-publish.yaml"
 check "follower: its own open files, not the leader's" test "$(kv "$D/.env" NOFILE)" = 262144
 check "follower: compose reads it" compose_ok "$D"
+check "follower: the leader's new sign-in" sign_in_on "$D"
 refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
+
+# A standby never makes a root token or a JWT secret of its own in place of a
+# refused one, with the bundle of its leader or without.
+as_example() {
+	sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=change-me/; s/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/' "$1/deploy/secrets.env"
+}
+two() { printf '%s %s' "$(kv "$1/deploy/secrets.env" ROOT_ACCESS_TOKEN)" "$(kv "$1/deploy/secrets.env" JWT_SECRET)"; }
+L=$T/example-leader
+R=$T/example-follower
+"$SETUP" --render "$L" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 </dev/null >/dev/null 2>&1 || fail "example-leader: setup.sh failed"
+as_example "$L"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle" 2>/dev/null || fail "example-leader: follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" --addr 10.0.0.12 </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: setup.sh failed"
+check "standby: none of its own for a leader's example" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+check "standby: told to begin on the leader" has "$T/standby.log" 'ROOT_ACCESS_TOKEN and JWT_SECRET: a default or an example.*run this setup.sh on the leader'
+"$SETUP" --render "$L" --yes </dev/null >/dev/null 2>&1 || fail "example-leader: a second run failed"
+"$L/deploy/ctl.sh" follower-bundle >"$T/example-bundle2" 2>/dev/null || fail "example-leader: a second follower-bundle failed"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: a run without a bundle failed"
+check "standby: none of its own without a bundle" test "$(two "$R")" = 'change-me agentrq-secret-change-me'
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>"$T/standby.log" || fail "example-follower: the new bundle failed"
+check "standby: the leader's new ones" test "$(two "$R")" = "$(two "$L")" -a "$(kv "$R/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$(kv "$L/deploy/secrets.env" ROOT_ACCESS_TOKEN)"
+check "standby: nothing more to say" hasnt "$T/standby.log" 'a default or an example'
+sed -i 's/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=one-the-leader-does-not-have/' "$R/deploy/secrets.env"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle" </dev/null >/dev/null 2>&1 || fail "example-follower: the old bundle failed"
+check "standby: an old bundle's example does not replace a good one" test "$(kv "$R/deploy/secrets.env" ROOT_ACCESS_TOKEN)" = one-the-leader-does-not-have
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/example-bundle2" </dev/null >/dev/null 2>&1 || fail "example-follower: the new bundle again failed"
+check "standby: one that differs becomes the leader's" test "$(two "$R")" = "$(two "$L")"
+# Promoted, it is the one that serves, so it makes them.
+as_example "$R"
+echo PROMOTED=yes >>"$R/deploy/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "example-follower: a run after promote failed"
+check "promoted: random ones" bash -c "! grep -qi change-me '$R/deploy/secrets.env' '$R/deploy/pro.env'"
 
 # ---- an external database
 R=$T/external
@@ -238,10 +333,163 @@ check "import: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SEC
 check "import: the workspace key kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)" = 0123456789abcdef0123456789abcdef
 check "import: the region" bash -c "grep -q '^AGENTRQ_RP_REGION=eu$' '$D/rp.env' && grep -q '^AGENTRQ_RP_REGION_HOME=false$' '$D/rp.env'"
 check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
+check "import: a root token of one's own kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = root-from-before
+
+# A root token and a JWT secret agentrq refuses are replaced, once, and it says
+# so without printing them.
+printf 'JWT_SECRET=AgentRQ-Secret-Change-Me\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN= Change-Me \n' >"$T/example.env"
+R=$T/import-example
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: setup.sh failed"
+root1=$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)
+jwt1=$(kv "$D/secrets.env" JWT_SECRET)
+check "import-example: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
+check "import-example: a random JWT secret" test "${#jwt1}" = 48 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$jwt1"
+check "import-example: says so of the root token" has "$T/example.log" 'ROOT_ACCESS_TOKEN was a default or an example'
+check "import-example: and of the JWT secret" has "$T/example.log" 'JWT_SECRET was an example'
+check "import-example: what the server does, and from which version" has "$T/example.log" 'by itself, at its next start on agentrq v0.29.0 or later'
+check "import-example: what people do then" has "$T/example.log" 'people sign in once more, MCP clients connect again, and each agent is started again by hand'
+check "import-example: none printed" bash -c "! grep -qi -e change-me -e '$root1' -e '$jwt1' '$T/example.log'"
+check "import-example: no file keeps the examples" bash -c "! grep -rqi -e change-me '$R'"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: a second run failed"
+check "import-example: not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+check "import-example: nor said again" hasnt "$T/example.log" 'in its place'
+"$SETUP" --render "$R" --yes --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: the same import again failed"
+check "import-example: nor by the same import again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+# Written as compose takes them, they are examples too; a longer one is not.
+n=0
+for v in '"agentrq"' "'change-me'" 'agentrq # ours' '"Change-Me" # ours' '   '; do
+	n=$((n + 1))
+	printf 'JWT_SECRET=%s\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN=%s\n' "$v" "$v" >"$T/quoted.env"
+	"$SETUP" --render "$T/quoted$n" "${common[@]}" --import-secrets "$T/quoted.env" </dev/null >/dev/null 2>&1 || fail "import-example: <$v>: setup.sh failed"
+	root2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)
+	jwt2=$(kv "$T/quoted$n/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET)
+	check "import-example: <$v> replaced" test "${#root2} ${#jwt2}" = "40 48"
+done
+printf 'JWT_SECRET=agentrq-of-my-own\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN="change-me-not"\n' >"$T/own.env"
+"$SETUP" --render "$T/own" "${common[@]}" --import-secrets "$T/own.env" </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: setup.sh failed"
+check "import-own: a short JWT secret: said how to change it" has "$T/own.log" 'JWT_SECRET is short (17 characters)'
+check "import-own: a long one is no matter" hasnt "$T/example.log" 'is short'
+check "import-own: both kept" test "$(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_JWT_SECRET) $(kv "$T/own/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = 'agentrq-of-my-own "change-me-not"'
+# A license for a server that has started before goes on its admin page.
+"$SETUP" --render "$T/own" --yes --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-own: a license failed"
+check "a license for a server set up before: said where it goes" has "$T/own.log" 'license: a server that has started before'
+"$SETUP" --render "$T/import-licence" "${common[@]}" --import-secrets "$T/own.env" --sign-in yes --pro-licence-key-file "$T/s3-ak" --pro-licence-edition commercial </dev/null >/dev/null 2>"$T/own.log" || fail "import-licence: setup.sh failed"
+check "import with a license: said where it goes" has "$T/own.log" 'license: a server that has started before'
+check "import with a license: and that the sign-in needs it there" has "$T/own.log" 'until /admin, License, has one'
+# One an older kit imported goes at the next run.
+sed -i 's/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/; s/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=agentrq/' "$D/secrets.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "import-example: a run on an older import failed"
+check "import-example: an older import's root token replaced" test "$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)" != agentrq -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" != agentrq
+check "import-example: and its JWT secret" bash -c "! grep -rqi change-me '$R'"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
 
+# ---- a server set up by the current release, run again: it is told to back
+# up and keeps its settings until it says yes.
+R=$T/old
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old: setup.sh failed"
+as_current_release "$D"
+pro_env1=$(cat "$D/pro.env")
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a second run failed"
+check "old: the new sign-in not added without a yes" sign_in_off "$D"
+check "old: every other setting as it was" test "$(cat "$D/pro.env")" = "$pro_env1"
+check "old: told to back up the database first" has "$T/old.log" 'back up the database first'
+check "old: and how, on the volume, for its owner alone" has "$T/old.log" "umask 077; cd \"$D\" \&\& f=\"$R/before-sign-in-\$(date +%F-%H%M).dump\" \&\& docker compose exec -T postgres pg_dump"
+check "old: the printed backup works from any folder" printed_backup "$T/old.log" "$R"
+check "old: told about the license key" has "$T/old.log" 'without one, only root can sign in'
+check "old: and how to turn it on" has "$T/old.log" 'setup.sh --sign-in yes'
+check "old: nothing remembered, so it is told again" test -z "$(kv "$D/setup.env" SIGN_IN)"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a third run failed"
+check "old: told again" has "$T/old.log" 'back up the database first'
+"$SETUP" --render "$R" --yes --sign-in yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: --sign-in yes failed"
+check "old --sign-in yes: on" sign_in_on "$D"
+check "old --sign-in yes: said, with the backup" has "$T/old.log" 'turned on (AGENTRQ_AUTHN_ENABLED=true).*backed up before'
+check "old --sign-in yes: the license key" has "$T/old.log" 'sign-in: it needs a license key'
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a run after --sign-in yes failed"
+check "old, then again: on, and nothing more to say" bash -c "! grep -q 'sign-in:' '$T/old.log'"
+check "old, then again: still on" sign_in_on "$D"
+"$SETUP" --render "$R" --yes --sign-in no </dev/null >/dev/null 2>"$T/old.log" || fail "old: --sign-in no failed"
+check "old --sign-in no: the line gone" sign_in_off "$D"
+check "old --sign-in no: warned" has "$T/old.log" 'only root can sign in while the add-on is off'
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a run after --sign-in no failed"
+check "old, after no: remembered, and not told again" bash -c "! grep -q 'sign-in:' '$T/old.log' && [ \"\$(grep '^SIGN_IN=' '$D/setup.env')\" = SIGN_IN=no ]"
+
+# The line, put into pro.env by hand, stays.
+R=$T/old-by-hand
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-by-hand: setup.sh failed"
+as_current_release "$D"
+echo 'AGENTRQ_AUTHN_ENABLED="true" # turned on by hand' >>"$D/pro.env"
+echo AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true >>"$D/pro.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-by-hand: a second run failed"
+check "old, the line added by hand: kept" sign_in_on "$D"
+check "old, the line added by hand: not told to add it" bash -c "! grep -q 'sign-in:' '$T/old.log'"
+check "a restore line left in pro.env is removed" hasnt "$D/pro.env" AGENTRQ_AUTHN_RESTORE_ACCOUNTS
+
+# At a terminal: asked after it is told to back up. Enter leaves it as it is.
+R=$T/old-asked
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-asked: setup.sh failed"
+as_current_release "$D"
+# Every answer with a default is a flag; Enter for the five that may be empty,
+# then the sign-in question, then "Go on?".
+asked="$SETUP --render $R --db leader --domain example.test --image img --public-bind 0.0.0.0 --nofile 262144 --tuning yes --firewall yes --s3-endpoint https://s3.test --s3-region r --s3-bucket b --s3-path-style off --admin-email a@example.test --acme-directory https://ca.test/dir"
+out=$(printf '\n\n\n\n\n\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, Enter: not turned on" sign_in_off "$D"
+check "old, asked, Enter: not remembered" test -z "$(kv "$D/setup.env" SIGN_IN)"
+check "old, asked: told to back up before the question" before "back up the database first" "Is the database backed up" "$out"
+out=$(printf '\n\n\n\n\ny\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, y: turned on" sign_in_on "$D"
+as_current_release "$D"
+out=$(printf '\n\n\n\n\nNo\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, No: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = no
+
+# A follower of a leader without it gets none; with the leader's yes it does,
+# whatever it answered before.
+R=$T/old-leader
+"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.22 --addr 10.0.0.21 </dev/null >/dev/null 2>&1 || fail "old-leader: setup.sh failed"
+as_current_release "$R/deploy"
+"$R/deploy/ctl.sh" follower-bundle >"$T/old-bundle" 2>/dev/null || fail "old-leader: follower-bundle failed"
+R=$T/old-follower
+D=$R/deploy
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/old-bundle" --addr 10.0.0.22 </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: setup.sh failed"
+check "follower of a leader without it: not added" sign_in_off "$D"
+check "follower of a leader without it: told where to back up" has "$T/old.log" 'on the leader, whose database this is'
+"$SETUP" --render "$R" --yes --sign-in no </dev/null >/dev/null 2>&1 || fail "old-follower: --sign-in no failed"
+"$SETUP" --render "$T/old-leader" --yes --sign-in yes </dev/null >/dev/null 2>&1 || fail "old-leader: --sign-in yes failed"
+"$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/new-bundle" 2>/dev/null || fail "old-leader: a second follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/new-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the new bundle failed"
+check "follower: the leader's yes wins" sign_in_on "$D"
+"$SETUP" --render "$T/old-leader" --yes --sign-in no </dev/null >/dev/null 2>&1 || fail "old-leader: --sign-in no failed"
+"$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/no-bundle" 2>/dev/null || fail "old-leader: a third follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/no-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the bundle with a no failed"
+check "follower: the leader's no wins" sign_in_off "$D"
+# Promoted, it is told how to back up its own database.
+as_current_release "$D"
+echo PROMOTED=yes >>"$D/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: a run after promote failed"
+check "promoted follower: told to back up its own database" has "$T/old.log" 'exec -T postgres-follower pg_dump'
+check "promoted follower: the printed backup works" printed_backup "$T/old.log" "$R"
+check "promoted follower: not sent to the old leader" hasnt "$T/old.log" 'on the leader, whose database this is'
+
+# An external database, and a database that exists under a new server.
+R=$T/old-external
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test --postgres-password-file "$T/pg-pw" </dev/null >/dev/null 2>&1 || fail "old-external: setup.sh failed"
+as_current_release "$D"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-external: a second run failed"
+check "old external: not added" sign_in_off "$D"
+check "old external: told to back up that database" has "$T/old.log" 'of the database agentrq on pg.internal.test'
+R=$T/imported
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/import.env" </dev/null >/dev/null 2>"$T/old.log" || fail "imported: setup.sh failed"
+check "an existing database's secrets: not added without a yes" sign_in_off "$D"
+check "an existing database's secrets: told to back up" has "$T/old.log" 'back up the database first'
+
 # ---- what it refuses
+refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe
 refuses "no domain with --yes" "--domain is needed" "$SETUP" --render "$T/x1" --yes
 refuses "an unknown option" "unknown option --colour" "$SETUP" --render "$T/x2" --colour red
 refuses "a workspace key of another length" "must be 32 bytes" "$SETUP" --render "$T/x3" "${common[@]}" --import-secrets "$T/bad-import.env"
@@ -259,6 +507,10 @@ refuses "tuning neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x14
 refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETUP" --yes
 
 echo
+# sudo can read the lines pasted after it, and they are then never run: a block
+# in the upgrade guide holds one sudo line, or one command with them all inside.
+check "upgrade guide: no block of two sudo lines" awk '/^```/{n = 0} /^sudo /{if (++n > 1) bad = 1} END{exit bad}' "$HERE/../docs/SIGN-IN-UPGRADE.md"
+
 if [ "$fails" -gt 0 ]; then
 	echo "render-test: $fails failed"
 	exit 1

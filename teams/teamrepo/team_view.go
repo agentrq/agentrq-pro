@@ -30,26 +30,23 @@ type TeamReader struct {
 func (r *Repo) TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error) {
 	return first[TeamWorkspaceRow](r.conn(ctx).Model(&workspaceRow{}).
 		Select("workspaces.id, workspaces.name, workspaces.fork_of_id, workspaces.user_id, "+
-			"COALESCE(parent.name, workspaces.name) AS shared_name, users.name AS owner_name, users.picture AS owner_picture").
+			"COALESCE(parent.name, workspaces.name) AS shared_name").
 		Joins("LEFT JOIN workspaces AS parent ON parent.id = workspaces.fork_of_id").
-		Joins("LEFT JOIN users ON users.id = workspaces.user_id").
 		Where("workspaces.id = ?", workspaceID))
 }
 
 // ListTeamPeerWorkspaces is every workspace shared, unarchived, with a team
-// the workspace is shared with, itself included, with its owner's name and
-// its team workspace: the candidates for the workspace's own team
+// the workspace is shared with, itself included, with its owner and its team
+// workspace: the candidates for the workspace's own team
 // workspaces, which the caller narrows by id. A share that holds its memory
 // back from the team is left out, but for the workspace itself.
 func (r *Repo) ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]TeamWorkspacePeer, error) {
 	rows := []TeamWorkspacePeer{}
 	err := r.conn(ctx).Table("addon_teams_workspace_shares AS mine").
-		Select("peer_shares.team_id, peer_shares.team_workspace_id, peers.id AS workspace_id, peers.user_id, peers.name, "+
-			"COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
+		Select("peer_shares.team_id, peer_shares.team_workspace_id, peers.id AS workspace_id, peers.user_id, peers.name").
 		Joins("JOIN workspaces AS me ON me.id = mine.workspace_id AND me.archived_at IS NULL").
 		Joins("JOIN addon_teams_workspace_shares AS peer_shares ON peer_shares.team_id = mine.team_id").
 		Joins("JOIN workspaces AS peers ON peers.id = peer_shares.workspace_id AND peers.archived_at IS NULL").
-		Joins("LEFT JOIN users ON users.id = peers.user_id").
 		Where("mine.workspace_id = ?", workspaceID).
 		Where("(peers.id = mine.workspace_id OR peer_shares.hide_memory = ?)", false).
 		Order("peer_shares.team_id ASC, peers.id ASC").

@@ -63,6 +63,13 @@ func (f failing) DeleteTeam(ctx context.Context, teamID, callerID, version int64
 	return f.Repository.DeleteTeam(ctx, teamID, callerID, version, act, keep)
 }
 
+func (f failing) DeletedAccounts(ctx context.Context, ids []int64) (map[int64]time.Time, error) {
+	if f.method == "DeletedAccounts" {
+		return nil, errDB
+	}
+	return f.Repository.DeletedAccounts(ctx, ids)
+}
+
 func (f failing) ListTeamMembers(ctx context.Context, teamID int64) ([]teamrepo.TeamMemberWithUser, error) {
 	if f.method == "ListTeamMembers" {
 		return nil, errDB
@@ -77,11 +84,11 @@ func (f failing) RemoveTeamMember(ctx context.Context, teamID, callerID, userID,
 	return f.Repository.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, keep)
 }
 
-func (f failing) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
+func (f failing) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, invitee, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error) {
 	if f.method == "CreateTeamInvitation" {
 		return 0, errDB
 	}
-	return f.Repository.CreateTeamInvitation(ctx, inv, version, since, teamLimit, userLimit, act)
+	return f.Repository.CreateTeamInvitation(ctx, inv, invitee, version, since, teamLimit, userLimit, act)
 }
 
 func (f failing) ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]teammodel.TeamInvitation, error) {
@@ -456,8 +463,8 @@ func (f failing) MarkExpiredTeamInvitations(ctx context.Context, now time.Time, 
 }
 
 // An account read that fails reaches the caller wherever the account's own
-// email or the license's seats decide the answer; an inviter whose name
-// cannot be read is shown without one.
+// email, the members' or the license's seats decide the answer; an inviter
+// whose name cannot be read is shown without one.
 func TestAccountReadFailures(t *testing.T) {
 	each(t, func(f *fixture) {
 		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
@@ -469,7 +476,10 @@ func TestAccountReadFailures(t *testing.T) {
 		if len(list.Invitations) != 1 || list.Invitations[0].ID != rs.Invitation.ID || list.Invitations[0].InvitedByName != "" {
 			t.Errorf("invitations are %+v, want Dave's with no inviter name", list)
 		}
-		if inv := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com")).Invitation; inv.InvitedByName != "" {
+		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com"); !errors.Is(err, errDB) {
+			t.Errorf("inviting Eve, who may be a member, returned %v, want %v", err, errDB)
+		}
+		if inv := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "nobody@example.com")).Invitation; inv.InvitedByName != "" {
 			t.Errorf("a new invitation names its inviter %q", inv.InvitedByName)
 		}
 		for _, method := range []string{"Seats", "UserByEmail"} {

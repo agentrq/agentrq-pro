@@ -17,6 +17,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
@@ -160,6 +161,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := licensed(h, cfg.LicenseKey); err != nil {
 		return addon.Parts{}, err
 	}
+	if err := accountid.CatchUp(context.Background(), h, projectrepo.MoveAccountID); err != nil {
+		return addon.Parts{}, err
+	}
 	repo := projectrepo.New(h.DB, h.Caller)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
 		AnyListening: h.AnyListening, Events: h.Events})
@@ -167,8 +171,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		Origin: h.Origin, Origins: h.Origins, MaxLinksPerIssue: cfg.MaxLinksPerIssue})
 	limits := createLimits{projects: ratelimit.NewBudget(cfg.MaxCreatesPerMinute), issues: ratelimit.NewBudget(cfg.MaxCreatesPerMinute)}
 	projects := project.New(project.Params{Repository: repo, NextID: h.NextID, Events: live, Caller: h.Caller,
-		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg)})
-	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), NextID: h.NextID,
+		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg), Users: h.Users})
+	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), Users: h.Users, NextID: h.NextID,
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Shares: repo}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})

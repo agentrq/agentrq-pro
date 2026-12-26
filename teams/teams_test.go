@@ -81,10 +81,11 @@ func testHost(db *gorm.DB, c addon.Config) (addon.Host, *heard) {
 	var ids atomic.Int64
 	ids.Store(1_000_000)
 	return addon.Host{
-		Config: c,
-		DB:     func(context.Context) *gorm.DB { return db },
-		NextID: func() int64 { return ids.Add(1) },
-		Origin: "https://agentrq.example",
+		Config:          c,
+		DB:              func(context.Context) *gorm.DB { return db },
+		NextID:          func() int64 { return ids.Add(1) },
+		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
+		Origin:          "https://agentrq.example",
 		// covered, which every test's cover is, takes this key.
 		LicenseEdition: "commercial", LicenseKey: "good", LicenseNames: []string{"agentrq.example"},
 		UserID: func(c fiber.Ctx) string { return c.Get("X-User") },
@@ -149,7 +150,7 @@ func TestTeamsRegisters(t *testing.T) {
 		t.Errorf("registered as %+v", a)
 	}
 	if len(a.Models) != len(teammodel.Models()) || a.Hooks.WorkspaceDeleted == nil || a.Hooks.WorkspaceIDReset == nil || a.Hooks.PanoDocDeleted == nil ||
-		a.Hooks.WorkspaceDeleting == nil || a.Hooks.AccountDeleting == nil || a.Hooks.AccountDeleted == nil {
+		a.Hooks.WorkspaceDeleting == nil || a.Hooks.AccountDeleting == nil || a.Hooks.AccountDeleted == nil || a.Hooks.AccountIDReset == nil {
 		t.Errorf("%d models, hooks %+v", len(a.Models), a.Hooks)
 	}
 }

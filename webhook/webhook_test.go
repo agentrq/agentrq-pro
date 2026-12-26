@@ -5,7 +5,6 @@
 package webhook
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
@@ -23,8 +23,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/fq"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"slices"
@@ -56,7 +54,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}
@@ -195,16 +193,6 @@ func TestLicensed(t *testing.T) {
 	cover = real
 }
 
-// logs are what zlog writes until the test ends.
-func logs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	real := zlog.Logger
-	zlog.Logger = zerolog.New(&buf)
-	t.Cleanup(func() { zlog.Logger = real })
-	return &buf
-}
-
 // TestLicensedInARegion: a key names one of the names the server's own
 // license accepts, as core lists them in Host.LicenseNames: its web app's
 // host always; in a region also its app and MCP hosts, the home region's
@@ -212,6 +200,7 @@ func logs(t *testing.T) *bytes.Buffer {
 // Any other name, a look-alike included, leaves the add-on off with one line
 // saying why.
 func TestLicensedInARegion(t *testing.T) {
+	log := logtest.Of(t, "[webhook]")
 	real := cover
 	t.Cleanup(func() { cover = real })
 	// The key is the name it gives the server; the real check compares it.
@@ -260,17 +249,17 @@ func TestLicensedInARegion(t *testing.T) {
 		{"an existing key, in the home region at its own host", homeRegion, "app.agentrq.com"},
 		{"the home region's own host", homeRegion, "US.app.agentrq.com"},
 	} {
-		buf := logs(t)
 		c.h.LicenseKey = c.key
 		if err := licensed(c.h, ""); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
-		if strings.Contains(buf.String(), "another server") {
-			t.Errorf("%s: logged %s", c.name, buf)
+		logged := log.Next()
+		if strings.Contains(logged, "another server") {
+			t.Errorf("%s: logged %s", c.name, logged)
 		}
 		// The licensed line names the key this build verifies with.
-		if !strings.Contains(buf.String(), `"public_key":"`+license.PublicKey()+`"`) || !strings.Contains(buf.String(), "[webhook] licensed") {
-			t.Errorf("%s: no public key in %s", c.name, buf)
+		if !strings.Contains(logged, `"public_key":"`+license.PublicKey()+`"`) || !strings.Contains(logged, "[webhook] licensed") {
+			t.Errorf("%s: no public key in %s", c.name, logged)
 		}
 	}
 	for _, c := range []struct {
@@ -295,33 +284,31 @@ func TestLicensedInARegion(t *testing.T) {
 		{"the host with a port", eu, "eu.app.agentrq.com:443"},
 		{"a host under this region's", eu, "x.eu.app.agentrq.com"},
 	} {
-		buf := logs(t)
 		c.h.LicenseKey = c.key
 		err := licensed(c.h, "")
 		if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}
-		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		lines := strings.Split(log.Next(), "\n")
 		if len(lines) != 1 || !strings.Contains(lines[0], `"level":"warn"`) || !strings.Contains(lines[0], "[webhook] off: the license key names another server") ||
 			!strings.Contains(lines[0], `it names \"`+c.key+`\"`) {
 			t.Errorf("%s: logged %q", c.name, lines)
 		}
 	}
 	// Two keys for other servers: still one line, naming both.
-	buf := logs(t)
 	eu.LicenseKey = "agentrq.example.com"
 	if err := licensed(eu, "us.app.agentrq.com"); !errors.Is(err, license.ErrNotThisServer) {
 		t.Errorf("two keys for other servers: %v", err)
 	}
-	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
+	if lines := strings.Split(log.Next(), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "agentrq.example.com") || !strings.Contains(lines[0], "us.app.agentrq.com") ||
 		!strings.Contains(lines[0], `"accepted":["eu.app.agentrq.com","eu.mcp.agentrq.com","agentrq.com"]`) {
 		t.Errorf("two keys for other servers: logged %q", lines)
 	}
 	// A key that is not this server's own reason to refuse logs nothing here.
-	buf = logs(t)
 	eu.LicenseEdition = ""
-	if err := licensed(eu, ""); !errors.Is(err, license.ErrEdition) || buf.Len() != 0 {
-		t.Errorf("no edition: %v, logged %q", err, buf)
+	err := licensed(eu, "")
+	if logged := log.Next(); !errors.Is(err, license.ErrEdition) || logged != "" {
+		t.Errorf("no edition: %v, logged %q", err, logged)
 	}
 }
 
@@ -343,10 +330,11 @@ func host(t *testing.T, c addon.Config) addon.Host {
 	fakeCover(t)
 	return addon.Host{
 		LicenseEdition: "commercial", LicenseKey: "good", Origin: "https://agentrq.example.com", LicenseNames: []string{"agentrq.example.com"},
-		Config:     c,
-		DataDir:    t.TempDir(),
-		UserID:     func(fiber.Ctx) string { return "" },
-		HTTPClient: func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
+		Config:          c,
+		DataDir:         t.TempDir(),
+		UserID:          func(fiber.Ctx) string { return "" },
+		HTTPClient:      func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
+		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 	}
 }
 

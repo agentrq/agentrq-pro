@@ -21,12 +21,14 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 
 	"github.com/mustafaturan/monoflake"
@@ -137,6 +139,8 @@ type Params struct {
 	Bodies Bodies
 	// Agents names the agents the rows record; nil leaves the rows' names.
 	Agents Agents
+	// Users names the people the rows record; nil leaves the rows' names.
+	Users people.Users
 	// NextID is a new id.
 	NextID func() int64
 	// Events counts each change and tells the team's open pages of it.
@@ -158,6 +162,7 @@ type controller struct {
 	repo       Repository
 	createTask CreateTask
 	bodies     Bodies
+	users      people.Users
 	nextID     func() int64
 	events     projectevent.Publisher
 	caller     func(ctx context.Context) addon.Caller
@@ -170,7 +175,7 @@ type controller struct {
 
 // New returns an issues controller.
 func New(p Params) Controller {
-	c := &controller{repo: p.Repository, createTask: p.CreateTask, bodies: p.Bodies, nextID: p.NextID, events: p.Events, caller: p.Caller,
+	c := &controller{repo: p.Repository, createTask: p.CreateTask, bodies: p.Bodies, users: p.Users, nextID: p.NextID, events: p.Events, caller: p.Caller,
 		limiter: p.Limiter, caps: p.Caps, origin: strings.TrimRight(p.Origin, "/"), origins: linkclass.Origins(p.Origin, p.Origins), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -328,17 +333,16 @@ func update(f projectentity.IssueFields) (projectrepo.IssueUpdate, error) {
 	return u, nil
 }
 
-// issueEntity is a row as its members see it.
+// issueEntity is a row as its members see it, once issuePeople are named.
 func issueEntity(r projectrepo.IssueRow) projectentity.Issue {
 	out := projectmapper.FromIssueModelToIssueEntity(r.Issue, r.TeamKey)
 	out.ProjectName, out.MilestoneName, out.Agent = r.ProjectName, r.MilestoneName, r.AgentName
-	out.CreatedBy.Name, out.CreatedBy.Picture = r.CreatorName, r.CreatorPicture
 	out.TaskStatus = r.TaskStatus
 	if r.AssigneeUserID != 0 {
-		out.Assignee = &projectentity.TeamOwner{UserID: r.AssigneeUserID, Name: r.AssigneeName, Picture: r.AssigneePicture}
+		out.Assignee = &projectentity.TeamOwner{UserID: r.AssigneeUserID}
 	}
 	if r.WorkerUserID != 0 {
-		out.Worker = &projectentity.TeamOwner{UserID: r.WorkerUserID, Name: r.WorkerName, Picture: r.WorkerPicture}
+		out.Worker = &projectentity.TeamOwner{UserID: r.WorkerUserID}
 	}
 	if r.TaskWorkspaceID != 0 {
 		out.Workspace = &projectentity.IssueWorkspace{WorkspaceID: r.TaskWorkspaceID, TeamWorkspaceID: r.TeamWorkspaceID, Name: r.TeamWorkspaceName}
@@ -464,6 +468,9 @@ func (c *controller) SearchIssues(ctx context.Context, req projectentity.SearchI
 	if err := c.withCounts(ctx, out.Issues); err != nil {
 		return projectentity.IssuePage{}, err
 	}
+	if err := c.users.Name(ctx, issuePeople(out.Issues)); err != nil {
+		return projectentity.IssuePage{}, err
+	}
 	return out, nil
 }
 
@@ -482,8 +489,9 @@ func (c *controller) get(ctx context.Context, ref projectentity.IssueRef) (proje
 	return r, nil
 }
 
-// detail is an issue with its parent, sub-issues and tasks.
-func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.IssueRow) (projectentity.IssueDetail, error) {
+// detail is an issue with its parent, sub-issues, tasks and links. Everyone
+// on it, and also, is named in one read.
+func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.IssueRow, also ...people.Person) (projectentity.IssueDetail, error) {
 	out := projectentity.IssueDetail{Issue: issueEntity(r), SubIssues: []projectentity.Issue{}, Tasks: []projectentity.IssueTask{}}
 	if r.ParentID != 0 {
 		p, err := c.repo.GetIssue(ctx, userID, r.TeamID, r.ParentID)
@@ -530,16 +538,23 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Iss
 	if err != nil {
 		return projectentity.IssueDetail{}, err
 	}
+	links, err := c.repo.ListIssueLinks(ctx, r.ID, c.now())
+	if err != nil {
+		return projectentity.IssueDetail{}, err
+	}
+	everyone := slices.Concat(also, ownPeople(&out.Issue), issuePeople(out.SubIssues), taskPeople(tasks), linkPeople(links))
+	if out.Parent != nil {
+		everyone = append(everyone, ownPeople(out.Parent)...)
+	}
+	if err := c.users.Name(ctx, everyone); err != nil {
+		return projectentity.IssueDetail{}, err
+	}
 	for _, t := range tasks {
 		out.Tasks = append(out.Tasks, projectentity.IssueTask{
 			TaskID: t.TaskID, Title: t.Title, Status: t.Status, Owner: projectentity.TeamOwner{UserID: t.UserID, Name: t.OwnerName, Picture: t.OwnerPicture},
 			Workspace: projectentity.IssueWorkspace{WorkspaceID: t.WorkspaceID, TeamWorkspaceID: t.TeamWorkspaceID, Name: t.ShownIn()},
 			Agent:     t.AgentName, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		})
-	}
-	links, err := c.repo.ListIssueLinks(ctx, r.ID, c.now())
-	if err != nil {
-		return projectentity.IssueDetail{}, err
 	}
 	out.Links = make([]projectentity.IssueLink, len(links))
 	for i, l := range links {
@@ -636,6 +651,9 @@ func (c *controller) UpdateIssue(ctx context.Context, req projectentity.UpdateIs
 	if err := c.withCounts(ctx, out); err != nil {
 		return projectentity.Issue{}, err
 	}
+	if err := c.users.Name(ctx, issuePeople(out)); err != nil {
+		return projectentity.Issue{}, err
+	}
 	return out[0], nil
 }
 
@@ -693,7 +711,7 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 	work := &projectentity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject)}
 	created, err := c.createTask(ctx, t, c.storeWork(work))
 	if err != nil {
-		return projectentity.WorkOnIssueResponse{}, fromRepo(err, iss.Identifier)
+		return projectentity.WorkOnIssueResponse{}, fromRepo(c.withOwner(ctx, err), iss.Identifier)
 	}
 	if c.bodies != nil {
 		c.bodies.FromBody(ctx, issuelink.Task{ID: created.ID, UserID: created.UserID, WorkspaceID: created.WorkspaceID, IssueID: iss.ID},
@@ -711,13 +729,13 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 	if err != nil {
 		return projectentity.WorkOnIssueResponse{}, err
 	}
-	out.Workspace = projectentity.TeamWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, SharedName: w.SharedName,
-		OwnerID: w.UserID, OwnerName: w.OwnerName, OwnerPicture: w.OwnerPicture}
+	out.Workspace = projectentity.TeamWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, SharedName: w.SharedName, OwnerID: w.UserID}
 	r, err = c.repo.GetIssue(ctx, req.Ref.UserID, req.Ref.TeamID, iss.ID)
 	if err != nil {
 		return projectentity.WorkOnIssueResponse{}, err
 	}
-	if out.Issue, err = c.detail(ctx, req.Ref.UserID, r); err != nil {
+	owner := people.Person{ID: w.UserID, Name: &out.Workspace.OwnerName, Picture: &out.Workspace.OwnerPicture}
+	if out.Issue, err = c.detail(ctx, req.Ref.UserID, r, owner); err != nil {
 		return projectentity.WorkOnIssueResponse{}, err
 	}
 	return out, nil
@@ -764,6 +782,9 @@ func (c *controller) ListHistory(ctx context.Context, ref projectentity.IssueRef
 	if len(rows) > limit {
 		rows = rows[:limit]
 		out.NextCursor = rows[limit-1].ID
+	}
+	if err := c.users.Name(ctx, activityPeople(rows)); err != nil {
+		return projectentity.IssueActivityPage{}, err
 	}
 	for _, a := range rows {
 		out.Activities = append(out.Activities, activityEntity(r.TeamKey, a))
@@ -883,7 +904,10 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 		return projectentity.IssueLink{}, fromRepo(err, "")
 	}
 	c.emit(ctx, projectevent.ActionIssueLinkAdd, req.Ref.UserID, req.Ref.TeamID, r.ID, 0)
-	return issueLinkEntity(row), nil
+	links := []projectrepo.IssueLinkRow{row}
+	// The link is stored: without a name rather than as one that failed.
+	_ = c.users.Name(ctx, linkPeople(links))
+	return issueLinkEntity(links[0]), nil
 }
 
 func (c *controller) RemoveLink(ctx context.Context, ref projectentity.IssueRef) error {

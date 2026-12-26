@@ -69,6 +69,45 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **Its tasks and teams are locked before its first workspace goes**
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
+- **When an account was deleted is `addon.AccountsDeletedAt`**, in a hook's
+  transaction too: the host leaves a deleted account out as it does one that is
+  gone. The locks, how long an address was theirs, and a member's
+  `<id>@deleted` address go by it.
+
+## People (`internal/people`)
+
+- **No SQL names the server's accounts table**: `TestNoSQLNamesTheAccountsTable`
+  (`internal/people/sql_test.go`) reads every add-on's strings for it. A
+  repository's rows hold account ids; the controller names everyone on a page
+  in one `people.Users.Name`, which is the host's `Users`, after its last read.
+- **After a change is stored, a name that cannot be read is left out**, unless
+  the answer reads other things too: an error would tell of a change that failed.
+- **An address is looked up before the change it decides** (`accountAt`), never
+  in its transaction: on SQLite, the change holds the database.
+
+## An account whose id is reset (`teamrepo/account_id.go`, `internal/accountid`)
+
+- **The server moves root's account to id 1, and Teams' rows go with it**, in
+  the `AccountIDReset` hook, in the server's own transaction, on or off. A
+  server without Teams runs no hook, so each build moves them by the server's
+  whole log of resets too: moving a row moved already changes nothing. The
+  add-ons on Teams move with it (`Hooks.AccountIDReset`), as one that is off
+  is not built. In `Build`, never `Start`: the server's events reach the
+  add-ons before their start, and would find root in no team.
+- **A column that names an account is called `...UserID` or `...By`**, and
+  moves by that alone. An id or text called anything else fails
+  `TestEveryAccountColumnMoves` until it says what it holds.
+- **Where the new id has a row already, the one created first stays**, and
+  the other is deleted: a membership, or a memory left out, says the same
+  twice. A table without `created_at` keeps the new id's. An account in a new
+  unique index must be as safe to drop.
+
+## Its tests
+
+- **Read the log with `internal/logtest`, never by setting `zlog.Logger`.** A
+  server stopped by an earlier test may still be logging, so setting it is a
+  data race that fails whichever test runs, now and then. A test refuses it
+  in every package whose tests start a server.
 
 ## Another add-on on Teams (`api.go`, `hooks.go`)
 

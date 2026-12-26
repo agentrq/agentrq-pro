@@ -37,6 +37,15 @@
 #                              another only where hosts share a kernel (tests)
 #   --mount M                  where it is mounted (default /srv/agentrq-rp-pro)
 #
+# The new sign-in (agentrq-pro's sign-in add-on, docs/SIGN-IN-UPGRADE.md):
+#   --sign-in yes|no           AGENTRQ_AUTHN_ENABLED=true turns it on at every
+#                              start; without it the admin page decides. A new
+#                              server gets it. One set up before keeps what it
+#                              has until you say yes: back up the database
+#                              first, as its first start moves every account.
+#                              It needs a license key: without one, only root
+#                              can sign in.
+#
 # The host, as for any server that holds many open connections:
 #   --nofile N                 open files per container (default 262144); Docker
 #                              and containerd get the same limit
@@ -56,7 +65,9 @@
 #   --domain D                 the deployment's domain: app.D, mcp.D
 #   --licence-key-file F       the agentrq-rp licence key (needed)
 #   --pro-licence-key-file F   agentrq-pro's licence key, and
-#   --pro-licence-edition E    its edition (both optional)
+#   --pro-licence-edition E    its edition (both optional, and for a server's
+#                              very first start: later, set the licence on
+#                              /admin, License, and restart)
 #   --s3-endpoint URL --s3-region R --s3-bucket B
 #   --s3-access-key-file F --s3-secret-key-file F
 #   --s3-path-style on|off     off for AWS S3; on for an S3-compatible store
@@ -112,7 +123,7 @@ die() {
 
 # ---- options
 
-KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount"
+KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount sign-in"
 declare -A OPT=()
 YES=no START=yes UPGRADE=yes
 while [ $# -gt 0 ]; do
@@ -434,6 +445,37 @@ random() {
 	done
 	printf '%s' "${s:0:$1}"
 }
+# as_read VALUE: VALUE as compose hands it to agentrq, without a comment after
+# it, quotes or spaces around it, in lower case.
+as_read() {
+	printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
+		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
+}
+# published_root TOKEN: agentrq refuses TOKEN as the root access token, as its
+# repository has shown it: publishedRootTokens in its security/root_token.go.
+published_root() {
+	case $(as_read "$1") in
+	"" | agentrq | agentrq-qa | agentrq-verify | change-me | change-me-root-token | qa-root-token | ... | '<a long random string: it opens the admin pages>') ;;
+	*) return 1 ;;
+	esac
+}
+# published_jwt SECRET: the same for the JWT secret: publishedJWTSecrets in its
+# security/jwt_secret.go, and what it refuses as a root token.
+published_jwt() {
+	! published_root "$1" || return 0
+	case $(as_read "$1") in
+	agentrq-secret-change-me | agentrq-qa-jwt-secret | agentrq-verify-jwt-secret | change-me-to-a-long-random-secret | change-me-to-a-long-random-secret-32-chars-min | change-me-to-a-random-secret-at-least-32-chars | use-a-cryptographically-random-string-here) ;;
+	*) return 1 ;;
+	esac
+}
+# refused KEY VALUE: VALUE is one agentrq refuses for KEY.
+refused() {
+	case $1 in
+	ROOT_ACCESS_TOKEN) published_root "$2" ;;
+	JWT_SECRET) published_jwt "$2" ;;
+	*) return 1 ;;
+	esac
+}
 if [ -n "$(opt import-secrets)" ]; then
 	f=$(opt import-secrets)
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
@@ -441,8 +483,40 @@ if [ -n "$(opt import-secrets)" ]; then
 		die "--import-secrets: $f must hold JWT_SECRET and WORKSPACE_TOKEN_KEY"
 	for k in JWT_SECRET WORKSPACE_TOKEN_KEY ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
 		v=$(kv "$f" "$k")
+		# One that is refused does not take the place of one made before.
+		! refused "$k" "$v" || [ -z "${SEC[$k]}" ] || v=
 		[ -z "$v" ] || SEC[$k]=$v
 	done
+	v=${SEC[JWT_SECRET]}
+	[ "${#v}" -ge 32 ] || refused JWT_SECRET "$v" ||
+		say "JWT_SECRET is short (${#v} characters). Once the server runs, give both JWT secrets a new value on /admin/config, under Auth, and restart: people sign in once more, MCP clients connect again, and each agent is started again by hand"
+fi
+# A standby has the leader's, whatever it had before, and never one of its own:
+# after promote, people open the admin pages with the token they know.
+STANDBY=no
+if [ "$DB" = follower ] && [ "$(saved PROMOTED)" != yes ]; then
+	STANDBY=yes
+	old=
+	for k in ROOT_ACCESS_TOKEN JWT_SECRET; do
+		if [ -n "$BUNDLE_DIR" ]; then
+			v=$(kv "$BUNDLE_DIR/secrets.env" "$k")
+			[ -z "$v" ] || refused "$k" "$v" || SEC[$k]=$v
+		fi
+		! refused "$k" "${SEC[$k]}" || old+=${old:+ and }$k
+	done
+	[ -z "$old" ] ||
+		say "$old: a default or an example, which agentrq refuses. A standby takes the leader's: run this setup.sh on the leader, make a new bundle there (agentrq-rp-pro follower-bundle), and run setup.sh here with --join-bundle-file"
+fi
+# Whether imported now, or by an earlier run.
+if [ "$STANDBY" = no ] && [ -n "${SEC[ROOT_ACCESS_TOKEN]}" ] && refused ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"; then
+	SEC[ROOT_ACCESS_TOKEN]=
+	say "ROOT_ACCESS_TOKEN was a default or an example, which agentrq refuses. A random one is made in its place: sign in at /admin/login with the one in $SECRETS"
+fi
+# agentrq reads this one only for a new database, and keeps its own in there:
+# from v0.29.0 it replaces one that is an example by itself.
+if [ "$STANDBY" = no ] && [ -n "${SEC[JWT_SECRET]}" ] && refused JWT_SECRET "${SEC[JWT_SECRET]}"; then
+	SEC[JWT_SECRET]=
+	say "JWT_SECRET was an example, which agentrq refuses. A random one is made in its place. If the server's database has the example too, the server makes new secrets there by itself, at its next start on agentrq v0.29.0 or later (agentrq-pro v0.5.0): people sign in once more, MCP clients connect again, and each agent is started again by hand"
 fi
 [ -z "${SEC[WORKSPACE_TOKEN_KEY]}" ] || [ "${#SEC[WORKSPACE_TOKEN_KEY]}" -eq 32 ] ||
 	die "WORKSPACE_TOKEN_KEY must be 32 bytes (agentrq encrypts its settings with it), not ${#SEC[WORKSPACE_TOKEN_KEY]}"
@@ -502,6 +576,74 @@ if [ "$DB" = external ] && [ "$PG_TLS" = verify-full ] && [ -z "$PG_CA_SRC" ] &&
 	die "--postgres-ca-file is needed with --postgres-tls verify-full"
 fi
 [ -z "$PG_CA_SRC" ] || is_file "$PG_CA_SRC" || die "--postgres-ca-file: $PG_CA_SRC $(is_file_why)"
+
+# ---- the new sign-in
+#
+# AGENTRQ_AUTHN_ENABLED=true turns agentrq-pro's sign-in add-on on at every
+# start; without it the admin page decides. A new server gets it. The first
+# start with it moves every account, which is to be backed up first, and
+# without a license key only root can sign in: so a server set up before never
+# gets it without a yes.
+
+# The server's database as it is, to be kept before the accounts move.
+backup_first() {
+	local db=postgres
+	case $DB in
+	external)
+		say "  a snapshot, or pg_dump, of the database $PG_DB on $PG_HOST"
+		return
+		;;
+	follower)
+		if [ "$(saved PROMOTED)" != yes ]; then
+			say "  on the leader, whose database this is (docs/SIGN-IN-UPGRADE.md)"
+			return
+		fi
+		# Promoted, it is the leader, under its own service's name.
+		db=postgres-follower
+		;;
+	esac
+	# Compose looks for COMPOSE_FILE's files in the current folder: go there.
+	# A dump that fails part way keeps the .part name: it is no backup.
+	say "  sudo sh -c 'umask 077; cd \"$DIR\" && f=\"$MOUNT/before-sign-in-\$(date +%F-%H%M).dump\" && docker compose exec -T $db pg_dump -U agentrq -Fc agentrq >\"\$f.part\" && mv \"\$f.part\" \"\$f\" && ls -l \"\$f\"'"
+	say "  It ends by listing the file. After an error there is no backup: delete the .part file."
+}
+
+# Set up before: this folder's answers, a leader's bundle, or the secrets of a
+# database that exists.
+SET_UP_BEFORE=no
+if [ -f "$SAVED" ] || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
+HAD_SIGN_IN=no
+# A line put in by hand may be quoted, or have a comment after it, which compose
+# takes off.
+line=$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)
+line=${line%%[[:space:]]#*}
+case ${line//[$' \t\r\'"']/} in
+1 | t | T | true | TRUE | True) HAD_SIGN_IN=yes ;;
+esac
+
+# The flag; else the leader's answer, yes or no, as there is one database; else
+# the last answer; else the line someone put in pro.env.
+SIGN_IN=$(opt sign-in)
+[ -n "$SIGN_IN" ] || SIGN_IN=$(from_bundle SIGN_IN)
+[ -n "$SIGN_IN" ] || SIGN_IN=$(saved SIGN_IN)
+if [ -z "$SIGN_IN" ] && [ "$HAD_SIGN_IN" = yes ]; then SIGN_IN=yes; fi
+[ -n "$SIGN_IN" ] || [ "$SET_UP_BEFORE" = yes ] || SIGN_IN=yes
+if [ -z "$SIGN_IN" ]; then
+	say "sign-in: this server was set up without the new sign-in (AGENTRQ_AUTHN_ENABLED)."
+	say "Its first start with it moves every account, so back up the database first:"
+	backup_first
+	say "It needs a license key: without one, only root can sign in. See /admin, License,"
+	say "and set it there. Read docs/SIGN-IN-UPGRADE.md before you say yes."
+	if interactive; then
+		read -r -p "Is the database backed up, and the new sign-in to be turned on (yes, no; Enter: not now): " SIGN_IN
+		case $SIGN_IN in
+		[Yy] | [Yy][Ee][Ss]) SIGN_IN=yes ;;
+		[Nn] | [Nn][Oo]) SIGN_IN=no ;;
+		esac
+	fi
+	[ -n "$SIGN_IN" ] || say "sign-in: left as it is. To turn it on later: setup.sh --sign-in yes"
+fi
+[ -z "$SIGN_IN" ] || is_yesno "$SIGN_IN" || die "--sign-in: $SIGN_IN $(is_yesno_why)"
 
 # ---- the encrypted volume, the first time
 
@@ -830,6 +972,11 @@ if interactive; then
 		fi
 		echo "  Open files:     $NOFILE per container"
 		echo "  Docker group:   ${OPERATOR:-nobody added}"
+		if [ "$SIGN_IN" = yes ]; then
+			echo "  Sign-in:        the new one, on at every start"
+		else
+			echo "  Sign-in:        as the admin page has it"
+		fi
 		echo "  Tuning:         $TUNING"
 		if [ "$FIREWALL" = yes ]; then
 			echo "  Firewall:       ufw on; in: $(firewall_rules | cut -d'|' -f1 | paste -sd' ' -)"
@@ -868,7 +1015,7 @@ chmod 0755 "$DIR" "$DIR/pg"
 
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
-	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
+	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION SIGN_IN ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
 		envline "$k" "${!k}"
 	done
 	[ "$(saved PROMOTED)" != yes ] || envline PROMOTED yes
@@ -996,6 +1143,7 @@ pg_host=db pg_port=5432
 	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[WORKSPACE_TOKEN_KEY]}"
 	envline AGENTRQ_AUTH_ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"
 	envline AGENTRQ_AUTH_ROOT_LOGIN_ENABLED true
+	[ "$SIGN_IN" != yes ] || envline AGENTRQ_AUTHN_ENABLED true
 	envline AGENTRQ_PROMETHEUS_ENABLED true
 	envline AGENTRQ_SQLITE_ENABLED false
 	envline AGENTRQ_POSTGRES_ENABLED true
@@ -1071,6 +1219,19 @@ fi
 rm -rf "$DIR/pgbouncer"
 
 say "wrote $DIR (database: $DB, profiles: $profiles)"
+if [ "$SET_UP_BEFORE" = yes ] && [ -n "$(opt pro-licence-key-file)" ]; then
+	say "license: a server that has started before keeps the license it has, and does not read this one: set it on /admin, License, then restart"
+fi
+if [ "$SIGN_IN" = yes ] && [ "$HAD_SIGN_IN" = no ]; then
+	if [ "$SET_UP_BEFORE" = yes ]; then
+		say "sign-in: turned on (AGENTRQ_AUTHN_ENABLED=true). The first start of a version that has it moves every account: the database is to be backed up before it"
+	fi
+	if [ "$SET_UP_BEFORE" = yes ] || [ -z "${SEC[PRO_LICENCE_KEY]}" ]; then
+		say "sign-in: it needs a license key: until /admin, License, has one, set there and followed by a restart, only root can sign in"
+	fi
+elif [ "$SIGN_IN" = no ] && [ "$HAD_SIGN_IN" = yes ]; then
+	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, only root can sign in while the add-on is off"
+fi
 if [ -n "$RENDER" ]; then
 	rm -f "$RENDER/host/firewall.rules"
 	firewall

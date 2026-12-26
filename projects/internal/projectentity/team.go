@@ -7,6 +7,7 @@ package projectentity
 import (
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -49,6 +50,11 @@ func (e *TeamVersionError) Error() string {
 		of = "team"
 	}
 	return "someone changed this " + of + ": reload it and try again"
+}
+
+// Person is the member, for people.Users to name where they are.
+func (o *TeamOwner) Person() people.Person {
+	return people.Person{ID: o.UserID, Name: &o.Name, Picture: &o.Picture}
 }
 
 // TeamOwner is a member as a team shows them.

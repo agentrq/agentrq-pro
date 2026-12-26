@@ -6,19 +6,18 @@ package teams
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -272,6 +271,7 @@ func (c *expiringCounter) CountExpiredInvitations(ctx context.Context) (int, err
 // A run that marked invitations expired writes one audit line with how
 // many, failed part way or not; one that marked none writes nothing.
 func TestTheInvitationExpirySweepIsAudited(t *testing.T) {
+	log := logtest.Of(t, "team.invitation.expire")
 	for _, tc := range []struct {
 		name string
 		c    *expiringCounter
@@ -282,16 +282,12 @@ func TestTheInvitationExpirySweepIsAudited(t *testing.T) {
 		{"none", &expiringCounter{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			old := zlog.Logger
-			zlog.Logger = zerolog.New(&buf)
-			t.Cleanup(func() { zlog.Logger = old })
 			tc.c.held = make(chan struct{})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			go sweepInvitations(ctx, tc.c, time.Millisecond)
 			<-tc.c.held
-			got := auditLinesIn(&buf)
+			got := auditLinesIn(log.Next())
 			if !tc.want {
 				if len(got) != 0 {
 					t.Errorf("lines %v", got)
@@ -310,10 +306,10 @@ func TestTheInvitationExpirySweepIsAudited(t *testing.T) {
 	}
 }
 
-// auditLinesIn reads the audit lines out of what zlog wrote to buf.
-func auditLinesIn(buf *bytes.Buffer) []map[string]any {
+// auditLinesIn reads the audit lines out of those logged.
+func auditLinesIn(logged string) []map[string]any {
 	var out []map[string]any
-	sc := bufio.NewScanner(bytes.NewReader(buf.Bytes()))
+	sc := bufio.NewScanner(strings.NewReader(logged))
 	for sc.Scan() {
 		var l map[string]any
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l["audit"] == float64(1) {

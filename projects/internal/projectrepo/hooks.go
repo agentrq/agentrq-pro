@@ -112,6 +112,7 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// added before that is deleted here, and none can be after.
 		WorkspaceDeleted: deleteWorkspaceProjects,
 		WorkspaceIDReset: resetWorkspaceID,
+		AccountIDReset:   MoveAccountID,
 		// After the doc's row, whose lock a link's add waits on: its links in
 		// every team go, Teams on or off. Its owner's teams are told from its
 		// pano.deleted event, the shares that named them gone.
@@ -139,6 +140,7 @@ func TeamHooks(slot *HookSlot) teams.Hooks {
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropPanoDocLinks(tx, teamID, docID) })
 		},
+		AccountIDReset: MoveAccountID,
 	}
 }
 
@@ -185,8 +187,9 @@ func deleteWorkspaceProjects(tx *gorm.DB, workspaceID int64) error {
 
 // resetWorkspaceID moves what the workspace's agent created, and the
 // changes it made, in any team, to its new id, and the workspace's place on
-// projects.
-func resetWorkspaceID(tx *gorm.DB, userID, oldID, newID int64) error {
+// projects. The id alone finds them: while the add-on is off, a row may still
+// name its account by an id the server reset.
+func resetWorkspaceID(tx *gorm.DB, _, oldID, newID int64) error {
 	for _, update := range []func() *gorm.DB{
 		// Its place on projects.
 		func() *gorm.DB {
@@ -194,23 +197,23 @@ func resetWorkspaceID(tx *gorm.DB, userID, oldID, newID int64) error {
 		},
 		// The projects its agent created, and the links it added.
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.Project{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID)
+			return tx.Model(&projectmodel.Project{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
 		},
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.ProjectLink{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID)
+			return tx.Model(&projectmodel.ProjectLink{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
 		},
 		// The issues its agent created, and the changes it made to any.
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.Issue{}).Where("creator_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID)
+			return tx.Model(&projectmodel.Issue{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
 		},
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueActivity{}).Where("actor_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID)
+			return tx.Model(&projectmodel.IssueActivity{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
 		},
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueLink{}).Where("added_by_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID)
+			return tx.Model(&projectmodel.IssueLink{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
 		},
 		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueBlocker{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID)
+			return tx.Model(&projectmodel.IssueBlocker{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
 		},
 	} {
 		if err := update().Error; err != nil {

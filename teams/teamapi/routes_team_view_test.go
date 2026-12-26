@@ -315,7 +315,7 @@ func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	}
 	store := teamStore(db)
 	teams := teamctrl.New(teamctrl.Params{Repository: store, Accounts: accounts{db}, IDGen: ids, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 5})
-	tv := teamview.New(teamview.Params{Teams: teams, Tasks: host, Reads: host, Repository: store})
+	tv := teamview.New(teamview.Params{Teams: teams, Tasks: host, Reads: host, Repository: store, Users: accounts{db}.Users})
 
 	// The team routes, signed in as X-Test-User names.
 	app := fiber.New()

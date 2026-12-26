@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/project"
@@ -160,9 +161,6 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 	}
 	beta := wpT0.AddDate(0, 1, 0)
 	for _, row := range []any{
-		&coremodel.User{ID: wpAlice, Email: "a@x.io", Name: "Alice"},
-		&coremodel.User{ID: wpBob, Email: "b@x.io", Name: "Bob"},
-		&coremodel.User{ID: wpCarol, Email: "c@x.io", Name: "Carol"},
 		&teammodel.Team{ID: wpCore, Name: "core", Version: 1, CreatedAt: wpT0},
 		&teammodel.Team{ID: wpWeb, Name: "web", Version: 1, CreatedAt: wpT0},
 		&teammodel.Team{ID: wpOps, Name: "ops", Version: 1, CreatedAt: wpT0},
@@ -228,11 +226,12 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 // the admin's projects settings, and the tools on them.
 func (g *wpRig) setCaps(caps project.Caps) {
 	now := func() time.Time { return wpT0 }
+	accounts := peopletest.Users(addon.User{ID: wpAlice, Name: "Alice"}, addon.User{ID: wpBob, Name: "Bob"}, addon.User{ID: wpCarol, Name: "Carol"})
 	g.setParts(TeamParts{
 		Projects: project.New(project.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
-			Limiter: g.limiter, Caps: caps, Origin: "https://agentrq.example", Now: now}),
+			Limiter: g.limiter, Caps: caps, Users: accounts, Origin: "https://agentrq.example", Now: now}),
 		Issues: issue.New(issue.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
-			Limiter: g.limiter, Origin: "https://agentrq.example", Now: now,
+			Limiter: g.limiter, Users: accounts, Origin: "https://agentrq.example", Now: now,
 			Caps: issue.Caps{MaxIssuesPerProject: caps.MaxIssuesPerProject, MaxWorkspacesPerProject: caps.MaxWorkspacesPerProject,
 				MaxLinksPerIssue: caps.MaxLinksPerIssue}}),
 		Shares: g.shares,

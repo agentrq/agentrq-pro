@@ -1,0 +1,106 @@
+# Sign-in: notes for maintainers
+
+> Read before changing how people sign in, the block's settings or its license.
+
+- **The callback paths never change.** They are registered at each provider,
+  and AgentRQ had them first. A test pins them.
+- **The server keeps the state, the session and the refusals**
+  (`Host.SignIn`). The add-on only talks to the provider in between, so a
+  person signed in before it was on stays signed in.
+- **`accounts.go` is the only place that asks for an account** by its id. The
+  list of every one is `repository.AccountIDs`.
+- **`Check` never refuses what the server's `auth` block accepts.** It runs
+  at every start, on settings copied from there: stricter, the provider would
+  be dropped at an upgrade. It reads no database, either.
+- **A sign-in is checked as it was in AgentRQ, and no more**: the state bound
+  to the browser by its cookie, the code exchanged with the client secret, and
+  a verified email from userinfo. PKCE, a nonce, and an ID token's signature,
+  issuer and audience are not used. Each is possible later hardening, but could
+  refuse people a provider signs in today, so none comes with an upgrade.
+- **The one exception: no redirect from https to plain http is followed**, but
+  to localhost, as it would show a token or the client secret to the network.
+  `checkRedirect` is on the client of every request of a sign-in, the renewal
+  of a token too. The README warns admins of it. A provider set at `http` on
+  localhost is followed anywhere, as before.
+- **Provider calls use Go's default client, not the host's `HTTPClient`**,
+  which refuses private addresses: a company's own provider is often on one.
+  Only an admin sets these URLs, and they are https but for localhost.
+- **A provider's answer never reaches the log.** A failed exchange's error
+  from `x/oauth2` holds the whole body, and so does that of a token it renews
+  before userinfo, so `withoutAnswer` keeps their status and error code only,
+  and of an address it redirected to, the server. A reason Go words with a
+  piece of the answer becomes `ErrGarbled`; only those in `quotesNothing` are
+  kept.
+- **A provider an admin names `google` is not Google**: its sign-ins are
+  started as `oauth2:google`, so neither's callback finishes the other's.
+- **Any genuine key covers it**, unlike the other add-ons', whose keys must
+  name them: sign-in was free before it moved here, and no customer should
+  need a new key for it.
+- **`AGENTRQ_AUTHN_ENABLED` is the add-on's `EnabledEnv`, not a default of
+  `enabled`**: a default is read only when the block is first stored, and an
+  upgraded server has stored it as off.
+- **Turned off after the move, or on but not licensed, the server lets in root
+  alone.** Off, it has no `users` table and makes nobody a second account. The
+  README and the admin page say so.
+
+## Accounts
+
+- **A table is dropped only when nothing of the operator's uses it.** Postgres
+  drops a trigger with it in silence, and SQLite leaves a view broken and, by
+  `ON DELETE CASCADE`, may empty another table.
+- **`users` is dropped, never left empty.** An older release then makes a new
+  one, which is how the next start tells that it ran. Both tables with people
+  in them stop the start: the same person may have two accounts, and only the
+  operator can say which stays. The README has the SQL, and a test runs it.
+  An add-on that is off runs nothing at a start, so the server then starts on
+  what the older release made, and `AccountCreated` refuses new people.
+- **The move holds two locks.** `Host.LockAccounts` holds out this release's
+  instances, the table lock on Postgres those of an older one, which never
+  heard of the first. A sign-up in between would be in the dropped table.
+  A start with nothing to move takes only the first: a table lock that waits
+  for a backup would have every sign-in wait behind it.
+- **It reads at READ COMMITTED on Postgres**, whatever the database's default:
+  a snapshot taken before the wait for the locks misses what was written
+  during it.
+- **The comparison names ids, never a name or an email**: it goes to the log.
+- **The columns are written out**, in one list for the copy, the comparison and
+  the way back. A `users` with others stops the start rather than lose them.
+- **Root is never in the table.** Its row in a restored `users` is made from
+  constants, as `Host.Users` may not know root by then.
+- **The restore drops `addon_authn_users`**: a new instance left running then
+  fails, rather than going on with accounts the older release no longer sees.
+- **A license in its days of grace moves nothing**: the server would be left
+  with the accounts where it can't use them a few days later. One that has
+  moved goes on through them, and may still drop an older release's empty
+  `users`.
+- **The restore comes before the config and the license are read**: a server
+  must be able to go back without either.
+
+## Organizations
+
+- **A person's default organization is the one whose membership has their
+  account's id.** There is no flag for it: `addon_authn_members.id` is the
+  account id for that membership, and an id from the server's generator for
+  any other. The primary key then keeps it to one each, so two sign-ins or two
+  starts at once can't make two, and a later membership is never taken for it.
+  Never ask for the default by `user_id`.
+- **That id moves with the account.** When root becomes id 1, the membership's
+  `id` moves as well as its `user_id`; with `user_id` alone, root would get a
+  second organization. An organization's own id is not an account's, and stays.
+- **At a start, moves come before the missing organizations**
+  (`Organizations.CatchUp`): the other way around, an account moved while the
+  add-on was off would have two.
+- **The start counts what it read, in the transaction that made the rows.** On
+  Postgres that is one snapshot, and a start that meets another one's rows
+  tries again. On SQLite its first statement writes, as an operator's own DSN
+  may lack `_txlock=immediate`. A mismatch stops the start and leaves nothing behind.
+- **`Authenticate` never lets a request in without its organization.** It makes
+  a missing one, and a failure is an error, which the server answers with a
+  503. Only an account that is gone is `addon.ErrNotSignedIn`, as that signs
+  the person out.
+- **`Authenticate` is not asked about root**, whose session is the server's
+  own. Root's organization comes from the start, or from opening the tab.
+- **A sign-in goes on when its organization can't be made.** The next request
+  makes it.
+- **The API takes no organization id.** One that does must check that the
+  person is a member.

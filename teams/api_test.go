@@ -175,6 +175,7 @@ func TestAddHooks(t *testing.T) {
 				return call(tx, "WorkspaceUnshared", teamID, workspaceID, userID, at.Equal(apiT0))
 			},
 			PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error { return call(tx, "PanoDocUnshared", teamID, docID) },
+			AccountIDReset:  func(tx *gorm.DB, oldID, newID int64) error { return call(tx, "AccountIDReset", oldID, newID) },
 		}
 	}
 	AddHooks(recording("a", false))

@@ -8,9 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/monoflake"
@@ -131,6 +134,49 @@ func TestPanoFailures(t *testing.T) {
 		f.fail = tc.fail
 		if err := tc.call(c); !errors.Is(err, errBoom) {
 			t.Errorf("with %s failing: err = %v, want it passed on", tc.fail, err)
+		}
+	}
+}
+
+// A teammate's page names its owner as the server's accounts do, and fails
+// when they cannot be read.
+func TestOwnersAreTheServersAccounts(t *testing.T) {
+	ctx := context.Background()
+	clone := teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}
+	for name, call := range map[string]func(c Controller) (string, error){
+		"the docs": func(c Controller) (string, error) {
+			docs, err := c.ListPanoDocs(ctx, 2, 10)
+			if err != nil {
+				return "", err
+			}
+			return docs[0].OwnerName, nil
+		},
+		"a doc": func(c Controller) (string, error) { d, err := c.GetPanoDoc(ctx, 2, 10, 500); return d.OwnerName, err },
+		"a task": func(c Controller) (string, error) {
+			d, err := c.GetTask(ctx, 2, 10, 1000)
+			return d.Workspace.OwnerName, err
+		},
+		"the memories": func(c Controller) (string, error) {
+			ms, err := c.ListTeammateMemories(ctx, 2, 200)
+			if err != nil {
+				return "", err
+			}
+			return ms[0].Name, nil
+		},
+		"a clone": func(c Controller) (string, error) { _, err := c.CloneTask(ctx, clone); return "Ann", err },
+	} {
+		f, c := newFake()
+		c.(*controller).users = peopletest.Users(addon.User{ID: 1, Name: "Ann"})
+		if owner, err := call(c); err != nil || owner != "Ann" {
+			t.Errorf("%s: %q, %v", name, owner, err)
+		}
+		if name == "a clone" && !strings.Contains(f.created.Body, "Ann") {
+			t.Errorf("the clone's note is %q", f.created.Body)
+		}
+		_, c = newFake()
+		c.(*controller).users = func(context.Context, []int64) (map[int64]addon.User, error) { return nil, errBoom }
+		if _, err := call(c); !errors.Is(err, errBoom) {
+			t.Errorf("%s without the accounts: %v, want %v", name, err, errBoom)
 		}
 	}
 }

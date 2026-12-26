@@ -31,7 +31,8 @@ func fromShares(tx *gorm.DB) *gorm.DB {
 }
 
 // TeamWorkspaceRow is a workspace with the name it is shared under, its
-// parent's for a fork, and its owner's name and picture.
+// parent's for a fork, and its owner, whose name and picture the controller
+// fills in.
 type TeamWorkspaceRow struct {
 	ID           int64
 	Name         string
@@ -84,9 +85,8 @@ func (r *repository) CanReadTasksInTeam(ctx context.Context, userID, teamID, wor
 func (r *repository) TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error) {
 	return coredb.First[TeamWorkspaceRow](r.conn(ctx).Model(&coremodel.Workspace{}).
 		Select("workspaces.id, workspaces.name, workspaces.fork_of_id, workspaces.user_id, "+
-			"COALESCE(parent.name, workspaces.name) AS shared_name, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
+			"COALESCE(parent.name, workspaces.name) AS shared_name").
 		Joins("LEFT JOIN workspaces AS parent ON parent.id = workspaces.fork_of_id").
-		Joins("LEFT JOIN users ON users.id = workspaces.user_id").
 		Where("workspaces.id = ?", workspaceID))
 }
 
