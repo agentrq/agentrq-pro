@@ -50,7 +50,8 @@ Back up the database first.
 before you start the new version, and don't restart them one at a time. Whether
 Sign-in is on or off, that first start gives root's account the id 1, and what
 an older instance still writes for root is lost. On an older version after that,
-root signs in again, and connects its agents and MCP clients again.
+root signs out and in again before doing anything else, as an open browser shows
+an empty account, and connects its agents and MCP clients again.
 
 **The first start with Sign-in on** moves the accounts into the add-on, and an
 older release can't read them there. Read [the upgrade

@@ -80,7 +80,7 @@ An older release looks for the accounts in `users`. **Started without this step,
      -v ./_storage:/_storage agentrq/agentrq-pro:<the new version>
    ```
 
-   The image with the proxy in it needs `--entrypoint /agentrq` too: see its guides for [one host](../deploy/README.md) and [AWS](../deploy/aws/README.md#updating).
+   The image with the proxy in it needs `--entrypoint /agentrq` too: see [Going back](../docs/SIGN-IN-UPGRADE.md#going-back) in the upgrade guide, for one host and for AWS.
 
    Without Docker:
 
