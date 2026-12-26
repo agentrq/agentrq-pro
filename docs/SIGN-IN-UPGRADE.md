@@ -63,8 +63,10 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{
 ```
 
 **3. Anything of your own on the `users` table** (a view, a trigger, a foreign
-key, an added column) stops the move, and the log names it. Remove it first,
-and make it again on `addon_authn_users` after the move.
+key, a row policy, a publication, an added column) stops the move, and the log
+names it. Remove it first, and make it again on `addon_authn_users` after the
+move. Grants you gave your own database users on `users` go with the table:
+give them again too.
 
 **4. Back up the database.** Keep the server's secrets with the backup:
 without `WORKSPACE_TOKEN_KEY` the database cannot be read.
@@ -244,7 +246,9 @@ sudo docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --
 sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>
 ```
 
-The variable is given to that one run only, so there is nothing to remove.
+The variable is given to that one run only, so there is nothing to remove. On a
+server set up with `--region`, add `-e AGENTRQ_REGION=<its label>` to that run:
+the proxy, which it goes around, is what passes the region on.
 
 **With a standby, go back there too**: after the leader, run the same
 `setup.sh ... --sign-in no --image ...` on the standby. Otherwise a later
@@ -273,9 +277,10 @@ as before.
 3. Deploy the older image with `SignInEnabled=false` or
    `sign_in_enabled = false`, and set the desired count back to 1.
 
-Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too: a version
-without the add-on ignores it, but the next upgrade would move the accounts
-before you are ready.
+Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too, and if the
+add-on was turned on on the admin page, turn **Enabled** off in the Authn block
+before you stop the server. A version without the add-on ignores both, but the
+next upgrade would move the accounts before you are ready.
 
 ### Or restore the backup
 
