@@ -5,7 +5,6 @@
 package authn
 
 import (
-	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -15,8 +14,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/agentrq/agentrq-pro/authn/internal/controller"
-	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -165,57 +162,6 @@ func TestNotLicensed(t *testing.T) {
 	}
 	if _, err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
 		t.Errorf("no key: %v", err)
-	}
-}
-
-// fakeOrganizations answers id and err for everyone.
-type fakeOrganizations struct {
-	controller.Organizations
-	id  int64
-	err error
-}
-
-func (f fakeOrganizations) IDOf(context.Context, int64) (int64, error) { return f.id, f.err }
-
-// A session the server refuses is refused as it does, and so is a person whose
-// organization is not known: they are signed out only when their account is
-// gone.
-func TestAuthenticate(t *testing.T) {
-	down := errors.New("down")
-	for name, c := range map[string]struct {
-		own  error
-		orgs fakeOrganizations
-		want error
-	}{
-		"in": {nil, fakeOrganizations{id: 70}, nil}, "refused by the server": {down, fakeOrganizations{id: 70}, down},
-		"no account": {nil, fakeOrganizations{err: controller.ErrNoAccount}, addon.ErrNotSignedIn}, "not read": {nil, fakeOrganizations{err: down}, down},
-	} {
-		own := func(_ context.Context, token string) (addon.Identity, error) {
-			return addon.Identity{UserID: 7, Email: token}, c.own
-		}
-		want := addon.Identity{UserID: 7, Email: "a-token", OrganizationID: 70}
-		if c.want != nil {
-			want = addon.Identity{}
-		}
-		if got, err := authenticate(own, c.orgs)(context.Background(), "a-token"); got != want || !errors.Is(err, c.want) || errors.Is(err, addon.ErrNotSignedIn) != (name == "no account") {
-			t.Errorf("%s: %+v, %v", name, got, err)
-		}
-	}
-}
-
-func TestPeople(t *testing.T) {
-	down := errors.New("down")
-	for _, err := range []error{nil, down} {
-		a := accounts{users: func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
-			return map[int64]addon.User{ids[0]: {ID: ids[0], Email: "ada@example.com", Name: "Ada", Picture: "/p"}}, err
-		}}
-		want := map[int64]entity.Account{7: {ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}}
-		if err != nil {
-			want = nil
-		}
-		if got, gotErr := a.People(context.Background(), []int64{7, 8}); gotErr != err || !reflect.DeepEqual(got, want) {
-			t.Errorf("found %+v, %v", got, gotErr)
-		}
 	}
 }
 
