@@ -434,6 +434,7 @@ func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
 				"policy own on " + table:                                 {"CREATE POLICY own ON " + table + " USING (true)", "DROP POLICY own ON " + table},
 				"policy p on addon_authn_organizations":                  {"CREATE POLICY p ON addon_authn_organizations USING (id IN (SELECT id FROM " + table + "))", "DROP POLICY p ON addon_authn_organizations"},
 				"function maker(" + table + ") depends on type " + table: {"CREATE FUNCTION maker(" + table + ") RETURNS int LANGUAGE sql AS 'SELECT 1'", "DROP FUNCTION maker(" + table + ")"},
+				"rule log on " + table:                                   {"CREATE RULE log AS ON DELETE TO " + table + " DO ALSO NOTHING", "DROP RULE log ON " + table},
 				"publication pub":                                        {"CREATE PUBLICATION pub FOR TABLE " + table, "DROP PUBLICATION pub"},
 			}
 			maps.Copy(all, common(table, trigger))
@@ -441,6 +442,8 @@ func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
 		}
 		all := common(table, trigger)
 		all["view theirs"] = [2]string{"CREATE VIEW theirs AS SELECT of_their_own(email) FROM " + table, "DROP VIEW theirs"}
+		all["table search"] = [2]string{"CREATE VIRTUAL TABLE search USING fts5(email, content='" + table + "', content_rowid='id')", "DROP TABLE search"}
+		all["trigger both, view both_too"] = [2]string{"CREATE TRIGGER both AFTER INSERT ON addon_authn_members BEGIN DELETE FROM " + table + "; END; CREATE VIEW both_too AS SELECT id FROM " + table, "DROP TRIGGER both; DROP VIEW both_too"}
 		all["trigger far"] = [2]string{"CREATE TRIGGER far AFTER INSERT ON addon_authn_members BEGIN UPDATE OR IGNORE " + table + " SET name = 'x'; END", "DROP TRIGGER far"}
 		return all
 	}

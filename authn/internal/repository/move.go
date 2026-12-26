@@ -209,8 +209,8 @@ func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
 }
 
 // What of an operator's uses a table: its triggers, the foreign keys to it, and
-// on Postgres the views, policies and publications. SQLite has a trigger as
-// text only, so there it is each with the table's name in it: one too many
+// on Postgres the views, rules, policies and publications. SQLite has a trigger
+// or a virtual table, such as a search index, as text only, so there it is each with the table's name in it: one too many
 // costs its owner a minute, one too few is lost or left broken.
 const (
 	usesPostgres = `SELECT 'trigger ' || quote_ident(tgname) AS name FROM pg_trigger WHERE tgrelid = to_regclass(@table) AND NOT tgisinternal
@@ -218,10 +218,12 @@ UNION SELECT 'publication ' || quote_ident(p.pubname) FROM pg_publication p JOIN
 UNION SELECT 'table ' || conrelid::regclass FROM pg_constraint WHERE contype = 'f' AND confrelid = to_regclass(@table)
 UNION SELECT 'policy ' || quote_ident(p.polname) || ' on ' || p.polrelid::regclass FROM pg_depend d JOIN pg_policy p ON p.oid = d.objid
 	WHERE d.classid = 'pg_policy'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = to_regclass(@table)
-UNION SELECT 'view ' || r.ev_class::regclass FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+UNION SELECT CASE WHEN c.relkind IN ('v', 'm') THEN 'view ' ELSE 'rule ' || quote_ident(r.rulename) || ' on ' END || r.ev_class::regclass
+	FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid JOIN pg_class c ON c.oid = r.ev_class
 	WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = to_regclass(@table)
 ORDER BY name`
 	usesSQLite = `SELECT 'trigger ' || name AS name, sql FROM sqlite_master WHERE type = 'trigger'
+UNION SELECT 'table ' || name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL%'
 UNION SELECT 'table ' || m.name, @table FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
 	WHERE m.type = 'table' AND lower(f."table") = @table
 ORDER BY name`
@@ -264,9 +266,10 @@ func drop(tx *gorm.DB, table string) error {
 		}
 		return true
 	})
-	if len(names) == 0 {
+	// On SQLite in any case, to name the views too; the caller undoes it.
+	if len(names) == 0 || tx.Name() != "postgres" {
 		// Never CASCADE: anything else on it stops the move.
-		if err := tx.Exec("DROP TABLE " + table).Error; err != nil {
+		if err := tx.Exec("DROP TABLE " + table).Error; err != nil && len(names) == 0 {
 			return whyKept(err, table)
 		}
 		for _, v := range views {
