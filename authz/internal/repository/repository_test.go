@@ -150,10 +150,10 @@ func TestEveryTypeIsKnown(t *testing.T) {
 
 func TestAnUnknownType(t *testing.T) {
 	r := repo(nil)
-	_, member := r.IsMember(ctx, ada, "project", 1)
-	_, relate := r.RelateOwners(ctx, "project", 1)
-	_, owners := r.IsOwners(ctx, ada, "project", 1)
-	if !errors.Is(member, ErrObjectType) || !errors.Is(relate, ErrObjectType) || !errors.Is(owners, ErrObjectType) || !strings.Contains(member.Error(), `"project"`) {
+	_, member := r.IsMember(ctx, ada, 9, 1)
+	_, relate := r.RelateOwners(ctx, 9, 1)
+	_, owners := r.IsOwners(ctx, ada, 9, 1)
+	if !errors.Is(member, ErrObjectType) || !errors.Is(relate, ErrObjectType) || !errors.Is(owners, ErrObjectType) {
 		t.Errorf("%v; %v", member, relate)
 	}
 	if err := Hooks.ObjectCreated(nil, addon.Object{Type: "project", ID: 1, UserID: ada}); err != nil {
@@ -172,7 +172,7 @@ func TestIsMember(t *testing.T) {
 		must(t, join(db, 555, bobs, stranger), join(db, 556, adas, bob))
 		for _, k := range kinds {
 			for _, user := range []int64{ada, bob, stranger} {
-				if got, err := repo(db).IsMember(ctx, user, k.of, 100); got || !errors.Is(err, ErrNoRelation) {
+				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got || !errors.Is(err, ErrNoRelation) {
 					t.Errorf("%s, in an organization its owner is not in, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
@@ -180,19 +180,19 @@ func TestIsMember(t *testing.T) {
 		must(t, join(db, 557, bobs, ada))
 		for _, k := range kinds {
 			for user, want := range map[int64]bool{ada: true, bob: true, stranger: true, 1234: false} {
-				if got, err := repo(db).IsMember(ctx, user, k.of, 100); got != want || err != nil {
+				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
-			if _, err := repo(db).IsMember(ctx, ada, k.of, 101); !errors.Is(err, ErrNoRelation) {
+			if _, err := repo(db).IsMember(ctx, ada, k.stored, 101); !errors.Is(err, ErrNoRelation) {
 				t.Errorf("%s with no relation: %v", k.of, err)
 			}
 		}
 		// The same id is another object under another type.
 		must(t, db.Model(&model.Relation{}).Where("object_type = ?", model.ObjectMachine).Update("organization_id", adas).Error)
-		for of, want := range map[addon.ObjectType]bool{addon.ObjectWorkspace: true, addon.ObjectMachine: false, addon.ObjectPano: true} {
+		for of, want := range map[model.ObjectType]bool{model.ObjectWorkspace: true, model.ObjectMachine: false, model.ObjectPano: true} {
 			if got, err := repo(db).IsMember(ctx, stranger, of, 100); got != want || err != nil {
-				t.Errorf("the stranger and the %s with the machine's id: %v, %v", of, got, err)
+				t.Errorf("the stranger and the %d with the machine's id: %v, %v", of, got, err)
 			}
 		}
 	})
@@ -206,16 +206,16 @@ func TestIsOwners(t *testing.T) {
 		for _, k := range kinds {
 			must(t, insert(db, k, 100, ada), insert(db, k, 101, 1234))
 			for user, want := range map[int64]bool{ada: true, bob: false, stranger: true, 1234: false} {
-				if got, err := repo(db).IsOwners(ctx, user, k.of, 100); got != want || err != nil {
+				if got, err := repo(db).IsOwners(ctx, user, k.stored, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
 			for user, want := range map[int64]bool{1234: true, ada: false} {
-				if got, err := repo(db).IsOwners(ctx, user, k.of, 101); got != want || err != nil {
+				if got, err := repo(db).IsOwners(ctx, user, k.stored, 101); got != want || err != nil {
 					t.Errorf("%s of a person without an organization, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
-			if got, err := repo(db).IsOwners(ctx, ada, k.of, 102); got || err != nil {
+			if got, err := repo(db).IsOwners(ctx, ada, k.stored, 102); got || err != nil {
 				t.Errorf("%s that is not there: %v, %v", k.of, got, err)
 			}
 		}
@@ -231,21 +231,21 @@ func TestRelateOwners(t *testing.T) {
 			must(t, insert(db, k, 100, ada), insert(db, k, 200, bob))
 		}
 		must(t, insert(db, kinds[0], 300, stranger), insert(db, kinds[6], 400, 0))
-		if n, err := repo(db).RelateOwners(ctx, addon.ObjectPano, 100); n != 8 || err != nil {
+		if n, err := repo(db).RelateOwners(ctx, model.ObjectPano, 100); n != 8 || err != nil {
 			t.Fatalf("made %d, %v", n, err)
 		}
 		want := []string{"1:100:70", "2:100:70", "3:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70"}
 		wantRelations(t, db, want...)
-		if n, err := repo(db).RelateOwners(ctx, addon.ObjectPano, 100); n != 0 || err != nil {
+		if n, err := repo(db).RelateOwners(ctx, model.ObjectPano, 100); n != 0 || err != nil {
 			t.Errorf("again: made %d, %v", n, err)
 		}
 		// A person with none of their own, whose things are not another's they
 		// are in; one that is gone; and nobody.
-		if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 300); n != 0 || err != nil {
+		if n, err := repo(db).RelateOwners(ctx, model.ObjectWorkspace, 300); n != 0 || err != nil {
 			t.Errorf("no organization: made %d, %v", n, err)
 		}
 		for what, id := range map[string]int64{"not there": 999, "built in": 400, "no id": 0} {
-			if _, err := repo(db).RelateOwners(ctx, addon.ObjectHook, id); !errors.Is(err, ErrNoObject) {
+			if _, err := repo(db).RelateOwners(ctx, model.ObjectHook, id); !errors.Is(err, ErrNoObject) {
 				t.Errorf("%s: %v", what, err)
 			}
 		}
@@ -263,14 +263,14 @@ func TestCatchUp(t *testing.T) {
 		}
 		// Of nobody with an organization: a deleted account's, and a built-in.
 		must(t, insert(db, kinds[0], 300, stranger), insert(db, kinds[6], 400, 0))
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 16, First: true}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 16, Related: 16, Created: 16, First: true}) {
 			t.Fatalf("%+v, %v", c, err)
 		}
 		first := relations(t, db)
 		if len(first) != 16 || first[0] != "1:100:70" || first[1] != "1:200:80" || first[15] != "8:200:80" {
 			t.Fatalf("the relations are %q", first)
 		}
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 16, Related: 16}) {
 			t.Errorf("again: %+v, %v", c, err)
 		}
 		wantRelations(t, db, first...)
@@ -282,7 +282,7 @@ func TestCatchUp(t *testing.T) {
 			insert(db, kinds[1], 201, bob),
 			// Its organization is not there.
 			db.Exec("UPDATE addon_authz_relations SET organization_id = 71 WHERE object_type = 3 AND object_id = 100").Error)
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 16, Related: 16, Created: 3, Deleted: 3}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 16, Related: 16, Created: 3, Deleted: 3}) {
 			t.Errorf("after an older release: %+v, %v", c, err)
 		}
 		want := slices.Clone(first)
@@ -405,7 +405,7 @@ func TestFirstCatchUpCounts(t *testing.T) {
 			wantRelations(t, db, "1:102:80")
 		}
 		unswallow(t, db)
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 4, Related: 4, Created: 3, First: true}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 4, Related: 4, Created: 3, First: true}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 	})
@@ -445,7 +445,7 @@ func TestFirstCatchUpCutOff(t *testing.T) {
 				wantRelations(t, db)
 			})
 		}
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 8, Related: 8, Created: 8, First: true}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 8, Related: 8, Created: 8, First: true}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 		if c, err := repo(db).CatchUp(ctx); err != nil || c.First {
@@ -459,22 +459,22 @@ func TestLaterCatchUpRepairs(t *testing.T) {
 	const relation = "INSERT INTO addon_authz_relations (created_at, organization_id, object_type, object_id) VALUES (CURRENT_TIMESTAMP, ?, ?, ?)"
 	for name, c := range map[string]struct {
 		odd  func(db *gorm.DB) error
-		want Counts
+		want model.Counts
 	}{
 		"a missing row": {func(db *gorm.DB) error {
 			return db.Exec("DELETE FROM addon_authz_relations WHERE object_type = 2 AND object_id = 100").Error
-		}, Counts{Objects: 4, Related: 4, Created: 1}},
-		"a row too many": {func(db *gorm.DB) error { return db.Exec(relation, adas, 2, 999).Error }, Counts{Objects: 4, Related: 4, Deleted: 1}},
+		}, model.Counts{Objects: 4, Related: 4, Created: 1}},
+		"a row too many": {func(db *gorm.DB) error { return db.Exec(relation, adas, 2, 999).Error }, model.Counts{Objects: 4, Related: 4, Deleted: 1}},
 		"a row of nobody's object": {func(db *gorm.DB) error {
 			return errors.Join(insert(db, kinds[6], 400, 0), db.Exec(relation, adas, 7, 400).Error)
-		}, Counts{Objects: 4, Related: 4, Deleted: 1}},
+		}, model.Counts{Objects: 4, Related: 4, Deleted: 1}},
 		"a wrong owner": {func(db *gorm.DB) error {
 			return db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_type = 2 AND object_id = 100", bobs).Error
-		}, Counts{Objects: 4, Related: 4, Created: 1, Deleted: 1}},
+		}, model.Counts{Objects: 4, Related: 4, Created: 1, Deleted: 1}},
 		"a row of a deleted object": {func(db *gorm.DB) error {
 			return errors.Join(insert(db, kinds[1], 500, bob), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectMachine, ID: 500, UserID: bob}),
 				db.Exec("DELETE FROM machines WHERE id = 500").Error)
-		}, Counts{Objects: 4, Related: 4, Deleted: 1}},
+		}, model.Counts{Objects: 4, Related: 4, Deleted: 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
@@ -502,16 +502,16 @@ func TestLaterCatchUpCounts(t *testing.T) {
 		swallow(t, db)
 		must(t, insert(db, kinds[0], 102, ada), db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_type = 2 AND object_id = 100", bobs).Error)
 		for user := range map[int64]bool{ada: true, bob: true} { // before a start repairs it
-			if _, err := repo(db).IsMember(ctx, user, addon.ObjectMachine, 100); !errors.Is(err, ErrNoRelation) {
+			if _, err := repo(db).IsMember(ctx, user, model.ObjectMachine, 100); !errors.Is(err, ErrNoRelation) {
 				t.Errorf("account %d: %v", user, err)
 			}
 		}
-		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 1 have one") || c != (Counts{Objects: 4, Related: 3, Created: 1, Deleted: 1}) {
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 machines, 1 have one") || c != (model.Counts{Objects: 4, Related: 3, Created: 1, Deleted: 1}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 		wantRelations(t, db, "1:100:70", "1:102:70", "2:101:80")
 		for user, want := range map[int64]bool{ada: true, bob: false} {
-			if got, err := repo(db).IsOwners(ctx, user, addon.ObjectMachine, 100); got != want || err != nil {
+			if got, err := repo(db).IsOwners(ctx, user, model.ObjectMachine, 100); got != want || err != nil {
 				t.Errorf("account %d: %v, %v", user, got, err)
 			}
 		}
@@ -529,7 +529,7 @@ func TestLaterCatchUpCannotDelete(t *testing.T) {
 		} else {
 			must(t, db.Exec("CREATE TRIGGER keep BEFORE DELETE ON addon_authz_relations BEGIN SELECT RAISE(IGNORE); END").Error)
 		}
-		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 workspaces, 1 have one") || c != (Counts{Objects: 2, Related: 1}) {
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "of 2 workspaces, 1 have one") || c != (model.Counts{Objects: 2, Related: 1}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 	})
@@ -545,7 +545,7 @@ func TestCatchUpInBatches(t *testing.T) {
 		for id := range int64(7) {
 			must(t, insert(db, kinds[0], 100+id, ada), insert(db, kinds[1], 100+id, ada), insert(db, kinds[2], 100+id, bob))
 		}
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 21, First: true}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 21, Related: 21, Created: 21, First: true}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 		must(t, db.Exec("DELETE FROM addon_authz_relations").Error)
@@ -562,7 +562,7 @@ func TestCatchUpInBatches(t *testing.T) {
 				t.Errorf("%+v, %v", c, err)
 			}
 		})
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 7}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 21, Related: 21, Created: 7}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 	})
@@ -602,11 +602,11 @@ func TestLaterCatchUpGoesAroundTheOdd(t *testing.T) {
 		refuse(t, db)
 		swallow(t, db) // of every machine
 		c, err := repo(db).CatchUp(ctx)
-		if !errors.Is(err, ErrCounts) || c != (Counts{Objects: 60, Related: 29, Created: 29}) || !strings.Contains(err.Error(), "of 30 workspaces, 29 have one") || !strings.Contains(err.Error(), "odd") {
+		if !errors.Is(err, ErrCounts) || c != (model.Counts{Objects: 60, Related: 29, Created: 29}) || !strings.Contains(err.Error(), "of 30 workspaces, 29 have one") || !strings.Contains(err.Error(), "odd") {
 			t.Errorf("%+v, %v", c, err)
 		}
 		unswallow(t, db)
-		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c != (Counts{Objects: 60, Related: 58, Created: 29}) {
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c != (model.Counts{Objects: 60, Related: 58, Created: 29}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 		// The rest of a kind is left once refusals took too long, and that of
@@ -682,7 +682,7 @@ func TestLaterCatchUpRefusedOnce(t *testing.T) {
 		writes := 0
 		must(t, db.Callback().Raw().After("gorm:raw").Register("authz:count", func(*gorm.DB) { writes++ }))
 		defer func() { _ = db.Callback().Raw().Remove("authz:count") }()
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 64, Related: 64, Created: 64}) || writes != 1+2+7 {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 64, Related: 64, Created: 64}) || writes != 1+2+7 {
 			t.Errorf("%d writes: %+v, %v", writes, c, err)
 		}
 	})
@@ -742,7 +742,7 @@ func TestRelateOwnersRepairs(t *testing.T) {
 		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[1], 100, ada), insert(db, kinds[0], 200, bob), insert(db, kinds[0], 300, stranger),
 			db.Create(&[]model.Relation{{CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: 1, ObjectID: 100}, {CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: 2, ObjectID: 100},
 				{CreatedAt: time.Now(), OrganizationID: adas, ObjectType: 1, ObjectID: 200}}).Error)
-		if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); n != 2 || err != nil {
+		if n, err := repo(db).RelateOwners(ctx, model.ObjectWorkspace, 100); n != 2 || err != nil {
 			t.Errorf("made %d, %v", n, err)
 		}
 		wantRelations(t, db, "1:100:70", "1:200:70", "2:100:70")
@@ -751,7 +751,7 @@ func TestRelateOwnersRepairs(t *testing.T) {
 		t.Run("the delete fails", func(t *testing.T) {
 			down := errors.New("down")
 			failNth(t, db, "delete", 1, down)
-			if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 201); n != 2 || !errors.Is(err, down) {
+			if n, err := repo(db).RelateOwners(ctx, model.ObjectWorkspace, 201); n != 2 || !errors.Is(err, down) {
 				t.Errorf("made %d, %v", n, err)
 			}
 			wantRelations(t, db, "1:100:70", "1:200:70", "1:201:80", "2:100:70", "2:201:80")
@@ -761,10 +761,10 @@ func TestRelateOwnersRepairs(t *testing.T) {
 		for id := range int64(5) {
 			must(t, insert(db, kinds[4], 300+id, ada))
 		}
-		if n, err := repo(db).RelateOwners(ctx, addon.ObjectEvent, 304); n != 3 || err != nil {
+		if n, err := repo(db).RelateOwners(ctx, model.ObjectEvent, 304); n != 3 || err != nil {
 			t.Errorf("made %d, %v", n, err)
 		}
-		if _, err := repo(db).IsMember(ctx, ada, addon.ObjectEvent, 304); err != nil {
+		if _, err := repo(db).IsMember(ctx, ada, model.ObjectEvent, 304); err != nil {
 			t.Error(err)
 		}
 	})
@@ -782,7 +782,7 @@ func TestCatchUpCountsAgain(t *testing.T) {
 			}
 		}))
 		defer func() { _ = db.Callback().Row().Remove("authz:made") }()
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 1, Related: 1, Created: 1, First: true}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 1, Related: 1, Created: 1, First: true}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 	})
@@ -794,20 +794,20 @@ func TestReadsFail(t *testing.T) {
 		must(t, insert(db, kinds[0], 100, ada))
 		t.Run("the relation", func(t *testing.T) {
 			failNth(t, db, "query", 1, down)
-			if member, err := repo(db).IsMember(ctx, ada, addon.ObjectWorkspace, 100); member || !errors.Is(err, down) || errors.Is(err, ErrNoRelation) {
+			if member, err := repo(db).IsMember(ctx, ada, model.ObjectWorkspace, 100); member || !errors.Is(err, down) || errors.Is(err, ErrNoRelation) {
 				t.Errorf("%v, %v", member, err)
 			}
 		})
 		t.Run("the owner", func(t *testing.T) {
 			failNth(t, db, "query", 1, down)
-			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); !errors.Is(err, down) || errors.Is(err, ErrNoObject) {
+			if _, err := repo(db).RelateOwners(ctx, model.ObjectWorkspace, 100); !errors.Is(err, down) || errors.Is(err, ErrNoObject) {
 				t.Errorf("%v", err)
 			}
 		})
 		wantRelations(t, db)
 		t.Run("the write", func(t *testing.T) {
 			failNth(t, db, "raw", 2, down)
-			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); !errors.Is(err, down) {
+			if _, err := repo(db).RelateOwners(ctx, model.ObjectWorkspace, 100); !errors.Is(err, down) {
 				t.Errorf("%v", err)
 			}
 		})
@@ -849,7 +849,7 @@ func TestTwoFirstCatchUps(t *testing.T) {
 		}
 		var wg sync.WaitGroup
 		var errs [2]error
-		var counts [2]Counts
+		var counts [2]model.Counts
 		for i := range errs {
 			wg.Go(func() { counts[i], errs[i] = repo(db).CatchUp(ctx) })
 		}
@@ -906,7 +906,7 @@ func TestCatchUpBesideOthers(t *testing.T) {
 		if got := len(relations(t, db)); got != 500+3*20 {
 			t.Errorf("%d relations", got)
 		}
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 560, Related: 560}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (model.Counts{Objects: 560, Related: 560}) {
 			t.Errorf("a last start: %+v, %v", c, err)
 		}
 	})
@@ -927,13 +927,13 @@ func TestLaterCatchUpRefusedDelete(t *testing.T) {
 			must(t, db.Exec("CREATE TRIGGER keep BEFORE DELETE ON addon_authz_relations BEGIN SELECT RAISE(ABORT, 'keep'); END").Error)
 		}
 		c, err := repo(db).CatchUp(ctx)
-		if !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "keep") || c != (Counts{Objects: 2, Related: 1, Created: 1}) {
+		if !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "keep") || c != (model.Counts{Objects: 2, Related: 1, Created: 1}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 		wantRelations(t, db, "1:100:80", "1:101:70")
 		// Also when no object is left without: the row of one that is gone.
 		must(t, db.Exec("DELETE FROM workspaces WHERE id = 100").Error)
-		if c, err := repo(db).CatchUp(ctx); err == nil || !strings.Contains(err.Error(), "keep") || c != (Counts{Objects: 1, Related: 1}) {
+		if c, err := repo(db).CatchUp(ctx); err == nil || !strings.Contains(err.Error(), "keep") || c != (model.Counts{Objects: 1, Related: 1}) {
 			t.Errorf("%+v, %v", c, err)
 		}
 	})

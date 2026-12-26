@@ -20,6 +20,25 @@ const block = "authn"
 // block says.
 const enabledEnv = "AGENTRQ_AUTHN_ENABLED"
 
+// restoreEnv makes a start put the accounts back where a release without the
+// add-on reads them, and end there, serving nothing.
+const restoreEnv = "AGENTRQ_AUTHN_RESTORE_ACCOUNTS"
+
+func restoring(value string) bool {
+	on, _ := strconv.ParseBool(value)
+	return on
+}
+
+// turnedOnBy is the variable that turns the add-on on, given restoreEnv's
+// value: that one itself when it is true, so that it never starts a server
+// that serves instead of putting the accounts back.
+func turnedOnBy(restore string) string {
+	if restoring(restore) {
+		return restoreEnv
+	}
+	return enabledEnv
+}
+
 // defaults seed the block, its settings those the server's auth block has for
 // signing in, under the env vars servers set them with today.
 const defaults = `enabled: false

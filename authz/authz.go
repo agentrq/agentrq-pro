@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/authz/internal/controller"
+	"github.com/agentrq/agentrq-pro/authz/internal/handler"
 	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -55,7 +56,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	c := controller.New(controller.Params{Repository: repository.New(h.DB), Count: h.Count, Now: time.Now})
 	return addon.Parts{
-		Authz: &addon.Authz{Check: c.Check},
+		Authz: &addon.Authz{Check: handler.Check(c)},
 		// Before the server listens, and after the sign-in add-on's, which
 		// gives everyone their organization.
 		Start: c.CatchUp,

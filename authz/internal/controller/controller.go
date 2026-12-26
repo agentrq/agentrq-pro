@@ -15,6 +15,9 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/authz/internal/entity"
+	"github.com/agentrq/agentrq-pro/authz/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -42,7 +45,7 @@ type (
 	Controller interface {
 		// Check is whether the person is in the organization the object
 		// belongs to; true when the request names none.
-		Check(ctx context.Context, r addon.AuthzRequest) (bool, error)
+		Check(ctx context.Context, r entity.Request) (bool, error)
 		// CatchUp gives every object without an organization its owner's. The
 		// first start that cannot must not go on. A later one does, as Check
 		// answers without: an odd row keeps nobody out of a server that ran.
@@ -66,7 +69,7 @@ type (
 	}
 
 	object struct {
-		of addon.ObjectType
+		of entity.ObjectType
 		id int64
 	}
 )
@@ -83,11 +86,15 @@ var relateFor = 3 * time.Second
 // New is a Controller on p.
 func New(p Params) Controller { return &controller{Params: p} }
 
-func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, error) {
+func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) {
 	if r.ObjectType == "" {
 		return true, nil
 	}
-	member, err := c.Repository.IsMember(ctx, r.UserID, r.ObjectType, r.ObjectID)
+	stored := mapper.ObjectTypeToModel(r.ObjectType)
+	if stored == 0 {
+		return false, fmt.Errorf("%w: %q", repository.ErrObjectType, r.ObjectType)
+	}
+	member, err := c.Repository.IsMember(ctx, r.UserID, stored, r.ObjectID)
 	if !errors.Is(err, repository.ErrNoRelation) {
 		return member, err
 	}
@@ -95,20 +102,20 @@ func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, err
 	// whose first workspace comes before the person's organization.
 	o := object{r.ObjectType, r.ObjectID}
 	if at, ok := c.tried.Load(o); !ok || c.Now().Sub(at.(time.Time)) >= retryAfter {
-		if there := c.relate(ctx, r); !there {
+		if there := c.relate(ctx, r, stored); !there {
 			return true, nil // the server answers for what is not there
 		}
 	}
 	// Not by the relation, which may not have been written.
-	return c.Repository.IsOwners(ctx, r.UserID, r.ObjectType, r.ObjectID)
+	return c.Repository.IsOwners(ctx, r.UserID, stored, r.ObjectID)
 }
 
 // relate gives the object of a request a relation, with the owner's others, and
-// answers whether the object is there.
-func (c *controller) relate(ctx context.Context, r addon.AuthzRequest) bool {
+// answers whether the object is there. stored is its type.
+func (c *controller) relate(ctx context.Context, r entity.Request, stored model.ObjectType) bool {
 	short, cancel := context.WithTimeout(ctx, relateFor)
 	defer cancel()
-	created, err := c.Repository.RelateOwners(short, r.ObjectType, r.ObjectID)
+	created, err := c.Repository.RelateOwners(short, stored, r.ObjectID)
 	if errors.Is(err, repository.ErrNoObject) {
 		return false
 	}

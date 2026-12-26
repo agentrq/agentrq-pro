@@ -9,8 +9,6 @@
 package authn
 
 import (
-	"context"
-	"errors"
 	"os"
 	"time"
 
@@ -56,13 +54,13 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	ended, err := licensed(h)
 	if err != nil {
-		return addon.Parts{}, sayWayBack(h, err)
+		return addon.Parts{}, accountsMove(h).WayBack(err)
 	}
 	// Before anything asks for an account, and only once it is sure to run.
-	if err := takeAccounts(h, ended); err != nil {
+	if err := accountsMove(h).Take(ended); err != nil {
 		return addon.Parts{}, err
 	}
-	people := accounts{account: h.SignIn.Account, users: h.Users}
+	people := controller.ServerAccounts{Find: h.SignIn.Account, Users: h.Users}
 	orgs := controller.NewOrganizations(controller.OrganizationsParams{
 		Repository:      repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs}),
 		People:          people,
@@ -81,8 +79,8 @@ func build(h addon.Host) (addon.Parts, error) {
 	return addon.Parts{
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),
-			Authenticate: authenticate(h.SignIn.Authenticate, orgs),
-			LoginPage:    loginPage(ctrl),
+			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
+			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
 		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.UserID, Request: h.Request}),
@@ -99,37 +97,4 @@ func accountCreated(tx *gorm.DB, a addon.Account) error { return repository.Chec
 // whether the add-on is on or not.
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
 	return repository.DeleteAccount(tx, userID)
-}
-
-// authenticate is the server's own check of a session, own, with the
-// organization the person works in. Without one the session is refused: as not
-// signed in when the account is gone, and for this request alone when the
-// organization cannot be read.
-func authenticate(own func(ctx context.Context, token string) (addon.Identity, error), orgs controller.Organizations) func(ctx context.Context, token string) (addon.Identity, error) {
-	return func(ctx context.Context, token string) (addon.Identity, error) {
-		id, err := own(ctx, token)
-		if err != nil {
-			return addon.Identity{}, err
-		}
-		id.OrganizationID, err = orgs.IDOf(ctx, id.UserID)
-		if errors.Is(err, controller.ErrNoAccount) {
-			return addon.Identity{}, addon.ErrNotSignedIn
-		}
-		if err != nil {
-			return addon.Identity{}, err
-		}
-		return id, nil
-	}
-}
-
-// loginPage is what the server's login page draws a button for.
-func loginPage(ctrl controller.Controller) func(ctx context.Context) addon.LoginPage {
-	return func(ctx context.Context) addon.LoginPage {
-		o := ctrl.Offer(ctx)
-		page := addon.LoginPage{Google: o.Google, GitHub: o.GitHub}
-		for _, p := range o.OAuth2 {
-			page.Providers = append(page.Providers, addon.LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL})
-		}
-		return page
-	}
 }

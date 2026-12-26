@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
 
 // What another add-on that builds on the organizations uses. It imports this
@@ -27,10 +27,10 @@ func Built() bool { return built.Load() }
 // user_id. id is the account's own for its Personal organization, the one
 // that what they make belongs to, and any other id for the others.
 func Memberships(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
+	return repository.Memberships(db)
 }
 
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Organization{}).Select("id")
+	return repository.Organizations(db)
 }

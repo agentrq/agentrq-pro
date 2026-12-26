@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 )
@@ -17,10 +18,10 @@ import (
 // ownPeople are the issue's creator, assignee and worker, for people.Users to
 // fill in where they are, as everyone below.
 func ownPeople(iss *projectentity.Issue) []people.Person {
-	out := []people.Person{iss.CreatedBy.Person()}
+	out := []people.Person{projectmapper.FromTeamOwnerToPerson(&iss.CreatedBy)}
 	for _, o := range []*projectentity.TeamOwner{iss.Assignee, iss.Worker} {
 		if o != nil {
-			out = append(out, o.Person())
+			out = append(out, projectmapper.FromTeamOwnerToPerson(o))
 		}
 	}
 	return out

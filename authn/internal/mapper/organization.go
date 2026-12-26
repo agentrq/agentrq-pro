@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
-	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/authn/internal/view"
 )
 
@@ -60,9 +59,9 @@ func RoleToEntity(r model.Role) entity.Role {
 // PersonalToModel is how a Personal organization with its one member is
 // stored: the membership under the account's own id, which marks it as the
 // person's default.
-func PersonalToModel(o entity.Organization) repository.Personal {
+func PersonalToModel(o entity.Organization) model.Personal {
 	owner := o.Members[0]
-	return repository.Personal{
+	return model.Personal{
 		Organization: model.Organization{ID: o.ID, CreatedAt: o.CreatedAt, UpdatedAt: o.CreatedAt, Name: o.Name, Plan: PlanToModel(o.Plan)},
 		Member:       model.Member{ID: owner.Account.ID, CreatedAt: o.CreatedAt, OrganizationID: o.ID, UserID: owner.Account.ID, Role: RoleToModel(owner.Role)},
 	}

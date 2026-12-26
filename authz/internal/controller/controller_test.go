@@ -16,6 +16,8 @@ import (
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/authz/internal/entity"
+	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -34,37 +36,37 @@ type fake struct {
 	ownersErr error
 	created   int64
 	relateErr error
-	counts    repository.Counts
+	counts    model.Counts
 	countErr  error
 	asked     []string
 	any       bool // another object, too
 }
 
-func (f *fake) IsMember(_ context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
+func (f *fake) IsMember(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "member")
-	if userID != 7 || t != addon.ObjectPano || id != 100 && !f.any {
+	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
 	}
 	return f.member, f.memberErr
 }
 
-func (f *fake) IsOwners(_ context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
+func (f *fake) IsOwners(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "owners")
-	if userID != 7 || t != addon.ObjectPano || id != 100 && !f.any {
+	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
 	}
 	return f.owners, f.ownersErr
 }
 
-func (f *fake) RelateOwners(_ context.Context, t addon.ObjectType, id int64) (int64, error) {
+func (f *fake) RelateOwners(_ context.Context, t model.ObjectType, id int64) (int64, error) {
 	f.asked = append(f.asked, "relate")
-	if t != addon.ObjectPano || id != 100 && !f.any {
+	if t != model.ObjectPano || id != 100 && !f.any {
 		return 0, errors.New("asked about another")
 	}
 	return f.created, f.relateErr
 }
 
-func (f *fake) CatchUp(context.Context) (repository.Counts, error) { return f.counts, f.countErr }
+func (f *fake) CatchUp(context.Context) (model.Counts, error) { return f.counts, f.countErr }
 
 func logged(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -105,7 +107,7 @@ func TestCheck(t *testing.T) {
 					counts++
 				}
 			}})
-			got, err := ctl.Check(ctx, addon.AuthzRequest{UserID: 7, Scope: "pano:read", ObjectType: addon.ObjectPano, ObjectID: 100})
+			got, err := ctl.Check(ctx, entity.Request{UserID: 7, Scope: "pano:read", ObjectType: entity.ObjectPano, ObjectID: 100})
 			if got != c.want || !errors.Is(err, c.err) || !slices.Equal(c.fake.asked, c.asked) {
 				t.Errorf("%v, %v, having asked %q", got, err, c.fake.asked)
 			}
@@ -129,7 +131,7 @@ func TestCheckTriesOnceInAWhile(t *testing.T) {
 			now := time.Now()
 			f := &fake{memberErr: repository.ErrNoRelation, owners: true, relateErr: c.err, created: c.created}
 			ctl := New(Params{Repository: f, Now: func() time.Time { return now }, Count: func(context.Context, addon.Count) {}})
-			r := addon.AuthzRequest{UserID: 7, ObjectType: addon.ObjectPano, ObjectID: 100}
+			r := entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}
 			for _, after := range []time.Duration{0, time.Second, retryAfter - 2*time.Second, time.Second} {
 				now = now.Add(after)
 				if ok, err := ctl.Check(ctx, r); !ok || err != nil {
@@ -154,12 +156,12 @@ func TestCheckTriesOnceInAWhile(t *testing.T) {
 // is over.
 type slow struct{ fake }
 
-func (s *slow) RelateOwners(ctx context.Context, _ addon.ObjectType, _ int64) (int64, error) {
+func (s *slow) RelateOwners(ctx context.Context, _ model.ObjectType, _ int64) (int64, error) {
 	<-ctx.Done()
 	return 0, ctx.Err()
 }
 
-func (s *slow) IsOwners(ctx context.Context, _ int64, _ addon.ObjectType, _ int64) (bool, error) {
+func (s *slow) IsOwners(ctx context.Context, _ int64, _ model.ObjectType, _ int64) (bool, error) {
 	return true, ctx.Err()
 }
 
@@ -172,7 +174,7 @@ func TestCheckOnALockedDatabase(t *testing.T) {
 	asked, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ctl := New(Params{Repository: &slow{fake{memberErr: repository.ErrNoRelation}}, Now: time.Now})
-	if ok, err := ctl.Check(asked, addon.AuthzRequest{UserID: 7, ObjectType: addon.ObjectPano, ObjectID: 100}); !ok || err != nil {
+	if ok, err := ctl.Check(asked, entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}); !ok || err != nil {
 		t.Errorf("%v, %v", ok, err)
 	}
 }
@@ -180,7 +182,17 @@ func TestCheckOnALockedDatabase(t *testing.T) {
 // A request that names no object asks the database nothing.
 func TestCheckOfNoObject(t *testing.T) {
 	f := &fake{}
-	if ok, err := New(Params{Repository: f}).Check(ctx, addon.AuthzRequest{UserID: 7, Scope: "workspace:list"}); !ok || err != nil || len(f.asked) != 0 {
+	if ok, err := New(Params{Repository: f}).Check(ctx, entity.Request{UserID: 7, Scope: "workspace:list"}); !ok || err != nil || len(f.asked) != 0 {
+		t.Errorf("%v, %v, having asked %q", ok, err, f.asked)
+	}
+}
+
+// An object of a type of a later release is refused by its name, and nothing is
+// asked about it.
+func TestCheckOfAnUnknownType(t *testing.T) {
+	f := &fake{member: true}
+	ok, err := New(Params{Repository: f}).Check(ctx, entity.Request{UserID: 7, ObjectType: "project", ObjectID: 1})
+	if ok || !errors.Is(err, repository.ErrObjectType) || !strings.Contains(err.Error(), `"project"`) || len(f.asked) != 0 {
 		t.Errorf("%v, %v, having asked %q", ok, err, f.asked)
 	}
 }
@@ -188,8 +200,8 @@ func TestCheckOfNoObject(t *testing.T) {
 // A mismatch, or a failure, stops the first start alone: a later one says so in
 // one line, with the counts and what to do, and goes on.
 func TestCatchUp(t *testing.T) {
-	good := repository.Counts{Objects: 5, Related: 5, Created: 2, Deleted: 1}
-	short := repository.Counts{Objects: 5, Related: 4, Created: 2, Deleted: 1}
+	good := model.Counts{Objects: 5, Related: 5, Created: 2, Deleted: 1}
+	short := model.Counts{Objects: 5, Related: 4, Created: 2, Deleted: 1}
 	firstShort := short
 	firstShort.First = true
 	over, cancel := context.WithCancel(ctx)

@@ -175,9 +175,9 @@ func (s *store) addDeleted(id int64) {
 var ids atomic.Int64
 
 // personal is a Personal organization for the account, its id a new one.
-func personal(userID int64) Personal {
+func personal(userID int64) model.Personal {
 	id := 1_000_000 + ids.Add(1)
-	return Personal{
+	return model.Personal{
 		Organization: model.Organization{ID: id, CreatedAt: at, UpdatedAt: at, Name: "Personal", Plan: model.PlanFree},
 		Member:       model.Member{ID: userID, CreatedAt: at, OrganizationID: id, UserID: userID, Role: model.RoleAdmin},
 	}
@@ -318,14 +318,14 @@ func TestCreateMissingPersonal(t *testing.T) {
 		}
 		s.addAccounts(append(many, 1)...)
 		s.addDeleted(50)
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (Counts{Accounts: 1202, Members: 1202, Organizations: 1202, Created: 1202}) {
+		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (model.Counts{Accounts: 1202, Members: 1202, Organizations: 1202, Created: 1202}) {
 			t.Fatalf("counted %+v, %v", c, err)
 		}
 		before := s.people()
 		if !strings.HasPrefix(before, "1:1:1:Personal 100:100:1:Personal ") || strings.Contains(before, "50:50:") || !strings.HasSuffix(before, " 1202") {
 			t.Errorf("the people are %.200s", before)
 		}
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (Counts{Accounts: 1202, Members: 1202, Organizations: 1202}) {
+		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (model.Counts{Accounts: 1202, Members: 1202, Organizations: 1202}) {
 			t.Errorf("again, counted %+v, %v", c, err)
 		}
 		s.wantPeople("again", before)
@@ -339,13 +339,13 @@ func TestCreateMissingPersonal(t *testing.T) {
 // A membership that is not of the person's own organization as its admin
 // stops it, with nothing written for the others.
 func TestCreateMissingPersonalMismatch(t *testing.T) {
-	for name, wrong := range map[string]func(p *Personal, s *store){
-		"no organization": func(p *Personal, s *store) { s.must(s.db.Create(&p.Member).Error) },
-		"no admin": func(p *Personal, s *store) {
+	for name, wrong := range map[string]func(p *model.Personal, s *store){
+		"no organization": func(p *model.Personal, s *store) { s.must(s.db.Create(&p.Member).Error) },
+		"no admin": func(p *model.Personal, s *store) {
 			p.Member.Role = model.RoleMember
 			s.must(errors.Join(s.db.Create(&p.Member).Error, s.db.Create(&p.Organization).Error))
 		},
-		"another's membership": func(p *Personal, s *store) {
+		"another's membership": func(p *model.Personal, s *store) {
 			p.Member.UserID = 8
 			s.must(errors.Join(s.db.Create(&p.Member).Error, s.db.Create(&p.Organization).Error))
 		},
@@ -410,7 +410,7 @@ func TestCreateMissingPersonalFails(t *testing.T) {
 func TestAWriteMeanwhileOnAnOperatorsDSN(t *testing.T) {
 	for name, do := range map[string]func(s *store) error{
 		"a start": func(s *store) error { _, err := s.CreateMissingPersonal(ctx, personal); return err },
-		"a move":  func(s *store) error { return s.MoveAccounts(ctx, []Move{{OldID: 42, NewID: 1}}) },
+		"a move":  func(s *store) error { return s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSQLiteOn(t, "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
@@ -537,7 +537,7 @@ func TestOrganization(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.addAccounts(7, 8)
 		p, q := personal(7), personal(8)
-		for _, p := range []Personal{p, q} {
+		for _, p := range []model.Personal{p, q} {
 			if _, err := s.CreatePersonal(ctx, p); err != nil {
 				t.Fatal(err)
 			}
@@ -585,13 +585,13 @@ func TestMoveAccounts(t *testing.T) {
 		mine, theirs := personal(42), personal(7)
 		// An organization whose own id is the account's old one stays.
 		theirs.Organization.ID, theirs.Member.OrganizationID = 42, 42
-		for _, p := range []Personal{mine, theirs} {
+		for _, p := range []model.Personal{mine, theirs} {
 			if _, err := s.CreatePersonal(ctx, p); err != nil {
 				t.Fatal(err)
 			}
 		}
 		s.must(s.db.Create(&model.Member{ID: 900, CreatedAt: at, OrganizationID: 42, UserID: 42, Role: model.RoleMember}).Error)
-		moves := []Move{{OldID: 0, NewID: 1}, {OldID: 1, NewID: 1}, {OldID: 42, NewID: 43}, {OldID: 43, NewID: 1}}
+		moves := []model.Move{{OldID: 0, NewID: 1}, {OldID: 1, NewID: 1}, {OldID: 42, NewID: 43}, {OldID: 43, NewID: 1}}
 		for range 2 {
 			s.must(s.MoveAccounts(ctx, moves))
 			s.wantPeople("moved", "1:1:1:Personal 7:7:1:Personal 900:1:2:Personal 2")
@@ -607,12 +607,12 @@ func TestMoveAccountOntoAnother(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.addAccounts(42, 1)
 		old, now := personal(42), personal(1)
-		for _, p := range []Personal{old, now} {
+		for _, p := range []model.Personal{old, now} {
 			if _, err := s.CreatePersonal(ctx, p); err != nil {
 				t.Fatal(err)
 			}
 		}
-		s.must(s.MoveAccounts(ctx, []Move{{OldID: 42, NewID: 1}}))
+		s.must(s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}))
 		s.wantPeople("moved onto another", "1:1:1:Personal 1")
 		if id, _ := s.PersonalID(ctx, 1); id != now.Organization.ID {
 			t.Errorf("%d stayed, want %d", id, now.Organization.ID)
@@ -640,7 +640,7 @@ func TestMoveAccountsFails(t *testing.T) {
 			}
 			before := s.people()
 			stop := s.fail(c.op, c.nth)
-			if err := s.MoveAccounts(ctx, []Move{{OldID: 42, NewID: 1}}); !errors.Is(err, errDown) {
+			if err := s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}); !errors.Is(err, errDown) {
 				t.Errorf("%s %d failing: %v", c.op, c.nth, err)
 			}
 			stop()
@@ -655,7 +655,7 @@ func TestDeleteAccount(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.addAccounts(7, 8)
 		p, q := personal(7), personal(8)
-		for _, p := range []Personal{p, q} {
+		for _, p := range []model.Personal{p, q} {
 			if _, err := s.CreatePersonal(ctx, p); err != nil {
 				t.Fatal(err)
 			}
@@ -674,6 +674,25 @@ func TestDeleteAccount(t *testing.T) {
 		for range 2 {
 			s.must(s.db.Transaction(func(tx *gorm.DB) error { return DeleteAccount(tx, 7) }))
 			s.wantPeople("deleted", "8:8:1:Personal 1")
+		}
+	})
+}
+
+// What another add-on reads the organizations by.
+func TestMembershipsAndOrganizations(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		p := personal(7)
+		s.must(s.db.Create(&p.Member).Error)
+		s.must(s.db.Create(&p.Organization).Error)
+		var members []model.Member
+		s.must(Memberships(s.db).Scan(&members).Error)
+		if len(members) != 1 || members[0] != (model.Member{ID: 7, OrganizationID: p.Organization.ID, UserID: 7}) {
+			t.Errorf("the memberships are %+v", members)
+		}
+		var ids []int64
+		s.must(Organizations(s.db).Scan(&ids).Error)
+		if len(ids) != 1 || ids[0] != p.Organization.ID {
+			t.Errorf("the organizations are %v", ids)
 		}
 	})
 }

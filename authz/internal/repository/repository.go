@@ -57,11 +57,20 @@ var kinds = []kind{
 	{addon.ObjectHookRegistration, model.ObjectHookRegistration, "hook_registrations"},
 }
 
+// kindOf is the kind of an object the server names, as it does to a hook.
 func kindOf(t addon.ObjectType) (kind, error) {
 	if i := slices.IndexFunc(kinds, func(k kind) bool { return k.of == t }); i >= 0 {
 		return kinds[i], nil
 	}
 	return kind{}, fmt.Errorf("%w: %q", ErrObjectType, t)
+}
+
+// kindStored is the kind whose relations are stored as t.
+func kindStored(t model.ObjectType) (kind, error) {
+	if i := slices.IndexFunc(kinds, func(k kind) bool { return k.stored == t }); i >= 0 {
+		return kinds[i], nil
+	}
+	return kind{}, fmt.Errorf("%w: %d", ErrObjectType, t)
 }
 
 type (
@@ -70,27 +79,19 @@ type (
 		// IsMember is whether the person is in the organization the object
 		// belongs to; ErrNoRelation when none is known, or one that the
 		// object's owner is not in.
-		IsMember(ctx context.Context, userID int64, t addon.ObjectType, id int64) (bool, error)
+		IsMember(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error)
 		// IsOwners is whether the person is the object's owner, or in the
 		// owner's Personal organization: the answer without a relation.
-		IsOwners(ctx context.Context, userID int64, t addon.ObjectType, id int64) (bool, error)
+		IsOwners(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error)
 		// RelateOwners gives every object of the owner of this one that has
 		// no organization, or one the owner is not in, theirs, and answers how
 		// many it gave one; ErrNoObject when it has no owner.
-		RelateOwners(ctx context.Context, t addon.ObjectType, id int64) (int64, error)
+		RelateOwners(ctx context.Context, t model.ObjectType, id int64) (int64, error)
 		// CatchUp gives every object without an organization its owner's, and
 		// drops the relations of what is gone and those to an organization the
 		// owner is not in. ErrCounts when an object still has none: the first
 		// one then changed nothing, and a later one did what it could.
-		CatchUp(ctx context.Context) (Counts, error)
-	}
-
-	// Counts are what CatchUp compared, and the relations it Created and
-	// Deleted.
-	Counts struct {
-		Objects, Related, Created, Deleted int64
-		// First is whether no CatchUp was ever completed before this one.
-		First bool
+		CatchUp(ctx context.Context) (model.Counts, error)
 	}
 
 	repository struct {
@@ -104,8 +105,8 @@ func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
 
-func (r *repository) IsMember(ctx context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
-	k, err := kindOf(t)
+func (r *repository) IsMember(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+	k, err := kindStored(t)
 	if err != nil {
 		return false, err
 	}
@@ -125,8 +126,8 @@ func (r *repository) IsMember(ctx context.Context, userID int64, t addon.ObjectT
 	return member[0], nil
 }
 
-func (r *repository) IsOwners(ctx context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
-	k, err := kindOf(t)
+func (r *repository) IsOwners(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+	k, err := kindStored(t)
 	if err != nil {
 		return false, err
 	}
@@ -139,8 +140,8 @@ func (r *repository) IsOwners(ctx context.Context, userID int64, t addon.ObjectT
 	return n > 0, err
 }
 
-func (r *repository) RelateOwners(ctx context.Context, t addon.ObjectType, id int64) (int64, error) {
-	k, err := kindOf(t)
+func (r *repository) RelateOwners(ctx context.Context, t model.ObjectType, id int64) (int64, error) {
+	k, err := kindStored(t)
 	if err != nil {
 		return 0, err
 	}
@@ -164,14 +165,14 @@ func (r *repository) RelateOwners(ctx context.Context, t addon.ObjectType, id in
 	return created, errors.Join(errs...)
 }
 
-func (r *repository) CatchUp(ctx context.Context) (Counts, error) {
+func (r *repository) CatchUp(ctx context.Context) (model.Counts, error) {
 	var fills int64
 	if err := r.conn(ctx).Model(&model.Fill{}).Count(&fills).Error; err != nil {
-		return Counts{}, fmt.Errorf("%w: %w", ErrFillUnread, err)
+		return model.Counts{}, fmt.Errorf("%w: %w", ErrFillUnread, err)
 	}
 	first := fills == 0
 	for attempt := 1; ; attempt++ {
-		var c Counts
+		var c model.Counts
 		var err error
 		if first {
 			c, err = r.fill(ctx)
@@ -186,8 +187,8 @@ func (r *repository) CatchUp(ctx context.Context) (Counts, error) {
 }
 
 // fill is the first CatchUp: all of it, with the row that says so, or nothing.
-func (r *repository) fill(ctx context.Context) (Counts, error) {
-	var c Counts
+func (r *repository) fill(ctx context.Context) (model.Counts, error) {
+	var c model.Counts
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, k := range kinds {
 			if err := settle(tx, k, nil, &c); err != nil {
@@ -201,8 +202,8 @@ func (r *repository) fill(ctx context.Context) (Counts, error) {
 
 // repair is a later CatchUp: each statement is committed by itself, so nobody
 // waits long for it, and what fails for one kind leaves the others.
-func (r *repository) repair(ctx context.Context) (Counts, error) {
-	var c Counts
+func (r *repository) repair(ctx context.Context) (model.Counts, error) {
+	var c model.Counts
 	var errs []error
 	around := aroundFor
 	for _, k := range kinds {
@@ -215,14 +216,14 @@ func (r *repository) repair(ctx context.Context) (Counts, error) {
 // when some still have none. Without around it is part of a whole fill, in one
 // transaction. It starts with a write, as a transaction on SQLite that read
 // first would fail when another one's write lands in between.
-func settle(db *gorm.DB, k kind, around *time.Duration, c *Counts) error {
+func settle(db *gorm.DB, k kind, around *time.Duration, c *model.Counts) error {
 	// A later start goes on past a delete that is refused.
 	wrong := unrelateWrong(db, k, "1 = 1")
 	if wrong.Error != nil && around == nil {
 		return wrong.Error
 	}
 	c.Deleted += wrong.RowsAffected
-	var n Counts
+	var n model.Counts
 	var failed error
 	// Again, a few times, when an older release, which writes no relation, made
 	// an object before the count.
