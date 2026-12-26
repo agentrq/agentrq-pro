@@ -184,6 +184,35 @@ resource "aws_secretsmanager_secret_version" "rp_licence" {
   secret_string_wo_version = var.licence_version
 }
 
+# A change of the encryption key (../README.md). Before the new key is made,
+# the module copies the current one into a secret of its own, one for each
+# change, and keeps it: a backup from before a change opens only with it. The
+# value is read and written without reaching the state or a plan, and each
+# copy is written once.
+ephemeral "aws_secretsmanager_secret_version" "key" {
+  count     = var.key_changes > 0 ? 1 : 0
+  secret_id = aws_secretsmanager_secret.this["workspace-token-key"].arn
+}
+
+resource "aws_secretsmanager_secret" "earlier_key" {
+  count       = var.key_changes
+  name_prefix = "${var.name}/earlier-key-${count.index + 1}-"
+  description = "An earlier encryption key of agentrq-pro, for the backups made before it was changed."
+  kms_key_id  = aws_kms_key.this.arn
+  tags        = var.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "earlier_key" {
+  count                    = var.key_changes
+  secret_id                = aws_secretsmanager_secret.earlier_key[count.index].id
+  secret_string_wo         = ephemeral.aws_secretsmanager_secret_version.key[0].secret_string
+  secret_string_wo_version = 1
+}
+
 # Not RDS's managed password: that rotates, and agentrq-pro reads its
 # password at start only.
 resource "aws_secretsmanager_secret_version" "db_password" {
@@ -433,7 +462,7 @@ resource "aws_iam_role_policy" "execution_secrets" {
       {
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = concat([for s in aws_secretsmanager_secret.this : s.arn], aws_secretsmanager_secret.pro_licence[*].arn)
+        Resource = concat([for s in aws_secretsmanager_secret.this : s.arn], aws_secretsmanager_secret.pro_licence[*].arn, local.other_key_arns)
       },
       {
         Effect   = "Allow"
@@ -521,7 +550,16 @@ locals {
     # The encryption key under its old name too, the only one agentrq-pro
     # v0.4.4 and older read: the same secret, so the same value.
     [{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = aws_secretsmanager_secret.this["workspace-token-key"].arn }],
+    # Only read with: what a change of key has not reached yet.
+    [for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }],
   )
+
+  # The key of before, while it is being changed.
+  other_key_arns = var.key_changing ? [aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn] : []
+
+  # What `agentrq rekey` is given: the database and the two keys.
+  rekey_environment = [for e in local.environment : e if startswith(e.name, "AGENTRQ_POSTGRES_") || contains(["ENV", "AGENTRQ_SQLITE_ENABLED"], e.name)]
+  rekey_secrets     = [for s in local.container_secrets : s if startswith(s.name, "AGENTRQ_SECRETS_ENCRYPTION_") || s.name == "AGENTRQ_POSTGRES_PASSWORD"]
 }
 
 resource "aws_ecs_task_definition" "this" {
@@ -593,7 +631,46 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.workspace_token_key,
     aws_secretsmanager_secret_version.root_access_token,
     aws_secretsmanager_secret_version.prometheus_token,
+    aws_secretsmanager_secret_version.earlier_key,
   ]
+}
+
+# While the key changes: `agentrq rekey`, run by hand as a task of its own
+# (../README.md). The image's own entry point is the proxy.
+resource "aws_ecs_task_definition" "rekey" {
+  count                    = var.key_changing ? 1 : 0
+  family                   = "${var.name}-rekey"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.task_cpu
+  memory                   = var.task_memory
+  execution_role_arn       = aws_iam_role.execution.arn
+  tags                     = var.tags
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = var.cpu_architecture
+  }
+
+  container_definitions = jsonencode([{
+    name        = "agentrq"
+    image       = var.image
+    essential   = true
+    entryPoint  = ["/agentrq"]
+    command     = ["rekey"]
+    environment = local.rekey_environment
+    secrets     = local.rekey_secrets
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.this.name
+        awslogs-region        = local.region
+        awslogs-stream-prefix = "rekey"
+      }
+    }
+  }])
+
+  depends_on = [aws_secretsmanager_secret_version.earlier_key]
 }
 
 # ---- the load balancer: TCP through, the client's address kept.

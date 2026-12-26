@@ -320,7 +320,10 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 
 Keep a copy of `secrets.env` somewhere safe.
 `AGENTRQ_SECRETS_ENCRYPTION_KEY` encrypts agentrq's settings in the database,
-so a database restored without it cannot be read. To run an existing database
+so a database restored without it cannot be read. After a
+[change of the key](#change-the-encryption-key), `old-keys.env` beside it holds
+the earlier ones, for the backups made before; while a change is under way,
+`rekey.state` is there too. To run an existing database
 under this kit, give its secrets with `--import-secrets FILE` (`JWT_SECRET`,
 `AGENTRQ_SECRETS_ENCRYPTION_KEY`, `ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
 A root access token or a JWT secret that is agentrq's old default or an example
@@ -328,9 +331,10 @@ is replaced by a random one, and `setup.sh` says so.
 
 ### The encryption key
 
-**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name. Never change its value**: what
-the server has stored can be read with that value only, and with another one
-the server does not start.
+**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name.** What the server has stored
+can be read with its value only, and with another one the server does not
+start: never edit it by hand.
+[`agentrq-rp-pro rekey`](#change-the-encryption-key) changes it.
 
 Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
 `secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
@@ -355,6 +359,67 @@ when:
   with, or two different ones;
 - a new server is to use an [external database](#an-external-database), and
   you have not said that it is empty.
+
+### Change the encryption key
+
+```sh
+sudo agentrq-rp-pro rekey
+```
+
+It makes a new key, encrypts everything the server stored with it, and
+restarts the server twice on the way. Before it:
+
+- The server runs **agentrq-pro v0.7.0 or later**. An older one cannot change a
+  key, and rekey says so and changes nothing. To get there,
+  `sudo agentrq-rp-pro update` (from a release before the new sign-in, read the
+  [upgrade guide](../docs/SIGN-IN-UPGRADE.md) first).
+- `agentrq-rp-pro` is this kit's: run its `sudo ./setup.sh --yes --no-upgrade`
+  once, which installs it.
+- Back up the database.
+
+What it does, and what is left if it stops there:
+
+| Step | Stopped there |
+|---|---|
+| Checks that the server answers, that its image can change a key, that it runs with the key in `pro.env`, and that every stored value opens | Nothing changed |
+| Saves the new key in `rekey.state`, and the old one in `old-keys.env` | The server is as before |
+| With a [standby](#a-hot-standby), stops until the standby has both keys | The server is as before |
+| Writes both keys to `secrets.env` and `pro.env`, and restarts | The server reads everything: it has both |
+| Encrypts everything with the new key, and checks that nothing is left under the old one | The same: all of it is changed, or none |
+| Takes the old key off the server, and restarts | Everything is under the new key, which the server has |
+
+**Whatever stops it** (a kill, a full disk, a server that does not start), fix
+that and run `sudo agentrq-rp-pro rekey` again: it goes on from where it was.
+Until it has finished, `agentrq-rp-pro status` says so. Do not go back to an
+earlier release in between: that knows one key only. After it, going back works
+as before.
+
+If some stored values cannot be read even now, rekey changes nothing and says
+so; `--skip-unreadable` leaves those as they are and changes the rest.
+
+**Afterwards** keep a new copy of `secrets.env`. A backup of the database made
+before the change opens only with the key of its time: `old-keys.env` (root
+only) has them. Keep it for as long as you keep such a backup, and a copy of it
+with those of `secrets.env`.
+
+**With a hot standby**, its database is a copy of the leader's, so it gets the
+new key before the leader uses it. Update the standby's image too, and then:
+
+1. On the leader, `sudo agentrq-rp-pro rekey`. It makes the key, stops, and
+   says what follows.
+2. On the leader:
+   `sudo sh -c 'umask 077; agentrq-rp-pro follower-bundle >/dev/shm/bundle'`,
+   and copy the file into the standby's `/dev/shm`.
+3. On the standby, from this kit:
+   `sudo ./setup.sh --yes --no-upgrade --join-bundle-file /dev/shm/bundle`.
+   It ends with a code of eight characters. Delete the bundle on both.
+4. On the leader, `sudo agentrq-rp-pro rekey --standby-ready <code>`.
+
+If the leader is lost on the way, [promote](#a-hot-standby) the standby and run
+`sudo agentrq-rp-pro rekey` there: it has both keys, and finishes the change.
+If the standby is gone already, or will be set up anew, use
+`rekey --no-standby` and set it up again from a new bundle: until then it has
+the old key only, and must not be promoted.
 
 ## With no internet access
 

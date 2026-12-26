@@ -18,7 +18,7 @@ Metadata:
       - Label: { default: Sizes }
         Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
       - Label: { default: Advanced }
-        Parameters: [AcmeDirectory]
+        Parameters: [AcmeDirectory, KeyChange]
 
 Parameters:
   Domain:
@@ -111,12 +111,22 @@ Parameters:
     Type: String
     Default: https://acme-v02.api.letsencrypt.org/directory
     Description: The CA's ACME directory. Let's Encrypt's staging one to try the stack.
+  KeyChange:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: >-
+      yes only while the encryption key is being changed, in the order of
+      deploy/aws/README.md ("Change the encryption key"). The stack then copies
+      the key into a secret of its own, which it keeps, before you make the new
+      one. Needs agentrq-pro v0.7.0 or later.
 
 Conditions:
   HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
   HasProEdition: !Not [!Equals [!Ref ProLicenseEdition, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
+  KeyChanging: !Equals [!Ref KeyChange, "yes"]
 
 Resources:
   # ---- one key for everything at rest: the bucket, the database, the
@@ -236,6 +246,21 @@ Resources:
       Description: agentrq-pro's workspace token key.
       KmsKeyId: !Ref Key
       GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }
+
+  # While the key changes: the key of before, which CloudFormation itself
+  # copies before a new one is made, so no command reads it. It is read once,
+  # when this secret is made: change nothing in it, or the stack's tags, until
+  # KeyChange is "no" again, as that would copy the key of then over it. Kept
+  # when the change is done: a backup from before it opens only with this.
+  EarlierKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: KeyChanging
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "agentrq-rp-pro ${AWS::StackName}: an earlier encryption key, for the backups made before it was changed."
+      KmsKeyId: !Ref Key
+      SecretString: !Sub "{{resolve:secretsmanager:${WorkspaceTokenKeySecret}:SecretString}}"
 
   RootAccessTokenSecret:
     Type: AWS::SecretsManager::Secret
@@ -403,6 +428,7 @@ Resources:
                   - !Ref DbPasswordSecret
                   - !Ref JwtSecret
                   - !Ref WorkspaceTokenKeySecret
+                  - !If [KeyChanging, !Ref EarlierKeySecret, !Ref RpLicenseSecret]
                   - !Ref RootAccessTokenSecret
                   - !Ref PrometheusTokenSecret
               - Effect: Allow
@@ -529,6 +555,11 @@ Resources:
             # v0.4.4 and older, its old one: one secret, so one value.
             - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
             - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
+            # Only read with: what the change has not reached yet.
+            - !If
+              - KeyChanging
+              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+              - !Ref AWS::NoValue
             - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
             - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }
           LogConfiguration:
@@ -537,6 +568,47 @@ Resources:
               awslogs-group: !Ref LogGroup
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: agentrq
+
+  # ---- while the key changes: `agentrq rekey`, run by hand as a task of its
+  # own (deploy/aws/README.md). It is given the database and the two keys, and
+  # nothing else. The image's own entry point is the proxy.
+  RekeyTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: KeyChanging
+    Properties:
+      Family: !Sub "agentrq-${AWS::StackName}-rekey"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: !Ref CpuArchitecture }
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: agentrq
+          Image: !Ref Image
+          Essential: true
+          EntryPoint: [/agentrq]
+          Command: [rekey]
+          Environment:
+            - { Name: ENV, Value: production }
+            - { Name: AGENTRQ_SQLITE_ENABLED, Value: "false" }
+            - { Name: AGENTRQ_POSTGRES_ENABLED, Value: "true" }
+            - { Name: AGENTRQ_POSTGRES_HOST, Value: !GetAtt Database.Endpoint.Address }
+            - { Name: AGENTRQ_POSTGRES_PORT, Value: !GetAtt Database.Endpoint.Port }
+            - { Name: AGENTRQ_POSTGRES_USER, Value: agentrq }
+            - { Name: AGENTRQ_POSTGRES_DBNAME, Value: agentrq }
+            - { Name: AGENTRQ_POSTGRES_SSL_MODE, Value: verify-full }
+            - { Name: AGENTRQ_POSTGRES_SSL_ROOT_CERT, Value: /etc/ssl/certs/aws-rds-global-bundle.pem }
+          Secrets:
+            - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: rekey
 
   # ---- the load balancer: TCP through, the client's address kept.
   LoadBalancer:
@@ -666,3 +738,25 @@ Outputs:
     Value: !Ref Bucket
   LogGroup:
     Value: !Ref LogGroup
+  # What "Change the encryption key" in deploy/aws/README.md needs.
+  ClusterName:
+    Condition: KeyChanging
+    Value: !Ref Cluster
+  ServiceName:
+    Condition: KeyChanging
+    Value: !GetAtt Service.Name
+  TaskSubnets:
+    Condition: KeyChanging
+    Value: !Join [",", !Ref PrivateSubnetIds]
+  TaskSecurityGroupId:
+    Condition: KeyChanging
+    Value: !Ref TaskSecurityGroup
+  EncryptionKeySecret:
+    Condition: KeyChanging
+    Value: !Ref WorkspaceTokenKeySecret
+  EarlierKeySecret:
+    Condition: KeyChanging
+    Value: !Ref EarlierKeySecret
+  RekeyTaskDefinition:
+    Condition: KeyChanging
+    Value: !Ref RekeyTaskDefinition

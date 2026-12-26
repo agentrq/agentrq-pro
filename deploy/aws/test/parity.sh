@@ -72,6 +72,57 @@ if [ "$(grep -A4 '^resource "aws_secretsmanager_secret_version" "workspace_token
 	echo "parity: the workspace-token-key secret in $tf has changed: an apply could replace the key of a deployment that exists" >&2
 	failed=1
 fi
+# ---- a change of the encryption key (../README.md). Off unless asked for, and
+# then: the key of before copied into a secret that is kept, the server and a
+# rekey task given it as the second key, and no value read by a command.
+awk '/^  KeyChange:/ { f = 1; print; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-change"
+awk '/^  EarlierKeySecret:/ { f = 1; print; next } f && /^$/ { exit } f' "$cfn" >"$work/cfn-earlier"
+awk '/^  RekeyTaskDefinition:/ { f = 1; print; next } f && /^  # ----/ { exit } f' "$cfn" >"$work/cfn-rekey"
+awk '/^resource "aws_secretsmanager_secret(_version)?" "earlier_key"/ { f = 1 } f { print } f && /^}/ { f = 0 }' "$tf" >"$work/tf-earlier"
+awk '/^resource "aws_ecs_task_definition" "rekey"/ { f = 1 } f { print } f && /^}/ { exit }' "$tf" >"$work/tf-rekey"
+# must FILE TEXT WHAT: FILE holds TEXT.
+must() {
+	if ! grep -qF -- "$2" "$1"; then
+		echo "parity: $3: no '$2'" >&2
+		failed=1
+	fi
+}
+must "$work/cfn-change" 'Default: "no"' "CloudFormation changes no key unasked"
+for v in 'key_changes 0' 'key_changing false'; do
+	awk -v n="${v% *}" '$0 == "variable \"" n "\" {" { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-change"
+	must "$work/tf-change" "default     = ${v#* }" "Terraform's ${v% *}"
+done
+# shellcheck disable=SC2016
+must "$work/cfn-earlier" 'SecretString: !Sub "{{resolve:secretsmanager:${WorkspaceTokenKeySecret}:SecretString}}"' "CloudFormation copies the key itself"
+must "$work/cfn-earlier" 'DeletionPolicy: Retain' "CloudFormation keeps the earlier key"
+must "$work/cfn-earlier" 'UpdateReplacePolicy: Retain' "CloudFormation keeps the earlier key"
+must "$work/tf-earlier" 'secret_string_wo         = ephemeral.aws_secretsmanager_secret_version.key[0].secret_string' "Terraform copies the key without keeping it in the state"
+must "$work/tf-earlier" 'secret_string_wo_version = 1' "Terraform writes each copy once"
+must "$work/tf-earlier" 'prevent_destroy = true' "Terraform keeps the earlier keys"
+must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }' "CloudFormation's second key is the earlier one"
+must "$tf" '[for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }]' "Terraform's second key is the earlier one"
+must "$tf" 'other_key_arns = var.key_changing ? [aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn] : []' "Terraform's second key only while changing"
+must "$work/cfn-rekey" 'EntryPoint: [/agentrq]' "CloudFormation's rekey task"
+must "$work/cfn-rekey" 'Command: [rekey]' "CloudFormation's rekey task"
+must "$work/tf-rekey" 'entryPoint  = ["/agentrq"]' "Terraform's rekey task"
+must "$work/tf-rekey" 'command     = ["rekey"]' "Terraform's rekey task"
+# The rekey task reaches the database as the server does, and has both keys.
+{
+	grep '^AGENTRQ_POSTGRES_' "$work/cfn-env"
+	printf '%s\n' AGENTRQ_SECRETS_ENCRYPTION_KEY AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY AGENTRQ_SQLITE_ENABLED ENV
+} | sort >"$work/rekey-want"
+{ grep -oE '\{ Name: [A-Z0-9_]+' "$work/cfn-rekey" || true; } | sed 's/.* //' | sort >"$work/rekey-has"
+if ! diff -u "$work/rekey-want" "$work/rekey-has" >&2; then
+	echo "parity: CloudFormation's rekey task has other variables than it needs (- needed, + has)" >&2
+	failed=1
+fi
+# Names and descriptions of AWS resources are plain ASCII: some services
+# refuse an em dash.
+if grep -n '—' "$cfn" terraform/*.tf >&2; then
+	echo "parity: an em dash in a template" >&2
+	failed=1
+fi
+
 for k in env sys; do
 	if [ ! -s "$work/cfn-$k" ]; then
 		echo "parity: found no $k in $cfn" >&2
