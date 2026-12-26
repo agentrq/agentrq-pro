@@ -1363,7 +1363,7 @@ say "wrote $DIR (database: $DB, profiles: $profiles)"
 standby_code() {
 	[ "$STANDBY" = yes ] && [ -n "$other" ] || return 0
 	if [ -z "$RENDER" ] && ! "$DIR/ctl.sh" can-rekey; then
-		say "this standby has both keys, but its image ($IMAGE) reads only one: it needs agentrq-pro v0.7.0 or later. Run this again with --image and such an image, and take the code it then ends with to the leader"
+		say "this standby has both keys, but its image ($IMAGE) could not be shown to read two, which takes agentrq-pro v0.7.0 or later (see above). Put that right, with --image if it is older, run this again, and take the code it then ends with to the leader"
 		return 0
 	fi
 	local sum

@@ -216,11 +216,22 @@ image() { kv "$DIR/.env" RP_PRO_IMAGE; }
 # has_rekey IMAGE: it can change a key. An older one takes any argument as
 # none, and starts a second server: so it is never asked to.
 has_rekey() {
-	local id rc=0
-	id=$(docker create "$1" </dev/null) || die "docker cannot make a container of $1"
+	local id rc=0 probe=${COMPOSE_PROJECT_NAME:-agentrq}-rekey-probe
+	# One that a run stopped here left behind: never started, only read.
+	docker rm "$probe" >/dev/null 2>&1 || true
+	id=$(docker create --name "$probe" "$1" </dev/null) || die "docker cannot make a container of $1"
 	docker cp "$id:/agentrq" - | grep -ac -- skip-unreadable >/dev/null || rc=$?
 	docker rm "$id" >/dev/null
 	return "$rc"
+}
+
+# on_image: the running server is on the image that a restart would take, so
+# that a change of key is never an upgrade as well.
+on_image() {
+	local running
+	running=$(docker inspect -f '{{.Image}}' "$(dc ps -q app </dev/null)") || die "docker cannot read the running server. Nothing was changed"
+	[ "$running" = "$(docker image inspect -f '{{.Id}}' "$(image)")" ] ||
+		die "the running server is not on the image in $DIR/.env: restart it on that one (agentrq-rp-pro up), then run rekey again. Nothing was changed"
 }
 
 # keep_old KEY: KEY in old-keys.env, once.
@@ -252,7 +263,7 @@ save() {
 
 # begin: what is checked before a change, then its new key saved.
 begin() {
-	local pro secrets key second other running
+	local pro secrets key second other
 	pro=$(<"$DIR/pro.env") secrets=$(<"$DIR/secrets.env")
 	key=$(key_of "$pro") || key=""
 	[ -n "$key" ] || die "pro.env has no single encryption key: run setup.sh"
@@ -266,18 +277,15 @@ begin() {
 	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: it needs agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image). Nothing was changed"
 	if [ -n "$other" ] && ! same "$other" "$key"; then
 		# A standby promoted during a change, or keys set by hand.
+		! healthy || on_image
 		say "there is a second key already: finishing the change to the first one"
 		old=$other new=$key
 	else
 		healthy || die "the server does not answer now, so its key is not changed (agentrq-rp-pro logs app). Nothing was changed"
 		server_keys "$key" "$other" ||
 			die "the running server does not have the key that is in pro.env: put the server's key back there and in secrets.env. Nothing was changed"
-		# rekey --check runs in the running server, and the restarts to come
-		# take the image in .env: the two are to be one, so that a change of
-		# key is never an upgrade as well.
-		running=$(docker inspect -f '{{.Image}}' "$(dc ps -q app </dev/null)") || die "docker cannot read the running server. Nothing was changed"
-		[ "$running" = "$(docker image inspect -f '{{.Id}}' "$(image)")" ] ||
-			die "the running server is not on the image in $DIR/.env: restart it on that one (agentrq-rp-pro up), then run rekey again. Nothing was changed"
+		# Before rekey --check, which runs in the running server.
+		on_image
 		count_keys || die "rekey --check failed (above). Nothing was changed"
 		[ "$BAD_N" = 0 ] || [ -n "$skip" ] ||
 			die "$BAD_N stored values cannot be read with the server's key now. agentrq-rp-pro rekey --skip-unreadable changes the rest and leaves them. Nothing was changed"
@@ -359,6 +367,8 @@ rekey() {
 		say "finishing the change of key begun earlier"
 		[ "$stage" = changed ] || has_rekey "$(image)" ||
 			die "the image in $DIR/.env cannot change a key: go to agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image), then run rekey again"
+		# A server that is down gets the image in .env: that may be the repair.
+		[ "$stage" = changed ] || ! healthy || on_image
 		# --skip-unreadable given now, for the runs after this one too.
 		save "$stage"
 	else

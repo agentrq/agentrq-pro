@@ -851,6 +851,9 @@ starts() {
 }
 case $1 in
 create)
+	# Its name is taken until it is removed.
+	[ ! -e "$FAKE/probe" ] || exit 1
+	: >"$FAKE/probe"
 	if [ -e "$FAKE/old-image" ]; then
 		echo older
 	else
@@ -858,7 +861,7 @@ create)
 	fi
 	;;
 cp) case $2 in older:*) echo 'an older agentrq' ;; *) echo 'rekey takes --check and --skip-unreadable alone' ;; esac ;;
-rm) ;;
+rm) /bin/rm -f "$FAKE/probe" ;;
 inspect) case $3 in *.Image*) echo sha256:running ;; *) cat "$FAKE/env" ;; esac ;;
 image) if [ -e "$FAKE/newer-pulled" ]; then echo sha256:newer; else echo sha256:running; fi ;;
 compose)
@@ -937,7 +940,8 @@ changed() {
 		[ ! -e "$D/rekey.state" ] && ! compgen -G "$D/*.tmp.*" >/dev/null &&
 		[ "$(file_key "$D/old-keys.env")" = "$1" ] && mode "$D/old-keys.env" 600 &&
 		mode "$D/secrets.env" 600 && mode "$D/pro.env" 600 &&
-		[ "$(file_key "$FAKE/env")" = "$new" ] && [ -z "$(file_other "$FAKE/env")" ]
+		[ "$(file_key "$FAKE/env")" = "$new" ] && [ -z "$(file_other "$FAKE/env")" ] &&
+		[ ! -e "$FAKE/probe" ]
 }
 # silent: neither what ctl.sh said nor what it ran has a key in it.
 silent() {
@@ -1064,6 +1068,35 @@ echo 2 >"$FAKE/unreadable"
 not_begun "values no key opens" "2 stored values cannot be read"
 ctl rekey --skip-unreadable || fail "rekey --skip-unreadable failed: $(cat "$FAKE/log")"
 check "rekey --skip-unreadable: the rest changed" changed "$first"
+# A change stopped before it reached the server is not finished by way of an
+# upgrade either.
+fresh resumed-upgrade "$T/kept"
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+touch "$FAKE/newer-pulled"
+if ctl rekey; then fail "rekey resumed, a server not on the image in .env: it did not refuse"; fi
+check "rekey resumed, a server not on the image in .env: refused" has "$FAKE/log" "restart it on that one"
+rm "$FAKE/newer-pulled"
+ctl rekey || fail "rekey resumed on its image failed: $(cat "$FAKE/log")"
+check "rekey resumed on its image: finished" changed "$first"
+# The helper in the AWS guide fails when its task did, or when there was none:
+# the old key comes off the server on its word.
+sed -n '/^rekey_task() {$/,/^}$/p' "$HERE/aws/README.md" >"$T/rekey_task.sh"
+# aws_task CODE FAILS: one call that goes well, then one whose task ends with
+# CODE, or whose aws subcommand FAILS.
+aws_task() {
+	# shellcheck disable=SC2016
+	bash -c 'aws() { case $2 in run-task) echo arn:task/abc ;; describe-tasks) [ "$2" = "$fails_at" ] || echo "$code_is" ;; esac; [ "$2" != "$fails_at" ]; }
+		. "$0"; code_is=0 fails_at=; rekey_task x >/dev/null || exit 9
+		code_is=$1 fails_at=$2; rekey_task x >/dev/null; [ $? = 0 ]' "$T/rekey_task.sh" "$1" "$2"
+}
+check "AWS guide: a task that ended well" aws_task 0 ""
+for at in "1 " "0 run-task" "0 wait" "0 describe-tasks"; do
+	rc=0
+	aws_task "${at% *}" "${at#* }" || rc=$?
+	check "AWS guide: exit code ${at% *}, ${at#* }: the helper fails" test "$rc" = 1
+done
 # --skip-unreadable stays with a change that stopped.
 fresh skip-kept
 echo 2 >"$FAKE/unreadable"

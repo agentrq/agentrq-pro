@@ -246,6 +246,7 @@ steady() { aws ecs wait services-stable --cluster "$cluster" --services "$servic
 # rekey_task '["rekey","--check"]': one task and what it said; it fails when the
 # task did
 rekey_task() {
+  local task code= # nothing left of an earlier call: no code, no success
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
     --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
