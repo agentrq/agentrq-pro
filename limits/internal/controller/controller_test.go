@@ -1,0 +1,139 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/entity"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
+)
+
+var (
+	ctx  = context.Background()
+	down = errors.New("down")
+	at   = time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+)
+
+type fake struct {
+	rows    []model.Limit
+	saved   []model.Limit
+	deleted []string
+	there   bool
+	err     error
+}
+
+func (f *fake) Defaults(context.Context) ([]model.Limit, error) { return f.rows, f.err }
+
+func (f *fake) SaveDefault(_ context.Context, l model.Limit) error {
+	f.saved = append(f.saved, l)
+	return f.err
+}
+
+func (f *fake) DeleteDefault(_ context.Context, kind string) (bool, error) {
+	f.deleted = append(f.deleted, kind)
+	return f.there, f.err
+}
+
+func newOn(f *fake) Controller {
+	return New(Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at },
+		Kinds: func() []limit.Kind {
+			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}}
+		}})
+}
+
+// logged is what do logs.
+func logged(t *testing.T, do func()) string {
+	t.Helper()
+	var out bytes.Buffer
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(&out)
+	defer func() { zlog.Logger = before }()
+	do()
+	return out.String()
+}
+
+// The kinds in the order they were registered, and of those that are set none
+// whose add-on is gone.
+func TestLimits(t *testing.T) {
+	f := &fake{rows: []model.Limit{{Kind: "gone", Value: 1}, {Kind: "machines", Value: model.Unlimited}, {Kind: "agents", Value: 3}}}
+	agents, machines := entity.Kind{Key: "agents", Label: "Active agents"}, entity.Kind{Key: "machines", Label: "Machines"}
+	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}}
+	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the limits are %+v, %v", got, err)
+	}
+	f.err = down
+	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
+		t.Errorf("not read: %v", err)
+	}
+}
+
+func TestSave(t *testing.T) {
+	for _, c := range []struct {
+		kind   string
+		value  entity.Value
+		stored int64
+		err    error
+	}{
+		{"agents", 0, 0, nil}, {"agents", entity.MaxValue, 1_000_000, nil}, {"machines", entity.Unlimited, -1, nil},
+		{"agents", entity.MaxValue + 1, 0, ErrValue}, {"agents", entity.Unknown, 0, ErrValue}, {"agents", entity.Default, 0, ErrDefault},
+		{"nothing", 3, 0, ErrNoKind}, {"agents", 3, 3, down},
+	} {
+		f := &fake{}
+		if c.err == down {
+			f.err = down
+		}
+		var err error
+		line := logged(t, func() { err = newOn(f).Save(ctx, c.kind, c.value) })
+		if !errors.Is(err, c.err) || err == nil != (c.err == nil) {
+			t.Errorf("%s to %d: %v, want %v", c.kind, c.value, err, c.err)
+		}
+		if tried := c.err == nil || c.err == down; tried != (len(f.saved) == 1) {
+			t.Errorf("%s to %d saved %+v", c.kind, c.value, f.saved)
+		} else if want := (model.Limit{ID: 5, CreatedAt: at, UpdatedAt: at, Kind: c.kind, Value: c.stored}); tried && f.saved[0] != want {
+			t.Errorf("saved %+v, want %+v", f.saved[0], want)
+		}
+		if strings.Contains(line, `"action":"admin.limit.save"`) != (c.err == nil) || c.err == nil && !strings.Contains(line, `"limit":"`+c.kind+`"`) {
+			t.Errorf("%s to %d is logged as %q", c.kind, c.value, line)
+		}
+	}
+}
+
+func TestDelete(t *testing.T) {
+	for _, c := range []struct {
+		kind  string
+		there bool
+		err   error
+	}{{"agents", true, nil}, {"agents", false, nil}, {"agents", false, down}, {"nothing", true, ErrNoKind}} {
+		f := &fake{there: c.there}
+		if c.err == down {
+			f.err = down
+		}
+		var err error
+		line := logged(t, func() { err = newOn(f).Delete(ctx, c.kind) })
+		if !errors.Is(err, c.err) || err == nil != (c.err == nil) || (len(f.deleted) == 1) == (c.err == ErrNoKind) {
+			t.Errorf("%+v: %v, asked for %q", c, err, f.deleted)
+		}
+		if strings.Contains(line, `"action":"admin.limit.delete"`) != (c.there && c.err == nil) {
+			t.Errorf("%+v is logged as %q", c, line)
+		}
+	}
+}
+
+func TestErrorsReadAsTheirText(t *testing.T) {
+	if ErrNoKind.Error() != "There is no such limit." {
+		t.Error(ErrNoKind.Error())
+	}
+}

@@ -1,0 +1,38 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// Agents are those starting or running on a machine, as the server's license
+// counts them. One that is away is not among them: it waits to be started
+// again, or its machine has not been heard from for half an hour. Neither is
+// refused as it comes back, for it was let start already.
+var Agents = limit.Kind{Key: "agents", Label: "Active agents", Free: "Stop one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+	return n, tx.Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, model.ActiveStatuses, model.SignInKind).Count(&n).Error
+}}
+
+// Machines are those connected to the account, online or not.
+var Machines = limit.Kind{Key: "machines", Label: "Machines", Free: "Remove one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+	return n, tx.Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
+}}
+
+// Hooks ask for a place for what the server makes, in its transaction. They
+// run while the add-on is off too, when every place is given.
+var Hooks = addon.Hooks{
+	AgentStarting: func(tx *gorm.DB, s addon.AgentSession) error { return limit.Take(tx, s.UserID, Agents) },
+	ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
+		if o.Type != addon.ObjectMachine {
+			return nil
+		}
+		return limit.Take(tx, o.UserID, Machines)
+	},
+}

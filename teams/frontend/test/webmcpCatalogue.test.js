@@ -23,7 +23,7 @@ const build = (api) => createToolCatalogue({
 
 describe('the catalogue with every add-on on', () => {
   it('has every add-on here, Teams before the one that builds on it', () => {
-    expect(addOns.map((a) => a.name)).toEqual(['teams', 'authn', 'authz', 'projects', 'webhook'])
+    expect(addOns.map((a) => a.name)).toEqual(['teams', 'authn', 'authz', 'limits', 'projects', 'webhook'])
   })
 
   const catalogue = build(recordingApi().stub)

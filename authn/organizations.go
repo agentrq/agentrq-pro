@@ -30,6 +30,13 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// HoldOrganization keeps everyone else who holds the organization that what
+// account makes belongs to waiting until tx ends, on every server on the
+// database. It is whether there is one.
+func HoldOrganization(tx *gorm.DB, account int64) (bool, error) {
+	return repository.HoldPersonal(tx, account)
+}
+
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
 	return repository.Organizations(db)

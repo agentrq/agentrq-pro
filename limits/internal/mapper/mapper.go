@@ -1,0 +1,90 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package mapper turns what one layer of the limits add-on holds into what
+// the next one takes.
+package mapper
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/entity"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq-pro/limits/internal/view"
+)
+
+// How the API writes a value that is no number.
+const (
+	unlimited      = "unlimited"
+	defaultOfKinds = "__DEFAULT__"
+)
+
+// ValueToEntity is the value an admin wrote; entity.Unknown for one that is
+// none.
+func ValueToEntity(s string) entity.Value {
+	switch s = strings.TrimSpace(s); s {
+	case unlimited:
+		return entity.Unlimited
+	case defaultOfKinds:
+		return entity.Default
+	}
+	// Digits alone: a sign or a point is no number of things.
+	if n, err := strconv.ParseUint(s, 10, 63); err == nil {
+		return entity.Value(n)
+	}
+	return entity.Unknown
+}
+
+// ValueToView is how the API writes v.
+func ValueToView(v entity.Value) string {
+	if v < 0 {
+		return unlimited
+	}
+	return strconv.FormatInt(int64(v), 10)
+}
+
+// SaveRequestToEntity is the value in a request to save one; false for a body
+// that is none.
+func SaveRequestToEntity(body []byte) (entity.Value, bool) {
+	var rq view.SaveDefaultRequest
+	if json.Unmarshal(body, &rq) != nil {
+		return entity.Unknown, false
+	}
+	return ValueToEntity(rq.Value), true
+}
+
+// ValueToModel is how v is stored.
+func ValueToModel(v entity.Value) int64 {
+	if v == entity.Unlimited {
+		return model.Unlimited
+	}
+	return int64(v)
+}
+
+// ValueToEntityFromModel is the system default a row holds. One that is no
+// number limits nothing, whatever a later release means by it.
+func ValueToEntityFromModel(v int64) entity.Value {
+	if v < 0 {
+		return entity.Unlimited
+	}
+	return entity.Value(v)
+}
+
+// KindToEntity is a kind without its count.
+func KindToEntity(k limit.Kind) entity.Kind { return entity.Kind{Key: k.Key, Label: k.Label} }
+
+// LimitsToView is the system defaults as the API answers them.
+func LimitsToView(l entity.Limits) view.DefaultsResponse {
+	out := view.DefaultsResponse{Defaults: make([]view.Limit, len(l.Set)), Kinds: make([]view.Kind, len(l.Kinds))}
+	for i, s := range l.Set {
+		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Label: s.Kind.Label, Value: ValueToView(s.Value)}
+	}
+	for i, k := range l.Kinds {
+		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label}
+	}
+	return out
+}
