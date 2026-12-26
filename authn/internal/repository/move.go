@@ -54,11 +54,18 @@ type (
 // Take moves the accounts into the add-on's table. ErrBothTables when people
 // are in both, as after an older release ran on accounts moved before.
 func (m Mover) Take() (Moved, error) {
-	return m.move(func(tx *gorm.DB, there bool, here, people int64) (Moved, error) {
-		switch {
-		case !there:
-			return Moved{}, nil
-		case here > 0:
+	return m.move(func(tx *gorm.DB) (Moved, error) {
+		// Every start asks. With nothing to move it locks no table: behind a
+		// long read, such as a backup, every sign-in would then wait too.
+		there, err := hasTable(tx, addon.AccountsTable)
+		if err != nil || !there {
+			return Moved{}, err
+		}
+		here, err := count(tx, there)
+		if err != nil {
+			return Moved{}, err
+		}
+		if here > 0 {
 			// Nobody but root, whose account is the same on every server:
 			// dropping the table loses nothing.
 			return Moved{DroppedEmpty: true}, tx.Exec("DROP TABLE " + addon.AccountsTable).Error
@@ -75,9 +82,14 @@ func (m Mover) Take() (Moved, error) {
 // the next start makes again: empty, so that it moves the accounts again.
 // ErrBothTables as for Take.
 func (m Mover) GiveBack() (Moved, error) {
-	return m.move(func(tx *gorm.DB, there bool, here, people int64) (Moved, error) {
-		if there && here == 0 {
-			return Moved{}, nil
+	return m.move(func(tx *gorm.DB) (Moved, error) {
+		there, err := hasTable(tx, addon.AccountsTable)
+		if err != nil {
+			return Moved{}, err
+		}
+		here, err := count(tx, there)
+		if err != nil || there && here == 0 {
+			return Moved{}, err
 		}
 		if !there {
 			if err := tx.Migrator().CreateTable(&model.ServerAccount{}); err != nil {
@@ -117,22 +129,16 @@ func rootMade(tx *gorm.DB) (time.Time, error) {
 	return root.CreatedAt, err
 }
 
-// move holds the accounts and has do move them, given whether the server's
-// table is there, how many accounts the add-on's has, and how many but root's
-// the server's has: never both. It starts over from a deadlock with an
-// instance of an older release.
-func (m Mover) move(do func(tx *gorm.DB, there bool, here, people int64) (Moved, error)) (Moved, error) {
+// move holds the accounts on this release's instances and has do move them.
+// It starts over from a deadlock with an instance of an older release.
+func (m Mover) move(do func(tx *gorm.DB) (Moved, error)) (Moved, error) {
 	for attempt := 1; ; attempt++ {
 		var out Moved
 		err := m.DB.Transaction(func(tx *gorm.DB) error {
-			there, here, people, err := m.hold(tx)
-			if err != nil {
-				return err
+			err := m.Lock(tx)
+			if err == nil {
+				out, err = do(tx)
 			}
-			if here > 0 && people > 0 {
-				return bothTables(tx, people)
-			}
-			out, err = do(tx, there, here, people)
 			return err
 		}, eachStatement(m.DB)...)
 		if err == nil {
@@ -144,14 +150,10 @@ func (m Mover) move(do func(tx *gorm.DB, there bool, here, people int64) (Moved,
 	}
 }
 
-// hold holds the accounts until tx ends, then counts them.
-func (m Mover) hold(tx *gorm.DB) (there bool, here, people int64, err error) {
-	if err = m.Lock(tx); err != nil {
-		return false, 0, 0, err
-	}
-	if there, err = hasTable(tx, addon.AccountsTable); err != nil {
-		return false, 0, 0, err
-	}
+// count holds both tables until tx ends, then counts the accounts in the
+// add-on's: ErrBothTables when the server's, which may not be there, has
+// people too.
+func count(tx *gorm.DB, there bool) (here int64, err error) {
 	if tx.Name() == "postgres" {
 		// An instance of a release before the server's lock does not take it:
 		// what it writes between the copy and the drop would be lost.
@@ -159,15 +161,21 @@ func (m Mover) hold(tx *gorm.DB) (there bool, here, people int64, err error) {
 		if there {
 			tables += ", " + addon.AccountsTable
 		}
-		if err = tx.Exec("LOCK TABLE " + tables + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
-			return false, 0, 0, err
+		if err := tx.Exec("LOCK TABLE " + tables + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+			return 0, err
 		}
 	}
-	if err = tx.Table(model.AccountsTable).Count(&here).Error; err != nil || !there {
-		return there, here, 0, err
+	if err := tx.Table(model.AccountsTable).Count(&here).Error; err != nil || !there {
+		return here, err
 	}
-	err = tx.Table(addon.AccountsTable).Where("id <> ?", addon.RootAccountID).Count(&people).Error
-	return there, here, people, err
+	var people int64
+	if err := tx.Table(addon.AccountsTable).Where("id <> ?", addon.RootAccountID).Count(&people).Error; err != nil {
+		return 0, err
+	}
+	if here > 0 && people > 0 {
+		return 0, bothTables(tx, people)
+	}
+	return here, nil
 }
 
 // moveRows copies every account but root's between the two tables, inside the

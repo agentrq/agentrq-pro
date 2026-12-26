@@ -45,10 +45,12 @@ The first start with the add-on on moves every account from the server's `users`
 
 ### Before the upgrade
 
-1. **Stop every instance** of the older release. One left running answers with errors after the move.
+1. **Stop every instance**, of the older release or of this one with the add-on off. One left running answers with errors after the move, so don't restart them one at a time.
 2. **Back up the database**: a copy of its files for SQLite, once the server is stopped, or `pg_dump` for Postgres.
 3. If anything of your own reads the `users` table, change it to read `addon_authn_users`.
 4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait.
+
+**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
 
 The log then says `moved the accounts to addon_authn_users`, with how many.
 
@@ -67,6 +69,8 @@ An older release looks for the accounts in `users`. **Started without this step,
      -v ./_storage:/_storage agentrq/agentrq-pro:<the new version>
    ```
 
+   The image with the proxy in it needs `--entrypoint /agentrq` too: see its guides for [one host](../deploy/README.md) and [AWS](../deploy/aws/README.md#updating).
+
    Without Docker:
 
    ```sh
@@ -80,7 +84,7 @@ When you upgrade again, the accounts move again. People's organizations are kept
 
 ### An older release ran after the move
 
-If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start**, as the same person may now have two accounts, and it changes nothing until you decide:
+If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, on the older release's accounts, and signs nobody new up.
 
 1. Stop every instance, and back up the database.
 2. See who signed in to the older release since, and whether they had an account before (`had_one` is then its id):

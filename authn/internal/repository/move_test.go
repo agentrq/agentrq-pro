@@ -530,6 +530,34 @@ func TestTakeWaitsForAnOlderInstance(t *testing.T) {
 	})
 }
 
+// A start with nothing to move waits for nobody who reads the accounts, such
+// as a backup: every sign-in would wait behind it.
+func TestALaterStartWaitsForNoReader(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		if s.db.Name() == "sqlite" {
+			t.Skip("SQLite has no table locks")
+		}
+		s.fillUsers(0)
+		_, err := s.mover().Take()
+		s.must(err)
+		reader, later := s.again(), s.again()
+		s.must(reader.db.Transaction(func(tx *gorm.DB) error {
+			var n int64
+			if err := tx.Model(&model.Account{}).Count(&n).Error; err != nil {
+				return err
+			}
+			started := make(chan error, 1)
+			go func() { _, err := later.mover().Take(); started <- err }()
+			select {
+			case err := <-started:
+				return err
+			case <-time.After(5 * time.Second):
+				return errors.New("the start waits for the reader")
+			}
+		}))
+	})
+}
+
 // A deadlock with an older instance is tried again, any other error is not.
 func TestTakeStartsOver(t *testing.T) {
 	for _, c := range []struct {

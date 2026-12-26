@@ -49,9 +49,13 @@
   one, which is how the next start tells that it ran. Both tables with people
   in them stop the start: the same person may have two accounts, and only the
   operator can say which stays. The README has the SQL, and a test runs it.
+  An add-on that is off runs nothing at a start, so the server then starts on
+  what the older release made, and `AccountCreated` refuses new people.
 - **The move holds two locks.** `Host.LockAccounts` holds out this release's
   instances, the table lock on Postgres those of an older one, which never
   heard of the first. A sign-up in between would be in the dropped table.
+  A start with nothing to move takes only the first: a table lock that waits
+  for a backup would have every sign-in wait behind it.
 - **It reads at READ COMMITTED on Postgres**, whatever the database's default:
   a snapshot taken before the wait for the locks misses what was written
   during it.
