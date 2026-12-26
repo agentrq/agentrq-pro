@@ -327,6 +327,8 @@ func leaveExpired(tx *gorm.DB, iss projectmodel.Issue) error {
 	if err != nil {
 		return err
 	}
+	// Its open page lists the task.
+	TouchIssue(tx.Statement.Context, iss.ID)
 	cur, _ := currentIssueTask(ts)
 	if cur.ID == iss.TaskID {
 		return nil

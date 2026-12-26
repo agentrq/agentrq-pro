@@ -271,7 +271,8 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// A server that stops waits for the step in progress, not longer than it can.
+// A server that stops waits for the step in progress for a while, also when
+// its own time is up already.
 func TestStopWaitsForTheStep(t *testing.T) {
 	o, begun, goOn := newOld(), make(chan struct{}), make(chan struct{})
 	o.at["delete 7 after 0"] = func() { close(begun); <-goOn }
@@ -286,11 +287,11 @@ func TestStopWaitsForTheStep(t *testing.T) {
 	must(d.Start(until), nil)
 	<-begun
 	stop()
-	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
-	must(d.Stop(short), context.DeadlineExceeded)
-	close(goOn)
-	must(d.Stop(ctx), nil)
+	d.Grace = 20 * time.Millisecond
+	must(d.Stop(until), context.DeadlineExceeded)
+	d.Grace = time.Minute
+	time.AfterFunc(20*time.Millisecond, func() { close(goOn) })
+	must(d.Stop(until), nil)
 	if len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
 		t.Errorf("left %v", o.tasks)
 	}
@@ -313,7 +314,7 @@ func TestPreview(t *testing.T) {
 		{"data", 0, now, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, now, nil, entity.Preview{}, ErrValue}, {"agents", 3, now, nil, entity.Preview{}, ErrNoKind},
 	} {
 		o := newOld()
-		o.rows = []model.Limit{{Kind: "data", Value: c.now, UpdatedAt: at}}
+		o.rows = []model.Limit{{Kind: "data", Value: c.now, UpdatedAt: at.Add(-day)}}
 		o.fail["count 8"] = c.fail
 		got, err := o.data().Preview(ctx, c.kind, c.value)
 		if got != c.want || !errors.Is(err, c.err) || err == nil != (c.err == nil) {
@@ -323,7 +324,14 @@ func TestPreview(t *testing.T) {
 			t.Errorf("a preview did %q", o.ops)
 		}
 	}
+	// A number that is not a day old has deleted nothing yet: one to correct
+	// it is counted too, longer or not.
 	o := newOld()
+	o.rows = []model.Limit{{Kind: "data", Value: 3, UpdatedAt: at.Add(time.Second - day)}}
+	if got, err := o.data().Preview(ctx, "data", 30); err != nil || got != (entity.Preview{Shorter: true, Tasks: 4, All: true}) {
+		t.Errorf("30 days instead of a slip: %+v, %v", got, err)
+	}
+	o = newOld()
 	o.err = down
 	if _, err := o.data().Preview(ctx, "data", 90); !errors.Is(err, down) {
 		t.Errorf("the time now is not read: %v", err)

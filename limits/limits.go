@@ -63,7 +63,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	c := controller.New(controller.Params{Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now})
 	data := controller.NewData(controller.DataParams{
 		Repository: repo, Count: h.CountFinishedTasks, Delete: h.DeleteFinishedTasks, NextID: h.NextID, Now: time.Now,
-		Every: 5 * time.Minute, Pause: 200 * time.Millisecond, Patience: 5 * time.Second,
+		Every: 5 * time.Minute, Pause: 200 * time.Millisecond, Patience: 5 * time.Second, Grace: 5 * time.Second,
 	})
 	limit.Keep(repository.Place)
 	return addon.Parts{

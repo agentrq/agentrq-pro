@@ -558,11 +558,16 @@ func TestExpiredTasksLeaveTheirIssueAsItIs(t *testing.T) {
 		g.status(t, ctx, old.ID, "rejected", 3)
 		g.mustWorkOn(t, ctx, other.ID, pjBackend, pjAlice)
 		want = g.now(t, other.ID)
+		g.r.told.take()
 		if err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, old.ID, pjAlice); err != nil {
 			t.Fatal(err)
 		}
 		if got := g.now(t, other.ID); !reflect.DeepEqual(got, want) {
 			t.Errorf("the issue is %+v, want %+v", got, want)
+		}
+		// Its open page lists the task, though.
+		if ids, _ := g.r.told.take(); !slices.Equal(ids, []int64{other.ID}) {
+			t.Errorf("told of %v", ids)
 		}
 		// Its tasks cannot be read: the task stays too.
 		if err := leaveExpired(g.db.Table("nothing"), want); err == nil {

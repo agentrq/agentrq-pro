@@ -44,8 +44,9 @@ type (
 		// Every is how often a server looks whether the job is due, and Pause
 		// how long it waits after a step, so that others get their turn.
 		Every, Pause time.Duration
-		// Patience is how long an admin waits for a count.
-		Patience time.Duration
+		// Patience is how long an admin waits for a count, and Grace a server
+		// that stops for the step in progress.
+		Patience, Grace time.Duration
 	}
 
 	// Data deletes the finished tasks that nobody touched for longer than the
@@ -80,9 +81,12 @@ func (d *Data) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop waits within ctx for the step in progress: a task half deleted would
-// leave its files behind.
+// Stop waits for the step in progress: a task half deleted would leave its
+// files behind. It has time of its own, as the requests before it may have used
+// up ctx's.
 func (d *Data) Stop(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.Grace)
+	defer cancel()
 	select {
 	case <-d.done:
 		return nil
@@ -252,7 +256,9 @@ func (d *Data) Preview(ctx context.Context, kind string, v entity.Value) (entity
 	if err := valid(repository.Data, v); err != nil || v == entity.Unlimited {
 		return entity.Preview{}, err
 	}
-	if now, _, err := d.days(ctx); err != nil || now > 0 && int64(v) >= now {
+	// One that does not count yet has deleted nothing: what corrects it is asked
+	// about like a first one.
+	if now, due, err := d.days(ctx); err != nil || due && int64(v) >= now {
 		return entity.Preview{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.Patience)

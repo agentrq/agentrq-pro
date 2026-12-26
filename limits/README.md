@@ -59,6 +59,6 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 | `GET /admin/v1/addons/limits/defaults` | The limits that are set, and everything that can have one. |
 | `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
-| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time now. `all` is false when there are more than it could count in 5 seconds. |
+| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. |
 
 Each change is in the audit log, as `admin.limit.save` or `admin.limit.delete`, with the admin who made it.
