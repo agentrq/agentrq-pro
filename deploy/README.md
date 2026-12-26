@@ -40,7 +40,8 @@ Terraform module ([aws/README.md](aws/README.md)).
   there. MinIO is used only in this kit's tests.
 - An **agentrq-rp licence key** (`--licence-key-file`). The proxy refuses to
   start without one. agentrq-pro's own licence key is optional
-  (`--pro-licence-key-file` with `--pro-licence-edition`).
+  (`--pro-licence-key-file` with `--pro-licence-edition`), but a new server
+  lets only root sign in without it ([The new sign-in](#the-new-sign-in)).
 
 ## One server
 
@@ -85,6 +86,22 @@ To let people sign in with Google, GitHub or your own provider, turn on
 
 Run setup.sh again to change an answer. Your earlier answers and the
 secrets it made are kept, on the volume.
+
+## The new sign-in
+
+A new server is set up with `AGENTRQ_AUTHN_ENABLED=true`, which turns on
+agentrq-pro's [sign-in add-on](../docs/SIGN-IN-UPGRADE.md) at every start, in
+the releases that have it. **It needs a license key** (`--pro-licence-key-file`,
+or the admin's License tab, then a restart): without one, only root can sign
+in. `--sign-in no` leaves it to the admin page.
+
+**A server set up before is left as it is.** Its first start with the add-on
+moves every account, so back up the database first and read the
+[upgrade guide](../docs/SIGN-IN-UPGRADE.md), then:
+
+```sh
+sudo ./setup.sh --yes --no-upgrade --sign-in yes
+```
 
 ## A hot standby
 

@@ -37,6 +37,15 @@
 #                              another only where hosts share a kernel (tests)
 #   --mount M                  where it is mounted (default /srv/agentrq-rp-pro)
 #
+# The new sign-in (agentrq-pro's sign-in add-on, docs/SIGN-IN-UPGRADE.md):
+#   --sign-in yes|no           AGENTRQ_AUTHN_ENABLED=true turns it on at every
+#                              start; without it the admin page decides. A new
+#                              server gets it. One set up before keeps what it
+#                              has until you say yes: back up the database
+#                              first, as its first start moves every account.
+#                              It needs a license key: without one, only root
+#                              can sign in.
+#
 # The host, as for any server that holds many open connections:
 #   --nofile N                 open files per container (default 262144); Docker
 #                              and containerd get the same limit
@@ -112,7 +121,7 @@ die() {
 
 # ---- options
 
-KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount"
+KNOWN="domain licence-key-file pro-licence-key-file pro-licence-edition s3-endpoint s3-region s3-bucket s3-access-key-file s3-secret-key-file s3-path-style s3-public-url admin-email acme-directory acme-ca-certs region region-home db addr follower-addr leader join-bundle-file postgres-host postgres-port postgres-user postgres-password-file postgres-db postgres-tls postgres-ca-file import-secrets image public-bind render volume-file volume-size volume-device volume-name unlock nofile tuning operator firewall mount sign-in"
 declare -A OPT=()
 YES=no START=yes UPGRADE=yes
 while [ $# -gt 0 ]; do
@@ -503,6 +512,71 @@ if [ "$DB" = external ] && [ "$PG_TLS" = verify-full ] && [ -z "$PG_CA_SRC" ] &&
 fi
 [ -z "$PG_CA_SRC" ] || is_file "$PG_CA_SRC" || die "--postgres-ca-file: $PG_CA_SRC $(is_file_why)"
 
+# ---- the new sign-in
+#
+# AGENTRQ_AUTHN_ENABLED=true turns agentrq-pro's sign-in add-on on at every
+# start; without it the admin page decides. A new server gets it. The first
+# start with it moves every account, which is to be backed up first, and
+# without a license key only root can sign in: so a server set up before never
+# gets it without a yes.
+
+# The server's database as it is, to be kept before the accounts move.
+backup_first() {
+	local db=postgres
+	case $DB in
+	external)
+		say "  a snapshot, or pg_dump, of the database $PG_DB on $PG_HOST"
+		return
+		;;
+	follower)
+		if [ "$(saved PROMOTED)" != yes ]; then
+			say "  on the leader, whose database this is (docs/SIGN-IN-UPGRADE.md)"
+			return
+		fi
+		# Promoted, it is the leader, under its own service's name.
+		db=postgres-follower
+		;;
+	esac
+	say "  sudo sh -c 'umask 077; docker compose --project-directory $DIR exec -T $db pg_dump -U agentrq -Fc agentrq >$MOUNT/before-sign-in-\$(date +%F-%H%M).dump'"
+}
+
+# Set up before: this folder's answers, a leader's bundle, or the secrets of a
+# database that exists.
+SET_UP_BEFORE=no
+if [ -f "$SAVED" ] || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
+HAD_SIGN_IN=no
+# A line put in by hand may be quoted, or have a comment after it, which compose
+# takes off.
+line=$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)
+line=${line%%[[:space:]]#*}
+case ${line//[$' \t\r\'"']/} in
+1 | t | T | true | TRUE | True) HAD_SIGN_IN=yes ;;
+esac
+
+# The flag; else the leader's answer, yes or no, as there is one database; else
+# the last answer; else the line someone put in pro.env.
+SIGN_IN=$(opt sign-in)
+[ -n "$SIGN_IN" ] || SIGN_IN=$(from_bundle SIGN_IN)
+[ -n "$SIGN_IN" ] || SIGN_IN=$(saved SIGN_IN)
+if [ -z "$SIGN_IN" ] && [ "$HAD_SIGN_IN" = yes ]; then SIGN_IN=yes; fi
+[ -n "$SIGN_IN" ] || [ "$SET_UP_BEFORE" = yes ] || SIGN_IN=yes
+if [ -z "$SIGN_IN" ]; then
+	say "sign-in: this server was set up without the new sign-in (AGENTRQ_AUTHN_ENABLED)."
+	say "Its first start with it moves every account, so back up the database first:"
+	backup_first
+	say "It needs a license key: without one, only root can sign in. A key set on"
+	say "/admin, License, counts. Read docs/SIGN-IN-UPGRADE.md before you say yes."
+	if interactive; then
+		read -r -p "Is the database backed up, and the new sign-in to be turned on (yes, no; Enter: not now): " SIGN_IN
+		case $SIGN_IN in
+		[Yy] | [Yy][Ee][Ss]) SIGN_IN=yes ;;
+		[Nn] | [Nn][Oo]) SIGN_IN=no ;;
+		esac
+	fi
+	[ -n "$SIGN_IN" ] || say "sign-in: left as it is. To turn it on later: setup.sh --sign-in yes"
+fi
+[ -z "$SIGN_IN" ] || is_yesno "$SIGN_IN" || die "--sign-in: $SIGN_IN $(is_yesno_why)"
+
 # ---- the encrypted volume, the first time
 
 # libdevmapper makes the /dev/mapper nodes itself when no udev can: none
@@ -830,6 +904,11 @@ if interactive; then
 		fi
 		echo "  Open files:     $NOFILE per container"
 		echo "  Docker group:   ${OPERATOR:-nobody added}"
+		if [ "$SIGN_IN" = yes ]; then
+			echo "  Sign-in:        the new one, on at every start"
+		else
+			echo "  Sign-in:        as the admin page has it"
+		fi
 		echo "  Tuning:         $TUNING"
 		if [ "$FIREWALL" = yes ]; then
 			echo "  Firewall:       ufw on; in: $(firewall_rules | cut -d'|' -f1 | paste -sd' ' -)"
@@ -868,7 +947,7 @@ chmod 0755 "$DIR" "$DIR/pg"
 
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
-	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
+	for k in DB DOMAIN REGION REGION_HOME IMAGE PUBLIC_BIND NOFILE TUNING OPERATOR FIREWALL S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH_STYLE S3_PUBLIC_URL ADMIN_EMAIL ACME_DIRECTORY PRO_LICENCE_EDITION SIGN_IN ADDR FOLLOWER_ADDR LEADER PG_HOST PG_PORT PG_USER PG_DB PG_TLS; do
 		envline "$k" "${!k}"
 	done
 	[ "$(saved PROMOTED)" != yes ] || envline PROMOTED yes
@@ -996,6 +1075,7 @@ pg_host=db pg_port=5432
 	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[WORKSPACE_TOKEN_KEY]}"
 	envline AGENTRQ_AUTH_ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"
 	envline AGENTRQ_AUTH_ROOT_LOGIN_ENABLED true
+	[ "$SIGN_IN" != yes ] || envline AGENTRQ_AUTHN_ENABLED true
 	envline AGENTRQ_PROMETHEUS_ENABLED true
 	envline AGENTRQ_SQLITE_ENABLED false
 	envline AGENTRQ_POSTGRES_ENABLED true
@@ -1071,6 +1151,15 @@ fi
 rm -rf "$DIR/pgbouncer"
 
 say "wrote $DIR (database: $DB, profiles: $profiles)"
+if [ "$SIGN_IN" = yes ] && [ "$HAD_SIGN_IN" = no ]; then
+	if [ "$SET_UP_BEFORE" = yes ]; then
+		say "sign-in: turned on (AGENTRQ_AUTHN_ENABLED=true). The first start of a version that has it moves every account: the database is to be backed up before it"
+	fi
+	[ -n "${SEC[PRO_LICENCE_KEY]}" ] ||
+		say "sign-in: it needs a license key: until the server has one (--pro-licence-key-file, or /admin, License, then a restart), only root can sign in"
+elif [ "$SIGN_IN" = no ] && [ "$HAD_SIGN_IN" = yes ]; then
+	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, only root can sign in while the add-on is off"
+fi
 if [ -n "$RENDER" ]; then
 	rm -f "$RENDER/host/firewall.rules"
 	firewall

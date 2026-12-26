@@ -25,6 +25,20 @@ grep -oE 'Namespace: [a-z0-9_.]+, Value: "[^"]*"' "$cfn" | sed 's/Namespace: \(.
 grep -oE 'namespace = "[a-z0-9_.]+", value = "[^"]*"' "$tf" | sed 's/namespace = "\(.*\)", value = "\(.*\)"/\1=\2/' | sort >"$work/tf-sys"
 
 failed=0
+# The new sign-in: both can turn it on, and neither assumes an answer, so an
+# existing deployment is never turned on unasked.
+if ! grep -q '{ Name: AGENTRQ_AUTHN_ENABLED, Value: "true" }' "$cfn" ||
+	! grep -q '{ name = "AGENTRQ_AUTHN_ENABLED", value = "true" }' "$tf"; then
+	echo 'parity: both must be able to set AGENTRQ_AUTHN_ENABLED to "true"' >&2
+	failed=1
+fi
+awk '/^  SignInEnabled:/ { f = 1; print; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-signin"
+awk '/^variable "sign_in_enabled"/ { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-signin"
+if [ ! -s "$work/cfn-signin" ] || [ ! -s "$work/tf-signin" ] ||
+	grep -qE '^ *(Default:|default *=)' "$work/cfn-signin" "$work/tf-signin"; then
+	echo "parity: SignInEnabled and sign_in_enabled must both be there, with no default" >&2
+	failed=1
+fi
 for k in env sys; do
 	if [ ! -s "$work/cfn-$k" ]; then
 		echo "parity: found no $k in $cfn" >&2

@@ -12,7 +12,7 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Deployment }
-        Parameters: [Domain, AdminEmail, Image, RpLicenseKey, ProLicenseKey, ProLicenseEdition]
+        Parameters: [Domain, AdminEmail, Image, RpLicenseKey, ProLicenseKey, ProLicenseEdition, SignInEnabled]
       - Label: { default: Network }
         Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId]
       - Label: { default: Sizes }
@@ -49,6 +49,16 @@ Parameters:
     Type: String
     Default: ""
     Description: The edition of agentrq-pro's licence key, with ProLicenseKey.
+  # No default: a stack from an earlier template is never turned on unasked.
+  SignInEnabled:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Description: >-
+      The new sign-in (AGENTRQ_AUTHN_ENABLED). true for a new stack. Updating an
+      existing one, set false with the new template and image, and true only in a
+      later update (docs/SIGN-IN-UPGRADE.md): it moves every account. It needs a
+      license key, without which only root can sign in. Keep it true once the
+      accounts have moved.
   VpcId:
     Type: AWS::EC2::VPC::Id
   PublicSubnetIds:
@@ -105,6 +115,7 @@ Conditions:
   HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
   HasProEdition: !Not [!Equals [!Ref ProLicenseEdition, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
+  SignInOn: !Equals [!Ref SignInEnabled, "true"]
 
 Resources:
   # ---- one key for everything at rest: the bucket, the database, the
@@ -448,7 +459,9 @@ Resources:
             Interval: 10
             Timeout: 5
             Retries: 3
-            StartPeriod: 120
+            # The longest ECS allows: an upgrade's first start may move
+            # every account before it answers.
+            StartPeriod: 300
           Ulimits:
             - { Name: nofile, SoftLimit: 1048576, HardLimit: 1048576 }
           # The deploy kit's tuning.yaml: many long-lived connections, and a
@@ -496,6 +509,10 @@ Resources:
             - !If
               - HasProEdition
               - { Name: AGENTRQ_LICENSE_EDITION, Value: !Ref ProLicenseEdition }
+              - !Ref AWS::NoValue
+            - !If
+              - SignInOn
+              - { Name: AGENTRQ_AUTHN_ENABLED, Value: "true" }
               - !Ref AWS::NoValue
           Secrets:
             - { Name: AGENTRQ_RP_LICENSE_KEY, ValueFrom: !Ref RpLicenseSecret }
@@ -592,7 +609,7 @@ Resources:
         MinimumHealthyPercent: 0
         MaximumPercent: 100
         DeploymentCircuitBreaker: { Enable: true, Rollback: true }
-      HealthCheckGracePeriodSeconds: 300
+      HealthCheckGracePeriodSeconds: 360
       EnableExecuteCommand: false
       PropagateTags: SERVICE
       NetworkConfiguration:

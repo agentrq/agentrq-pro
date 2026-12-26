@@ -59,7 +59,9 @@ DNS must point at the load balancer before it can be issued.
 - A **domain**. With a Route 53 hosted zone the stack creates `app.<domain>`
   and `mcp.<domain>`; otherwise point both at the load balancer's DNS name.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
-  you have one.
+  you have one. **With the sign-in setting `true`, people other than root need
+  it to sign in**: give it here, or set it on the admin's License tab and
+  start a new task.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
 task runs exactly what you checked. Copy it into your own ECR if you prefer:
@@ -69,6 +71,16 @@ cosign verify docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/agentrq/agentrq-(rp/\.github/workflows/docker\.yml@refs/tags/v.+|pro/\.github/workflows/release\.yml@refs/heads/main)$'
 ```
+
+## The sign-in setting
+
+`SignInEnabled` (`sign_in_enabled`) turns on agentrq-pro's sign-in add-on, and
+has no default. A new deployment sets it `true`. **Updating an existing one,
+set it `false` with the new template and image, and `true` only in a later
+deploy**, after an RDS snapshot: its first start moves every account, and ECS
+must not be able to roll back to an older image across it. Read the
+[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
+need agentrq-pro's license key to sign in with it.
 
 ## CloudFormation
 
@@ -81,6 +93,7 @@ aws cloudformation deploy \
     Domain=agentrq.example.com AdminEmail=admin@example.com \
     Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
     RpLicenseKey="$(cat agentrq-rp.key)" \
+    SignInEnabled=true \
     VpcId=vpc-... PublicSubnetIds=subnet-a,subnet-b PrivateSubnetIds=subnet-c,subnet-d \
     HostedZoneId=Z...
 ```
@@ -98,6 +111,8 @@ module "agentrq" {
   admin_email    = "admin@example.com"
   image          = "docker.io/agentrq/agentrq-rp-pro@sha256:<digest>"
   rp_licence_key = var.rp_licence_key # ephemeral
+
+  sign_in_enabled = true # an existing deployment: see "The sign-in setting"
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]

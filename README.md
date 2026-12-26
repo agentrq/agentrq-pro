@@ -34,6 +34,9 @@ admin turns it on, in its block on the admin config page, and takes effect at
 the next start. One the license does not cover stays off, the server starts
 without it, and its log says why.
 
+Upgrading a server to the release with the new sign-in: back up the database
+and read [the upgrade guide](docs/SIGN-IN-UPGRADE.md) first.
+
 To run several instances as one server, behind the cluster proxy, see
 [Cluster mode](docs/CLUSTER-MODE.md).
 

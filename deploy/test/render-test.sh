@@ -46,6 +46,31 @@ compose_ok() {
 	docker compose version >/dev/null 2>&1 || return 0
 	(cd "$1" && docker compose config -q)
 }
+# sign_in_on DIR, sign_in_off DIR: what agentrq-pro's container is given.
+app_config() { (cd "$1" && docker compose --profile app config app); }
+sign_in_on() {
+	grep -qx 'AGENTRQ_AUTHN_ENABLED=true' "$1/pro.env" || return 1
+	docker compose version >/dev/null 2>&1 || return 0
+	local c
+	c=$(app_config "$1") && grep -q '^ *AGENTRQ_AUTHN_ENABLED: "true"$' <<<"$c"
+}
+sign_in_off() {
+	! grep -q AGENTRQ_AUTHN "$1/pro.env" || return 1
+	docker compose version >/dev/null 2>&1 || return 0
+	local c
+	c=$(app_config "$1") && ! grep -q AGENTRQ_AUTHN <<<"$c"
+}
+line_of() { grep -n -m1 -- "$1" <<<"$2" | cut -d: -f1; }
+# before FIRST SECOND TEXT: TEXT says FIRST on an earlier line than SECOND.
+before() {
+	local a b
+	a=$(line_of "$1" "$3") && b=$(line_of "$2" "$3") && [ "$a" -lt "$b" ]
+}
+# as_current_release DIR: the files as a kit before the new sign-in wrote them.
+as_current_release() {
+	sed -i '/^SIGN_IN=/d' "$1/setup.env"
+	sed -i '/^AGENTRQ_AUTHN_ENABLED=/d' "$1/pro.env"
+}
 
 printf 'licence-key-for-tests\n' >"$T/licence.key"
 printf 'AKIATEST\n' >"$T/s3-ak"
@@ -58,8 +83,13 @@ common=(--yes --domain example.test --licence-key-file "$T/licence.key"
 
 # ---- a leader alone
 R=$T/leader
-"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "leader: setup.sh failed"
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>"$T/leader.log" || fail "leader: setup.sh failed"
 D=$R/deploy
+check "leader: a new server has the new sign-in on" sign_in_on "$D"
+check "leader: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = yes
+check "leader: told it needs a license key" has "$T/leader.log" 'sign-in: it needs a license key'
+check "leader: nothing to back up on a new server" hasnt "$T/leader.log" 'back.* up'
+check "leader: the renewer is not given it" hasnt "$D/cert.env" AGENTRQ_AUTHN
 check "leader: profiles leader,app" test "$(kv "$D/.env" COMPOSE_PROFILES)" = leader,app
 check "leader: compose.yaml with the container's tuning" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:tuning.yaml
 check "leader: no db-publish.yaml" test ! -e "$D/db-publish.yaml"
@@ -121,6 +151,7 @@ crt1=$(cat "$D/pg/server.crt")
 check "leader again: the secrets kept" test "$(cat "$D/secrets.env")" = "$secrets1"
 check "leader again: the certificate kept" test "$(cat "$D/pg/server.crt")" = "$crt1"
 check "leader again: the answers kept" test "$(kv "$D/setup.env" DOMAIN)" = example.test
+check "leader again: the new sign-in kept" sign_in_on "$D"
 check "leader again: the tuning kept" test -s "$D/tuning.yaml"
 prev1=$(cat "$R/host/tuning.previous")
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "leader: a third run failed"
@@ -141,8 +172,10 @@ check "leader: the firewall stays off" test "$(kv "$D/setup.env" FIREWALL)" = no
 R=$T/leader2
 "$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.12 --addr 10.0.0.11 --nofile 524288 \
 	--acme-directory https://pebble.test/dir --acme-ca-certs "$T/ca.crt" --s3-path-style on \
-	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>&1 || fail "leader2: setup.sh failed"
+	--pro-licence-key-file "$T/s3-ak" --pro-licence-edition business </dev/null >/dev/null 2>"$T/leader2.log" || fail "leader2: setup.sh failed"
 D=$R/deploy
+check "leader2: the new sign-in on" sign_in_on "$D"
+check "leader2: with a license key, none is asked for" hasnt "$T/leader2.log" 'it needs a license key'
 check "leader2: db-publish.yaml added" test "$(kv "$D/.env" COMPOSE_FILE)" = compose.yaml:db-publish.yaml:tuning.yaml
 check "leader2: its open files" test "$(kv "$D/.env" NOFILE)" = 524288
 check "leader2: compose gives the container that limit" bash -c "cd '$D' && docker compose version >/dev/null 2>&1 || exit 0; docker compose config | grep -A2 'nofile:' | grep -q 'soft: 524288'"
@@ -174,6 +207,7 @@ check "follower: its entrypoint" test -s "$D/pg/follower-entrypoint.sh"
 check "follower: never published" test ! -e "$D/db-publish.yaml"
 check "follower: its own open files, not the leader's" test "$(kv "$D/.env" NOFILE)" = 262144
 check "follower: compose reads it" compose_ok "$D"
+check "follower: the leader's new sign-in" sign_in_on "$D"
 refuses "follower: promote is not the leader's" "promote is a follower's" "$T/leader/deploy/ctl.sh" promote
 
 # ---- an external database
@@ -241,7 +275,109 @@ check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
 
+# ---- a server set up by the current release, run again: it is told to back
+# up and keeps its settings until it says yes.
+R=$T/old
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old: setup.sh failed"
+as_current_release "$D"
+pro_env1=$(cat "$D/pro.env")
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a second run failed"
+check "old: the new sign-in not added without a yes" sign_in_off "$D"
+check "old: every other setting as it was" test "$(cat "$D/pro.env")" = "$pro_env1"
+check "old: told to back up the database first" has "$T/old.log" 'back up the database first'
+check "old: and how, on the volume, for its owner alone" has "$T/old.log" "umask 077; docker compose --project-directory $D exec -T postgres pg_dump -U agentrq -Fc agentrq >$R/before-sign-in-\$(date +%F-%H%M).dump"
+check "old: told about the license key" has "$T/old.log" 'without one, only root can sign in'
+check "old: and how to turn it on" has "$T/old.log" 'setup.sh --sign-in yes'
+check "old: nothing remembered, so it is told again" test -z "$(kv "$D/setup.env" SIGN_IN)"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a third run failed"
+check "old: told again" has "$T/old.log" 'back up the database first'
+"$SETUP" --render "$R" --yes --sign-in yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: --sign-in yes failed"
+check "old --sign-in yes: on" sign_in_on "$D"
+check "old --sign-in yes: said, with the backup" has "$T/old.log" 'turned on (AGENTRQ_AUTHN_ENABLED=true).*backed up before'
+check "old --sign-in yes: the license key" has "$T/old.log" 'sign-in: it needs a license key'
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a run after --sign-in yes failed"
+check "old, then again: on, and nothing more to say" bash -c "! grep -q 'sign-in:' '$T/old.log'"
+check "old, then again: still on" sign_in_on "$D"
+"$SETUP" --render "$R" --yes --sign-in no </dev/null >/dev/null 2>"$T/old.log" || fail "old: --sign-in no failed"
+check "old --sign-in no: the line gone" sign_in_off "$D"
+check "old --sign-in no: warned" has "$T/old.log" 'only root can sign in while the add-on is off'
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old: a run after --sign-in no failed"
+check "old, after no: remembered, and not told again" bash -c "! grep -q 'sign-in:' '$T/old.log' && [ \"\$(grep '^SIGN_IN=' '$D/setup.env')\" = SIGN_IN=no ]"
+
+# The line, put into pro.env by hand, stays.
+R=$T/old-by-hand
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-by-hand: setup.sh failed"
+as_current_release "$D"
+echo 'AGENTRQ_AUTHN_ENABLED="true" # turned on by hand' >>"$D/pro.env"
+echo AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true >>"$D/pro.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-by-hand: a second run failed"
+check "old, the line added by hand: kept" sign_in_on "$D"
+check "old, the line added by hand: not told to add it" bash -c "! grep -q 'sign-in:' '$T/old.log'"
+check "a restore line left in pro.env is removed" hasnt "$D/pro.env" AGENTRQ_AUTHN_RESTORE_ACCOUNTS
+
+# At a terminal: asked after it is told to back up. Enter leaves it as it is.
+R=$T/old-asked
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-asked: setup.sh failed"
+as_current_release "$D"
+# Every answer with a default is a flag; Enter for the five that may be empty,
+# then the sign-in question, then "Go on?".
+asked="$SETUP --render $R --db leader --domain example.test --image img --public-bind 0.0.0.0 --nofile 262144 --tuning yes --firewall yes --s3-endpoint https://s3.test --s3-region r --s3-bucket b --s3-path-style off --admin-email a@example.test --acme-directory https://ca.test/dir"
+out=$(printf '\n\n\n\n\n\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, Enter: not turned on" sign_in_off "$D"
+check "old, asked, Enter: not remembered" test -z "$(kv "$D/setup.env" SIGN_IN)"
+check "old, asked: told to back up before the question" before "back up the database first" "Is the database backed up" "$out"
+out=$(printf '\n\n\n\n\ny\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, y: turned on" sign_in_on "$D"
+as_current_release "$D"
+out=$(printf '\n\n\n\n\nNo\ny\n' | script -qec "$asked" /dev/null) || true
+check "old, asked, No: remembered" test "$(kv "$D/setup.env" SIGN_IN)" = no
+
+# A follower of a leader without it gets none; with the leader's yes it does,
+# whatever it answered before.
+R=$T/old-leader
+"$SETUP" --render "$R" "${common[@]}" --follower-addr 10.0.0.22 --addr 10.0.0.21 </dev/null >/dev/null 2>&1 || fail "old-leader: setup.sh failed"
+as_current_release "$R/deploy"
+"$R/deploy/ctl.sh" follower-bundle >"$T/old-bundle" 2>/dev/null || fail "old-leader: follower-bundle failed"
+R=$T/old-follower
+D=$R/deploy
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/old-bundle" --addr 10.0.0.22 </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: setup.sh failed"
+check "follower of a leader without it: not added" sign_in_off "$D"
+check "follower of a leader without it: told where to back up" has "$T/old.log" 'on the leader, whose database this is'
+"$SETUP" --render "$R" --yes --sign-in no </dev/null >/dev/null 2>&1 || fail "old-follower: --sign-in no failed"
+"$SETUP" --render "$T/old-leader" --yes --sign-in yes </dev/null >/dev/null 2>&1 || fail "old-leader: --sign-in yes failed"
+"$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/new-bundle" 2>/dev/null || fail "old-leader: a second follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/new-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the new bundle failed"
+check "follower: the leader's yes wins" sign_in_on "$D"
+"$SETUP" --render "$T/old-leader" --yes --sign-in no </dev/null >/dev/null 2>&1 || fail "old-leader: --sign-in no failed"
+"$T/old-leader/deploy/ctl.sh" follower-bundle >"$T/no-bundle" 2>/dev/null || fail "old-leader: a third follower-bundle failed"
+"$SETUP" --render "$R" --yes --join-bundle-file "$T/no-bundle" </dev/null >/dev/null 2>&1 || fail "old-follower: the bundle with a no failed"
+check "follower: the leader's no wins" sign_in_off "$D"
+# Promoted, it is told how to back up its own database.
+as_current_release "$D"
+echo PROMOTED=yes >>"$D/setup.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: a run after promote failed"
+check "promoted follower: told to back up its own database" has "$T/old.log" 'exec -T postgres-follower pg_dump'
+check "promoted follower: not sent to the old leader" hasnt "$T/old.log" 'on the leader, whose database this is'
+
+# An external database, and a database that exists under a new server.
+R=$T/old-external
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --db external --postgres-host pg.internal.test --postgres-password-file "$T/pg-pw" </dev/null >/dev/null 2>&1 || fail "old-external: setup.sh failed"
+as_current_release "$D"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-external: a second run failed"
+check "old external: not added" sign_in_off "$D"
+check "old external: told to back up that database" has "$T/old.log" 'of the database agentrq on pg.internal.test'
+R=$T/imported
+D=$R/deploy
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/import.env" </dev/null >/dev/null 2>"$T/old.log" || fail "imported: setup.sh failed"
+check "an existing database's secrets: not added without a yes" sign_in_off "$D"
+check "an existing database's secrets: told to back up" has "$T/old.log" 'back up the database first'
+
 # ---- what it refuses
+refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe
 refuses "no domain with --yes" "--domain is needed" "$SETUP" --render "$T/x1" --yes
 refuses "an unknown option" "unknown option --colour" "$SETUP" --render "$T/x2" --colour red
 refuses "a workspace key of another length" "must be 32 bytes" "$SETUP" --render "$T/x3" "${common[@]}" --import-secrets "$T/bad-import.env"
