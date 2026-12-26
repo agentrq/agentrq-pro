@@ -65,8 +65,9 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{
 **3. Anything of your own on the `users` table** (a view, a trigger, a foreign
 key, a row policy, a publication, an added column) stops the move, and the log
 names it. Remove it first, and make it again on `addon_authn_users` after the
-move. Grants you gave your own database users on `users` go with the table:
-give them again too.
+move. Indexes and checks you added to `users`, and grants you gave your own
+database users on it, are lost with the table, and nothing warns you: make them
+again on `addon_authn_users`.
 
 **4. Back up the database.** Keep the server's secrets with the backup:
 without `WORKSPACE_TOKEN_KEY` the database cannot be read.
