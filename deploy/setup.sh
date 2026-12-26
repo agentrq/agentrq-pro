@@ -1362,6 +1362,10 @@ say "wrote $DIR (database: $DB, profiles: $profiles)"
 # what \`ctl.sh rekey\` there waits for. It tells nothing about the key.
 standby_code() {
 	[ "$STANDBY" = yes ] && [ -n "$other" ] || return 0
+	if [ -z "$RENDER" ] && ! "$DIR/ctl.sh" can-rekey; then
+		say "this standby has both keys, but its image ($IMAGE) reads only one: it needs agentrq-pro v0.7.0 or later. Run this again with --image and such an image, and take the code it then ends with to the leader"
+		return 0
+	fi
 	local sum
 	sum=$(printf '%s' "$key" | sha256sum)
 	say "this standby has both keys of a change on the leader. There: sudo agentrq-rp-pro rekey --standby-ready ${sum:0:8}"

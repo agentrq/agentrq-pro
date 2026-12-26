@@ -117,12 +117,13 @@ STATE=$DIR/rekey.state
 OLD_KEYS=$DIR/old-keys.env
 
 # value TEXT NAME: NAME's value in TEXT's KEY=VALUE lines, the last one, as
-# compose reads it.
+# compose reads it. TEXT holds secrets, so it comes through a pipe: before bash
+# 5.1 a here-string is a file in /tmp, which is not on the encrypted volume.
 value() {
 	local line v=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in "$2="*) v=${line#*=} ;; esac
-	done <<<"$1"
+	done < <(printf '%s\n' "$1")
 	printf '%s' "$v"
 }
 # as_compose VALUE: VALUE as compose hands it to agentrq (as setup.sh has it).
@@ -140,7 +141,7 @@ key_of() {
 		[ -n "$(as_compose "${line#*=}")" ] || continue
 		[ -z "$key" ] || same "$key" "${line#*=}" || return 1
 		key=${line#*=}
-	done <<<"$1"
+	done < <(printf '%s\n' "$1")
 	printf '%s' "$key"
 }
 # random N: N characters of [A-Za-z0-9] from the kernel's generator.
@@ -246,7 +247,7 @@ old="" new="" stage="" standby="" skip=""
 # save STAGE: what a run that stops after this is finished from.
 save() {
 	stage=$1
-	write "$STATE" "OLD=$old"$'\n'"NEW=$new"$'\n'"STAGE=$stage"$'\n'"STANDBY=$standby"$'\n'
+	write "$STATE" "OLD=$old"$'\n'"NEW=$new"$'\n'"STAGE=$stage"$'\n'"STANDBY=$standby"$'\n'"SKIP=$skip"$'\n'
 }
 
 # begin: what is checked before a change, then its new key saved.
@@ -271,11 +272,12 @@ begin() {
 		healthy || die "the server does not answer now, so its key is not changed (agentrq-rp-pro logs app). Nothing was changed"
 		server_keys "$key" "$other" ||
 			die "the running server does not have the key that is in pro.env: put the server's key back there and in secrets.env. Nothing was changed"
-		# The image of the tag may be newer than the one running, and rekey
-		# --check runs in the running one.
+		# rekey --check runs in the running server, and the restarts to come
+		# take the image in .env: the two are to be one, so that a change of
+		# key is never an upgrade as well.
 		running=$(docker inspect -f '{{.Image}}' "$(dc ps -q app </dev/null)") || die "docker cannot read the running server. Nothing was changed"
-		has_rekey "$running" ||
-			die "the running server is older than the image in $DIR/.env, and cannot change a key: restart it on that one (agentrq-rp-pro up), then run rekey again. Nothing was changed"
+		[ "$running" = "$(docker image inspect -f '{{.Id}}' "$(image)")" ] ||
+			die "the running server is not on the image in $DIR/.env: restart it on that one (agentrq-rp-pro up), then run rekey again. Nothing was changed"
 		count_keys || die "rekey --check failed (above). Nothing was changed"
 		[ "$BAD_N" = 0 ] || [ -n "$skip" ] ||
 			die "$BAD_N stored values cannot be read with the server's key now. agentrq-rp-pro rekey --skip-unreadable changes the rest and leaves them. Nothing was changed"
@@ -351,11 +353,14 @@ rekey() {
 		new=$(value "$text" NEW)
 		stage=$(value "$text" STAGE)
 		standby=$(value "$text" STANDBY)
+		[ -n "$skip" ] || skip=$(value "$text" SKIP)
 		[ -n "$old" ] && [ -n "$new" ] && [[ $stage =~ ^(made|changed)$ ]] ||
 			die "$STATE is damaged. The keys are in secrets.env and $OLD_KEYS; with it removed, rekey goes by what pro.env holds"
 		say "finishing the change of key begun earlier"
 		[ "$stage" = changed ] || has_rekey "$(image)" ||
 			die "the image in $DIR/.env cannot change a key: go to agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image), then run rekey again"
+		# --skip-unreadable given now, for the runs after this one too.
+		save "$stage"
 	else
 		begin
 	fi
@@ -433,6 +438,8 @@ update)
 	;;
 health) dc exec -T app /agentrq-rp health ;;
 rekey) rekey "$@" ;;
+# For setup.sh on a standby: the image a promotion starts has to read two keys.
+can-rekey) has_rekey "$(image)" ;;
 db-roles)
 	[ "$(role)" = leader ] || die "db-roles is the leader's"
 	db_roles

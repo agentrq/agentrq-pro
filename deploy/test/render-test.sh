@@ -851,7 +851,7 @@ starts() {
 }
 case $1 in
 create)
-	if [ -e "$FAKE/old-image" ] || { [ "$2" = sha256:running ] && [ -e "$FAKE/old-running" ]; }; then
+	if [ -e "$FAKE/old-image" ]; then
 		echo older
 	else
 		echo newer
@@ -860,6 +860,7 @@ create)
 cp) case $2 in older:*) echo 'an older agentrq' ;; *) echo 'rekey takes --check and --skip-unreadable alone' ;; esac ;;
 rm) ;;
 inspect) case $3 in *.Image*) echo sha256:running ;; *) cat "$FAKE/env" ;; esac ;;
+image) if [ -e "$FAKE/newer-pulled" ]; then echo sha256:newer; else echo sha256:running; fi ;;
 compose)
 	dir=$3
 	shift 3
@@ -1040,11 +1041,17 @@ fresh old-image
 touch "$FAKE/old-image"
 not_begun "an image without it" "needs agentrq-pro v0.7.0 or later"
 check "rekey, an image without it: never asked to run it" hasnt "$FAKE/argv" 'exec'
-# A newer image pulled, the server still on the older one.
-fresh old-running
-touch "$FAKE/old-running"
-not_begun "a running server older than its image" "restart it on that one"
-check "rekey, a running server older than its image: never asked to run it" hasnt "$FAKE/argv" '/agentrq rekey'
+# Another image pulled, the server still on the one before: whatever it can do,
+# rekey asks nothing of it and moves it to no other.
+fresh newer-pulled
+touch "$FAKE/newer-pulled"
+not_begun "a server not on the image in .env" "restart it on that one"
+check "rekey, a server not on the image in .env: never asked to run it" hasnt "$FAKE/argv" '/agentrq rekey'
+# What setup.sh asks on a standby before it gives a code.
+fresh can
+check "can-rekey: the image in .env" ctl can-rekey
+touch "$FAKE/old-image"
+if ctl can-rekey; then fail "can-rekey: yes for an older image"; else pass "can-rekey: no for an older image"; fi
 fresh down
 touch "$FAKE/broken"
 not_begun "a server that does not answer" "does not answer now"
@@ -1057,6 +1064,22 @@ echo 2 >"$FAKE/unreadable"
 not_begun "values no key opens" "2 stored values cannot be read"
 ctl rekey --skip-unreadable || fail "rekey --skip-unreadable failed: $(cat "$FAKE/log")"
 check "rekey --skip-unreadable: the rest changed" changed "$first"
+# --skip-unreadable stays with a change that stopped.
+fresh skip-kept
+echo 2 >"$FAKE/unreadable"
+touch "$FAKE/rekey-fails"
+ctl rekey --skip-unreadable || true
+rm "$FAKE/rekey-fails"
+ctl rekey || fail "rekey resumed without --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --skip-unreadable, resumed without it: finished" changed "$first"
+# And one given only on the second run too.
+fresh skip-later
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --skip-unreadable || fail "rekey resumed with --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey resumed with --skip-unreadable: finished" changed "$first"
 fresh disagree
 sed -i "s/^\(AGENTRQ_[A-Z_]*_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
 if ctl rekey; then fail "rekey, two files with two keys: it did not refuse"; fi
@@ -1115,6 +1138,14 @@ if ctl rekey --standby-ready 00000000; then fail "rekey: a wrong code taken"; fi
 check "rekey: a wrong code refused" has "$FAKE/log" 'is not the code of this change'
 ctl rekey --standby-ready "$code" || fail "rekey --standby-ready failed: $(cat "$FAKE/log")"
 check "rekey with a standby: changed" changed "$first"
+# With unreadable values, the flag of the first run holds after the standby's
+# code.
+fresh skip-standby "$lead"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --skip-unreadable || true
+code=$(printf '%s' "$(sed -n 's/^NEW=//p' "$D/rekey.state")" | sha256sum | cut -c1-8)
+ctl rekey --standby-ready "$code" || fail "rekey --standby-ready after --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --skip-unreadable with a standby: finished" changed "$(kv "$lead/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)"
 # The standby as it is now promoted: its database a copy, and the change there
 # to be finished.
 fresh promoted "$sb"

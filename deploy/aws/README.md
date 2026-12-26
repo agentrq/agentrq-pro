@@ -243,15 +243,19 @@ Then, for both:
 
 ```sh
 steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
-# rekey_task '["rekey","--check"]': one task, its exit code and what it said
+# rekey_task '["rekey","--check"]': one task and what it said; it fails when the
+# task did
 rekey_task() {
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
     --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
     --query 'tasks[0].taskArn' --output text) &&
   aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task" &&
-  aws ecs describe-tasks --cluster "$cluster" --tasks "$task" --query 'tasks[0].containers[0].exitCode' &&
+  code=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+    --query 'tasks[0].containers[0].exitCode' --output text) &&
   aws logs tail "$group" --since 15m --log-stream-names "rekey/agentrq/${task##*/}"
+  echo "exit code: ${code:-none}"
+  [ "$code" = 0 ]
 }
 ```
 
@@ -295,6 +299,7 @@ rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
 
 Both must end with exit code 0, and the second with 0 under **Other key**.
 `rekey` changes every value or none: if it fails or is stopped, run it again.
+**Go on only when both did**: step 7 takes the old key away from the server.
 
 **7. End.** `KeyChange=no` (`key_changing = false`; leave `key_changes` as it
 is), and deploy. The server has the new key alone.

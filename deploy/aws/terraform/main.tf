@@ -192,6 +192,8 @@ resource "aws_secretsmanager_secret_version" "rp_licence" {
 ephemeral "aws_secretsmanager_secret_version" "key" {
   count     = var.key_changes > 0 ? 1 : 0
   secret_id = aws_secretsmanager_secret.this["workspace-token-key"].arn
+  # A deployment made anew with key_changes above 0 has its key written first.
+  depends_on = [aws_secretsmanager_secret_version.workspace_token_key]
 }
 
 resource "aws_secretsmanager_secret" "earlier_key" {

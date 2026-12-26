@@ -403,7 +403,8 @@ only) has them. Keep it for as long as you keep such a backup, and a copy of it
 with those of `secrets.env`.
 
 **With a hot standby**, its database is a copy of the leader's, so it gets the
-new key before the leader uses it. Update the standby's image too, and then:
+new key before the leader uses it. Its image has to be agentrq-pro v0.7.0 or
+later as well, or setup.sh there gives no code:
 
 1. On the leader, `sudo agentrq-rp-pro rekey`. It makes the key, stops, and
    says what follows.
