@@ -147,7 +147,7 @@ Keep the state in an encrypted backend all the same.
    `workspace-token-key`): it encrypts those settings, and without it they
    cannot be read.
 4. To let people sign in with Google, GitHub or your own provider, turn on
-   **Authn** on `/admin/config`, then let the service start a new task (see
+   **Sign-in** on `/admin/config`, then let the service start a new task (see
    [Sign-in](../../authn/README.md)).
 
 ## Updating
@@ -163,18 +163,18 @@ v0.4.5, which you may go back to. A newer server's log says the old one can be
 removed; leave it in the template. A stack or module updated from an earlier
 template keeps its secret and its value: only the task definition changes.
 
-**Turn [Authn](../../authn/README.md#before-the-upgrade) on after an update,
+**Turn [Sign-in](../../authn/README.md#before-the-upgrade) on after an update,
 never with it.** Its first start moves the accounts to where an older release
 does not look. If that start then failed, ECS would bring the older image back
 on its own, and everyone would get a new, empty account there. Update first
-with Authn off, wait until the service is steady, snapshot the database, then
-turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
+with Sign-in off, wait until the service is steady, snapshot the database, then
+turn Sign-in on and let a new task start. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
-no Authn, and from that one on only root can sign in while it is off.
+no Sign-in add-on, and from that one on only root can sign in while it is off.
 
 To go back to an older image after that, [put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If
-Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
+Sign-in was turned on on `/admin/config`, turn **Enabled** off there, or the next
 update would start with it on. Set the service's desired count to 0. Register a revision of the current task
 definition with the container's `entryPoint` set to `["/agentrq"]` and
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
