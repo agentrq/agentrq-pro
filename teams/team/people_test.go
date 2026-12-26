@@ -51,7 +51,7 @@ func TestATeamsPagesReadTheAccountsOnce(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}
-		if err := f.db.Create(&teammodel.DeletedAccount{UserID: left, DeletedAt: t0}).Error; err != nil {
+		if err := f.db.Exec("INSERT INTO account_deletions (user_id, deleted_at) VALUES (?, ?)", left, t0).Error; err != nil {
 			f.t.Fatal(err)
 		}
 		a := f.counted()
@@ -65,6 +65,11 @@ func TestATeamsPagesReadTheAccountsOnce(t *testing.T) {
 		if fmt.Sprint(got) != want || ms[0].Picture != "https://img/alice" || a.byID != 1 {
 			t.Errorf("members after %d reads\n%v\nwant\n%s", a.byID, got, want)
 		}
+		f.c.(*controller).repo = failing{f.repo, "DeletedAccounts"}
+		if _, err := f.c.ListMembers(f.ctx, alice, f.team); !errors.Is(err, errDB) {
+			t.Errorf("without the deleted accounts: %v, want %v", err, errDB)
+		}
+		f.c.(*controller).repo = f.repo
 
 		a.byID = 0
 		for i, inviter := range []int64{alice, bob, carol, dave} {
@@ -176,6 +181,12 @@ func TestAMembersAddressInAnotherCase(t *testing.T) {
 		f.c.(*controller).repo = failing{f.repo, "ListTeamMembers"}
 		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com"); !errors.Is(err, errDB) {
 			t.Errorf("without the members: %v, want %v", err, errDB)
+		}
+		// Nor is an invitation sent when the members' addresses are unknown.
+		f.c.(*controller).repo = f.repo
+		f.accounts.fail = "Users"
+		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "bob@example.com"); !errors.Is(err, errDB) {
+			t.Errorf("without the members' accounts: %v, want %v", err, errDB)
 		}
 	})
 }

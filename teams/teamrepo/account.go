@@ -39,11 +39,9 @@ func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 // teams, before the server deletes its first workspace, whose add-ons' hooks
 // lock what the tasks work on: every other change locks a task, then its
 // team, then the rest, and one the other way round would deadlock with it. A
-// workspace deleted by an account that stays locks nothing here, nor one of
-// an account deleted before Teams noted it.
+// workspace deleted by an account that stays locks nothing here.
 func lockDeleted(tx *gorm.DB, userID int64) error {
-	var deleted int64
-	if err := tx.Model(&teammodel.DeletedAccount{}).Where("user_id = ?", userID).Count(&deleted).Error; err != nil || deleted == 0 {
+	if deleted, err := addon.AccountsDeletedAt(tx, []int64{userID}); err != nil || len(deleted) == 0 {
 		return err
 	}
 	var tasks, teams []int64
@@ -59,6 +57,11 @@ func lockDeleted(tx *gorm.DB, userID int64) error {
 		}
 	}
 	return nil
+}
+
+// DeletedAccounts are those of ids whose account was deleted.
+func (r *Repo) DeletedAccounts(ctx context.Context, ids []int64) (map[int64]time.Time, error) {
+	return addon.AccountsDeletedAt(r.conn(ctx), ids)
 }
 
 // AccountTeams are the teams a deleted account left: Ended are those it was
@@ -92,7 +95,7 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 		}
 	}
 	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID, at)
+	return out, deleteAccountRows(tx, userID)
 }
 
 // removeDeleted takes a deleted account out of a team, and deletes the team
@@ -140,36 +143,27 @@ func forgetFiles(tx *gorm.DB, files []string, at time.Time) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 500).Error
 }
 
-// noteDeleted keeps that the account was deleted at at, unless it is noted
-// already.
-func noteDeleted(tx *gorm.DB, userID int64, at time.Time) error {
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&teammodel.DeletedAccount{UserID: userID, DeletedAt: at}).Error
-}
-
 // deleteAccountRows deletes the rows that name a deleted account, whichever
 // team they are of. The team log's stay, by its id alone, save those of its
-// own things and those of the teams it deleted, which nobody can read. at is
-// as DeleteAccount's.
-func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) error {
+// own things and those of the teams it deleted, which nobody can read.
+func deleteAccountRows(tx *gorm.DB, userID int64) error {
 	log := func() *gorm.DB { return tx.Model(&teammodel.TeamManagementActivity{}) }
-	// One deleted before Teams noted it is noted now, so that a later run
-	// spares what was sent to the address since.
-	if err := noteDeleted(tx, userID, at); err != nil {
-		return err
-	}
-	var noted teammodel.DeletedAccount
-	if err := tx.Where("user_id = ?", userID).Take(&noted).Error; err != nil {
-		return err
-	}
-	// The addresses it answered its invitations at, until it was deleted.
+	// An account deleted before Teams heard of it: the address it answered
+	// its invitations at.
 	var answered []string
 	if err := log().Where("actor_user_id = ? AND target_email IS NOT NULL AND action IN ?", userID,
 		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
 		return err
 	}
-	for _, email := range answered {
-		if err := eraseAddress(tx, email, noted.DeletedAt); err != nil {
-			return err
+	deletedAt, err := addon.AccountsDeletedAt(tx, []int64{userID})
+	if err != nil {
+		return err
+	}
+	for _, until := range deletedAt { // one, its own
+		for _, email := range answered {
+			if err := eraseAddress(tx, email, until); err != nil {
+				return err
+			}
 		}
 	}
 	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)

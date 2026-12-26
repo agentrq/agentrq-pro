@@ -38,6 +38,5 @@ func Models() []any {
 		&MemoryExclusion{},
 		&Start{},
 		&DeletedFile{},
-		&DeletedAccount{},
 	}
 }

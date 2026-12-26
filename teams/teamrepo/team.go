@@ -62,8 +62,6 @@ type TeamMemberWithUser struct {
 	Name    string
 	Email   string
 	Picture string
-	// Deleted is a member whose account was deleted, until what it left is.
-	Deleted bool
 }
 
 // WorkspaceShareWithTeam is a share with its team's name.
@@ -378,8 +376,7 @@ func (r *Repo) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberW
 	rows := []TeamMemberWithUser{}
 	err := r.conn(ctx).Model(&teammodel.TeamMember{}).
 		Select("addon_teams_members.id, addon_teams_members.created_at, addon_teams_members.updated_at, addon_teams_members.team_id, "+
-			"addon_teams_members.user_id, deleted.user_id IS NOT NULL AS deleted").
-		Joins("LEFT JOIN addon_teams_deleted_accounts AS deleted ON deleted.user_id = addon_teams_members.user_id").
+			"addon_teams_members.user_id").
 		Where("addon_teams_members.team_id = ?", teamID).
 		Order("addon_teams_members.created_at ASC, addon_teams_members.id ASC").
 		Scan(&rows).Error

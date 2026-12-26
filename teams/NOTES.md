@@ -69,16 +69,10 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **Its tasks and teams are locked before its first workspace goes**
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
-- **`AccountDeleting` notes the account in `addon_teams_deleted_accounts`**:
-  the host does not say an account was deleted, only leaves it out as it does
-  one that is gone, and a hook has no host to ask. The locks, how long an
-  address was theirs, and a member's `<id>@deleted` address go by it. An
-  account deleted before the table came gets its row when it is first cleared:
-  until then its workspaces go without the locks. Its address went as it was
-  deleted, if Teams' `AccountDeleting` ran (v0.4.7 on); else, and any other
-  address it answered at, goes up to the clearing, with what a new account of
-  the same address was sent in between. The server clears an account within
-  minutes.
+- **When an account was deleted is `addon.AccountsDeletedAt`**, in a hook's
+  transaction too: the host leaves a deleted account out as it does one that is
+  gone. The locks, how long an address was theirs, and a member's
+  `<id>@deleted` address go by it.
 
 ## People (`internal/people`)
 

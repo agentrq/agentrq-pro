@@ -434,8 +434,9 @@ func (c *controller) invitee(ctx context.Context, teamID int64, email string) (i
 	for i := range members {
 		everyone[i] = people.Person{ID: members[i].UserID, Email: &members[i].Email}
 	}
-	// Unread, the account the host answered is still checked.
-	_ = c.users.Name(ctx, everyone)
+	if err := c.users.Name(ctx, everyone); err != nil {
+		return 0, err
+	}
 	for _, m := range members {
 		if strings.EqualFold(m.Email, email) {
 			return m.UserID, nil
