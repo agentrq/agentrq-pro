@@ -28,3 +28,18 @@ output "bucket" {
 output "log_group" {
   value = aws_cloudwatch_log_group.this.name
 }
+
+# What "Change the encryption key" in ../README.md needs; null while
+# key_changing is false.
+output "key_change" {
+  value = var.key_changing ? {
+    cluster             = aws_ecs_cluster.this.name
+    service             = aws_ecs_service.this.name
+    task_subnets        = join(",", var.private_subnet_ids)
+    task_security_group = aws_security_group.task.id
+    key_secret          = aws_secretsmanager_secret.this["workspace-token-key"].arn
+    earlier_key_secret  = aws_secretsmanager_secret.earlier_key[var.key_changes - 1].arn
+    rekey_task          = aws_ecs_task_definition.rekey[0].arn
+    log_group           = aws_cloudwatch_log_group.this.name
+  } : null
+}

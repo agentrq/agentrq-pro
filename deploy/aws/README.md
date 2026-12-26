@@ -142,10 +142,11 @@ Keep the state in an encrypted backend all the same.
 3. agentrq keeps its own settings in its database from its first start: from
    then on, change them on `/admin/config`. Changing the JWT secret in
    Secrets Manager does nothing. A new root access token there counts from the
-   service's next task. **Never change the encryption key**, the secret behind
+   service's next task. **Never edit the encryption key**, the secret behind
    `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`WorkspaceTokenKeySecret`, or
-   `workspace-token-key`): it encrypts those settings, and without it they
-   cannot be read.
+   `workspace-token-key`), on its own: it encrypts those settings, and without
+   it they cannot be read. To change it, see
+   [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
    **Authn** on `/admin/config`, then let the service start a new task (see
    [Sign-in](../../authn/README.md)).
@@ -184,6 +185,159 @@ once as a task of its own, in the service's subnets and security group. When
 its container has ended with exit code 0, deploy the older image, with
 `SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
 would move the accounts in the same deploy as its new image.
+
+## Change the encryption key
+
+The key is changed in this order. The key of before is copied into a secret of
+its own first, the server reads with either while `rekey` encrypts everything
+again, and no step prints a key or passes one on a command line.
+
+**Before you start**
+
+- The service runs **agentrq-pro v0.7.0 or later**, and is steady. An older
+  image does not know `rekey`: its task would start a second server on your
+  database instead.
+- The stack or module is this release's.
+- Take an RDS snapshot.
+- Until the last step, change nothing else in the stack or the module: no other
+  update, new image or tag. A stack update then could copy the new key over the
+  old one in the earlier key's secret.
+
+**1. Begin.** The copy is made, the server gets both keys (the same value, for
+now) and a `rekey` task definition is added. Wait until the service is steady.
+
+```sh
+# CloudFormation: the other parameters stay as they are
+aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
+  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
+  --parameter-overrides KeyChange=yes
+```
+
+```hcl
+# Terraform, in the module block: then terraform apply
+key_changes  = 1 # one more than last time
+key_changing = true
+```
+
+Pass the module's `key_change` output out of your configuration (as
+[the example](terraform/example/main.tf) does).
+
+**2. Name what you have.** In one shell, for CloudFormation:
+
+```sh
+out() { aws cloudformation describe-stacks --stack-name agentrq \
+  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+cluster=$(out ClusterName) service=$(out ServiceName) group=$(out LogGroup)
+subnets=$(out TaskSubnets) sg=$(out TaskSecurityGroupId) rekey=$(out RekeyTaskDefinition)
+key=$(out EncryptionKeySecret) earlier=$(out EarlierKeySecret)
+```
+
+For Terraform (it needs `jq`):
+
+```sh
+out() { terraform output -json key_change | jq -r ".$1"; }
+cluster=$(out cluster) service=$(out service) group=$(out log_group)
+subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task)
+key=$(out key_secret) earlier=$(out earlier_key_secret)
+```
+
+Then, for both. `rekey_task` runs one task and shows what it said, and it fails
+when the task did, or when there was none; `$task` is the last one's name.
+`same_key` fails unless the two secrets hold the same key. It reads both, and
+keeps only a digest of each.
+
+```sh
+steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
+rekey_task() {
+  local code=
+  task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
+    --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
+    --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
+    --query 'tasks[0].taskArn' --output text) || return 1
+  aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task" &&
+  code=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+    --query 'tasks[0].containers[0].exitCode' --output text)
+  aws logs tail "$group" --since 1h --log-stream-names "rekey/agentrq/${task##*/}"
+  echo "exit code: ${code:-none}"
+  [ "$code" = 0 ]
+}
+digest() {
+  local v
+  v=$(aws secretsmanager get-secret-value --secret-id "$1" \
+    --query SecretString --output text) && printf %s "$v" | sha256sum
+}
+same_key() {
+  local now was
+  now=$(digest "$key") && was=$(digest "$earlier") && [ "$now" = "$was" ]
+}
+```
+
+**3. Check, before the new key is made.**
+
+```sh
+steady && rekey_task '["rekey","--check"]' &&
+  same_key && echo "the copy is of the key in use"
+```
+
+It must end with exit code 0, everything under **Current key** and 0 under
+**Neither key**, and then say `the copy is of the key in use`. If values are
+under **Neither key**, find out why first: they cannot be read now. If values
+are under **Other key**, a change stopped before: finish it from step 5.
+
+**If it does not say so, and nothing is under Other key, stop here.** The copy
+is of an earlier key (`key_changes` was not raised, or step 7 of the last
+change was not done), and step 4 would change nothing while seeming to. Deploy
+`KeyChange=no` (Terraform: raise `key_changes` by one, and apply), and begin
+again at step 1.
+
+If the log has no end and the exit code is `none`, the task may still be
+running: wait with `aws ecs wait tasks-stopped --cluster "$cluster" --tasks
+"$task"` before you start another. A log that shows a server starting means the
+image is older than v0.7.0: stop it with `aws ecs stop-task`.
+
+**4. Make the new key**, once. The first command fails unless the copy is
+there. The token is made from the copy's name, so running this again cannot
+put a third key over the second.
+
+```sh
+aws secretsmanager describe-secret --secret-id "$earlier" >/dev/null &&
+LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
+  aws secretsmanager put-secret-value --secret-id "$key" \
+    --secret-string file:///dev/stdin \
+    --client-request-token "$(printf %s "$earlier" | sha256sum | cut -c1-64)"
+```
+
+On a second run it says the version exists already: the new key is in, go on.
+
+**5. Restart the service**, so that it writes with the new key and reads with
+both.
+
+```sh
+aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment >/dev/null && steady
+```
+
+**6. Encrypt everything again, and check.**
+
+```sh
+rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
+```
+
+Both must end with exit code 0, and the second with 0 under **Other key**.
+`rekey` changes every value or none: if it fails or is stopped, run it again.
+**Go on only when both did**: step 7 takes the old key away from the server.
+
+**7. End.** `KeyChange=no` (`key_changing = false`; leave `key_changes` as it
+is), and deploy. The server has the new key alone.
+
+The earlier key's secret stays: a backup or snapshot from before the change
+opens only with it, and RDS keeps 35 days of them. Delete it only when you have
+no such backup left. To go back to an older image after the change, nothing
+more is needed: it reads with the new key. Do not go back in the middle of one.
+
+**Stopped on the way?** After any step the server reads everything it stored:
+go on from the step that did not finish. Through step 3 nothing has changed but
+the copy, so `KeyChange=no` undoes it. After step 4, finish: the data is under
+the old key until step 6, and only the server with both reads it.
 
 ## For an audit
 

@@ -113,7 +113,11 @@ again on `addon_authn_users`.
 
 **5. Back up the database.** Keep the server's secrets with the backup:
 without the encryption key, `AGENTRQ_SECRETS_ENCRYPTION_KEY`, the database
-cannot be read. **Never change its value**, in this upgrade or later. A server
+cannot be read. **Do not change it during this upgrade**, and never edit it by
+hand: once you are on v0.7.0 or later it can be changed with the
+[deploy kit](../deploy/README.md#change-the-encryption-key), the
+[AWS templates](../deploy/aws/README.md#change-the-encryption-key) or
+[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). A server
 set up earlier may have it under its old name: `WORKSPACE_TOKEN_KEY` in the
 deploy kit's `secrets.env`, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
 
