@@ -47,7 +47,7 @@
           </SettingsCategory>
           <template #actions>
             <p v-if="failed" data-test="limits-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
-            <WrongFields v-else :fields="wrongFields" />
+            <WrongFields :fields="wrongFields" />
             <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
             <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
           </template>
@@ -270,6 +270,8 @@ function keepTasks() {
  *  that the admin knows what a shorter time deletes. */
 async function save(meant = false, counted = false) {
   const saving = changes.value
+  // Said of the last try, not of this one.
+  failed.value = ''
   const bad = saving.filter(check)
   if (bad.length) return focusField(bad[0].key, `${bad[0].label}: ${bad[0].error}`) // gone if Allow none outlived the page
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
@@ -279,7 +281,6 @@ async function save(meant = false, counted = false) {
   }
   losing.value = null
   const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
-  failed.value = ''
   if (deleting) return ask(deleting)
   busy.value = true
   for (const r of rows.value) Object.assign(r, { error: '', stale: false })

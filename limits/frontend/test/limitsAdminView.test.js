@@ -417,6 +417,23 @@ describe('the Limits page', () => {
     expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others='])
   })
 
+  it('says what is typed wrong after a failed save, and no more that it failed', async () => {
+    await open()
+    await type('agents', '4')
+    answer = () => json({}, 500)
+    await save()
+    expect(said()).toBe(UNCONFIRMED)
+    await type('machines', 'x')
+    one('limit-machines').dispatchEvent(new Event('change'))
+    await settled()
+    expect(one('wrong-fields').textContent.trim(), 'beside the failure').toBe('Check: Machines')
+    await save()
+    expect(said()).toBeUndefined()
+    expect(one('wrong-fields').textContent.trim()).toBe('Check: Machines')
+    expect(one('field-error').getAttribute('role')).toBe('alert')
+    expect(calls.filter((c) => c.startsWith('PUT'))).toHaveLength(1)
+  })
+
   it('saves again what was stored though its answer never came', async () => {
     await open()
     await type('machines', '1')
