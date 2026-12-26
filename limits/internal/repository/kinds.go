@@ -12,16 +12,18 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
+var agentsAndMachines = limit.Category{Title: "Agents and machines", Help: "What an organization may run and connect."}
+
 // Agents are those starting or running on a machine, as the server's license
 // counts them. One that is away is not among them: it waits to be started
 // again, or its machine has not been heard from for half an hour. Neither is
 // refused as it comes back, for it was let start already.
-var Agents = limit.Kind{Key: "agents", Label: "Active agents", Help: "Agents that AgentRQ started on a machine, while they start or run.", Free: "Stop one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Agents = limit.Kind{Key: "agents", Label: "Active agents", Help: "Agents that AgentRQ started on a machine, while they start or run.", Free: "Stop one", Category: agentsAndMachines, Order: 10, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, model.ActiveStatuses, model.SignInKind).Count(&n).Error
 }}
 
 // Machines are those connected to the account, online or not.
-var Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines connected to an organization, online or not.", Free: "Remove one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines connected to an organization, online or not.", Free: "Remove one", Category: agentsAndMachines, Order: 20, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 }}
 
