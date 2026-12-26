@@ -186,6 +186,13 @@ func TestAgents(t *testing.T) {
 		if err := startAgent(db, 24, ada); err != nil {
 			t.Errorf("once one has ended: %v", err)
 		}
+		// Its machine silent, an agent's place is free; back, it goes on, and
+		// only the next one is refused.
+		must(t, db.Table("sessions").Where("id = 21").Update("status", "away").Error, startAgent(db, 25, ada),
+			db.Table("sessions").Where("id = 21").Update("status", "running").Error)
+		if err := startAgent(db, 26, ada); !refused(err) {
+			t.Errorf("with three, one of them back: %v", err)
+		}
 	})
 }
 

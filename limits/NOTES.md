@@ -15,8 +15,11 @@
 - **Everything is counted by the account that owns it**, the one whose
   Personal organization it is. Do not count by the members: a member's own
   things are in their own organization.
-- **An agent waiting to be started again (`away`) is not counted**, and its
-  start runs no hook: it was let start already.
+- **An agent that is `away` is not counted, and comes back without a hook.**
+  It waits to be started again, or its machine has been silent for half an
+  hour. No page shows such an agent and nobody can stop it, and it stays for 7 days:
+  counted, it locks out a person whose laptop is asleep. The price is that an
+  organization is over its limit once that machine is back.
 - **The limits are read from the table each time**, never kept in memory: an
   admin's change counts at once on every instance.
 - **Only rows with `plan` 0 are read and written here.** A later release may

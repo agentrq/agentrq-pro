@@ -30,13 +30,13 @@
           <button type="button" data-test="limits-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button>
         </div>
 
-        <form v-else novalidate aria-labelledby="limits-defaults" data-test="limits-panel" @submit.prevent="save"
-          class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
+        <form v-else ref="panel" tabindex="-1" novalidate aria-labelledby="limits-defaults" data-test="limits-panel" @submit.prevent="save"
+          class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
           <div class="p-4 sm:p-8 flex flex-col gap-6">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <h2 id="limits-defaults" class="text-base/7 font-semibold text-gray-900 dark:text-white">System defaults</h2>
               <p class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">
-                These hold for every organization. A change counts at once, on every server. Lowering a limit stops and removes nothing: it counts from the next one on.
+                These hold for every organization, from the moment you save. Lowering a limit stops and removes nothing: only new ones are refused.
               </p>
             </header>
 
@@ -57,7 +57,7 @@
                     <div class="flex items-center gap-2">
                       <input :id="`limit-${row.key}`" v-model="row.value" :data-test="`limit-${row.key}`" type="text" inputmode="numeric" autocomplete="off" placeholder="Unlimited"
                         :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="row.error = ''"
-                        class="block min-w-0 flex-1 rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 disabled:opacity-50"
+                        class="block min-w-0 flex-1 pointer-coarse:min-h-11 rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 disabled:opacity-50"
                         :class="row.error ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400' : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white'" />
                       <button type="button" data-test="limit-remove" :aria-label="`Remove ${row.label}`" :disabled="busy" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]" @click="remove(row)">Remove</button>
                     </div>
@@ -68,7 +68,7 @@
             </div>
 
             <StickyActions>
-              <button type="button" data-test="limits-cancel" :disabled="busy || !changed" :class="CANCEL_BUTTON" @click="show(stored)">Cancel</button>
+              <button type="button" data-test="limits-cancel" :disabled="busy || !changed" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
               <button type="submit" data-test="limits-save" :disabled="busy || !changed" :class="PRIMARY_BUTTON">Save</button>
             </StickyActions>
           </div>
@@ -104,6 +104,7 @@ const rows = ref(null)
 const error = ref('')
 const loading = ref(true)
 const busy = ref(false)
+const panel = ref(null)
 
 const { read, waiting } = useServerWait()
 const field = (key) => document.getElementById(`limit-${key}`)
@@ -164,6 +165,18 @@ async function remove(row) {
   // The next field, or the last, never the top of the page.
   const next = rows.value[Math.min(at, rows.value.length - 1)]
   if (next) field(next.key).focus()
+  else keepFocus()
+}
+
+/** Cancel and Save are disabled once done: the focus stays in the panel. */
+async function keepFocus() {
+  await nextTick()
+  panel.value.focus({ preventScroll: true })
+}
+
+function cancel() {
+  show(stored.value)
+  keepFocus()
 }
 
 /** Marks the row, whose field takes the focus. */
@@ -174,7 +187,6 @@ async function refuse(row, message) {
 }
 
 async function save() {
-  if (!changed.value) return // Enter in a field
   const { save: saving, remove: removing } = changes.value
   const wrong = saving.find((r) => !/^\d*$/.test(r.value.trim()) || Number(r.value) > MOST)
   if (wrong) return refuse(wrong, WRONG)
@@ -193,6 +205,7 @@ async function save() {
       stored.value = answer
     }
     show(stored.value)
+    keepFocus()
     addToast('Limits saved. They count from now on.', 'success')
   } catch (err) {
     // What was saved before it is no longer a change; the rest still is.

@@ -43,7 +43,7 @@ const open = ref(false)
 useAnchoredMenu({ open, trigger, menu, away: () => close(false), align: () => 'right' })
 
 const items = () => [...menu.value.children]
-const focus = (i) => items()[i].focus({ preventScroll: false })
+const focus = (i) => items()[i].focus()
 
 function onOutside(e) {
   if (!menu.value.contains(e.target) && !trigger.value.contains(e.target)) close(false)
