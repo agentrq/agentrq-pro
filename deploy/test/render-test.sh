@@ -1104,6 +1104,7 @@ for at in "1 " "0 run-task" "0 wait" "0 describe-tasks"; do
 	check "AWS guide: exit code ${at% *}, ${at#* }: the helper fails" test "$rc" = 1
 done
 # A task still running after the waiter gave up: its log is shown.
+# shellcheck disable=SC2016 # expanded by the bash it is given to
 check "AWS guide: the log is shown when the wait gives up" bash -c 'aws() { case $1-$2 in ecs-run-task) echo arn:task/abc ;; ecs-wait) return 255 ;; logs-tail) echo THE-LOG ;; esac; }
 	. "$0"; out=$(rekey_task x); [ $? = 1 ] && grep -q THE-LOG <<<"$out"' "$T/rekey_task.sh"
 # Before the new key is made: the copy is of the key in use. A key_changes not
