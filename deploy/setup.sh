@@ -537,7 +537,10 @@ backup_first() {
 		db=postgres-follower
 		;;
 	esac
-	say "  sudo sh -c 'umask 077; docker compose --project-directory $DIR exec -T $db pg_dump -U agentrq -Fc agentrq >$MOUNT/before-sign-in-\$(date +%F-%H%M).dump'"
+	# Compose looks for COMPOSE_FILE's files in the current folder: go there.
+	# A dump that fails part way keeps the .part name: it is no backup.
+	say "  sudo sh -c 'umask 077; cd \"$DIR\" && f=\"$MOUNT/before-sign-in-\$(date +%F-%H%M).dump\" && docker compose exec -T $db pg_dump -U agentrq -Fc agentrq >\"\$f.part\" && mv \"\$f.part\" \"\$f\" && ls -l \"\$f\"'"
+	say "  It ends by listing the file. After an error there is no backup: delete the .part file."
 }
 
 # Set up before: this folder's answers, a leader's bundle, or the secrets of a
