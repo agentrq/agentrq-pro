@@ -43,7 +43,7 @@ func (f *fake) Delete(_ context.Context, kind string) error {
 
 func (f *fake) Preview(_ context.Context, kind string, v entity.Value) (entity.Preview, error) {
 	f.did += "preview " + kind
-	return entity.Preview{Tasks: int64(v), All: true}, f.errs["preview"]
+	return entity.Preview{Shorter: true, Tasks: int64(v), All: true}, f.errs["preview"]
 }
 
 func TestRoutes(t *testing.T) {
@@ -67,7 +67,7 @@ func TestRoutes(t *testing.T) {
 		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": down}, 500, failed, "save agents"},
 		{"DELETE", "/defaults/agents", "", nil, 200, listed, "delete agents"},
 		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": controller.ErrLeast}, 400, `{"error":{"message":"` + controller.ErrLeast.Error() + `","code":400}}`, "save agents"},
-		{"GET", "/defaults/data/preview?value=3", "", nil, 200, `{"tasks":3,"all":true}`, "preview data"},
+		{"GET", "/defaults/data/preview?value=3", "", nil, 200, `{"shorter":true,"tasks":3,"all":true}`, "preview data"},
 		{"GET", "/defaults/data/preview", "", map[string]error{"preview": controller.ErrValue}, 400, `{"error":{"message":"` + controller.ErrValue.Error() + `","code":400}}`, "preview data"},
 		{"DELETE", "/defaults/others", "", map[string]error{"delete": controller.ErrNoKind}, 404, `{"error":{"message":"There is no such limit.","code":404}}`, "delete others"},
 	} {

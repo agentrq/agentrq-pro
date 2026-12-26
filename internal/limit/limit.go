@@ -8,6 +8,7 @@
 package limit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -127,3 +128,12 @@ func Take(tx *gorm.DB, account int64, k Kind) error {
 	}
 	return nil
 }
+
+type expiring struct{}
+
+// Expiring is ctx for deleting what was kept for long enough: nobody deletes
+// it, so what it belongs to stays as it is.
+func Expiring(ctx context.Context) context.Context { return context.WithValue(ctx, expiring{}, true) }
+
+// IsExpiring is whether ctx is one from Expiring.
+func IsExpiring(ctx context.Context) bool { return ctx.Value(expiring{}) != nil }

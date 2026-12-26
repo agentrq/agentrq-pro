@@ -94,3 +94,9 @@ func TestTake(t *testing.T) {
 		t.Errorf("the error reads %q", ErrMeanwhile)
 	}
 }
+
+func TestExpiring(t *testing.T) {
+	if ctx := t.Context(); IsExpiring(ctx) || !IsExpiring(Expiring(ctx)) {
+		t.Error("what expires is not told from what a person deletes")
+	}
+}

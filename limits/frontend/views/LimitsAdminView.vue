@@ -87,7 +87,8 @@
         <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Delete them" @close="keepTasks" @confirm="save(true, true)">
           <p ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
             <template v-if="losing.tasks"><span class="text-black dark:text-white font-semibold">{{ losing.all ? '' : 'More than ' }}{{ losing.tasks.toLocaleString('en-US') }} finished {{ losing.tasks === 1 && losing.all ? 'task' : 'tasks' }}</span> would go now, with {{ losing.tasks === 1 && losing.all ? 'its' : 'their' }} messages and files.</template>
-            <template v-else>No finished task is that old now.</template>
+            <template v-else-if="losing.all">No finished task is that old now.</template>
+            <template v-else>There are too many tasks to count how many would go now.</template>
             From a day after you save, each finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, in every organization. A deleted task cannot be brought back.
           </p>
         </DeleteModal>
@@ -211,9 +212,9 @@ async function save(meant = false, counted = false) {
     return question.value.focus()
   }
   losing.value = null
-  const shorter = counted ? null : saving.find((r) => r.deletes && r.value.trim() && !(stored.value[r.key] && Number(r.value) >= Number(stored.value[r.key])))
+  const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
   busy.value = true
-  if (shorter) return ask(shorter)
+  if (deleting) return ask(deleting)
   let row, answer
   try {
     for (row of saving) {
@@ -237,11 +238,14 @@ async function save(meant = false, counted = false) {
   }
 }
 
-/** Counts what the row's number would delete, and asks whether to save it. */
+/** Counts what the row's number would delete, and asks whether to save it.
+ *  Whether it is shorter is the server's to say: another admin may have
+ *  changed it since this page was read. */
 async function ask(row) {
   try {
     const answer = await previewDefault(row.key, Number(row.value))
     if (!answer) return signedOut()
+    if (!answer.shorter) return await save(true, true)
     losing.value = { ...answer, key: row.key, days: Number(row.value) }
     await nextTick()
     question.value?.focus()

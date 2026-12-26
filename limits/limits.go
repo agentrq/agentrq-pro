@@ -9,7 +9,6 @@
 package limits
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -69,9 +68,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	limit.Keep(repository.Place)
 	return addon.Parts{
 		AdminRoutes: handler.Routes(handler.Params{Controller: c, Preview: data.Preview, Request: h.Request}),
-		Start: func(ctx context.Context) error {
-			go data.Run(ctx)
-			return nil
-		},
+		Start:       data.Start,
+		Stop:        data.Stop,
 	}, nil
 }

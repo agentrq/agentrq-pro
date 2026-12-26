@@ -27,8 +27,11 @@ type (
 	// PreviewResponse is how many finished tasks a number of days would
 	// delete: Tasks, or more unless All were counted.
 	PreviewResponse struct {
-		Tasks int64 `json:"tasks"`
-		All   bool  `json:"all"`
+		// Shorter is whether it is less than the time kept now: only then
+		// anything is counted, and deleted.
+		Shorter bool  `json:"shorter"`
+		Tasks   int64 `json:"tasks"`
+		All     bool  `json:"all"`
 	}
 
 	// Limit is the system default for a kind: a number, or "unlimited".

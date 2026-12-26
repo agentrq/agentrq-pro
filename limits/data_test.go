@@ -73,7 +73,7 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 					goes[m.name] = task.ID
 				}
 			}
-			for days, want := range map[string]string{"30": `{"tasks":3,"all":true}`, "35": `{"tasks":2,"all":true}`, "1000": `{"tasks":0,"all":true}`} {
+			for days, want := range map[string]string{"30": `{"shorter":true,"tasks":3,"all":true}`, "35": `{"shorter":true,"tasks":2,"all":true}`, "1000": `{"shorter":true,"tasks":0,"all":true}`} {
 				if status, body := s.CallAdmin("GET", "/addons/limits/defaults/data/preview?value="+days, ""); status != http.StatusOK || body != want {
 					t.Errorf("%s days would delete %d %s, want %s", days, status, body, want)
 				}

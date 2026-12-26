@@ -192,13 +192,14 @@ describe('the Limits page', () => {
     [{ tasks: 5000, all: false }, '90', 'More than 5,000 finished tasks would go now, with their'],
     [{ tasks: 1, all: true }, '1', '1 finished task would go now, with its messages and files. From a day after you save, each finished task that nobody touched for a day is deleted'],
     [{ tasks: 0, all: true }, '90', 'No finished task is that old now. From'],
+    [{ tasks: 0, all: false }, '90', 'There are too many tasks to count how many would go now. From'],
   ])('counts what a shorter time deletes, and saves it only once that is confirmed: %j', async (preview, value, said) => {
     kinds = [...KINDS, days]
     defaults = [{ kind: 'days', value: '365' }]
     await open()
     await type('days', value)
     await type('machines', '0')
-    answer = (method, kind) => (kind.includes('/preview') ? json(preview) : undefined)
+    answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: true, ...preview }) : undefined)
     await save()
     await click(button('Allow none'))
     expect(one('limits-deletes').textContent.replace(/\s+/g, ' ').trim()).toContain(said)
@@ -225,14 +226,26 @@ describe('the Limits page', () => {
     await save()
     expect(one('field-error').textContent).toBe('Failed to count what would be deleted')
     expect(document.activeElement).toBe(one('limit-days'))
-    answer = (method, kind) => (kind.includes('/preview') ? json({ tasks: 0, all: true }) : undefined)
+    answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: Number(kind.split('=')[1]) < 60, tasks: 0, all: true }) : undefined)
     await save()
     await click(button('Delete them'))
     for (const value of ['60', '']) {
       await type('days', value)
       await save()
     }
-    expect(calls.slice(-3)).toEqual(['PUT days 30', 'PUT days 60', 'DELETE days'])
+    expect(calls.slice(-4)).toEqual(['PUT days 30', 'GET days/preview?value=60', 'PUT days 60', 'DELETE days'])
+  })
+
+  it('asks by the time the server has now, not by the one the page was read with', async () => {
+    kinds = [...KINDS, days]
+    defaults = [{ kind: 'days', value: '30' }]
+    await open()
+    // Another admin made it 365 meanwhile.
+    answer = (method, kind) => (kind.includes('/preview') ? json({ shorter: true, tasks: 9, all: true }) : undefined)
+    await type('days', '60')
+    await save()
+    expect(one('limits-deletes').textContent).toContain('9 finished tasks')
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
   })
 
   it('says it at the field when a limit could not be removed, and keeps the change', async () => {

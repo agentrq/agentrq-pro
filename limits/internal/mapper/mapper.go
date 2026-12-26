@@ -93,5 +93,5 @@ func LimitsToView(l entity.Limits) view.DefaultsResponse {
 
 // PreviewToView is the answer that says what a number of days would delete.
 func PreviewToView(p entity.Preview) view.PreviewResponse {
-	return view.PreviewResponse{Tasks: p.Tasks, All: p.All}
+	return view.PreviewResponse{Shorter: p.Shorter, Tasks: p.Tasks, All: p.All}
 }

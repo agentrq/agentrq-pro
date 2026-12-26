@@ -11,6 +11,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
@@ -47,7 +48,10 @@ type (
 
 	// Data deletes the finished tasks that nobody touched for longer than the
 	// system default says: once a day, on one server.
-	Data struct{ DataParams }
+	Data struct {
+		DataParams
+		done chan struct{}
+	}
 
 	account struct{ id, tasks int64 }
 
@@ -63,7 +67,27 @@ type (
 )
 
 // NewData is a Data on p.
-func NewData(p DataParams) *Data { return &Data{p} }
+func NewData(p DataParams) *Data { return &Data{DataParams: p, done: make(chan struct{})} }
+
+// Start does the job whenever it is due, until ctx ends.
+func (d *Data) Start(ctx context.Context) error {
+	go func() {
+		defer close(d.done)
+		d.Run(ctx)
+	}()
+	return nil
+}
+
+// Stop waits within ctx for the step in progress: a task half deleted would
+// leave its files behind.
+func (d *Data) Stop(ctx context.Context) error {
+	select {
+	case <-d.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Run does the job whenever it is due, until ctx ends.
 func (d *Data) Run(ctx context.Context) {
@@ -110,8 +134,11 @@ func (d *Data) once(ctx context.Context) error {
 		return err
 	}
 	var todo []account
-	total, all, err := d.count(ctx, r.before, func(a account) (bool, error) {
-		if a.tasks > 0 {
+	total, all, err := d.count(ctx, r.before, func(a account, err error) (bool, error) {
+		if err != nil && ctx.Err() == nil {
+			// The others' tasks go all the same.
+			r.passOver(a.id, err)
+		} else if a.tasks > 0 {
 			todo = append(todo, a)
 		}
 		return r.hold(ctx)
@@ -136,9 +163,15 @@ func (d *Data) once(ctx context.Context) error {
 	return d.Repository.EndJob(ctx, jobData, r.me, began.Add(day))
 }
 
+// passOver says that the account's tasks are left for the next day.
+func (r *run) passOver(id int64, err error) {
+	zlog.Warn().Err(err).Int64("user_id", id).Msg("[limits] some old finished tasks could not be deleted; trying again tomorrow")
+}
+
 // count calls do with each account and how many finished tasks it would
-// lose, until do says no, and is how many those are and whether it was all.
-func (d *Data) count(ctx context.Context, before time.Time, do func(account) (bool, error)) (int64, bool, error) {
+// lose, or why they could not be counted, until do says no, and is how many
+// those are and whether it was all.
+func (d *Data) count(ctx context.Context, before time.Time, do func(account, error) (bool, error)) (int64, bool, error) {
 	var total, last int64
 	for {
 		ids, err := d.Repository.Accounts(ctx, last, page)
@@ -147,11 +180,8 @@ func (d *Data) count(ctx context.Context, before time.Time, do func(account) (bo
 		}
 		for _, id := range ids {
 			n, err := d.Count(ctx, id, before)
-			if err != nil {
-				return total, false, err
-			}
 			total, last = total+n, id
-			if goOn, err := do(account{id, n}); err != nil || !goOn {
+			if goOn, err := do(account{id, n}, err); err != nil || !goOn {
 				return total, false, err
 			}
 		}
@@ -186,16 +216,15 @@ func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
 		if mine, err := r.hold(ctx); err != nil || !mine {
 			return deleted, false, err
 		}
-		n, next, err := r.Delete(ctx, id, r.before, last, step)
+		// A step that has begun is finished, also as the server stops: a task's
+		// files and its audit line follow its row.
+		n, next, err := r.Delete(limit.Expiring(context.WithoutCancel(ctx)), id, r.before, last, step)
 		deleted += n
 		if err != nil {
-			if ctx.Err() != nil {
-				return deleted, false, err
-			}
-			// Those it names are passed over; tomorrow they are tried again.
-			zlog.Warn().Err(err).Int64("user_id", id).Msg("[limits] some old finished tasks could not be deleted")
+			r.passOver(id, err)
 		}
-		if next == 0 {
+		// At the same place still, it could not even list them.
+		if next == 0 || next == last {
 			return deleted, true, nil
 		}
 		last = next
@@ -209,8 +238,9 @@ func (r *run) delete(ctx context.Context, id int64) (int, bool, error) {
 
 // Preview is how many finished tasks would be deleted if v days were kept,
 // and changes nothing: ErrNoKind for a kind that deletes nothing, and
-// ErrValue or ErrLeast for what is no number of days. It counts as long as an
-// admin waits for it.
+// ErrValue or ErrLeast for what is no number of days. A time no shorter than
+// the one now deletes nothing more, so nothing is counted. It counts as long
+// as an admin waits for it.
 func (d *Data) Preview(ctx context.Context, kind string, v entity.Value) (entity.Preview, error) {
 	if kind != repository.Data.Key {
 		return entity.Preview{}, ErrNoKind
@@ -218,10 +248,15 @@ func (d *Data) Preview(ctx context.Context, kind string, v entity.Value) (entity
 	if err := valid(repository.Data, v); err != nil || v == entity.Unlimited {
 		return entity.Preview{}, err
 	}
-	until := d.Now().Add(d.Patience)
-	n, all, err := d.count(ctx, d.before(int64(v)), func(account) (bool, error) { return d.Now().Before(until), nil })
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = nil
+	if now, _, err := d.days(ctx); err != nil || now > 0 && int64(v) >= now {
+		return entity.Preview{}, err
 	}
-	return entity.Preview{Tasks: n, All: all}, err
+	ctx, cancel := context.WithTimeout(ctx, d.Patience)
+	defer cancel()
+	n, all, err := d.count(ctx, d.before(int64(v)), func(_ account, err error) (bool, error) { return true, err })
+	// A database says it in its own words when its time is up.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		all, err = false, nil
+	}
+	return entity.Preview{Shorter: true, Tasks: n, All: all}, err
 }

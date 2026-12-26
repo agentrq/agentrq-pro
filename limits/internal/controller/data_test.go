@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 )
@@ -30,6 +31,10 @@ type old struct {
 	at      map[string]func() // done as the operation begins
 	counted time.Duration     // how long one count takes
 }
+
+// errSlow makes a count last until its context ends, and errList a step fail
+// before it knows any task.
+var errSlow, errList = errors.New("slow"), errors.New("not listed")
 
 func newOld() *old {
 	return &old{fake: &fake{rows: []model.Limit{{Kind: "agents", Value: 1}, {Kind: "data", Value: 30, UpdatedAt: at.Add(-day)}}},
@@ -67,17 +72,33 @@ func (o *old) EndJob(_ context.Context, _ string, by int64, next time.Time) erro
 }
 
 func (o *old) data() *Data {
-	return NewData(DataParams{Repository: o, NextID: func() int64 { return 5 }, Now: func() time.Time { return o.now }, Every: time.Millisecond, Patience: 5 * time.Second,
-		Count: func(_ context.Context, user int64, before time.Time) (int64, error) {
-			o.now = o.now.Add(o.counted)
-			return int64(len(o.tasks[user])), o.did(fmt.Sprintf("count %d", user))
+	return NewData(DataParams{Repository: o, NextID: func() int64 { return 5 }, Now: func() time.Time { return o.now }, Every: time.Millisecond, Patience: 50 * time.Millisecond,
+		Count: func(ctx context.Context, user int64, before time.Time) (int64, error) {
+			err := o.did(fmt.Sprintf("count %d", user))
+			if err == errSlow {
+				<-ctx.Done()
+				return 0, errors.New("canceling statement due to user request")
+			}
+			if err != nil {
+				return 0, err
+			}
+			return int64(len(o.tasks[user])), nil
 		},
-		Delete: func(_ context.Context, user int64, before time.Time, after int64, most int) (int, int64, error) {
+		Delete: func(ctx context.Context, user int64, before time.Time, after int64, most int) (int, int64, error) {
 			if want := at.Add(-30 * day); !before.Equal(want) || most != step {
 				return 0, 0, fmt.Errorf("asked for %s, %d", before, most)
 			}
+			if !limit.IsExpiring(ctx) {
+				return 0, 0, errors.New("deleted as by a person")
+			}
 			// Two at a time.
 			err := o.did(fmt.Sprintf("delete %d after %d", user, after))
+			if err == errList {
+				return 0, after, err
+			}
+			if err := ctx.Err(); err != nil {
+				return 0, after, err
+			}
 			n := min(2, len(o.tasks[user]))
 			gone := o.tasks[user][:n]
 			o.tasks[user] = o.tasks[user][n:]
@@ -166,7 +187,7 @@ func TestAnAdminStopsIt(t *testing.T) {
 }
 
 func TestWhatFails(t *testing.T) {
-	for _, op := range []string{"start", "accounts", "count 8", "end"} {
+	for _, op := range []string{"start", "accounts", "end"} {
 		o := newOld()
 		o.fail[op] = down
 		if err := o.data().once(ctx); !errors.Is(err, down) {
@@ -196,6 +217,26 @@ func TestWhatFails(t *testing.T) {
 	}
 }
 
+// An organization whose tasks cannot be counted or listed is left for the
+// next day, said once, and the others' go.
+func TestOneOrganizationThatFailsStopsNoOther(t *testing.T) {
+	for op, ops := range map[string]int{"count 7": 6, "delete 7 after 0": 7, "delete 7 after 2": 8} {
+		o := newOld()
+		o.fail[op] = errList
+		line := logged(t, func() {
+			if err := o.data().once(ctx); err != nil {
+				t.Errorf("%s: %v", op, err)
+			}
+		})
+		if len(o.tasks[9]) != 0 || len(o.tasks[7]) == 0 || len(o.ops) != ops || !o.next.Equal(at.Add(day)) {
+			t.Errorf("%s: did %q, left %v, due %s", op, o.ops, o.tasks, o.next)
+		}
+		if strings.Count(line, "trying again tomorrow") != 1 || !strings.Contains(line, `"user_id":7`) {
+			t.Errorf("%s: logged %s", op, line)
+		}
+	}
+}
+
 // Run does it at once and again whenever it is due, says what failed, and
 // ends with its context, between two steps too.
 func TestRun(t *testing.T) {
@@ -211,40 +252,80 @@ func TestRun(t *testing.T) {
 	if line := logged(t, func() { o.data().Run(until) }); strings.Count(line, "trying again later") != 1 {
 		t.Errorf("logged %s", line)
 	}
-	for _, fails := range []error{nil, context.Canceled} {
-		o = newOld()
-		until, stop = context.WithCancel(ctx)
-		o.at["delete 7 after 0"], o.fail["delete 7 after 0"] = stop, fails
-		d := o.data()
-		d.Pause = time.Hour
-		if err := d.once(until); !errors.Is(err, context.Canceled) || len(o.tasks[9]) != 1 {
-			t.Errorf("%v, did %q", err, o.ops)
+	// The step that has begun is finished.
+	o = newOld()
+	until, stop = context.WithCancel(ctx)
+	o.at["delete 7 after 0"] = stop
+	d := o.data()
+	d.Pause = time.Hour
+	if err := d.once(until); !errors.Is(err, context.Canceled) || len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
+		t.Errorf("%v, did %q, left %v", err, o.ops, o.tasks)
+	}
+	// Stopped while it counts, it deletes nothing.
+	o = newOld()
+	until, stop = context.WithCancel(ctx)
+	o.at["count 8"], o.fail["count 8"] = stop, errSlow
+	o.at["hold"] = func() { o.taken = true }
+	if line := logged(t, func() { _ = o.data().once(until) }); strings.Contains(line, "tomorrow") {
+		t.Errorf("logged %s", line)
+	}
+}
+
+// A server that stops waits for the step in progress, not longer than it can.
+func TestStopWaitsForTheStep(t *testing.T) {
+	o, begun, goOn := newOld(), make(chan struct{}), make(chan struct{})
+	o.at["delete 7 after 0"] = func() { close(begun); <-goOn }
+	d := o.data()
+	until, stop := context.WithCancel(ctx)
+	must := func(err, want error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Errorf("%v, want %v", err, want)
 		}
+	}
+	must(d.Start(until), nil)
+	<-begun
+	stop()
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	must(d.Stop(short), context.DeadlineExceeded)
+	close(goOn)
+	must(d.Stop(ctx), nil)
+	if len(o.tasks[7]) != 1 || len(o.tasks[9]) != 1 {
+		t.Errorf("left %v", o.tasks)
 	}
 }
 
 func TestPreview(t *testing.T) {
+	const now = 365
 	for _, c := range []struct {
 		kind  string
 		value entity.Value
-		slow  time.Duration
+		now   int64
 		fail  error
 		want  entity.Preview
 		err   error
 	}{
-		{"data", 90, 0, nil, entity.Preview{Tasks: 4, All: true}, nil}, {"data", entity.MaxValue, 0, nil, entity.Preview{Tasks: 4, All: true}, nil},
-		{"data", 90, 5 * time.Second, nil, entity.Preview{Tasks: 3}, nil}, {"data", 90, 0, context.DeadlineExceeded, entity.Preview{Tasks: 3}, nil},
-		{"data", 90, 0, down, entity.Preview{Tasks: 3}, down}, {"data", entity.Unlimited, 0, nil, entity.Preview{}, nil},
-		{"data", 0, 0, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, 0, nil, entity.Preview{}, ErrValue}, {"agents", 3, 0, nil, entity.Preview{}, ErrNoKind},
+		{"data", 90, now, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil}, {"data", 90, model.Unlimited, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
+		{"data", entity.MaxValue, 0, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
+		{"data", 90, now, errSlow, entity.Preview{Shorter: true, Tasks: 3}, nil}, {"data", 90, now, down, entity.Preview{Shorter: true, Tasks: 3}, down},
+		{"data", now, now, down, entity.Preview{}, nil}, {"data", 366, now, down, entity.Preview{}, nil}, {"data", entity.Unlimited, now, nil, entity.Preview{}, nil},
+		{"data", 0, now, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, now, nil, entity.Preview{}, ErrValue}, {"agents", 3, now, nil, entity.Preview{}, ErrNoKind},
 	} {
 		o := newOld()
-		o.counted, o.fail["count 8"] = c.slow, c.fail
+		o.rows = []model.Limit{{Kind: "data", Value: c.now, UpdatedAt: at}}
+		o.fail["count 8"] = c.fail
 		got, err := o.data().Preview(ctx, c.kind, c.value)
 		if got != c.want || !errors.Is(err, c.err) || err == nil != (c.err == nil) {
-			t.Errorf("%s of %d: %+v, %v", c.kind, c.value, got, err)
+			t.Errorf("%s of %d, now %d: %+v, %v", c.kind, c.value, c.now, got, err)
 		}
 		if slices.ContainsFunc(o.ops, func(op string) bool { return !strings.HasPrefix(op, "count") }) {
 			t.Errorf("a preview did %q", o.ops)
 		}
+	}
+	o := newOld()
+	o.err = down
+	if _, err := o.data().Preview(ctx, "data", 90); !errors.Is(err, down) {
+		t.Errorf("the time now is not read: %v", err)
 	}
 }

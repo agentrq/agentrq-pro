@@ -34,11 +34,13 @@ type Kind struct {
 	Deletes bool
 }
 
-// Preview is how many finished tasks a number of days would delete: Tasks, or
-// more unless All were counted.
+// Preview is what a number of days would delete: nothing unless it is Shorter
+// than the time now, else Tasks finished tasks, or more unless All were
+// counted.
 type Preview struct {
-	Tasks int64
-	All   bool
+	Shorter bool
+	Tasks   int64
+	All     bool
 }
 
 // Limit is the system default for a kind.

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -299,6 +300,12 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 		if err != nil {
 			return nil, err
 		}
+		if limit.IsExpiring(tx.Statement.Context) {
+			if err := leaveExpired(tx, iss); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		for _, taskID := range byIssue[id] {
 			if err := writeIssueActivity(tx, iss, who, projectmodel.IssueActionTaskUnlinked, taskID, 0); err != nil {
 				return nil, err
@@ -310,6 +317,21 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 		TouchIssue(tx.Statement.Context, id)
 	}
 	return issues, nil
+}
+
+// leaveExpired points the locked issue, whose finished task expired, at the
+// latest one left, or none. Nobody did anything: its status, worker, history
+// and time stay.
+func leaveExpired(tx *gorm.DB, iss projectmodel.Issue) error {
+	ts, err := issueTasks(tx, iss.ID)
+	if err != nil {
+		return err
+	}
+	cur, _ := currentIssueTask(ts)
+	if cur.ID == iss.TaskID {
+		return nil
+	}
+	return updateIssue(tx, iss.ID, map[string]any{"task_id": cur.ID}, iss.UpdatedAt)
 }
 
 // teamIssues selects the ids of a team's issues, for a subquery.
