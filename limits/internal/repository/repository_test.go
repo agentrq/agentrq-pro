@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -140,6 +141,36 @@ func count(t testing.TB, db *gorm.DB, table string) (n int64) {
 	return n
 }
 
+// change sets kind to value over was, or over whatever it holds when was is
+// none; id and at are those of a row it makes.
+func change(id int64, at time.Time, kind string, value int64, was ...int64) model.Change {
+	c := model.Change{Limit: model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value}}
+	if len(was) > 0 {
+		c.Was = &was[0]
+	}
+	return c
+}
+
+// saved makes the changes, and says what each did and which were refused.
+func saved(t testing.TB, db *gorm.DB, changes ...model.Change) ([]model.Outcome, []string) {
+	t.Helper()
+	done, stale, err := repo(db).SaveDefaults(ctx, changes)
+	must(t, err)
+	return done, stale
+}
+
+// values are the system defaults that are set.
+func values(t testing.TB, db *gorm.DB) map[string]int64 {
+	t.Helper()
+	rows, err := repo(db).Defaults(ctx)
+	must(t, err)
+	out := map[string]int64{}
+	for _, r := range rows {
+		out[r.Kind] = r.Value
+	}
+	return out
+}
+
 // The system's rows alone are read, changed and removed: a plan's, which a
 // later release writes, stays as it is.
 func TestDefaults(t *testing.T) {
@@ -150,27 +181,133 @@ func TestDefaults(t *testing.T) {
 			t.Errorf("with none set: %+v, %v", rows, err)
 		}
 		made := time.Now().Add(-time.Hour).Truncate(time.Second)
-		save := func(id int64, at time.Time, kind string, value, want int64) {
+		did := func(want []model.Outcome, changes ...model.Change) {
 			t.Helper()
-			if before, err := r.SaveDefault(ctx, model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value}); err != nil || before != want {
-				t.Errorf("%s to %d: it was %d, %v, want %d", kind, value, before, err, want)
+			if done, stale := saved(t, db, changes...); len(stale) != 0 || !slices.Equal(done, want) {
+				t.Errorf("did %+v, refused %v, want %+v", done, stale, want)
 			}
 		}
-		save(2, made, "machines", 4, model.Unlimited)
-		save(3, made, "agents", 3, model.Unlimited)
+		none := model.Outcome{}
+		over := func(v int64) model.Outcome { return model.Outcome{Before: v, Written: true} }
+		did([]model.Outcome{over(model.Unlimited), over(model.Unlimited)}, change(2, made, "machines", 4), change(3, made, "agents", 3, model.Unlimited))
 		later := made.Add(time.Minute)
-		save(4, later, "agents", model.Unlimited, 3)
+		did([]model.Outcome{over(3)}, change(4, later, "agents", 5, 3))
 		rows, err := r.Defaults(ctx)
-		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != model.Unlimited || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
+		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
 		}
-		for _, want := range []bool{true, false} {
-			if before, there, err := r.DeleteDefault(ctx, "machines"); there != want || err != nil || want && before != 4 {
-				t.Errorf("removed: %d, %v, %v, want %v", before, there, err, want)
-			}
-		}
+		did([]model.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
+		did([]model.Outcome{none}, change(6, later, "machines", model.Unlimited))
 		if n := count(t, db, "addon_limits_limits"); n != 2 {
 			t.Errorf("%d rows are left, want the agents' and the plan's", n)
+		}
+	})
+}
+
+// A save over a value that is another by now is refused whole, and names every
+// such kind. One that sets what is there already overwrites nothing.
+func TestSaveOverAChange(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		at := time.Now()
+		set(t, db, 1, model.SystemDefault, "agents", 5)
+		for name, changes := range map[string][]model.Change{
+			"another number":       {change(2, at, "machines", 9, model.Unlimited), change(3, at, "agents", 9, 4)},
+			"there was none":       {change(2, at, "machines", 9, model.Unlimited), change(3, at, "agents", 9, model.Unlimited)},
+			"removed meanwhile":    {change(2, at, "machines", 9, 2)},
+			"a removal over a set": {change(2, at, "agents", model.Unlimited, 4)},
+		} {
+			done, stale := saved(t, db, changes...)
+			want := changes[len(changes)-1].Kind
+			if done != nil || !slices.Equal(stale, []string{want}) || !maps.Equal(values(t, db), map[string]int64{"agents": 5}) {
+				t.Errorf("%s: did %+v, refused %v, left %v", name, done, stale, values(t, db))
+			}
+		}
+		if _, stale := saved(t, db, change(2, at, "machines", 1, 7), change(3, at, "agents", 1, 7)); !slices.Equal(stale, []string{"agents", "machines"}) {
+			t.Errorf("both changed: refused %v", stale)
+		}
+		done, stale := saved(t, db, change(2, at, "agents", 5, 4), change(3, at, "machines", model.Unlimited, 7), change(4, at, "things", 1, model.Unlimited))
+		if len(stale) != 0 || done[0].Written || done[1].Written || !done[2].Written || !maps.Equal(values(t, db), map[string]int64{"agents": 5, "things": 1}) {
+			t.Errorf("what is there already: did %+v, refused %v, left %v", done, stale, values(t, db))
+		}
+		// A value a later release means something by reads as unlimited.
+		set(t, db, 9, model.SystemDefault, "later", -7)
+		if done, stale := saved(t, db, change(10, at, "later", 2, model.Unlimited)); len(stale) != 0 || done[0].Before != model.Unlimited {
+			t.Errorf("over a later release's value: %+v, %v", done, stale)
+		}
+	})
+}
+
+// Of two saves at once over the same value, one is made and the other refused
+// whole, whether there was a value or not.
+func TestTwoSavesAtOnce(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for round, was := range []int64{model.Unlimited, 1, 2, 3, 4, 5} {
+			must(t, db.Exec("DELETE FROM addon_limits_limits").Error)
+			if was != model.Unlimited {
+				set(t, db, 1, model.SystemDefault, "machines", was)
+			}
+			var (
+				wg    sync.WaitGroup
+				stale [2][]string
+				mine  = [2]string{"agents", "things"}
+			)
+			for i := range int64(2) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					// Each has a change of its own too, and they are listed
+					// in opposite orders.
+					changes := []model.Change{change(10+i, time.Now(), mine[i], 7, model.Unlimited), change(20+i, time.Now(), "machines", 100+i, was)}
+					if i == 1 {
+						slices.Reverse(changes)
+					}
+					var err error
+					if _, stale[i], err = repo(db).SaveDefaults(ctx, changes); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			won := 0
+			if len(stale[0]) > 0 {
+				won = 1
+			}
+			want := map[string]int64{"machines": 100 + int64(won), mine[won]: 7}
+			if len(stale[won]) != 0 || !slices.Equal(stale[1-won], []string{"machines"}) || !maps.Equal(values(t, db), want) {
+				t.Fatalf("round %d: refused %v, left %v", round, stale, values(t, db))
+			}
+		}
+	})
+}
+
+func TestErrorsReadAsTheirText(t *testing.T) {
+	if errStale.Error() != "limits: a value is another by now" {
+		t.Error(errStale)
+	}
+}
+
+// Where REPEATABLE READ is the database's default, Postgres ends a save over a
+// row changed since it began: that one is refused as any other.
+func TestSaveOnASnapshot(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has no such level")
+		}
+		set(t, db, 1, model.SystemDefault, "agents", 1)
+		for _, was := range [][]int64{{1}, nil} {
+			must(t, db.Exec("UPDATE addon_limits_limits SET value = 1").Error)
+			var (
+				stale []string
+				err   error
+			)
+			_ = db.Transaction(func(tx *gorm.DB) error {
+				must(t, tx.Exec("SELECT * FROM addon_limits_limits").Error, db.Exec("UPDATE addon_limits_limits SET value = 2").Error)
+				_, stale, err = repo(tx).SaveDefaults(ctx, []model.Change{change(2, time.Now(), "agents", 3, was...)})
+				return err
+			}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+			if was != nil && (err != nil || !slices.Equal(stale, []string{"agents"})) || was == nil && (err == nil || stale != nil) {
+				t.Errorf("over %v: refused %v, %v", was, stale, err)
+			}
 		}
 	})
 }
@@ -218,8 +355,7 @@ func TestMachines(t *testing.T) {
 			t.Errorf("a workspace: %v", err)
 		}
 		// Lowering a limit removes nothing, and 0 is none more.
-		_, err := repo(db).SaveDefault(ctx, model.Limit{ID: 9, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "machines", Value: 0})
-		must(t, err)
+		saved(t, db, change(9, time.Now(), "machines", 0))
 		if err := enrol(db, 4, bob); !refused(err) || count(t, db, "machines") != 2 {
 			t.Errorf("with 0: %v, %d machines", err, count(t, db, "machines"))
 		}
@@ -369,21 +505,19 @@ func TestTakenMeanwhileOnASnapshot(t *testing.T) {
 	})
 }
 
-// A database that fails is an error, never a value that was there.
-func TestDefaultsWithoutADatabase(t *testing.T) {
+// A database that fails is an error, never a refusal or a save.
+func TestSaveWithoutATable(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, db.Migrator().DropTable(&model.Limit{}))
-		if _, err := repo(db).SaveDefault(ctx, model.Limit{ID: 1, Kind: "agents", Value: 1}); err == nil {
-			t.Error("saved without a table")
-		}
-		if _, there, err := repo(db).DeleteDefault(ctx, "agents"); there || err == nil {
-			t.Errorf("removed without a table: %v, %v", there, err)
+		done, stale, err := repo(db).SaveDefaults(ctx, []model.Change{change(1, time.Now(), "agents", 1, model.Unlimited)})
+		if done != nil || stale != nil || err == nil {
+			t.Errorf("saved without a table: %v, %v, %v", done, stale, err)
 		}
 	})
 }
 
-// Admins who save at the same time are told of each other's values, so the
-// audit trail has every step from one to the next, also for the first one.
+// Those who save one after another at once are each told of the value the one
+// before set, so the audit trail has every step, also from the first one.
 func TestSaveAtOnce(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		const admins = 8
@@ -396,29 +530,29 @@ func TestSaveAtOnce(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				was, err := repo(db).SaveDefault(ctx, model.Limit{ID: 20 + i, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "agents", Value: i + 1})
+				done, _, err := repo(db).SaveDefaults(ctx, []model.Change{change(20+i, time.Now(), "agents", i+1)})
 				if err != nil {
 					t.Error(err)
+					return
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				before = append(before, was)
+				before = append(before, done[0].Before)
 			}()
 		}
 		wg.Wait()
-		rows, err := repo(db).Defaults(ctx)
-		if err != nil || len(rows) != 1 {
-			t.Fatalf("%+v, %v", rows, err)
+		last, ok := values(t, db)["agents"]
+		if !ok {
+			t.Fatal("nothing was saved")
 		}
 		// Each value was there once before the next one, but the last.
 		slices.Sort(before)
-		var want []int64
-		for v := range int64(admins + 1) {
-			if v != rows[0].Value {
-				want = append(want, v)
+		want := []int64{model.Unlimited}
+		for v := range int64(admins) {
+			if v+1 != last {
+				want = append(want, v+1)
 			}
 		}
-		want[0] = model.Unlimited
 		if !slices.Equal(before, want) {
 			t.Errorf("they were told of %v, want %v", before, want)
 		}

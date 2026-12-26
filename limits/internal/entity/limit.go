@@ -36,6 +36,15 @@ type Limit struct {
 	Value Value
 }
 
+// Change is a system default to set, Unlimited to remove it.
+type Change struct {
+	Kind  string
+	Value Value
+	// Was is the value it is set over, as whoever sets it saw it, and nil to
+	// set it whatever it is now.
+	Was *Value
+}
+
 // Limits are the system defaults that are set, and every kind there is.
 type Limits struct {
 	Set   []Limit
