@@ -19,6 +19,7 @@ import (
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
@@ -383,6 +384,15 @@ func TestBuildFails(t *testing.T) {
 		t.Error("built with no folder for held deliveries")
 	}
 
+	h = host(t, yamlConfig{})
+	h.DataDir = filepath.Join(h.DataDir, "file")
+	if err := os.WriteFile(h.DataDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := build(h); err == nil {
+		t.Error("built with no place in the folder")
+	}
+
 	open := openQueue
 	t.Cleanup(func() { openQueue = open })
 	openQueue = func(string) (fq.FileQueue, error) { return nil, errors.New("no queue") }
@@ -394,10 +404,13 @@ func TestBuildFails(t *testing.T) {
 // waiter is a controller whose work ends when done is closed.
 type waiter struct {
 	webhookctrl.Controller
-	done chan struct{}
+	done   chan struct{}
+	handed *int
 }
 
 func (w waiter) Wait() { <-w.done }
+
+func (w waiter) HandOver(context.Context) { *w.handed++ }
 
 // closer is a queue that records its Close.
 type closer struct {
@@ -408,17 +421,20 @@ type closer struct {
 func (c *closer) Close(context.Context) { c.closed = true }
 
 func TestStopKeepsToItsDeadline(t *testing.T) {
-	w := waiter{done: make(chan struct{})}
+	w := waiter{done: make(chan struct{}), handed: new(int)}
 	q := &closer{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if err := stop(ctx, w, q); !errors.Is(err, context.DeadlineExceeded) || !q.closed {
 		t.Errorf("stop = %v, closed %v", err, q.closed)
 	}
+	if *w.handed != 0 {
+		t.Error("handed over while a delivery may still be on its way")
+	}
 	close(w.done)
 	q = &closer{}
-	if err := stop(context.Background(), w, q); err != nil || !q.closed {
-		t.Errorf("stop = %v, closed %v", err, q.closed)
+	if err := stop(context.Background(), w, q); err != nil || !q.closed || *w.handed != 1 {
+		t.Errorf("stop = %v, closed %v, handed over %d times", err, q.closed, *w.handed)
 	}
 }
 
@@ -432,5 +448,45 @@ func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
 		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
 			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
 		}
+	}
+}
+
+// Two servers built on one folder have a place each, and a stopped one's is
+// free for the next.
+func TestBuildGivesEachServerAPlaceOfItsOwn(t *testing.T) {
+	h := host(t, yamlConfig{yaml: "enabled: true"})
+	first, err := build(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := build(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"queue", "held"} {
+		if _, err := os.Stat(filepath.Join(h.DataDir, "server-2", dir)); err != nil {
+			t.Errorf("the second server's %s: %v", dir, err)
+		}
+	}
+	for _, parts := range []addon.Parts{first, second} {
+		if err := parts.Stop(context.Background()); err != nil {
+			t.Errorf("stop = %v", err)
+		}
+	}
+	// What a build that fails took is free again.
+	open := openQueue
+	t.Cleanup(func() { openQueue = open })
+	openQueue = func(string) (fq.FileQueue, error) { return nil, errors.New("no queue") }
+	if _, err := build(h); err == nil {
+		t.Fatal("built without a queue")
+	}
+	openQueue = open
+	s, err := slots.Take(h.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Release()
+	if s.Dir() != h.DataDir {
+		t.Errorf("the first place is still taken: %s", s.Dir())
 	}
 }

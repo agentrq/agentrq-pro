@@ -1,0 +1,224 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package slots
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func take(t *testing.T, root string) *Slot {
+	t.Helper()
+	s, err := Take(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Release)
+	return s
+}
+
+func mkdir(t *testing.T, path ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(path...), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dirs are the places' folders, and releases them.
+func dirs(ss []*Slot) []string {
+	var out []string
+	for _, s := range ss {
+		out = append(out, s.Dir())
+		s.Release()
+	}
+	return out
+}
+
+// The first server has the folder itself, and each other one a folder in
+// it, until it gives it up.
+func TestEachServerTakesAPlaceOfItsOwn(t *testing.T) {
+	root := t.TempDir()
+	a, b := take(t, root), take(t, root)
+	if a.Dir() != root || b.Dir() != filepath.Join(root, "server-2") || a.Alone() || b.Alone() {
+		t.Fatalf("places %q %q", a.Dir(), b.Dir())
+	}
+	a.Release()
+	a.Release() // once is enough
+	if c := take(t, root); c.Dir() != root {
+		t.Errorf("a place given up was not taken again: %q", c.Dir())
+	}
+}
+
+// Others are the places no server holds that may have deliveries, and one's
+// own once given up.
+func TestOthersAreThePlacesNoServerHolds(t *testing.T) {
+	root := t.TempDir()
+	a, b, c, d := take(t, root), take(t, root), take(t, root), take(t, root)
+	mkdir(t, a.Dir(), QueueDir)
+	mkdir(t, b.Dir(), HeldDir)
+	mkdir(t, c.Dir(), HeldDir)
+	// d has nothing, and these are no places.
+	for _, name := range []string{"server-x", "server-1", "server-0", "queue-2"} {
+		mkdir(t, root, name, HeldDir)
+	}
+	if got := dirs(a.Others()); len(got) != 0 {
+		t.Errorf("others while all run = %v", got)
+	}
+	c.Release()
+	a.Release()
+	d.Release()
+	if got := dirs(b.Others()); !slices.Equal(got, []string{a.Dir(), c.Dir()}) {
+		t.Errorf("others = %v", got)
+	}
+	b.Release()
+	if got := dirs(b.Others()); !slices.Equal(got, []string{a.Dir(), b.Dir(), c.Dir()}) {
+		t.Errorf("others once given up = %v", got)
+	}
+}
+
+func TestFirstWaitsForNobody(t *testing.T) {
+	root := t.TempDir()
+	a, b := take(t, root), take(t, root)
+	if _, ok := b.First(); ok {
+		t.Fatal("took a place a server holds")
+	}
+	a.Release()
+	first, ok := b.First()
+	if !ok || first.Dir() != root {
+		t.Fatalf("first = %v, %v", first, ok)
+	}
+	first.Release()
+}
+
+// One server takes over at a time.
+func TestOneServerGathersAtATime(t *testing.T) {
+	s := take(t, t.TempDir())
+	release, ok := s.TryGather()
+	if !ok {
+		t.Fatal("no lock")
+	}
+	if _, ok := s.TryGather(); ok {
+		t.Fatal("two gather at once")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*retry)
+	defer cancel()
+	if _, ok := s.Gather(ctx); ok {
+		t.Fatal("waited and got a lock still held")
+	}
+	time.AfterFunc(3*retry, release)
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	again, ok := s.Gather(ctx)
+	if !ok {
+		t.Fatal("never got the lock given up")
+	}
+	again()
+}
+
+// A full disk stops no start: what is there is locked, and where no lock file
+// can be made, a server is alone.
+func TestAFullDiskStopsNoStart(t *testing.T) {
+	open := openFile
+	t.Cleanup(func() { openFile = open })
+	for _, full := range []error{syscall.ENOSPC, syscall.EDQUOT} {
+		openFile = func(path string, _ int, _ os.FileMode) (*os.File, error) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: full}
+		}
+		root := t.TempDir()
+		if s := take(t, root); !s.Alone() || s.Dir() != root {
+			t.Errorf("%v: alone = %v, in %q", full, s.Alone(), s.Dir())
+		}
+	}
+}
+
+// Where nothing can be locked, a server is alone, in the folder itself.
+func TestWithoutFileLocksAServerIsAlone(t *testing.T) {
+	lock := tryLock
+	t.Cleanup(func() { tryLock = lock })
+	tryLock = func(*os.File) error { return errors.ErrUnsupported }
+	root := t.TempDir()
+	for range 2 {
+		if s := take(t, root); !s.Alone() || s.Dir() != root {
+			t.Errorf("alone = %v, in %q", s.Alone(), s.Dir())
+		}
+	}
+}
+
+func TestTakeSaysWhyItCannot(t *testing.T) {
+	// No folder can be made where a file is.
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Take(file); err == nil {
+		t.Error("took a place in a file")
+	}
+	// Nor a place be a file, past the first.
+	blocked := t.TempDir()
+	take(t, blocked)
+	if err := os.WriteFile(filepath.Join(blocked, "server-2"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Take(blocked); err == nil {
+		t.Error("made a folder over a file")
+	}
+	// Nor a folder that cannot be written be shared. Root writes to any.
+	if os.Geteuid() != 0 {
+		closed := t.TempDir()
+		if err := os.Chmod(closed, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+		if _, err := Take(closed); err == nil {
+			t.Error("took a place in a folder that cannot be written")
+		}
+	}
+	// Nor a lock be a folder.
+	root := t.TempDir()
+	mkdir(t, root, lockName)
+	if _, err := Take(root); err == nil {
+		t.Error("locked a folder")
+	}
+	// A folder shared by as many servers as it takes has no more places.
+	before := limit
+	t.Cleanup(func() { limit = before })
+	limit = 1
+	full := t.TempDir()
+	take(t, full)
+	if _, err := Take(full); err == nil {
+		t.Error("took a place past the last")
+	}
+}
+
+// What cannot be read or locked is left alone.
+func TestAnUnreadableFolderHasNoOthers(t *testing.T) {
+	root := t.TempDir()
+	a, b := take(t, root), take(t, root)
+	mkdir(t, b.Dir(), HeldDir)
+	b.Release()
+	// A lock that cannot be opened.
+	lock := filepath.Join(b.Dir(), lockName)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, lock)
+	if got := dirs(a.Others()); len(got) != 0 {
+		t.Errorf("others = %v", got)
+	}
+	mkdir(t, root, gatherName)
+	if _, ok := a.TryGather(); ok {
+		t.Error("locked a folder")
+	}
+	gone := &Slot{root: filepath.Join(root, "gone"), n: 1}
+	if got := gone.Others(); got != nil {
+		t.Errorf("others of no folder = %v", got)
+	}
+}
