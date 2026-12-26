@@ -195,6 +195,46 @@ describe('the Limits page', () => {
     expect(one('limits-save').disabled).toBe(false)
   })
 
+  it('clears the error of a field once it is saved, though the next one is refused', async () => {
+    await open()
+    await type('agents', '5')
+    await type('machines', '4')
+    answer = (method, kind) => (kind === 'agents' ? json({}, 500) : undefined)
+    await save()
+    answer = (method, kind) => (kind === 'machines' ? json({}, 500) : undefined)
+    await save()
+    expect(all('limit-row').map((r) => r.querySelectorAll('[data-test=field-error]').length)).toEqual([0, 1, 0])
+  })
+
+  it('reads the limits again on Cancel when a failed save may have been stored', async () => {
+    await open()
+    await type('machines', '1')
+    answer = (method) => { if (method === 'PUT') { defaults = [{ kind: 'machines', value: '1' }]; return json({}, 500) } }
+    await save()
+    await click(one('limits-cancel'))
+    expect(calls).toEqual(['GET', 'PUT machines 1', 'GET'])
+    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(document.activeElement).toBe(one('limits-panel'))
+  })
+
+  it('says in a notice what was not saved, once the page is left', async () => {
+    await open()
+    await type('machines', '1')
+    for (const [status, said] of [[500, 'Machines: Failed to save the limit'], [200, 'Limits saved. They count from now on.']]) {
+      let go
+      fetch.mockImplementationOnce(() => new Promise((resolve) => { go = () => resolve(json({ defaults, kinds }, status)) }))
+      one('limits-panel').dispatchEvent(new Event('submit', { cancelable: true }))
+      await router.push('/elsewhere')
+      go()
+      await settled()
+      expect(toasts.value.map((t) => t.message)).toEqual([said])
+      toasts.value = []
+      await router.push('/admin/limits')
+      await settled()
+      await type('machines', '2')
+    }
+  })
+
   it('says that the limits could not be read, and reads them again', async () => {
     answer = () => new Response('<html>', { status: 500 })
     await open()

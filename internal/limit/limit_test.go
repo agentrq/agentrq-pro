@@ -6,6 +6,7 @@ package limit
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -84,5 +85,12 @@ func TestTake(t *testing.T) {
 	failing = down
 	if err := Take(tx, 7, things); !errors.Is(err, down) || errors.As(err, &refusal) {
 		t.Errorf("not known: %v", err)
+	}
+	failing = fmt.Errorf("%w: %w", ErrMeanwhile, down)
+	if err := Take(tx, 7, things); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Message != "Something else was being added to your organization at the same moment. Please try again." {
+		t.Errorf("another took one meanwhile: %v", err)
+	}
+	if ErrMeanwhile.Error() != "somebody else took a place meanwhile" {
+		t.Errorf("the error reads %q", ErrMeanwhile)
 	}
 }
