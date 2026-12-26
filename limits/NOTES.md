@@ -26,6 +26,11 @@
   write others: they must stay as they are, and limit nothing here.
 - **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
   any other is a later release's, and is taken for unlimited.
+- **The page saves one limit at a time**, the removed ones first. When one is
+  refused, those before it are saved and no longer a change: Save goes on
+  with the rest.
+- **A kind's label, help and advice are the server's** (`limit.Kind`), so a new
+  kind needs no change to the page.
 - **The hooks run while the add-on is off.** `build` sets the keeper, so they
   give every place then.
 - **`model.Session` and `model.Machine` are the server's tables.** The tests

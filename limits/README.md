@@ -37,9 +37,11 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 ## The system defaults
 
-A limit is a whole number from 0 to 1000000, or `unlimited`. With 0, no new one is let in.
+Set them on the **Limits** page, which is in the admin pages' menu while the add-on is on. **Add limit** lists what has no limit yet, **Remove** takes a limit away, and nothing changes before **Save**.
 
-The admins' API, for a signed-in admin:
+A limit is a whole number from 0 to 1000000. With 0, no new one is let in. An empty field is unlimited.
+
+The page uses the admins' API, for a signed-in admin. There, no limit is the value `unlimited`:
 
 | Request | What it does |
 |---|---|
