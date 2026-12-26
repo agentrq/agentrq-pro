@@ -38,6 +38,22 @@ type Limit struct {
 // TableName is the limits' table: an add-on's are addon_<add-on>_<table>.
 func (Limit) TableName() string { return "addon_limits_limits" }
 
+// Job is a job that one server at a time does. The times are seconds, which
+// compare alike on every database.
+type Job struct {
+	Name      string    `gorm:"type:varchar(32);primaryKey"`
+	CreatedAt time.Time `gorm:"not null"`
+	// NextAt is from when on it is to be done again.
+	NextAt int64 `gorm:"not null"`
+	// HeldBy is the run that does it, until HeldUntil, unless it says that it
+	// goes on.
+	HeldBy    int64 `gorm:"not null"`
+	HeldUntil int64 `gorm:"not null"`
+}
+
+// TableName is the jobs' table.
+func (Job) TableName() string { return "addon_limits_jobs" }
+
 // Session is what is read of the server's sessions, an agent's on a machine.
 type Session struct {
 	UserID       int64

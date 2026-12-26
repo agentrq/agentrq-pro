@@ -47,10 +47,20 @@ func (f *fake) DeleteDefault(_ context.Context, kind string) (bool, error) {
 	return f.there, f.err
 }
 
+func (f *fake) Accounts(context.Context, int64, int) ([]int64, error) { return nil, nil }
+
+func (f *fake) StartJob(context.Context, string, int64, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (f *fake) HoldJob(context.Context, string, int64, time.Time) (bool, error) { return false, nil }
+
+func (f *fake) EndJob(context.Context, string, int64, time.Time) error { return nil }
+
 func newOn(f *fake) Controller {
 	return New(Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at },
 		Kinds: func() []limit.Kind {
-			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}}
+			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
 		}})
 }
 
@@ -70,7 +80,7 @@ func logged(t *testing.T, do func()) string {
 func TestLimits(t *testing.T) {
 	f := &fake{rows: []model.Limit{{Kind: "gone", Value: 1}, {Kind: "machines", Value: model.Unlimited}, {Kind: "agents", Value: 3}}}
 	agents, machines := entity.Kind{Key: "agents", Label: "Active agents"}, entity.Kind{Key: "machines", Label: "Machines"}
-	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}}
+	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines, {Key: "data", Least: 1, Deletes: true}}}
 	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the limits are %+v, %v", got, err)
 	}
@@ -89,7 +99,7 @@ func TestSave(t *testing.T) {
 	}{
 		{"agents", 0, 0, nil}, {"agents", entity.MaxValue, 1_000_000, nil}, {"machines", entity.Unlimited, -1, nil},
 		{"agents", entity.MaxValue + 1, 0, ErrValue}, {"agents", entity.Unknown, 0, ErrValue}, {"agents", entity.Default, 0, ErrDefault},
-		{"nothing", 3, 0, ErrNoKind}, {"agents", 3, 3, down},
+		{"nothing", 3, 0, ErrNoKind}, {"agents", 3, 3, down}, {"data", 0, 0, ErrLeast}, {"data", 1, 1, nil}, {"data", entity.Unlimited, -1, nil},
 	} {
 		f := &fake{}
 		if c.err == down {

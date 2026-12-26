@@ -11,6 +11,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq-pro/limits/internal/view"
 )
 
 func TestSaveRequestToEntity(t *testing.T) {
@@ -46,14 +47,20 @@ func TestValues(t *testing.T) {
 }
 
 func TestLimitsToView(t *testing.T) {
-	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents", Help: "All.", Category: limit.Category{Title: "Agents", Help: "To run."}}), entity.Kind{Key: "machines", Label: "Machines"}
+	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents", Help: "All.", Category: limit.Category{Title: "Agents", Help: "To run."}, Least: 1, Deletes: true}), entity.Kind{Key: "machines", Label: "Machines"}
 	for want, l := range map[string]entity.Limits{
 		`{"defaults":[],"kinds":[]}`: {},
-		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"Agents","help":"To run."}},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""}}]}`: {
+		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"Agents","help":"To run."},"least":1,"deletes":true},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""},"least":0,"deletes":false}]}`: {
 			Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}},
 	} {
 		if got, err := json.Marshal(LimitsToView(l)); err != nil || string(got) != want {
 			t.Errorf("answered %s, %v, want %s", got, err, want)
 		}
+	}
+}
+
+func TestPreviewToView(t *testing.T) {
+	if got := PreviewToView(entity.Preview{Tasks: 3, All: true}); got != (view.PreviewResponse{Tasks: 3, All: true}) {
+		t.Errorf("answered %+v", got)
 	}
 }

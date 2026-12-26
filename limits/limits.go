@@ -9,6 +9,7 @@
 package limits
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -27,7 +28,7 @@ var AddOn = addon.AddOn{
 	Block:      "limits",
 	Defaults:   []byte("enabled: false\n"),
 	EnabledEnv: "AGENTRQ_LIMITS_ENABLED",
-	Models:     []any{&model.Limit{}},
+	Models:     []any{&model.Limit{}, &model.Job{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      repository.Hooks,
 	Build:      build,
@@ -42,6 +43,7 @@ func init() {
 	addon.Register(AddOn)
 	limit.Register(repository.Agents)
 	limit.Register(repository.Machines)
+	limit.Register(repository.Data)
 }
 
 // authnBuilt is whether the sign-in add-on was built in this start; tests
@@ -58,7 +60,18 @@ func build(h addon.Host) (addon.Parts, error) {
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
-	c := controller.New(controller.Params{Repository: repository.New(h.DB), Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now})
+	repo := repository.New(h.DB)
+	c := controller.New(controller.Params{Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now})
+	data := controller.NewData(controller.DataParams{
+		Repository: repo, Count: h.CountFinishedTasks, Delete: h.DeleteFinishedTasks, NextID: h.NextID, Now: time.Now,
+		Every: 5 * time.Minute, Pause: 200 * time.Millisecond, Patience: 5 * time.Second,
+	})
 	limit.Keep(repository.Place)
-	return addon.Parts{AdminRoutes: handler.Routes(handler.Params{Controller: c, Request: h.Request})}, nil
+	return addon.Parts{
+		AdminRoutes: handler.Routes(handler.Params{Controller: c, Preview: data.Preview, Request: h.Request}),
+		Start: func(ctx context.Context) error {
+			go data.Run(ctx)
+			return nil
+		},
+	}, nil
 }

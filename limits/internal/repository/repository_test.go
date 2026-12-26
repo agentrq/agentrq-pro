@@ -54,7 +54,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Limit{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Limit{}, &model.Job{}))
 		for _, user := range []int64{ada, bob} {
 			must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", user*10, time.Now(), time.Now()).Error,
 				db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", user, time.Now(), user*10, user).Error)

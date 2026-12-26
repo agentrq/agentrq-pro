@@ -28,6 +28,17 @@ type Category struct{ Title, Help string }
 type Kind struct {
 	Key, Label, Help string
 	Category         Category
+	// Least is the smallest number it can be, and Deletes whether a lower one
+	// deletes something.
+	Least   Value
+	Deletes bool
+}
+
+// Preview is how many finished tasks a number of days would delete: Tasks, or
+// more unless All were counted.
+type Preview struct {
+	Tasks int64
+	All   bool
 }
 
 // Limit is the system default for a kind.

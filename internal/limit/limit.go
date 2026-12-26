@@ -44,13 +44,19 @@ type (
 		// Help says in a sentence what is counted, for the admin's page.
 		Help string
 		// Free is what frees a place, as in "Stop one": a refusal says it.
+		// Empty for a kind that Deletes.
 		Free string
+		// Least is the smallest number it can be.
+		Least int64
+		// Deletes is whether it is no number of places but how long something
+		// is kept: a lower one deletes, and nobody asks it for a place.
+		Deletes bool
 		// Category is where the admin's page shows it, and Order its place
 		// among all kinds. Those of a category come one after another.
 		Category Category
 		Order    int
 		// Count is how many the organization of account has in tx, with what
-		// tx has made so far.
+		// tx has made so far; nil for a kind that Deletes.
 		Count func(tx *gorm.DB, account int64) (int64, error)
 	}
 
@@ -60,7 +66,7 @@ type (
 )
 
 // TeamsAndProjects has a kind from each of two add-ons.
-var TeamsAndProjects = Category{"Teams and projects", "The teams an organization may be in, and their projects."}
+var TeamsAndProjects = Category{"Teams and projects", "The teams an organization may be in, and their projects. Lowering a limit removes nothing."}
 
 var (
 	mu     sync.RWMutex
@@ -73,7 +79,7 @@ var (
 func Register(k Kind) {
 	mu.Lock()
 	defer mu.Unlock()
-	if k.Key == "" || k.Label == "" || k.Help == "" || k.Free == "" || k.Category.Title == "" || k.Category.Help == "" || k.Count == nil {
+	if k.Key == "" || k.Label == "" || k.Help == "" || k.Category.Title == "" || k.Category.Help == "" || !k.Deletes && (k.Free == "" || k.Count == nil) {
 		panic(fmt.Sprintf("limit: the kind %q needs a key, a label, a line of help, what frees a place, a category and a count", k.Key))
 	}
 	if slices.ContainsFunc(kinds, func(o Kind) bool { return o.Key == k.Key }) {

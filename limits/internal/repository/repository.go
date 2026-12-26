@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -20,7 +21,8 @@ import (
 )
 
 type (
-	// Repository reads and writes the system defaults.
+	// Repository reads and writes the system defaults, and whose turn a job
+	// is.
 	Repository interface {
 		// Defaults are the system defaults that are set.
 		Defaults(ctx context.Context) ([]model.Limit, error)
@@ -29,6 +31,17 @@ type (
 		SaveDefault(ctx context.Context, l model.Limit) error
 		// DeleteDefault removes the one for kind, and is whether there was one.
 		DeleteDefault(ctx context.Context, kind string) (bool, error)
+
+		// Accounts are the accounts that have an organization, by id, up to
+		// most from after the id after on.
+		Accounts(ctx context.Context, after int64, most int) ([]int64, error)
+		// StartJob gives the job name to by until then, if it is due and
+		// nobody has it, on any server on the database.
+		StartJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
+		// HoldJob keeps it for longer, and is whether it is still by's.
+		HoldJob(ctx context.Context, name string, by int64, until time.Time) (bool, error)
+		// EndJob gives it back, to be done again from next on.
+		EndJob(ctx context.Context, name string, by int64, next time.Time) error
 	}
 
 	repository struct {

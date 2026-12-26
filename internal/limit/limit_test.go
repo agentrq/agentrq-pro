@@ -32,16 +32,16 @@ func only(t *testing.T, all ...Kind) {
 
 func TestRegister(t *testing.T) {
 	at := Category{"All", "All there is."}
-	things := Kind{"things", "Things", "Every thing.", "Drop one", at, 20, none}
-	only(t, things, Kind{"others", "Others", "The others.", "Drop one", at, 10, none})
+	things := Kind{Key: "things", Label: "Things", Help: "Every thing.", Free: "Drop one", Category: at, Order: 20, Count: none}
+	only(t, things, Kind{Key: "others", Label: "Others", Help: "The others.", Category: at, Order: 10, Least: 1, Deletes: true})
 	if all := Kinds(); len(all) != 2 || all[0].Key != "others" || all[1].Key != "things" {
 		t.Errorf("the kinds are %+v, want them in their order", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {"", "More", "More.", "Drop one", at, 1, none}, "no label": {"more", "", "More.", "Drop one", at, 1, none},
-		"no help": {"more", "More", "", "Drop one", at, 1, none}, "no advice": {"more", "More", "More.", "", at, 1, none},
-		"no category": {"more", "More", "More.", "Drop one", Category{Help: "More."}, 1, none}, "a category without its line": {"more", "More", "More.", "Drop one", Category{Title: "More"}, 1, none},
-		"no count": {"more", "More", "More.", "Drop one", at, 1, nil}, "there already": things,
+		"no key": {Label: "More", Help: "More.", Free: "Drop one", Category: at, Count: none}, "no label": {Key: "more", Help: "More.", Free: "Drop one", Category: at, Count: none},
+		"no help": {Key: "more", Label: "More", Free: "Drop one", Category: at, Count: none}, "no advice": {Key: "more", Label: "More", Help: "More.", Category: at, Count: none},
+		"no category": {Key: "more", Label: "More", Help: "More.", Free: "Drop one", Category: Category{Help: "More."}, Count: none}, "a category without its line": {Key: "more", Label: "More", Help: "More.", Free: "Drop one", Category: Category{Title: "More"}, Count: none},
+		"no count": {Key: "more", Label: "More", Help: "More.", Free: "Drop one", Category: at}, "there already": things,
 	} {
 		func() {
 			defer func() {

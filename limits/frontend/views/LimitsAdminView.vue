@@ -37,7 +37,7 @@
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <h2 id="limits-defaults" class="text-base/7 font-semibold text-gray-900 dark:text-white">System defaults</h2>
               <p class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">
-                These hold for every organization, from the moment you save. An empty field is no limit, and 0 allows none. Lowering a limit stops and removes nothing: only new ones are refused.
+                These hold for every organization, from the moment you save. An empty field is no limit.
               </p>
             </header>
 
@@ -103,7 +103,7 @@ import { deleteDefault, fetchDefaults, saveDefault } from '../api'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
-const WRONG = `Type a whole number from 0 to ${MOST}, or leave it empty for no limit.`
+const wrong = (r) => `Type a whole number from ${r.least} to ${MOST}, or leave it empty for no limit.`
 
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
@@ -187,8 +187,8 @@ function keepLimits() {
 /** Saves what changed, one limit after another; meant is that a 0 is. */
 async function save(meant = false) {
   const saving = changes.value
-  const wrong = saving.find((r) => !/^\d*$/.test(r.value.trim()) || Number(r.value) > MOST)
-  if (wrong) return refuse(wrong, WRONG)
+  const bad = saving.find((r) => !/^\d*$/.test(r.value.trim()) || (r.value.trim() && Number(r.value) < r.least) || Number(r.value) > MOST)
+  if (bad) return refuse(bad, wrong(bad))
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
   if (none.value.length) {
     await nextTick()

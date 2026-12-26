@@ -28,6 +28,8 @@ const (
 	ErrNoKind err = "There is no such limit."
 	// ErrValue is a value a limit cannot have.
 	ErrValue err = "A limit is a whole number from 0 to 1000000, or unlimited."
+	// ErrLeast is 0 for a limit that cannot be 0.
+	ErrLeast err = "This limit is a whole number from 1 to 1000000, or unlimited."
 	// ErrDefault is a system default that would follow itself.
 	ErrDefault err = "__DEFAULT__ stands for the system default, so the system default itself must be a number or unlimited."
 )
@@ -45,8 +47,8 @@ type (
 		// Limits are the system defaults that are set, and every kind there
 		// is, each in the order the add-ons registered them.
 		Limits(ctx context.Context) (entity.Limits, error)
-		// Save sets the system default for a kind: ErrNoKind, ErrValue or
-		// ErrDefault for what cannot be. It counts from the next thing made;
+		// Save sets the system default for a kind: ErrNoKind, ErrValue,
+		// ErrLeast or ErrDefault for what cannot be. It counts from the next thing made;
 		// what there is already stays.
 		Save(ctx context.Context, kind string, v entity.Value) error
 		// Delete removes it, so that there is no limit.
@@ -85,19 +87,38 @@ func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
 	return out, nil
 }
 
-func (c *controller) known(kind string) bool {
-	return slices.ContainsFunc(c.Kinds(), func(k limit.Kind) bool { return k.Key == kind })
+// kind is the kind with that key, if there is one.
+func (c *controller) kind(key string) (limit.Kind, bool) {
+	all := c.Kinds()
+	i := slices.IndexFunc(all, func(k limit.Kind) bool { return k.Key == key })
+	if i < 0 {
+		return limit.Kind{}, false
+	}
+	return all[i], true
+}
+
+// valid is why v cannot be k's system default, or nil.
+func valid(k limit.Kind, v entity.Value) error {
+	switch {
+	case v == entity.Unlimited:
+		return nil
+	case v == entity.Default:
+		return ErrDefault
+	case v < 0 || v > entity.MaxValue:
+		return ErrValue
+	case int64(v) < k.Least:
+		return ErrLeast
+	}
+	return nil
 }
 
 func (c *controller) Save(ctx context.Context, kind string, v entity.Value) error {
-	if !c.known(kind) {
+	k, ok := c.kind(kind)
+	if !ok {
 		return ErrNoKind
 	}
-	if v == entity.Default {
-		return ErrDefault
-	}
-	if v != entity.Unlimited && (v < 0 || v > entity.MaxValue) {
-		return ErrValue
+	if err := valid(k, v); err != nil {
+		return err
 	}
 	now := c.Now()
 	if err := c.Repository.SaveDefault(ctx, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now, Kind: kind, Value: mapper.ValueToModel(v)}); err != nil {
@@ -108,7 +129,7 @@ func (c *controller) Save(ctx context.Context, kind string, v entity.Value) erro
 }
 
 func (c *controller) Delete(ctx context.Context, kind string) error {
-	if !c.known(kind) {
+	if _, ok := c.kind(kind); !ok {
 		return ErrNoKind
 	}
 	there, err := c.Repository.DeleteDefault(ctx, kind)
