@@ -75,6 +75,11 @@ type (
 // without another try.
 const retryAfter = time.Minute
 
+// relateFor is how long a request may take to give relations, as on a locked
+// database: the server waits ten seconds for the whole check, and the owner is
+// answered without them.
+var relateFor = 3 * time.Second
+
 // New is a Controller on p.
 func New(p Params) Controller { return &controller{Params: p} }
 
@@ -101,7 +106,9 @@ func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, err
 // relate gives the object of a request a relation, with the owner's others, and
 // answers whether the object is there.
 func (c *controller) relate(ctx context.Context, r addon.AuthzRequest) bool {
-	created, err := c.Repository.RelateOwners(ctx, r.ObjectType, r.ObjectID)
+	short, cancel := context.WithTimeout(ctx, relateFor)
+	defer cancel()
+	created, err := c.Repository.RelateOwners(short, r.ObjectType, r.ObjectID)
 	if errors.Is(err, repository.ErrNoObject) {
 		return false
 	}

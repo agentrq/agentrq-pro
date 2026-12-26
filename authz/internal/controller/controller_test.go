@@ -150,6 +150,33 @@ func TestCheckTriesOnceInAWhile(t *testing.T) {
 	}
 }
 
+// slow is a repository on a locked database: what writes waits until its time
+// is over.
+type slow struct{ fake }
+
+func (s *slow) RelateOwners(ctx context.Context, _ addon.ObjectType, _ int64) (int64, error) {
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+func (s *slow) IsOwners(ctx context.Context, _ int64, _ addon.ObjectType, _ int64) (bool, error) {
+	return true, ctx.Err()
+}
+
+// The owner is answered in time while nothing can be written.
+func TestCheckOnALockedDatabase(t *testing.T) {
+	logged(t)
+	was := relateFor
+	relateFor = 10 * time.Millisecond
+	t.Cleanup(func() { relateFor = was })
+	asked, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ctl := New(Params{Repository: &slow{fake{memberErr: repository.ErrNoRelation}}, Now: time.Now})
+	if ok, err := ctl.Check(asked, addon.AuthzRequest{UserID: 7, ObjectType: addon.ObjectPano, ObjectID: 100}); !ok || err != nil {
+		t.Errorf("%v, %v", ok, err)
+	}
+}
+
 // A request that names no object asks the database nothing.
 func TestCheckOfNoObject(t *testing.T) {
 	f := &fake{}
