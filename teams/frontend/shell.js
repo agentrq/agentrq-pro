@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import TeamSwitcher from './components/TeamSwitcher.vue';
-import { rememberedTeam, useTeamStore } from './teamStore';
-import { rememberPage, teamLanding } from './useTeamMode';
+import { rememberedTeam, rememberTeam, useTeamStore } from './teamStore';
+import { forgetPages, rememberPage, teamLanding } from './useTeamMode';
 
 /**
  * Teams' pages (its `pages`): those under /teams/<teamId> that the page mode
@@ -49,4 +49,11 @@ export default {
   visited: rememberPage,
   // The switch's list and badge.
   signedIn: () => useTeamStore().load(),
+  // An invitation link's token stays: it is kept to be read after a sign-in,
+  // and this also runs when the one signing in is not who was here before.
+  forgetPerson: () => {
+    useTeamStore().forget();
+    rememberTeam('');
+    forgetPages();
+  },
 };

@@ -56,10 +56,12 @@ import {
   inTeamFilter,
   rememberPage,
   lastPage,
+  forgetPages,
   switchTarget,
 } from '../useTeamMode';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import shell from '../shell';
 import { routes, createAgentRQApp } from '../../../agentrq/frontend/src/app';
 
 const alice = { userId: 'u1', name: 'Alice' };
@@ -70,6 +72,68 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
+});
+
+describe('forgetting the person', () => {
+  it('leaves none of their teams, choice or pages, and keeps an invitation link being accepted', () => {
+    const store = useTeamStore();
+    store.teams = [{ id: 'tm1', name: 'Core' }];
+    store.invitations = [{ id: 'i1' }];
+    store.loaded = true;
+    store.workspacesByTeam = { tm1: [{ id: 'w1' }] };
+    rememberTeam('tm1');
+    sessionStorage.setItem('agentrq:page:', '/kanban');
+    sessionStorage.setItem('agentrq:page:tm1', '/teams/tm1/kanban');
+    sessionStorage.setItem('agentrq:invite-token', 't1');
+
+    shell.forgetPerson();
+
+    expect(store.teams).toEqual([]);
+    expect(store.invitations).toEqual([]);
+    expect(store.loaded).toBe(false);
+    expect(store.workspacesOf('tm1')).toEqual([]);
+    expect(rememberedTeam()).toBe('');
+    expect(Object.keys(sessionStorage)).toEqual(['agentrq:invite-token']);
+  });
+
+  it('keeps nothing of a read still out for them', async () => {
+    let answerTeams, answerWorkspaces, answerTeam;
+    teamApi.listTeams.mockReturnValue(new Promise((r) => { answerTeams = r; }));
+    teamApi.listMyInvitations.mockResolvedValue({ invitations: [{ id: 'i1' }] });
+    teamApi.fetchTeamWorkspaces.mockReturnValue(new Promise((r) => { answerWorkspaces = r; }));
+    teamApi.getTeam.mockReturnValue(new Promise((r) => { answerTeam = r; }));
+    const store = useTeamStore();
+    const reads = [store.load(), store.loadWorkspaces('tm1'), store.refresh('tm1')];
+
+    shell.forgetPerson();
+    answerTeams({ teams: [{ id: 'tm1', name: 'Core' }] });
+    answerWorkspaces({ workspaces: [{ id: 'w1' }] });
+    answerTeam({ id: 'tm1', name: 'Core' });
+
+    expect(await Promise.all(reads)).toEqual([undefined, [], null]);
+    expect(store.teams).toEqual([]);
+    expect(store.invitations).toEqual([]);
+    expect(store.loaded).toBe(false);
+    expect(store.workspacesByTeam).toEqual({});
+  });
+
+  it('reads the next person\'s teams as ever', async () => {
+    teamApi.listTeams.mockResolvedValue({ teams: [{ id: 'tm2', name: 'Ops' }] });
+    teamApi.listMyInvitations.mockResolvedValue({ invitations: [] });
+    teamApi.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w2' }] });
+    const store = useTeamStore();
+    shell.forgetPerson();
+
+    await shell.signedIn();
+    await store.loadWorkspaces('tm2');
+
+    expect(store.teams.map((t) => t.id)).toEqual(['tm2']);
+    expect(store.workspacesOf('tm2')).toEqual([{ id: 'w2' }]);
+  });
+
+  it('has no page to forget where storage is blocked', () => {
+    expect(() => forgetPages(null)).not.toThrow();
+  });
 });
 
 describe('the last page of each mode', () => {
