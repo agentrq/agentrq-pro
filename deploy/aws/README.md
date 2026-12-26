@@ -182,7 +182,8 @@ update would start with it on. Set the service's desired count to 0. Register a 
 definition with the container's `entryPoint` set to `["/agentrq"]` and
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
 once as a task of its own, in the service's subnets and security group. When
-its container has ended with exit code 0, deploy the older image, with
+its container has ended with exit code 0, point the service at the older image
+with the count still 0 (step 3 in the guide), then deploy that image, with
 `SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
 would move the accounts in the same deploy as its new image.
 
