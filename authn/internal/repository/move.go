@@ -198,25 +198,29 @@ func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
 	return out, drop(tx, from)
 }
 
-// Every trigger, foreign key and view of an operator's that uses a table.
-// SQLite has them as text only, so there it is each that names it.
+// What of an operator's uses a table: its triggers, the foreign keys to it, and
+// on Postgres the views, policies and publications. SQLite has a trigger as
+// text only.
 const (
 	usesPostgres = `SELECT 'trigger ' || quote_ident(tgname) AS name FROM pg_trigger WHERE tgrelid = to_regclass(@table) AND NOT tgisinternal
+UNION SELECT 'policy ' || quote_ident(polname) FROM pg_policy WHERE polrelid = to_regclass(@table)
+UNION SELECT 'publication ' || quote_ident(p.pubname) FROM pg_publication p JOIN pg_publication_rel r ON r.prpubid = p.oid WHERE r.prrelid = to_regclass(@table)
 UNION SELECT 'table ' || conrelid::regclass FROM pg_constraint WHERE contype = 'f' AND confrelid = to_regclass(@table)
 UNION SELECT 'view ' || r.ev_class::regclass FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
 	WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = to_regclass(@table)
 ORDER BY name`
-	usesSQLite = `SELECT type || ' ' || name AS name, sql FROM sqlite_master WHERE type IN ('view', 'trigger')
-UNION SELECT 'table ' || m.name, @table FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+	usesSQLite = `SELECT 'trigger ' || name AS name, sql FROM sqlite_master WHERE type = 'trigger'
+UNION SELECT 'table ' || m.name, 'ON ' || @table FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
 	WHERE m.type = 'table' AND lower(f."table") = @table
 ORDER BY name`
 )
 
 // drop drops a table that nothing of the operator's uses, and is ErrInUse with
-// the names of what does. SQLite would drop it all the same: with it a trigger,
-// and by ON DELETE CASCADE another table's rows, and would leave a view broken.
+// the names of what does, for the caller to undo. The database would drop it
+// all the same: with it a trigger or a policy, on SQLite by ON DELETE CASCADE
+// another table's rows, and there a view would be left broken.
 func drop(tx *gorm.DB, table string) error {
-	query := usesSQLite
+	query, names := usesSQLite, []string(nil)
 	if tx.Name() == "postgres" {
 		query = usesPostgres
 	}
@@ -224,22 +228,51 @@ func drop(tx *gorm.DB, table string) error {
 	if err := tx.Raw(query, sql.Named("table", table)).Scan(&uses).Error; err != nil {
 		return err
 	}
-	word := regexp.MustCompile(`(?i)\b` + table + `\b`)
-	var names []string
+	// The name as a table's, not a column's or a word in a text.
+	named := regexp.MustCompile("(?i)(?:\\b(?:from|join|into|update|on|main\\s*\\.)|,)\\s*[\"`\\[]?" + table + "\\b")
 	for _, u := range uses {
-		if tx.Name() == "postgres" || word.MatchString(u.SQL) {
+		if tx.Name() == "postgres" || named.MatchString(u.SQL) {
 			names = append(names, u.Name)
+		}
+	}
+	views, err := workingViews(tx)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		// Never CASCADE: anything else on it stops the move.
+		if err := tx.Exec("DROP TABLE " + table).Error; stateOf(err) == "42501" { // insufficient privilege
+			return fmt.Errorf("%w: %s: %w", ErrNotOwner, table, err)
+		} else if err != nil {
+			return err
+		}
+		after, err := workingViews(tx)
+		if err != nil {
+			return err
+		}
+		for _, v := range views {
+			if !slices.Contains(after, v) {
+				names = append(names, "view "+v)
+			}
 		}
 	}
 	if len(names) > 0 {
 		return fmt.Errorf("%w: %s, by: %s", ErrInUse, table, strings.Join(names, ", "))
 	}
-	// Never CASCADE: anything else on it stops the move.
-	err := tx.Exec("DROP TABLE " + table).Error
-	if stateOf(err) == "42501" { // insufficient privilege
-		return fmt.Errorf("%w: %s: %w", ErrNotOwner, table, err)
+	return nil
+}
+
+// workingViews are SQLite's views that can be read. It drops a table from under
+// a view and says nothing; Postgres refuses, and names it (usesPostgres).
+func workingViews(tx *gorm.DB) ([]string, error) {
+	if tx.Name() == "postgres" {
+		return nil, nil
 	}
-	return err
+	var views []string
+	err := tx.Raw("SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name").Scan(&views).Error
+	return slices.DeleteFunc(views, func(v string) bool {
+		return tx.Exec(`SELECT 1 FROM "`+strings.ReplaceAll(v, `"`, `""`)+`" LIMIT 0`).Error != nil
+	}), err
 }
 
 // compare is ErrNotTheSame unless to has every account from has but root's,
@@ -296,12 +329,12 @@ func checkColumns(tx *gorm.DB) error {
 	return err
 }
 
-// hasTable is whether the database has the table. gorm's own HasTable answers
-// no when it could not ask.
+// hasTable is whether the database has the table; a view of its name is none.
+// gorm's own HasTable answers no when it could not ask.
 func hasTable(tx *gorm.DB, name string) (bool, error) {
 	query := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
 	if tx.Name() == "postgres" {
-		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = CURRENT_SCHEMA() AND table_name = ?"
+		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = CURRENT_SCHEMA() AND table_name = ?"
 	}
 	var n int64
 	err := tx.Raw(query, name).Scan(&n).Error

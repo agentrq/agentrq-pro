@@ -188,6 +188,12 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			if page := s.adminPage(); !inLog || !strings.Contains(page, restoreEnv+"=true") {
 				t.Errorf("in the log: %v; the admin's page says %s", inLog, page)
 			}
+			// Also where only root had an account, which is in no table.
+			must(t, s.DB().Exec("CREATE TABLE kept AS SELECT * FROM addon_authn_users").Error, s.DB().Exec("DELETE FROM addon_authn_users").Error)
+			if _, err := AddOn.Build(s.Host("authn")); err == nil || !strings.Contains(err.Error(), restoreEnv+"=true") {
+				t.Errorf("with nobody but root: %v", err)
+			}
+			must(t, s.DB().Exec("INSERT INTO addon_authn_users SELECT * FROM kept").Error)
 			s.putBack() // what the first of the steps does
 			s.forgetBlock()
 		})

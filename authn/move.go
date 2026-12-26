@@ -87,7 +87,7 @@ func takeAccounts(h addon.Host, ended bool) error {
 // accounts have moved goes on without it. The server logs err, and shows it on
 // the admin page.
 func sayWayBack(h addon.Host, err error) error {
-	moved, e := repository.HasAccounts(h.DB(context.Background()))
+	moved, e := repository.HaveMoved(h.DB(context.Background()))
 	if e != nil || !moved {
 		return errors.Join(err, e)
 	}

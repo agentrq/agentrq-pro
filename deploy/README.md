@@ -76,6 +76,9 @@ docker compose run --rm --entrypoint /agentrq \
   -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true app
 ```
 
+If you set this host up with a region (`--region`), add
+`-e AGENTRQ_REGION=<its label>`, which the proxy otherwise passes on.
+
 `https://app.example.com` serves once the certificate is issued, usually
 within a minute. The admin console is at `https://app.example.com/admin/login`:
 sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.
