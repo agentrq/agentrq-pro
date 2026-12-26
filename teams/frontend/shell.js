@@ -51,9 +51,11 @@ export default {
   signedIn: () => useTeamStore().load(),
   // An invitation link's token stays: it is kept to be read after a sign-in,
   // and this also runs when the one signing in is not who was here before.
-  forgetPerson: () => {
+  // The team last chosen goes only with the person: every tab shares it, so by
+  // the time another tab says they left it may be the next person's.
+  forgetPerson: ({ gone = true } = {}) => {
     useTeamStore().forget();
-    rememberTeam('');
     forgetPages();
+    if (gone) rememberTeam('');
   },
 };

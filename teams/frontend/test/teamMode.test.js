@@ -86,6 +86,7 @@ describe('forgetting the person', () => {
     sessionStorage.setItem('agentrq:page:tm1', '/teams/tm1/kanban');
     sessionStorage.setItem('agentrq:invite-token', 't1');
 
+    // An agentrq that does not say why they are forgotten means all of it.
     shell.forgetPerson();
 
     expect(store.teams).toEqual([]);
@@ -94,6 +95,19 @@ describe('forgetting the person', () => {
     expect(store.workspacesOf('tm1')).toEqual([]);
     expect(rememberedTeam()).toBe('');
     expect(Object.keys(sessionStorage)).toEqual(['agentrq:invite-token']);
+  });
+
+  it('keeps the team they chose when only their session ended', () => {
+    const store = useTeamStore();
+    store.teams = [{ id: 'tm1', name: 'Core' }];
+    rememberTeam('tm1');
+    sessionStorage.setItem('agentrq:page:tm1', '/teams/tm1/kanban');
+
+    shell.forgetPerson({ gone: false });
+
+    expect(store.teams).toEqual([]);
+    expect(rememberedTeam()).toBe('tm1');
+    expect(lastPage('tm1')).toBe('');
   });
 
   it('keeps nothing of a read still out for them', async () => {
@@ -105,7 +119,7 @@ describe('forgetting the person', () => {
     const store = useTeamStore();
     const reads = [store.load(), store.loadWorkspaces('tm1'), store.refresh('tm1')];
 
-    shell.forgetPerson();
+    shell.forgetPerson({ gone: false });
     answerTeams({ teams: [{ id: 'tm1', name: 'Core' }] });
     answerWorkspaces({ workspaces: [{ id: 'w1' }] });
     answerTeam({ id: 'tm1', name: 'Core' });
@@ -122,7 +136,7 @@ describe('forgetting the person', () => {
     teamApi.listMyInvitations.mockResolvedValue({ invitations: [] });
     teamApi.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w2' }] });
     const store = useTeamStore();
-    shell.forgetPerson();
+    shell.forgetPerson({ gone: true });
 
     await shell.signedIn();
     await store.loadWorkspaces('tm2');
