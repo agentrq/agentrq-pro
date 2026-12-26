@@ -25,6 +25,11 @@ func TestObjectTypeToModel(t *testing.T) {
 	want := map[addon.ObjectType]model.ObjectType{
 		"workspace": 1, "machine": 2, "pano": 3, "skill": 4, "event": 5, "workflow": 6, "hook": 7, "hookRegistration": 8,
 	}
+	for _, of := range addon.ObjectTypes() {
+		if want[of] == 0 {
+			t.Errorf("%s has no number: give it one here and in ObjectTypeToModel, or every request for one is refused", of)
+		}
+	}
 	for _, of := range append(addon.ObjectTypes(), "project") {
 		if got := ObjectTypeToModel(entity.ObjectType(of)); got != want[of] {
 			t.Errorf("%s is stored as %d, want %d", of, got, want[of])

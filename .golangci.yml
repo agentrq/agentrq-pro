@@ -51,6 +51,9 @@ linters:
           files:
             - "**/authn/internal/provider/**"
             - "**/authn/internal/license/**"
+            - "**/projects/internal/license/**"
+            - "**/teams/internal/license/**"
+            - "**/webhook/internal/license/**"
             - "**/internal/people/people.go"
             - "!$test"
           deny:
@@ -211,6 +214,9 @@ linters:
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         roots:
+          # authn and authz alone: Teams' api.go queries, and Teams, Projects
+          # and Webhooks choose their license key at the top, older than these
+          # rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
