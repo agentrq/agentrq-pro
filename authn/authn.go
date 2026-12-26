@@ -11,6 +11,7 @@ package authn
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"gorm.io/gorm"
@@ -27,10 +28,10 @@ var AddOn = addon.AddOn{
 	Name:       "authn",
 	Block:      block,
 	Defaults:   []byte(defaults),
-	EnabledEnv: enabledEnv,
+	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Organization{}, &model.Member{}},
-	Hooks:      addon.Hooks{AccountIDReset: repository.MoveAccount, AccountDeleted: accountDeleted},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
+	Hooks:      addon.Hooks{AccountIDReset: repository.MoveAccount, AccountCreated: accountCreated, AccountDeleted: accountDeleted},
 	SignsIn:    true,
 	Check:      check,
 	Build:      build,
@@ -45,6 +46,9 @@ var AddOn = addon.AddOn{
 func init() { addon.Register(AddOn) }
 
 func build(h addon.Host) (addon.Parts, error) {
+	if restoring(os.Getenv(restoreEnv)) {
+		return addon.Parts{}, giveBack(h)
+	}
 	cfg, err := load(h.Config)
 	if err != nil {
 		return addon.Parts{}, err
@@ -52,9 +56,13 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := licensed(h); err != nil {
 		return addon.Parts{}, err
 	}
+	// Before anything asks for an account, and only once it is sure to run.
+	if err := takeAccounts(h); err != nil {
+		return addon.Parts{}, err
+	}
 	people := accounts{account: h.SignIn.Account, users: h.Users}
 	orgs := controller.NewOrganizations(controller.OrganizationsParams{
-		Repository:      repository.New(repository.Params{DB: h.DB, Accounts: accountIDs}),
+		Repository:      repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs}),
 		People:          people,
 		NextID:          h.NextID,
 		Count:           h.Count,
@@ -73,11 +81,16 @@ func build(h addon.Host) (addon.Parts, error) {
 			Authenticate: authenticate(h.SignIn.Authenticate, orgs),
 			LoginPage:    loginPage(ctrl),
 		},
-		Routes: handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.UserID, Request: h.Request}),
+		Accounts: repository.Accounts{},
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.UserID, Request: h.Request}),
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil
 }
+
+// accountCreated refuses a sign-up beside the accounts in the add-on's table,
+// whether the add-on is on or not.
+func accountCreated(tx *gorm.DB, a addon.Account) error { return repository.CheckNew(tx, a.ID) }
 
 // accountDeleted deletes a deleted account's organization and memberships,
 // whether the add-on is on or not.

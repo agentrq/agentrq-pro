@@ -1,0 +1,243 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+const (
+	// namedIDs is how many account ids an error names.
+	namedIDs = 20
+	// RootEmail and RootName are root's account as the server has it, which
+	// finds its row by the address.
+	RootEmail = "root@agentrq.local"
+	RootName  = "Root Administrator"
+)
+
+type (
+	// Mover moves the server's accounts between its own table and the
+	// add-on's: every row but root's, its id and all else as it was, in one
+	// transaction that ends with the table they left dropped. An error leaves
+	// both tables as they were.
+	Mover struct {
+		// DB is the server's database, and Lock its Host.LockAccounts.
+		DB   *gorm.DB
+		Lock func(tx *gorm.DB) error
+	}
+
+	// Moved is what a Mover did.
+	Moved struct {
+		// Accounts is how many it moved, Deleted those among them that were
+		// deleted.
+		Accounts, Deleted int64
+		// Done is whether it moved the accounts, if only none: false when
+		// they were where they are to be.
+		Done bool
+		// DroppedEmpty is whether it dropped a server's table that had nobody
+		// in it but root, beside the accounts in the add-on's.
+		DroppedEmpty bool
+	}
+)
+
+// Take moves the accounts into the add-on's table. ErrBothTables when people
+// are in both, as after an older release ran on accounts moved before.
+func (m Mover) Take() (Moved, error) {
+	return m.move(func(tx *gorm.DB, there bool, here, people int64) (Moved, error) {
+		switch {
+		case !there:
+			return Moved{}, nil
+		case here > 0:
+			// Nobody but root, whose account is the same on every server:
+			// dropping the table loses nothing.
+			return Moved{DroppedEmpty: true}, tx.Exec("DROP TABLE " + addon.AccountsTable).Error
+		}
+		if err := checkColumns(tx); err != nil {
+			return Moved{}, err
+		}
+		return moveRows(tx, addon.AccountsTable, model.AccountsTable)
+	})
+}
+
+// GiveBack moves the accounts back into the server's table, made as an older
+// release makes it, with root's account in it, and drops the add-on's, which
+// the next start makes again: empty, so that it moves the accounts again.
+// ErrBothTables as for Take.
+func (m Mover) GiveBack() (Moved, error) {
+	return m.move(func(tx *gorm.DB, there bool, here, people int64) (Moved, error) {
+		if there && here == 0 {
+			return Moved{}, nil
+		}
+		if !there {
+			if err := tx.Migrator().CreateTable(&model.ServerAccount{}); err != nil {
+				return Moved{}, err
+			}
+		}
+		// Without it, an older release would give root another id, and none of
+		// what it has.
+		var roots int64
+		if err := tx.Table(addon.AccountsTable).Where("id = ?", addon.RootAccountID).Count(&roots).Error; err != nil {
+			return Moved{}, err
+		}
+		if roots == 0 {
+			row := model.ServerAccount{ID: addon.RootAccountID, Email: RootEmail, Name: RootName}
+			if err := tx.Create(&row).Error; err != nil {
+				return Moved{}, err
+			}
+		}
+		return moveRows(tx, model.AccountsTable, addon.AccountsTable)
+	})
+}
+
+// move holds the accounts and has do move them, given whether the server's
+// table is there, how many accounts the add-on's has, and how many but root's
+// the server's has: never both. It starts over from a deadlock with an
+// instance of an older release.
+func (m Mover) move(do func(tx *gorm.DB, there bool, here, people int64) (Moved, error)) (Moved, error) {
+	for attempt := 1; ; attempt++ {
+		var out Moved
+		err := m.DB.Transaction(func(tx *gorm.DB) error {
+			there, here, people, err := m.hold(tx)
+			if err != nil {
+				return err
+			}
+			if here > 0 && people > 0 {
+				return bothTables(tx, people)
+			}
+			out, err = do(tx, there, here, people)
+			return err
+		}, eachStatement(m.DB)...)
+		if err == nil {
+			return out, nil
+		}
+		if !writtenMeanwhile(err) || attempt == attempts {
+			return Moved{}, err
+		}
+	}
+}
+
+// hold holds the accounts until tx ends, then counts them.
+func (m Mover) hold(tx *gorm.DB) (there bool, here, people int64, err error) {
+	if err = m.Lock(tx); err != nil {
+		return false, 0, 0, err
+	}
+	if there, err = hasTable(tx, addon.AccountsTable); err != nil {
+		return false, 0, 0, err
+	}
+	if tx.Name() == "postgres" {
+		// An instance of a release before the server's lock does not take it:
+		// what it writes between the copy and the drop would be lost.
+		tables := model.AccountsTable
+		if there {
+			tables += ", " + addon.AccountsTable
+		}
+		if err = tx.Exec("LOCK TABLE " + tables + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+			return false, 0, 0, err
+		}
+	}
+	if err = tx.Table(model.AccountsTable).Count(&here).Error; err != nil || !there {
+		return there, here, 0, err
+	}
+	err = tx.Table(addon.AccountsTable).Where("id <> ?", addon.RootAccountID).Count(&people).Error
+	return there, here, people, err
+}
+
+// moveRows copies every account but root's between the two tables, inside the
+// database, which converts no value; compares them; and drops from.
+func moveRows(tx *gorm.DB, from, to string) (Moved, error) {
+	if err := tx.Exec("INSERT INTO "+to+" ("+model.AccountColumns+") SELECT "+model.AccountColumns+" FROM "+from+" WHERE id <> ? ORDER BY id", addon.RootAccountID).Error; err != nil {
+		return Moved{}, err
+	}
+	out, err := compare(tx, from, to)
+	if err != nil {
+		return Moved{}, err
+	}
+	// Never CASCADE: what an operator made on the table stops the move.
+	return out, tx.Exec("DROP TABLE " + from).Error
+}
+
+// compare is ErrNotTheSame unless to has every account from has but root's,
+// each column the same, and no other.
+func compare(tx *gorm.DB, from, to string) (Moved, error) {
+	var was, is struct{ Accounts, Deleted int64 }
+	for table, n := range map[string]any{from: &was, to: &is} {
+		if err := tx.Table(table).Where("id <> ?", addon.RootAccountID).
+			Select("COUNT(*) AS accounts, COUNT(deleted_at) AS deleted").Scan(n).Error; err != nil {
+			return Moved{}, err
+		}
+	}
+	differs := []string{"b.id IS NULL"}
+	for _, c := range strings.Split(model.AccountColumns, ", ") {
+		differs = append(differs, "a."+c+" IS DISTINCT FROM b."+c)
+	}
+	var ids []int64
+	if err := tx.Table(from+" AS a").Joins("LEFT JOIN "+to+" AS b ON b.id = a.id").
+		Where("a.id <> ?", addon.RootAccountID).Where("("+strings.Join(differs, " OR ")+")").
+		Order("a.id").Limit(namedIDs).Pluck("a.id", &ids).Error; err != nil {
+		return Moved{}, err
+	}
+	if len(ids) > 0 || was != is {
+		return Moved{}, fmt.Errorf("%w: %d accounts, %d of them deleted, became %d and %d; the first ids that differ: %v",
+			ErrNotTheSame, was.Accounts, was.Deleted, is.Accounts, is.Deleted, ids)
+	}
+	return Moved{Accounts: is.Accounts, Deleted: is.Deleted, Done: true}, nil
+}
+
+// bothTables is ErrBothTables with the ids in the server's table, people of
+// them.
+func bothTables(tx *gorm.DB, people int64) error {
+	var ids []int64
+	if err := tx.Table(addon.AccountsTable).Where("id <> ?", addon.RootAccountID).Order("id").Limit(namedIDs).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	return fmt.Errorf("%w; %d there, the first ids: %v", ErrBothTables, people, ids)
+}
+
+// checkColumns is ErrColumns when the server's table has a column no release
+// made, which would be lost with it.
+func checkColumns(tx *gorm.DB) error {
+	rows, err := tx.Raw("SELECT * FROM " + addon.AccountsTable + " WHERE 1 = 0").Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	known := strings.Split(model.AccountColumns, ", ")
+	columns = slices.DeleteFunc(columns, func(c string) bool { return slices.Contains(known, c) })
+	if len(columns) > 0 {
+		return fmt.Errorf("%w: %s", ErrColumns, strings.Join(columns, ", "))
+	}
+	return err
+}
+
+// hasTable is whether the database has the table. gorm's own HasTable answers
+// no when it could not ask.
+func hasTable(tx *gorm.DB, name string) (bool, error) {
+	query := "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
+	if tx.Name() == "postgres" {
+		query = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = CURRENT_SCHEMA() AND table_name = ?"
+	}
+	var n int64
+	err := tx.Raw(query, name).Scan(&n).Error
+	return n > 0, err
+}
+
+// eachStatement has a Postgres transaction see, at each statement, what was
+// committed before it: one that saw a single moment, as a database may be set
+// to, would copy the accounts of before it waited for the lock.
+func eachStatement(db *gorm.DB) []*sql.TxOptions {
+	if db.Name() == "postgres" {
+		return []*sql.TxOptions{{Isolation: sql.LevelReadCommitted}}
+	}
+	return nil
+}

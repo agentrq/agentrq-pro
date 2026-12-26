@@ -14,4 +14,13 @@ const (
 	// ErrCounts is a start after which some account would have no Personal
 	// organization of its own, or not be its admin.
 	ErrCounts err = "the accounts and their Personal organizations do not match"
+	// ErrAccountsElsewhere is a sign-up on a server that runs without the
+	// add-on, whose accounts are in the add-on's table.
+	ErrAccountsElsewhere err = "the accounts are kept by the sign-in add-on, which is off: a sign-up now could give a person a second account"
+	// ErrNotTheSame is a move whose rows are not what they were. It is undone.
+	ErrNotTheSame err = "the accounts would not be the same after the move, so nothing was moved"
+	// ErrColumns is a users table with columns that have no place to go.
+	ErrColumns err = "the users table has columns AgentRQ does not know, which would be lost: remove them, or move them to a table of your own, then start again"
+	// ErrBothTables is people in the server's table and the add-on's.
+	ErrBothTables err = "people have accounts both in the users table and in addon_authn_users: an older release ran after the accounts were moved, and may have given the same people new accounts; nothing was changed. See \"An older release ran after the move\" in the sign-in add-on's README"
 )
