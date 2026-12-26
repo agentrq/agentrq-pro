@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,12 +166,14 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 			}
 
 			before := rows()
-			moved := false
+			var moved atomic.Bool // the injected failure is asked from any goroutine
 			for name, fails := range map[string]func(op, table string) bool{
 				"moving the webhooks": func(op, table string) bool { return op == "update" && table == "addon_webhook_webhooks" },
 				"the server's, after it": func(op, table string) bool {
-					moved = moved || op == "update" && table == "addon_webhook_webhooks"
-					return moved && table == "tasks"
+					if op == "update" && table == "addon_webhook_webhooks" {
+						moved.Store(true)
+					}
+					return moved.Load() && table == "tasks"
 				},
 			} {
 				s.FailDB(func(op string, tx *gorm.DB) error {
