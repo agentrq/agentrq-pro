@@ -310,7 +310,7 @@ R=$T/old-by-hand
 D=$R/deploy
 "$SETUP" --render "$R" "${common[@]}" </dev/null >/dev/null 2>&1 || fail "old-by-hand: setup.sh failed"
 as_current_release "$D"
-echo 'AGENTRQ_AUTHN_ENABLED="true" ' >>"$D/pro.env"
+echo 'AGENTRQ_AUTHN_ENABLED="true" # turned on by hand' >>"$D/pro.env"
 echo AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true >>"$D/pro.env"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-by-hand: a second run failed"
 check "old, the line added by hand: kept" sign_in_on "$D"

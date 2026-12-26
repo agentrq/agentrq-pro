@@ -545,8 +545,10 @@ backup_first() {
 SET_UP_BEFORE=no
 if [ -f "$SAVED" ] || [ -n "$BUNDLE_DIR" ] || [ -n "$(opt import-secrets)" ]; then SET_UP_BEFORE=yes; fi
 HAD_SIGN_IN=no
-# A line put in by hand may be quoted, which compose takes off.
+# A line put in by hand may be quoted, or have a comment after it, which compose
+# takes off.
 line=$(kv "$DIR/pro.env" AGENTRQ_AUTHN_ENABLED)
+line=${line%%[[:space:]]#*}
 case ${line//[$' \t\r\'"']/} in
 1 | t | T | true | TRUE | True) HAD_SIGN_IN=yes ;;
 esac

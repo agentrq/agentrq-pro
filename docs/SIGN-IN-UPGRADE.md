@@ -209,11 +209,6 @@ key. Everything done since the upgrade is kept.
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
 
-**With a standby, go back there too**: after the leader, run the same
-`setup.sh ... --sign-in no --image ...` on the standby. Otherwise a later
-`promote` starts the new version with the add-on on, and moves the accounts
-again.
-
 Stop every instance first. Then:
 
 **The deploy kit** (with the older version's image tag):
@@ -227,6 +222,11 @@ sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentr
 ```
 
 The variable is given to that one run only, so there is nothing to remove.
+
+**With a standby, go back there too**: after the leader, run the same
+`setup.sh ... --sign-in no --image ...` on the standby. Otherwise a later
+`promote` starts the new version with the add-on on, and moves the accounts
+again.
 
 **The `agentrq-pro` image**:
 
@@ -266,6 +266,8 @@ sudo docker compose exec -T postgres createdb -U agentrq --maintenance-db=postgr
 sudo sh -c 'docker compose exec -T postgres pg_restore -U agentrq -d agentrq --exit-on-error </srv/agentrq-rp-pro/<backup>.dump'
 sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>  # from the kit's folder
 ```
+
+With a standby, run the last command there too.
 
 On AWS, restore the snapshot to a new instance and point the server at it. On
 SQLite, put the copy of `_storage` back.
