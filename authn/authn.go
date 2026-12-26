@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package authn is the sign-in add-on: people sign in with Google, GitHub or
-// any OAuth2 or OpenID Connect provider, in place of the server's own sign-in
-// with them, and each has an organization. The server keeps the sessions, and
-// signing in with the root access token. A server built with it imports it for its init.
+// any OAuth2 or OpenID Connect provider, and each has an organization. The
+// server signs in root alone; it keeps the sessions, and signing in with the
+// root access token. A server built with it imports it for its init.
 package authn
 
 import (

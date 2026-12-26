@@ -1,6 +1,6 @@
 # Sign-in
 
-People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. This add-on takes over those buttons from AgentRQ's own sign-in, and [keeps the accounts](#where-the-accounts-are). Sessions and the root access token stay AgentRQ's.
+People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. AgentRQ by itself signs in only root, with the root access token; from agentrq v0.31.0 this add-on is what signs everyone else in. It [keeps the accounts](#where-the-accounts-are). Sessions and the root access token stay AgentRQ's.
 
 Everyone also gets an [organization](#organizations) of their own.
 
@@ -18,11 +18,11 @@ It starts with the providers the server has:
 - **At the provider, nothing changes.** The callback URLs are the ones registered there now.
 - **People keep their accounts and sessions.** An account is found by its email address, whichever provider names it.
 
-**Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in follows it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
+**Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in, up to v0.30.0, followed it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
 
-Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
+They are the add-on's from then on: change them in the Authn block.
 
-**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. Whoever is signed in at that moment stays so until their session ends. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
+**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
 
 ### License key
 
@@ -34,10 +34,10 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a
 
 For 7 days everything goes on, and the log warns at every start. After that, only root can sign in from the next start on. Everyone's account and data are kept. Renew the key and restart, and everyone is back.
 
-To go on without a license, turning the add-on off is not enough, as the accounts are the add-on's by then. Stop every instance, and:
+To go on without a license, turning the add-on off is not enough: this release then signs in only root. Go back to a release built on agentrq v0.30.0 or earlier, which signs people in with the Auth block's providers. Stop every instance, and:
 
 1. Start once with `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`. This [puts the accounts back](#going-back-to-an-older-release) and ends. It needs no license key.
-2. Start without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block. The Auth block's providers then sign people in, where the version still has them.
+2. Start that release without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block.
 
 The server's log and the admin config page name these steps too.
 
@@ -89,7 +89,7 @@ An older release looks for the accounts in `users`. **Started without this step,
    ```
 
    The log says `put the accounts back in the users table`, with how many, and the command's exit status is 0. On any other status nothing has changed, and the log says why.
-4. Start the older release, without that variable. Or start this one with the add-on off.
+4. Start the older release, without that variable.
 5. On an older release, **root signs in again, and connects its agents and MCP clients again**: their sessions and tokens from before the upgrade name an id that root no longer has there. Everyone else's go on working.
 
 When you upgrade again, the accounts move again. People's organizations are kept meanwhile.
@@ -150,6 +150,8 @@ Register these callback URLs at the provider, on the address people open the ser
 | Google | `https://<server>/api/v1/auth/google/callback` |
 | GitHub | `https://<server>/api/v1/auth/github/callback` |
 | Any other | `https://<server>/api/v1/auth/oauth2/<id>/callback` |
+
+With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md), a sign-in finishes at the address it started at, so every provider needs a callback URL at each region's host, and the home region's a second one at the app's own, such as `https://us.app.example.com/...`, `https://app.example.com/...` and `https://eu.app.example.com/...`. One Google client holds them all; a GitHub OAuth app takes up to ten, or make one per region. Each region stores its own settings, so add the provider on each region's `/admin/config`: the **Authn** block there shows that region's callback URLs.
 
 ## Organizations
 

@@ -8,24 +8,38 @@ import { describe, expect, it } from 'vitest'
 import { loginErrorMessage } from '../../../agentrq/frontend/src/utils/loginRedirect.js'
 import addOn from '../index.js'
 
-const adminHelp = readFileSync(resolve(__dirname, '../../../agentrq/frontend/src/utils/adminConfigHelp.js'), 'utf-8')
-
 describe('the sign-in add-on', () => {
   it('registers under the name the server knows it by', () => {
     expect(addOn.name).toBe('authn')
   })
 
-  it('has each provider setting edited as the server edits its own', () => {
-    expect(Object.keys(addOn.adminConfig.like)).toEqual(['authn.google', 'authn.github', 'authn.oauth2Providers'])
-    for (const [own, like] of Object.entries(addOn.adminConfig.like)) {
-      expect(like).toBe(own.replace('authn.', 'auth.'))
-      // The server still has help for the setting named.
-      expect(adminHelp).toContain(`'${like}':`)
-    }
+  it('says what the block, its switch and each provider setting do', () => {
+    const fields = addOn.adminConfig.lists['authn.oauth2Providers'].fields
+    expect(Object.keys(addOn.adminConfig.help)).toEqual([
+      'authn', 'authn.enabled',
+      'authn.google', 'authn.google.clientId', 'authn.google.clientSecret',
+      'authn.github', 'authn.github.clientId', 'authn.github.clientSecret',
+      'authn.oauth2Providers', ...Object.keys(fields).map((k) => `authn.oauth2Providers.${k}`),
+    ])
   })
 
-  it('says what the block and its switch do', () => {
-    expect(Object.keys(addOn.adminConfig.help)).toEqual(['authn', 'authn.enabled'])
+  it('edits the other providers as a list, their secret hidden', () => {
+    const list = addOn.adminConfig.lists['authn.oauth2Providers']
+    expect(list.noun).toBe('provider')
+    expect(list.secrets).toEqual(['clientSecret'])
+    // The server keeps an entry's secret by its id.
+    expect(Object.keys(list.fields)).toEqual(['id', 'name', 'clientId', 'clientSecret', 'authUrl', 'tokenUrl', 'userInfoUrl', 'scopes', 'iconUrl'])
+  })
+
+  it('gives each provider its callback URL, at every address a sign-in finishes at', () => {
+    const handler = readFileSync(resolve(__dirname, '../../internal/handler/handler.go'), 'utf-8')
+    expect(Object.entries(addOn.adminConfig.callbacks).map(([path, [c]]) => [path, c.path, c.signIn])).toEqual([
+      ['authn.google', '/api/v1/auth/google/callback', true],
+      ['authn.github', '/api/v1/auth/github/callback', true],
+      ['authn.oauth2Providers', '/api/v1/auth/oauth2/{id}/callback', true],
+    ])
+    // The routes the add-on serves.
+    for (const route of ['/google/callback', '/github/callback', '/callback']) expect(handler).toContain(route)
   })
 
   it('warns who can sign in without a license, and once it is off', () => {

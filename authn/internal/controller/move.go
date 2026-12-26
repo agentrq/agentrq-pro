@@ -17,7 +17,7 @@ import (
 
 const (
 	// ErrEnded is a license in its days of grace, which starts no move.
-	ErrEnded err = "the license has ended, and the accounts move only with one that is valid today, so nothing was moved. Renew it, or turn the add-on off, and everyone can sign in as before"
+	ErrEnded err = "the license has ended, and the accounts move only with one that is valid today, so nothing was moved. Renew it; until then only root can sign in, and the release you ran before still signs everyone in"
 	// ErrTake is a start that could not move the accounts, and ErrGiveBack
 	// one that could not put them back.
 	ErrTake     err = "move the accounts"
@@ -77,7 +77,7 @@ func (m AccountsMove) WayBack(err error) error {
 		return errors.Join(err, e)
 	}
 	return fmt.Errorf("%w. The accounts have moved to the add-on, so only root can sign in until it has a license. To go on without one, start once with "+
-		m.RestoreEnv+"=true, which puts them back, then start with the add-on off", err)
+		m.RestoreEnv+"=true, which puts them back, then start a release built on agentrq v0.30.0 or earlier, which signs people in by itself", err)
 }
 
 // GiveBack puts the accounts back in the server's table, and closes the

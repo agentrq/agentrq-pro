@@ -10,9 +10,10 @@ From agentrq-pro v0.5.0, which runs on agentrq v0.29.0, the **Sign-in** add-on
 (the **Authn** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
 OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
 it on moves everyone's account into the add-on. It happens by itself, at the
-first start with the add-on on. Read this before that start. A later release
-removes AgentRQ's own sign-in with providers, so a server whose people use one
-needs the add-on by then.
+first start with the add-on on. Read this before that start. agentrq v0.31.0
+removes AgentRQ's own sign-in with providers, so from the release built on it
+a server whose people use one needs the add-on: without it, only root signs
+in.
 
 It is on when either is true:
 
@@ -31,6 +32,10 @@ one. So for this server too: [back up the database](#before-you-start), [stop
 every older instance](#stop-every-older-instance), and on the way back expect
 what [root meets on an older version](#after-going-back). Nothing else moves,
 so going back needs no restore start: run the older version.
+
+On a release built on agentrq v0.31.0 or later, only root signs in while the
+add-on is off. Nothing is deleted: accounts and data stay, and agents and
+tokens go on working.
 
 ## Nothing changes at your provider
 

@@ -28,6 +28,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -179,7 +180,7 @@ func TestEveryAccountGetsAnOrganization(t *testing.T) {
 			s.AddUser(50, "Gone")
 			must(t, s.DB().Exec("UPDATE users SET deleted_at = ? WHERE id = 50", time.Now()).Error)
 			s.wantOwners("before")
-			if status, _ := s.Call(101, http.MethodGet, "/organization", ""); status != http.StatusNotFound {
+			if status, _ := s.Call(1, http.MethodGet, "/organization", ""); status != http.StatusNotFound {
 				t.Errorf("off, the route answers %d", status)
 			}
 		})
@@ -432,7 +433,14 @@ func TestDeletingAnAccountDeletesItsOrganization(t *testing.T) {
 			remove(t, s, 7, 1, 8, 9)
 			s.putBack()
 		})
-		st.start("off", false, func(t *testing.T, s *site) { remove(t, s, 8, 1, 9) })
+		// Off, only root signs in: another sign-in add-on has Bob delete theirs.
+		st.t.Run("off", func(t *testing.T) {
+			blocks := maps.Clone(st.config)
+			blocks["authn"] = "enabled: false"
+			s := serve(t, blocks, nil, addontest.SignInAddOn())
+			remove(t, s, 8, 1, 9)
+			s.forgetBlock()
+		})
 		st.start("after", true, func(t *testing.T, s *site) { s.wantOwners("after", 1, 9) })
 	})
 }

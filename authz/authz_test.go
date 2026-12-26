@@ -95,7 +95,7 @@ func start(t *testing.T, config map[string]string, on bool, addOns ...addon.AddO
 	config = maps.Clone(config)
 	config["authz"] = fmt.Sprintf("enabled: %v", on)
 	h := &host{}
-	s := &site{t: t, h: h, Server: servertest.Start(t, servertest.Options{AddOns: append(addOns, h.addOn()), Config: config})}
+	s := &site{t: t, h: h, Server: servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(append(addOns, h.addOn())...), Config: config})}
 	// The server keeps the first config it is given; the next start has its own.
 	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'authz'").Error)
 	return s
