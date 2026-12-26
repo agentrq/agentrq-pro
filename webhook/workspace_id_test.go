@@ -66,7 +66,7 @@ func (r receiver) next(t *testing.T) string {
 // Through the server's own API, on each database: a workspace whose id is
 // reset keeps its webhook, for its owner and for its events, and a message
 // that waited is sent with the new id. A reset that fails, at the add-on's
-// statements or after them, leaves every row as it was.
+// statement or after it, leaves every row as it was.
 func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 	const alice, workspace, other = int64(482467435371298817), int64(482467435371298900), int64(482467435371298950)
 	b62 := func(id int64) string { return monoflake.ID(id).String() }
@@ -165,9 +165,8 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 			moved := false
 			for name, fails := range map[string]func(op, table string) bool{
 				"moving the webhooks": func(op, table string) bool { return op == "update" && table == "addon_webhook_webhooks" },
-				"moving a message":    func(op, table string) bool { return op == "update" && table == "addon_webhook_webhook_deliveries" },
-				"the server's, after them": func(op, table string) bool {
-					moved = moved || op == "update" && table == "addon_webhook_webhook_deliveries"
+				"the server's, after it": func(op, table string) bool {
+					moved = moved || op == "update" && table == "addon_webhook_webhooks"
 					return moved && table == "tasks"
 				},
 			} {

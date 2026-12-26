@@ -35,7 +35,9 @@ type hookEntry struct {
 // owns the webhooks (a fork's parent for a fork), only its ID when it was
 // deleted, and its webhooks that are on.
 type cacheEntry struct {
-	ws      addon.Workspace
+	ws addon.Workspace
+	// in is the workspace the event happened in, by its id now.
+	in      int64
 	hooks   []hookEntry
 	expires time.Time
 }
@@ -121,8 +123,28 @@ func (h *hookCache) forget(workspaceID int64) {
 	}
 }
 
-// loadHooks reads the entry of the workspace an event happened in.
+// loadHooks reads the entry of the workspace an event happened in. One that
+// has no webhooks may have been reset since the event, or as it was read: it
+// is read again, by the id it has now, until no other reset came meanwhile.
 func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
+	for seen := 0; ; {
+		e, err := c.readHooks(ctx, workspaceID)
+		if len(e.hooks) > 0 || err != nil && !isNotFound(err) {
+			return e, err
+		}
+		resets, err2 := c.resets(ctx)
+		if err2 != nil {
+			return cacheEntry{}, err2
+		}
+		if len(resets) <= seen {
+			return e, err
+		}
+		seen, workspaceID = len(resets), idNow(workspaceID, resets)
+	}
+}
+
+// readHooks reads a workspace's entry as it is now.
+func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEntry, error) {
 	ws, err := c.host.Workspace(ctx, workspaceID)
 	switch {
 	case isNotFound(err):
@@ -139,7 +161,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 	if err != nil {
 		return cacheEntry{}, err
 	}
-	e := cacheEntry{ws: ws}
+	e := cacheEntry{ws: ws, in: workspaceID}
 	for _, w := range rows {
 		if !w.Enabled {
 			continue
@@ -201,8 +223,11 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		"actor":       ev.Actor,
 		"origin":      ev.Origin,
 	}
-	if entry.ws.ID != wsID {
-		data["forkId"] = idString(wsID)
+	if entry.ws.ID != entry.in {
+		data["forkId"] = idString(entry.in)
+	}
+	if ev.ResourceID == wsID { // the workspace itself
+		ev.ResourceID = entry.in
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)
