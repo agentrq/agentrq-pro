@@ -7,18 +7,19 @@ package project
 import (
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 )
 
 // ownPeople are the project's lead, creator and the shown of those working on
 // it, for people.Users to fill in where they are, as everyone below.
 func ownPeople(p *projectentity.Project) []people.Person {
-	out := []people.Person{p.CreatedBy.Person()}
+	out := []people.Person{projectmapper.FromTeamOwnerToPerson(&p.CreatedBy)}
 	if p.Lead != nil {
-		out = append(out, p.Lead.Person())
+		out = append(out, projectmapper.FromTeamOwnerToPerson(p.Lead))
 	}
 	for i := range p.Working.People {
-		out = append(out, p.Working.People[i].Person())
+		out = append(out, projectmapper.FromTeamOwnerToPerson(&p.Working.People[i]))
 	}
 	return out
 }
