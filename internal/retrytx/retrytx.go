@@ -23,6 +23,8 @@ const (
 	// change gives up, never the request.
 	lockWait = "500ms"
 	pause    = 100 * time.Millisecond
+	// startLock is the advisory lock of a change made in a build.
+	startLock = "7230914465021"
 )
 
 // conflicts are the SQLSTATEs of a change that met another: a lock not had
@@ -31,19 +33,13 @@ const (
 var conflicts = []string{"55P03", "40P01", "40001", "23505"}
 
 // Run runs fn in a transaction, and again when it met another instance's
-// change: a build that fails stops the server. fn may run more than once,
-// so it does nothing outside tx.
+// change: a build that fails stops the server. Instances starting together
+// run theirs one at a time. fn may run more than once, so it does nothing
+// outside tx.
 func Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
 	db = db.WithContext(ctx)
 	for range tries {
-		err := db.Transaction(func(tx *gorm.DB) error {
-			if tx.Name() == "postgres" {
-				if err := tx.Exec("SET LOCAL lock_timeout = '" + lockWait + "'").Error; err != nil {
-					return err
-				}
-			}
-			return fn(tx)
-		})
+		err := once(db, "SET LOCAL lock_timeout = '"+lockWait+"'", fn)
 		if !conflict(err) {
 			return err
 		}
@@ -53,7 +49,22 @@ func Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
 		case <-time.After(pause):
 		}
 	}
-	return db.Transaction(fn)
+	return once(db, "SET LOCAL lock_timeout = 0", fn)
+}
+
+// once runs fn in a transaction that waits for a row as wait says, once no
+// other instance is in one of its own.
+func once(db *gorm.DB, wait string, fn func(tx *gorm.DB) error) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Name() == "postgres" {
+			for _, set := range []string{wait, "SELECT pg_advisory_xact_lock(" + startLock + ")"} {
+				if err := tx.Exec(set).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return fn(tx)
+	})
 }
 
 func conflict(err error) bool {

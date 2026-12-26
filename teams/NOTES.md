@@ -97,7 +97,8 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   owner shared it again, that one stays: what it holds back is their last word.
 - **A change made in a build goes through `internal/retrytx`**, as both
   catch-ups do: another instance may be serving, and a build that fails stops
-  the server. It gives way to a request it meets, and is made again.
+  the server. It gives way to a request it meets, and is made again. The
+  workspaces' ids are held meanwhile: a reset then would find no row to move.
 - **A column that names a workspace is called `...WorkspaceID`**, and moves by
   that alone; `...TeamWorkspaceID` is a team workspace, whose id never changes.
 

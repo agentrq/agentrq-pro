@@ -14,4 +14,6 @@ const (
 	ErrReadResets err = "read the workspace id resets"
 	// ErrMoveRows is a catch-up whose rows could not be moved: none were.
 	ErrMoveRows err = "move the rows by the workspace id resets"
+	// errGone is a workspace without the id the log gave it last.
+	errGone err = "a workspace reset or deleted since the log was read"
 )

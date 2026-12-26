@@ -18,7 +18,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
 // place is a workspace on a project, once, and entry a line that may name
@@ -30,6 +32,11 @@ type place struct {
 	TeamWorkspaceID int64
 	CreatedAt       time.Time
 }
+
+// workspace is the server's.
+type workspace struct{ ID int64 }
+
+func (workspace) TableName() string { return "workspaces" }
 
 type entry struct {
 	ID            int64
@@ -44,7 +51,7 @@ func openDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&place{}, &entry{}); err != nil {
+	if err := db.AutoMigrate(&workspace{}, &place{}, &entry{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -152,7 +159,7 @@ func TestColumnsFails(t *testing.T) {
 // leave all as it was.
 func TestCatchUp(t *testing.T) {
 	db := openDB(t)
-	if err := db.Create(&place{ID: 1, WorkspaceID: 100}).Error; err != nil {
+	if err := errors.Join(db.Create(&place{ID: 1, WorkspaceID: 100}).Error, db.Create(&workspace{ID: 101}).Error); err != nil {
 		t.Fatal(err)
 	}
 	one := []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}}
@@ -190,4 +197,95 @@ func TestCatchUp(t *testing.T) {
 			t.Errorf("%s: %v after %d moves, the workspace now %d; want %v, %d, %d", c.name, err, calls, p.WorkspaceID, c.want, c.calls, c.landed)
 		}
 	}
+}
+
+// A workspace reset again after the log was read moves to the id of that
+// reset; one deleted, to the last it had, which nothing else has. Workspaces
+// that cannot be read fail it.
+func TestCatchUpOnAWorkspaceThatChangesMeanwhile(t *testing.T) {
+	first, second := addon.WorkspaceIDReset{OldID: 100, NewID: 101}, addon.WorkspaceIDReset{OldID: 101, NewID: 102}
+	for _, c := range []struct {
+		name  string
+		has   int64
+		logs  [][]addon.WorkspaceIDReset
+		want  int64
+		reads int
+	}{
+		{"as logged", 101, [][]addon.WorkspaceIDReset{{first}}, 101, 1},
+		{"reset again", 102, [][]addon.WorkspaceIDReset{{first}, {first, second}}, 102, 2},
+		{"deleted", 0, [][]addon.WorkspaceIDReset{{first}}, 101, 3},
+		{"reset again and deleted", 0, [][]addon.WorkspaceIDReset{{first}, {first, second}}, 102, 4},
+	} {
+		db := openDB(t)
+		if err := errors.Join(db.Create(&place{ID: 1, WorkspaceID: 100}).Error, db.Create(&workspace{ID: max(c.has, 1)}).Error); err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		h := addon.Host{
+			DB: func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+			WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
+				reads++
+				return c.logs[min(reads, len(c.logs))-1], nil
+			},
+		}
+		move := func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error { return Columns(tx, resets, &place{}) }
+		var p place
+		if err := errors.Join(CatchUp(context.Background(), h, move), db.First(&p, 1).Error); err != nil || p.WorkspaceID != c.want || reads != c.reads {
+			t.Errorf("%s: %v, the place is of %d after %d reads; want %d, %d", c.name, err, p.WorkspaceID, reads, c.want, c.reads)
+		}
+		if err := db.Migrator().DropTable(&workspace{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := CatchUp(context.Background(), h, move); !errors.Is(err, ErrMoveRows) {
+			t.Errorf("%s: without the workspaces it gave %v", c.name, err)
+		}
+	}
+}
+
+// On Postgres, another instance's reset of a workspace being caught up on
+// waits for it, so its hooks find the rows moved; any other change to the
+// workspace does not.
+func TestAResetWaitsForTheCatchUp(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := servertest.Start(t, servertest.Options{Config: config})
+		if s.DB().Name() != "postgres" {
+			t.Skip("SQLite takes one writer at a time")
+		}
+		s.AddUser(10, "Ada")
+		s.AddWorkspace(101, 10, "alpha")
+		h := addon.Host{
+			DB: func(ctx context.Context) *gorm.DB { return s.DB().WithContext(ctx) },
+			WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) {
+				return []addon.WorkspaceIDReset{{OldID: 100, NewID: 101}}, nil
+			},
+		}
+		change := func(column string, to any) chan error {
+			done := make(chan error, 1)
+			go func() { done <- s.DB().Table("workspaces").Where("id = ?", 101).UpdateColumn(column, to).Error }()
+			return done
+		}
+		var reset chan error
+		if err := CatchUp(context.Background(), h, func(*gorm.DB, []addon.WorkspaceIDReset) error {
+			select {
+			case err := <-change("name", "beta"):
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("a new name waited")
+			}
+			reset = change("id", 102)
+			select {
+			case err := <-reset:
+				t.Errorf("the reset did not wait: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-reset; err != nil {
+			t.Errorf("the reset: %v", err)
+		}
+	})
 }

@@ -10,12 +10,15 @@ package workspaceid
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
@@ -26,26 +29,73 @@ import (
 // Move moves an add-on's rows by the resets, oldest first, in tx.
 type Move func(tx *gorm.DB, resets []addon.WorkspaceIDReset) error
 
-// CatchUp runs move, in one transaction (retrytx), with every workspace id reset the
-// server logged. It reads the whole log each time: an add-on that is off
-// has no start to remember, and moving a row moved already changes nothing.
+// CatchUp runs move, in one transaction (retrytx), with every workspace id
+// reset the server logged. It reads the whole log each time: an add-on that
+// is off has no start to remember, and moving a row moved already changes
+// nothing.
+//
+// The workspaces keep their ids until it is done: another instance that
+// resets one again waits, and its hooks find the rows moved.
 //
 // Call it in Build, not Start: the server's events reach the add-ons before
 // their Start, and a task moved then would leave its issue, its workspace
 // on the project by its former id only.
 func CatchUp(ctx context.Context, h addon.Host, move Move) error {
-	resets, err := h.WorkspaceIDResets(ctx, time.Time{})
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrReadResets, err)
+	deleted := map[int64]bool{}
+	for known := -1; ; {
+		resets, err := h.WorkspaceIDResets(ctx, time.Time{})
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrReadResets, err)
+		}
+		if len(resets) == 0 {
+			return nil
+		}
+		var gone []int64
+		err = retrytx.Run(ctx, h.DB(ctx), func(tx *gorm.DB) error {
+			var err error
+			if gone, err = hold(tx, Latest(resets)); err != nil {
+				return err
+			}
+			if slices.ContainsFunc(gone, func(id int64) bool { return !deleted[id] }) {
+				return errGone
+			}
+			return move(tx, resets)
+		})
+		if !errors.Is(err, errGone) {
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrMoveRows, err)
+			}
+			return nil
+		}
+		// Reset again since the log was read, which it says now; or, when it
+		// says no more than before, deleted.
+		if len(resets) == known {
+			for _, id := range gone {
+				deleted[id] = true
+			}
+		}
+		known = len(resets)
 	}
-	if len(resets) == 0 {
-		return nil
+}
+
+// hold keeps the workspaces' ids, the values of now, as they are until tx
+// ends, and answers those that no workspace has. Any other change to a
+// workspace goes on meanwhile.
+func hold(tx *gorm.DB, now map[int64]int64) ([]int64, error) {
+	ids := slices.Compact(slices.Sorted(maps.Values(now)))
+	var gone []int64
+	for some := range slices.Chunk(ids, 1000) {
+		var held []int64
+		if err := tx.Table("workspaces").Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id IN ?", some).Order("id").Pluck("id", &held).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range some {
+			if _, ok := slices.BinarySearch(held, id); !ok {
+				gone = append(gone, id)
+			}
+		}
 	}
-	err = retrytx.Run(ctx, h.DB(ctx), func(tx *gorm.DB) error { return move(tx, resets) })
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMoveRows, err)
-	}
-	return nil
+	return gone, nil
 }
 
 // Latest is the id each workspace reset has now, by every id it had: one
