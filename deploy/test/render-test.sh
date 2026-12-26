@@ -66,6 +66,35 @@ before() {
 	local a b
 	a=$(line_of "$1" "$3") && b=$(line_of "$2" "$3") && [ "$a" -lt "$b" ]
 }
+# printed_backup LOG DUMPS: the backup command LOG prints, run from another
+# folder, leaves a dump in DUMPS for its owner alone, and one that fails leaves
+# no .dump. sudo and docker are stubs; the docker one has the real compose load
+# the project the command names, with the service it asks for.
+printed_backup() {
+	docker compose version >/dev/null 2>&1 || return 0
+	local cmd real dumps=$2
+	real=$(command -v docker)
+	cmd=$(sed -n 's/.*\(sudo sh -c .*pg_dump.*\)/\1/p' "$1")
+	[ -n "$cmd" ] || return 1
+	mkdir -p "$T/stubs" "$T/elsewhere"
+	printf '#!/bin/sh\nexec "$@"\n' >"$T/stubs/sudo"
+	cat >"$T/stubs/docker" <<-'STUB'
+		#!/usr/bin/env bash
+		args=()
+		while [ $# -gt 0 ] && [ "$1" != exec ]; do args+=("$1"); shift; done
+		"$REAL_DOCKER" "${args[@]}" config --services | grep -qx -- "${3:-}" || exit 1
+		echo dump
+		[ -z "${DUMP_FAILS:-}" ]
+	STUB
+	chmod +x "$T/stubs/sudo" "$T/stubs/docker"
+	rm -f "$dumps"/before-sign-in-*
+	(cd "$T/elsewhere" && REAL_DOCKER=$real PATH=$T/stubs:$PATH bash -c "$cmd") || return 1
+	set -- "$dumps"/before-sign-in-*
+	[ $# = 1 ] && [[ $1 == *.dump ]] && [ -s "$1" ] && mode "$1" 600 || return 1
+	rm -f "$1"
+	! (cd "$T/elsewhere" && DUMP_FAILS=1 REAL_DOCKER=$real PATH=$T/stubs:$PATH bash -c "$cmd") || return 1
+	! compgen -G "$dumps/before-sign-in-*.dump"
+}
 # as_current_release DIR: the files as a kit before the new sign-in wrote them.
 as_current_release() {
 	sed -i '/^SIGN_IN=/d' "$1/setup.env"
@@ -286,7 +315,8 @@ pro_env1=$(cat "$D/pro.env")
 check "old: the new sign-in not added without a yes" sign_in_off "$D"
 check "old: every other setting as it was" test "$(cat "$D/pro.env")" = "$pro_env1"
 check "old: told to back up the database first" has "$T/old.log" 'back up the database first'
-check "old: and how, on the volume, for its owner alone" has "$T/old.log" "umask 077; docker compose --project-directory $D exec -T postgres pg_dump -U agentrq -Fc agentrq >$R/before-sign-in-\$(date +%F-%H%M).dump"
+check "old: and how, on the volume, for its owner alone" has "$T/old.log" "umask 077; cd \"$D\" \&\& f=\"$R/before-sign-in-\$(date +%F-%H%M).dump\" \&\& docker compose exec -T postgres pg_dump"
+check "old: the printed backup works from any folder" printed_backup "$T/old.log" "$R"
 check "old: told about the license key" has "$T/old.log" 'without one, only root can sign in'
 check "old: and how to turn it on" has "$T/old.log" 'setup.sh --sign-in yes'
 check "old: nothing remembered, so it is told again" test -z "$(kv "$D/setup.env" SIGN_IN)"
@@ -360,6 +390,7 @@ as_current_release "$D"
 echo PROMOTED=yes >>"$D/setup.env"
 "$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/old.log" || fail "old-follower: a run after promote failed"
 check "promoted follower: told to back up its own database" has "$T/old.log" 'exec -T postgres-follower pg_dump'
+check "promoted follower: the printed backup works" printed_backup "$T/old.log" "$R"
 check "promoted follower: not sent to the old leader" hasnt "$T/old.log" 'on the leader, whose database this is'
 
 # An external database, and a database that exists under a new server.

@@ -74,7 +74,7 @@ without `WORKSPACE_TOKEN_KEY` the database cannot be read.
 
 ```sh
 # The deploy kit, with the database on this server (with a standby: on the leader)
-sudo sh -c 'umask 077; docker compose --project-directory /srv/agentrq-rp-pro/deploy exec -T postgres pg_dump -U agentrq -Fc agentrq >/srv/agentrq-rp-pro/before-sign-in-$(date +%F-%H%M).dump'
+sudo sh -c 'umask 077; cd /srv/agentrq-rp-pro/deploy && f=../before-sign-in-$(date +%F-%H%M).dump && docker compose exec -T postgres pg_dump -U agentrq -Fc agentrq >$f.part && mv $f.part $f && ls -l $f'
 
 # AWS
 aws rds create-db-snapshot --db-instance-identifier <instance> --db-snapshot-identifier agentrq-before-sign-in
@@ -83,6 +83,9 @@ aws rds wait db-snapshot-available --db-snapshot-identifier agentrq-before-sign-
 # agentrq-pro on SQLite: stop it, then copy its storage
 docker stop agentrq && sudo cp -a _storage _storage.before-sign-in
 ```
+
+The deploy kit's command ends by listing the file. After an error there is no
+backup: delete the file ending in `.part`, which is not one.
 
 With an external Postgres, take a snapshot or a `pg_dump` of it.
 
@@ -285,10 +288,14 @@ next upgrade would move the accounts before you are ready.
 
 ### Or restore the backup
 
-This loses everything done since the backup. For the deploy kit:
+This loses everything done since the backup, and dropping the database cannot
+be undone: use a backup whose command ended without an error. For the deploy
+kit, the first command reads the whole backup: go on only if it prints no
+error.
 
 ```sh
 cd /srv/agentrq-rp-pro/deploy
+sudo sh -c 'docker compose exec -T postgres pg_restore -f /dev/null </srv/agentrq-rp-pro/<backup>.dump'
 sudo docker compose stop app cert
 sudo docker compose exec -T postgres dropdb -U agentrq --maintenance-db=postgres --force agentrq
 sudo docker compose exec -T postgres createdb -U agentrq --maintenance-db=postgres agentrq
