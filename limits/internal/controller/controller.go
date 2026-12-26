@@ -100,10 +100,11 @@ func (c *controller) Save(ctx context.Context, kind string, v entity.Value) erro
 		return ErrValue
 	}
 	now := c.Now()
-	if err := c.Repository.SaveDefault(ctx, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now, Kind: kind, Value: mapper.ValueToModel(v)}); err != nil {
+	before, err := c.Repository.SaveDefault(ctx, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now, Kind: kind, Value: mapper.ValueToModel(v)})
+	if err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, AuditLimitSave).Str("limit", kind).Str("value", mapper.ValueToView(v)).Msg("a system default limit was set")
+	audit.SuccessFromContext(ctx, AuditLimitSave).Str("limit", kind).Str("before", shown(before)).Str("after", mapper.ValueToView(v)).Msg("a system default limit was set")
 	return nil
 }
 
@@ -111,10 +112,13 @@ func (c *controller) Delete(ctx context.Context, kind string) error {
 	if !c.known(kind) {
 		return ErrNoKind
 	}
-	there, err := c.Repository.DeleteDefault(ctx, kind)
+	before, there, err := c.Repository.DeleteDefault(ctx, kind)
 	if err != nil || !there {
 		return err
 	}
-	audit.SuccessFromContext(ctx, AuditLimitDelete).Str("limit", kind).Msg("a system default limit was removed")
+	audit.SuccessFromContext(ctx, AuditLimitDelete).Str("limit", kind).Str("before", shown(before)).Str("after", mapper.ValueToView(entity.Unlimited)).Msg("a system default limit was removed")
 	return nil
 }
+
+// shown is a stored value as the API, and the audit trail, write it.
+func shown(stored int64) string { return mapper.ValueToView(mapper.ValueToEntityFromModel(stored)) }
