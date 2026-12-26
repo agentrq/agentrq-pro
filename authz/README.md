@@ -41,6 +41,6 @@ The first start gives every object its owner's organization, all in one transact
 
 A request that meets one of the first two does the same for all its owner's objects, and the log says so.
 
-What it cannot repair, it leaves, and the server starts. The log then has one error line with how many objects there are and how many have their organization, and what to look for: a trigger, a rule or a constraint of your own on the table `addon_authz_relations`. Remove it and restart the server.
+What it cannot repair, it leaves, and the server starts. The log then has one error line with how many objects there are and how many have their organization, and what to look for: a trigger, a rule or a constraint of your own on the table `addon_authz_relations`. Remove it and restart the server. Meanwhile everyone can go on making and deleting what is theirs, and each time the database refuses is one more error line. A check of yours that is deferred to the commit is the exception: what it refuses is not made or deleted at all.
 
 **Until then nobody gets an object that is not theirs.** Such an object goes by its owner: the owner, and who is in the owner's own organization, can open it, and to anyone else it does not exist.
