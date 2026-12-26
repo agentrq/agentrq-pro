@@ -1618,6 +1618,27 @@ describe('team mode while the server is away', () => {
     await back(() => expect($('[data-test=share-switch]')?.getAttribute('aria-checked')).toBe('true'));
   });
 
+  it('holds the switches after a conflict until the shares are read again', async () => {
+    teamApi.listWorkspaceShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    teamApi.shareWorkspace.mockRejectedValue(conflict());
+    teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
+    await mount(defineComponent({
+      setup() {
+        useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 3 }];
+        useWorkspaceStore().workspaces = [{ id: 'w1', name: 'api' }];
+        return () => h(WorkspaceSharing, { workspaceId: 'w1' });
+      },
+    }));
+    let answer;
+    teamApi.listWorkspaceShares.mockReturnValue(new Promise((r) => { answer = r; }));
+    await click($('[data-test=share-part-tasks]'));
+
+    expect($$('[role=switch]').map((s) => s.disabled)).not.toContain(false);
+    answer({ shares: [{ teamId: 'tm1' }] });
+    await flush();
+    expect($('[data-test=share-switch]').disabled).toBe(false);
+  });
+
   it("reads which of your workspaces a team sees once your own list can be read", async () => {
     api.fetchWorkspaces.mockRejectedValueOnce(away()).mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
     teamApi.fetchTeamWorkspaces.mockResolvedValue(shared);

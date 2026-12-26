@@ -36,7 +36,7 @@
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ row.label }}</p>
             <p v-if="row.fork" data-test="share-fork" :class="HELP">Shared with parent</p>
           </div>
-          <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="toggle(row)" />
+          <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key) || loading" @update:model-value="toggle(row)" />
         </div>
 
         <div v-if="row.parts" class="grid gap-x-8 gap-y-5 lg:grid-cols-2 px-4 pt-4 pb-5 border-t border-gray-100 dark:border-zinc-800">
@@ -44,7 +44,7 @@
             <legend :class="LEGEND">Teammates can read</legend>
             <div data-test="share-parts" class="mt-3 space-y-3">
               <label v-for="p in PARTS" :key="p.key" :class="OPTION">
-                <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, p)" />
+                <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key) || loading" @update:model-value="togglePart(row, p)" />
                 {{ p.label }}
               </label>
             </div>
@@ -55,7 +55,7 @@
             <div class="mt-3 space-y-3">
               <div data-test="share-auto-opt-in">
                 <label :class="OPTION">
-                  <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :aria-describedby="`share-help-${row.key}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
+                  <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :aria-describedby="`share-help-${row.key}`" :disabled="pending.has(row.key) || loading" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
                   {{ AUTO_OPT_IN.label }}
                 </label>
                 <p :id="`share-help-${row.key}`" :class="[HELP, INDENT]">New team skills are turned on in this workspace. Skills you turn off stay off.</p>
@@ -63,7 +63,7 @@
               <div data-test="share-team-texts" class="space-y-3">
                 <div v-for="p in TEAM_TEXTS" :key="p.key">
                   <label :class="[OPTION, takenBy(row, p.key) ? 'cursor-not-allowed' : '']">
-                    <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
+                    <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || loading || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
                     {{ p.label }}
                   </label>
                   <p v-if="takenBy(row, p.key)" :data-test="`share-taken-${p.key}`" :class="[HELP, INDENT]">

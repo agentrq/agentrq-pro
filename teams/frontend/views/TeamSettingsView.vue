@@ -16,7 +16,7 @@
       <h1 class="flex text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight min-w-0">
         <TeamNameEditor :team="team" input-class="text-lg md:text-2xl h-9 font-black" />
       </h1>
-      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings<span v-if="!waiting"> · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</span></p>
+      <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings<span v-if="members.length || !rereading"> · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</span></p>
       <component :is="part" v-for="(part, i) in addOnParts" :key="i" :team="team" />
     </div>
 
@@ -28,7 +28,7 @@
 
         <div class="flex-1 min-w-0">
           <div role="tabpanel" :aria-labelledby="`settings-tab-${tab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
-            <p v-if="waiting" role="status" data-test="team-settings-waiting" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
+            <p v-if="waiting && tab !== 'workspaces'" role="status" data-test="team-settings-waiting" class="mb-4 text-[11px] text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
 
             <!-- Members: anyone removes anyone else. -->
             <section v-if="tab === 'members'" class="space-y-5">
@@ -39,7 +39,7 @@
                     <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="isMe(m)" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
                     <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate">{{ m.email }}</p>
                   </div>
-                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy"
+                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || rereading"
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
@@ -59,7 +59,7 @@
                 </div>
                 <p v-if="inviteErr" data-test="invite-error" role="alert" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ inviteErr }}</p>
               </form>
-              <p v-if="invitations.length === 0 && !waiting" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
+              <p v-if="invitations.length === 0 && !rereading" data-test="invitations-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No invitation waiting for an answer.</p>
               <ul v-else-if="invitations.length" class="divide-y divide-gray-100 dark:divide-zinc-800">
                 <li v-for="i in invitations" :key="i.id" data-test="invitation-row" class="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
                   <div class="flex-1 min-w-0">
@@ -67,8 +67,8 @@
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400"><template v-if="inviterName(i, members)">Sent by {{ inviterName(i, members) }} · </template>expires {{ expiresIn(i.expiresAt) }}</p>
                   </div>
                   <div class="flex gap-3 shrink-0">
-                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
-                    <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
+                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || rereading" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
+                    <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy || rereading" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
                   </div>
                 </li>
               </ul>
@@ -119,7 +119,7 @@
                   <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Leave Team</h4>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Your shares to it are removed. The last member to leave deletes the team.</p>
                 </div>
-                <button type="button" data-test="leave" @click="confirming = 'leave'" :disabled="busy"
+                <button type="button" data-test="leave" @click="confirming = 'leave'" :disabled="busy || rereading"
                         :class="['whitespace-nowrap', SECONDARY_BUTTON]">Leave team</button>
               </div>
               <div class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
@@ -127,7 +127,7 @@
                   <h4 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Team</h4>
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Delete the team for everyone in it. This action is irreversible.</p>
                 </div>
-                <button type="button" data-test="delete" @click="confirming = 'delete'" :disabled="busy"
+                <button type="button" data-test="delete" @click="confirming = 'delete'" :disabled="busy || rereading"
                         :class="['whitespace-nowrap', DANGER_BUTTON]">Delete team</button>
               </div>
             </section>
@@ -206,6 +206,8 @@ const activities = ref(null);
 const moreActivity = ref(false);
 const loadingActivity = ref(false);
 const busy = ref(false);
+// The lists are being read again: nothing is changed from rows that may be old.
+const rereading = ref(false);
 const removing = ref(null);
 const confirming = ref('');
 
@@ -236,6 +238,7 @@ function loadTeamWorkspaces() {
 async function load() {
   const id = teamId.value;
   abandon();
+  rereading.value = true;
   try {
     const [m, i] = await read(async () => {
       me.value ??= await fetchUser();
@@ -247,6 +250,7 @@ async function load() {
   } catch (err) {
     await changeFailed(err, id);
   }
+  rereading.value = false;
   if (tab.value === 'activity') await loadActivity();
 }
 
@@ -359,7 +363,10 @@ const destroy = () => goodbye((v) => deleteTeam(teamId.value, v), `${team.value?
 // Opened, or moved to another team: read it. Each tab's own list when shown.
 watch(teamId, (id) => {
   if (!id) return;
-  // The team before's history may still be waiting for the server.
+  // Nothing of the team before stays under this one's name while it is read;
+  // its history may still be waiting for the server.
+  members.value = [];
+  invitations.value = [];
   abandonActivity();
   activities.value = null;
   loadingActivity.value = false;

@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import * as api from './api';
+import { serverIsAway } from '../../agentrq/frontend/src/composables/useServerWait';
 
 /**
  * The teams the signed-in user is in, the invitations waiting for them, and
@@ -71,8 +72,9 @@ export const useTeamStore = defineStore('team', () => {
       if (i.status === 'fulfilled') invitations.value = listOf(i.value, 'invitations');
       loaded.value = true;
     }
-    const failed = answers.find((a) => a.status === 'rejected');
-    if (rethrow && failed) throw failed.reason;
+    const failed = answers.filter((a) => a.status === 'rejected').map((a) => a.reason);
+    // The one worth trying again, if either is.
+    if (rethrow && failed.length) throw failed.find(serverIsAway) ?? failed[0];
   }
 
   async function loadWorkspaces(teamId) {

@@ -118,6 +118,8 @@ watch(view, (v) => {
 // change): a newer one drops the older, so only the latest writes.
 const { read, abandon, waiting } = useServerWait();
 
+// Whether rows were ever read: until then a failure is not an empty list.
+let listed = false;
 async function load({ quiet = false } = {}) {
   abandon();
   if (!quiet) loading.value = true;
@@ -129,9 +131,10 @@ async function load({ quiet = false } = {}) {
     const held = new Map(issues.value.map((i) => [i.id, i]));
     issues.value = rows.map((r) => (held.get(r.id)?.version > r.version ? held.get(r.id) : r));
     failed.value = '';
+    listed = true;
   } catch (err) {
     // A list on screen stays; a first read that failed says so, with Try again.
-    if (quiet && !failed.value) notifyError(issueProblem(err));
+    if (quiet && listed && !failed.value) notifyError(issueProblem(err));
     else failed.value = issueProblem(err);
   } finally {
     loading.value = false;

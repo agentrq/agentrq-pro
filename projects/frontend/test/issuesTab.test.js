@@ -496,6 +496,14 @@ describe('IssuesTab while the server is away', () => {
     expect($('[data-test="issues-tab"]').textContent).not.toContain(AWAY);
   });
 
+  it("says the list didn't load, not that it is empty, when a filter replaced a read that never came", async () => {
+    api.searchIssues.mockRejectedValueOnce(away()).mockRejectedValue(failure(500, 'broken'));
+    await mount();
+    await emit('IssuesToolbar', 'update:who', 'me');
+
+    expect($('[data-test="issues-retry"]')).not.toBeNull();
+  });
+
   it('says so over the rows it has when a filter cannot be read yet, and reads it then', async () => {
     await mount();
     api.searchIssues.mockRejectedValueOnce(away()).mockResolvedValue(page([issue({ title: 'Mine' })]));

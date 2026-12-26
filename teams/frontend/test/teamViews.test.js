@@ -1080,14 +1080,29 @@ describe('the team settings page while the server is away', () => {
     expect(teamApi.fetchTeamActivities.mock.calls.map(([id]) => id)).toEqual(['tm1']);
   });
 
-  it('keeps the buttons usable when the read after a conflict has to wait', async () => {
+  it('changes nothing from rows that are being read again after a conflict, until they are read', async () => {
     teamApi.revokeTeamInvitation.mockRejectedValue(Object.assign(fail(409, 'changed'), { conflict: true }));
     teamApi.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 4 });
     await mount('/teams/tm1/settings?tab=invitations', asTeam());
-    teamApi.listTeamMembers.mockRejectedValue(away());
+    teamApi.listTeamMembers.mockRejectedValueOnce(away());
     await click(d$('[data-test=invitation-revoke]'));
 
-    expect(d$('[data-test=invitation-revoke]').disabled).toBe(false);
+    expect(d$('[data-test=invitation-revoke]').disabled).toBe(true);
+    await back(() => expect(d$('[data-test=invitation-revoke]').disabled).toBe(false));
+  });
+
+  it("lists nobody of the team before under another team's name while it cannot be read", async () => {
+    await mount('/teams/tm1/settings', asTeam());
+    teamApi.listTeamMembers.mockRejectedValue(away());
+    await router.push('/teams/tm2/settings');
+    await flush();
+
+    expect(d$$('[data-test=member-row]')).toHaveLength(0);
+    expect(text(d$('[data-test=team-settings] h1 + p'))).toBe('Team settings');
+    await router.push('/teams/tm2/settings?tab=invitations');
+    await flush();
+    expect(d$$('[data-test=invitation-row]')).toHaveLength(0);
+    expect(d$('[data-test=invitations-empty]')).toBe(null);
   });
 
   it('asks for nothing more once the page is gone, as at a sign-out', async () => {
@@ -1111,6 +1126,15 @@ describe('the invitations inbox while the server is away', () => {
     expect($('[data-test=invitations-empty]')).toBe(null);
     await back(() => expect($$('[data-test=invitation-card]')).toHaveLength(2));
     expect(text(el)).not.toContain(AWAY);
+  });
+
+  it('tries again when either of its two reads found the server away', async () => {
+    teamApi.listTeams.mockRejectedValue(fail(500));
+    teamApi.listMyInvitations.mockRejectedValue(away());
+    await mount('/invitations');
+
+    expect(text(el)).toContain(AWAY);
+    expect($('[data-test=invitations-empty]')).toBe(null);
   });
 
   it('takes an error as the answer, asked for once', async () => {
