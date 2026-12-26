@@ -135,6 +135,21 @@ Set the new image digest and deploy (the `Image` parameter, or `image`).
 ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
 
+**Turn [Authn](../../authn/README.md#before-the-upgrade) on after an update,
+never with it.** Its first start moves the accounts to where an older release
+does not look. If that start then failed, ECS would bring the older image back
+on its own, and everyone would get a new, empty account there. Update first
+with Authn off, wait until the service is steady, snapshot the database, then
+turn Authn on and let a new task start.
+
+To go back to an older image after that, [put the accounts
+back](../../authn/README.md#going-back-to-an-older-release) first: set the
+service's desired count to 0. Register a revision of the current task
+definition with the container's `entryPoint` set to `["/agentrq"]` and
+`AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it
+once as a task of its own, in the service's subnets and security group. When
+its container has ended with exit code 0, deploy the older image.
+
 ## For an audit
 
 - **No access to hosts.** Fargate has no host to reach, the service has ECS

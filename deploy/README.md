@@ -64,6 +64,18 @@ agentrq-rp-pro logs app   # the proxy's and agentrq-pro's logs
 agentrq-rp-pro update     # pull the image again (:latest) and restart
 ```
 
+The first start with Sign-in on moves the accounts to where an older image
+does not find them: read [before the upgrade](../authn/README.md#before-the-upgrade)
+and [how to go back](../authn/README.md#going-back-to-an-older-release). Here,
+the command that puts them back, while the image is still the new one, is:
+
+```sh
+cd /srv/agentrq-rp-pro/deploy
+docker compose stop app
+docker compose run --rm --entrypoint /agentrq \
+  -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true app
+```
+
 `https://app.example.com` serves once the certificate is issued, usually
 within a minute. The admin console is at `https://app.example.com/admin/login`:
 sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.

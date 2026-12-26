@@ -40,6 +40,8 @@ type store struct {
 	db *gorm.DB
 	// again opens the same database as another instance does.
 	again func() *store
+	// dsn opens it from another process.
+	dsn string
 }
 
 func storeOn(t *testing.T, open func() gorm.Dialector) *store {
@@ -80,7 +82,7 @@ func TestMain(m *testing.M) {
 			db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(addontest.Migrate(db))
-			check(db.AutoMigrate(&model.Organization{}, &model.Member{}))
+			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())
@@ -122,9 +124,11 @@ func newSQLiteOn(t *testing.T, options string) *store {
 	if err := os.WriteFile(file, migratedSQLite, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return storeOn(t, func() gorm.Dialector {
+	s := storeOn(t, func() gorm.Dialector {
 		return sqlite.Open("file:" + file + options)
 	})
+	s.dsn = "file:" + file + options
+	return s
 }
 
 // onEach runs run on a new SQLite database, and on a new Postgres one when
@@ -140,7 +144,9 @@ func onEach(t *testing.T, run func(t *testing.T, s *store)) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { postgresAdmin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
-		run(t, storeOn(t, func() gorm.Dialector { return postgres.Open(postgresDSN + " dbname=" + name) }))
+		s := storeOn(t, func() gorm.Dialector { return postgres.Open(postgresDSN + " dbname=" + name) })
+		s.dsn = postgresDSN + " dbname=" + name
+		run(t, s)
 	})
 }
 

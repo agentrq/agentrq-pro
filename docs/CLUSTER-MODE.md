@@ -110,7 +110,8 @@ Storage, Skills, Pano and Hooks under Features.
   stored then: set these on /admin/config before you turn cluster mode on.
 - **One save reaches every instance.** The database is shared, so each
   instance picks up the change at its next restart. Restart them one at a
-  time.
+  time, but for turning [Sign-in](../authn/README.md#before-the-upgrade) on
+  the first time: stop them all before that start, which moves the accounts.
 - **A save is checked as a start is.** On a cluster instance, /admin/config
   refuses a save that cluster mode could not start with, such as clearing
   the trusted proxies, setting a store to local, or turning SSL on. A save

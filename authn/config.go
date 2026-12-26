@@ -6,6 +6,8 @@ package authn
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/provider"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -99,6 +101,16 @@ func load(c addon.Config) (config, error) {
 // start too, on or off, on settings its own auth block was checked with: it
 // must refuse nothing that block accepts, or an upgrade could not start.
 func check(c addon.Config) error {
+	// Misspelled, it would start the server instead.
+	if v := os.Getenv(restoreEnv); v != "" {
+		if _, err := strconv.ParseBool(v); err != nil {
+			return ErrRestoreEnv
+		}
+	}
+	// The way back needs no settings, so broken ones don't stop it.
+	if restoring(os.Getenv(restoreEnv)) {
+		return nil
+	}
 	_, err := load(c)
 	return err
 }

@@ -1,12 +1,14 @@
 # Sign-in
 
-People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. This add-on takes over those buttons from AgentRQ's own sign-in. Accounts, sessions and the root access token stay AgentRQ's.
+People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. This add-on takes over those buttons from AgentRQ's own sign-in, and [keeps the accounts](#where-the-accounts-are). Sessions and the root access token stay AgentRQ's.
 
 Everyone also gets an [organization](#organizations) of their own.
 
 Sign-in is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Sign-in Add-on".
 
 ## Turning it on
+
+**Back up the database first**: the first start with the add-on on [moves the accounts](#where-the-accounts-are).
 
 Turn on **Enabled** in the **Authn** block of the admin config page and restart the server, or set `AGENTRQ_AUTHN_ENABLED=true` and restart. The variable turns the add-on on at every start, even over a block saved as off. To turn the add-on off on the admin page, unset the variable first.
 
@@ -20,17 +22,98 @@ It starts with the providers the server has:
 
 Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
 
-**When an admin turns the add-on off, the server signs people in with the Auth block's providers again**, where its version still has them. A change made in the Authn block never reaches the Auth block, so when you remove a provider or replace a secret, do it in both.
+**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
 
 ### License key
 
 Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a server under a licensed edition (`polyform-noncommercial` or `commercial`). It uses the server's own key, or else one set for Teams, Projects or Webhooks, so a server licensed for any of them needs no new key. The key must name the server's host, and be current or no more than 7 days past its end; the log warns through those days.
 
-**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key or with the add-on turned off. Their accounts and sessions are kept. The server's log and the admin config page say why.
+**Turned on without such a key, the add-on does not run, and only root can sign in.** Everyone else is kept out, those already signed in too, until the server restarts with a valid key. Their accounts and sessions are kept. The server's log and the admin config page say why. To go on without a license, turning the add-on off is not enough once the accounts have moved: [put them back](#going-back-to-an-older-release) too, which needs no key.
 
 The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
 
-While the add-on runs, the login page shows the button of every provider set up, whether **Root login enabled** is on or off. AgentRQ's own sign-in, with the add-on off, hides the Google button while it is on.
+While the add-on runs, the login page shows the button of every provider set up, whether **Root login enabled** is on or off.
+
+## Where the accounts are
+
+The first start with the add-on on moves every account from the server's `users` table to the add-on's own, `addon_authn_users`, and then drops `users`. There is nothing to run by hand.
+
+- **Everyone keeps their account**, under the same id, with their workspaces, sessions, agents and tokens. Deleted accounts move too. Root's is part of the server and is not in the table.
+- **It is all or nothing.** Every column of every row is compared before `users` is dropped. On any difference, or when the server is stopped half way, nothing has changed, and the start ends with the reason in the log.
+- **It is quick.** With 100,000 accounts the move took under a second, and that first start about 5, on SQLite and on Postgres. Nobody can sign in during the move.
+- **Without a [valid license key](#license-key) nothing moves.**
+
+### Before the upgrade
+
+1. **Stop every instance**, of the older release or of this one with the add-on off. One left running answers with errors after the move, so don't restart them one at a time.
+2. **Back up the database**: a copy of its files for SQLite, once the server is stopped, or `pg_dump` for Postgres.
+3. If anything of your own reads the `users` table, change it to read `addon_authn_users`. A view, trigger or foreign key of yours on `users` stops the move, and the log names it: remove it, and make it again on `addon_authn_users` after the move.
+4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait.
+
+**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
+
+The log then says `moved the accounts to addon_authn_users`, with how many.
+
+### Going back to an older release
+
+An older release looks for the accounts in `users`. **Started without this step, it finds none and gives people new, empty accounts.** So first run the *new* release once with `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` and its usual settings. It puts every account back in `users`, those made since the move too, removes its own table and ends without serving. It needs no license key.
+
+1. Stop every instance.
+2. Back up the database.
+3. Put the accounts back, once, whatever the number of instances:
+
+   With Docker, with the options your server runs with, but `--rm` in place of `--restart`:
+
+   ```sh
+   docker run --rm --env-file .env -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true \
+     -v ./_storage:/_storage agentrq/agentrq-pro:<the new version>
+   ```
+
+   The image with the proxy in it needs `--entrypoint /agentrq` too: see its guides for [one host](../deploy/README.md) and [AWS](../deploy/aws/README.md#updating).
+
+   Without Docker:
+
+   ```sh
+   AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true ./agentrq-server
+   ```
+
+   The log says `put the accounts back in the users table`, with how many, and the command's exit status is 0. On any other status nothing has changed, and the log says why.
+4. Start the older release, without that variable. Or start this one with the add-on off.
+5. On an older release, **root signs in again, and connects its agents and MCP clients again**: their sessions and tokens from before the upgrade name an id that root no longer has there. Everyone else's go on working.
+
+When you upgrade again, the accounts move again. People's organizations are kept meanwhile.
+
+### An older release ran after the move
+
+If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, on the older release's accounts, and signs nobody new up.
+
+1. Stop every instance, and back up the database.
+2. See who signed in to the older release since, and whether they had an account before (`had_one` is then its id):
+
+   ```sql
+   SELECT u.id, u.email, u.created_at, a.id AS had_one
+   FROM users u LEFT JOIN addon_authn_users a ON a.email = u.email
+   WHERE u.email <> 'root@agentrq.local';
+   ```
+
+3. Run this. People who are new keep the account they made. People who had one get that one back, and it is the only one they can sign in to. The older release's table is kept under another name:
+
+   ```sql
+   BEGIN;
+   INSERT INTO addon_authn_users (id, created_at, updated_at, email, name, picture, deleted_at, cleared_at)
+   SELECT id, created_at, updated_at, email, name, picture, deleted_at, cleared_at
+   FROM users u
+   WHERE u.email <> 'root@agentrq.local'
+     AND NOT EXISTS (SELECT 1 FROM addon_authn_users a WHERE a.id = u.id OR a.email = u.email);
+   DROP INDEX idx_users_email;
+   DROP INDEX idx_users_deleted_at;
+   ALTER TABLE users RENAME TO users_of_older_release;
+   COMMIT;
+   ```
+
+4. Start the new release.
+
+What somebody did in a second account stays in the database, under that account's id, which `users_of_older_release` has. Nobody can sign in to it.
 
 ## Settings
 
@@ -61,7 +144,7 @@ Register these callback URLs at the provider, on the address people open the ser
 
 Everyone has one organization, named **Personal**, on the **Free** plan, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only.
 
-- **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account was made while it was off. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
+- **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
 - **Deleting an account** deletes its Personal organization, with the add-on on or off.
 
