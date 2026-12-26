@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -32,16 +33,16 @@ func only(t *testing.T, all ...Kind) {
 
 func TestRegister(t *testing.T) {
 	at := Category{"All", "All there is."}
-	things := Kind{"things", "Things", "Every thing.", "Drop one", at, 20, none}
-	only(t, things, Kind{"others", "Others", "The others.", "Drop one", at, 10, none})
+	things := Kind{Key: "things", Label: "Things", Help: "Every thing.", Free: "Drop", Category: at, Order: 20, Count: none}
+	only(t, things, Kind{Key: "others", Label: "Others", Help: "The others.", Free: "Drop", Category: at, Order: 10, Count: none})
 	if all := Kinds(); len(all) != 2 || all[0].Key != "others" || all[1].Key != "things" {
 		t.Errorf("the kinds are %+v, want them in their order", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {"", "More", "More.", "Drop one", at, 1, none}, "no label": {"more", "", "More.", "Drop one", at, 1, none},
-		"no help": {"more", "More", "", "Drop one", at, 1, none}, "no advice": {"more", "More", "More.", "", at, 1, none},
-		"no category": {"more", "More", "More.", "Drop one", Category{Help: "More."}, 1, none}, "a category without its line": {"more", "More", "More.", "Drop one", Category{Title: "More"}, 1, none},
-		"no count": {"more", "More", "More.", "Drop one", at, 1, nil}, "there already": things,
+		"no key": {Key: "", Label: "More", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: none}, "no label": {Key: "more", Label: "", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: none},
+		"no help": {Key: "more", Label: "More", Help: "", Free: "Drop", Category: at, Order: 1, Count: none}, "no advice": {Key: "more", Label: "More", Help: "More.", Free: "", Category: at, Order: 1, Count: none},
+		"no category": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Help: "More."}, Order: 1, Count: none}, "a category without its line": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: Category{Title: "More"}, Order: 1, Count: none},
+		"no count": {Key: "more", Label: "More", Help: "More.", Free: "Drop", Category: at, Order: 1, Count: nil}, "there already": things,
 	} {
 		func() {
 			defer func() {
@@ -59,35 +60,40 @@ func TestRegister(t *testing.T) {
 
 func TestTake(t *testing.T) {
 	only(t)
-	things := Kind{Key: "things", Label: "Active things", Free: "Drop one"}
+	things := Kind{Key: "things", Label: "Active things", Free: "Drop"}
 	if err := Take(nil, 7, things); err != nil {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}
 	tx, down := &gorm.DB{}, errors.New("down")
-	var ok bool
+	over := int64(1)
 	var failing error
-	Keep(func(in *gorm.DB, account int64, k Kind) (int64, bool, error) {
-		if in != tx || account != 7 || k.Key != "things" {
-			t.Errorf("asked for %d, %s, or not in the transaction", account, k.Key)
+	Keep(func(in *gorm.DB, account int64, others []int64, k Kind) (int64, int64, error) {
+		if in != tx || account != 7 || k.Key != "things" || !slices.Equal(others, []int64{8, 9}) {
+			t.Errorf("asked for %d, %v, %s, or not in the transaction", account, others, k.Key)
 		}
-		return 3, ok, failing
+		return 3, over, failing
 	})
 	var refusal *addon.Refusal
-	err := Take(tx, 7, things)
+	err := Take(tx, 7, things, 8, 9)
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
 		refusal.Message != "Your organization has reached its limit of active things (3). Drop one first, or ask the admin of this server for more." {
 		t.Errorf("with no place left: %v", err)
 	}
-	ok = true
-	if err := Take(tx, 7, things); err != nil {
+	// How many have to go is said as it is, and what else may help.
+	over, things.Note, things.Else = 6, "Those of others count too.", "leave"
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
+		t.Errorf("far over the limit: %v", err)
+	}
+	over = 0
+	if err := Take(tx, 7, things, 8, 9); err != nil {
 		t.Errorf("with a place: %v", err)
 	}
 	failing = down
-	if err := Take(tx, 7, things); !errors.Is(err, down) || errors.As(err, &refusal) {
+	if err := Take(tx, 7, things, 8, 9); !errors.Is(err, down) || errors.As(err, &refusal) {
 		t.Errorf("not known: %v", err)
 	}
 	failing = fmt.Errorf("%w: %w", ErrMeanwhile, down)
-	if err := Take(tx, 7, things); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Message != "Something else was being added to your organization at the same moment. Please try again." {
+	if err := Take(tx, 7, things, 8, 9); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Message != "Something else was being added to your organization at the same moment. Please try again." {
 		t.Errorf("another took one meanwhile: %v", err)
 	}
 	if ErrMeanwhile.Error() != "somebody else took a place meanwhile" {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -420,6 +421,94 @@ func TestSaveAtOnce(t *testing.T) {
 		want[0] = model.Unlimited
 		if !slices.Equal(before, want) {
 			t.Errorf("they were told of %v, want %v", before, want)
+		}
+	})
+}
+
+// shared is a kind whose things count for Ada and for Bob, whoever made them,
+// as the projects of a team they are both in.
+var shared = limit.Kind{Key: "shared", Label: "Shared things", Free: "Drop", Count: func(tx *gorm.DB, _ int64) (n int64, err error) {
+	return n, tx.Table("machines").Count(&n).Error
+}}
+
+// Those a thing counts for too are held with whoever makes it, each once and
+// in the order of the accounts, whoever asks: the other way round, two of them
+// would wait for each other.
+func TestOthersAreHeldInOneOrder(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		set(t, db, 1, model.SystemDefault, "shared", 5)
+		var held []string
+		must(t, db.Callback().Update().After("gorm:update").Register("held", func(tx *gorm.DB) {
+			held = append(held, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+		}))
+		for who, others := range map[int64][]int64{ada: {bob, ada, nobody}, bob: {nobody, bob, ada}} {
+			held = nil
+			if err := limit.Take(db, who, shared, others...); err != nil {
+				t.Errorf("%d: %v", who, err)
+			}
+			if len(held) != 3 || !strings.Contains(held[0], fmt.Sprintf("id = %d", ada)) || !strings.Contains(held[1], fmt.Sprintf("id = %d", bob)) {
+				t.Errorf("%d, with %v, held %q, want Ada's, then Bob's, then nobody's", who, others, held)
+			}
+		}
+		// Only whoever makes it is asked for a place.
+		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 0).Error, machine(db, 1, ada))
+		if err := limit.Take(db, nobody, shared, ada, bob); err != nil {
+			t.Errorf("one with no organization, beside two with no place: %v", err)
+		}
+	})
+}
+
+// Ada and Bob both go for the last place of a thing that counts for both:
+// whoever comes second waits for the first, then finds it taken.
+func TestTheLastPlaceIsGivenToOneOfTwoWhoShare(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite lets one write at a time")
+		}
+		set(t, db, 1, model.SystemDefault, "shared", 1)
+		makes := func(id, who int64, then func()) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				must(t, machine(tx, id, who))
+				if err := limit.Take(tx, who, shared, ada, bob); err != nil {
+					return err
+				}
+				then()
+				return nil
+			})
+		}
+		second := make(chan error, 1)
+		must(t, makes(1, bob, func() {
+			go func() { second <- makes(2, ada, func() {}) }()
+			select {
+			case err := <-second:
+				second <- err
+				t.Errorf("Ada did not wait for Bob: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+		}))
+		select {
+		case err := <-second:
+			if !refused(err) || count(t, db, "machines") != 1 {
+				t.Errorf("Ada, after Bob took the last one: %v, %d are there", err, count(t, db, "machines"))
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("Ada still waits")
+		}
+	})
+}
+
+// How many have to go is what a refusal says, also far over a lowered limit.
+func TestARefusalSaysHowManyHaveToGo(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for id := range int64(4) {
+			must(t, enrol(db, id+1, ada))
+		}
+		set(t, db, 1, model.SystemDefault, "machines", 4)
+		for places, want := range map[int64]string{4: "(4). Remove one first,", 2: "(2). Remove 3 first,"} {
+			must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", places).Error)
+			if err := enrol(db, 9, ada); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("with 4 of %d: %v, want %q", places, err, want)
+			}
 		}
 	})
 }

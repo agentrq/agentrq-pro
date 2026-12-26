@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -216,6 +215,9 @@ func (r *repository) CreateProject(ctx context.Context, p projectmodel.Project, 
 		if keySet, err = createProject(tx, p, issueKey, maxProjects, maxActive); err != nil {
 			return err
 		}
+		if err := placeForNew(tx, p); err != nil {
+			return err
+		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", p.ID))
 		return err
 	})
@@ -236,6 +238,9 @@ func (r *repository) CreateProjectWithWorkspace(ctx context.Context, p projectmo
 		}
 		pw.TeamID, pw.ProjectID, pw.UserID = p.TeamID, p.ID, p.CreatedByUserID
 		if _, err := addProjectWorkspace(tx, pw, maxWorkspaces); err != nil {
+			return err
+		}
+		if err := placeForNew(tx, p); err != nil {
 			return err
 		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", p.ID))
@@ -284,13 +289,16 @@ func createProject(tx *gorm.DB, p projectmodel.Project, issueKey string, maxProj
 		return false, err
 	}
 	p.Version = 1
-	if err := tx.Create(&p).Error; err != nil {
-		return false, err
-	}
+	return keySet, tx.Create(&p).Error
+}
+
+// placeForNew asks for a place for the project tx has just made, last of all:
+// one made archived takes none.
+func placeForNew(tx *gorm.DB, p projectmodel.Project) error {
 	if p.Status == projectmodel.ProjectStatusArchived {
-		return keySet, nil
+		return nil
 	}
-	return keySet, limit.Take(tx, p.CreatedByUserID, Projects)
+	return takePlace(tx, p.CreatedByUserID, p.TeamID)
 }
 
 // GetProject is a team's project, for a member; ErrNotFound when the user
@@ -354,8 +362,9 @@ func versionConflict(q *gorm.DB, of string) error {
 // returns it. A status that makes it active again is counted against the
 // team's active cap (maxActive, 0 is none) under the team's lock, taken
 // first. One taken out of the archive needs a place in the user's
-// organization, or an *addon.Refusal is the answer. A lead must be in the team, read under the same lock, so a removal
-// cannot land between the check and the write.
+// organization, or an *addon.Refusal is the answer. A lead must be in the
+// team, read under the same lock, so a removal cannot land between the check
+// and the write.
 func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
 	var out ProjectRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -394,7 +403,7 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 			return versionConflict(tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
 		}
 		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
-			if err := limit.Take(tx, ch.UserID, Projects); err != nil {
+			if err := takePlace(tx, ch.UserID, ch.TeamID); err != nil {
 				return err
 			}
 		}

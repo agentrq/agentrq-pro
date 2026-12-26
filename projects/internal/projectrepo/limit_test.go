@@ -7,6 +7,7 @@ package projectrepo
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"gorm.io/gorm"
@@ -23,9 +24,12 @@ func TestAProjectTakesAPlace(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r testRepo) {
 		projectSeed(t, db, "ENG")
 		ctx := context.Background()
-		limit.Keep(func(tx *gorm.DB, account int64, k limit.Kind) (int64, bool, error) {
+		limit.Keep(func(tx *gorm.DB, account int64, others []int64, k limit.Kind) (int64, int64, error) {
 			n, err := k.Count(tx, account)
-			return 2, k.Key == "projects" && n <= 2, err
+			if !slices.Equal(slices.Sorted(slices.Values(others)), []int64{pjAlice, pjBob}) {
+				t.Errorf("held for %v, want everybody in the team", others)
+			}
+			return 2, max(n-2, 0), err
 		})
 		t.Cleanup(func() { limit.Keep(nil) })
 		refused := func(err error) bool {
@@ -78,6 +82,44 @@ func TestAProjectTakesAPlace(t *testing.T) {
 		}
 		if _, err := set(archived, projectmodel.ProjectStatusBacklog); err != nil {
 			t.Errorf("out of the archive, with a place: %v", err)
+		}
+	})
+}
+
+// A project made with its workspace asks last of all: the organizations are
+// held after every other row, whichever way it is made.
+func TestAProjectWithItsWorkspaceTakesItsPlaceLast(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r testRepo) {
+		projectSeed(t, db, "ENG")
+		ctx := context.Background()
+		over, asked := int64(1), 0
+		limit.Keep(func(tx *gorm.DB, _ int64, _ []int64, _ limit.Kind) (int64, int64, error) {
+			asked++
+			var on int64
+			if err := tx.Model(&projectmodel.ProjectWorkspace{}).Count(&on).Error; err != nil || on != 1 {
+				t.Errorf("asked with %d workspaces on the project, %v, want its one", on, err)
+			}
+			return 1, over, nil
+		})
+		t.Cleanup(func() { limit.Keep(nil) })
+		create := func() error {
+			_, _, err := r.CreateProjectWithWorkspace(ctx, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, 0,
+				projectmodel.ProjectWorkspace{ID: testIDs(), WorkspaceID: pjBackend, CreatedAt: teamT0}, 0)
+			return err
+		}
+		var no *addon.Refusal
+		if err := create(); !errors.As(err, &no) {
+			t.Errorf("with no place: %v", err)
+		}
+		for _, m := range []any{&projectmodel.Project{}, &projectmodel.ProjectWorkspace{}} {
+			var n int64
+			if err := db.Model(m).Count(&n).Error; err != nil || n != 0 {
+				t.Errorf("a refusal left %d of %T, %v", n, m, err)
+			}
+		}
+		over = 0
+		if err := create(); err != nil || asked != 2 {
+			t.Errorf("with a place: %v, asked %d times", err, asked)
 		}
 	})
 }

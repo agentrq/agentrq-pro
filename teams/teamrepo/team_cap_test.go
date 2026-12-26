@@ -215,12 +215,12 @@ func TestTeamCapFailures(t *testing.T) {
 // runs, counted as the Limits add-on counts.
 func places(t *testing.T, want limit.Kind) {
 	t.Helper()
-	limit.Keep(func(tx *gorm.DB, account int64, k limit.Kind) (int64, bool, error) {
-		if k.Key != want.Key {
-			t.Errorf("asked for a place of %q", k.Key)
+	limit.Keep(func(tx *gorm.DB, account int64, others []int64, k limit.Kind) (int64, int64, error) {
+		if k.Key != want.Key || len(others) > 0 {
+			t.Errorf("asked for a place of %q, held for %v too", k.Key, others)
 		}
 		n, err := k.Count(tx, account)
-		return 2, n <= 2, err
+		return 2, max(n-2, 0), err
 	})
 	t.Cleanup(func() { limit.Keep(nil) })
 }

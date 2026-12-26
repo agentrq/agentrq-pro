@@ -990,6 +990,20 @@ describe('the invitation link', () => {
     expect($('[data-test=accept-wrong-email]')).toBe(null);
   });
 
+  it('says before Accept what joining does to the limits, where the server has them', async () => {
+    teamApi.previewInvitation.mockResolvedValue(preview());
+    for (const [addons, said] of [
+      [undefined, null], [['teams', 'projects'], null],
+      [['teams', 'limits'], 'If your organization has limits, this team takes a place.'],
+      [['teams', 'projects', 'limits'], 'If your organization has limits, this team takes a place, and its projects count toward your limit of projects, whoever made them.'],
+    ]) {
+      api.fetchUser.mockResolvedValue({ ...ME, addons });
+      await mount('/invite#t1');
+      expect(card().dataset.state).toBe('ready');
+      expect($('[data-test=accept-limits]') && text($('[data-test=accept-limits]'))).toBe(said);
+    }
+  });
+
   it('says that the organization has no place left, and that the invitation can still be accepted', async () => {
     api.fetchUser.mockResolvedValue(ME);
     teamApi.previewInvitation.mockResolvedValue(preview());
