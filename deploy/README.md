@@ -80,6 +80,11 @@ docker compose run --rm --entrypoint /agentrq \
 If you set this host up with a region (`--region`), add
 `-e AGENTRQ_REGION=<its label>`, which the proxy otherwise passes on.
 
+Then start the older image with `setup.sh --sign-in no --image <the older
+image>`: with the sign-in setting left on, the next update would move the
+accounts again. The [upgrade guide](../docs/SIGN-IN-UPGRADE.md#going-back) has
+every step, a standby's too.
+
 `https://app.example.com` serves once the certificate is issued, usually
 within a minute. The admin console is at `https://app.example.com/admin/login`:
 sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.

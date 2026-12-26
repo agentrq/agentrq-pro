@@ -42,7 +42,7 @@ var (
 // slow enough fails on the race with one stopped before.
 func TestNoTestBesideAServerSetsTheLogger(t *testing.T) {
 	servers, setters := map[string]bool{}, map[string][]string{}
-	for _, top := range []string{"internal", "projects", "teams", "webhook"} {
+	for _, top := range []string{"authn", "internal", "projects", "teams", "webhook"} {
 		err := filepath.WalkDir(filepath.Join("..", "..", top), func(path string, _ fs.DirEntry, err error) error {
 			if err != nil || !strings.HasSuffix(path, "_test.go") {
 				return err
