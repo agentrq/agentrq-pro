@@ -1,0 +1,86 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package limit
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+func none(*gorm.DB, int64) (int64, error) { return 0, nil }
+
+// only has the registry hold kinds alone, and nothing keep the limits, while
+// the test runs.
+func only(t *testing.T, all ...Kind) {
+	t.Helper()
+	before, kept := kinds, keeper.Load()
+	kinds = nil
+	Keep(nil)
+	t.Cleanup(func() { kinds = before; keeper.Store(kept) })
+	for _, k := range all {
+		Register(k)
+	}
+}
+
+func TestRegister(t *testing.T) {
+	things := Kind{"things", "Things", none}
+	only(t, things, Kind{"others", "Others", none})
+	if all := Kinds(); len(all) != 2 || all[0].Key != "things" || all[1].Key != "others" {
+		t.Errorf("the kinds are %+v", all)
+	}
+	for name, k := range map[string]Kind{
+		"no key": {"", "Things", none}, "no label": {"more", "", none}, "no count": {"more", "More", nil}, "there already": things,
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: registered", name)
+				}
+			}()
+			Register(k)
+		}()
+	}
+	if len(Kinds()) != 2 {
+		t.Errorf("a refused kind was registered: %+v", Kinds())
+	}
+}
+
+func TestTake(t *testing.T) {
+	only(t, Kind{"things", "Active things", none})
+	if err := Take(nil, 7, "things"); err != nil {
+		t.Errorf("with nothing that keeps the limits: %v", err)
+	}
+	tx, down := &gorm.DB{}, errors.New("down")
+	var ok bool
+	var failing error
+	Keep(func(in *gorm.DB, account int64, k Kind) (int64, bool, error) {
+		if in != tx || account != 7 || k.Key != "things" {
+			t.Errorf("asked for %d, %s, or not in the transaction", account, k.Key)
+		}
+		return 3, ok, failing
+	})
+	var refusal *addon.Refusal
+	err := Take(tx, 7, "things")
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
+		refusal.Message != "Your organization has reached its limit of active things (3). Remove or stop one first, or ask the admin of this server for more." {
+		t.Errorf("with no place left: %v", err)
+	}
+	ok = true
+	if err := Take(tx, 7, "things"); err != nil {
+		t.Errorf("with a place: %v", err)
+	}
+	failing = down
+	if err := Take(tx, 7, "things"); !errors.Is(err, down) || errors.As(err, &refusal) {
+		t.Errorf("not known: %v", err)
+	}
+	if err := Take(tx, 7, "nothing"); err == nil {
+		t.Error("a place for a kind that nobody registered")
+	}
+}

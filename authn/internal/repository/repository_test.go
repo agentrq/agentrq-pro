@@ -696,3 +696,23 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		}
 	})
 }
+
+// Only who has an organization holds one, and holding it changes nothing.
+func TestHoldPersonal(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		p := personal(7)
+		s.must(s.db.Create(&p.Member).Error)
+		s.must(s.db.Create(&p.Organization).Error)
+		var before, after model.Organization
+		s.must(s.db.Take(&before).Error)
+		for user, want := range map[int64]bool{7: true, 8: false} {
+			if held, err := HoldPersonal(s.db, user); held != want || err != nil {
+				t.Errorf("held for %d: %v, %v", user, held, err)
+			}
+		}
+		s.must(s.db.Take(&after).Error)
+		if after != before {
+			t.Errorf("holding made %+v of %+v", after, before)
+		}
+	})
+}

@@ -1,0 +1,19 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+import { describe, expect, it } from 'vitest'
+import addOn from '../index.js'
+
+describe('the limits add-on', () => {
+  it('registers under the name the server knows it by, with its settings alone', () => {
+    expect(Object.keys(addOn)).toEqual(['name', 'adminConfig'])
+    expect(addOn.name).toBe('limits')
+  })
+
+  it('says what the block and its switch do, and what it needs', () => {
+    expect(Object.keys(addOn.adminConfig.help)).toEqual(['limits', 'limits.enabled'])
+    expect(addOn.adminConfig.help.limits).toContain('needs the Sign-in add-on on')
+    expect(addOn.adminConfig.help['limits.enabled']).toContain('AGENTRQ_LIMITS_ENABLED')
+  })
+})

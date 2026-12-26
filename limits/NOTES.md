@@ -1,0 +1,29 @@
+# Limits: notes for maintainers
+
+> Read before changing how a place is taken, the table or the hooks.
+
+- **An add-on asks through `internal/limit`, never through this package**:
+  `limit.Register` from its `init`, `limit.Take` once the thing is saved, in
+  the same transaction. Without Limits `Take` always says yes, so nothing
+  depends on this add-on.
+- **`Take` comes after the save, not before.** It holds the organization's
+  row, then counts with the new one in. Counting first lets two requests
+  through for one last place.
+- **The organization's row is held by a write that changes nothing**
+  (`authn.HoldOrganization`). It works on SQLite too, and for every instance on
+  the database. A lock in memory would not.
+- **Everything is counted by the account that owns it**, the one whose
+  Personal organization it is. Do not count by the members: a member's own
+  things are in their own organization.
+- **An agent waiting to be started again (`away`) is not counted**, and its
+  start runs no hook: it was let start already.
+- **The limits are read from the table each time**, never kept in memory: an
+  admin's change counts at once on every instance.
+- **Only rows with `plan` 0 are read and written here.** A later release may
+  write others: they must stay as they are, and limit nothing here.
+- **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
+  any other is a later release's, and is taken for unlimited.
+- **The hooks run while the add-on is off.** `build` sets the keeper, so they
+  give every place then.
+- **`model.Session` and `model.Machine` are the server's tables.** The tests
+  run on the server's own migration, so a renamed column fails there.

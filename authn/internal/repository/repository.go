@@ -65,6 +65,16 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
 }
 
+// HoldPersonal holds the account's Personal organization until tx ends, and is
+// whether it has one. The write changes nothing: on Postgres it locks the row,
+// and on SQLite it takes the one writer's lock.
+func HoldPersonal(tx *gorm.DB, userID int64) (bool, error) {
+	res := tx.Model(&model.Organization{}).
+		Where("id = (?)", tx.Model(&model.Member{}).Select("organization_id").Where("id = ?", userID)).
+		UpdateColumn("plan", gorm.Expr("plan"))
+	return res.RowsAffected > 0, res.Error
+}
+
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Organization{}).Select("id")

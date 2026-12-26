@@ -501,6 +501,11 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			if len(members) != 2 || members[1].ID != 7 || members[1].UserID != 7 || len(orgs) != 2 || !slices.Contains(orgs, members[1].OrganizationID) {
 				t.Errorf("the memberships are %+v, and the organizations %v", members, orgs)
 			}
+			for user, want := range map[int64]bool{7: true, 8: false} {
+				if held, err := HoldOrganization(s.DB(), user); held != want || err != nil {
+					t.Errorf("the organization of %d is held: %v, %v", user, held, err)
+				}
+			}
 		})
 	})
 }

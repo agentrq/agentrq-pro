@@ -1,0 +1,292 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+)
+
+const ada, bob, nobody = int64(7), int64(8), int64(9)
+
+var (
+	ctx  = context.Background()
+	down = errors.New("down")
+)
+
+func must(t testing.TB, errs ...error) {
+	t.Helper()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// onEachDatabase runs run on SQLite, and on Postgres when
+// AGENTRQ_TEST_POSTGRES_DSN names one, with the server's tables, the sign-in
+// add-on's and this one's, and Ada and Bob in an organization each. SQLite's
+// DSN is an operator's own, without _txlock=immediate.
+func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
+	quiet := &gorm.Config{Logger: logger.Discard, TranslateError: true}
+	start := func(t *testing.T, d gorm.Dialector) {
+		db, err := gorm.Open(d, quiet)
+		must(t, err)
+		conns, err := db.DB()
+		must(t, err)
+		t.Cleanup(func() { _ = conns.Close() })
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Limit{}))
+		for _, user := range []int64{ada, bob} {
+			must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", user*10, time.Now(), time.Now()).Error,
+				db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", user, time.Now(), user*10, user).Error)
+		}
+		limit.Keep(Place)
+		t.Cleanup(func() { limit.Keep(nil) })
+		run(t, db)
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		start(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+		}
+		admin, err := gorm.Open(postgres.Open(dsn), quiet)
+		must(t, err)
+		name := fmt.Sprintf("limits_repo_%d", time.Now().UnixNano())
+		must(t, admin.Exec("CREATE DATABASE "+name).Error)
+		t.Cleanup(func() {
+			admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+			conns, _ := admin.DB()
+			_ = conns.Close()
+		})
+		start(t, postgres.Open(dsn+" dbname="+name))
+	})
+}
+
+func TestMain(m *testing.M) {
+	// As the add-on's init does.
+	limit.Register(Agents)
+	limit.Register(Machines)
+	os.Exit(m.Run())
+}
+
+func repo(db *gorm.DB) Repository { return New(func(context.Context) *gorm.DB { return db }) }
+
+func set(t testing.TB, db *gorm.DB, id int64, plan int16, kind string, value int64) {
+	t.Helper()
+	must(t, db.Create(&model.Limit{ID: id, CreatedAt: time.Now(), UpdatedAt: time.Now(), Plan: plan, Kind: kind, Value: value}).Error)
+}
+
+func session(db *gorm.DB, id, user int64, kind, status string) error {
+	return db.Table("sessions").Create(map[string]any{"id": id, "user_id": user, "machine_id": 1, "workspace_id": 1, "kind": kind, "status": status,
+		"created_at": time.Now(), "updated_at": time.Now()}).Error
+}
+
+func machine(db *gorm.DB, id, user int64) error {
+	return db.Table("machines").Create(map[string]any{"id": id, "user_id": user, "name": "m", "token_hash": fmt.Sprint(id), "created_at": time.Now(), "updated_at": time.Now()}).Error
+}
+
+// startAgent saves a session as the server does before it starts an agent, with
+// the hook in the same transaction.
+func startAgent(db *gorm.DB, id, user int64) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := session(tx, id, user, "claude-code", "starting"); err != nil {
+			return err
+		}
+		return Hooks.AgentStarting(tx, addon.AgentSession{ID: id, UserID: user})
+	})
+}
+
+func enrol(db *gorm.DB, id, user int64) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := machine(tx, id, user); err != nil {
+			return err
+		}
+		return Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectMachine, ID: id, UserID: user})
+	})
+}
+
+func refused(err error) bool {
+	var r *addon.Refusal
+	return errors.As(err, &r)
+}
+
+func count(t testing.TB, db *gorm.DB, table string) (n int64) {
+	t.Helper()
+	must(t, db.Table(table).Count(&n).Error)
+	return n
+}
+
+// The system's rows alone are read, changed and removed: a plan's, which a
+// later release writes, stays as it is.
+func TestDefaults(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		set(t, db, 1, 2, "agents", model.Default)
+		if rows, err := r.Defaults(ctx); err != nil || len(rows) != 0 {
+			t.Errorf("with none set: %+v, %v", rows, err)
+		}
+		made := time.Now().Add(-time.Hour).Truncate(time.Second)
+		must(t, r.SaveDefault(ctx, model.Limit{ID: 2, CreatedAt: made, UpdatedAt: made, Kind: "machines", Value: 4}),
+			r.SaveDefault(ctx, model.Limit{ID: 3, CreatedAt: made, UpdatedAt: made, Kind: "agents", Value: 3}))
+		later := made.Add(time.Minute)
+		must(t, r.SaveDefault(ctx, model.Limit{ID: 4, CreatedAt: later, UpdatedAt: later, Kind: "agents", Value: model.Unlimited}))
+		rows, err := r.Defaults(ctx)
+		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != model.Unlimited || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
+			t.Errorf("saved %+v, %v", rows, err)
+		}
+		for _, want := range []bool{true, false} {
+			if there, err := r.DeleteDefault(ctx, "agents"); there != want || err != nil {
+				t.Errorf("removed: %v, %v, want %v", there, err, want)
+			}
+		}
+		if n := count(t, db, "addon_limits_limits"); n != 2 {
+			t.Errorf("%d rows are left, want the machines' and the plan's", n)
+		}
+	})
+}
+
+// What is an agent, and whose: a sign-in, an ended one, one waiting to be
+// started again and another organization's take no place.
+func TestAgents(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for i, status := range []string{"exited", "killed", "failed", "away"} {
+			must(t, session(db, int64(i+1), ada, "claude-code", status))
+		}
+		must(t, session(db, 10, ada, "acp-login", "running"), session(db, 11, bob, "claude-code", "running"), session(db, 12, bob, "claude-code", "running"))
+		set(t, db, 1, model.SystemDefault, "agents", 2)
+		must(t, startAgent(db, 20, ada), startAgent(db, 21, ada))
+		before := count(t, db, "sessions")
+		if err := startAgent(db, 22, ada); !refused(err) || count(t, db, "sessions") != before {
+			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
+		}
+		if err := startAgent(db, 23, bob); !refused(err) {
+			t.Errorf("Bob, who has two: %v", err)
+		}
+		must(t, db.Table("sessions").Where("id = 20").Update("status", "exited").Error)
+		if err := startAgent(db, 24, ada); err != nil {
+			t.Errorf("once one has ended: %v", err)
+		}
+	})
+}
+
+func TestMachines(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		set(t, db, 1, model.SystemDefault, "machines", 1)
+		must(t, enrol(db, 1, ada), enrol(db, 2, bob))
+		if err := enrol(db, 3, ada); !refused(err) || count(t, db, "machines") != 2 {
+			t.Errorf("a second machine: %v, %d machines", err, count(t, db, "machines"))
+		}
+		// Another thing made takes no machine's place.
+		if err := Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 1, UserID: ada}); err != nil {
+			t.Errorf("a workspace: %v", err)
+		}
+		// Lowering a limit removes nothing, and 0 is none more.
+		must(t, repo(db).SaveDefault(ctx, model.Limit{ID: 9, CreatedAt: time.Now(), UpdatedAt: time.Now(), Kind: "machines", Value: 0}))
+		if err := enrol(db, 4, bob); !refused(err) || count(t, db, "machines") != 2 {
+			t.Errorf("with 0: %v, %d machines", err, count(t, db, "machines"))
+		}
+	})
+}
+
+// Nothing is limited by a kind with no limit, one that is unlimited, a value
+// of a later release, a plan's limit, for an account with no organization, or
+// while the add-on is off.
+func TestNoLimit(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		id := int64(0)
+		both := func(when string, user int64) {
+			t.Helper()
+			for range 2 {
+				id++
+				if err := enrol(db, id, user); err != nil {
+					t.Errorf("%s: %v", when, err)
+				}
+			}
+		}
+		set(t, db, 1, 1, "machines", 0)
+		set(t, db, 2, model.SystemDefault, "agents", 0)
+		both("no limit but a plan's and another kind's", ada)
+		set(t, db, 3, model.SystemDefault, "machines", model.Unlimited)
+		both("unlimited", ada)
+		must(t, db.Model(&model.Limit{}).Where("id = 3").Update("value", -9).Error)
+		both("a value of a later release", ada)
+		must(t, db.Model(&model.Limit{}).Where("id = 3").Update("value", 0).Error)
+		both("no organization", nobody)
+		limit.Keep(nil)
+		both("off", ada)
+	})
+}
+
+// Of many at once, on connections of their own as those of a cluster's
+// servers are, exactly as many as there are places get one.
+func TestTheLastPlaceIsGivenOnce(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		set(t, db, 1, model.SystemDefault, "agents", 3)
+		const asking = 12
+		errs := make([]error, asking)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = startAgent(db, int64(100+i), ada)
+			}()
+		}
+		wg.Wait()
+		given := 0
+		for _, err := range errs {
+			if err == nil {
+				given++
+			} else if !refused(err) {
+				t.Errorf("neither given nor refused: %v", err)
+			}
+		}
+		if n := count(t, db, "sessions"); given != 3 || n != 3 {
+			t.Errorf("%d were given a place, and %d sessions are there, want 3", given, n)
+		}
+	})
+}
+
+// What cannot be read gives no place, and is no refusal either.
+func TestPlaceFails(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		set(t, db, 1, model.SystemDefault, "machines", 5)
+		var failing string
+		fail := func(tx *gorm.DB) {
+			if tx.Statement.Table == failing {
+				_ = tx.AddError(down)
+			}
+		}
+		must(t, db.Callback().Query().Before("gorm:query").Register("fail", fail), db.Callback().Update().Before("gorm:update").Register("fail", fail))
+		for i, table := range []string{"addon_limits_limits", "addon_authn_organizations", "machines"} {
+			failing = table
+			if err := enrol(db, int64(i+1), ada); !errors.Is(err, down) || refused(err) {
+				t.Errorf("%s: %v", table, err)
+			}
+		}
+		failing = ""
+		if n := count(t, db, "machines"); n != 0 {
+			t.Errorf("%d machines are left", n)
+		}
+	})
+}

@@ -1,0 +1,45 @@
+# Limits
+
+An admin sets how many agents, machines and other things an organization may have. When there is no place left, the next one is refused, with a text that says which limit was reached.
+
+Everyone is in the [organization](../authn/README.md#organizations) of their own, and a limit is the organization's, never a person's.
+
+Limits is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Limits Add-on".
+
+## Turning it on
+
+It needs the [Sign-in add-on](../authn/README.md) on, which has the organizations. Then turn on **Enabled** in the **Limits** block of the admin config page and restart the server, or set `AGENTRQ_LIMITS_ENABLED=true` and restart.
+
+Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It is the key Sign-in runs with.
+
+**Without the Sign-in add-on running, this one does not run either,** and nothing is limited. The server's log and the admin config page say why.
+
+**Nothing is limited until you set a limit.** The add-on can be turned off and on again at any time: what you set is kept, and not looked at while it is off. A release without the add-on does not look at it either, so going back to one needs no step by hand.
+
+## What can be limited
+
+| Limit | What is counted |
+|---|---|
+| Active agents | Agents that AgentRQ started on a machine, and that are starting or running. |
+| Machines | Machines connected to the organization, online or not. |
+
+- **An agent somebody starts by hand is not counted**: AgentRQ has no session for it.
+- **An agent that AgentRQ starts again**, after an update or with a new secret, is never refused.
+- **A person signing an agent in** on a machine takes no agent's place.
+- **Lowering a limit stops and removes nothing.** It counts from the next agent or machine on.
+- **A change counts at once**, on every server on the same database, without a restart.
+- **The server's own license** may limit the running agents of a person too. Both hold, side by side.
+
+## The system defaults
+
+A limit is a whole number from 0 to 1000000, or `unlimited`. With 0, no new one is let in.
+
+The admins' API, for a signed-in admin:
+
+| Request | What it does |
+|---|---|
+| `GET /admin/v1/addons/limits/defaults` | The limits that are set, and everything that can have one. |
+| `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one. |
+| `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
+
+Each change is in the audit log, as `admin.limit.save` or `admin.limit.delete`, with the admin who made it.

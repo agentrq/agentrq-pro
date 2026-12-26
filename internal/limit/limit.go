@@ -1,0 +1,99 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package limit is where an add-on says that a thing it makes can have a
+// limit, and asks for a place as it makes one. The Limits add-on holds the
+// limits. Without it every place is given, so no add-on depends on it.
+package limit
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+type (
+	// Kind is a thing an organization can have only so many of.
+	Kind struct {
+		// Key is the name the limit is stored under: never renamed.
+		Key string
+		// Label is its name for people, as in "Active agents".
+		Label string
+		// Count is how many the organization of account has in tx, with what
+		// tx has made so far.
+		Count func(tx *gorm.DB, account int64) (int64, error)
+	}
+
+	// Keeper is whether there is a place for what tx made last, and how many
+	// places there are.
+	Keeper func(tx *gorm.DB, account int64, k Kind) (places int64, ok bool, err error)
+)
+
+var (
+	mu     sync.RWMutex
+	kinds  []Kind
+	keeper atomic.Pointer[Keeper]
+)
+
+// Register adds a kind to those an admin can limit. An add-on calls it once
+// for each, from its init. It panics on a kind that is not whole, or is there.
+func Register(k Kind) {
+	mu.Lock()
+	defer mu.Unlock()
+	if k.Key == "" || k.Label == "" || k.Count == nil {
+		panic(fmt.Sprintf("limit: the kind %q needs a key, a label and a count", k.Key))
+	}
+	if slices.ContainsFunc(kinds, func(o Kind) bool { return o.Key == k.Key }) {
+		panic(fmt.Sprintf("limit: the kind %q is registered twice", k.Key))
+	}
+	kinds = append(kinds, k)
+}
+
+// Kinds are the registered kinds, in the order they were.
+func Kinds() []Kind {
+	mu.RLock()
+	defer mu.RUnlock()
+	return slices.Clone(kinds)
+}
+
+// Keep has Take ask k; with nil, every place is given.
+func Keep(k Keeper) {
+	if k == nil {
+		keeper.Store(nil)
+		return
+	}
+	keeper.Store(&k)
+}
+
+// Take asks for a place for the thing of the kind key that tx has just made
+// for account. Call it once the thing is saved, and end tx with its error. A
+// refusal is an *addon.Refusal with a text for the person. Until tx ends,
+// whoever else takes a place in the same organization waits.
+func Take(tx *gorm.DB, account int64, key string) error {
+	keep := keeper.Load()
+	if keep == nil {
+		return nil
+	}
+	all := Kinds()
+	i := slices.IndexFunc(all, func(k Kind) bool { return k.Key == key })
+	if i < 0 {
+		return fmt.Errorf("limit: no kind %q is registered", key)
+	}
+	places, ok, err := (*keep)(tx, account, all[i])
+	if err != nil {
+		return fmt.Errorf("limit: %s: %w", key, err)
+	}
+	if !ok {
+		return &addon.Refusal{Status: http.StatusForbidden, Message: fmt.Sprintf(
+			"Your organization has reached its limit of %s (%d). Remove or stop one first, or ask the admin of this server for more.", strings.ToLower(all[i].Label), places)}
+	}
+	return nil
+}

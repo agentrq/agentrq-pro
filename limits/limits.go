@@ -1,0 +1,64 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package limits is the limits add-on: an admin sets how many agents,
+// machines and other things an organization may have. The sign-in add-on,
+// which it needs, has the organizations. A server built with it imports it
+// for its init.
+package limits
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/controller"
+	"github.com/agentrq/agentrq-pro/limits/internal/handler"
+	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq-pro/limits/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// AddOn is the add-on as it registers.
+var AddOn = addon.AddOn{
+	Name:       "limits",
+	Block:      "limits",
+	Defaults:   []byte("enabled: false\n"),
+	EnabledEnv: "AGENTRQ_LIMITS_ENABLED",
+	Models:     []any{&model.Limit{}},
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
+	Hooks:      repository.Hooks,
+	Build:      build,
+	License:    "PolyForm Noncommercial License 1.0.0",
+	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
+	// Whom to ask for a commercial license.
+	LicenseEmail:   "hi@agentrq.com",
+	LicenseSubject: "Commercial License for Limits Add-on",
+}
+
+func init() {
+	addon.Register(AddOn)
+	limit.Register(repository.Agents)
+	limit.Register(repository.Machines)
+}
+
+// authnBuilt is whether the sign-in add-on was built in this start; tests
+// replace it.
+var authnBuilt = authn.Built
+
+// errAuthnOff is Build's answer when the sign-in add-on, which has the
+// organizations, does not run. The server then starts without limits. It
+// checks no license itself: any key that covers one covers the other.
+var errAuthnOff = fmt.Errorf("limits: the Sign-in add-on does not run, and it has the organizations; turn it on (authn.enabled, or AGENTRQ_AUTHN_ENABLED=true), with a valid license key. Until then nothing is limited: %w", addon.ErrDependencyOff)
+
+func build(h addon.Host) (addon.Parts, error) {
+	limit.Keep(nil)
+	if !authnBuilt() {
+		return addon.Parts{}, errAuthnOff
+	}
+	c := controller.New(controller.Params{Repository: repository.New(h.DB), Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now})
+	limit.Keep(repository.Place)
+	return addon.Parts{AdminRoutes: handler.Routes(handler.Params{Controller: c, Request: h.Request})}, nil
+}
