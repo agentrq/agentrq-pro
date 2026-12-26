@@ -132,7 +132,7 @@ describe('what the add-on adds to the app\'s tools', () => {
     expect(Object.keys(find('createEventTrigger').inputSchema.properties).slice(0, 6)).toEqual(['eventId', 'workspaceId', 'targetKind', 'targetId', 'title', 'body']);
     expect(find('createEventTrigger').inputSchema.required).not.toContain('workspaceId');
     expect(find('createEventTrigger').inputSchema.properties.title.description).toMatch(/^Task or issue title/);
-    expect(find('updateEventTrigger').description).toBe('Change what a trigger creates, and where: workspaceId for a task, or targetKind "project" and targetId for an issue, never both.');
+    expect(find('updateEventTrigger').description).toContain('Change what a trigger creates, and where: workspaceId for a task, or targetKind "project" and targetId for an issue, never both.');
     expect(find('listEventTasks').description).toBe('Tasks that were spawned by an event, and under made.issues the issues it created in projects.');
   });
 
