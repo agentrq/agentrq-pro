@@ -9,8 +9,33 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq/backend/addon"
 )
+
+// The users table is made once, and only where the server made none; a person
+// added is in it with an address of their own.
+func TestUsersTable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Add(db, 7, "Ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var email string
+	if err := db.Table(addon.AccountsTable).Where("id = 7").Pluck("email", &email).Error; err != nil || email != "ada@example.com" {
+		t.Errorf("account 7 is %q, %v", email, err)
+	}
+	if err := Add(db, 7, "Ada"); err == nil {
+		t.Error("an account was added twice")
+	}
+}
 
 func TestUsers(t *testing.T) {
 	ann := addon.User{ID: 1, Name: "Ann"}

@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -34,6 +35,31 @@ func (s *site) hasUsers() bool { return s.DB().Migrator().HasTable(addon.Account
 func (s *site) makeUsers() {
 	s.t.Helper()
 	must(s.t, s.DB().AutoMigrate(&model.ServerAccount{}))
+}
+
+// Releases before v0.28.4 kept no deletions: their users table lacks the two
+// columns of one, and a server that skips every release since still has it so.
+func TestTheAccountsMoveFromBeforeDeletions(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("before", false, func(t *testing.T, s *site) {
+			s.addRoot(1)
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			for _, change := range []string{"DROP INDEX idx_users_deleted_at", "ALTER TABLE users DROP COLUMN deleted_at", "ALTER TABLE users DROP COLUMN cleared_at"} {
+				must(t, s.DB().Exec(change).Error)
+			}
+		})
+		st.start("on", true, func(t *testing.T, s *site) {
+			if s.hasUsers() || !slices.Equal(s.accounts(), []string{ada.email}) {
+				t.Fatalf("the accounts are %v, the users table there: %v", s.accounts(), s.hasUsers())
+			}
+			s.who = ada
+			b := s.browser()
+			b.signIn("google", "")
+			if id := b.me().ID; id != b62(7) {
+				t.Errorf("Ada is %s now", id)
+			}
+		})
+	})
 }
 
 // The first start with the add-on on moves the accounts: a person signs in to
@@ -51,7 +77,7 @@ func TestTheAccountsMove(t *testing.T) {
 		bob := person{email: "bob@example.com", name: "Bob"}
 		st.start("before", false, func(t *testing.T, s *site) {
 			s.addRoot(1)
-			s.AddUser(7, "Ada") // ada@example.com
+			accountidtest.AddUser(t, s.Server, 7, "Ada") // ada@example.com
 		})
 		var bobs string
 		st.start("on", true, func(t *testing.T, s *site) {
@@ -321,7 +347,10 @@ func TestASessionOutlivesTheMove(t *testing.T) {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 		}
-		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); answered(t, s, http.StatusUnauthorized) })
+		st.start("before", false, func(t *testing.T, s *site) {
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			answered(t, s, http.StatusUnauthorized)
+		})
 		st.start("moved", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK); s.putBack() })
 		st.start("put back", false, func(t *testing.T, s *site) { answered(t, s, http.StatusUnauthorized) })
 		st.start("moved again", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK) })

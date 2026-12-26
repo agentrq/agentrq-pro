@@ -49,7 +49,7 @@ func TestServer_ATeammatesPushKeepsRootsFolder(t *testing.T) {
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		memory := func(user, ws int64) string { return "memories/" + b62(user) + "/" + b62(ws) + "/memory.md" }
 		t.Run("before", func(t *testing.T) {
-			s := serve(t, serving{config: config})
+			s := serve(t, serving{config: config, older: true})
 			for i, m := range [][2]int64{{alice, alpha}, {bob, theirs}} {
 				s.exec("INSERT INTO memories (id, user_id, workspace_id, name, content, version, created_at, updated_at) VALUES (?, ?, ?, 'memory.md', ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", 901+i, m[0], m[1], "of "+b62(m[0]))
 			}

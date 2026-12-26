@@ -21,6 +21,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
@@ -531,8 +532,13 @@ func TestRootAlwaysSignsIn(t *testing.T) {
 		if err != nil || res.StatusCode != http.StatusOK || b.me().Email != "root@agentrq.local" {
 			t.Errorf("%s: root's sign-in: %v %v", name, res, err)
 		}
-		s.AddUser(7, "Ada")
 		letIn := name == "on"
+		// Where the add-on does not run, Ada is one of an earlier release's.
+		if letIn {
+			s.AddUser(7, "Ada")
+		} else {
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+		}
 		if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); (status == http.StatusOK) != letIn {
 			t.Errorf("%s: a session from before answers %d %s", name, status, body)
 		}
