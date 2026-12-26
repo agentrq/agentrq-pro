@@ -16,7 +16,8 @@
             How much an organization may have. Everyone has an organization of their own.
           </p>
         </div>
-        <AddLimitMenu v-if="rows" :kinds="left" :disabled="busy" @add="add" />
+        <!-- There from the start, or the page jumps as it loads. -->
+        <AddLimitMenu :kinds="left" :disabled="busy || !rows" @add="add" />
       </div>
 
       <div class="px-4 flex flex-col gap-4 pb-10">
@@ -124,7 +125,7 @@ function show(answer) {
   error.value = ''
 }
 
-const left = computed(() => stored.value.kinds.filter((k) => !rows.value.some((r) => r.key === k.key)))
+const left = computed(() => (stored.value?.kinds ?? []).filter((k) => !rows.value.some((r) => r.key === k.key)))
 
 /** What Save would do: each row that is new or changed, and each one gone. */
 const changes = computed(() => {

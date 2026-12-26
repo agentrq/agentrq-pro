@@ -11,7 +11,7 @@
   <div class="shrink-0" @keydown="onKeydown">
     <span ref="trigger" class="inline-flex">
       <PageActionButton ref="button" data-test="limit-add" aria-haspopup="menu" :aria-expanded="open" :disabled="disabled || !kinds.length"
-        :title="kinds.length ? undefined : 'Every limit is on the page'" @click="open ? close() : show()">
+        :title="kinds.length || disabled ? undefined : 'Every limit is on the page'" @click="open ? close() : show()">
         Add limit
       </PageActionButton>
     </span>

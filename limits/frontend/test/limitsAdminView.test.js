@@ -187,11 +187,21 @@ describe('the Limits page', () => {
     answer = () => new Response('<html>', { status: 500 })
     await open()
     expect(one('limits-error').textContent.trim()).toBe('Failed to load the limits')
-    expect(one('limit-add')).toBeUndefined()
+    expect(one('limit-add').disabled).toBe(true)
+    expect(one('limit-add').title).toBe('')
     answer = null
     await click(one('limits-retry'))
     expect(one('limits-error')).toBeUndefined()
     expect(one('limits-empty')).toBeDefined()
+  })
+
+  it('waits while the server is away, and shows the limits once it answers', async () => {
+    answer = () => json({}, 503)
+    await open()
+    expect(page.textContent).toContain('The server is not available right now')
+    answer = null
+    await vi.waitFor(() => expect(one('limits-empty')).toBeDefined(), 3000)
+    expect(calls).toEqual(['GET', 'GET'])
   })
 
   it('goes to the sign-in once the session has ended, whatever it was doing', async () => {
