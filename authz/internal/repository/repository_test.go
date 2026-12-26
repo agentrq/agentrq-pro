@@ -5,7 +5,9 @@
 package repository
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +19,8 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -838,6 +842,155 @@ func TestHooks(t *testing.T) {
 		// Before anyone has an organization there is none to give.
 		must(t, insert(db, kinds[0], 300, stranger), Hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 300, UserID: stranger}))
 		wantRelations(t, db, "1:200:80")
+	})
+}
+
+// What the database refuses this add-on keeps nobody from making, moving or
+// deleting what is theirs: it is logged, and the next start repairs it.
+func TestHooksAreRefused(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		var out bytes.Buffer
+		was := zlog.Logger
+		zlog.Logger = zerolog.New(&out)
+		t.Cleanup(func() { zlog.Logger = was })
+
+		create := func(k kind, id int64) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := insert(tx, k, id, ada); err != nil {
+					return err
+				}
+				return Hooks.ObjectCreated(tx, addon.Object{Type: k.of, ID: id, UserID: ada})
+			})
+		}
+		must(t, create(kinds[0], 100), create(kinds[2], 200))
+		if db.Name() == "postgres" {
+			must(t, db.Exec("CREATE FUNCTION odd() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'odd'; END $$").Error,
+				db.Exec("CREATE TRIGGER odd BEFORE INSERT OR UPDATE OR DELETE ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION odd()").Error)
+		} else {
+			for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+				must(t, db.Exec("CREATE TRIGGER no_"+op+" BEFORE "+op+" ON addon_authz_relations BEGIN SELECT RAISE(ABORT, 'odd'); END").Error)
+			}
+		}
+
+		for _, k := range kinds {
+			must(t, create(k, 300))
+			var n int64
+			if must(t, db.Table(k.table).Where("id = 300").Count(&n).Error); n != 1 {
+				t.Errorf("%s: %d rows of the object made, want 1", k.table, n)
+			}
+		}
+		// Each with a change of the person's own, which has to stay.
+		for i, hook := range []func(tx *gorm.DB) error{
+			func(tx *gorm.DB) error { return Hooks.WorkspaceIDReset(tx, ada, 100, 101) },
+			func(tx *gorm.DB) error { return Hooks.WorkspaceDeleted(tx, 100) },
+			func(tx *gorm.DB) error { return Hooks.PanoDocDeleted(tx, 200) },
+			func(tx *gorm.DB) error {
+				if err := tx.Exec("DELETE FROM addon_authn_organizations WHERE id = ?", adas).Error; err != nil {
+					return err
+				}
+				return Hooks.AccountDeleted(tx, ada, time.Now())
+			},
+		} {
+			id := int64(400 + i)
+			must(t, db.Transaction(func(tx *gorm.DB) error { return errors.Join(insert(tx, kinds[0], id, bob), hook(tx)) }))
+			var n int64
+			if must(t, db.Table(kinds[0].table).Where("id = ?", id).Count(&n).Error); n != 1 {
+				t.Errorf("hook %d took the person's own change with it", i)
+			}
+		}
+		if got, want := strings.Count(out.String(), "odd"), len(kinds)+4; got != want {
+			t.Errorf("%d refusals logged, want %d: %s", got, want, out.String())
+		}
+
+		// A request that is over is no refusal: its change is not kept.
+		over, cancel := context.WithCancel(ctx)
+		err := db.WithContext(over).Transaction(func(tx *gorm.DB) error {
+			cancel()
+			return Hooks.WorkspaceDeleted(tx, 100)
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("a request that is over: %v", err)
+		}
+	})
+}
+
+// A database that gives up the whole transaction, not the one statement, stops
+// the change: what the server writes next would be outside of it, and stay.
+func TestHooksOfALostTransaction(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() == "postgres" {
+			must(t, db.Exec("CREATE FUNCTION lose() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$").Error,
+				db.Exec("CREATE TRIGGER lose BEFORE INSERT ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION lose()").Error)
+		} else {
+			must(t, db.Exec("CREATE TRIGGER lose BEFORE INSERT ON addon_authz_relations BEGIN SELECT RAISE(ROLLBACK, 'lost'); END").Error)
+		}
+		var hook error
+		err := db.Transaction(func(tx *gorm.DB) error {
+			must(t, insert(tx, kinds[0], 100, ada))
+			if hook = Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectWorkspace, ID: 100, UserID: ada}); hook != nil {
+				return hook
+			}
+			return insert(tx, kinds[0], 101, ada)
+		})
+		if hook == nil || err == nil {
+			t.Errorf("the hook answered %v, the change %v", hook, err)
+		}
+		var n int64
+		if must(t, db.Table(kinds[0].table).Count(&n).Error); n != 0 {
+			t.Errorf("%d rows of a change that failed were kept", n)
+		}
+	})
+}
+
+// Another transaction's doing is no refusal: the hook passes it on, and the
+// server makes the change again where it does so for its own statements.
+func TestHooksPassOnAnotherTransactionsDoing(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for _, state := range []conflict{"40001", "40P01"} {
+			t.Run(string(state), func(t *testing.T) {
+				failNth(t, db, "delete", 1, state)
+				err := db.Transaction(func(tx *gorm.DB) error { return Hooks.WorkspaceDeleted(tx, 100) })
+				if !errors.Is(err, state) {
+					t.Errorf("the hook answered %v", err)
+				}
+			})
+		}
+		if db.Name() != "postgres" {
+			return
+		}
+		// As two accounts deleted at once meet one gone organization.
+		must(t, db.Create(&model.Relation{OrganizationID: 999, ObjectType: model.ObjectPano, ObjectID: 1}).Error)
+		tx := db.Begin(&sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		defer tx.Rollback()
+		var n int64
+		must(t, tx.Model(&model.Relation{}).Count(&n).Error, db.Where("organization_id = ?", 999).Delete(&model.Relation{}).Error)
+		if err := Hooks.AccountDeleted(tx, ada, time.Now()); !writtenMeanwhile(err) {
+			t.Errorf("a relation deleted meanwhile: %v", err)
+		}
+	})
+}
+
+// A change that makes or deletes much leaves no savepoint open for each: past
+// 64 of them Postgres gets slower for everyone.
+func TestHooksLeaveNoSavepoint(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		var all []string
+		must(t, db.Session(&gorm.Session{Logger: sqlLog{logger.Discard, &all}}).Transaction(func(tx *gorm.DB) error {
+			return errors.Join(insert(tx, kinds[0], 100, ada),
+				Hooks.ObjectCreated(tx, addon.Object{Type: addon.ObjectWorkspace, ID: 100, UserID: ada}), Hooks.WorkspaceDeleted(tx, 100))
+		}))
+		var opened, released []string
+		for _, s := range all {
+			if name, ok := strings.CutPrefix(s, "SAVEPOINT "); ok {
+				opened = append(opened, name)
+			}
+			if name, ok := strings.CutPrefix(s, "RELEASE SAVEPOINT "); ok {
+				released = append(released, name)
+			}
+		}
+		if len(opened) != 2 || !slices.Equal(opened, released) {
+			t.Errorf("opened %q, released %q", opened, released)
+		}
 	})
 }
 
