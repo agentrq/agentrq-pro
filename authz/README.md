@@ -35,9 +35,11 @@ The first start gives every object its owner's organization, all in one transact
 
 **A later start never stops for this.** It repairs by itself:
 
-- **An object without an organization**, such as one an older release made: it gets its owner's. A request that meets one does the same, and the log says so.
+- **An object without an organization**, such as one an older release made: it gets its owner's.
 - **An object in an organization its owner is not in**: it gets its owner's.
 - **What is left of an object that is gone.**
+
+A request that meets one of the first two does the same for all its owner's objects, and the log says so.
 
 What it cannot repair, it leaves, and the server starts. The log then has one error line with how many objects there are and how many have their organization, and what to look for: a trigger, a rule or a constraint of your own on the table `addon_authz_relations`. Remove it and restart the server.
 

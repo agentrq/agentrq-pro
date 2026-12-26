@@ -19,4 +19,6 @@ const (
 	// ErrCounts is a CatchUp after which some object has no organization, or
 	// one its owner is not in.
 	ErrCounts err = "not every object has its organization"
+	// ErrFillUnread is a CatchUp that cannot know whether it is the first.
+	ErrFillUnread err = "read whether the objects were ever given their organizations"
 )

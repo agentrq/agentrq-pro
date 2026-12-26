@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -36,11 +37,12 @@ type fake struct {
 	counts    repository.Counts
 	countErr  error
 	asked     []string
+	any       bool // another object, too
 }
 
 func (f *fake) IsMember(_ context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "member")
-	if userID != 7 || t != addon.ObjectPano || id != 100 {
+	if userID != 7 || t != addon.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
 	}
 	return f.member, f.memberErr
@@ -48,7 +50,7 @@ func (f *fake) IsMember(_ context.Context, userID int64, t addon.ObjectType, id 
 
 func (f *fake) IsOwners(_ context.Context, userID int64, t addon.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "owners")
-	if userID != 7 || t != addon.ObjectPano || id != 100 {
+	if userID != 7 || t != addon.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
 	}
 	return f.owners, f.ownersErr
@@ -56,7 +58,7 @@ func (f *fake) IsOwners(_ context.Context, userID int64, t addon.ObjectType, id 
 
 func (f *fake) RelateOwners(_ context.Context, t addon.ObjectType, id int64) (int64, error) {
 	f.asked = append(f.asked, "relate")
-	if t != addon.ObjectPano || id != 100 {
+	if t != addon.ObjectPano || id != 100 && !f.any {
 		return 0, errors.New("asked about another")
 	}
 	return f.created, f.relateErr
@@ -98,7 +100,7 @@ func TestCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			log := logged(t)
 			counts := 0
-			ctl := New(Params{Repository: &c.fake, Count: func(_ context.Context, n addon.Count) {
+			ctl := New(Params{Repository: &c.fake, Now: time.Now, Count: func(_ context.Context, n addon.Count) {
 				if n.Action == ActionRelate && n.UserID == 7 {
 					counts++
 				}
@@ -109,6 +111,39 @@ func TestCheck(t *testing.T) {
 			}
 			if counts != c.counts || strings.Count(log.String(), "\n") != c.logs {
 				t.Errorf("counted %d, logged %s", counts, log)
+			}
+		})
+	}
+}
+
+// An object that gets no relation is given one again once in a while, not by
+// each request, and the log says so as often. Another object is not held back.
+func TestCheckTriesOnceInAWhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		logs int
+	}{"refused": {down, 2}, "dropped": {nil, 0}} {
+		t.Run(name, func(t *testing.T) {
+			log := logged(t)
+			now := time.Now()
+			f := &fake{memberErr: repository.ErrNoRelation, owners: true, relateErr: c.err}
+			ctl := New(Params{Repository: f, Now: func() time.Time { return now }})
+			r := addon.AuthzRequest{UserID: 7, ObjectType: addon.ObjectPano, ObjectID: 100}
+			for _, after := range []time.Duration{0, time.Second, retryAfter - 2*time.Second, time.Second} {
+				now = now.Add(after)
+				if ok, err := ctl.Check(ctx, r); !ok || err != nil {
+					t.Errorf("%v, %v", ok, err)
+				}
+			}
+			all, untried := []string{"member", "relate", "owners"}, []string{"member", "owners"}
+			if want := slices.Concat(all, untried, untried, all); !slices.Equal(f.asked, want) || strings.Count(log.String(), "\n") != c.logs {
+				t.Errorf("asked %q, logged %s", f.asked, log)
+			}
+			f.asked = nil
+			r.ObjectID++
+			f.any = true
+			if _, _ = ctl.Check(ctx, r); !slices.Equal(f.asked, all) {
+				t.Errorf("another object: asked %q", f.asked)
 			}
 		})
 	}
@@ -141,6 +176,7 @@ func TestCatchUp(t *testing.T) {
 		"the first":               {ctx, fake{counts: firstShort, countErr: repository.ErrCounts}, ErrCatchUp, nil},
 		"a later one":             {ctx, fake{counts: short, countErr: repository.ErrCounts}, nil, []string{`"level":"error"`, `"objects":5,"relations":4,"created":2,"deleted":1`, "look for a trigger", "the server goes on"}},
 		"a later one, not run":    {ctx, fake{countErr: down}, nil, []string{`"level":"error"`, `"error":"down"`}},
+		"not known whether first": {ctx, fake{countErr: repository.ErrFillUnread}, repository.ErrFillUnread, nil},
 		"the server is told stop": {over, fake{countErr: down}, context.Canceled, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

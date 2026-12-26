@@ -10,6 +10,7 @@ package authz
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/authz/internal/controller"
@@ -52,7 +53,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
-	c := controller.New(controller.Params{Repository: repository.New(h.DB), Count: h.Count})
+	c := controller.New(controller.Params{Repository: repository.New(h.DB), Count: h.Count, Now: time.Now})
 	return addon.Parts{
 		Authz: &addon.Authz{Check: c.Check},
 		// Before the server listens, and after the sign-in add-on's, which

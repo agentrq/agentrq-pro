@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -52,13 +54,29 @@ type (
 		Repository repository.Repository
 		// Count is the server's, as addon.Host has it.
 		Count func(ctx context.Context, c addon.Count)
+		// Now is the time.
+		Now func() time.Time
 	}
 
-	controller struct{ Params }
+	controller struct {
+		Params
+		// tried is when each object that got no relation was last given one,
+		// by its object: every request about it asks.
+		tried sync.Map
+	}
+
+	object struct {
+		of addon.ObjectType
+		id int64
+	}
 )
 
+// retryAfter is how long an object that could not be given a relation goes
+// without another try.
+const retryAfter = time.Minute
+
 // New is a Controller on p.
-func New(p Params) Controller { return &controller{p} }
+func New(p Params) Controller { return &controller{Params: p} }
 
 func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, error) {
 	if r.ObjectType == "" {
@@ -70,9 +88,25 @@ func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, err
 	}
 	// Made by a release without the add-on that still runs, or by a sign-up,
 	// whose first workspace comes before the person's organization.
+	o := object{r.ObjectType, r.ObjectID}
+	if at, ok := c.tried.Load(o); !ok || c.Now().Sub(at.(time.Time)) >= retryAfter {
+		if there := c.relate(ctx, r); !there {
+			return true, nil // the server answers for what is not there
+		}
+	}
+	// Not by the relation, which may not have been written.
+	return c.Repository.IsOwners(ctx, r.UserID, r.ObjectType, r.ObjectID)
+}
+
+// relate gives the object of a request a relation, with the owner's others, and
+// answers whether the object is there.
+func (c *controller) relate(ctx context.Context, r addon.AuthzRequest) bool {
 	created, err := c.Repository.RelateOwners(ctx, r.ObjectType, r.ObjectID)
 	if errors.Is(err, repository.ErrNoObject) {
-		return true, nil // the server answers for what is not there
+		return false
+	}
+	if created == 0 {
+		c.tried.Store(object{r.ObjectType, r.ObjectID}, c.Now())
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).
@@ -83,14 +117,16 @@ func (c *controller) Check(ctx context.Context, r addon.AuthzRequest) (bool, err
 			Msg("[authz] an object had no organization: it has its owner's now, as do the owner's others")
 		c.Count(ctx, addon.Count{Action: ActionRelate, UserID: r.UserID, Actor: "human"})
 	}
-	// Not by the relation, which may not have been written.
-	return c.Repository.IsOwners(ctx, r.UserID, r.ObjectType, r.ObjectID)
+	return true
 }
 
 func (c *controller) CatchUp(ctx context.Context) error {
 	n, err := c.Repository.CatchUp(ctx)
 	if err != nil && n.First {
 		return fmt.Errorf("%w: %w", ErrCatchUp, err)
+	}
+	if errors.Is(err, repository.ErrFillUnread) {
+		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err() // the server is stopping

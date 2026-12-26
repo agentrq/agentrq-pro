@@ -344,7 +344,7 @@ func TestCatchUpFails(t *testing.T) {
 		}{{"query", 1}, {"delete", 1}, {"delete", 3}, {"raw", 2}, {"row", 2}, {"create", 1}} {
 			t.Run(fmt.Sprint(f.op, f.n), func(t *testing.T) {
 				failNth(t, db, f.op, f.n, down)
-				if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || !c.First {
+				if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || c.First == errors.Is(err, ErrFillUnread) || errors.Is(err, ErrFillUnread) != (f.op == "query" && f.n == 1) {
 					t.Errorf("%+v, %v", c, err)
 				}
 			})
@@ -536,12 +536,10 @@ func TestLaterCatchUpCannotDelete(t *testing.T) {
 }
 
 // More than a batch is given to all, the first time and later. A later one is
-// committed batch by batch: what fails leaves the batches and kinds before and
-// after it.
+// committed batch by batch: what fails leaves the batches before it, and the
+// other kinds.
 func TestCatchUpInBatches(t *testing.T) {
-	was := batch
-	batch = 1
-	t.Cleanup(func() { batch = was })
+	smallBatches(t)
 	down := errors.New("down")
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		for id := range int64(7) {
@@ -552,17 +550,183 @@ func TestCatchUpInBatches(t *testing.T) {
 		}
 		must(t, db.Exec("DELETE FROM addon_authz_relations").Error)
 		t.Run("one fails", func(t *testing.T) {
-			failNth(t, db, "raw", 9, down) // after the workspaces' seven, the machines' second
-			if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || c.Created != 15 || c.First {
+			failNth(t, db, "row", 2, down) // the machines' count, their relations written
+			if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || c.Created != 21 || c.First {
 				t.Errorf("%+v, %v", c, err)
 			}
-			if got := len(relations(t, db)); got != 15 {
-				t.Errorf("%d relations", got)
+		})
+		must(t, db.Exec("DELETE FROM addon_authz_relations").Error)
+		t.Run("one is not read", func(t *testing.T) {
+			failNth(t, db, "query", 7, down) // the count of the fills, the workspaces' four and none, the machines' first
+			if c, err := repo(db).CatchUp(ctx); !errors.Is(err, down) || c.Created != 14 {
+				t.Errorf("%+v, %v", c, err)
 			}
 		})
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 6}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 21, Related: 21, Created: 7}) {
 			t.Errorf("%+v, %v", c, err)
 		}
+	})
+}
+
+func smallBatches(t *testing.T) {
+	t.Helper()
+	was := batch
+	batch = 2
+	t.Cleanup(func() { batch = was })
+}
+
+// refuse has the database fail each new relation of an object whose id is of a
+// hundred and three, as an operator's constraint might.
+func refuse(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if db.Name() == "postgres" {
+		must(t, db.Exec("ALTER TABLE addon_authz_relations ADD CONSTRAINT odd CHECK (object_id % 100 <> 3) NOT VALID").Error)
+		return
+	}
+	must(t, db.Exec("CREATE TRIGGER odd BEFORE INSERT ON addon_authz_relations WHEN NEW.object_id % 100 = 3 BEGIN SELECT RAISE(ABORT, 'odd'); END").Error)
+}
+
+// What the database refuses, or drops, keeps none of the others back, in its
+// batch or after it. When it refuses all there is, a start gives up.
+func TestLaterCatchUpGoesAroundTheOdd(t *testing.T) {
+	smallBatches(t)
+	batch = 8
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err)
+		for id := range int64(30) {
+			must(t, insert(db, kinds[0], 100+id, ada), insert(db, kinds[1], 100+id, ada))
+		}
+		refuse(t, db)
+		swallow(t, db) // of every machine
+		c, err := repo(db).CatchUp(ctx)
+		if !errors.Is(err, ErrCounts) || c != (Counts{Objects: 60, Related: 29, Created: 29}) || !strings.Contains(err.Error(), "of 30 workspaces, 29 have one") || !strings.Contains(err.Error(), "odd") {
+			t.Errorf("%+v, %v", c, err)
+		}
+		unswallow(t, db)
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c != (Counts{Objects: 60, Related: 58, Created: 29}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+		batch = 1
+		for id := range int64(maxRefusals) {
+			must(t, insert(db, kinds[2], id*100+3, ada))
+		}
+		must(t, insert(db, kinds[2], 1e6, ada))
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 0 {
+			t.Errorf("it did not give up: %+v, %v", c, err)
+		}
+		batch = 8
+	})
+}
+
+// One object among many that the database refuses is found by halves.
+func TestLaterCatchUpFindsTheOddFast(t *testing.T) {
+	was := batch
+	batch = 64
+	t.Cleanup(func() { batch = was })
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err)
+		for id := range int64(90) {
+			must(t, insert(db, kinds[0], 1+id, ada))
+		}
+		refuse(t, db)
+		writes := 0
+		must(t, db.Callback().Raw().Before("gorm:raw").Register("authz:count", func(*gorm.DB) { writes++ }))
+		defer func() { _ = db.Callback().Raw().Remove("authz:count") }()
+		// Seven are refused, 64 down to 1; two before it are not, nor the rest.
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || c.Created != 89 || writes > 12 {
+			t.Errorf("%d writes: %+v, %v", writes, c, err)
+		}
+	})
+}
+
+// A refusal that goes away does not leave the batches small.
+func TestLaterCatchUpRefusedOnce(t *testing.T) {
+	was := batch
+	batch = 8
+	t.Cleanup(func() { batch = was })
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err)
+		for id := range int64(64) {
+			must(t, insert(db, kinds[0], 100+id, ada))
+		}
+		failNth(t, db, "raw", 1, errors.New("once"))
+		writes := 0
+		must(t, db.Callback().Raw().After("gorm:raw").Register("authz:count", func(*gorm.DB) { writes++ }))
+		defer func() { _ = db.Callback().Raw().Remove("authz:count") }()
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 64, Related: 64, Created: 64}) || writes != 1+2+7 {
+			t.Errorf("%d writes: %+v, %v", writes, c, err)
+		}
+	})
+}
+
+// The first fill ends at the first refusal, says which, and leaves nothing.
+func TestFirstCatchUpIsRefused(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 102, ada), insert(db, kinds[0], 103, ada))
+		refuse(t, db)
+		if c, err := repo(db).CatchUp(ctx); err == nil || !strings.Contains(err.Error(), "odd") || strings.Contains(err.Error(), "aborted") || !c.First {
+			t.Errorf("%+v, %v", c, err)
+		}
+		wantRelations(t, db)
+	})
+}
+
+// An odd row ends a start as soon beside a server on which people make
+// objects all the time.
+func TestLaterCatchUpEndsBesideOthers(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err, insert(db, kinds[0], 100, ada))
+		must(t, db.Exec("UPDATE workspaces SET id = 3 WHERE id = 100").Error)
+		counts := 0
+		must(t, db.Callback().Row().Before("gorm:row").Register("authz:busy", func(tx *gorm.DB) {
+			if counts++; counts > 100 {
+				_ = tx.AddError(errors.New("it goes on for ever"))
+				return
+			}
+			s := tx.Session(&gorm.Session{NewDB: true})
+			id := int64(1000 + counts)
+			_ = tx.AddError(errors.Join(insert(s, kinds[0], id, bob), Hooks.ObjectCreated(s, addon.Object{Type: addon.ObjectWorkspace, ID: id, UserID: bob})))
+		}))
+		defer func() { _ = db.Callback().Row().Remove("authz:busy") }()
+		swallowOne(t, db)
+		if c, err := repo(db).CatchUp(ctx); !errors.Is(err, ErrCounts) || counts > attempts+len(kinds) {
+			t.Errorf("after %d counts: %+v, %v", counts, c, err)
+		}
+	})
+}
+
+// swallowOne has the database drop the relation of object 3 without a word.
+func swallowOne(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if db.Name() == "postgres" {
+		must(t, db.Exec("CREATE RULE one AS ON INSERT TO addon_authz_relations WHERE NEW.object_id = 3 DO INSTEAD NOTHING").Error)
+		return
+	}
+	must(t, db.Exec("CREATE TRIGGER one BEFORE INSERT ON addon_authz_relations WHEN NEW.object_id = 3 BEGIN SELECT RAISE(IGNORE); END").Error)
+}
+
+// A request about an object in an organization its owner is not in puts it, and
+// the owner's others, right; nobody else's.
+func TestRelateOwnersRepairs(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada), insert(db, kinds[1], 100, ada), insert(db, kinds[0], 200, bob), insert(db, kinds[0], 300, stranger),
+			db.Create(&[]model.Relation{{CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: 1, ObjectID: 100}, {CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: 2, ObjectID: 100},
+				{CreatedAt: time.Now(), OrganizationID: adas, ObjectType: 1, ObjectID: 200}}).Error)
+		if n, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 100); n != 2 || err != nil {
+			t.Errorf("made %d, %v", n, err)
+		}
+		wantRelations(t, db, "1:100:70", "1:200:70", "2:100:70")
+		t.Run("the delete fails", func(t *testing.T) {
+			down := errors.New("down")
+			failNth(t, db, "delete", 1, down)
+			if _, err := repo(db).RelateOwners(ctx, addon.ObjectWorkspace, 200); !errors.Is(err, down) {
+				t.Error(err)
+			}
+		})
 	})
 }
 
@@ -571,13 +735,13 @@ func TestCatchUpInBatches(t *testing.T) {
 func TestCatchUpCountsAgain(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		made := false
-		must(t, db.Callback().Raw().After("gorm:raw").Register("authz:made", func(tx *gorm.DB) {
-			if !made && strings.Contains(tx.Statement.SQL.String(), "FROM workspaces AS o") {
+		must(t, db.Callback().Row().Before("gorm:row").Register("authz:made", func(tx *gorm.DB) {
+			if !made { // the workspaces' count
 				made = true
 				_ = tx.AddError(insert(tx.Session(&gorm.Session{NewDB: true}), kinds[0], 101, bob))
 			}
 		}))
-		defer func() { _ = db.Callback().Raw().Remove("authz:made") }()
+		defer func() { _ = db.Callback().Row().Remove("authz:made") }()
 		if c, err := repo(db).CatchUp(ctx); err != nil || c != (Counts{Objects: 1, Related: 1, Created: 1, First: true}) {
 			t.Errorf("%+v, %v", c, err)
 		}

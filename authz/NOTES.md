@@ -22,9 +22,10 @@
 - **An object without a relation is not refused.** `RelateOwners` relates all
   its owner's at once, so a person of an older release costs one write, not
   one a page. `IsOwners` then answers, whether the relation was written or not.
+  An object that got none is tried again once a minute, not by every request.
 - **A relation counts only while the object's owner is in its organization.**
-  Any other is wrong today: the check takes it for none, and the next start
-  replaces it. What lets a person leave an organization has to give the objects
+  Any other is wrong today: the check takes it for none, and the request, or
+  the next start, replaces it. What lets a person leave an organization has to give the objects
   they made there another owner first, or change this.
 - **`addon_authz_fills` has one row once the first fill is complete**, written
   in its transaction. An empty `addon_authz_relations` cannot say it: the hooks
