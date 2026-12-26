@@ -45,10 +45,15 @@ licenseKey: ${AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY:}
 
 // AddOn is the add-on as it registers.
 var AddOn = addon.AddOn{
-	Name:       "webhook",
-	Block:      block,
-	Defaults:   []byte(defaults),
-	Models:     model.Models(),
+	Name:     "webhook",
+	Block:    block,
+	Defaults: []byte(defaults),
+	Models:   model.Models(),
+	// The signing secrets, which rekey encrypts with a new key.
+	Sealed: &addon.Sealed{Columns: []addon.SealedColumn{
+		{Model: &model.Webhook{}, Column: "secret"},
+		{Model: &model.Webhook{}, Column: "prev_secret"},
+	}},
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID, WorkspaceIDReset: repository.MoveWorkspaceID},
 	Check:      check,
 	Build:      build,

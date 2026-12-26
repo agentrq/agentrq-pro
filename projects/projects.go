@@ -43,6 +43,7 @@ var AddOn = addon.AddOn{
 	Block:      projectconfig.Block,
 	Defaults:   []byte(projectconfig.Defaults),
 	Models:     projectmodel.Models(),
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      projectrepo.Hooks(hookSlot),
 	Check:      check,
 	Build:      build,

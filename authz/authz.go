@@ -27,6 +27,7 @@ var AddOn = addon.AddOn{
 	Defaults:   []byte("enabled: false\n"),
 	EnabledEnv: "AGENTRQ_AUTHZ_ENABLED",
 	Models:     []any{&model.Relation{}, &model.Fill{}},
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      repository.Hooks,
 	Authorizes: true,
 	Build:      build,
