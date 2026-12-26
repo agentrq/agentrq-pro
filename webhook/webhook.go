@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
+	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
 	"github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
@@ -158,7 +159,7 @@ func keysFor(own, server string) []string {
 
 // openQueue opens the deliveries' queue, on disk under the add-on's folder.
 var openQueue = func(dir string) (fq.FileQueue, error) {
-	dir = filepath.Join(dir, "queue")
+	dir = filepath.Join(dir, slots.QueueDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -167,6 +168,9 @@ var openQueue = func(dir string) (fq.FileQueue, error) {
 
 // stop waits for the controller to finish, or for ctx, then closes the
 // queue. What it cuts short stays held on disk for the next start.
+//
+// Once finished, what waits is handed over. Cut short, it is not: a delivery
+// may still be on its way, and the place stays taken until the process ends.
 func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) error {
 	done := make(chan struct{})
 	go func() {
@@ -181,6 +185,9 @@ func stop(ctx context.Context, ctrl webhookctrl.Controller, queue fq.FileQueue) 
 	}
 	// Closed whatever the deadline: it flushes what was pushed.
 	queue.Close(context.WithoutCancel(ctx))
+	if err == nil {
+		ctrl.HandOver(ctx)
+	}
 	return err
 }
 
@@ -195,12 +202,19 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := accountid.CatchUp(context.Background(), h, repository.MoveAccountID); err != nil {
 		return addon.Parts{}, err
 	}
-	heldDir := filepath.Join(h.DataDir, "held")
+	// A place of this server's own: the folder may be shared with others.
+	slot, err := slots.Take(h.DataDir)
+	if err != nil {
+		return addon.Parts{}, fmt.Errorf("webhook storage: %w", err)
+	}
+	heldDir := filepath.Join(slot.Dir(), slots.HeldDir)
 	if err := os.MkdirAll(heldDir, 0o700); err != nil {
+		slot.Release()
 		return addon.Parts{}, fmt.Errorf("webhook held deliveries: %w", err)
 	}
-	queue, err := openQueue(h.DataDir)
+	queue, err := openQueue(slot.Dir())
 	if err != nil {
+		slot.Release()
 		return addon.Parts{}, fmt.Errorf("webhook queue: %w", err)
 	}
 	ctrl := webhookctrl.New(webhookctrl.Params{
@@ -208,6 +222,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		Host:       h,
 		Queue:      queue,
 		Held:       heldDir,
+		Slot:       slot,
+		OpenQueue:  openQueue,
 		Settings:   webhookctrl.Settings{AllowPrivateNetworks: cfg.AllowPrivateNetworks},
 	})
 	return addon.Parts{

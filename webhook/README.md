@@ -66,6 +66,12 @@ AgentRQ sends a webhook at most 2 deliveries at once, so a slow endpoint holds u
 
 If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook off and emails the workspace's owner. Any successful delivery resets that clock, and so does a quiet spell: failures more than 12 hours apart don't add up. Turn it back on from its page once the endpoint is fixed, and its endpoint is checked again.
 
+## Several servers on one storage folder
+
+Servers that share a storage folder, as instances on one volume or the old and new server of a rolling restart do, each keep their waiting deliveries in a folder of their own in it and take over within seconds what a stopped or crashed one left, so as long as the folder supports file locks between them, sharing it loses no delivery and sends none twice, beyond what a crash just after a send can on one server too: drop a `webhook-id` you have seen.
+
+Before the first start of this version on a shared folder, stop the servers that run an older one, which would read the same files. Before going back to an older version, stop every server cleanly, so the waiting deliveries are back where it looks; after a crash, start this version once and stop it first.
+
 ## The delivery log
 
 A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. A delivery whose webhook was turned off before its turn is *skipped*: it was never sent. AgentRQ doesn't store your endpoint's responses. A payload is kept only until its last attempt, and is deleted with its webhook, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.

@@ -19,6 +19,7 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
@@ -71,6 +72,9 @@ type Controller interface {
 	Start(ctx context.Context) error
 	// Wait returns once what Start runs has stopped, after its ctx ended.
 	Wait()
+	// HandOver leaves this server's deliveries where the next to run finds
+	// them, after Wait and once Queue is closed.
+	HandOver(ctx context.Context)
 }
 
 // Repository is what the controller reads and writes.
@@ -127,6 +131,11 @@ type Params struct {
 	Queue fq.FileQueue
 	// Held is the folder for the jobs taken off Queue and not yet done.
 	Held string
+	// Slot is this server's place in the add-on's folder, which Queue and
+	// Held are in, and OpenQueue opens the queue of another place, given its
+	// folder. A nil Slot takes over no other server's deliveries.
+	Slot      *slots.Slot
+	OpenQueue func(dir string) (fq.FileQueue, error)
 	// Limiter caps an account's endpoint checks; nil is one a second and
 	// five a minute.
 	Limiter  Limiter
@@ -148,6 +157,12 @@ type controller struct {
 	// wake has a channel per queue, signalled when a job is pushed on it.
 	wake [len(tiers)]chan struct{}
 	held *held
+	// slot and openQueue are how the deliveries of servers that are gone are
+	// taken over.
+	slot      *slots.Slot
+	openQueue func(dir string) (fq.FileQueue, error)
+	// failed are the places that could not be taken over, once logged.
+	failed sync.Map
 	// lanes are the webhooks with deliveries waiting to be sent, and sends
 	// a slot for each attempt being made, server-wide.
 	lanesMu sync.Mutex
@@ -174,6 +189,7 @@ func New(p Params) Controller {
 		sleep:   sleepCtx,
 		limiter: limiter, checks: hourly{m: map[int64]window{}},
 		held: newHeld(p.Held), lanes: map[int64]*lane{}, sends: make(chan struct{}, maxSends),
+		slot: p.Slot, openQueue: p.OpenQueue,
 	}
 	c.cache = newHookCache(cacheTTL, now, c.loadHooks)
 	for i := range c.wake {

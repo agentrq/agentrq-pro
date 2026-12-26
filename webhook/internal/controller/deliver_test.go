@@ -500,7 +500,10 @@ func TestHeldOnDisk(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	got := f.c.held.load()
+	got, err := f.c.held.load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 1 || got[0].id != 9 || got[0].attempts != 1 || string(got[0].payload) != "{}" {
 		t.Fatalf("loaded %+v", got)
 	}
@@ -522,8 +525,8 @@ func TestHeldOnDisk(t *testing.T) {
 	f.c.held.done(j)
 
 	missing := newHeld(filepath.Join(dir, "missing"))
-	if missing.load() != nil {
-		t.Error("loaded from a missing folder")
+	if got, err := missing.load(); got != nil || err == nil {
+		t.Errorf("loaded %v from a missing folder, %v", got, err)
 	}
 }
 

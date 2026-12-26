@@ -57,6 +57,7 @@ linters:
             - "**/projects/internal/license/**"
             - "**/teams/internal/license/**"
             - "**/webhook/internal/license/**"
+            - "**/webhook/internal/slots/**"
             - "**/internal/people/people.go"
             - "!$test"
           deny:
