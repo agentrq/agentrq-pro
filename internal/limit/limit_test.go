@@ -30,13 +30,14 @@ func only(t *testing.T, all ...Kind) {
 }
 
 func TestRegister(t *testing.T) {
-	things := Kind{"things", "Things", "Every thing.", none}
-	only(t, things, Kind{"others", "Others", "The others.", none})
+	things := Kind{"things", "Things", "Every thing.", "Drop one", none}
+	only(t, things, Kind{"others", "Others", "The others.", "Drop one", none})
 	if all := Kinds(); len(all) != 2 || all[0].Key != "things" || all[1].Key != "others" {
 		t.Errorf("the kinds are %+v", all)
 	}
 	for name, k := range map[string]Kind{
-		"no key": {"", "Things", "Every thing.", none}, "no label": {"more", "", "More.", none}, "no help": {"more", "More", "", none}, "no count": {"more", "More", "More.", nil}, "there already": things,
+		"no key": {"", "Things", "Every thing.", "Drop one", none}, "no label": {"more", "", "More.", "Drop one", none}, "no help": {"more", "More", "", "Drop one", none},
+		"no advice": {"more", "More", "More.", "", none}, "no count": {"more", "More", "More.", "Drop one", nil}, "there already": things,
 	} {
 		func() {
 			defer func() {
@@ -53,7 +54,7 @@ func TestRegister(t *testing.T) {
 }
 
 func TestTake(t *testing.T) {
-	only(t, Kind{"things", "Active things", "Every thing.", none})
+	only(t, Kind{"things", "Active things", "Every thing.", "Drop one", none})
 	if err := Take(nil, 7, "things"); err != nil {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestTake(t *testing.T) {
 	var refusal *addon.Refusal
 	err := Take(tx, 7, "things")
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
-		refusal.Message != "Your organization has reached its limit of active things (3). Remove or stop one first, or ask the admin of this server for more." {
+		refusal.Message != "Your organization has reached its limit of active things (3). Drop one first, or ask the admin of this server for more." {
 		t.Errorf("with no place left: %v", err)
 	}
 	ok = true
