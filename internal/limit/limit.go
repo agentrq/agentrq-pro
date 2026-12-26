@@ -27,6 +27,8 @@ type (
 		Key string
 		// Label is its name for people, as in "Active agents".
 		Label string
+		// Free is what frees a place, as in "Stop one": a refusal says it.
+		Free string
 		// Count is how many the organization of account has in tx, with what
 		// tx has made so far.
 		Count func(tx *gorm.DB, account int64) (int64, error)
@@ -48,8 +50,8 @@ var (
 func Register(k Kind) {
 	mu.Lock()
 	defer mu.Unlock()
-	if k.Key == "" || k.Label == "" || k.Count == nil {
-		panic(fmt.Sprintf("limit: the kind %q needs a key, a label and a count", k.Key))
+	if k.Key == "" || k.Label == "" || k.Free == "" || k.Count == nil {
+		panic(fmt.Sprintf("limit: the kind %q needs a key, a label, what frees a place and a count", k.Key))
 	}
 	if slices.ContainsFunc(kinds, func(o Kind) bool { return o.Key == k.Key }) {
 		panic(fmt.Sprintf("limit: the kind %q is registered twice", k.Key))
@@ -93,7 +95,7 @@ func Take(tx *gorm.DB, account int64, key string) error {
 	}
 	if !ok {
 		return &addon.Refusal{Status: http.StatusForbidden, Message: fmt.Sprintf(
-			"Your organization has reached its limit of %s (%d). Remove or stop one first, or ask the admin of this server for more.", strings.ToLower(all[i].Label), places)}
+			"Your organization has reached its limit of %s (%d). %s first, or ask the admin of this server for more.", strings.ToLower(all[i].Label), places, all[i].Free)}
 	}
 	return nil
 }

@@ -16,12 +16,12 @@ import (
 // counts them. One that is away is not among them: it waits to be started
 // again, or its machine has not been heard from for half an hour. Neither is
 // refused as it comes back, for it was let start already.
-var Agents = limit.Kind{Key: "agents", Label: "Active agents", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Agents = limit.Kind{Key: "agents", Label: "Active agents", Free: "Stop one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, model.ActiveStatuses, model.SignInKind).Count(&n).Error
 }}
 
 // Machines are those connected to the account, online or not.
-var Machines = limit.Kind{Key: "machines", Label: "Machines", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
+var Machines = limit.Kind{Key: "machines", Label: "Machines", Free: "Remove one", Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 	return n, tx.Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 }}
 
