@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
@@ -236,4 +239,93 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A workspace reset on a server without the add-on, which runs no hook of
+// its, keeps its webhooks: the next server with it finds them at the new id,
+// before it reads an event.
+func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
+	const alice, workspace = int64(482467435371298817), int64(482467435371298900)
+	for _, onPostgres := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
+			fakeCover(t)
+			to := resetEndpoint{got: make(chan string, 10), answer: make(chan struct{})}
+			close(to.answer)
+			licensed := AddOn
+			licensed.Build = func(h addon.Host) (addon.Parts, error) {
+				h.LicenseEdition, h.LicenseKey, h.LicenseNames = "commercial", "good", []string{"agentrq.example"}
+				h.HTTPClient = func(addon.HTTPOptions) *http.Client { return &http.Client{Transport: to} }
+				return AddOn.Build(h)
+			}
+			database := oneDatabase(t, onPostgres)
+			start := func(t *testing.T, addOns ...addon.AddOn) *servertest.Server {
+				return servertest.Start(t, servertest.Options{AddOns: addOns, Config: database})
+			}
+			was := monoflake.ID(workspace).String()
+			var reset struct{ ID string }
+			t.Run("with it", func(t *testing.T) {
+				s := start(t, licensed)
+				s.AddUser(alice, "Alice")
+				s.AddWorkspace(workspace, alice, "alpha")
+				if code, body := s.Call(alice, "POST", "/workspaces/"+was+"/webhooks", `{"url":"https://receiver.test/hook","events":["task.created"]}`); code != http.StatusCreated {
+					t.Fatalf("create answered %d %s", code, body)
+				}
+			})
+			t.Run("without it", func(t *testing.T) {
+				s := start(t)
+				if onPostgres {
+					if err := s.DB().Exec(replaceInJSON).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				code, body := s.Call(alice, "POST", "/workspaces/"+was+"/reset-id", "")
+				if err := json.Unmarshal([]byte(body), &reset); err != nil || code != http.StatusOK {
+					t.Fatalf("reset answered %d %s", code, body)
+				}
+			})
+			t.Run("with it again", func(t *testing.T) {
+				s := start(t, licensed)
+				if code, body := s.Call(alice, "POST", "/workspaces/"+reset.ID+"/tasks", `{"task":{"title":"one","createdBy":"human","assignee":"human"}}`); code != http.StatusCreated {
+					t.Fatalf("task answered %d %s", code, body)
+				}
+				if got := to.next(t); !strings.Contains(got, `"workspaceId":"`+reset.ID+`"`) || strings.Contains(got, was) {
+					t.Errorf("sent %s", got)
+				}
+			})
+		})
+	}
+}
+
+// oneDatabase is the config of a database, and a storage folder, that the
+// servers a test starts one after another share.
+func oneDatabase(t *testing.T, onPostgres bool) map[string]string {
+	t.Helper()
+	dir := t.TempDir()
+	config := map[string]string{
+		"storage": "dir: " + dir,
+		"sqlite":  "dsn: \"file:" + filepath.Join(dir, "agentrq.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate\"",
+	}
+	if !onPostgres {
+		return config
+	}
+	dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+	}
+	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("webhook_reset_%d", time.Now().UnixNano())
+	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+		if db, err := admin.DB(); err == nil {
+			_ = db.Close()
+		}
+	})
+	config["postgres"] = "enabled: true\ndsn: " + dsn + " dbname=" + name
+	return config
 }

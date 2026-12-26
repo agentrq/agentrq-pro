@@ -5,13 +5,16 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -129,6 +132,308 @@ func TestAWaitingMessageIsSentWithTheIDsNow(t *testing.T) {
 		if got := string(b); !strings.Contains(got, `"workspaceId":"`+idString(wsID)+`"`) || !strings.Contains(got, `"forkId":"`+idString(forkID)+`"`) ||
 			!strings.Contains(got, `"actor":"\"`+idString(wasWS)+`\""`) {
 			t.Errorf("sent %s", got)
+		}
+	}
+}
+
+// newWS and newerWS are ids that wsID is given.
+const newWS, newerWS = int64(9100), int64(9101)
+
+// reset gives from the id to, as a server does where no hook of the add-on's
+// runs: the workspace moves, its webhooks do not.
+func reset(h *host, from, to int64) {
+	delete(h.workspaces, from)
+	h.workspaces[to] = addon.Workspace{ID: to, UserID: owner}
+	h.resets = append(h.resets, addon.WorkspaceIDReset{OldID: from, NewID: to, UserID: owner})
+}
+
+// workspaceOf is the workspace a webhook is stored under.
+func (f fixture) workspaceOf(t *testing.T, id int64) int64 {
+	t.Helper()
+	return f.webhook(t, id).WorkspaceID
+}
+
+// A workspace reset where no hook ran, by a server without the add-on, keeps
+// its webhooks: the sweep moves them, however long ago it was, and never
+// deletes them, whatever fails.
+func TestAResetNoHookSawIsFollowedByTheSweep(t *testing.T) {
+	for name, fail := range map[string]func(f fixture){
+		"nothing":               func(fixture) {},
+		"reading the resets":    func(f fixture) { f.host.set(func(h *host) { h.resetsErr = errDown }) },
+		"reading the webhooks'": func(f fixture) { f.repo.failOn("WebhookWorkspaces", errDown) },
+		"moving them":           func(f fixture) { f.repo.failOn("MoveWorkspaceWebhooks", errDown) },
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) { reset(h, wsID, newWS) })
+		f.clock.add(disableAfter + 30*24*time.Hour)
+		f.c.sleep = func(context.Context, time.Duration) bool { return false }
+		fail(f)
+		if err := f.c.followResets(ctx); (name == "nothing") != (err == nil) || err != nil && !errors.Is(err, errDown) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		// Put back, for the sweep to follow or to leave.
+		if err := repository.MoveWorkspaceID(f.repo.db, owner, newWS, wsID); err != nil {
+			t.Fatal(err)
+		}
+		f.c.sweep(ctx)
+		want := newWS
+		if name == "reading the resets" || name == "moving them" {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want {
+			t.Errorf("%s: the webhook is in %d, want %d", name, got, want)
+		}
+	}
+}
+
+// Start follows before it subscribes to the events, so the first one finds
+// its webhooks; one that cannot goes on all the same.
+func TestStartFollowsTheResetsNoHookSaw(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		f := setup(t)
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if down {
+				h.resetsErr = errDown
+			}
+		})
+		want := newWS
+		if down {
+			want = wsID
+		}
+		var at int64
+		f.c.host.Events = func(context.Context) (<-chan addon.Event, error) {
+			at = f.workspaceOf(t, w.ID)
+			return nil, errDown
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		err := f.c.Start(ctx)
+		cancel()
+		f.c.Wait()
+		if !errors.Is(err, errDown) || at != want {
+			t.Errorf("down %v: subscribed with the webhook in %d, want %d (%v)", down, at, want, err)
+		}
+	}
+}
+
+// A webhook saved as its workspace is reset, after the reset's hook ran, goes
+// to the new id. One that cannot be moved then is by the next sweep.
+func TestAWebhookSavedDuringAResetFollowsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		resets, move error
+	}{"followed": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown}} {
+		f, ctx := setup(t), context.Background()
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			h.resetsErr = c.resets
+			h.next = func(h *host) { reset(h, wsID, newWS) }
+		})
+		w, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr("https://a.io"), Events: &[]string{"*"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := newWS
+		if c.resets != nil || c.move != nil {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want || w.WorkspaceID != want {
+			t.Errorf("%s: answered %d, stored %d, want %d", name, w.WorkspaceID, got, want)
+		}
+		f.repo.failOn("MoveWorkspaceWebhooks", nil)
+		f.host.set(func(h *host) { h.resetsErr = nil })
+		if err := f.c.followResets(ctx); err != nil || f.workspaceOf(t, w.ID) != newWS {
+			t.Errorf("%s: then in %d (%v)", name, f.workspaceOf(t, w.ID), err)
+		}
+	}
+}
+
+// Two instances' clocks differ, so the second of two resets is listed first:
+// an event and a message still reach the id the workspace has now.
+func TestResetsListedOutOfOrderAreFollowed(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	resets := []addon.WorkspaceIDReset{{OldID: newWS, NewID: newerWS, UserID: owner}, {OldID: wsID, NewID: newWS, UserID: owner}}
+	if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newerWS); err != nil {
+		t.Fatal(err)
+	}
+	f.host.set(func(h *host) {
+		delete(h.workspaces, wsID)
+		h.workspaces[newerWS] = addon.Workspace{ID: newerWS, UserID: owner}
+		h.resets = resets
+	})
+	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
+		t.Errorf("queued %v", data)
+	}
+	got := string(withIDsNow([]byte(`{"data":{"workspaceId":"`+idString(wsID)+`"}}`), owner, resets))
+	if want := `{"data":{"workspaceId":"` + idString(newerWS) + `"}}`; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+}
+
+// A webhook turned off by a delivery during which its workspace was reset is
+// still its owner's to hear of, moved by the reset's hook or not yet.
+func TestAWebhookTurnedOffDuringAResetIsEmailed(t *testing.T) {
+	for name, c := range map[string]struct{ moved, down bool }{
+		"moved": {moved: true}, "not yet moved": {}, "the resets down": {down: true},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		old := f.webhook(t, w.ID)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if c.down {
+				h.resetsErr = errDown
+			}
+		})
+		if c.moved {
+			if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newWS); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.c.notifyDisabled(ctx, old, 500)
+		sent := f.host.sent()
+		if c.down && len(sent) != 0 || !c.down && (len(sent) != 1 || !strings.Contains(sent[0].body, "/workspaces/"+idString(newWS)+"/")) {
+			t.Errorf("%s: emailed %+v", name, sent)
+		}
+	}
+}
+
+// The sweep moves, and does not delete, the webhooks of a workspace reset
+// after it read the reset log, by an instance without the add-on.
+func TestTheSweepMovesAWorkspaceResetUnderIt(t *testing.T) {
+	for name, c := range map[string]struct{ resets, move error }{
+		"moved": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.clock.add(disableAfter + time.Hour)
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			h.resetsErr = c.resets
+		})
+		if err := f.c.deleteOrphans(ctx); !errors.Is(err, cmp.Or(c.resets, c.move)) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		want := newWS
+		if c.resets != nil || c.move != nil {
+			want = wsID
+		}
+		if got := f.workspaceOf(t, w.ID); got != want {
+			t.Errorf("%s: the webhook is in %d, want %d", name, got, want)
+		}
+	}
+}
+
+// An instance without the add-on resets a workspace while this one runs: the
+// first event at the new id, the workspace's or a fork's, finds the webhooks.
+func TestAnEventAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
+	for name, c := range map[string]struct {
+		in   int64
+		move error
+	}{"the workspace's": {in: newWS}, "a fork's": {in: forkID}, "the move failing": {in: newWS, move: errDown}} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, otherWS, newerWS) // another's, with no webhook
+			reset(h, wsID, newWS)
+			h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: newWS}
+		})
+		err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: c.in})
+		if !errors.Is(err, c.move) || (err == nil) != (c.move == nil) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); c.move == nil && (data == nil || data["workspaceId"] != idString(newWS)) {
+			t.Errorf("%s: queued %v", name, data)
+		}
+	}
+}
+
+// Another dispatcher, the sweep or another instance moves the webhooks after
+// they were read for an event, which is queued all the same.
+func TestAnEventWhoseWebhooksAnotherMovedIsQueued(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) {
+		reset(h, wsID, newWS)
+		reset(h, newWS, newerWS)
+		h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: newerWS}
+	})
+	// After the second read: the first is made again whoever moves them.
+	move := func() {
+		if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newerWS); err != nil {
+			t.Error(err)
+		}
+	}
+	f.repo.listed = func() { f.repo.listed = move }
+	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: forkID}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
+		t.Errorf("queued %v", data)
+	}
+}
+
+// After a reset by an instance without the add-on, a request at the new id
+// lists and counts the webhooks, with no event or sweep first.
+func TestARequestAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
+	for name, c := range map[string]struct{ resets, move error }{
+		"moved": {}, "the resets down": {resets: errDown}, "the move failing": {move: errDown},
+	} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		f.repo.failOn("MoveWorkspaceWebhooks", c.move)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			h.resetsErr = c.resets
+		})
+		list, err := f.c.List(ctx, owner, newWS)
+		if want := c.resets == nil && c.move == nil; err != nil || want != (len(list) == 1 && list[0].ID == w.ID) {
+			t.Errorf("%s: listed %+v (%v)", name, list, err)
+		}
+	}
+}
+
+// A workspace's own event from before a reset, matched from the cache by its
+// former id, still carries the workspace.
+func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
+	for name, down := range map[string]bool{"read": false, "the resets down": true} {
+		f, ctx := setup(t), context.Background()
+		w := f.create(t, "https://a.io", "*")
+		ev := addon.Event{Type: "workspace.updated", WorkspaceID: wsID, Resource: "workspace", ResourceID: wsID}
+		// The server's Snapshot, which has nothing for an id that is gone.
+		f.c.host.Snapshot = func(_ context.Context, e addon.Event) (string, any, error) {
+			f.host.mu.Lock()
+			defer f.host.mu.Unlock()
+			if _, ok := f.host.workspaces[e.ResourceID]; !ok {
+				return "", nil, nil
+			}
+			return "workspace", map[string]any{"id": idString(e.ResourceID)}, nil
+		}
+		if err := f.c.dispatch(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+		f.queued(t)
+		f.host.set(func(h *host) {
+			reset(h, wsID, newWS)
+			if down {
+				h.resetsErr = errDown
+			}
+		})
+		if err := f.c.dispatch(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
+		ws, _ := data["workspace"].(map[string]any)
+		// Unread, the event is queued all the same, without the workspace.
+		if data == nil || down != (ws == nil) || !down && ws["id"] != idString(newWS) {
+			t.Errorf("%s: queued %v", name, data)
 		}
 	}
 }
