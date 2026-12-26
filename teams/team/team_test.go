@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
+	"gorm.io/gorm"
 )
 
 func TestTeamsAreSeenOnlyByTheirMembers(t *testing.T) {
@@ -588,6 +590,29 @@ func TestAnAccountAtItsTeamCapCreatesAndJoinsNoOther(t *testing.T) {
 		expectOK(t, "Dave leaving ops", f.c.LeaveTeam(f.ctx, f.chOf(dave, must(f.c.ListTeams(f.ctx, dave))[0].ID)))
 		expectOK(t, "Dave joining once he left", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)))
 	}, withTeamCap(1))
+}
+
+// An organization with no place left makes and joins no team, and the refusal
+// has a reason of its own: a 403 without one reads as an invitation for
+// another email.
+func TestAnOrganizationWithNoPlaceLeftCreatesAndJoinsNoTeam(t *testing.T) {
+	each(t, func(f *fixture) {
+		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
+		limit.Keep(func(*gorm.DB, int64, limit.Kind) (int64, bool, error) { return 1, false, nil })
+		t.Cleanup(func() { limit.Keep(nil) })
+		for what, err := range map[string]error{
+			"creating":               errOf(f.c.CreateTeam(f.ctx, dave, "ops")),
+			"joining by the link":    errOf(f.c.AcceptInvitation(f.ctx, dave, token(rs.Link))),
+			"joining from the inbox": errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)),
+		} {
+			te, ok := err.(*teamentity.TeamError)
+			if !ok || te.Kind != teamentity.TeamForbidden || te.Reason != teamentity.OrganizationLimitReason || !strings.HasPrefix(te.Message, "Your organization has reached its limit of teams (1).") {
+				t.Errorf("%s: %#v", what, err)
+			}
+		}
+		limit.Keep(nil)
+		expectOK(t, "joining once there is a place", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)))
+	})
 }
 
 // Both caps apply: whichever is reached first answers, saying which.

@@ -252,6 +252,10 @@ type TeamError struct {
 // the server allows.
 const TeamLimitReason = "teamLimit"
 
+// OrganizationLimitReason is the refusal of an organization that is in as many
+// teams as an admin lets it be.
+const OrganizationLimitReason = "organizationLimit"
+
 func (e *TeamError) Error() string { return e.Message }
 
 // TeamVersionError is a team change made from a version another change has

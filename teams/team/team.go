@@ -317,14 +317,18 @@ func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) 
 	return teamentity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now}, nil
 }
 
-// teamCap turns the repository's teamrepo.ErrTeamCapReached into the person's
-// error, and returns any other as it is.
+// teamCap turns the repository's teamrepo.ErrTeamCapReached, and the refusal of
+// an organization with no place left, into the person's error, and returns any
+// other as it is.
 func (c *controller) teamCap(err error) error {
 	if errors.Is(err, teamrepo.ErrTeamCapReached) {
 		return &teamentity.TeamError{
 			Kind: teamentity.TeamForbidden, Reason: teamentity.TeamLimitReason,
 			Message: fmt.Sprintf("you are in the most teams this server allows (%d): leave one first", c.maxTeams),
 		}
+	}
+	if full := (*addon.Refusal)(nil); errors.As(err, &full) {
+		return &teamentity.TeamError{Kind: teamentity.TeamForbidden, Reason: teamentity.OrganizationLimitReason, Message: full.Message}
 	}
 	return err
 }

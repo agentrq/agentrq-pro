@@ -55,6 +55,12 @@
         <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
       </template>
 
+      <template v-else-if="state === 'organizationLimit'">
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Your organization has no place for one more team</h1>
+        <p data-test="accept-organization-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }} You can accept the invitation once there is a place.</p>
+        <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
+      </template>
+
       <template v-else-if="state === 'invalid'">
         <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Invitation not valid</h1>
         <p data-test="accept-invalid" class="text-sm text-gray-500 dark:text-zinc-400">
