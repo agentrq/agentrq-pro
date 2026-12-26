@@ -55,8 +55,16 @@ done
 
 exclude=$(git -C agentrq rev-parse --git-path info/exclude 2>/dev/null || true)
 # Not in a plain clone of agentrq, whose .git is a folder: Tailwind reads the
-# list there, and would leave the add-ons' classes out of the web app.
-if [ -d agentrq/.git ]; then exclude=""; fi
+# list there, and would leave the add-ons' classes out of the web app. What an
+# earlier run listed goes.
+if [ -d agentrq/.git ]; then
+	exclude=""
+	listed=agentrq/.git/info/exclude
+	if grep -q '^frontend/addons/' "$listed" 2>/dev/null; then
+		grep -v '^frontend/addons/' "$listed" >"$listed.new" || true
+		mv "$listed.new" "$listed"
+	fi
+fi
 case $exclude in
 "" | /*) ;;
 *) exclude="agentrq/$exclude" ;;
