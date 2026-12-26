@@ -102,7 +102,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	}
 	// Before the change, which holds the database: someone who joins the team
 	// meanwhile moves its version, and the change is refused.
-	invitee, err := c.accountAt(ctx, email)
+	invitee, err := c.invitee(ctx, ch.TeamID, email)
 	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
@@ -416,6 +416,32 @@ func (c *controller) accountAt(ctx context.Context, email string) (int64, error)
 		return 0, nil
 	}
 	return u.ID, err
+}
+
+// invitee is the id of the account an invitation to the address is for, or 0.
+// Two accounts may have one address in different cases: the one in the team is
+// it, whichever the host answers.
+func (c *controller) invitee(ctx context.Context, teamID int64, email string) (int64, error) {
+	id, err := c.accountAt(ctx, email)
+	if err != nil || id == 0 {
+		return 0, err
+	}
+	members, err := c.repo.ListTeamMembers(ctx, teamID)
+	if err != nil {
+		return 0, fromRepo(err)
+	}
+	everyone := make([]people.Person, len(members))
+	for i := range members {
+		everyone[i] = people.Person{ID: members[i].UserID, Email: &members[i].Email}
+	}
+	// Unread, the account the host answered is still checked.
+	_ = c.users.Name(ctx, everyone)
+	for _, m := range members {
+		if strings.EqualFold(m.Email, email) {
+			return m.UserID, nil
+		}
+	}
+	return id, nil
 }
 
 // licenseRoom refuses an invitation to an address with no account when the

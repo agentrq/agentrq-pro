@@ -157,3 +157,25 @@ func TestAnInvitedAddressThatCannotBeRead(t *testing.T) {
 		}
 	}, withMaxUsers(6))
 }
+
+// Two accounts may have one address in different cases. The one in the team
+// refuses an invitation to it, though the host answers the other.
+func TestAMembersAddressInAnotherCase(t *testing.T) {
+	each(t, func(f *fixture) {
+		if err := f.db.Create(&userRow{ID: -1, Name: "Bob too", Email: "Bob@Example.com"}).Error; err != nil {
+			f.t.Fatal(err)
+		}
+		if u, err := f.accounts.UserByEmail(f.ctx, "bob@example.com"); err != nil || u.ID != -1 {
+			f.t.Fatalf("the host answers %+v, %v: want the other account", u, err)
+		}
+		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "bob@example.com")
+		var te *teamentity.TeamError
+		if !errors.As(err, &te) || te.Kind != teamentity.TeamConflict || te.Message != "bob@example.com is already in this team" {
+			t.Errorf("inviting a member returned %v", err)
+		}
+		f.c.(*controller).repo = failing{f.repo, "ListTeamMembers"}
+		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com"); !errors.Is(err, errDB) {
+			t.Errorf("without the members: %v, want %v", err, errDB)
+		}
+	})
+}

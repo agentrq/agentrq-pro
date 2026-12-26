@@ -75,7 +75,8 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   address was theirs, and a member's `<id>@deleted` address go by it. An
   account deleted before the table came gets its row when it is first cleared:
   until then its workspaces go without the locks, and its address is erased up
-  to that moment, not to when it was deleted.
+  to that moment, not to when it was deleted, with what a new account of the
+  same address was sent in between. The server clears an account within minutes.
 
 ## People (`internal/people`)
 
