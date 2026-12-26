@@ -216,8 +216,9 @@ func (r *repository) repair(ctx context.Context) (Counts, error) {
 // transaction. It starts with a write, as a transaction on SQLite that read
 // first would fail when another one's write lands in between.
 func settle(db *gorm.DB, k kind, around *time.Duration, c *Counts) error {
+	// A later start goes on past a delete that is refused.
 	wrong := unrelateWrong(db, k, "1 = 1")
-	if wrong.Error != nil {
+	if wrong.Error != nil && around == nil {
 		return wrong.Error
 	}
 	c.Deleted += wrong.RowsAffected
@@ -238,7 +239,7 @@ func settle(db *gorm.DB, k kind, around *time.Duration, c *Counts) error {
 			Joins("LEFT JOIN addon_authz_relations AS r ON r.object_type = ? AND r.object_id = o.id", k.stored).
 			Joins("LEFT JOIN (?) AS own ON own.organization_id = r.organization_id AND own.user_id = o.user_id", authn.Memberships(db)).
 			Select("COUNT(*) AS objects, COUNT(own.id) AS related").Scan(&n).Error; err != nil {
-			return errors.Join(failed, err)
+			return errors.Join(wrong.Error, failed, err)
 		}
 		if n.Objects == n.Related {
 			break
@@ -247,9 +248,9 @@ func settle(db *gorm.DB, k kind, around *time.Duration, c *Counts) error {
 	c.Objects += n.Objects
 	c.Related += n.Related
 	if n.Objects != n.Related {
-		return errors.Join(fmt.Errorf("%w: of %d %s, %d have one", ErrCounts, n.Objects, k.table, n.Related), failed)
+		return errors.Join(fmt.Errorf("%w: of %d %s, %d have one", ErrCounts, n.Objects, k.table, n.Related), wrong.Error, failed)
 	}
-	return nil
+	return wrong.Error
 }
 
 // relateAll relates every object of kind k that has no relation, once each in
@@ -325,6 +326,8 @@ WHERE o.id = addon_authz_relations.object_id AND own.organization_id = addon_aut
 // deleteOfGoneOrganizations deletes the relations to organizations that are
 // not there, in tx, and answers how many.
 func deleteOfGoneOrganizations(tx *gorm.DB) (int64, error) {
-	res := tx.Where("organization_id NOT IN (?)", authn.Organizations(tx)).Delete(&model.Relation{})
+	// Not NOT IN, which makes Postgres compare each relation with each
+	// organization once their ids are more than it hashes in memory.
+	res := tx.Where("NOT EXISTS (SELECT 1 FROM (?) AS o WHERE o.id = addon_authz_relations.organization_id)", authn.Organizations(tx)).Delete(&model.Relation{})
 	return res.RowsAffected, res.Error
 }

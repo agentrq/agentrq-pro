@@ -911,3 +911,63 @@ func TestCatchUpBesideOthers(t *testing.T) {
 		}
 	})
 }
+
+// A delete the database refuses keeps none of the later start's other repairs
+// back, and is said.
+func TestLaterCatchUpRefusedDelete(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, insert(db, kinds[0], 100, ada))
+		_, err := repo(db).CatchUp(ctx)
+		must(t, err, insert(db, kinds[0], 101, ada),
+			db.Exec("UPDATE addon_authz_relations SET organization_id = ? WHERE object_id = 100", bobs).Error)
+		if db.Name() == "postgres" {
+			must(t, db.Exec("CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'keep'; END $$").Error,
+				db.Exec("CREATE TRIGGER keep BEFORE DELETE ON addon_authz_relations FOR EACH ROW EXECUTE FUNCTION keep()").Error)
+		} else {
+			must(t, db.Exec("CREATE TRIGGER keep BEFORE DELETE ON addon_authz_relations BEGIN SELECT RAISE(ABORT, 'keep'); END").Error)
+		}
+		c, err := repo(db).CatchUp(ctx)
+		if !errors.Is(err, ErrCounts) || !strings.Contains(err.Error(), "keep") || c != (Counts{Objects: 2, Related: 1, Created: 1}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+		wantRelations(t, db, "1:100:80", "1:101:70")
+		// Also when no object is left without: the row of one that is gone.
+		must(t, db.Exec("DELETE FROM workspaces WHERE id = 100").Error)
+		if c, err := repo(db).CatchUp(ctx); err == nil || !strings.Contains(err.Error(), "keep") || c != (Counts{Objects: 1, Related: 1}) {
+			t.Errorf("%+v, %v", c, err)
+		}
+	})
+}
+
+// sqlLog keeps every statement.
+type sqlLog struct {
+	logger.Interface
+	all *[]string
+}
+
+func (l sqlLog) Trace(_ context.Context, _ time.Time, sql func() (string, int64), _ error) {
+	s, _ := sql()
+	*l.all = append(*l.all, s)
+}
+
+// The relations of gone organizations are found by an anti-join. NOT IN makes
+// Postgres compare each relation with each organization once their ids are
+// more than it hashes in memory, which stopped starts for minutes and more.
+func TestGoneOrganizationsAreAnAntiJoin(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		for id, org := range map[int64]int64{1: adas, 2: 999} {
+			must(t, db.Create(&model.Relation{OrganizationID: org, ObjectType: model.ObjectPano, ObjectID: id}).Error)
+		}
+		var all []string
+		n, err := deleteOfGoneOrganizations(db.Session(&gorm.Session{Logger: sqlLog{logger.Discard, &all}}))
+		if n != 1 || err != nil {
+			t.Fatalf("deleted %d, %v", n, err)
+		}
+		if got := relations(t, db); !slices.Equal(got, []string{"3:1:70"}) {
+			t.Errorf("left %q", got)
+		}
+		if len(all) != 1 || !strings.Contains(all[0], "NOT EXISTS") || strings.Contains(all[0], "NOT IN") {
+			t.Errorf("by %q", all)
+		}
+	})
+}
