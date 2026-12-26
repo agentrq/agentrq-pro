@@ -16,10 +16,11 @@ import (
 
 // Hooks are the Teams add-on's part in the server's own changes: a deleted
 // workspace's shares, memory exclusions and team skill choices go, after its
-// row; a reset id moves them and the team log's targets; a deleted Pano
-// doc's shares go, after its row; a person deleting their account has their
-// address erased here (the rest is DeleteAccount's). They run whether Teams is on or not, so
-// its rows follow the server's while it is off.
+// row; a reset id moves them and the team log's targets; an account's reset
+// id moves every row that names it; a deleted Pano doc's shares go, after
+// its row; a person deleting their account has their address erased here
+// (the rest is DeleteAccount's). They run whether Teams is on or not, so its
+// rows follow the server's while it is off.
 func Hooks() addon.Hooks {
 	return addon.Hooks{
 		WorkspaceDeleted: func(tx *gorm.DB, workspaceID int64) error {
@@ -33,6 +34,7 @@ func Hooks() addon.Hooks {
 		WorkspaceIDReset: func(tx *gorm.DB, _, oldID, newID int64) error {
 			return MoveWorkspaceID(tx, oldID, newID)
 		},
+		AccountIDReset: MoveAccountID,
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
 			return tx.Where("doc_id = ?", docID).Delete(&teammodel.PanoDocShare{}).Error
 		},

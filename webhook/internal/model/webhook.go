@@ -80,6 +80,9 @@ type WebhookChange struct {
 	UpdatedAt time.Time
 }
 
+// Models are the add-on's tables.
+func Models() []any { return []any{&Webhook{}, &WebhookDelivery{}} }
+
 // Webhooks are an add-on: an add-on's tables are addon_<add-on>_<table>.
 
 // TableName is the webhooks' table.

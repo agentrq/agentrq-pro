@@ -17,6 +17,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
@@ -158,6 +159,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	if err := licensed(h, cfg.LicenseKey); err != nil {
+		return addon.Parts{}, err
+	}
+	if err := accountid.CatchUp(context.Background(), h, projectrepo.MoveAccountID); err != nil {
 		return addon.Parts{}, err
 	}
 	repo := projectrepo.New(h.DB, h.Caller)

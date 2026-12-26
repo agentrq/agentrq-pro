@@ -136,6 +136,11 @@ func (a IssueAction) String() string {
 	return "unknown"
 }
 
+// AccountActions are the actions whose FromValue and ToValue are accounts,
+// 0 for nobody; any other's are statuses, priorities or the ids of tasks,
+// links, projects, milestones and issues.
+var AccountActions = []IssueAction{IssueActionAssigneeChanged}
+
 // OpenIssueStatuses are the statuses of an issue not done yet: a blocker in
 // one of them still holds the issue waiting on it.
 var OpenIssueStatuses = []IssueStatus{IssueStatusBacklog, IssueStatusNotStarted, IssueStatusOngoing, IssueStatusBlocked}

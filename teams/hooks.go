@@ -46,6 +46,13 @@ type Hooks struct {
 	// doc deleted is told by the server's addon.Hooks.PanoDocDeleted, which
 	// runs whether Teams is on or not.
 	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
+	// AccountIDReset runs as Teams is built, for every account id reset the
+	// server logged, once Teams' rows moved: one made without the add-ons
+	// linked ran no hook. An add-on that is off then has no start to move its
+	// rows in, and Teams' later changes would not find them. The same reset
+	// runs again each time. One made with the add-ons linked is the
+	// server's addon.Hooks.AccountIDReset.
+	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
 }
 
 // added are the hooks other add-ons added, in the order they added them.
@@ -112,6 +119,16 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 				func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
 	}
+}
+
+// moveAccountID moves the rows of Teams, then those of the add-ons on it, by
+// an account's id reset.
+func moveAccountID(tx *gorm.DB, oldID, newID int64) error {
+	if err := teamrepo.MoveAccountID(tx, oldID, newID); err != nil {
+		return err
+	}
+	return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.AccountIDReset },
+		func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })
 }
 
 // serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),

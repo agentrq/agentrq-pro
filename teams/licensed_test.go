@@ -5,7 +5,6 @@
 package teams
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,9 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
-
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/teams/internal/license"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -44,16 +41,6 @@ func covered(edition, key string, names []string, at time.Time) (license.License
 
 // Every test here runs on covered: license's own tests hold the real check.
 func init() { cover = covered }
-
-// logs are what zlog writes until the test ends.
-func logs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	real := zlog.Logger
-	zlog.Logger = zerolog.New(&buf)
-	t.Cleanup(func() { zlog.Logger = real })
-	return &buf
-}
 
 // Teams runs on its own key, the server's, or the one set for Projects
 // alone, tried in that order: the first that covers it is enough.
@@ -101,16 +88,16 @@ func TestLicensed(t *testing.T) {
 // The start logs one line: the license, with the key this build verifies
 // with, that it has ended, or that it names another server.
 func TestTheStartLogsTheLicense(t *testing.T) {
+	log := logtest.Of(t, "[teams]")
 	for key, want := range map[string]string{
 		"good": "[teams] licensed", "ending": `"until":`, "ended": "[teams] the license key has ended", "elsewhere": "[teams] off: the license key names another server",
 	} {
-		buf := logs(t)
 		h := testHostOf(yamlConfig{})
 		h.LicenseKey = ""
 		if err := licensed(h, key); (err != nil) != (key == "elsewhere") || (err != nil && !errors.Is(err, license.ErrNotThisServer)) {
 			t.Errorf("%s: %v", key, err)
 		}
-		line := strings.TrimSpace(buf.String())
+		line := log.Next()
 		if strings.Contains(line, "\n") || !strings.Contains(line, want) {
 			t.Errorf("%s: logged %q, want one line with %q", key, line, want)
 		}
