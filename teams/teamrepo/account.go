@@ -41,8 +41,7 @@ func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 // team, then the rest, and one the other way round would deadlock with it. A
 // workspace deleted by an account that stays locks nothing here.
 func lockDeleted(tx *gorm.DB, userID int64) error {
-	var deleted int64
-	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Count(&deleted).Error; err != nil || deleted == 0 {
+	if deleted, err := addon.AccountsDeletedAt(tx, []int64{userID}); err != nil || len(deleted) == 0 {
 		return err
 	}
 	var tasks, teams []int64
@@ -58,6 +57,11 @@ func lockDeleted(tx *gorm.DB, userID int64) error {
 		}
 	}
 	return nil
+}
+
+// DeletedAccounts are those of ids whose account was deleted.
+func (r *Repo) DeletedAccounts(ctx context.Context, ids []int64) (map[int64]time.Time, error) {
+	return addon.AccountsDeletedAt(r.conn(ctx), ids)
 }
 
 // AccountTeams are the teams a deleted account left: Ended are those it was
@@ -151,11 +155,11 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 		[]string{teammodel.TeamActivityInvitationAccepted, teammodel.TeamActivityInvitationDeclined}).Distinct().Pluck("target_email", &answered).Error; err != nil {
 		return err
 	}
-	var deletedAt []time.Time
-	if err := tx.Table("users").Where("id = ? AND deleted_at IS NOT NULL", userID).Pluck("deleted_at", &deletedAt).Error; err != nil {
+	deletedAt, err := addon.AccountsDeletedAt(tx, []int64{userID})
+	if err != nil {
 		return err
 	}
-	for _, until := range deletedAt { // one, its row's
+	for _, until := range deletedAt { // one, its own
 		for _, email := range answered {
 			if err := eraseAddress(tx, email, until); err != nil {
 				return err

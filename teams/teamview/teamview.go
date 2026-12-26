@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -134,6 +135,8 @@ type Params struct {
 	Tasks      Tasks
 	Reads      Reads
 	Repository Repository
+	// Users names the people the rows record; nil leaves the rows' names.
+	Users people.Users
 	// Count counts one of the team telemetry actions, as addon.Host's
 	// Count does; nil counts nothing.
 	Count func(ctx context.Context, c addon.Count)
@@ -144,12 +147,13 @@ type controller struct {
 	tasks Tasks
 	reads Reads
 	repo  Repository
+	users people.Users
 	count func(ctx context.Context, c addon.Count)
 }
 
 // New returns team mode over p.
 func New(p Params) Controller {
-	return &controller{teams: p.Teams, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, count: p.Count}
+	return &controller{teams: p.Teams, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, users: p.Users, count: p.Count}
 }
 
 func invalid(format string, args ...any) error {
@@ -164,9 +168,9 @@ func (c *controller) emit(ctx context.Context, action string, userID, workspaceI
 	c.count(ctx, addon.Count{Action: action, UserID: userID, WorkspaceID: workspaceID, Actor: "human"})
 }
 
-// readable is the workspace, with its owner and shared name, when the
-// user reads its tasks there; addon.ErrNotFound when not. Every read of one
-// task starts here.
+// readable is the workspace, with its owner's id and its shared name, when
+// the user reads its tasks there; addon.ErrNotFound when not. Every read of
+// one task starts here.
 func (c *controller) readable(ctx context.Context, userID, teamID, workspaceID int64) (teamentity.TeamWorkspace, error) {
 	ok, err := c.teams.CanReadTasksInTeam(ctx, userID, teamID, workspaceID)
 	if err != nil {
@@ -193,6 +197,12 @@ func (c *controller) readableTask(ctx context.Context, userID, teamID, taskID in
 	}
 	w, err := c.readable(ctx, userID, teamID, t.WorkspaceID)
 	return t, w, err
+}
+
+// owned is w with its owner's name and picture.
+func (c *controller) owned(ctx context.Context, w teamentity.TeamWorkspace) (teamentity.TeamWorkspace, error) {
+	err := c.users.Name(ctx, []people.Person{{ID: w.OwnerID, Name: &w.OwnerName, Picture: &w.OwnerPicture}})
+	return w, err
 }
 
 // WorkspaceKey is the key a team workspace is matched by: its shared name,
@@ -278,6 +288,9 @@ func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) 
 	if err != nil {
 		return teamentity.TeamTaskDetail{}, err
 	}
+	if w, err = c.owned(ctx, w); err != nil {
+		return teamentity.TeamTaskDetail{}, err
+	}
 	rs, err := c.reads.Task(ctx, t.WorkspaceID, t.ID)
 	if err != nil {
 		return teamentity.TeamTaskDetail{}, fromHost(err)
@@ -328,6 +341,9 @@ func (c *controller) CloneTask(ctx context.Context, req teamentity.CloneTeamTask
 	}
 	team, err := c.teams.GetTeam(ctx, req.UserID, req.TeamID)
 	if err != nil {
+		return addon.PostedTask{}, err
+	}
+	if w, err = c.owned(ctx, w); err != nil {
 		return addon.PostedTask{}, err
 	}
 	rs, err := c.tasks.PostTask(ctx, addon.NewTask{

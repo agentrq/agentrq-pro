@@ -9,6 +9,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/mustafaturan/monoflake"
@@ -20,6 +21,13 @@ func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]
 	}
 	rows, err := c.repo.ListTeamPanoDocs(ctx, teamID, time.Now().UTC())
 	if err != nil {
+		return nil, err
+	}
+	owners := make([]people.Person, len(rows))
+	for i := range rows {
+		owners[i] = people.Person{ID: rows[i].UserID, Name: &rows[i].OwnerName, Picture: &rows[i].OwnerPicture}
+	}
+	if err := c.users.Name(ctx, owners); err != nil {
 		return nil, err
 	}
 	out := make([]teamentity.TeamPanoDoc, len(rows))
@@ -51,6 +59,9 @@ func (c *controller) GetPanoDoc(ctx context.Context, userID, teamID, docID int64
 	rs, err := c.reads.PanoDoc(ctx, o.UserID, docID)
 	if err != nil {
 		return teamentity.TeamPanoDocBody{}, fromHost(err)
+	}
+	if err := c.users.Name(ctx, []people.Person{{ID: o.UserID, Name: &o.Name, Picture: &o.Picture}}); err != nil {
+		return teamentity.TeamPanoDocBody{}, err
 	}
 	return teamentity.TeamPanoDocBody{Doc: rs, TeamID: teamID, OwnerID: o.UserID, OwnerName: o.Name, OwnerPicture: o.Picture}, nil
 }

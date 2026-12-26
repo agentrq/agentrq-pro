@@ -397,8 +397,6 @@ func dropBlobs(_ []string, err error) error { return err }
 func seedTeamWorkspaces(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	archived := teamT0
-	db.Create(&userRow{ID: 10, Email: "alice@x.io", Name: "Alice", Picture: "a.png"})
-	db.Create(&userRow{ID: 11, Email: "bob@x.io", Name: "Bob"})
 	for _, w := range []Workspace{
 		{ID: 100, UserID: 10, Name: "backend"},
 		{ID: 101, UserID: 10, Name: "backend-fork", ForkOfID: 100},

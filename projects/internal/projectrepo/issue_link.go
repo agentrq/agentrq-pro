@@ -89,12 +89,10 @@ func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, addon_projects_issue_links.title) AS title, "+linkTaskTitle+", "+
 			"addon_projects_issue_links.source, addon_projects_issue_links.from_task_id, addon_projects_issue_links.added_by_user_id, addon_projects_issue_links.by_workspace_id, "+
 			"addon_projects_issue_links.agent_id, addon_projects_issue_links.removed_at, addon_projects_issue_links.created_at, "+
-			"COALESCE(users.name, '') AS adder_name, COALESCE(users.picture, '') AS adder_picture, "+
 			"COALESCE(agents.name, '') AS agent_name, COALESCE(btw.name, '') AS workspace_name, "+
 			"COALESCE(ft.title, '') AS from_task_title").
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.kind = ?", projectmodel.LinkKindPano).
 		Joins(issueLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
-		Joins("LEFT JOIN users ON users.id = addon_projects_issue_links.added_by_user_id").
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issue_links.agent_id AND addon_projects_issue_links.agent_id <> 0").
 		Joins("LEFT JOIN workspaces AS bw ON bw.id = addon_projects_issue_links.by_workspace_id AND addon_projects_issue_links.by_workspace_id <> 0").
 		Joins("LEFT JOIN (?) AS bws ON bws.team_id = addon_projects_issue_links.team_id AND "+

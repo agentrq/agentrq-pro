@@ -215,7 +215,7 @@ func TestDeleteTeamTakesEverythingOfTheTeamAndKeepsTheLog(t *testing.T) {
 		ctx := context.Background()
 		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 11})
 		db.Create(&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 5, UserID: 10})
-		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act())
+		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,15 +261,14 @@ func TestDeleteTeamTakesEverythingOfTheTeamAndKeepsTheLog(t *testing.T) {
 func TestMembersRemovedAndLeaving(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
-		db.Create(&userRow{ID: 11, Email: "Bob@Example.com", Name: "Bob", Picture: "p"})
 		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 11, CreatedAt: teamT0.Add(time.Minute)})
 		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 1, UserID: 12, CreatedAt: teamT0.Add(2 * time.Minute)})
 		members, err := r.ListTeamMembers(ctx, 1)
-		if err != nil || len(members) != 3 || members[1].Name != "Bob" || members[1].Email != "Bob@Example.com" || members[0].UserID != 10 {
-			t.Fatalf("members are %+v (%v), want the creator then Bob with his account", members, err)
+		if err != nil || len(members) != 3 || members[1].UserID != 11 || members[0].UserID != 10 {
+			t.Fatalf("members are %+v (%v), want the creator then Bob", members, err)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "bob@example.com", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act()); !errors.Is(err, ErrAlreadyTeamMember) {
-			t.Errorf("CreateTeamInvitation(bob@example.com) returned %v, want ErrAlreadyTeamMember whatever the account's case", err)
+		if _, err := r.CreateTeamInvitation(ctx, invitation(1, "bob@example.com", teamT0), 11, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); !errors.Is(err, ErrAlreadyTeamMember) {
+			t.Errorf("CreateTeamInvitation(bob@example.com) returned %v, want ErrAlreadyTeamMember", err)
 		}
 		if teamVersion(db, 1) != 1 {
 			t.Error("a refused invitation moved the version")
@@ -318,7 +317,7 @@ func TestTheLastMemberLeavingDeletesTheTeam(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		db.Create(&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 5, UserID: 10})
-		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act())
+		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,36 +402,36 @@ func TestInvitationsPendingAcceptedRevokedAndDeclined(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		since := teamT0.Add(-24 * time.Hour)
-		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+		v, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 		if err != nil || v != 2 {
 			t.Fatalf("inviting returned %d, %v; want version 2", v, err)
 		}
 		if got := lastActivity(db, 1); got != "member.invited 10 email:a@x.io {}" {
 			t.Errorf("the invitation recorded %q", got)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, invitation(2, "a@x.io", teamT0), v, since, 10, 0, act()); !errors.Is(err, ErrInvitationPending) {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(2, "a@x.io", teamT0), 0, v, since, 10, 0, act()); !errors.Is(err, ErrInvitationPending) {
 			t.Errorf("a second pending invitation for a@x.io returned %v, want ErrInvitationPending", err)
 		}
 		if teamVersion(db, 1) != v {
 			t.Error("a refused invitation moved the version")
 		}
-		if _, err := r.CreateTeamInvitation(ctx, invitation(2, "b@x.io", teamT0), 1, since, 10, 0, act()); !isConflict(err, v) {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(2, "b@x.io", teamT0), 0, 1, since, 10, 0, act()); !isConflict(err, v) {
 			t.Errorf("inviting from a replaced version returned %v, want a conflict at %d", err, v)
 		}
 		bad := invitation(2, "b@x.io", teamT0)
 		bad.InvitedBy = 99
-		if _, err := r.CreateTeamInvitation(ctx, bad, v, since, 10, 0, act()); !errors.Is(err, addon.ErrNotFound) {
+		if _, err := r.CreateTeamInvitation(ctx, bad, 0, v, since, 10, 0, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("a stranger inviting returned %v, want addon.ErrNotFound", err)
 		}
 		// Once expired, the old one is revoked to make way.
 		later := teamT0.Add(8 * 24 * time.Hour)
-		if v, err = r.CreateTeamInvitation(ctx, invitation(3, "a@x.io", later), v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if v, err = r.CreateTeamInvitation(ctx, invitation(3, "a@x.io", later), 0, v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatalf("inviting again after the first expired returned %v", err)
 		}
 		if old, _ := r.GetTeamInvitation(ctx, 1); old.RevokedAt == nil || !old.RevokedAt.Equal(later) {
 			t.Errorf("the expired invitation's revoked_at is %v, want %v", old.RevokedAt, later)
 		}
-		if v, err = r.CreateTeamInvitation(ctx, invitation(4, "b@x.io", later), v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if v, err = r.CreateTeamInvitation(ctx, invitation(4, "b@x.io", later), 0, v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		list, err := r.ListTeamInvitations(ctx, 1, later)
@@ -483,7 +482,7 @@ func TestInvitationsPendingAcceptedRevokedAndDeclined(t *testing.T) {
 			t.Errorf("11 is in the team %d times, want once", n)
 		}
 
-		if v, err = r.CreateTeamInvitation(ctx, invitation(5, "c@x.io", later), v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if v, err = r.CreateTeamInvitation(ctx, invitation(5, "c@x.io", later), 0, v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		db.Create(&teammodel.Team{ID: 2, Name: "other", Version: 1})
@@ -506,17 +505,16 @@ func TestInvitationsPendingAcceptedRevokedAndDeclined(t *testing.T) {
 		if _, err := r.RevokeTeamInvitation(ctx, 1, 11, v, 5, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("revoking twice returned %v, want addon.ErrNotFound", err)
 		}
-		if v, err = r.CreateTeamInvitation(ctx, invitation(6, "a@x.io", later), v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if v, err = r.CreateTeamInvitation(ctx, invitation(6, "a@x.io", later), 0, v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Errorf("inviting an address whose invitation was accepted returned %v", err)
 		}
-		db.Create(&userRow{ID: 12, Email: "eve@x.io"})
 		db.Create(&teammodel.TeamMember{ID: 31, TeamID: 2, UserID: 12})
-		if v, err = r.CreateTeamInvitation(ctx, invitation(7, "eve@x.io", later), v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if v, err = r.CreateTeamInvitation(ctx, invitation(7, "eve@x.io", later), 12, v, later.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Errorf("inviting a member of another team returned %v", err)
 		}
 		unknownTeam := invitation(8, "z@x.io", later)
 		unknownTeam.TeamID = 99
-		if _, err := r.CreateTeamInvitation(ctx, unknownTeam, 1, later, 10, 0, act()); !errors.Is(err, addon.ErrNotFound) {
+		if _, err := r.CreateTeamInvitation(ctx, unknownTeam, 0, 1, later, 10, 0, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("inviting to an unknown team returned %v, want addon.ErrNotFound", err)
 		}
 
@@ -576,7 +574,7 @@ func TestInvitationCapCountsTheWindow(t *testing.T) {
 		v := int64(1)
 		for i := int64(2); i <= 4; i++ {
 			var err error
-			if v, err = r.CreateTeamInvitation(ctx, invitation(i, fmt.Sprintf("u%d@x.io", i), teamT0), v, since, 3, 0, act()); err != nil {
+			if v, err = r.CreateTeamInvitation(ctx, invitation(i, fmt.Sprintf("u%d@x.io", i), teamT0), 0, v, since, 3, 0, act()); err != nil {
 				t.Fatalf("invitation %d of 3 returned %v", i-1, err)
 			}
 		}
@@ -584,10 +582,10 @@ func TestInvitationCapCountsTheWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, invitation(5, "u5@x.io", teamT0), v, since, 3, 0, act()); !errors.Is(err, ErrInvitationCapReached) {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(5, "u5@x.io", teamT0), 0, v, since, 3, 0, act()); !errors.Is(err, ErrInvitationCapReached) {
 			t.Errorf("a 4th invitation with a cap of 3 returned %v, want ErrInvitationCapReached", err)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, invitation(5, "u5@x.io", teamT0), v, since, 4, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(5, "u5@x.io", teamT0), 0, v, since, 4, 0, act()); err != nil {
 			t.Errorf("a 4th invitation with a cap of 4 returned %v", err)
 		}
 	})
@@ -601,7 +599,7 @@ func inviteRetrying(r *Repo, inv teammodel.TeamInvitation, teamLimit, userLimit 
 		if err != nil {
 			return err
 		}
-		_, err = r.CreateTeamInvitation(context.Background(), inv, t.Version, teamT0.Add(-24*time.Hour), teamLimit, userLimit, act())
+		_, err = r.CreateTeamInvitation(context.Background(), inv, 0, t.Version, teamT0.Add(-24*time.Hour), teamLimit, userLimit, act())
 		var vc *TeamVersionConflict
 		if !errors.As(err, &vc) {
 			return err
@@ -657,7 +655,7 @@ func TestParallelInvitesFromOneVersion(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[i] = r.CreateTeamInvitation(context.Background(), invitation(int64(i+1), fmt.Sprintf("u%d@x.io", i), teamT0), 1, teamT0.Add(-24*time.Hour), 100, 0, act())
+				_, errs[i] = r.CreateTeamInvitation(context.Background(), invitation(int64(i+1), fmt.Sprintf("u%d@x.io", i), teamT0), 0, 1, teamT0.Add(-24*time.Hour), 100, 0, act())
 			}()
 		}
 		wg.Wait()
@@ -712,21 +710,21 @@ func TestUserInvitationCapCountsEveryTeam(t *testing.T) {
 		db.Create(&someoneElse)
 		for i, team := range []int64{1, 2, 1} {
 			id := int64(10 + i)
-			if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(id, fmt.Sprintf("u%d@x.io", id), teamT0), team), teamVersion(db, team), since, 10, 3, act()); err != nil {
+			if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(id, fmt.Sprintf("u%d@x.io", id), teamT0), team), 0, teamVersion(db, team), since, 10, 3, act()); err != nil {
 				t.Fatalf("invitation %d of 3 returned %v", i+1, err)
 			}
 		}
 		if _, err := r.RevokeTeamInvitation(ctx, 2, 10, teamVersion(db, 2), 11, act()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(20, "u20@x.io", teamT0), 2), teamVersion(db, 2), since, 10, 3, act()); !errors.Is(err, ErrUserInvitationCapReached) {
+		if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(20, "u20@x.io", teamT0), 2), 0, teamVersion(db, 2), since, 10, 3, act()); !errors.Is(err, ErrUserInvitationCapReached) {
 			t.Errorf("a 4th invitation with a cap of 3 across teams returned %v, want ErrUserInvitationCapReached", err)
 		}
 		// The team's cap answers first when both are reached.
-		if _, err := r.CreateTeamInvitation(ctx, invitation(20, "u20@x.io", teamT0), teamVersion(db, 1), since, 3, 3, act()); !errors.Is(err, ErrInvitationCapReached) {
+		if _, err := r.CreateTeamInvitation(ctx, invitation(20, "u20@x.io", teamT0), 0, teamVersion(db, 1), since, 3, 3, act()); !errors.Is(err, ErrInvitationCapReached) {
 			t.Errorf("both caps reached returned %v, want ErrInvitationCapReached", err)
 		}
-		if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(20, "u20@x.io", teamT0), 2), teamVersion(db, 2), since, 10, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(ctx, inTeam(invitation(20, "u20@x.io", teamT0), 2), 0, teamVersion(db, 2), since, 10, 0, act()); err != nil {
 			t.Errorf("an invitation with no per-account cap returned %v", err)
 		}
 	})
@@ -744,7 +742,7 @@ func TestUserInvitationCapReadsUnderTheInvitersLock(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := r.CreateTeamInvitation(context.Background(), invitation(2, "b@x.io", teamT0), 1, since, 10, 1, act())
+			_, err := r.CreateTeamInvitation(context.Background(), invitation(2, "b@x.io", teamT0), 0, 1, since, 10, 1, act())
 			done <- err
 		}()
 		time.Sleep(200 * time.Millisecond) // waiting for the lock by now
@@ -807,7 +805,7 @@ func TestUserInvitationCapFailures(t *testing.T) {
 	since := teamT0.Add(-24 * time.Hour)
 	t.Run("an unknown inviter", func(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 1, since, 10, 5, act()); !errors.Is(err, addon.ErrNotFound) {
+			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 5, act()); !errors.Is(err, addon.ErrNotFound) {
 				t.Errorf("an inviter with no account returned %v, want addon.ErrNotFound", err)
 			}
 		})
@@ -817,7 +815,7 @@ func TestUserInvitationCapFailures(t *testing.T) {
 			if err := db.Migrator().DropTable(&userRow{}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 1, since, 10, 5, act()); err == nil {
+			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 5, act()); err == nil {
 				t.Error("an invitation with no users table to lock returned nil")
 			}
 		})
@@ -826,7 +824,7 @@ func TestUserInvitationCapFailures(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 			inviter(t, db)
 			failTeamStatement(t, db, "query", "addon_teams_invitations", 1)
-			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 1, since, 10, 5, act()); !errors.Is(err, errTeamDB) {
+			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 5, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("a failed count returned %v, want %v", err, errTeamDB)
 			}
 		})
@@ -835,7 +833,7 @@ func TestUserInvitationCapFailures(t *testing.T) {
 
 func TestOnlyOneParallelAcceptWins(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-		if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
+		if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -915,9 +913,9 @@ func TestListTeamWorkspacesBySharedName(t *testing.T) {
 		}
 		got := []string{}
 		for _, w := range rows {
-			got = append(got, fmt.Sprintf("%s:%d:%s:%d:%s:%s", w.SharedName, w.ID, w.Name, w.ForkOfID, w.OwnerName, w.OwnerPicture))
+			got = append(got, fmt.Sprintf("%s:%d:%s:%d:%d", w.SharedName, w.ID, w.Name, w.ForkOfID, w.UserID))
 		}
-		want := []string{"backend:100:backend:0:Alice:a.png", "backend:101:backend-fork:100:Alice:a.png", "docs:200:renamed:0:Bob:"}
+		want := []string{"backend:100:backend:0:10", "backend:101:backend-fork:100:10", "docs:200:renamed:0:11"}
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("team workspaces are %v, want %v", got, want)
 		}
@@ -1142,13 +1140,10 @@ func TestSharePartsInTeamReads(t *testing.T) {
 	})
 }
 
-// A team's log reads newest first, a page at a time, with each actor's and
-// target's account; a page starts after the activity it names.
+// A team's log reads newest first, a page at a time; a page starts after the activity it names.
 func TestTeamActivitiesPaging(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
-		db.Create(&userRow{ID: 10, Email: "alice@x.io", Name: "Alice", Picture: "a.png"})
-		db.Create(&userRow{ID: 11, Email: "bob@x.io", Name: "Bob", Picture: "b.png"})
 		bob, email, ws := int64(11), "c@x.io", int64(100)
 		for _, a := range []teammodel.TeamManagementActivity{
 			// Two at the same moment: the id breaks the tie.
@@ -1168,14 +1163,18 @@ func TestTeamActivitiesPaging(t *testing.T) {
 			}
 			out := []string{}
 			for _, a := range rows {
-				out = append(out, fmt.Sprintf("%d:%s:%s/%s:%s/%s", a.ID, a.Action, a.ActorName, a.ActorPicture, a.TargetName, a.TargetPicture))
+				target := int64(0)
+				if a.TargetUserID != nil {
+					target = *a.TargetUserID
+				}
+				out = append(out, fmt.Sprintf("%d:%s:%d:%d", a.ID, a.Action, a.ActorUserID, target))
 			}
 			return strings.Join(out, " ")
 		}
-		if got := page(2, 0); got != "22:workspace.shared:/:/ 21:member.invited:Bob/b.png:/" {
+		if got := page(2, 0); got != "22:workspace.shared:99:0 21:member.invited:11:0" {
 			t.Errorf("the first page is %s", got)
 		}
-		if got := page(2, 21); !strings.HasPrefix(got, "20:member.removed:Alice/a.png:Bob/b.png ") || strings.Count(got, " ") != 1 {
+		if got := page(2, 21); !strings.HasPrefix(got, "20:member.removed:10:11 ") || strings.Count(got, " ") != 1 {
 			t.Errorf("the page after 21 is %s, want 20 then the creation", got)
 		}
 		// 21 has the same moment as 20 and a larger id: it is not older.
@@ -1211,7 +1210,7 @@ func TestTeamStatementFailures(t *testing.T) {
 	shareOnce := func(r *Repo) { _, _, _ = r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act()) }
 	panoShare := teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 7, UserID: 10, CreatedAt: teamT0}
 	invite := func(r *Repo) {
-		_, _ = r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+		_, _ = r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 	}
 	// After invite the team is at version 2.
 	cases := []struct {
@@ -1249,7 +1248,7 @@ func TestTeamStatementFailures(t *testing.T) {
 		{"recording a deletion", "create", "addon_teams_management_activities", 0, nil, func(r *Repo) error { return dropBlobs(deleteTeam(ctx, r, 1, 10, 1, act())) }},
 		{"listing members", "row", "addon_teams_members", 0, nil, func(r *Repo) error { _, err := r.ListTeamMembers(ctx, 1); return err }},
 		{"checking whether the invitee is already a member", "query", "addon_teams_members", 1, nil, func(r *Repo) error {
-			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 12, 1, since, 10, 0, act())
 			return err
 		}},
 		{"reading the member to remove", "query", "addon_teams_members", 1, nil, func(r *Repo) error {
@@ -1287,19 +1286,19 @@ func TestTeamStatementFailures(t *testing.T) {
 			return err
 		}},
 		{"counting invitations", "query", "addon_teams_invitations", 0, nil, func(r *Repo) error {
-			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 			return err
 		}},
 		{"revoking an expired invitation", "update", "addon_teams_invitations", 0, nil, func(r *Repo) error {
-			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 			return err
 		}},
 		{"storing an invitation", "create", "addon_teams_invitations", 0, nil, func(r *Repo) error {
-			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 			return err
 		}},
 		{"recording an invitation", "create", "addon_teams_management_activities", 0, nil, func(r *Repo) error {
-			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
+			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 0, 1, since, 10, 0, act())
 			return err
 		}},
 		{"reading the invitation to revoke", "query", "addon_teams_invitations", 0, invite, func(r *Repo) error {

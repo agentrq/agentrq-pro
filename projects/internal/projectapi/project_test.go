@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	projectctrl "github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
@@ -56,9 +57,6 @@ func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 		t.Fatal(err)
 	}
 	for _, row := range []any{
-		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
-		&coremodel.User{ID: 2, Name: "Bob", Email: "bob@example.com"},
-		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
 		&teammodel.Team{ID: 10, Name: "core", Version: 1},
 		&teammodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
 		&teammodel.TeamMember{ID: 2, TeamID: 10, UserID: 2},
@@ -75,7 +73,8 @@ func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 	next := int64(5000)
 	projects := projectctrl.New(projectctrl.Params{Repository: repo, NextID: func() int64 { next++; return next }, Events: noEvents{},
 		Caller: func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} }, Origin: "https://rq",
-		Caps: projectctrl.Caps{MaxProjectsPerTeam: 5, MaxMilestonesPerProject: 1}})
+		Users: peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 2, Name: "Bob"}, addon.User{ID: 3, Name: "Dave"}),
+		Caps:  projectctrl.Caps{MaxProjectsPerTeam: 5, MaxMilestonesPerProject: 1}})
 	app := fiber.New()
 	Routes(projects, nil, testUser)(app.Group("/api/v1"))
 	return app, db

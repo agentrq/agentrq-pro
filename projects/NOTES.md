@@ -89,6 +89,9 @@ them, which a member's task works on.
   supervisor's (`projectmcp`) and a workspace's (`workspacetools`). A
   workspace's agent reaches only the projects its workspace is on, read again
   on every call.
+- **People are named by the controllers, never in SQL**: rows hold account
+  ids, and one `people.Users.Name` a page puts the names in, after its last
+  read ([Teams' notes](../teams/NOTES.md#people-internalpeople)).
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.

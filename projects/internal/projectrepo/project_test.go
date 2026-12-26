@@ -42,9 +42,6 @@ func projectSeed(t *testing.T, db *gorm.DB, key string) {
 	t.Helper()
 	archived := teamT0
 	for _, row := range []any{
-		&coremodel.User{ID: pjAlice, Email: "alice@x.io", Name: "Alice", Picture: "a.png"},
-		&coremodel.User{ID: pjBob, Email: "bob@x.io", Name: "Bob"},
-		&coremodel.User{ID: pjCarol, Email: "carol@x.io", Name: "Carol"},
 		&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: pjBob, CreatedAt: teamT0},
 		&teammodel.Team{ID: 2, Name: "ops", Version: 1, CreatedAt: teamT0},
 		&projectmodel.TeamKey{TeamID: 2, IssueKey: "OPS"},
@@ -203,7 +200,7 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		if err != nil || !set || keyOf(db, 1) != "ENG" {
 			t.Fatalf("the first project, setting the key: %v, %v", set, err)
 		}
-		if first.Version != 1 || first.SortOrder != 1 || first.LeadName != "Bob" || first.CreatorName != "Alice" || first.CreatorPicture != "a.png" {
+		if first.Version != 1 || first.SortOrder != 1 || first.LeadUserID != pjBob || first.CreatedByUserID != pjAlice {
 			t.Errorf("created %+v", first)
 		}
 		if _, _, err := create(p, "OPS", 2, 3, 2); !errors.Is(err, ErrIssueKeySet) {
@@ -305,7 +302,7 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 		open := newProject(t, r, "Open", projectmodel.ProjectStatusOngoing)
 		done := newProject(t, r, "Done", projectmodel.ProjectStatusCompleted)
 		p, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 1), map[string]any{"name": "Opened", "lead_user_id": pjBob}, 1)
-		if err != nil || p.Version != 2 || p.Name != "Opened" || p.LeadName != "Bob" || !p.UpdatedAt.Equal(teamT0.Add(time.Minute)) {
+		if err != nil || p.Version != 2 || p.Name != "Opened" || p.LeadUserID != pjBob || !p.UpdatedAt.Equal(teamT0.Add(time.Minute)) {
 			t.Fatalf("UpdateProject = %+v, %v", p, err)
 		}
 		var vc *coredb.TeamVersionConflict
@@ -331,7 +328,7 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 2), map[string]any{"status": projectmodel.ProjectStatusBlocked, "lead_user_id": int64(0)}, 1); err != nil {
 			t.Errorf("moving an active project between active statuses returned %v", err)
 		}
-		if p, _ := r.GetProject(ctx, pjAlice, 1, open.ID); p.LeadUserID != 0 || p.LeadName != "" {
+		if p, _ := r.GetProject(ctx, pjAlice, 1, open.ID); p.LeadUserID != 0 {
 			t.Errorf("the lead was not cleared: %+v", p)
 		}
 		if _, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 0); err != nil {
@@ -449,7 +446,7 @@ func TestProjectLinks(t *testing.T) {
 			return r.AddProjectLink(ctx, l, max, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		}
 		pr, shared, err := link(p.ID, pjAlice, projectmodel.LinkKindPullRequest, 0, 1, 3)
-		if err != nil || shared || pr.Title != "o/r#1" || pr.AdderName != "Alice" || pr.SortOrder != 1 {
+		if err != nil || shared || pr.Title != "o/r#1" || pr.UserID != pjAlice || pr.SortOrder != 1 {
 			t.Fatalf("a URL link: %+v, %v, %v", pr, shared, err)
 		}
 		if _, _, err := link(p.ID, pjAlice, projectmodel.LinkKindPullRequest, 0, 1, 3); !errors.Is(err, ErrProjectLinkExists) {
@@ -530,7 +527,7 @@ func TestProjectWorkspaces(t *testing.T) {
 		}
 		// A fork puts its parent on the project; adding it again answers it.
 		w, err := add(pjAlice, pjFork, 2)
-		if err != nil || w.WorkspaceID != pjBackend || w.Name != "backend" || w.TeamWorkspaceID != 50 || w.SharedName != "Backend" || w.OwnerName != "Alice" {
+		if err != nil || w.WorkspaceID != pjBackend || w.Name != "backend" || w.TeamWorkspaceID != 50 || w.SharedName != "Backend" || w.UserID != pjAlice {
 			t.Fatalf("a fork: %+v, %v", w, err)
 		}
 		if again, err := add(pjAlice, pjBackend, 1); err != nil || again.ID != w.ID {

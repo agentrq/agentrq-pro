@@ -23,7 +23,7 @@ import (
 // nothing through, as an account that just hit the creation limit.
 func (f *fixture) triggered(c Caps) (Controller, *events) {
 	ev := &events{}
-	return New(Params{Repository: newRepo(f.db), NextID: sequence(), Events: ev, Caller: caller, Limiter: &limiter{n: 0}, Caps: c,
+	return New(Params{Repository: newRepo(f.db), NextID: sequence(), Events: ev, Caller: caller, Limiter: &limiter{n: 0}, Caps: c, Users: accounts,
 		Now: func() time.Time { return t0 }}), ev
 }
 

@@ -68,7 +68,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	// Teams' changes run the hooks other add-ons added to Teams' own list
 	// (AddHooks).
 	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser))
-	live := teamlive.Live{Live: h.Live, Listening: h.Listening, AnyListening: h.AnyListening, LiveTask: h.LiveTask}
+	live := teamlive.Live{Live: h.Live, Listening: h.Listening, AnyListening: h.AnyListening, LiveTask: h.LiveTask, Users: h.Users}
 	reads := hostReads{h}
 	skills := teamskill.New(teamskill.Params{
 		Store:          store,
@@ -104,9 +104,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		MaxInvitesPerUserPerDay: cfg.MaxInvitesPerUserPerDay,
 		MaxTeamsPerUser:         cfg.MaxTeamsPerUser,
 	})
-	view := teamview.New(teamview.Params{Teams: teams, Tasks: reads, Reads: reads, Repository: store, Count: h.Count})
+	view := teamview.New(teamview.Params{Teams: teams, Tasks: reads, Reads: reads, Repository: store, Users: h.Users, Count: h.Count})
 
-	parts := teamparts.Parts(store)
+	parts := teamparts.Parts(store, h.Users)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return skills })
 	parts.GitSync = teamparts.GitSync(store, skills.GitFiles, gitSyncPushed(h))
 	parts.Routes = teamapi.Routes(teamapi.Params{

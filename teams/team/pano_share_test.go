@@ -92,7 +92,7 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 		must(f.c.SharePanoDoc(f.ctx, f.ch(carol), 502))
 
 		owner, err := f.repo.PanoDocOwnerInTeam(f.ctx, bob, f.team, 500)
-		if err != nil || owner.UserID != alice || owner.Name != "Alice" || owner.Picture != "https://img/alice" {
+		if err != nil || owner.UserID != alice {
 			t.Errorf("Bob reading Plan: owner %d, %v", owner.UserID, err)
 		}
 		if _, err := f.repo.PanoDocOwnerInTeam(f.ctx, dave, f.team, 500); err != addon.ErrNotFound {
@@ -102,12 +102,12 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 		if len(docs) != 3 {
 			t.Fatalf("the team's docs are %+v", docs)
 		}
-		names := map[int64]string{}
+		owners := map[int64]int64{}
 		for _, d := range docs {
-			names[d.ID] = d.OwnerName
+			owners[d.ID] = d.UserID
 		}
-		if names[500] != "Alice" || names[501] != "Bob" || names[502] != "Carol" {
-			t.Errorf("owners are %v", names)
+		if owners[500] != alice || owners[501] != bob || owners[502] != carol {
+			t.Errorf("owners are %v", owners)
 		}
 		if docs := must(f.repo.ListTeamPanoDocs(f.ctx, f.team, t0.Add(48*time.Hour))); len(docs) != 0 {
 			t.Errorf("expired docs are listed: %+v", docs)

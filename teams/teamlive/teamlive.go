@@ -17,6 +17,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
@@ -37,6 +38,8 @@ type Live struct {
 	Listening    func(userID int64) bool
 	AnyListening func() bool
 	LiveTask     func(ctx context.Context, e addon.Event) (addon.LiveTask, error)
+	// Users names a shared task's owner; nil leaves the row's name.
+	Users people.Users
 }
 
 // eventPrefix starts the type of an event a team member is sent for a
@@ -97,6 +100,9 @@ func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event)
 			return
 		}
 		shown, err = repo.TeamWorkspaceInfo(ctx, e.WorkspaceID)
+		if err == nil {
+			err = live.Users.Name(ctx, []people.Person{{ID: shown.UserID, Name: &shown.OwnerName, Picture: &shown.OwnerPicture}})
+		}
 		if err != nil {
 			zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared workspace")
 			return

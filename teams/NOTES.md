@@ -69,6 +69,21 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **Its tasks and teams are locked before its first workspace goes**
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
+- **When an account was deleted is `addon.AccountsDeletedAt`**, in a hook's
+  transaction too: the host leaves a deleted account out as it does one that is
+  gone. The locks, how long an address was theirs, and a member's
+  `<id>@deleted` address go by it.
+
+## People (`internal/people`)
+
+- **No SQL names the server's accounts table**: `TestNoSQLNamesTheAccountsTable`
+  (`internal/people/sql_test.go`) reads every add-on's strings for it. A
+  repository's rows hold account ids; the controller names everyone on a page
+  in one `people.Users.Name`, which is the host's `Users`, after its last read.
+- **After a change is stored, a name that cannot be read is left out**, unless
+  the answer reads other things too: an error would tell of a change that failed.
+- **An address is looked up before the change it decides** (`accountAt`), never
+  in its transaction: on SQLite, the change holds the database.
 
 ## An account whose id is reset (`teamrepo/account_id.go`, `internal/accountid`)
 

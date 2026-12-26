@@ -64,7 +64,10 @@ func (c *controller) CreateTriggeredIssue(ctx context.Context, req projectentity
 		ResourceID: row.ID, Actor: projectevent.ActorAgent,
 		ProjectID: req.ProjectID, EventID: req.TriggerID, EventTriggerID: req.EventTriggerID,
 	})
-	return issueEntity(row), nil
+	out := issueEntity(row)
+	// The issue is stored: an error now would tell of a trigger that failed.
+	_ = c.users.Name(ctx, ownPeople(&out))
+	return out, nil
 }
 
 func (c *controller) ListEventIssues(ctx context.Context, userID, eventID int64) ([]projectentity.Issue, error) {
@@ -76,5 +79,5 @@ func (c *controller) ListEventIssues(ctx context.Context, userID, eventID int64)
 	for i, r := range rows {
 		out[i] = issueEntity(r)
 	}
-	return out, nil
+	return out, c.users.Name(ctx, issuePeople(out))
 }

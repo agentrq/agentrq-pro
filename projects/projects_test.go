@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/internal/logtest"
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/license"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -345,8 +346,6 @@ func openDB(t *testing.T) *gorm.DB {
 	}
 	now := time.Now()
 	for _, row := range []any{
-		&coremodel.User{ID: 1, Name: "Alice", Email: "alice@example.com"},
-		&coremodel.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
 		&teammodel.Team{ID: 10, Name: "core", Version: 1},
 		&teammodel.TeamMember{ID: 1, TeamID: 10, UserID: 1},
 		&projectmodel.TeamKey{TeamID: 10, IssueKey: "ENG"},
@@ -377,6 +376,7 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 		Origin:          "https://agentrq.example.com",
 		LicenseNames:    []string{"agentrq.example.com"},
 		UserID:          func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Users:           peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
 		Caller:          func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
 		Count:           func(context.Context, addon.Count) {},
 		Live:            func(_ int64, e addon.LiveEvent) { live = append(live, e) },

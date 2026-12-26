@@ -124,7 +124,7 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 			op: func(r *Repo) error {
 				inv := invitation(1, "new@x.io", teamT0)
 				inv.InvitedBy = 11
-				_, err := r.CreateTeamInvitation(ctx, inv, 1, teamT0.Add(-24*time.Hour), 10, 0, act())
+				_, err := r.CreateTeamInvitation(ctx, inv, 0, 1, teamT0.Add(-24*time.Hour), 10, 0, act())
 				return err
 			},
 			want: addon.ErrNotFound,
@@ -137,17 +137,12 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 		},
 		{
 			name: "inviting someone who joined meanwhile",
-			seed: func(t *testing.T, db *gorm.DB) {
-				if err := db.Create(&userRow{ID: newcomer.UserID, Name: "Newcomer", Email: "New@x.io"}).Error; err != nil {
-					t.Fatal(err)
-				}
-			},
 			change: func(tx *gorm.DB) error {
 				m := newcomer
 				return tx.Create(&m).Error
 			},
 			op: func(r *Repo) error {
-				_, err := r.CreateTeamInvitation(ctx, invitation(1, "new@x.io", teamT0), 1, teamT0.Add(-24*time.Hour), 10, 0, act())
+				_, err := r.CreateTeamInvitation(ctx, invitation(1, "new@x.io", teamT0), newcomer.UserID, 1, teamT0.Add(-24*time.Hour), 10, 0, act())
 				return err
 			},
 			want: ErrAlreadyTeamMember,

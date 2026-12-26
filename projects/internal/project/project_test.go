@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -162,15 +163,16 @@ func openDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// accounts are the server's.
+var accounts = peopletest.Users(addon.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
+	addon.User{ID: bob, Email: "b@x.io", Name: "Bob"}, addon.User{ID: carol, Email: "c@x.io", Name: "Carol"})
+
 // newFixture is team 1 with no issue key, its members, Alice's shared
 // workspace and her doc, behind a controller with caps().
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := openDB(t)
 	for _, row := range []any{
-		&coremodel.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
-		&coremodel.User{ID: bob, Email: "b@x.io", Name: "Bob"},
-		&coremodel.User{ID: carol, Email: "c@x.io", Name: "Carol"},
 		&teammodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
 		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
 		&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: bob},
@@ -186,7 +188,7 @@ func newFixture(t *testing.T) *fixture {
 	ev := &events{}
 	repo := projectrepo.New(func(context.Context) *gorm.DB { return db }, caller)
 	c := New(Params{Repository: repo, NextID: sequence(), Events: ev, Caller: caller, Limiter: &limiter{n: 100},
-		Caps: caps(), Origin: origin + "/", Origins: []string{origin, homeOrigin}, Now: func() time.Time { return t0 }})
+		Caps: caps(), Users: accounts, Origin: origin + "/", Origins: []string{origin, homeOrigin}, Now: func() time.Time { return t0 }})
 	return &fixture{ctx: context.Background(), db: db, c: c, events: ev}
 }
 
@@ -816,7 +818,7 @@ func TestProjectIssuesAreCounted(t *testing.T) {
 		{ProjectID: 5, Status: projectmodel.IssueStatusRejected, N: 1}, {ProjectID: 6, Status: projectmodel.IssueStatusBacklog, N: 4},
 	}, nil)
 	r.EXPECT().ProjectWorkers(gomock.Any(), []int64{5, 6}).Return([]projectrepo.ProjectWorkerRow{
-		{ProjectID: 5, UserID: 1, Name: "A"}, {ProjectID: 5, UserID: 2, Name: "B"}, {ProjectID: 5, UserID: 3, Name: "C"}, {ProjectID: 5, UserID: 4, Name: "D"},
+		{ProjectID: 5, UserID: 1}, {ProjectID: 5, UserID: 2}, {ProjectID: 5, UserID: 3}, {ProjectID: 5, UserID: 4},
 	}, nil)
 	ps := []projectentity.Project{{ID: 5}, {ID: 6}}
 	if err := (&controller{repo: r}).withIssues(context.Background(), ps); err != nil {

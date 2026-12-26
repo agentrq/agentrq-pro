@@ -72,7 +72,7 @@ func (r repo) ListWorkspaceTeamTexts(_ context.Context, workspaceID int64) ([]te
 // them; invitations' addresses and team names as the repository has them.
 func TestParts(t *testing.T) {
 	ctx := context.Background()
-	p := Parts(repo{})
+	p := Parts(repo{}, nil)
 	texts, err := p.WorkspaceTexts(ctx, 7)
 	want := []addon.WorkspaceText{
 		{GroupID: 3, GroupName: "core", SourceID: 5, SourceName: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true},
@@ -119,7 +119,7 @@ func TestParts(t *testing.T) {
 		t.Errorf("index refusal %q", got)
 	}
 	boom := errors.New("boom")
-	p = Parts(repo{err: boom})
+	p = Parts(repo{err: boom}, nil)
 	if _, err := p.WorkspaceMemory.Peers(ctx, 2, 200); !errors.Is(err, boom) {
 		t.Errorf("a failed peers read: %v", err)
 	}
