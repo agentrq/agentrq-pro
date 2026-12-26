@@ -92,11 +92,14 @@ func (h *held) forget(name string) {
 	delete(h.in, name)
 }
 
-// done removes a job's file, once its attempt is made or its next queued.
+// done removes a job's file, once its attempt is made or its next queued. A
+// file that cannot be removed stays held, so no read of the folder sends it
+// again.
 func (h *held) done(j job) {
 	name := heldName(j)
 	if err := os.Remove(filepath.Join(h.dir, name)); err != nil && !os.IsNotExist(err) {
 		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to remove a held delivery")
+		return
 	}
 	h.forget(name)
 }
@@ -131,8 +134,8 @@ func (h *held) load() ([]job, error) {
 		}
 		j, ok := decodeJob(b)
 		if !ok || heldName(j) != e.Name() {
+			_ = os.RemoveAll(path) // before a worker may write it
 			h.forget(whole)
-			_ = os.RemoveAll(path)
 			continue
 		}
 		out = append(out, j)

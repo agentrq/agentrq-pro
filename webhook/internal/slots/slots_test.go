@@ -134,7 +134,7 @@ func TestWhereNoLockFileCanBeMadeAServerIsAlone(t *testing.T) {
 	open := openFile
 	t.Cleanup(func() { openFile = open })
 	// A full disk, a quota, a folder that takes no new file.
-	for _, why := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EACCES, syscall.EROFS} {
+	for _, why := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EACCES, syscall.EPERM, syscall.EROFS} {
 		openFile = func(path string, _ int, _ os.FileMode) (*os.File, error) {
 			return nil, &os.PathError{Op: "open", Path: path, Err: why}
 		}
@@ -148,6 +148,21 @@ func TestWhereNoLockFileCanBeMadeAServerIsAlone(t *testing.T) {
 		}
 		if _, err := Take(root); err == nil {
 			t.Errorf("%v: took a place beside a lock it cannot open", why)
+		}
+	}
+}
+
+// A passing error making the first lock file stops the start: unlocked, the
+// server would share the place with the next one.
+func TestAPassingErrorStopsTheStart(t *testing.T) {
+	open := openFile
+	t.Cleanup(func() { openFile = open })
+	for _, why := range []error{syscall.EIO, syscall.ESTALE, syscall.EMFILE} {
+		openFile = func(path string, _ int, _ os.FileMode) (*os.File, error) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: why}
+		}
+		if _, err := Take(t.TempDir()); !errors.Is(err, why) {
+			t.Errorf("%v: err = %v", why, err)
 		}
 	}
 }

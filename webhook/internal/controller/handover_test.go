@@ -808,3 +808,36 @@ func TestALoadLeavesWhatIsBeingWrittenOrGone(t *testing.T) {
 		t.Errorf("the file being written is gone: %v", err)
 	}
 }
+
+// A held file that cannot be removed once done is not read and sent again.
+func TestAHeldFileThatCannotBeRemovedIsNotReadAgain(t *testing.T) {
+	h := newHeld(t.TempDir())
+	j := testJob(1, time.Now())
+	// A folder with a file in it cannot be removed, by root either.
+	if err := os.MkdirAll(filepath.Join(h.dir, heldName(j), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.reserve(heldName(j))
+	h.done(j)
+	if h.reserve(heldName(j)) {
+		t.Error("forgotten")
+	}
+}
+
+// A held folder that is a link is taken over, and the link stays.
+func TestALinkedHeldFolderStays(t *testing.T) {
+	target, dir := t.TempDir(), filepath.Join(t.TempDir(), "held")
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newHeld(dir).put(testJob(1, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := takeHeld(newHeld(t.TempDir()), dir)
+	if err != nil || !slices.Equal(ids(jobs), []int64{1}) {
+		t.Fatalf("took over %v, %v", ids(jobs), err)
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the link is gone: %v", err)
+	}
+}

@@ -166,12 +166,11 @@ func takeHeld(into *held, dir string) ([]job, error) {
 		}
 		out = append(out, j)
 	}
-	// Only once all is out of it: a link to a folder is removed however full.
-	err = errors.Join(errs...)
-	if err == nil {
+	// Only a folder, which goes only once empty: a link to one is kept.
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
 		_ = os.Remove(dir)
 	}
-	return out, err
+	return out, errors.Join(errs...)
 }
 
 // takeQueued holds every job of the queue in a place's folder, until ctx ends,

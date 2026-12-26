@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -92,7 +93,7 @@ func Take(root string) (*Slot, error) {
 				zlog.Info().Str("folder", s.Dir()).Msg("[webhook] other servers run on the storage folder: this one has a folder of its own in it")
 			}
 			return s, nil
-		case n == 1 && !exists(lock):
+		case n == 1 && takesNoFile(err) && !exists(lock):
 			// There is no lock file and none can be made, on a full disk or in
 			// a folder that takes no new file: no server holds it, and one that
 			// started here without locks must start still.
@@ -104,6 +105,18 @@ func Take(root string) (*Slot, error) {
 		}
 	}
 	return nil, fmt.Errorf("%d servers hold a place in %s already", limit, root)
+}
+
+// takesNoFile is whether err says the folder takes no new file, a full disk or
+// a folder that is not to be written. A passing error says nothing of it, and
+// stops the start instead: another server may lock the place right after.
+func takesNoFile(err error) bool {
+	for _, lasting := range []error{syscall.ENOSPC, syscall.EDQUOT, syscall.EACCES, syscall.EPERM, syscall.EROFS} {
+		if errors.Is(err, lasting) {
+			return true
+		}
+	}
+	return false
 }
 
 // alone is the first place, unlocked: the only one a server then looks at.
