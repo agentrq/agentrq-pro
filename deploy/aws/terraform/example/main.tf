@@ -31,6 +31,8 @@ module "agentrq" {
   admin_email    = "admin@example.com"
   image          = "docker.io/agentrq/agentrq-rp-pro:latest"
   rp_licence_key = var.rp_licence_key
+  # true for a new deployment; an existing one: docs/SIGN-IN-UPGRADE.md first.
+  sign_in_enabled = true
 
   vpc_id             = "vpc-0123456789abcdef0"
   public_subnet_ids  = ["subnet-0aaaaaaaaaaaaaaa1", "subnet-0aaaaaaaaaaaaaaa2"]

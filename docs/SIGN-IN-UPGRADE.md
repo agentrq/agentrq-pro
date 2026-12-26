@@ -1,0 +1,263 @@
+<!--
+Copyright 2026 Contextual, Inc. https://agentrq.com
+This notice may not be modified or removed.
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+-->
+
+# Upgrading to the new sign-in
+
+In the releases that have it, the **Sign-in** add-on (the **Authn** block on
+the admin config page) signs people in with Google, GitHub and your OAuth2 or
+OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
+it on moves everyone's account into the add-on. It happens by itself, at the
+first start with the add-on on. Read this before that start. A later release
+removes AgentRQ's own sign-in with providers, so a server whose people use one
+needs the add-on by then.
+
+It is on when either is true:
+
+- `AGENTRQ_AUTHN_ENABLED=true` is set. It turns the add-on on at every start,
+  even over a block saved as off.
+- The variable is not set, and an admin has turned **Enabled** on in the
+  Authn block.
+
+`deploy/setup.sh` and the AWS templates set the variable for a new server.
+An existing server is left as it is until you say so.
+
+## Nothing changes at your provider
+
+**Nobody edits anything at Google, GitHub or your OIDC provider.**
+
+- The callback URLs are the same: `/api/v1/auth/google/callback`,
+  `/api/v1/auth/github/callback` and `/api/v1/auth/oauth2/<id>/callback`.
+- The settings keep their names, and so do the env vars
+  (`AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` and the rest). The add-on
+  takes the providers over from the Auth block by itself.
+- People keep their accounts, workspaces and sessions.
+
+One thing is refused now: a token or userinfo address that answers with a
+redirect from `https` to plain `http` (localhost aside). If yours does, set
+the `https` address it should use in the provider's settings on your server.
+
+## Before you start
+
+**1. A license key.** The add-on runs with any valid AgentRQ Pro license key,
+on a server under a licensed edition (`polyform-noncommercial` or
+`commercial`). See the admin's License tab. **Turned on without one, only
+root can sign in**, and no account is moved. Root signs in with the root
+access token while **Root login enabled** is on in the Auth block; the admin
+pages, at `/admin/login`, take the token either way.
+
+**2. Note the version you run**, in case you go back:
+
+```sh
+# The deploy kit: the image tag, such as 0.4.11-rp0.6.5
+sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' agentrq-app-1
+
+# The agentrq-pro image: the image tag, such as v0.4.11-491d8a0
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}-{{printf "%.7s" (index .Config.Labels "com.agentrq.agentrq.revision")}}' agentrq
+```
+
+**3. Back up the database.** Keep the server's secrets with the backup:
+without `WORKSPACE_TOKEN_KEY` the database cannot be read.
+
+```sh
+# The deploy kit, with the database on this server (with a standby: on the leader)
+sudo sh -c 'umask 077; docker compose --project-directory /srv/agentrq-rp-pro/deploy exec -T postgres pg_dump -U agentrq -Fc agentrq >/srv/agentrq-rp-pro/before-sign-in-$(date +%F-%H%M).dump'
+
+# AWS
+aws rds create-db-snapshot --db-instance-identifier <instance> --db-snapshot-identifier agentrq-before-sign-in
+aws rds wait db-snapshot-available --db-snapshot-identifier agentrq-before-sign-in
+
+# agentrq-pro on SQLite: stop it, then copy its storage
+docker stop agentrq && sudo cp -a _storage _storage.before-sign-in
+```
+
+With an external Postgres, take a snapshot or a `pg_dump` of it.
+
+## Stop every older instance
+
+**No instance of an older version may run while the new one starts, or after.**
+An older one goes on writing accounts where the new one no longer looks, and
+can give a person a second, empty account.
+
+This includes **a rolling deploy of a single server**, which starts the new
+instance before it stops the old one. Stop first, then start:
+
+- `docker`: `docker stop` the old container before `docker run`.
+- The deploy kit: `docker compose` stops the old container before it starts
+  the new one. A standby runs no agentrq-pro.
+- The AWS templates: the service stops the old task before it starts the new
+  one.
+- Kubernetes: the `Recreate` strategy, not `RollingUpdate`.
+- [Cluster mode](CLUSTER-MODE.md): stop all instances, start one, wait until
+  it serves, then start the others.
+
+## Turn it on
+
+Do one of these, after the backup.
+
+**The deploy kit**, from the new kit's folder:
+
+```sh
+sudo ./setup.sh --yes --no-upgrade --sign-in yes
+sudo agentrq-rp-pro update     # pulls the new version, if it is not there yet
+```
+
+A server set up with `--image` naming one version: add `--image` with the new
+one to the first command.
+
+Run without `--sign-in`, `setup.sh` leaves an existing server as it is; at a
+terminal, without `--yes`, it asks. With a standby, run the first command on the standby too:
+otherwise a later `promote` starts without the variable, and only root may be
+able to sign in.
+
+**With no internet access:** load the new [offline
+bundle](../deploy/offline/README.md), then
+`sudo ./setup.sh --yes --no-upgrade --sign-in yes --image docker.io/agentrq/agentrq-rp-pro:<version>`.
+
+**The `agentrq-pro` image**: add `AGENTRQ_AUTHN_ENABLED=true` to `.env`, then
+pull the new image, stop and remove the old container, and run the new one as
+before.
+
+**AWS**: deploy the new release's template or module with
+`SignInEnabled=true` (CloudFormation) or `sign_in_enabled = true`
+(Terraform), and the new image, in one deploy. Neither has a default, so a
+deployment from an earlier template is never turned on unasked: `false` keeps
+it as it is.
+
+**The admin page**: turn on **Enabled** in the Authn block, then restart the
+new version.
+
+## What happens at the first start
+
+Before it answers any request, the server:
+
+1. Moves root's account to id 1, if it has another one and no earlier upgrade
+   has done it.
+2. Takes the providers over from the Auth block into the Authn block.
+3. Moves every account but root's from the `users` table to
+   `addon_authn_users`, with the same ids, compares them row by row, and drops
+   `users`. This is one transaction: on any difference nothing is moved, the
+   server does not start, and the log says why.
+4. Gives everyone an organization of their own, named Personal, on the Free
+   plan, and counts them. If any account would be left without one, the server
+   does not start, and the log says why. **The accounts are moved by then**:
+   see [Going back](#going-back) before you start an older version.
+
+A later start moves nothing. It only makes an organization for an account
+that has none.
+
+## How long it can take
+
+The server answers nothing until the first start is done. The work grows with
+the number of accounts: seconds on a small server, longer on a large one. To
+know yours in advance, time it on a copy of the server that cannot reach your
+mail, webhooks or agents.
+
+Don't stop it. A start stopped during the move has moved nothing, and the next
+one does it again. On AWS, ECS stops a task that is not healthy after about two
+and a half minutes, and after several such tries rolls back to the earlier
+task definition.
+
+## Check it worked
+
+The log (`sudo agentrq-rp-pro logs app`, `docker logs agentrq`, or the
+CloudWatch log group) has, in order:
+
+```
+[authn] licensed
+[authn] moved the accounts to addon_authn_users and dropped the users table
+[authn] every account has its Personal organization
+```
+
+The second is there once, and says how many accounts it moved and how long it
+took. The third says how many organizations there are and how many it made.
+Then:
+
+- The login page shows the same provider buttons as before.
+- Someone already signed in still is. Signing in again reaches the same
+  account and workspaces.
+- **Settings**, **Organization** shows Personal.
+
+## If it does not start, or only root can sign in
+
+- **The log says `only root can sign in`:** the license does not cover the
+  server (see [Before you start](#before-you-start)), and the line before says
+  why. No account was moved. Set the key and restart.
+- **It stopped before the log says the accounts moved:** nothing was moved.
+  Fix what the log says and start again, or go back to the older version.
+- **It stopped after that:** fix what the log says and start the new version
+  again, or go back as below. **Do not start the older version as it is**: it
+  finds no accounts and makes new, empty ones.
+- **AWS rolled back to the older task after the accounts moved:** stop it at
+  once (`aws ecs update-service --cluster <cluster> --service <service>
+  --desired-count 0`), then deploy the new version again or go back as below.
+- **An older version has run since the move**, and the new one says people
+  have accounts in both tables: restore the backup.
+
+## Going back
+
+Going back to an older version takes **one start of the new version with
+`AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`**, which puts the accounts back where
+the older one reads them, then ends. It serves nothing, and needs no license
+key. Everything done since the upgrade is kept.
+
+**Remove the variable again.** While it is set, every start ends there and the
+server never comes up.
+
+Stop every instance first. Then:
+
+**The deploy kit** (with the older version's image tag):
+
+```sh
+cd /srv/agentrq-rp-pro/deploy
+sudo docker compose stop app cert
+sudo docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app
+# The log ends: "put the accounts back in the users table". Then, from the kit's folder:
+sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>
+```
+
+The variable is given to that one run only, so there is nothing to remove.
+
+**The `agentrq-pro` image**:
+
+```sh
+docker stop agentrq && docker rm agentrq
+docker run --rm --env-file .env -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true \
+  -v ./_storage:/_storage agentrq/agentrq-pro:<new version>
+```
+
+Add the network and other flags you run the server with.
+
+Then take `AGENTRQ_AUTHN_ENABLED=true` out of `.env` and run the older image
+as before.
+
+**AWS**:
+
+1. Set the service's desired count to 0.
+2. Make a revision of its task definition with the entry point `/agentrq`, no
+   health check, and `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added. Run one task
+   of it on the service's subnets and security group, and check its log.
+3. Deploy the older image with `SignInEnabled=false` or
+   `sign_in_enabled = false`, and set the desired count back to 1.
+
+Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too: a version
+without the add-on ignores it, but the next upgrade would move the accounts
+before you are ready.
+
+### Or restore the backup
+
+This loses everything done since the backup. For the deploy kit:
+
+```sh
+cd /srv/agentrq-rp-pro/deploy
+sudo docker compose stop app cert
+sudo docker compose exec -T postgres dropdb -U agentrq --maintenance-db=postgres --force agentrq
+sudo docker compose exec -T postgres createdb -U agentrq --maintenance-db=postgres agentrq
+sudo sh -c 'docker compose exec -T postgres pg_restore -U agentrq -d agentrq --exit-on-error </srv/agentrq-rp-pro/<backup>.dump'
+sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>  # from the kit's folder
+```
+
+On AWS, restore the snapshot to a new instance and point the server at it. On
+SQLite, put the copy of `_storage` back.

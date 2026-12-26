@@ -55,6 +55,12 @@ In this order, and it stops at the first that fails, loading nothing:
 Then give the deploy kit that image: `setup.sh --image
 docker.io/agentrq/agentrq-rp-pro:<version>`.
 
+**Upgrading a server to the new sign-in:** back up the database, load the new
+bundle, then `setup.sh --sign-in yes --image
+docker.io/agentrq/agentrq-rp-pro:<version>`. A server set up before keeps its
+settings until it is told `--sign-in yes`; a new one has it on. Read the
+[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first.
+
 `--check-only` does 1 and 2 and loads nothing: for checking a bundle where it
 is received, before it is carried across. To read `install.sh` before running
 it, check the signature and `SHA256SUMS` by hand first:

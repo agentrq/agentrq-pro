@@ -509,6 +509,8 @@ locals {
     { name = "AGENTRQ_HOOKS_STORAGE", value = "s3" },
     ], local.pro_licensed ? [
     { name = "AGENTRQ_LICENSE_EDITION", value = var.pro_licence_edition },
+    ] : [], var.sign_in_enabled ? [
+    { name = "AGENTRQ_AUTHN_ENABLED", value = "true" },
   ] : [])
 
   container_secrets = concat(

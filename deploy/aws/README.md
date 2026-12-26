@@ -81,6 +81,7 @@ aws cloudformation deploy \
     Domain=agentrq.example.com AdminEmail=admin@example.com \
     Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
     RpLicenseKey="$(cat agentrq-rp.key)" \
+    SignInEnabled=true \
     VpcId=vpc-... PublicSubnetIds=subnet-a,subnet-b PrivateSubnetIds=subnet-c,subnet-d \
     HostedZoneId=Z...
 ```
@@ -98,6 +99,8 @@ module "agentrq" {
   admin_email    = "admin@example.com"
   image          = "docker.io/agentrq/agentrq-rp-pro@sha256:<digest>"
   rp_licence_key = var.rp_licence_key # ephemeral
+
+  sign_in_enabled = true # an existing deployment: read "Updating" first
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]
@@ -131,6 +134,16 @@ Keep the state in an encrypted backend all the same.
 Set the new image digest and deploy (the `Image` parameter, or `image`).
 ECS stops the old task and starts the new one; if the new one never becomes
 healthy, it rolls back. A task's logs are in the log group the stack names.
+
+**From a template or module without the sign-in setting:** `SignInEnabled`
+(`sign_in_enabled`) has no default, so the update asks for it. `false` keeps
+the deployment as it is. `true` turns on agentrq-pro's sign-in add-on, whose
+first start moves every account: take an RDS snapshot and read the
+[upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. It needs agentrq-pro's
+license key (`ProLicenseKey`, `pro_licence_key`, or one set on the admin's
+License tab): without one, only root can sign in. **ECS rolls back a new task
+that does not become healthy, and an older image must not run once the
+accounts have moved**: watch that deployment.
 
 ## For an audit
 

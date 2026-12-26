@@ -71,6 +71,22 @@ sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.
 Run setup.sh again to change an answer. Your earlier answers and the
 secrets it made are kept, on the volume.
 
+## The new sign-in
+
+A new server is set up with `AGENTRQ_AUTHN_ENABLED=true`, which turns on
+agentrq-pro's [sign-in add-on](../docs/SIGN-IN-UPGRADE.md) at every start, in
+the releases that have it. **It needs a license key** (`--pro-licence-key-file`,
+or the admin's License tab, then a restart): without one, only root can sign
+in. `--sign-in no` leaves it to the admin page.
+
+**A server set up before is left as it is.** Its first start with the add-on
+moves every account, so back up the database first and read the
+[upgrade guide](../docs/SIGN-IN-UPGRADE.md), then:
+
+```sh
+sudo ./setup.sh --yes --no-upgrade --sign-in yes
+```
+
 ## A hot standby
 
 On the leader, name the follower's private address and the leader's own:
