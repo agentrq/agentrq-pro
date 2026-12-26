@@ -450,6 +450,10 @@ refuses "tuning neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x14
 refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETUP" --yes
 
 echo
+# sudo can read the lines pasted after it, and they are then never run: a block
+# in the upgrade guide holds one sudo line, or one command with them all inside.
+check "upgrade guide: no block of two sudo lines" awk '/^```/{n = 0} /^sudo /{if (++n > 1) bad = 1} END{exit bad}' "$HERE/../docs/SIGN-IN-UPGRADE.md"
+
 if [ "$fails" -gt 0 ]; then
 	echo "render-test: $fails failed"
 	exit 1
