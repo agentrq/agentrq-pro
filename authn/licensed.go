@@ -28,12 +28,14 @@ var (
 // genuine key does, so a server licensed through one of them needs no other.
 var keyBlocks = []string{"teams", "projects", "webhooks"}
 
-// licensed is nil when a license covers the add-on, and logs the license;
-// otherwise it is addon.ErrNotLicensed, with the reason, and the server starts
+// licensed has no error when a license covers the add-on, and logs it; ended
+// is then whether that license is in its days of grace, as no other covers it.
+// Otherwise it is addon.ErrNotLicensed, with the reason, and the server starts
 // without the add-on, letting only root in. The server's key is tried first,
 // then the other add-ons' own.
-func licensed(h addon.Host) error {
+func licensed(h addon.Host) (ended bool, err error) {
 	var errs []error
+	var last license.License
 	for _, key := range keys(h) {
 		l, err := cover(h.LicenseEdition, key, h.LicenseNames, now())
 		if err != nil {
@@ -41,26 +43,32 @@ func licensed(h addon.Host) error {
 			continue
 		}
 		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
-			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).Str("public_key", license.PublicKey()).
-				Msg("[authn] the license key has ended: renew it, or only root can sign in from the first start after its grace")
-			return nil
+			if last.ExpiresAt.Before(l.ExpiresAt) {
+				last = l
+			}
+			continue
 		}
 		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type).Str("public_key", license.PublicKey())
 		if !l.ExpiresAt.IsZero() {
 			ev = ev.Time("until", l.ExpiresAt)
 		}
 		ev.Msg("[authn] licensed")
-		return nil
+		return false, nil
+	}
+	if !last.ExpiresAt.IsZero() {
+		zlog.Warn().Str("server", last.ServerName).Time("ended", last.ExpiresAt).Time("off after", last.ExpiresAt.Add(license.Grace)).Str("public_key", license.PublicKey()).
+			Msg("[authn] the license key has ended: renew it, or only root can sign in from the first start after its grace")
+		return true, nil
 	}
 	if len(errs) == 0 {
 		errs = append(errs, license.ErrNoKey)
 	}
-	err := errors.Join(errs...)
+	err = errors.Join(errs...)
 	if errors.Is(err, license.ErrNotThisServer) {
 		zlog.Warn().Err(err).Strs("accepted", h.LicenseNames).
 			Msg("[authn] off: the license key names another server; a key must name one of the names this server's own license accepts")
 	}
-	return fmt.Errorf("authn: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
+	return false, fmt.Errorf("authn: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
 }
 
 // keys are the license keys the server has, in the order they are tried, each

@@ -69,6 +69,10 @@
   constants, as `Host.Users` may not know root by then.
 - **The restore drops `addon_authn_users`**: a new instance left running then
   fails, rather than going on with accounts the older release no longer sees.
+- **A license in its days of grace moves nothing**: the server would be left
+  with the accounts where it can't use them a few days later. One that has
+  moved goes on through them, and may still drop an older release's empty
+  `users`.
 - **The restore comes before the config and the license are read**: a server
   must be able to go back without either.
 

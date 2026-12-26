@@ -53,11 +53,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, err
 	}
-	if err := licensed(h); err != nil {
-		return addon.Parts{}, err
+	ended, err := licensed(h)
+	if err != nil {
+		return addon.Parts{}, sayWayBack(h, err)
 	}
 	// Before anything asks for an account, and only once it is sure to run.
-	if err := takeAccounts(h); err != nil {
+	if err := takeAccounts(h, ended); err != nil {
 		return addon.Parts{}, err
 	}
 	people := accounts{account: h.SignIn.Account, users: h.Users}

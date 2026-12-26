@@ -109,16 +109,15 @@ func (s *site) addRoot(id int64) {
 }
 
 // organizations are who has which organization, "membership:account:role:
-// organization" by membership, and how many organizations there are.
+// organization" by membership, and how many organizations there are. In one
+// query, as an account may be deleted meanwhile.
 func (s *site) organizations() []string {
 	s.t.Helper()
 	var rows []string
-	// One statement: an account's rows are deleted in the background, and
-	// between two reads would be half gone.
 	must(s.t, s.DB().Raw(`SELECT line FROM (
-		SELECT 0 AS part, id, CONCAT(id, ':', user_id, ':', role, ':', organization_id) AS line FROM addon_authn_members
-		UNION ALL SELECT 1, 0, CONCAT(COUNT(*), '') FROM addon_authn_organizations WHERE name = 'Personal' AND plan = 1
-	) AS found ORDER BY part, id`).Scan(&rows).Error)
+	SELECT 0 AS last, id, CONCAT(id, ':', user_id, ':', role, ':', organization_id) AS line FROM addon_authn_members
+	UNION ALL SELECT 1, 0, CONCAT(COUNT(*), '') FROM addon_authn_organizations WHERE name = 'Personal' AND plan = 1
+) AS both_tables ORDER BY last, id`).Scan(&rows).Error)
 	return rows
 }
 

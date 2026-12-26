@@ -34,18 +34,41 @@ func CheckNew(tx *gorm.DB, id int64) error {
 	if id == addon.RootAccountID {
 		return nil
 	}
-	has := func(q *gorm.DB) (bool, error) {
-		var ids []int64
-		err := q.Limit(1).Pluck("id", &ids).Error
-		return len(ids) > 0, err
-	}
-	if itself, err := has(tx.Model(&model.Account{}).Where("id = ?", id)); err != nil || itself {
+	if itself, err := HasAccounts(tx.Where("id = ?", id)); err != nil || itself {
 		return err
 	}
-	if others, err := has(tx.Model(&model.Account{})); err != nil || !others {
+	if others, err := HasAccounts(tx); err != nil || !others {
 		return err
 	}
 	return ErrAccountsElsewhere
+}
+
+// HaveMoved is whether the accounts are where only the add-on finds them: some
+// are in its table, or the server's is gone, as where only root had one.
+// ErrBothTables when people have accounts in both.
+func HaveMoved(db *gorm.DB) (bool, error) {
+	there, err := hasTable(db, addon.AccountsTable)
+	if err != nil || !there {
+		return err == nil, err
+	}
+	moved, err := HasAccounts(db)
+	if err != nil || !moved {
+		return false, err
+	}
+	var people int64
+	err = db.Table(addon.AccountsTable).Where("id <> ? AND email <> ?", addon.RootAccountID, RootEmail).Count(&people).Error
+	if people > 0 {
+		err = bothTables(db, people)
+	}
+	return err == nil, err
+}
+
+// HasAccounts is whether the add-on's table has an account that q finds: any,
+// once the accounts have moved there.
+func HasAccounts(q *gorm.DB) (bool, error) {
+	var ids []int64
+	err := q.Model(&model.Account{}).Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
 }
 
 func active(db *gorm.DB) *gorm.DB {

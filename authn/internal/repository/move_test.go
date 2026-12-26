@@ -7,6 +7,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -211,6 +212,62 @@ func TestAnOlderReleaseRan(t *testing.T) {
 	})
 }
 
+// A mover that may not move changes nothing, but still drops what an older
+// release left beside accounts moved before.
+func TestARefusedMove(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.fillUsers(3)
+		before, m := s.tables(), s.mover()
+		m.Refuse = errors.New("not today")
+		if got, err := m.Take(); got != (Moved{}) || !errors.Is(err, m.Refuse) || s.tables() != before {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		_, err := s.mover().Take()
+		s.must(err)
+		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		for _, want := range []Moved{{DroppedEmpty: true}, {}} {
+			if got, err := m.Take(); got != want || err != nil {
+				t.Errorf("%+v, %v, want %+v", got, err, want)
+			}
+		}
+	})
+}
+
+// A view an operator made under the old name, for reports of their own, is not
+// the server's table.
+func TestAViewNamedUsersIsNoTable(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.fillUsers(0)
+		if moved, err := HaveMoved(s.db); moved || err != nil {
+			t.Errorf("before: moved %v, %v", moved, err)
+		}
+		_, err := s.mover().Take()
+		s.must(err)
+		s.must(s.db.Exec("CREATE VIEW users AS SELECT * FROM addon_authn_users").Error)
+		if m, err := s.mover().Take(); err != nil || m != (Moved{}) {
+			t.Errorf("the next start: %+v, %v", m, err)
+		}
+		if moved, err := HaveMoved(s.db); !moved || err != nil {
+			t.Errorf("moved %v, %v", moved, err)
+		}
+		before := s.dump(model.AccountsTable)
+		if _, err := s.mover().GiveBack(); !errors.Is(err, ErrInUse) || !strings.HasSuffix(err.Error(), "users, by: view users") || s.dump(model.AccountsTable) != before {
+			t.Errorf("put back: %v", err)
+		}
+		// An older release's, with root alone and then with somebody else.
+		s.must(s.db.Exec("DROP VIEW users").Error)
+		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		s.must(s.db.Exec("INSERT INTO users (id, email) VALUES (500, ?)", RootEmail).Error)
+		if moved, err := HaveMoved(s.db); !moved || err != nil {
+			t.Errorf("beside root's: moved %v, %v", moved, err)
+		}
+		s.must(s.db.Exec("INSERT INTO users (id, email) VALUES (501, 'a@example.com')").Error)
+		if _, err := HaveMoved(s.db); !errors.Is(err, ErrBothTables) {
+			t.Errorf("beside somebody's: %v", err)
+		}
+	})
+}
+
 // readmeSQL is the nth SQL block of the README.
 func (s *store) readmeSQL(nth int) string {
 	s.t.Helper()
@@ -359,22 +416,44 @@ func TestAColumnNobodyKnowsStopsTheMove(t *testing.T) {
 // What an operator made on a table is neither dropped with it nor left broken,
 // on either way, and is named.
 func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
-	made := func(s *store, table string) map[string][2]string {
-		trigger := [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " BEGIN SELECT 1; END", "DROP TRIGGER audit"}
-		if s.db.Name() == "postgres" {
-			s.must(s.db.Exec("CREATE OR REPLACE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$").Error)
-			trigger = [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " FOR EACH ROW EXECUTE FUNCTION nothing()", "DROP TRIGGER audit ON " + table}
-		}
+	common := func(table string, trigger [2]string) map[string][2]string {
 		return map[string][2]string{
 			"view people":   {"CREATE VIEW people AS SELECT id FROM " + strings.ToUpper(table), "DROP VIEW people"},
 			"table badges":  {"CREATE TABLE badges (id BIGINT PRIMARY KEY, user_id BIGINT REFERENCES " + table + "(id) ON DELETE CASCADE)", "DROP TABLE badges"},
 			"trigger audit": trigger,
 		}
 	}
+	made := func(s *store, table string) map[string][2]string {
+		trigger := [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " BEGIN SELECT 1; END", "DROP TRIGGER audit"}
+		if s.db.Name() == "postgres" {
+			s.must(s.db.Exec("CREATE OR REPLACE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$").Error)
+			trigger = [2]string{"CREATE TRIGGER audit AFTER UPDATE ON " + table + " FOR EACH ROW EXECUTE FUNCTION nothing()", "DROP TRIGGER audit ON " + table}
+		}
+		if s.db.Name() == "postgres" {
+			all := map[string][2]string{
+				"policy own on " + table:                                 {"CREATE POLICY own ON " + table + " USING (true)", "DROP POLICY own ON " + table},
+				"policy p on addon_authn_organizations":                  {"CREATE POLICY p ON addon_authn_organizations USING (id IN (SELECT id FROM " + table + "))", "DROP POLICY p ON addon_authn_organizations"},
+				"function maker(" + table + ") depends on type " + table: {"CREATE FUNCTION maker(" + table + ") RETURNS int LANGUAGE sql AS 'SELECT 1'", "DROP FUNCTION maker(" + table + ")"},
+				"rule log on " + table:                                   {"CREATE RULE log AS ON DELETE TO " + table + " DO ALSO NOTHING", "DROP RULE log ON " + table},
+				"publication pub":                                        {"CREATE PUBLICATION pub FOR TABLE " + table, "DROP PUBLICATION pub"},
+			}
+			maps.Copy(all, common(table, trigger))
+			return all
+		}
+		all := common(table, trigger)
+		all["view theirs"] = [2]string{"CREATE VIEW theirs AS SELECT of_their_own(email) FROM " + table, "DROP VIEW theirs"}
+		all["table search"] = [2]string{"CREATE VIRTUAL TABLE search USING fts5(email, content='" + table + "', content_rowid='id')", "DROP TABLE search"}
+		all["trigger both, view both_too"] = [2]string{"CREATE TRIGGER both AFTER INSERT ON addon_authn_members BEGIN DELETE FROM " + table + "; END; CREATE VIEW both_too AS SELECT id FROM " + table, "DROP TRIGGER both; DROP VIEW both_too"}
+		all["trigger far"] = [2]string{"CREATE TRIGGER far AFTER INSERT ON addon_authn_members BEGIN UPDATE OR IGNORE " + table + " SET name = 'x'; END", "DROP TRIGGER far"}
+		return all
+	}
 	onEach(t, func(t *testing.T, s *store) {
 		s.fillUsers(0)
 		// Not on the table, so in nobody's way.
-		s.must(s.db.Exec("CREATE VIEW elsewhere AS SELECT 1 AS all_users").Error)
+		s.must(s.db.Exec("CREATE VIEW elsewhere AS SELECT 1 AS users, 2 AS addon_authn_users").Error)
+		if s.db.Name() == "sqlite" {
+			s.must(s.db.Exec("CREATE VIEW broken AS SELECT * FROM nowhere").Error)
+		}
 		for _, way := range []struct {
 			table string
 			move  func() (Moved, error)
@@ -390,7 +469,7 @@ func TestWhatUsesTheTableStopsTheMove(t *testing.T) {
 				}
 				s.must(s.db.Exec(q[1]).Error)
 			}
-			if m, err := way.move(); err != nil || !m.Done || len(all) != 3 {
+			if m, err := way.move(); err != nil || !m.Done || len(all) < 3 {
 				t.Fatalf("without them: %+v, %v", m, err)
 			}
 		}
