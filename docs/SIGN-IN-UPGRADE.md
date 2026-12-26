@@ -6,8 +6,8 @@ SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 # Upgrading to the new sign-in
 
-In the releases that have it, the **Sign-in** add-on (the **Authn** block on
-the admin config page) signs people in with Google, GitHub and your OAuth2 or
+From agentrq-pro v0.5.0, which runs on agentrq v0.29.0, the **Sign-in** add-on
+(the **Authn** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
 OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
 it on moves everyone's account into the add-on. It happens by itself, at the
 first start with the add-on on. Read this before that start. A later release
@@ -23,6 +23,14 @@ It is on when either is true:
 
 `deploy/setup.sh` and the AWS templates set the variable for a new server.
 An existing server is left as it is until you say so.
+
+## If you leave the add-on off
+
+v0.5.0 still moves root's account to id 1 at its first start, if it has another
+one. So for this server too: [back up the database](#before-you-start), [stop
+every older instance](#stop-every-older-instance), and on the way back expect
+what [root meets on an older version](#after-going-back). Nothing else moves,
+so going back needs no restore start: run the older version.
 
 ## Nothing changes at your provider
 
@@ -113,13 +121,14 @@ instance before it stops the old one. Stop first, then start:
 
 ## Turn it on
 
-Do one of these, after the backup.
+Do one of these, after the backup. Choose a moment between scheduled tasks: one
+that comes due while the server is stopped is skipped, not run later.
 
-**The deploy kit**, from the new kit's folder:
+**The deploy kit**, from the new kit's folder (the `deploy/` folder of this
+repository at the v0.5.0 tag):
 
 ```sh
-sudo ./setup.sh --yes --no-upgrade --sign-in yes
-sudo agentrq-rp-pro update     # pulls the new version, if it is not there yet
+sudo ./setup.sh --yes --no-upgrade --sign-in yes && sudo agentrq-rp-pro update  # update pulls the new version, if it is not there yet
 ```
 
 A server set up with `--image` naming one version: add `--image` with the new
@@ -142,7 +151,7 @@ before.
 image**: if that first start failed, ECS would bring the older image back by
 itself, after the accounts may have moved.
 
-1. Deploy the new release's template or module, and the new image, with
+1. Deploy v0.5.0's template or module, and its image, with
    `SignInEnabled=false` (CloudFormation) or `sign_in_enabled = false`
    (Terraform). Wait until the service is steady.
 2. Take the RDS snapshot, then deploy again with `true`.
@@ -186,8 +195,14 @@ after several such tries rolls back to the earlier task definition.
 
 ## Check it worked
 
-The log (`sudo agentrq-rp-pro logs app`, `docker logs agentrq`, or the
-CloudWatch log group) has, in order:
+Read the log: `docker logs agentrq`, the CloudWatch log group, or for the
+deploy kit the whole log, as `agentrq-rp-pro logs` shows only its last lines:
+
+```sh
+sudo sh -c 'cd /srv/agentrq-rp-pro/deploy && docker compose logs --no-log-prefix app' | grep -F '[authn]'
+```
+
+It has, in order:
 
 ```
 [authn] licensed
@@ -197,22 +212,30 @@ CloudWatch log group) has, in order:
 
 The second is there once, and says how many accounts it moved and how long it
 took. The third says how many organizations there are and how many it made.
-Then:
+A container that was replaced since the first start, as `update` can do, took
+its log with it: the second line is then gone. Then:
 
 - The login page shows the same provider buttons as before.
 - Someone already signed in still is. Signing in again reaches the same
   account and workspaces.
 - **Settings**, **Organization** shows Personal.
 
+Nobody has to sign in again. MCP clients are back within seconds, and
+`agentrqd` within about a minute. A workspace page left open can show "Failed
+to fetch workspace" until it is reloaded.
+
 ## If it does not start, or only root can sign in
 
 - **The log says `only root can sign in`:** the license does not cover the
-  server (see [Before you start](#before-you-start)), and the line before says
+  server (see [Before you start](#before-you-start)), and a line above it says
   why. Set the key and restart. If this is the first start, no account was
   moved; if the license ended after the move, see the [sign-in add-on's
   README](../authn/README.md).
 - **It stopped before the log says the accounts moved:** nothing was moved.
   Fix what the log says and start again, or go back to the older version.
+- **On Postgres, something else has the `users` table open**, such as a dump
+  still running: the start stops after a minute, and the log says how to find
+  it.
 - **It stopped after that:** fix what the log says and start the new version
   again, or go back as below. **Do not start the older version as it is**: it
   finds no accounts and makes new, empty ones.
@@ -229,10 +252,8 @@ Then:
 Going back to an older version takes **one start of the new version with
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`**, which puts the accounts back where
 the older one reads them, then ends. It serves nothing, and needs no license
-key. Everything done since the upgrade is kept. On the older version, **root
-signs in again, and connects its agents and MCP clients again**: its sessions
-and tokens from before the upgrade no longer match there. Everyone else's go on
-working.
+key. Everything done since the upgrade is kept. Read [what root meets
+there](#after-going-back) before you start.
 
 **Remove the variable again.** While it is set, every start ends there and the
 server never comes up.
@@ -246,7 +267,12 @@ status 0; on any other, nothing has changed, and the log says why. Then:
 cd /srv/agentrq-rp-pro/deploy
 sudo docker compose stop app cert
 sudo docker compose run --rm --no-deps -e AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true --entrypoint /agentrq app
-# The log ends: "put the accounts back in the users table". Then, from the kit's folder:
+```
+
+The log ends: "put the accounts back in the users table". Then, from the kit's
+folder:
+
+```sh
 sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>
 ```
 
@@ -286,21 +312,42 @@ add-on was turned on on the admin page, turn **Enabled** off in the Authn block
 before you stop the server. A version without the add-on ignores both, but the
 next upgrade would move the accounts before you are ready.
 
+### After going back
+
+On the older version, **root signs out and in again before doing anything
+else**, or opens a new browser window. A browser still signed in shows an empty
+account, as if everything were gone, and what is made there is not in root's
+account, also after the next upgrade.
+
+**Root also connects its agents and MCP clients again**: its sessions and
+tokens from before the upgrade no longer match there. Everyone else's go on
+working.
+
+After going back and then forward again, start root's agent again on the
+**Machines** page. Its machine reconnects by itself.
+
 ### Or restore the backup
 
 This loses everything done since the backup, and dropping the database cannot
 be undone: use a backup whose command ended without an error. For the deploy
-kit, the first command reads the whole backup: go on only if it prints no
-error.
+kit, paste this as one command. It reads the whole backup first, and stops at
+the first error:
 
 ```sh
+sudo sh -ec '
 cd /srv/agentrq-rp-pro/deploy
-sudo sh -c 'docker compose exec -T postgres pg_restore -f /dev/null </srv/agentrq-rp-pro/<backup>.dump'
-sudo docker compose stop app cert
-sudo docker compose exec -T postgres dropdb -U agentrq --maintenance-db=postgres --force agentrq
-sudo docker compose exec -T postgres createdb -U agentrq --maintenance-db=postgres agentrq
-sudo sh -c 'docker compose exec -T postgres pg_restore -U agentrq -d agentrq --exit-on-error </srv/agentrq-rp-pro/<backup>.dump'
-sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>  # from the kit's folder
+docker compose exec -T postgres pg_restore -f /dev/null </srv/agentrq-rp-pro/<backup>.dump
+docker compose stop app cert
+docker compose exec -T postgres dropdb -U agentrq --maintenance-db=postgres --force --if-exists agentrq </dev/null
+docker compose exec -T postgres createdb -U agentrq --maintenance-db=postgres agentrq </dev/null
+docker compose exec -T postgres pg_restore -U agentrq -d agentrq --exit-on-error </srv/agentrq-rp-pro/<backup>.dump
+echo restored'
+```
+
+Go on only when it has said `restored`. Then, from the kit's folder:
+
+```sh
+sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentrq-rp-pro:<older version>
 ```
 
 With a standby, run the last command there too.
