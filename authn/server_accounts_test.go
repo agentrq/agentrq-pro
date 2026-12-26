@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -34,6 +35,31 @@ func (s *site) hasUsers() bool { return s.DB().Migrator().HasTable(addon.Account
 func (s *site) makeUsers() {
 	s.t.Helper()
 	must(s.t, s.DB().AutoMigrate(&model.ServerAccount{}))
+}
+
+// Releases before v0.28.4 kept no deletions: their users table lacks the two
+// columns of one, and a server that skips every release since still has it so.
+func TestTheAccountsMoveFromBeforeDeletions(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("before", false, func(t *testing.T, s *site) {
+			s.addRoot(1)
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			for _, change := range []string{"DROP INDEX idx_users_deleted_at", "ALTER TABLE users DROP COLUMN deleted_at", "ALTER TABLE users DROP COLUMN cleared_at"} {
+				must(t, s.DB().Exec(change).Error)
+			}
+		})
+		st.start("on", true, func(t *testing.T, s *site) {
+			if s.hasUsers() || !slices.Equal(s.accounts(), []string{ada.email}) {
+				t.Fatalf("the accounts are %v, the users table there: %v", s.accounts(), s.hasUsers())
+			}
+			s.who = ada
+			b := s.browser()
+			b.signIn("google", "")
+			if id := b.me().ID; id != b62(7) {
+				t.Errorf("Ada is %s now", id)
+			}
+		})
+	})
 }
 
 // The first start with the add-on on moves the accounts: a person signs in to
@@ -51,7 +77,7 @@ func TestTheAccountsMove(t *testing.T) {
 		bob := person{email: "bob@example.com", name: "Bob"}
 		st.start("before", false, func(t *testing.T, s *site) {
 			s.addRoot(1)
-			s.AddUser(7, "Ada") // ada@example.com
+			accountidtest.AddUser(t, s.Server, 7, "Ada") // ada@example.com
 		})
 		var bobs string
 		st.start("on", true, func(t *testing.T, s *site) {
@@ -79,8 +105,8 @@ func TestTheAccountsMove(t *testing.T) {
 						t.Errorf("%s is signed in as %s", who.email, id)
 					}
 				}
-				// Who was signed in before stays so, as who they were.
-				if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+				// Nor does a session from before hold: only root's does.
+				if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized {
 					t.Errorf("Ada's open session is answered %d %s", status, body)
 				}
 				if got := s.accounts(); !slices.Equal(got, []string{ada.email, bob.email}) {
@@ -188,7 +214,7 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			s := serve(t, on, func(*addon.Host) { fakeCover(t, map[string]license.License{}) })
 			inLog := slices.ContainsFunc(s.Log(), func(l map[string]any) bool {
 				text, _ := l["error"].(string)
-				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start with the add-on off")
+				return l["level"] == "warn" && strings.Contains(text, restoreEnv+"=true") && strings.Contains(text, "then start a release built on agentrq v0.30.0 or earlier with this add-on off ("+enabledEnv+" unset")
 			})
 			if page := s.adminPage(); !inLog || !strings.Contains(page, restoreEnv+"=true") {
 				t.Errorf("in the log: %v; the admin's page says %s", inLog, page)
@@ -203,7 +229,8 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 			s.forgetBlock()
 		})
 		st.start("off", false, func(t *testing.T, s *site) {
-			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+			// Put back for an older release: this one, off, signs in only root.
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized || !s.hasUsers() {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 			if strings.Contains(s.adminPage(), restoreEnv) {
@@ -314,15 +341,18 @@ func TestTheRestoreVariable(t *testing.T) {
 // Every person's requests go on through the move and back, by the id they had.
 func TestASessionOutlivesTheMove(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
-		works := func(t *testing.T, s *site) {
+		answered := func(t *testing.T, s *site, want int) {
 			t.Helper()
-			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != http.StatusOK || !strings.Contains(body, b62(7)) {
+			if status, body := s.Call(7, http.MethodGet, "/auth/user", ""); status != want || (want == http.StatusOK && !strings.Contains(body, b62(7))) {
 				t.Errorf("Ada is answered %d %s", status, body)
 			}
 		}
-		st.start("before", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada"); works(t, s) })
-		st.start("moved", true, func(t *testing.T, s *site) { works(t, s); s.putBack() })
-		st.start("put back", false, works)
-		st.start("moved again", true, works)
+		st.start("before", false, func(t *testing.T, s *site) {
+			accountidtest.AddUser(t, s.Server, 7, "Ada")
+			answered(t, s, http.StatusUnauthorized)
+		})
+		st.start("moved", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK); s.putBack() })
+		st.start("put back", false, func(t *testing.T, s *site) { answered(t, s, http.StatusUnauthorized) })
+		st.start("moved again", true, func(t *testing.T, s *site) { answered(t, s, http.StatusOK) })
 	})
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -95,7 +96,7 @@ func start(t *testing.T, config map[string]string, on bool, addOns ...addon.AddO
 	config = maps.Clone(config)
 	config["authz"] = fmt.Sprintf("enabled: %v", on)
 	h := &host{}
-	s := &site{t: t, h: h, Server: servertest.Start(t, servertest.Options{AddOns: append(addOns, h.addOn()), Config: config})}
+	s := &site{t: t, h: h, Server: servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(append(addOns, h.addOn())...), Config: config})}
 	// The server keeps the first config it is given; the next start has its own.
 	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'authz'").Error)
 	return s
@@ -570,7 +571,9 @@ func TestAnotherAddOnAsks(t *testing.T) {
 // in, which is its own rule and not asked here.
 func TestWithoutTheSignInAddOn(t *testing.T) {
 	ended := authntest.AddOn(t, time.Now().Add(-30*24*time.Hour))
-	for name, addOns := range map[string][]addon.AddOn{"not there": {AddOn}, "license ended": {ended, AddOn}} {
+	// With no sign-in add-on running, another keeps Ada's account.
+	accounts := addontest.AccountsAddOn()
+	for name, addOns := range map[string][]addon.AddOn{"not there": {accounts, AddOn}, "license ended": {accounts, ended, AddOn}} {
 		t.Run(name, func(t *testing.T) {
 			if name == "not there" { // nothing of an earlier test's
 				was := authnBuilt

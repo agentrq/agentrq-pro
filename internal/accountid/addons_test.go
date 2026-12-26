@@ -204,8 +204,8 @@ func TestEveryAddOnFollowsRootsReset(t *testing.T) {
 		models := modelsOf(all)
 		s := servertest.Start(t, servertest.Options{AddOns: all, Config: off})
 		db := s.DB()
-		s.AddUser(rootWas, "Root")
-		s.AddUser(bob, "Bob")
+		accountidtest.AddUser(t, s, rootWas, "Root")
+		accountidtest.AddUser(t, s, bob, "Bob")
 		s.AddWorkspace(100, rootWas, "roots")
 		s.AddWorkspace(200, bob, "bobs")
 		var next int64

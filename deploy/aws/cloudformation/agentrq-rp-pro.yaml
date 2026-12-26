@@ -56,7 +56,8 @@ Parameters:
     Description: >-
       The new sign-in (AGENTRQ_AUTHN_ENABLED). true for a new stack. Updating an
       existing one, set false with the new template and image, and true only in a
-      later update (docs/SIGN-IN-UPGRADE.md): it moves every account. It needs a
+      later update (docs/SIGN-IN-UPGRADE.md): it moves every account. While it
+      is false, an image built on agentrq v0.31.0 or later signs in only root. It needs a
       license key, without which only root can sign in. Keep it true once the
       accounts have moved.
   VpcId:

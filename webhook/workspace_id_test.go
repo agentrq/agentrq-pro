@@ -24,6 +24,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -84,7 +85,7 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 				h.HTTPClient = func(addon.HTTPOptions) *http.Client { return &http.Client{Transport: to} }
 				return AddOn.Build(h)
 			}
-			s := servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{licensed}, Postgres: onPostgres})
+			s := servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{addontest.AccountsAddOn(), licensed, addontest.SignInAddOn()}, Postgres: onPostgres})
 			answered := false
 			answer := func() {
 				if !answered {
@@ -262,7 +263,7 @@ func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
 			}
 			database := oneDatabase(t, onPostgres)
 			start := func(t *testing.T, addOns ...addon.AddOn) *servertest.Server {
-				return servertest.Start(t, servertest.Options{AddOns: addOns, Config: database})
+				return servertest.Start(t, servertest.Options{AddOns: append(addOns, addontest.AccountsAddOn(), addontest.SignInAddOn()), Config: database})
 			}
 			was := monoflake.ID(workspace).String()
 			var reset struct{ ID string }

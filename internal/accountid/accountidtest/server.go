@@ -21,7 +21,9 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -79,8 +81,8 @@ func must(t testing.TB, err error) {
 }
 
 // ResetAccount moves the account oldID to newID as the server does at a
-// start: its own tables' columns, its log of the reset and the add-ons'
-// hooks, in one transaction. Not the keys the server makes from an id, and a
+// start: its own tables' columns, the users table's row where there is that
+// table, its log of the reset and the add-ons' hooks, in one transaction. Not the keys the server makes from an id, and a
 // server running by then has not learned the former one. It is for a test
 // that makes a hook fail, which would stop the server's own (Reset).
 func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
@@ -90,7 +92,9 @@ func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 		move := func(table, column string) {
 			errs = append(errs, tx.Table(table).Where(clause.Eq{Column: clause.Column{Name: column}, Value: oldID}).UpdateColumn(column, newID).Error)
 		}
-		move("users", "id")
+		if tx.Migrator().HasTable(addon.AccountsTable) {
+			move(addon.AccountsTable, "id")
+		}
 		for _, table := range tables {
 			if strings.HasPrefix(table, "addon_") {
 				continue
@@ -116,6 +120,23 @@ func ResetAccount(db *gorm.DB, oldID, newID int64, hooks ...addon.Hooks) error {
 	})
 }
 
+// SigningIn is addOns, with the server's stand-in sign-in add-on beside them
+// when none of them signs people in: a server without one lets only root in.
+func SigningIn(addOns ...addon.AddOn) []addon.AddOn {
+	if slices.ContainsFunc(addOns, func(a addon.AddOn) bool { return a.SignsIn }) {
+		return addOns
+	}
+	return append(slices.Clone(addOns), addontest.SignInAddOn())
+}
+
+// AddUser puts an account in the users table of an earlier release
+// (peopletest.Add), which is what a reset of root's id moves. The server's own
+// AddUser takes an accounts add-on for anyone but root.
+func AddUser(t testing.TB, s *servertest.Server, id int64, name string) {
+	t.Helper()
+	must(t, peopletest.Add(s.DB(), id, name))
+}
+
 // rootEmail is the address the server knows its root account by.
 const rootEmail = "root@agentrq.local"
 
@@ -131,7 +152,8 @@ type Reset struct {
 	// Before makes root, and its things, under that id, on a server whose
 	// storage folder is dir; the add-on is on in it or not.
 	Before func(t *testing.T, s *servertest.Server, dir string)
-	// After sees them under id 1, on the start after the one that reset it.
+	// After sees them under id 1, on the start after the one that reset it,
+	// their accounts by then kept by addontest's accounts add-on.
 	After func(t *testing.T, s *servertest.Server)
 }
 
@@ -155,7 +177,7 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					config[a.Block] = "enabled: true"
 				}
 				t.Run("before", func(t *testing.T) {
-					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
+					s := servertest.Start(t, servertest.Options{AddOns: SigningIn(c.addOns...), Config: during})
 					for _, a := range all(r.AddOn) {
 						// A server it was linked into before left its tables.
 						must(t, s.DB().AutoMigrate(a.Models...))
@@ -166,7 +188,7 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					must(t, s.DB().Exec("UPDATE users SET email = ? WHERE id = ?", rootEmail, r.Root).Error)
 				})
 				t.Run("the reset", func(t *testing.T) {
-					s := servertest.Start(t, servertest.Options{AddOns: c.addOns, Config: during})
+					s := servertest.Start(t, servertest.Options{AddOns: SigningIn(c.addOns...), Config: during})
 					// The server keeps its first config; without these blocks,
 					// the next start takes those that turn the add-ons on.
 					for _, a := range all(r.AddOn) {
@@ -174,7 +196,10 @@ func (r Reset) OnEveryServer(t *testing.T) {
 					}
 				})
 				t.Run("the next start", func(t *testing.T) {
-					r.After(t, servertest.Start(t, servertest.Options{AddOns: all(r.AddOn), Config: config}))
+					// An accounts add-on takes the people from the users
+					// table, so that After can act as any of them.
+					after := append(all(r.AddOn), addontest.AccountsAddOn())
+					r.After(t, servertest.Start(t, servertest.Options{AddOns: SigningIn(after...), Config: config}))
 				})
 			})
 		})

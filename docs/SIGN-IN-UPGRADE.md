@@ -10,9 +10,10 @@ From agentrq-pro v0.5.0, which runs on agentrq v0.29.0, the **Sign-in** add-on
 (the **Authn** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
 OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
 it on moves everyone's account into the add-on. It happens by itself, at the
-first start with the add-on on. Read this before that start. A later release
-removes AgentRQ's own sign-in with providers, so a server whose people use one
-needs the add-on by then.
+first start with the add-on on. Read this before that start. agentrq v0.31.0
+removes AgentRQ's own sign-in with providers, so from the release built on it
+a server whose people use one needs the add-on: without it, only root signs
+in.
 
 It is on when either is true:
 
@@ -31,6 +32,11 @@ one. So for this server too: [back up the database](#before-you-start), [stop
 every older instance](#stop-every-older-instance), and on the way back expect
 what [root meets on an older version](#after-going-back). Nothing else moves,
 so going back needs no restore start: run the older version.
+
+**On a release built on agentrq v0.31.0 or later, only root signs in while the
+add-on is off.** Turn it on before you update to one, or with that update
+([on AWS, before it](#turn-it-on)). Nothing is deleted: accounts and data
+stay, and agents and tokens go on working.
 
 ## Nothing changes at your provider
 
@@ -72,8 +78,9 @@ on a server under a licensed edition (`polyform-noncommercial` or
 server that has started before does not read a key from its environment, or
 from `setup.sh`. **Turned on without one, only root can sign in**, and no
 account is moved. Root signs in with the root
-access token while **Root login enabled** is on in the Auth block; the admin
-pages, at `/admin/login`, take the token either way.
+access token, and the admin pages, at `/admin/login`, take it too. While the
+add-on runs, the login page takes it only with **Root login enabled** on in the
+Auth block.
 
 **The accounts move only with a license that is valid today.** Renew one that
 has ended before you upgrade. For a license that ends after the accounts have
@@ -189,6 +196,11 @@ itself, after the accounts may have moved.
 
 Neither setting has a default, so a deployment from an earlier template is
 never turned on unasked.
+
+**Do both before you deploy an image built on agentrq v0.31.0 or later**: with
+the add-on off, that one signs in only root. From an image older than v0.5.0,
+deploy v0.6.1 in step 1. Once the add-on is on, a newer image is one deploy,
+with the setting left `true`.
 
 **The admin page**: turn on **Enabled** in the Authn block, then restart the
 new version.

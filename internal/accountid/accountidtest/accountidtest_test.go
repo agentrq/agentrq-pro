@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -113,7 +114,7 @@ func TestProblemsOfAnAccountThatWouldNotMoveRight(t *testing.T) {
 // Two servers started on one database are one server started again.
 func TestOnEachDatabaseKeepsItsRowsBetweenServers(t *testing.T) {
 	OnEachDatabase(t, func(t *testing.T, config map[string]string) {
-		t.Run("first", func(t *testing.T) { servertest.Start(t, servertest.Options{Config: config}).AddUser(7, "Ada") })
+		t.Run("first", func(t *testing.T) { AddUser(t, servertest.Start(t, servertest.Options{Config: config}), 7, "Ada") })
 		t.Run("again", func(t *testing.T) {
 			var name string
 			if err := servertest.Start(t, servertest.Options{Config: config}).DB().Table("users").Where("id = 7").Pluck("name", &name).Error; err != nil || name != "Ada" {
@@ -184,7 +185,7 @@ func TestResetAccount(t *testing.T) {
 	sqlDB, err := db.DB()
 	must(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	must(t, addontest.Migrate(db))
+	must(t, peopletest.Migrate(db))
 	must(t, db.Exec("CREATE TABLE addon_x_things (user_id integer)").Error)
 	must(t, db.Exec("INSERT INTO addon_x_things VALUES (42)").Error)
 	must(t, db.Exec("CREATE TABLE notes (author_user_id integer, chat_user_id text)").Error)
@@ -216,6 +217,13 @@ func TestResetAccount(t *testing.T) {
 	if author != 1 || chat != "42" || addOns != 42 {
 		t.Errorf("a column ending _user_id names %d, another service's text %q, and the add-on's, which its hook moves, %d", author, chat, addOns)
 	}
+	// Where an add-on keeps the accounts there is no users table to move.
+	must(t, db.Migrator().DropTable("users"))
+	must(t, ResetAccount(db, 1, 42))
+	var owner int64
+	if err := db.Table("workspaces").Select("user_id").Scan(&owner).Error; err != nil || owner != 42 {
+		t.Errorf("without a users table the workspace is %d's, %v", owner, err)
+	}
 }
 
 // Rows and Diff tell every change of a row, and nothing else.
@@ -240,6 +248,25 @@ func TestDiff(t *testing.T) {
 
 // A reset is seen by an add-on on, off, without a license and not linked:
 // its hook runs in the first three, and the log is there for the last.
+func TestSigningIn(t *testing.T) {
+	names := func(addOns []addon.AddOn) (out []string) {
+		for _, a := range addOns {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	x, signs := addon.AddOn{Name: "x"}, addon.AddOn{Name: "signs", SignsIn: true}
+	for _, c := range []struct{ given, want []addon.AddOn }{
+		{nil, []addon.AddOn{addontest.SignInAddOn()}},
+		{[]addon.AddOn{x}, []addon.AddOn{x, addontest.SignInAddOn()}},
+		{[]addon.AddOn{x, signs}, []addon.AddOn{x, signs}},
+	} {
+		if got := names(SigningIn(c.given...)); !slices.Equal(got, names(c.want)) {
+			t.Errorf("%v: the server's add-ons are %v", names(c.given), got)
+		}
+	}
+}
+
 func TestOnEveryServer(t *testing.T) {
 	var heard, starts []string
 	on := addon.AddOn{
@@ -262,14 +289,14 @@ func TestOnEveryServer(t *testing.T) {
 	Reset{AddOn: on, Needs: []addon.AddOn{needs}, Root: 42,
 		Before: func(t *testing.T, s *servertest.Server, dir string) {
 			heard, starts = nil, nil
-			s.AddUser(42, "Root")
+			AddUser(t, s, 42, "Root")
 			if _, err := os.Stat(filepath.Join(dir, "agentrq.db")); err != nil || !s.DB().Migrator().HasTable("addon_x_things") {
 				t.Errorf("the server's folder: %v, and the add-on's table is not there", err)
 			}
 		},
 		After: func(t *testing.T, s *servertest.Server) {
 			var users []int64
-			must(t, s.DB().Table("users").Pluck("id", &users).Error)
+			must(t, s.DB().Table("account_id_resets").Pluck("new_id", &users).Error)
 			got = append(got, fmt.Sprint(users, heard, starts))
 		}}.OnEveryServer(t)
 	if want := []string{"[1] [42 1 42 1] [1 1]", "[1] [42 1 42 1] [1]", "[1] [42 1 42 1] [1]", "[1] [] [1]"}; !slices.Equal(got, want) {

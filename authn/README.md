@@ -1,6 +1,6 @@
 # Sign-in
 
-People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. This add-on takes over those buttons from AgentRQ's own sign-in, and [keeps the accounts](#where-the-accounts-are). Sessions and the root access token stay AgentRQ's.
+People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, such as Okta, Keycloak or GitLab. AgentRQ by itself signs in only root, with the root access token; from agentrq v0.31.0 this add-on is what signs everyone else in. It [keeps the accounts](#where-the-accounts-are). Sessions and the root access token stay AgentRQ's.
 
 Everyone also gets an [organization](#organizations) of their own.
 
@@ -18,11 +18,11 @@ It starts with the providers the server has:
 - **At the provider, nothing changes.** The callback URLs are the ones registered there now.
 - **People keep their accounts and sessions.** An account is found by its email address, whichever provider names it.
 
-**Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in follows it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
+**Check one thing before you upgrade: a provider that redirects from `https` to plain `http` stops signing people in.** A redirect of its `tokenUrl` or `userInfoUrl` to an `http` address, other than localhost, is no longer followed, because it would send the access token, or the code and the client secret, over the network unencrypted. AgentRQ's own sign-in, up to v0.30.0, followed it. Every sign-in with that provider then ends at the login page, and the server's log says "the provider redirects to plain http and must be set to its https address", with the address you set and the server it redirects to. Set `tokenUrl` or `userInfoUrl` to the `https` address the provider answers at itself; often only a `/` at its end is missing. To check before the upgrade, run `curl -sI <address>` for each of the two and look for a `Location:` that starts with `http://`. Google and GitHub are not affected.
 
-Until a server has run with the add-on on, its providers follow the Auth block. After that they are its own: change them in the Authn block.
+They are the add-on's from then on: change them in the Authn block.
 
-**Turned off again, only root can sign in.** The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and everyone is back once it is on. Whoever is signed in at that moment stays so until their session ends. To have the server sign people in without the add-on, or an older release do it, [put the accounts back](#going-back-to-an-older-release) first: the Auth block's providers then do, where the version still has them.
+**Turned off again, only root can sign in.** Everyone else is refused at once, those signed in too, and their agents and tokens go on working. The accounts are the add-on's by then, and the server makes nobody a second one. They are kept, and once it is on everyone can sign in again. To have an older release sign people in, [put the accounts back](#going-back-to-an-older-release) first.
 
 ### License key
 
@@ -34,14 +34,14 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names, on a
 
 For 7 days everything goes on, and the log warns at every start. After that, only root can sign in from the next start on. Everyone's account and data are kept. Renew the key and restart, and everyone is back.
 
-To go on without a license, turning the add-on off is not enough, as the accounts are the add-on's by then. Stop every instance, and:
+To go on without a license, turning the add-on off is not enough: this release then signs in only root. Go back to a release built on agentrq v0.30.0 or earlier, which signs people in with the Auth block's providers. Stop every instance, and:
 
 1. Start once with `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true`. This [puts the accounts back](#going-back-to-an-older-release) and ends. It needs no license key.
-2. Start without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block. The Auth block's providers then sign people in, where the version still has them.
+2. Start that release without that variable and with the add-on off: `AGENTRQ_AUTHN_ENABLED` unset, and **Enabled** off in the Authn block.
 
 The server's log and the admin config page name these steps too.
 
-The root access token signs in to the web app with the add-on on, off or not licensed, while **Root login enabled** is on in the Auth block. It is off by default. The admin pages, at `/admin/login`, take the token either way.
+The root access token always signs in to the web app while the add-on is off or not licensed. While it runs, only if **Root login enabled** is on in the Auth block, which is off by default. The admin pages, at `/admin/login`, take the token either way.
 
 While the add-on runs, the login page shows the button of every provider set up, whether **Root login enabled** is on or off.
 
@@ -52,7 +52,7 @@ The first start with the add-on on moves every account from the server's `users`
 - **Everyone keeps their account**, under the same id, with their workspaces, sessions, agents and tokens. Deleted accounts move too. Root's is part of the server and is not in the table.
 - **It is all or nothing.** Every column of every row is compared before `users` is dropped. On any difference, or when the server is stopped half way, nothing has changed, and the start ends with the reason in the log.
 - **It is quick.** With 100,000 accounts the move took under a second, on SQLite and on Postgres. That first start usually takes seconds, longer on a slow server. Nobody can sign in during the move.
-- **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then stays off, and the log and the admin config page say why. Renew the key, or turn the add-on off and people sign in as before.
+- **Only a [license key](#license-key) that is valid that day moves them**, not one in the 7 days after its end. The add-on then does not run, only root can sign in, and the log and the admin config page say why. Renew the key and restart. Until then the release you ran before, with the add-on off, still signs everyone in, as nothing has moved.
 
 ### Before the upgrade
 
@@ -61,7 +61,7 @@ The first start with the add-on on moves every account from the server's `users`
 3. If anything of your own reads the `users` table, change it to read `addon_authn_users`. A view, trigger, foreign key, row policy or publication of yours on `users` stops the move, and the log names it: remove it, and make it again on `addon_authn_users` after the move. On SQLite that is any trigger with the word `users` in it. Indexes and checks you added to `users`, and grants you gave your own database users on it, go with it without a word: make them again too.
 4. Start the new release with the add-on on. Several instances may start at once: one moves the accounts and the others wait. On Postgres, a session that has the `users` table open, such as a dump still running, stops the start after a minute, and the log says how to find it.
 
-**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), upgrade with the add-on off first, and turn it on once that runs. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move).
+**Where a failed start brings the older release back by itself**, as on [AWS](../deploy/aws/README.md#updating), don't turn the add-on on in the same deploy as a new release. Otherwise the older release could start [without its accounts](#an-older-release-ran-after-the-move). Turn it on while you run a release from v0.5.0 to v0.6.1, and only then go on to one built on agentrq v0.31.0 or later: there, only root can sign in while the add-on is off.
 
 The log then says `moved the accounts to addon_authn_users`, with how many.
 
@@ -89,14 +89,14 @@ An older release looks for the accounts in `users`. **Started without this step,
    ```
 
    The log says `put the accounts back in the users table`, with how many, and the command's exit status is 0. On any other status nothing has changed, and the log says why.
-4. Start the older release, without that variable. Or start this one with the add-on off.
+4. Start the older release, without that variable.
 5. On an older release, **root signs in again, and connects its agents and MCP clients again**: their sessions and tokens from before the upgrade name an id that root no longer has there. Everyone else's go on working.
 
 When you upgrade again, the accounts move again. People's organizations are kept meanwhile.
 
 ### An older release ran after the move
 
-If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, on the older release's accounts, and signs nobody new up.
+If an older release was started without that step, it made a new `users` table. If nobody but root signed in there, the next start of the new release drops it, with a warning in the log. If anyone did, **the new release does not start with the add-on on**, as the same person may now have two accounts, and it changes nothing until you decide. With the add-on off it does start, and signs in only root.
 
 1. Stop every instance, and back up the database.
 2. See who signed in to the older release since, and whether they had an account before (`had_one` is then its id):
@@ -150,6 +150,8 @@ Register these callback URLs at the provider, on the address people open the ser
 | Google | `https://<server>/api/v1/auth/google/callback` |
 | GitHub | `https://<server>/api/v1/auth/github/callback` |
 | Any other | `https://<server>/api/v1/auth/oauth2/<id>/callback` |
+
+With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md), a sign-in finishes at the address it started at, so every provider needs a callback URL at each region's host, and the home region's a second one at the app's own, such as `https://us.app.example.com/...`, `https://app.example.com/...` and `https://eu.app.example.com/...`. One Google client holds them all; a GitHub OAuth app takes up to ten, or make one per region. Each region stores its own settings, so add the provider on each region's `/admin/config`: the **Authn** block there shows that region's callback URLs.
 
 ## Organizations
 

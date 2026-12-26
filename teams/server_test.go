@@ -25,8 +25,10 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -61,6 +63,9 @@ type serving struct {
 	after []addon.AddOn
 	// empty leaves the cast out.
 	empty bool
+	// older keeps the cast in the users table of an earlier release, with no
+	// accounts add-on: where the server resets root's id.
+	older bool
 }
 
 // served is the released server with Teams on.
@@ -125,21 +130,29 @@ func serve(t *testing.T, o serving) *served {
 	for name, block := range o.config {
 		config[name] = block
 	}
-	s.Server = servertest.Start(t, servertest.Options{AddOns: append([]addon.AddOn{teams}, o.after...), Config: config,
+	addOns := []addon.AddOn{teams, addontest.SignInAddOn()}
+	if !o.older {
+		addOns = append(addOns, addontest.AccountsAddOn())
+	}
+	s.Server = servertest.Start(t, servertest.Options{AddOns: append(addOns, o.after...), Config: config,
 		// A config that names its database has it: two starts of one server.
 		Postgres: os.Getenv("AGENTRQ_TEST_POSTGRES_DSN") != "" && config["sqlite"] == "" && config["postgres"] == ""})
 	s.db = s.DB()
-	if !o.empty {
-		s.cast()
+	switch {
+	case o.older:
+		s.cast(func(id int64, name string) { accountidtest.AddUser(t, s.Server, id, name) })
+	case !o.empty:
+		s.cast(s.AddUser)
 	}
 	return s
 }
 
-func (s *served) cast() {
+// cast makes the people, each with add, and their workspaces and teams.
+func (s *served) cast(add func(id int64, name string)) {
 	s.t.Helper()
-	s.AddUser(alice, "Alice")
-	s.AddUser(bob, "Bob")
-	s.AddUser(dave, "Dave")
+	add(alice, "Alice")
+	add(bob, "Bob")
+	add(dave, "Dave")
 	for id, name := range map[int64]string{alpha: "alpha", beta: "beta", gamma: "gamma", theirs: "theirs", daves: "daves"} {
 		s.AddWorkspace(id, owners[id], name)
 	}

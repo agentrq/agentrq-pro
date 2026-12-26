@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 )
 
 const errDown err = "database unavailable"
@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 		migrate := func(d gorm.Dialector) {
 			db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
-			check(addontest.Migrate(db))
+			check(peopletest.Migrate(db))
 			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}))
 			conns, err := db.DB()
 			check(err)

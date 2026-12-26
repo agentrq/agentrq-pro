@@ -741,6 +741,8 @@ if [ -z "$SIGN_IN" ]; then
 	backup_first
 	say "It needs a license key: without one, only root can sign in. See /admin, License,"
 	say "and set it there. Read docs/SIGN-IN-UPGRADE.md before you say yes."
+	say "From the release built on agentrq v0.31.0, only root can sign in while it is off:"
+	say "turn it on before you update to that release, or with it."
 	if interactive; then
 		read -r -p "Is the database backed up, and the new sign-in to be turned on (yes, no; Enter: not now): " SIGN_IN
 		case $SIGN_IN in
@@ -1344,7 +1346,9 @@ if [ "$SIGN_IN" = yes ] && [ "$HAD_SIGN_IN" = no ]; then
 		say "sign-in: it needs a license key: until /admin, License, has one, set there and followed by a restart, only root can sign in"
 	fi
 elif [ "$SIGN_IN" = no ] && [ "$HAD_SIGN_IN" = yes ]; then
-	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, only root can sign in while the add-on is off"
+	say "sign-in: AGENTRQ_AUTHN_ENABLED is gone, so the admin page decides. Once the accounts have moved, and always from the release built on agentrq v0.31.0, only root can sign in while the add-on is off"
+elif [ "$SIGN_IN" = no ]; then
+	say "sign-in: left to the admin page. From the release built on agentrq v0.31.0, only root can sign in while the add-on is off"
 fi
 if [ -n "$RENDER" ]; then
 	rm -f "$RENDER/host/firewall.rules"

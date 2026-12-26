@@ -27,7 +27,9 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -101,10 +103,10 @@ func (s *site) putBack() {
 	must(s.t, err, s.DB().AutoMigrate(&model.Account{}))
 }
 
-// addRoot makes root's account, under id.
+// addRoot makes root's account, under id, as an earlier release kept it.
 func (s *site) addRoot(id int64) {
 	s.t.Helper()
-	s.AddUser(id, "Root")
+	accountidtest.AddUser(s.t, s.Server, id, "Root")
 	must(s.t, s.DB().Exec("UPDATE users SET email = ? WHERE id = ?", rootEmail, id).Error)
 }
 
@@ -174,12 +176,12 @@ func TestEveryAccountGetsAnOrganization(t *testing.T) {
 		st.start("before", false, func(t *testing.T, s *site) {
 			s.addRoot(1)
 			for id := int64(101); id <= 140; id++ {
-				s.AddUser(id, fmt.Sprint("p", id))
+				accountidtest.AddUser(t, s.Server, id, fmt.Sprint("p", id))
 			}
-			s.AddUser(50, "Gone")
+			accountidtest.AddUser(t, s.Server, 50, "Gone")
 			must(t, s.DB().Exec("UPDATE users SET deleted_at = ? WHERE id = 50", time.Now()).Error)
 			s.wantOwners("before")
-			if status, _ := s.Call(101, http.MethodGet, "/organization", ""); status != http.StatusNotFound {
+			if status, _ := s.Call(1, http.MethodGet, "/organization", ""); status != http.StatusNotFound {
 				t.Errorf("off, the route answers %d", status)
 			}
 		})
@@ -206,7 +208,10 @@ func TestEveryAccountGetsAnOrganization(t *testing.T) {
 			}
 		})
 		st.start("put back", true, func(_ *testing.T, s *site) { s.putBack() })
-		st.start("off", false, func(t *testing.T, s *site) { s.AddUser(200, "Late"); s.wantOwners("off", want...) })
+		st.start("off", false, func(t *testing.T, s *site) {
+			accountidtest.AddUser(t, s.Server, 200, "Late")
+			s.wantOwners("off", want...)
+		})
 		st.start("on again", true, func(t *testing.T, s *site) {
 			s.wantOwners("on again", append(want, 200)...)
 			counted(t, s, 42, 1)
@@ -432,7 +437,15 @@ func TestDeletingAnAccountDeletesItsOrganization(t *testing.T) {
 			remove(t, s, 7, 1, 8, 9)
 			s.putBack()
 		})
-		st.start("off", false, func(t *testing.T, s *site) { remove(t, s, 8, 1, 9) })
+		// Off, only root signs in: another sign-in add-on, with another keeping
+		// the accounts, has Bob delete theirs.
+		st.t.Run("off", func(t *testing.T) {
+			blocks := maps.Clone(st.config)
+			blocks["authn"] = "enabled: false"
+			s := serve(t, blocks, nil, addontest.SignInAddOn(), addontest.AccountsAddOn())
+			remove(t, s, 8, 1, 9)
+			s.forgetBlock()
+		})
 		st.start("after", true, func(t *testing.T, s *site) { s.wantOwners("after", 1, 9) })
 	})
 }
@@ -477,7 +490,7 @@ func TestRootKeepsItsOrganization(t *testing.T) {
 // account's id, and the organizations there are.
 func TestMembershipsAndOrganizations(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
-		st.start("off", false, func(t *testing.T, s *site) { s.AddUser(7, "Ada") })
+		st.start("off", false, func(t *testing.T, s *site) { accountidtest.AddUser(t, s.Server, 7, "Ada") })
 		st.start("on", true, func(t *testing.T, s *site) {
 			if !Built() {
 				t.Error("the add-on runs, and Built says it does not")

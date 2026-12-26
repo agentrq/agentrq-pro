@@ -95,7 +95,9 @@ in. Give it when you set the server up (`--pro-licence-key-file`), or set it on
 the admin's License tab, then restart. A server that has started before takes
 it only on the License tab. `--sign-in no` leaves it to the admin page.
 
-**A server set up before is left as it is.** Its first start with the add-on
+**A server set up before is left as it is, and from the release built on agentrq
+v0.31.0 only root can sign in while the add-on is off.** Turn it on before you
+update to that release, or with it. Its first start with the add-on
 moves every account, so back up the database first and read the
 [upgrade guide](../docs/SIGN-IN-UPGRADE.md), then:
 

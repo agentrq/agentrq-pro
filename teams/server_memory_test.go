@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamparts"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -35,7 +36,7 @@ func TestServer_ATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 	for id, name := range map[int64]string{bob: "Bob", alice: "alice", carol: "Carol", dave: "Dave", erin: "erin"} {
 		s.AddUser(id, name)
 	}
-	s.exec("UPDATE users SET name = '' WHERE id = ?", erin)
+	s.exec("UPDATE "+addontest.AccountsTable+" SET name = '' WHERE id = ?", erin)
 	agents := map[int64]*servertest.Agent{}
 	for _, w := range []struct {
 		id, owner  int64
