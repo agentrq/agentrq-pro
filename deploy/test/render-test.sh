@@ -303,28 +303,28 @@ check "import: the region" bash -c "grep -q '^AGENTRQ_RP_REGION=eu$' '$D/rp.env'
 check "import: no base URL with a region" hasnt "$D/pro.env" AGENTRQ_BASE_URL
 check "import: a root token of one's own kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = root-from-before
 
-# A root token agentrq refuses is replaced, once, and a weak JWT secret kept
-# with a warning. Neither value is printed.
-printf 'JWT_SECRET=a-short-one\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN= Change-Me \n' >"$T/weak.env"
-R=$T/import-weak
+# A root token and a JWT secret agentrq refuses are replaced, once, and it says
+# so without printing them.
+printf 'JWT_SECRET=AgentRQ-Secret-Change-Me\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nROOT_ACCESS_TOKEN= Change-Me \n' >"$T/example.env"
+R=$T/import-example
 D=$R/deploy
-"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/weak.env" </dev/null >/dev/null 2>"$T/weak.log" || fail "import-weak: setup.sh failed"
+"$SETUP" --render "$R" "${common[@]}" --import-secrets "$T/example.env" </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: setup.sh failed"
 root1=$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)
-check "import-weak: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
-check "import-weak: and it says so" has "$T/weak.log" 'A random one is made in its place'
-check "import-weak: the JWT secret kept" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = a-short-one
-check "import-weak: with a warning" has "$T/weak.log" 'WARNING: the imported JWT_SECRET'
-check "import-weak: neither printed" bash -c "! grep -qi -e a-short-one -e change-me -e '$root1' '$T/weak.log'"
-# The way to replace it, as printed.
-new=$(printf 'ab%.0s' {1..32})
-sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$new/" "$D/secrets.env"
-"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/weak.log" || fail "import-weak: a run after replacing it failed"
-check "import-weak: the new JWT secret in use" test "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$new"
-check "import-weak: the root token not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
-check "import-weak: no warning any more" hasnt "$T/weak.log" WARNING
-printf 'JWT_SECRET=%s\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\n' "$new" >"$T/strong.env"
-"$SETUP" --render "$T/import-strong" "${common[@]}" --import-secrets "$T/strong.env" </dev/null >/dev/null 2>"$T/strong.log" || fail "import-strong: setup.sh failed"
-check "import-strong: no warning" hasnt "$T/strong.log" 'WARNING\|made in its place'
+jwt1=$(kv "$D/secrets.env" JWT_SECRET)
+check "import-example: a random root token" test "${#root1}" = 40 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" = "$root1"
+check "import-example: a random JWT secret" test "${#jwt1}" = 48 -a "$(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$jwt1"
+check "import-example: says so of the root token" has "$T/example.log" 'ROOT_ACCESS_TOKEN was a default or an example'
+check "import-example: and of the JWT secret" has "$T/example.log" 'people sign in once more'
+check "import-example: none printed" bash -c "! grep -qi -e change-me -e '$root1' -e '$jwt1' '$T/example.log'"
+check "import-example: no file keeps the examples" bash -c "! grep -rqi -e change-me '$R'"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>"$T/example.log" || fail "import-example: a second run failed"
+check "import-example: not made again" test "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN) $(kv "$D/pro.env" AGENTRQ_AUTH_JWT_SECRET)" = "$root1 $jwt1"
+check "import-example: nor said again" hasnt "$T/example.log" 'in its place'
+# One an older kit imported goes at the next run.
+sed -i 's/^JWT_SECRET=.*/JWT_SECRET=agentrq-secret-change-me/; s/^ROOT_ACCESS_TOKEN=.*/ROOT_ACCESS_TOKEN=agentrq/' "$D/secrets.env"
+"$SETUP" --render "$R" --yes </dev/null >/dev/null 2>&1 || fail "import-example: a run on an older import failed"
+check "import-example: an older import's root token replaced" test "$(kv "$D/secrets.env" ROOT_ACCESS_TOKEN)" != agentrq -a "$(kv "$D/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)" != agentrq
+check "import-example: and its JWT secret" bash -c "! grep -rqi change-me '$R'"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=short\n' >"$T/bad-import.env"
 printf 'JWT_SECRET=x\nWORKSPACE_TOKEN_KEY=0123456789abcdef0123456789abcdef\nPROMETHEUS_TOKEN=tooshort\n' >"$T/bad-token.env"
 

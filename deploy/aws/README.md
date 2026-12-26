@@ -137,9 +137,10 @@ Keep the state in an encrypted backend all the same.
    or `root_access_token_secret_arn`). Read it in the console rather than
    printing it to a terminal.
 3. agentrq keeps its own settings in its database from its first start: from
-   then on, change them on `/admin/config`. Changing the JWT secret, the
-   workspace token key or the root access token in Secrets Manager does
-   nothing.
+   then on, change them on `/admin/config`. Changing the JWT secret in
+   Secrets Manager does nothing. A new root access token there counts from the
+   service's next task. **Never change the workspace token key**: it encrypts
+   those settings, and without it they cannot be read.
 4. To let people sign in with Google, GitHub or your own provider, turn on
    **Authn** on `/admin/config`, then let the service start a new task (see
    [Sign-in](../../authn/README.md)).
