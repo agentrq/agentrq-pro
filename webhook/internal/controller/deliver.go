@@ -205,16 +205,19 @@ func (c *controller) Start(ctx context.Context) error {
 	if err := c.followResets(ctx); err != nil {
 		zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
 	}
-	// What the last run held, each at its own due time.
-	for _, j := range c.held.load() {
-		c.wg.Add(1)
-		go func() {
-			defer c.wg.Done()
-			if c.sleep(ctx, j.due.Sub(c.now())) {
-				c.toLane(ctx, j)
-			}
-		}()
+	// What the last run held, and what servers that are gone left, before a
+	// worker reads a queue, which may have some of it again.
+	held, err := c.held.load()
+	if err != nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to read the held deliveries: they are read again")
 	}
+	unread := err != nil
+	c.resume(ctx, append(held, c.adopt(ctx)...))
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch(ctx, unread)
+	}()
 	for tier := range tiers {
 		n := retryWorkers
 		if tier == 0 {
