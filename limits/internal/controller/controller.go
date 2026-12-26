@@ -43,7 +43,7 @@ type (
 	// Controller keeps the system defaults.
 	Controller interface {
 		// Limits are the system defaults that are set, and every kind there
-		// is, each in the order the add-ons registered them.
+		// is, each in the kinds' Order.
 		Limits(ctx context.Context) (entity.Limits, error)
 		// Save sets the system default for a kind: ErrNoKind, ErrValue or
 		// ErrDefault for what cannot be. It counts from the next thing made;

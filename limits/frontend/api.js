@@ -8,6 +8,9 @@
 // has ended.
 import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
 
+// For a refusal that says no reason of its own.
+const NOT_SAVED = 'Not saved. Reload the page and try again.'
+
 async function defaults(path, init, fallback) {
   const res = await fetch(`${ADMIN_BASE_URL}/addons/limits/defaults${path}`, init)
   if (res.status === 401) return null
@@ -22,6 +25,6 @@ async function defaults(path, init, fallback) {
 export const fetchDefaults = () => defaults('', undefined, 'Failed to load the limits')
 
 export const saveDefault = (kind, value) =>
-  defaults(`/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, 'Failed to save the limit')
+  defaults(`/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, NOT_SAVED)
 
-export const deleteDefault = (kind) => defaults(`/${kind}`, { method: 'DELETE' }, 'Failed to remove the limit')
+export const deleteDefault = (kind) => defaults(`/${kind}`, { method: 'DELETE' }, NOT_SAVED)
