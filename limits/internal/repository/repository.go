@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -24,13 +26,10 @@ type (
 	Repository interface {
 		// Defaults are the system defaults that are set.
 		Defaults(ctx context.Context) ([]model.Limit, error)
-		// SaveDefault sets the one for l.Kind to l.Value, l being its row
-		// when it has none, and is the value it had: model.Unlimited without
-		// one.
-		SaveDefault(ctx context.Context, l model.Limit) (before int64, err error)
-		// DeleteDefault removes the one for kind, and is the value it had and
-		// whether there was one.
-		DeleteDefault(ctx context.Context, kind string) (before int64, there bool, err error)
+		// SaveDefaults makes the changes, all of them or none, and is what each
+		// did. stale are the kinds whose value is neither the one the change
+		// was made over nor the one it sets: with any, nothing is written.
+		SaveDefaults(ctx context.Context, changes []model.Change) (done []model.Outcome, stale []string, err error)
 	}
 
 	repository struct {
@@ -55,37 +54,81 @@ func (r *repository) Defaults(ctx context.Context) ([]model.Limit, error) {
 	return out, err
 }
 
-func (r *repository) SaveDefault(ctx context.Context, l model.Limit) (int64, error) {
-	l.Plan = model.SystemDefault
-	before := model.Unlimited
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// Twice at most: a row another admin makes meanwhile is changed.
-		for {
-			was, there, err := held(tx, l.Kind)
+// errStale rolls a save back.
+const errStale err = "limits: a value is another by now"
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+func (r *repository) SaveDefaults(ctx context.Context, changes []model.Change) (done []model.Outcome, stale []string, err error) {
+	// Rows are held in one order, so that two saves never wait for each other.
+	order := make([]int, len(changes))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(a, b int) int { return strings.Compare(changes[a].Kind, changes[b].Kind) })
+	done = make([]model.Outcome, len(changes))
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, i := range order {
+			outcome, changed, err := save(tx, changes[i])
+			// Under REPEATABLE READ, Postgres ends who waited for a row so.
+			if writtenMeanwhile(err) && changes[i].Was != nil {
+				stale = append(stale, changes[i].Kind)
+				return errStale
+			}
 			if err != nil {
 				return err
 			}
-			if there {
-				before = was
-				return defaults(tx).Where("kind = ?", l.Kind).Updates(map[string]any{"value": l.Value, "updated_at": l.UpdatedAt}).Error
-			}
-			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "plan"}, {Name: "kind"}}, DoNothing: true}).Create(&l)
-			if res.Error != nil || res.RowsAffected > 0 {
-				return res.Error
+			if done[i] = outcome; changed {
+				stale = append(stale, changes[i].Kind)
 			}
 		}
+		if len(stale) > 0 {
+			return errStale
+		}
+		return nil
 	})
-	return before, err
+	if errors.Is(err, errStale) {
+		return nil, stale, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return done, nil, nil
 }
 
-func (r *repository) DeleteDefault(ctx context.Context, kind string) (before int64, there bool, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if before, there, err = held(tx, kind); err != nil || !there {
-			return err
+// save makes one change in tx; changed is that it is refused, as its value is
+// another by now.
+func save(tx *gorm.DB, c model.Change) (out model.Outcome, changed bool, err error) {
+	c.Plan = model.SystemDefault
+	// Twice at most: a row another admin makes meanwhile is read.
+	for {
+		before, there, err := held(tx, c.Kind)
+		if err != nil {
+			return out, false, err
 		}
-		return defaults(tx).Where("kind = ?", kind).Delete(&model.Limit{}).Error
-	})
-	return before, there, err
+		if before < 0 {
+			before = model.Unlimited
+		}
+		out = model.Outcome{Before: before, Written: true}
+		switch {
+		case c.Was != nil && before != *c.Was:
+			// Who sets what is there already overwrites nothing.
+			return model.Outcome{}, before != c.Value, nil
+		case c.Value == model.Unlimited:
+			if !there {
+				return model.Outcome{}, false, nil
+			}
+			return out, false, defaults(tx).Where("kind = ?", c.Kind).Delete(&model.Limit{}).Error
+		case there:
+			return out, false, defaults(tx).Where("kind = ?", c.Kind).Updates(map[string]any{"value": c.Value, "updated_at": c.UpdatedAt}).Error
+		}
+		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "plan"}, {Name: "kind"}}, DoNothing: true}).Create(&c.Limit)
+		if res.Error != nil || res.RowsAffected > 0 {
+			return out, false, res.Error
+		}
+	}
 }
 
 // held is the value of the system default for kind, which nobody else changes

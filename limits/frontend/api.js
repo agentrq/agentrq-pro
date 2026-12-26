@@ -19,12 +19,13 @@ async function defaults(path, init, fallback) {
   // A 5xx says only "internal server error", which is worth less than this.
   const said = res.status < 500 && body?.error?.message
   // With its status: a first read is tried again while the server is away.
-  throw Object.assign(new Error(said || fallback), { status: res.status })
+  throw Object.assign(new Error(said || fallback), { status: res.status, conflict: body?.conflict, kinds: body?.kinds })
 }
 
 export const fetchDefaults = () => defaults('', undefined, 'Failed to load the limits')
 
-export const saveDefault = (kind, value) =>
-  defaults(`/${kind}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) }, NOT_SAVED)
-
-export const deleteDefault = (kind) => defaults(`/${kind}`, { method: 'DELETE' }, NOT_SAVED)
+// Sets several at once, all of them or none: [{ kind, value, was }], was being
+// the value each was set over. Refused, with `conflict` and the `kinds`, where
+// one is another by now.
+export const saveDefaults = (changes) =>
+  defaults('', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) }, NOT_SAVED)
