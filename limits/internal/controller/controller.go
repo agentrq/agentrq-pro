@@ -84,7 +84,7 @@ type (
 func New(p Params) Controller { return &controller{p} }
 
 func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
-	rows, err := c.Repository.Defaults(ctx)
+	rows, err := c.Repository.ListDefaults(ctx)
 	if err != nil {
 		return entity.Limits{}, err
 	}
@@ -155,7 +155,7 @@ func (c *controller) Save(ctx context.Context, changes ...entity.Change) error {
 		}
 		rows[i] = mapper.ChangeToModel(ch, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now})
 	}
-	done, stale, err := c.Repository.SaveDefaults(ctx, rows)
+	done, stale, err := SaveDefaults(ctx, c.Repository, rows)
 	if err != nil {
 		return err
 	}

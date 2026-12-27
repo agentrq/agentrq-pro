@@ -2,52 +2,77 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package repository reads and writes the limits add-on's table, and counts
-// what the server's hold.
+// Package repository reads and writes the limits add-on's tables, and counts
+// what the server's hold, in small steps. What to read and write is the
+// controller's to decide.
 package repository
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn"
-	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 )
 
 type (
-	// Repository reads and writes the system defaults, and whose turn a job
-	// is.
+	// Repository reads and writes the system defaults and whose turn a job is,
+	// holds organizations, and counts what they have.
 	Repository interface {
-		// Defaults are the system defaults that are set.
-		Defaults(ctx context.Context) ([]model.Limit, error)
-		// SaveDefaults makes the changes, all of them or none, and is what each
-		// did. stale are the kinds whose value is neither the one the change
-		// was made over nor the one it sets: with any, nothing is written.
-		SaveDefaults(ctx context.Context, changes []model.Change) (done []model.Outcome, stale []string, err error)
+		// Transaction runs steps in one transaction: all that they do through
+		// the Repository they get is done, or, after an error, none of it.
+		Transaction(ctx context.Context, steps func(Repository) error) error
 
-		// Accounts are the accounts that have an organization, by id, up to
-		// most from after the id after on.
-		Accounts(ctx context.Context, after int64, most int) ([]int64, error)
-		// WatchJob records that a server looks at the job name now. Where none
-		// has for longer than away, as with the add-on off, the servers down or
-		// their clock moved on, the system default for kind counts as set now,
-		// and that is what it answers.
-		WatchJob(ctx context.Context, name, kind string, now time.Time, away time.Duration) (bool, error)
-		// StartJob gives the job name to by until then, if it is due and
-		// nobody has it, on any server on the database.
-		StartJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
+		// ListDefaults are the system defaults that are set, by kind.
+		ListDefaults(ctx context.Context) ([]model.Limit, error)
+		// GetDefault is the system default for kind; ErrNotFound for none.
+		GetDefault(ctx context.Context, kind string) (model.Limit, error)
+		// HoldDefault is GetDefault, and nobody else changes the row until the
+		// transaction ends.
+		HoldDefault(ctx context.Context, kind string) (model.Limit, error)
+		// CreateDefault stores l, unless its kind has one, and is whether it
+		// did. Another transaction that is adding it is waited for.
+		CreateDefault(ctx context.Context, l model.Limit) (bool, error)
+		// SaveDefault writes the value of l, and when it was set, to the
+		// system default of its kind.
+		SaveDefault(ctx context.Context, l model.Limit) error
+		// SaveDefaultTime moves when the system default for kind was set to
+		// at, where its value is at least least, and is whether there is one.
+		SaveDefaultTime(ctx context.Context, kind string, least int64, at time.Time) (bool, error)
+		DeleteDefault(ctx context.Context, kind string) error
+
+		// HoldOrganization keeps everyone else who holds the organization that
+		// what account makes belongs to waiting until the transaction ends, and
+		// is whether there is one.
+		HoldOrganization(ctx context.Context, account int64) (bool, error)
+		// CountSessions is how many sessions of account's have one of statuses,
+		// leaving out those of the kind except.
+		CountSessions(ctx context.Context, account int64, statuses []string, except string) (int64, error)
+		// CountMachines is how many machines account has.
+		CountMachines(ctx context.Context, account int64) (int64, error)
+		// ListAccounts are the accounts that have an organization, by id, up
+		// to most from after the id after on.
+		ListAccounts(ctx context.Context, after int64, most int) ([]int64, error)
+
+		// CreateJob stores the job name, unless it is there.
+		CreateJob(ctx context.Context, name string, at time.Time) error
+		// SaveJobSeen writes that a server looked at the job name at at, and
+		// SaveStaleJobSeen only where none had since before, and is whether it
+		// did.
+		SaveJobSeen(ctx context.Context, name string, at time.Time) error
+		SaveStaleJobSeen(ctx context.Context, name string, before, at time.Time) (bool, error)
+		// HoldDueJob gives the job name to by until then, if it is due at now
+		// and nobody has it, on any server on the database, and is whether it
+		// did.
+		HoldDueJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
 		// HoldJob keeps it for longer, and is whether it is still by's.
 		HoldJob(ctx context.Context, name string, by int64, now, until time.Time) (bool, error)
-		// EndJob gives it back, to be done again from next on.
-		EndJob(ctx context.Context, name string, by int64, next time.Time) error
+		// SaveJobEnd gives it back, to be done again from next on, if it is
+		// still by's.
+		SaveJobEnd(ctx context.Context, name string, by int64, next time.Time) error
 	}
 
 	repository struct {
@@ -59,149 +84,93 @@ type (
 // carries if any.
 func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db} }
 
+// Within is a Repository in tx, a transaction of the server's: for what the
+// server calls in it.
+func Within(tx *gorm.DB) Repository {
+	return New(func(context.Context) *gorm.DB { return tx })
+}
+
+// ContextOf is the context a transaction of the server's runs in, which what
+// the server calls in it goes on in: the root may not read a *gorm.DB itself.
+func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
+
+func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error { return steps(Within(tx)) })
+}
+
 // defaults are the system's rows alone.
 func defaults(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Limit{}).Where("plan = ?", model.SystemDefault)
 }
 
-func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
-
-func (r *repository) Defaults(ctx context.Context) ([]model.Limit, error) {
+func (r *repository) ListDefaults(ctx context.Context) ([]model.Limit, error) {
 	var out []model.Limit
 	err := defaults(r.conn(ctx)).Order("kind").Find(&out).Error
 	return out, err
 }
 
-// errStale rolls a save back.
-const errStale err = "limits: a value is another by now"
-
-type err string
-
-func (e err) Error() string { return string(e) }
-
-func (r *repository) SaveDefaults(ctx context.Context, changes []model.Change) (done []model.Outcome, stale []string, err error) {
-	// Rows are held in one order, so that two saves never wait for each other.
-	order := make([]int, len(changes))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortFunc(order, func(a, b int) int { return strings.Compare(changes[a].Kind, changes[b].Kind) })
-	done = make([]model.Outcome, len(changes))
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, i := range order {
-			outcome, changed, err := save(tx, changes[i])
-			// Under REPEATABLE READ, Postgres ends who waited for a row so.
-			if writtenMeanwhile(err) && changes[i].Was != nil {
-				stale = append(stale, changes[i].Kind)
-				return errStale
-			}
-			if err != nil {
-				return err
-			}
-			if done[i] = outcome; changed {
-				stale = append(stale, changes[i].Kind)
-			}
-		}
-		if len(stale) > 0 {
-			return errStale
-		}
-		return nil
-	})
-	if errors.Is(err, errStale) {
-		return nil, stale, nil
+func (r *repository) GetDefault(ctx context.Context, kind string) (model.Limit, error) {
+	var rows []model.Limit
+	err := defaults(r.conn(ctx)).Where("kind = ?", kind).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
 	}
 	if err != nil {
-		return nil, nil, err
+		return model.Limit{}, err
 	}
-	return done, nil, nil
+	return rows[0], nil
 }
 
-// save makes one change in tx; changed is that it is refused, as its value is
-// another by now.
-func save(tx *gorm.DB, c model.Change) (out model.Outcome, changed bool, err error) {
-	c.Plan = model.SystemDefault
-	// Twice at most: a row another admin makes meanwhile is read.
-	for {
-		before, there, err := held(tx, c.Kind)
-		if err != nil {
-			return out, false, err
-		}
-		if before < 0 {
-			before = model.Unlimited
-		}
-		out = model.Outcome{Before: before, Written: true}
-		switch {
-		case c.Was != nil && before != *c.Was:
-			// Who sets what is there already overwrites nothing.
-			return model.Outcome{}, before != c.Value, nil
-		case c.Value == model.Unlimited:
-			if !there {
-				return model.Outcome{}, false, nil
-			}
-			return out, false, defaults(tx).Where("kind = ?", c.Kind).Delete(&model.Limit{}).Error
-		case there && before == c.Value:
-			// No change: a number of days waits a day from when it changed.
-			return model.Outcome{}, false, nil
-		case there:
-			return out, false, defaults(tx).Where("kind = ?", c.Kind).Updates(map[string]any{"value": c.Value, "updated_at": c.UpdatedAt}).Error
-		}
-		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "plan"}, {Name: "kind"}}, DoNothing: true}).Create(&c.Limit)
-		if res.Error != nil || res.RowsAffected > 0 {
-			return out, false, res.Error
-		}
+// HoldDefault makes the others wait by a write that changes nothing, which
+// does on SQLite too.
+func (r *repository) HoldDefault(ctx context.Context, kind string) (model.Limit, error) {
+	res := defaults(r.conn(ctx)).Where("kind = ?", kind).UpdateColumn("value", gorm.Expr("value"))
+	if res.Error != nil {
+		return model.Limit{}, res.Error
 	}
+	if res.RowsAffected == 0 {
+		return model.Limit{}, ErrNotFound
+	}
+	return r.GetDefault(ctx, kind)
 }
 
-// held is the value of the system default for kind, which nobody else changes
-// until tx ends: the write that changes nothing makes them wait, on SQLite too.
-func held(tx *gorm.DB, kind string) (int64, bool, error) {
-	res := defaults(tx).Where("kind = ?", kind).UpdateColumn("value", gorm.Expr("value"))
-	if res.Error != nil || res.RowsAffected == 0 {
-		return model.Unlimited, false, res.Error
-	}
-	var row model.Limit
-	err := defaults(tx).Where("kind = ?", kind).Take(&row).Error
-	return row.Value, true, err
+func (r *repository) CreateDefault(ctx context.Context, l model.Limit) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "plan"}, {Name: "kind"}}, DoNothing: true}).Create(&l)
+	return res.RowsAffected > 0, res.Error
 }
 
-// Place is a limit.Keeper: whether what tx made last, for account, is within
-// the system default for its kind. Who takes a place in the same organization,
-// or in that of one of others, meanwhile waits here until tx ends, on every
-// server on the database, and then counts what tx made too.
-func Place(tx *gorm.DB, account int64, others []int64, k limit.Kind) (places, over int64, err error) {
-	// Read at each time, so an admin's change counts at once and everywhere.
-	var set []int64
-	if err := defaults(tx).Where("kind = ? AND value >= 0", k.Key).Pluck("value", &set).Error; err != nil || len(set) == 0 {
-		return 0, 0, err
-	}
-	// A limit is an organization's. Everyone gets theirs before their first
-	// request is answered, so only an account being deleted has none. Always
-	// held in the order of the accounts, or two people who share a team would
-	// each wait for the other.
-	asked := false
-	for _, a := range slices.Compact(slices.Sorted(slices.Values(append([]int64{account}, others...)))) {
-		held, err := authn.HoldOrganization(tx, a)
-		if writtenMeanwhile(err) {
-			return 0, 0, fmt.Errorf("%w: %w", limit.ErrMeanwhile, err)
-		}
-		if err != nil {
-			return 0, 0, err
-		}
-		asked = asked || held && a == account
-	}
-	if !asked {
-		return 0, 0, nil
-	}
-	n, err := k.Count(tx, account)
-	return set[0], max(n-set[0], 0), err
+func (r *repository) SaveDefault(ctx context.Context, l model.Limit) error {
+	return defaults(r.conn(ctx)).Where("kind = ?", l.Kind).Updates(map[string]any{"value": l.Value, "updated_at": l.UpdatedAt}).Error
 }
 
-// writtenMeanwhile is whether err is another transaction's doing, which a new
-// one gets past. Where the operator made REPEATABLE READ the database's
-// default, Postgres ends whoever waited for the organization's row so, as what
-// they see is from before the wait. The transaction is the server's, so it
-// cannot be started over here.
-func writtenMeanwhile(err error) bool {
-	var pg interface{ SQLState() string }
-	return errors.As(err, &pg) && (pg.SQLState() == "40001" || pg.SQLState() == "40P01") // serialization failure, deadlock
+func (r *repository) SaveDefaultTime(ctx context.Context, kind string, least int64, at time.Time) (bool, error) {
+	res := defaults(r.conn(ctx)).Where("kind = ? AND value >= ?", kind, least).UpdateColumn("updated_at", at)
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) DeleteDefault(ctx context.Context, kind string) error {
+	return defaults(r.conn(ctx)).Where("kind = ?", kind).Delete(&model.Limit{}).Error
+}
+
+func (r *repository) HoldOrganization(ctx context.Context, account int64) (bool, error) {
+	return authn.HoldOrganization(r.conn(ctx), account)
+}
+
+func (r *repository) CountSessions(ctx context.Context, account int64, statuses []string, except string) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Session{}).Where("user_id = ? AND status IN ? AND kind <> ?", account, statuses, except).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CountMachines(ctx context.Context, account int64) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListAccounts(ctx context.Context, after int64, most int) ([]int64, error) {
+	var out []int64
+	// What an account makes belongs to the membership with its own id.
+	err := authn.Memberships(r.conn(ctx)).Where("id = user_id AND id > ?", after).Order("id").Limit(most).Pluck("id", &out).Error
+	return out, err
 }
