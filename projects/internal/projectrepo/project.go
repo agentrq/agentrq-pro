@@ -359,59 +359,52 @@ func versionConflict(q *gorm.DB, of string) error {
 	return &coredb.TeamVersionConflict{Current: versions[0], Of: of}
 }
 
-// UpdateProject sets a project's columns from ch.Version, as a member, and
-// returns it. A status that makes it active again is counted against the
-// team's active cap (maxActive, 0 is none) under the team's lock, taken
-// first. One taken out of the archive needs a place in the user's
-// organization, or an *addon.Refusal is the answer. A lead must be in the
-// team, read under the same lock, so a removal cannot land between the check
-// and the write.
-func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
-	var out ProjectRow
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		status, setsStatus := columns["status"].(projectmodel.ProjectStatus)
-		reopens := setsStatus && activeProject(status)
-		lead, setsLead := columns["lead_user_id"].(int64)
-		if reopens || setsLead && lead != 0 {
-			if err := teams.LockTeam(tx, ch.TeamID); err != nil {
-				return err
-			}
-		}
-		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
-			return err
-		}
-		cur, err := coredb.First[projectmodel.Project](tx.Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID))
-		if err != nil {
-			return err
-		}
-		if reopens && !activeProject(cur.Status) {
-			if err := checkActiveCap(tx, ch.TeamID, maxActive); err != nil {
-				return err
-			}
-		}
-		if err := checkLead(tx, ch.TeamID, lead); err != nil {
-			return err
-		}
-		set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
-		for k, v := range columns {
-			set[k] = v
-		}
-		res := tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Updates(set)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return versionConflict(tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
-		}
-		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
-			if err := takePlace(tx, ch.UserID, ch.TeamID); err != nil {
-				return err
-			}
-		}
-		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", ch.ProjectID))
-		return err
-	})
-	return out, err
+// LockTeam holds the team until the transaction ends, so what is read of it
+// is changed one change at a time.
+func (r *repository) LockTeam(ctx context.Context, teamID int64) error {
+	return teams.LockTeam(r.conn(ctx), teamID)
+}
+
+// GetTeamProject is the team's project; ErrNotFound when it has no such
+// project.
+func (r *repository) GetTeamProject(ctx context.Context, teamID, projectID int64) (projectmodel.Project, error) {
+	return coredb.First[projectmodel.Project](r.conn(ctx).Where("id = ? AND team_id = ?", projectID, teamID))
+}
+
+// CountProjects counts the team's projects, and those in statuses when
+// statuses are given.
+func (r *repository) CountProjects(ctx context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error) {
+	return countProjects(r.conn(ctx), teamID, statuses)
+}
+
+// WriteProject sets the columns of ch's project from ch.Version; a
+// *coredb.TeamVersionConflict when it has another version by now.
+func (r *repository) WriteProject(ctx context.Context, ch ProjectChange, columns map[string]any) error {
+	db := r.conn(ctx)
+	set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
+	for k, v := range columns {
+		set[k] = v
+	}
+	res := db.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Updates(set)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return versionConflict(db.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
+	}
+	return nil
+}
+
+// GetProjectRow is a project as it is listed, whoever asks; ErrNotFound when
+// there is none.
+func (r *repository) GetProjectRow(ctx context.Context, projectID int64) (ProjectRow, error) {
+	return coredb.First[ProjectRow](projectRows(r.conn(ctx)).Where("addon_projects_projects.id = ?", projectID))
+}
+
+// TakeProjectPlace takes a place in account's organization for a project of
+// the team's, or an *addon.Refusal is the answer.
+func (r *repository) TakeProjectPlace(ctx context.Context, account, teamID int64) error {
+	return takePlace(r.conn(ctx), account, teamID)
 }
 
 // clearTaskIssues takes the locked tasks off their issues, which are going.

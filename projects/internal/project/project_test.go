@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -668,7 +669,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			return err
 		}},
 		"update, its issues counted": {func(r *MockRepository) {
-			r.EXPECT().UpdateProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().Transaction(any, any).Return(nil)
 			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.UpdateProject(ctx, projectentity.UpdateProjectRequest{Version: 1, Fields: projectentity.ProjectFields{Name: ptr("P")}})
@@ -690,7 +691,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			return err
 		}},
 		"update": {func(r *MockRepository) {
-			r.EXPECT().UpdateProject(any, any, any, any).Return(projectrepo.ProjectRow{}, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error {
 			_, err := c.UpdateProject(ctx, projectentity.UpdateProjectRequest{Version: 1, Fields: projectentity.ProjectFields{Name: ptr("P")}})
 			return err
@@ -1009,9 +1010,14 @@ type capStore struct {
 	projectrepo.Repository
 	has   int64
 	there bool
+	cur   projectmodel.ProjectStatus
+	lead  error // what reading a second member answers
 	fail  string
 	calls []string
+	asked []string // what the rules of a change were asked about
 }
+
+func (s *capStore) about(what ...any) { s.asked = append(s.asked, fmt.Sprint(what...)) }
 
 func (s *capStore) step(name string) error {
 	s.calls = append(s.calls, name)
@@ -1021,8 +1027,13 @@ func (s *capStore) step(name string) error {
 	return nil
 }
 
-func (s *capStore) GetTeamMember(context.Context, int64, int64) (teammodel.TeamMember, error) {
-	return teammodel.TeamMember{}, s.step("member")
+func (s *capStore) GetTeamMember(_ context.Context, teamID, userID int64) (teammodel.TeamMember, error) {
+	s.about("member ", teamID, " ", userID)
+	err := s.step("member")
+	if s.lead != nil && strings.Count(strings.Join(s.calls, " "), "member") > 1 {
+		err = s.lead
+	}
+	return teammodel.TeamMember{}, err
 }
 
 func (s *capStore) LockProject(context.Context, int64, int64) error { return s.step("lock") }
@@ -1143,6 +1154,128 @@ func TestALinkIsCountedUnderTheProjectsLock(t *testing.T) {
 		}
 		if got := strings.Join(tx.calls, " "); got != c.calls {
 			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
+		}
+	}
+}
+
+func (s *capStore) LockTeam(context.Context, int64) error { return s.step("team") }
+
+func (s *capStore) GetTeamProject(context.Context, int64, int64) (projectmodel.Project, error) {
+	return projectmodel.Project{Status: s.cur}, s.step("project")
+}
+
+func (s *capStore) CountProjects(_ context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error) {
+	s.about("count ", teamID, " ", statuses)
+	return s.has, s.step("count")
+}
+
+func (s *capStore) WriteProject(context.Context, projectrepo.ProjectChange, map[string]any) error {
+	return s.step("write")
+}
+
+func (s *capStore) TakeProjectPlace(_ context.Context, account, teamID int64) error {
+	s.about("place ", account, " ", teamID)
+	return s.step("place")
+}
+
+func (s *capStore) GetProjectRow(context.Context, int64) (projectrepo.ProjectRow, error) {
+	return projectrepo.ProjectRow{}, s.step("read")
+}
+
+// A project's change is one transaction: the team held only when it reopens
+// or names a lead, the cap counted only for one that reopens, a place taken
+// only for one leaving the archive.
+func TestAProjectChangeIsDecidedUnderTheTeamsLock(t *testing.T) {
+	ongoing, done, archived := projectmodel.ProjectStatusOngoing, projectmodel.ProjectStatusCompleted, projectmodel.ProjectStatusArchived
+	for name, c := range map[string]struct {
+		set   map[string]any
+		cur   projectmodel.ProjectStatus
+		cap   int
+		has   int64
+		fail  string
+		calls string
+		full  bool
+	}{
+		"a rename":         {set: map[string]any{"name": "x"}, cur: ongoing, cap: 3, calls: "member project write read"},
+		"no lead":          {set: map[string]any{"lead_user_id": int64(0)}, cur: ongoing, calls: "member project write read"},
+		"a lead":           {set: map[string]any{"lead_user_id": int64(8)}, cur: ongoing, calls: "team member project member write read"},
+		"already active":   {set: map[string]any{"status": ongoing}, cur: ongoing, cap: 1, has: 1, calls: "team member project write read"},
+		"reopened":         {set: map[string]any{"status": ongoing}, cur: done, cap: 3, has: 2, calls: "team member project count write read"},
+		"reopened, full":   {set: map[string]any{"status": ongoing}, cur: done, cap: 3, has: 3, calls: "team member project count", full: true},
+		"reopened, no cap": {set: map[string]any{"status": ongoing}, cur: done, has: 9, calls: "team member project write read"},
+		"unarchived":       {set: map[string]any{"status": done}, cur: archived, calls: "member project write place read"},
+		"stays archived":   {set: map[string]any{"status": archived}, cur: archived, calls: "member project write read"},
+		"no team":          {set: map[string]any{"status": ongoing}, cur: done, fail: "team", calls: "team"},
+		"not a member":     {set: map[string]any{"name": "x"}, fail: "member", calls: "member"},
+		"no project":       {set: map[string]any{"name": "x"}, fail: "project", calls: "member project"},
+		"a failing count":  {set: map[string]any{"status": ongoing}, cur: done, cap: 3, fail: "count", calls: "team member project count"},
+		"a failing write":  {set: map[string]any{"name": "x"}, fail: "write", calls: "member project write"},
+		"no place":         {set: map[string]any{"status": done}, cur: archived, fail: "place", calls: "member project write place"},
+	} {
+		tx := &capStore{has: c.has, cur: c.cur, fail: c.fail}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r, caps: Caps{MaxActiveProjectsPerTeam: c.cap}}
+		_, err := ctrl.writeProject(context.Background(), projectrepo.ProjectChange{TeamID: 1, UserID: 7, ProjectID: 5}, c.set)
+
+		var full *projectrepo.ProjectCapReached
+		switch {
+		case c.full:
+			if !errors.As(err, &full) || full.Cap != projectrepo.CapActiveProjects || full.Limit != int64(c.cap) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case c.fail != "":
+			if !errors.Is(err, errDB) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := strings.Join(tx.calls, " "); got != c.calls {
+			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
+		}
+	}
+}
+
+// A lead who is not in the team is refused as that, and nothing is written.
+func TestALeadOutsideTheTeamIsRefused(t *testing.T) {
+	for in, want := range map[error]error{coredb.ErrNotFound: projectrepo.ErrLeadNotMember, errDB: errDB} {
+		tx := &capStore{lead: in}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r}
+		_, err := ctrl.writeProject(context.Background(), projectrepo.ProjectChange{TeamID: 1, UserID: 7}, map[string]any{"lead_user_id": int64(8)})
+		if !errors.Is(err, want) || strings.Join(tx.calls, " ") != "team member project member" {
+			t.Errorf("%v: %v after %q", in, err, tx.calls)
+		}
+	}
+}
+
+// The cap counts the team's active projects only, the lead is looked for in
+// the project's team, and the place is the user's, for that team.
+func TestAProjectChangeAsksAboutItsOwnTeam(t *testing.T) {
+	for name, c := range map[string]struct {
+		set   map[string]any
+		cur   projectmodel.ProjectStatus
+		asked []string
+	}{
+		"reopened": {set: map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": int64(8)}, cur: projectmodel.ProjectStatusCompleted,
+			asked: []string{"member 1 7", fmt.Sprint("count ", 1, " ", projectmodel.ActiveProjectStatuses), "member 1 8"}},
+		"unarchived": {set: map[string]any{"status": projectmodel.ProjectStatusCompleted}, cur: projectmodel.ProjectStatusArchived,
+			asked: []string{"member 1 7", "place 7 1"}},
+	} {
+		tx := &capStore{cur: c.cur}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r, caps: Caps{MaxActiveProjectsPerTeam: 3}}
+		if _, err := ctrl.writeProject(context.Background(), projectrepo.ProjectChange{TeamID: 1, UserID: 7, ProjectID: 5}, c.set); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(tx.asked, c.asked) {
+			t.Errorf("%s: asked about %q, want %q", name, tx.asked, c.asked)
 		}
 	}
 }

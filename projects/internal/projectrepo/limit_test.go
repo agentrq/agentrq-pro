@@ -41,7 +41,7 @@ func TestAProjectTakesAPlace(t *testing.T) {
 			return p, err
 		}
 		set := func(p ProjectRow, status projectmodel.ProjectStatus) (ProjectRow, error) {
-			return r.UpdateProject(ctx, ProjectChange{TeamID: 1, ProjectID: p.ID, UserID: pjAlice, Version: p.Version, At: teamT0}, map[string]any{"status": status}, 0)
+			return updateProject(ctx, r, ProjectChange{TeamID: 1, ProjectID: p.ID, UserID: pjAlice, Version: p.Version, At: teamT0}, map[string]any{"status": status}, 0)
 		}
 		first, err := create(pjAlice, projectmodel.ProjectStatusOngoing)
 		if err != nil {
