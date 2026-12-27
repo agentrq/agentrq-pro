@@ -1584,7 +1584,7 @@ func TestIssueHistoryNamesTheAgent(t *testing.T) {
 		}
 		l := urlLink("https://github.com/o/r/pull/1")
 		l.TeamID, l.IssueID = 1, iss.ID
-		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+		row, _, err := addIssueLink(context.Background(), g.r, l, 0, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}
