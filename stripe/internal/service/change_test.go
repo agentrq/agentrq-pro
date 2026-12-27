@@ -75,6 +75,16 @@ func TestChangeNow(t *testing.T) {
 	if err := s.Drop(ctx, got.InvoiceID); err != nil || !one(t, s).PendingUntil.IsZero() {
 		t.Errorf("dropped: %v, %+v", err, one(t, s))
 	}
+	// An amount in another currency is not one in US dollars.
+	pretend.Currency("eur")
+	for i, asked := range []func() (int64, error){
+		func() (int64, error) { return s.Due(ctx, c) }, func() (int64, error) { return s.Recurring(ctx, c) }, func() (int64, error) { return s.NextPayment(ctx, "sub_1") },
+	} {
+		if n, err := asked(); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrAway) || n != 0 {
+			t.Errorf("%d in euros: %d, %v", i, n, err)
+		}
+	}
+	pretend.Currency("usd")
 	pretend.Stubborn(true)
 	if url, err := s.ChangeNow(ctx, c); !errors.Is(err, ErrNoAnswer) || url != "" {
 		t.Errorf("declined, with no page: %q, %v", url, err)
@@ -96,7 +106,18 @@ func TestChangeLater(t *testing.T) {
 	if got := one(t, s); got.ScheduleID != "" || got.Ours || !got.NextFrom.IsZero() || got.Next != nil {
 		t.Errorf("nothing to come: %+v", got)
 	}
-	c := Change{SubscriptionID: "sub_1", Items: []Item{{ID: "sub_1_seat", PriceID: "price_year", Quantity: 1, WasPriceID: stripetest.SeatPrice}, {ID: "sub_1_agent"}}}
+	c := Change{SubscriptionID: "sub_1", From: time.Unix(paidUntil, 0), Items: []Item{{ID: "sub_1_seat", PriceID: "price_year", Quantity: 1, WasPriceID: stripetest.SeatPrice}, {ID: "sub_1_agent"}}}
+	// It was renewed since it was read, or an end was planned: nothing changes.
+	moved := c
+	moved.From = c.From.AddDate(0, -1, 0)
+	if err := s.ChangeLater(ctx, moved, true); err != ErrMoved || one(t, s).ScheduleID != "" {
+		t.Errorf("renewed: %v, %+v", err, one(t, s))
+	}
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 2, Agents: 5, Price: stripetest.SeatPrice, PaidUntil: paidUntil, Discount: "di_1", Ends: "cancel"})
+	if err := s.ChangeLater(ctx, c, true); err != ErrEnds || one(t, s).ScheduleID != "" {
+		t.Errorf("ending: %v, %+v", err, one(t, s))
+	}
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 2, Agents: 5, Price: stripetest.SeatPrice, PaidUntil: paidUntil, Discount: "di_1"})
 	// It breaks off once the schedule is made: what was paid for stays, and
 	// nothing is lost with it.
 	pretend.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
@@ -178,7 +199,7 @@ func TestWhatAScheduleKeeps(t *testing.T) {
 		*got.Discounts[0].Discount != "di_1" || got.Discounts[0].Coupon != nil || *got.Discounts[1].Coupon != "c_2" || *got.Discounts[2].PromotionCode != "promo_1" {
 		t.Errorf("%+v", got)
 	}
-	if *got.DefaultPaymentMethod != "pm_1" || *got.CollectionMethod != "charge_automatically" || *got.Description != "for Ada" {
+	if got.DefaultPaymentMethod != nil || *got.CollectionMethod != "charge_automatically" || *got.Description != "for Ada" {
 		t.Errorf("%+v", got)
 	}
 	item := phaseItem("price_1", 2, &stripe.SubscriptionSchedulePhaseItem{
@@ -186,6 +207,33 @@ func TestWhatAScheduleKeeps(t *testing.T) {
 	})
 	if item.Metadata["a"] != "b" || *item.TaxRates[0] != "txr_1" || *item.Discounts[0].Discount != "di_2" || *item.Quantity != 2 {
 		t.Errorf("%+v", item)
+	}
+}
+
+// Only an answer that says so tells that a thing was not done.
+func TestUnsure(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	for status, unsure := range map[int]bool{
+		http.StatusBadRequest: false, http.StatusPaymentRequired: false, http.StatusForbidden: false, http.StatusNotFound: false, http.StatusTooManyRequests: false,
+		http.StatusConflict: true, http.StatusInternalServerError: true, http.StatusBadGateway: true,
+	} {
+		pretend.Fail(status)
+		if err := s.TakeBack(ctx, "sub_sched_1"); err == nil || errors.Is(err, ErrUnsure) != unsure {
+			t.Errorf("%d: %v", status, err)
+		}
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.TakeBack(gone, "sub_sched_1"); !errors.Is(err, ErrUnsure) || !errors.Is(err, context.Canceled) {
+		t.Errorf("nobody waits: %v", err)
+	}
+	away, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, URL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := away.TakeBack(ctx, "sub_sched_1"); !errors.Is(err, ErrUnsure) || !errors.Is(err, ErrAway) {
+		t.Errorf("no connection: %v", err)
 	}
 }
 

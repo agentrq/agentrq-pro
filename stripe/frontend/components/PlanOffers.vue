@@ -28,6 +28,7 @@
           <p>
             <span class="text-2xl/8 font-black text-ink tabular-nums">{{ money(seatPrice(o, period)) }}</span>
             <span class="block text-xs/5 text-quiet">per person {{ each(period) }}</span>
+            <span v-if="people > 1" class="block text-xs/5 text-quiet">{{ money(people * seatPrice(o, period)) }} {{ each(period) }} for your {{ plural(people, 'person', 'people') }}</span>
             <span v-if="other(o)" class="block text-xs/5 text-quiet">{{ other(o) }}</span>
           </p>
           <button type="button" data-test="billing-take" :class="PRIMARY_BUTTON" class="w-full sm:w-auto" :disabled="busy" @click="emit('take', o, period)">{{ label(o, period) }}</button>
@@ -52,6 +53,8 @@ const props = defineProps({
   label: { type: Function, required: true },
   // What the organization pays now, { id, period }: it is not offered again.
   current: { type: Object, default: null },
+  // Everybody in the organization is paid for.
+  people: { type: Number, default: 1 },
   busy: Boolean,
 })
 const emit = defineEmits(['take'])

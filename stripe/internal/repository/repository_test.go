@@ -229,10 +229,33 @@ func TestReadings(t *testing.T) {
 			t.Errorf("claimed %v and %v: %v, %v", first, second, err, again)
 		}
 
+		// Of two changes at once one alone holds the row, until it lets it go or
+		// its time is over.
+		at, until := time.Unix(100, 0), time.Unix(200, 0)
+		for i, hold := range []struct {
+			now, until time.Time
+			want       bool
+		}{{at, until, true}, {at, until, false}, {until.Add(-time.Second), until.Add(time.Minute), false}, {until, until.Add(time.Minute), true}} {
+			if got, err := r.HoldChange(ctx, 1, hold.now, hold.until); err != nil || got != hold.want {
+				t.Errorf("hold %d: %v, %v", i, got, err)
+			}
+		}
+		must(t, r.EndHold(ctx, 1, until)) // it is another's by now
+		if got, err := r.HoldChange(ctx, 1, until, until.Add(time.Minute)); err != nil || got {
+			t.Errorf("another's hold was ended: %v", err)
+		}
+		must(t, r.EndHold(ctx, 1, until.Add(time.Minute)))
+		if got, err := r.HoldChange(ctx, 1, at, until); err != nil || !got {
+			t.Errorf("held for ever: %v", err)
+		}
+		if got, err := r.HoldChange(ctx, 99, at, until); err != nil || got {
+			t.Errorf("one that is not there: %v, %v", got, err)
+		}
+
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
-		read.PlanID, read.PriceID, read.UnknownPrice = 2, "price_1", true
+		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
 		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, now, 77, &now, &now, &now
 		read.NextFrom, read.NextPlanID, read.NextPriceID, read.NextSeats, read.NextExtraAgents = &now, 3, "price_2", 4, 5
 		read.PendingUntil, read.AgentPriceID = &now, "price_a"
@@ -246,7 +269,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
@@ -312,6 +335,8 @@ func TestAway(t *testing.T) {
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
 		_, calls["CountOfOtherAccounts"] = r.CountOfOtherAccounts(ctx, "acct_1")
 		_, calls["ListDue"] = r.ListDue(ctx, "acct_1", now, 1)
+		_, calls["HoldChange"] = r.HoldChange(ctx, 1, now, now)
+		calls["EndHold"] = r.EndHold(ctx, 1, now)
 		_, calls["SaveNextSync"] = r.SaveNextSync(ctx, model.Subscription{}, now)
 		for name, err := range calls {
 			if err == nil || errors.Is(err, ErrNotFound) {

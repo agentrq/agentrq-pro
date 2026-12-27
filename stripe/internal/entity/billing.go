@@ -17,9 +17,11 @@ type Buyer struct {
 type Order struct {
 	PlanID int16
 	Period Period
-	// Seats are the people to pay for. Never fewer than are in the
-	// organization: 0 is as many.
-	Seats int64
+	// Seats are the people to pay for, never fewer than are in the
+	// organization. SeatAmount is what they were shown for each of them, in
+	// cents, and TrialDays for how long they were told that nothing is paid.
+	Seats, SeatAmount int64
+	TrialDays         int
 }
 
 // Billing is what an organization has and can buy.
@@ -38,8 +40,19 @@ type Billing struct {
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period
+	// People are in the organization, and paid for with each of Offers.
+	People int64
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
+}
+
+// Trial is for how many days the organization pays nothing if it subscribes to
+// p: it has one trial for all time.
+func (s Subscription) Trial(p Plan) int {
+	if s.TrialUsed {
+		return 0
+	}
+	return p.TrialDays
 }
 
 // CanSubscribe is whether an organization that stands so can buy a plan: it
@@ -75,4 +88,7 @@ type Quote struct {
 	From      time.Time
 	// Seats are the people it pays for: everybody there is by now.
 	Seats int64
+	// Revision is of the plan that is bought: what it brings may change, and
+	// not only its price.
+	Revision int64
 }

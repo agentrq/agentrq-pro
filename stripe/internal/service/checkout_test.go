@@ -45,7 +45,7 @@ func TestCheckout(t *testing.T) {
 	}
 	first := open(t, s, id, 7)
 	want := stripetest.Checkout{
-		ID: first, Customer: id, Status: "open", Price: "price_1", Done: "https://app.example/done", Back: "https://app.example/back",
+		Made: 1, ID: first, Customer: id, Status: "open", Price: "price_1", Done: "https://app.example/done", Back: "https://app.example/back",
 		Seats: 3, TrialDays: 7, Expires: expires.Unix(), Managed: true,
 	}
 	if got := pretend.Checkouts()[0]; got != want {
@@ -53,16 +53,15 @@ func TestCheckout(t *testing.T) {
 	}
 	open(t, s, id, 0)
 	third := open(t, s, id, 0)
-	open(t, s, id, 0)
-	// Only those before it, also over several pages of the list.
-	if err := s.EndCheckouts(ctx, id, third); err != nil || !slices.Equal(states(pretend), []string{"expired", "expired", "open", "open"}) {
-		t.Errorf("%v, %v", states(pretend), err)
-	}
-	// A newer one ended it.
-	if err := s.EndCheckouts(ctx, id, first); err != ErrReplaced || states(pretend)[3] != "open" {
+	last := open(t, s, id, 0)
+	// There is a newer one, whoever made it: it ends them all.
+	if err := s.EndCheckouts(ctx, id, third); err != ErrReplaced || !slices.Equal(states(pretend), []string{"open", "open", "open", "open"}) {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
 	pretend.Stubborn(true)
+	if err := s.EndCheckouts(ctx, id, last); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("the older ones stay open: %v", err)
+	}
 	if err := s.EndCheckouts(ctx, id, ""); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("they stay open: %v", err)
 	}
@@ -83,6 +82,71 @@ func TestCheckout(t *testing.T) {
 	}
 	if subs, err := s.Subscriptions(ctx, id); err != nil || !subs[0].Over {
 		t.Errorf("%+v, %v", subs, err)
+	}
+}
+
+// Of two made in the same second, one alone is the newest, however the list has
+// them: it is never both.
+func TestCheckoutsOfOneSecond(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	pretend.SameSecond(true)
+	id, err := s.CreateCustomer(ctx, Customer{OrganizationID: 7})
+	if err != nil || pretend.Customers()[0].Email != "" {
+		t.Fatalf("%+v, %v", pretend.Customers(), err)
+	}
+	first, second := open(t, s, id, 0), open(t, s, id, 0)
+	if err := s.EndCheckouts(ctx, id, first); err != ErrReplaced {
+		t.Errorf("the first: %v", err)
+	}
+	if err := s.EndCheckouts(ctx, id, second); err != nil || !slices.Equal(states(pretend), []string{"expired", "open"}) {
+		t.Errorf("the second: %v, %v", states(pretend), err)
+	}
+	if err := s.EndCheckouts(ctx, id, first); err != ErrReplaced {
+		t.Errorf("the first, once it is over: %v", err)
+	}
+	pretend.Pay(second)
+	if err := s.EndCheckouts(ctx, id, second); err != ErrReplaced {
+		t.Errorf("none is open: %v", err)
+	}
+}
+
+// What has to be paid for a subscription to begin can be dropped, until it is.
+func TestDrop(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "incomplete", Seats: 1}, stripetest.Subscription{ID: "sub_2", Status: "active", Seats: 1})
+	subs, err := s.Subscriptions(ctx, "cus_1")
+	if err != nil || subs[0].InvoiceID != "in_of_sub_1" || subs[0].Over || subs[1].InvoiceID != "" {
+		t.Fatalf("%+v, %v", subs, err)
+	}
+	if err := s.Drop(ctx, subs[0].InvoiceID); err != nil {
+		t.Error(err)
+	}
+	if err := s.Drop(ctx, "in_of_sub_2"); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("one that is paid: %v", err)
+	}
+	if subs, err := s.Subscriptions(ctx, "cus_1"); err != nil || !subs[0].Over || subs[1].Status != StatusActive {
+		t.Errorf("%+v, %v", subs, err)
+	}
+}
+
+func TestSandbox(t *testing.T) {
+	_, s := selling(t)
+	if !Sandbox(s.Account()) || Sandbox("acct_1 live") {
+		t.Error(s.Account())
+	}
+}
+
+// A change is paid at once, which only a card can be sure to do. Where Stripe
+// sells, it sees to that.
+func TestCardsOnly(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	pretend.Hold("cus_1")
+	open(t, s, "cus_1", 0)
+	if _, err := s.CreateCheckout(ctx, Checkout{CustomerID: "cus_1", ExpiresAt: expires}); err != nil || pretend.Checkouts()[0].Only != "" || pretend.Checkouts()[1].Only != "card" {
+		t.Errorf("%v, %+v", err, pretend.Checkouts())
 	}
 }
 
