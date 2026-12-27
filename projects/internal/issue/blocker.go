@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 )
 
@@ -127,12 +128,112 @@ func (c *controller) changeBlocker(ctx context.Context, req projectentity.IssueB
 
 func (c *controller) AddBlocker(ctx context.Context, req projectentity.IssueBlockerRequest) (projectentity.IssueDetail, error) {
 	return c.changeBlocker(ctx, req, projectevent.ActionIssueBlockerAdd, func(ch projectrepo.IssueChange, blockerID int64) error {
-		return c.repo.AddIssueBlocker(ctx, ch, blockerID, int64(c.caps.MaxBlockersPerIssue))
+		return c.addBlocker(ctx, ch, blockerID)
 	})
 }
 
 func (c *controller) RemoveBlocker(ctx context.Context, req projectentity.IssueBlockerRequest) (projectentity.IssueDetail, error) {
 	return c.changeBlocker(ctx, req, projectevent.ActionIssueBlockerRemove, func(ch projectrepo.IssueChange, blockerID int64) error {
-		return c.repo.RemoveIssueBlocker(ctx, ch, blockerID)
+		return c.removeBlocker(ctx, ch, blockerID)
+	})
+}
+
+// lockEdge holds an edge's two issues, in id order, and the team's counter
+// row, which every edge write of the team takes, so two adds at once cannot
+// close a loop together. As a member of the issue's team: not found for an
+// issue not in it, ErrIssueBlockerTeam for a blocker not in it.
+func lockEdge(ctx context.Context, tx projectrepo.Repository, ch projectrepo.IssueChange, blockerID int64) (map[int64]projectmodel.Issue, error) {
+	if _, err := tx.GetTeamMember(ctx, ch.TeamID, ch.UserID); err != nil {
+		return nil, err
+	}
+	if ch.IssueID == blockerID {
+		return nil, projectrepo.ErrIssueBlockerSelf
+	}
+	locked, err := tx.LockIssues(ctx, slices.Sorted(slices.Values([]int64{ch.IssueID, blockerID})))
+	if err != nil {
+		return nil, err
+	}
+	if iss, ok := locked[ch.IssueID]; !ok || iss.TeamID != ch.TeamID {
+		return nil, coredb.ErrNotFound
+	}
+	if b, ok := locked[blockerID]; !ok || b.TeamID != ch.TeamID {
+		return nil, projectrepo.ErrIssueBlockerTeam
+	}
+	return locked, tx.LockIssueCounter(ctx, ch.TeamID)
+}
+
+// addBlocker makes a team's issue, ch.IssueID, wait on blockerID. The edge
+// is refused when it exists, when the issue waits on as many as the cap
+// already (0 is none), and when the blocker waits on the issue, directly or
+// through others. A history row goes on each issue. No version changes, so no
+// one's edit conflicts.
+func (c *controller) addBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID int64) error {
+	return c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		locked, err := lockEdge(ctx, tx, ch, blockerID)
+		if err != nil {
+			return err
+		}
+		has, err := tx.HasIssueBlocker(ctx, ch.IssueID, blockerID)
+		if err != nil {
+			return err
+		}
+		if has {
+			return projectrepo.ErrIssueBlockerExists
+		}
+		if max := int64(c.caps.MaxBlockersPerIssue); max > 0 {
+			n, err := tx.CountIssueBlockers(ctx, ch.IssueID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueBlockers, Limit: max}
+			}
+		}
+		path, err := tx.IssueBlockerPath(ctx, blockerID, ch.IssueID)
+		if err != nil {
+			return err
+		}
+		if path != nil {
+			return &projectrepo.IssueBlockerCycle{Path: path}
+		}
+		if err := tx.CreateIssueBlocker(ctx, projectmodel.IssueBlocker{IssueID: ch.IssueID, BlockerID: blockerID, TeamID: ch.TeamID,
+			CreatedByUserID: ch.UserID, CreatedByWorkspaceID: ch.ByWorkspaceID, CreatedAt: ch.At}); err != nil {
+			return err
+		}
+		if err := c.logEdge(ctx, tx, ch, locked[ch.IssueID], projectmodel.IssueActionBlockedByAdded, 0, blockerID); err != nil {
+			return err
+		}
+		return c.logEdge(ctx, tx, ch, locked[blockerID], projectmodel.IssueActionBlocksAdded, 0, ch.IssueID)
+	})
+}
+
+// removeBlocker stops a team's issue, ch.IssueID, waiting on blockerID, under
+// the same locks as addBlocker, with a history row on each. Not found when it
+// does not wait on it.
+func (c *controller) removeBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID int64) error {
+	return c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		locked, err := lockEdge(ctx, tx, ch, blockerID)
+		if err != nil {
+			return err
+		}
+		was, err := tx.DeleteIssueBlocker(ctx, ch.IssueID, blockerID)
+		if err != nil {
+			return err
+		}
+		if !was {
+			return coredb.ErrNotFound
+		}
+		if err := c.logEdge(ctx, tx, ch, locked[ch.IssueID], projectmodel.IssueActionBlockedByRemoved, blockerID, 0); err != nil {
+			return err
+		}
+		return c.logEdge(ctx, tx, ch, locked[blockerID], projectmodel.IssueActionBlocksRemoved, ch.IssueID, 0)
+	})
+}
+
+// logEdge writes on iss's history what ch did to an edge.
+func (c *controller) logEdge(ctx context.Context, tx projectrepo.Repository, ch projectrepo.IssueChange, iss projectmodel.Issue, action projectmodel.IssueAction, from, to int64) error {
+	return tx.AddIssueActivity(ctx, projectmodel.IssueActivity{
+		TeamID: iss.TeamID, IssueID: iss.ID, ActorUserID: ch.UserID, ByWorkspaceID: ch.ByWorkspaceID, AgentID: c.caller(ctx).AgentID,
+		Action: action, FromValue: from, ToValue: to, CreatedAt: ch.At,
 	})
 }

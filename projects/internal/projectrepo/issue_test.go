@@ -1458,12 +1458,12 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker added": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.AddIssueBlocker(ctx, issueChange(f.sub.ID, 0), f.lone.ID, 9)
+			return addBlocker(ctx, g.r, issueChange(f.sub.ID, 0), f.lone.ID, 9)
 		},
 		"a loop refused": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			err := g.r.AddIssueBlocker(ctx, issueChange(f.lone.ID, 0), f.parent.ID, 9)
+			err := addBlocker(ctx, g.r, issueChange(f.lone.ID, 0), f.parent.ID, 9)
 			if cycle := new(IssueBlockerCycle); errors.As(err, &cycle) {
 				return nil
 			}
@@ -1472,7 +1472,7 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker removed": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.RemoveIssueBlocker(ctx, issueChange(f.parent.ID, 0), f.lone.ID)
+			return removeBlocker(ctx, g.r, issueChange(f.parent.ID, 0), f.lone.ID)
 		},
 		"blocker reads": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
