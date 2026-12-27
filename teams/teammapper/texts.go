@@ -21,6 +21,15 @@ func FromTeamWorkspaceModelToTextsEntity(tw teammodel.TeamWorkspace) teamentity.
 	}
 }
 
+// FromSharedTextsModelToEntity is a shared workspace's texts as a copy of
+// them into a team workspace reads them.
+func FromSharedTextsModelToEntity(s teammodel.SharedTexts) teamentity.SharedTexts {
+	return teamentity.SharedTexts{
+		Mission: s.Description, SelfLearningLoopNote: s.SelfLearningLoopNote, OwnerID: s.UserID,
+		OwnMission: s.OwnMission, OwnSelfLearningNote: s.OwnSelfLearningNote,
+	}
+}
+
 // ToTeamWorkspaceTextsActivityModel is the record, under id, of a team
 // workspace's texts changed.
 func ToTeamWorkspaceTextsActivityModel(id int64, at time.Time, teamID, userID int64, name string) teammodel.TeamManagementActivity {

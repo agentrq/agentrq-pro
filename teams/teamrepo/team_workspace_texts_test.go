@@ -245,7 +245,7 @@ func TestTheTeamTextsStore(t *testing.T) {
 			t.Errorf("saved %+v (%v)", tw, err)
 		}
 		got, err := r.SharedTexts(ctx, tsBackend, 200)
-		want := SharedTexts{Description: "Bob's mission.", SelfLearningLoopNote: "Bob's note.", UserID: tsBob, OwnMission: true}
+		want := teammodel.SharedTexts{Description: "Bob's mission.", SelfLearningLoopNote: "Bob's note.", UserID: tsBob, OwnMission: true}
 		if err != nil || got != want {
 			t.Errorf("Bob's 200 shares %+v (%v)", got, err)
 		}

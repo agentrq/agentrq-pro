@@ -92,6 +92,14 @@ type TeamWorkspaceTexts struct {
 	Version              int64
 }
 
+// SharedTexts is what a workspace shared into a team workspace holds that can
+// be copied into it, and whether its share keeps each for its own agent.
+type SharedTexts struct {
+	Mission, SelfLearningLoopNote   string
+	OwnerID                         int64
+	OwnMission, OwnSelfLearningNote bool
+}
+
 // SetTeamWorkspaceTexts sets a team workspace's mission and self-learning
 // note, or with FromWorkspaceID copies both from a workspace shared into it.
 type SetTeamWorkspaceTexts struct {

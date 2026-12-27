@@ -20,6 +20,13 @@ func TestATeamWorkspacesTextsAndTheirRecord(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("texts = %+v", got)
 	}
+	shared := FromSharedTextsModelToEntity(teammodel.SharedTexts{Description: "m", SelfLearningLoopNote: "n", UserID: 4, OwnMission: true})
+	if shared != (teamentity.SharedTexts{Mission: "m", SelfLearningLoopNote: "n", OwnerID: 4, OwnMission: true}) {
+		t.Errorf("shared = %+v", shared)
+	}
+	if !FromSharedTextsModelToEntity(teammodel.SharedTexts{OwnSelfLearningNote: true}).OwnSelfLearningNote {
+		t.Error("a kept note is not read")
+	}
 	act := ToTeamWorkspaceTextsActivityModel(5, at, 2, 1, "api")
 	if act.ID != 5 || !act.CreatedAt.Equal(at) || act.TeamID != 2 || act.ActorUserID != 1 || act.Action != teammodel.TeamActivityTeamWorkspaceTexts ||
 		act.TargetWorkspaceID != nil || act.Details != `{"name":"api"}` {

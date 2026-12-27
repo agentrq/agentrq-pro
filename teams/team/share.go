@@ -201,17 +201,18 @@ func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch teamentity.Te
 // copied, the team's staying as it is otherwise: one kept for its own agent
 // is the teammate's alone, and a teammate's keeping both has nothing to copy.
 func copiedTexts(ctx context.Context, tx teamrepo.Repository, userID int64, rq teamentity.SetTeamWorkspaceTexts, now teamentity.TeamWorkspaceTexts) (string, string, error) {
-	from, err := tx.SharedTexts(ctx, rq.TeamWorkspaceID, rq.FromWorkspaceID)
+	row, err := tx.SharedTexts(ctx, rq.TeamWorkspaceID, rq.FromWorkspaceID)
 	if err != nil {
 		return "", "", err
 	}
-	mine := from.UserID == userID
+	from := teammapper.FromSharedTextsModelToEntity(row)
+	mine := from.OwnerID == userID
 	if !mine && from.OwnMission && from.OwnSelfLearningNote {
 		return "", "", addon.ErrNotFound
 	}
 	mission, note := now.Mission, now.SelfLearningLoopNote
 	if mine || !from.OwnMission {
-		mission = from.Description
+		mission = from.Mission
 	}
 	if mine || !from.OwnSelfLearningNote {
 		note = from.SelfLearningLoopNote

@@ -76,21 +76,11 @@ func (r *Repo) SaveTeamWorkspaceTexts(ctx context.Context, teamWorkspaceID int64
 		Updates(map[string]any{"mission": mission, "self_learning_loop_note": note, "updated_at": at}).Error
 }
 
-// SharedTexts is a workspace's texts, its owner and whether its share keeps
-// each text for its own agent.
-type SharedTexts struct {
-	Description          string
-	SelfLearningLoopNote string
-	UserID               int64
-	OwnMission           bool
-	OwnSelfLearningNote  bool
-}
-
 // SharedTexts are those of a workspace shared into the team workspace while
 // its owner is in the team and it is not archived; addon.ErrNotFound
 // otherwise.
-func (r *Repo) SharedTexts(ctx context.Context, teamWorkspaceID, workspaceID int64) (SharedTexts, error) {
-	return first[SharedTexts](r.conn(ctx).Model(&workspaceRow{}).
+func (r *Repo) SharedTexts(ctx context.Context, teamWorkspaceID, workspaceID int64) (teammodel.SharedTexts, error) {
+	return first[teammodel.SharedTexts](r.conn(ctx).Model(&workspaceRow{}).
 		Select("COALESCE(workspaces.description, '') AS description, COALESCE(workspaces.self_learning_loop_note, '') AS self_learning_loop_note, "+
 			"workspaces.user_id, sh.own_mission, sh.own_self_learning_note").
 		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.workspace_id = workspaces.id AND sh.team_workspace_id = ?", teamWorkspaceID).
