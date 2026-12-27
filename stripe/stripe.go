@@ -101,8 +101,8 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
 	}
-	if os.Getenv(webhookSecretEnv) == "" {
-		zlog.Warn().Msg("[stripe] there is no signing secret in " + webhookSecretEnv + ": every webhook is refused, and what changes in Stripe is only seen once a day")
+	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
+		zlog.Warn().Msg(missing)
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID,
@@ -121,6 +121,15 @@ func build(h addon.Host) (addon.Parts, error) {
 // newID is an id for a product in Stripe. The random part keeps the products of
 // several servers on one Stripe account apart.
 func newID() string { return "agentrq_" + rand.Text() }
+
+// missingSecret is what to say at the start without the webhooks' secret, as
+// nothing else shows that they are refused; "" with one.
+func missingSecret(secret string) string {
+	if secret != "" {
+		return ""
+	}
+	return "[stripe] there is no signing secret in " + webhookSecretEnv + ": every webhook is refused, and what changes in Stripe is only seen once a day"
+}
 
 // The server calls these in a transaction of its own.
 
