@@ -29,7 +29,7 @@ const afterwards = `
 After that, your organization can't be used until it has a plan. Choose one here:
 %s
 
-Your data stays: nothing is deleted then or later. You can export it, or delete it yourself, in the settings of your account.
+Your data stays for as long as you have no plan. You can export it, or delete it yourself, in the settings of your account. A plan can keep finished tasks for a limited time; the page says so before you choose.
 `
 
 func endsFirst(l letter) (string, string) {

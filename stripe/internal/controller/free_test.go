@@ -7,15 +7,18 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
 func (b *broken) ListFreeEndings(ctx context.Context) ([]model.FreeEnding, error) {
@@ -44,6 +47,13 @@ func (b *broken) ListFreeDue(ctx context.Context, now time.Time, most int) ([]mo
 		return nil, err
 	}
 	return b.Repository.ListFreeDue(ctx, now, most)
+}
+
+func (b *broken) SaveFreeUntoldDue(ctx context.Context, now, after time.Time) error {
+	if err := b.fail("SaveFreeUntoldDue"); err != nil {
+		return err
+	}
+	return b.Repository.SaveFreeUntoldDue(ctx, now, after)
 }
 
 func (b *broken) ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error) {
@@ -147,7 +157,7 @@ func TestFreeEnds(t *testing.T) {
 			t.Errorf("after %v it stands at %v", tc.after, got)
 		}
 	}
-	if !strings.Contains(w.bodies[0], `"Personal" on https://app.example ends on `+date(ends)) || !strings.Contains(w.bodies[0], "https://app.example/settings?tab=addon-stripe-billing") || !strings.Contains(w.bodies[0], "nothing is deleted") {
+	if !strings.Contains(w.bodies[0], `"Personal" on https://app.example ends on `+date(ends)) || !strings.Contains(w.bodies[0], "https://app.example/settings?tab=addon-stripe-billing") || !strings.Contains(w.bodies[0], "Your data stays for as long as you have no plan") {
 		t.Errorf("wrote %s", w.bodies[0])
 	}
 	if got := w.after(t, 30*day); got != nil {
@@ -425,35 +435,182 @@ func TestFreeStaysAfterAMove(t *testing.T) {
 	}
 }
 
-// A mail server that takes a connection and says nothing holds nobody up.
+// A mail server that takes a connection and says nothing holds nobody up, and
+// neither does one address on which it does so.
 func TestFreeWithASilentMailServer(t *testing.T) {
-	w := onFree(t, 1, 2, 3)
-	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day), OrganizationID: 3})
+	w := onFree(t, 1, 2, 3, 4)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day), OrganizationID: 4})
 	w.after(t, 0)
-	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day), OrganizationID: 1})
-	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day), OrganizationID: 2})
+	for id := range int64(3) {
+		w.end(t, entity.EndFree{EndsAt: now.Add(30 * day), OrganizationID: id + 1})
+	}
 	var asked atomic.Int32
 	forever := make(chan struct{})
 	t.Cleanup(func() { close(forever) })
 	w.Email = func(context.Context, int64, string, string) error { asked.Add(1); <-forever; return nil }
 	w.mailTime = 20 * time.Millisecond
 	w.after(t, 8*day)
-	if rows := w.rows(t); asked.Load() != 1 || rows[1] != isFree || rows[2] != isFree || rows[3][0] != int16(model.StatusFreeEnded) {
+	if rows := w.rows(t); asked.Load() != 2 || rows[1] != isFree || rows[3] != isFree || rows[4][0] != int16(model.StatusFreeEnded) {
 		t.Errorf("asked %d times: %v", asked.Load(), rows)
 	}
+	// Those that nobody was asked about come before those that hang.
+	var hangs sync.Map
+	hangs.Store(int64(10), true)
+	hangs.Store(int64(20), true)
+	w.Email = func(_ context.Context, id int64, _, _ string) error {
+		if _, does := hangs.Load(id); does {
+			<-forever
+			return nil
+		}
+		w.mails = append(w.mails, fmt.Sprint(id))
+		return nil
+	}
+	if got := w.after(t, 8*day+soon); !slices.Equal(got, []string{"30"}) {
+		t.Errorf("five minutes later: %v", got)
+	}
+	hangs.Delete(int64(20))
+	if got := w.after(t, 8*day+later+soon); !slices.Equal(got, []string{"20"}) {
+		t.Errorf("one address hangs: %v", got)
+	}
+	// So it is with two admins of one organization.
+	w.member(t, 1, 15, 1)
+	if got := w.after(t, 9*day); !slices.Equal(got, []string{"15"}) {
+		t.Errorf("the other admin: %v", got)
+	}
 	// A server that stops does not wait for it either.
+	w.end(t, entity.EndFree{EndsAt: now.Add(40 * day), OrganizationID: 1})
 	w.mailTime, w.Grace, w.at = time.Hour, 20*time.Millisecond, now.Add(9*day)
 	stopping, stop := context.WithCancel(ctx)
 	w.Email = func(context.Context, int64, string, string) error { stop(); <-forever; return nil }
-	if err := w.seeToFree(stopping); !errors.Is(err, context.Canceled) {
+	if err := w.seeToFree(stopping); !errors.Is(err, context.Canceled) && err != nil {
 		t.Errorf("stopped with %v", err)
 	}
 }
 
+// An organization that nobody can be written to keeps Free, and the admins see
+// that it is not told.
+func TestFreeWithoutAnAddress(t *testing.T) {
+	w := onFree(t, 1, 2, 3)
+	w.homeless = map[int64]bool{10: true}
+	must(t, w.db.Exec("DELETE FROM addon_authn_members WHERE organization_id = 3").Error)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
+	for _, d := range []time.Duration{0, 8 * day, 20 * day} {
+		w.after(t, d)
+	}
+	if rows := w.rows(t); rows[1] != isFree || rows[2][0] != int16(model.StatusFreeEnded) || rows[3] != isFree {
+		t.Errorf("then %v", rows)
+	}
+	if p, err := w.FreePlan(ctx); err != nil || len(p.Endings) != 1 || p.Endings[0].Untold != 2 {
+		t.Errorf("shown as %+v, %v", p, err)
+	}
+	// Nobody heard of an end, so nobody hears that there is none.
+	w.homeless = nil
+	w.end(t, entity.EndFree{})
+	if got := w.after(t, 21*day); got != nil {
+		t.Errorf("told %q", got)
+	}
+	// Who was told, and has no address any more, still loses the plan.
+	w.end(t, entity.EndFree{EndsAt: w.at.Add(10 * day), OrganizationID: 1})
+	w.after(t, 21*day)
+	w.homeless = map[int64]bool{10: true}
+	w.after(t, 25*day)
+	w.after(t, 30*day)
+	if w.after(t, 31*day); w.rows(t)[1][0] != int16(model.StatusFreeEnded) {
+		t.Errorf("at the end: %v", w.rows(t))
+	}
+}
+
+// Where the first email could not go, there is nothing to take back.
+func TestFreeTakenBackUnheard(t *testing.T) {
+	w := onFree(t, 1)
+	w.unreachable = map[int64]bool{10: true}
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
+	w.after(t, 0)
+	w.after(t, later) // and again
+	w.unreachable = nil
+	w.end(t, entity.EndFree{})
+	if got := w.after(t, day); got != nil {
+		t.Errorf("told %q", got)
+	}
+}
+
+// The same date set again, as after an answer that was lost, tells nobody twice.
+func TestFreeEndSetTwice(t *testing.T) {
+	w := onFree(t, 1)
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
+	w.after(t, 0)
+	if n := w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)}); n != 0 {
+		t.Errorf("new for %d", n)
+	}
+	if got := w.after(t, time.Minute); got != nil {
+		t.Errorf("told again: %q", got)
+	}
+}
+
+// Email that is turned on after a date was set tells of it at the next start.
+func TestFreeWithEmailTurnedOn(t *testing.T) {
+	w := onFree(t, 1)
+	w.noMail = true
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
+	w.after(t, 0)
+	run := func() {
+		running, stop := context.WithCancel(ctx)
+		stop()
+		w.runFree(running)
+	}
+	run()
+	if got := w.after(t, day); got != nil {
+		t.Errorf("without email: %q", got)
+	}
+	w.noMail = false
+	w.repo.fails = "SaveFreeUntoldDue"
+	run()
+	w.repo.fails = ""
+	if got := w.after(t, day); got != nil {
+		t.Errorf("before a start: %q", got)
+	}
+	must(t, w.repo.SaveFreeUntoldDue(ctx, w.at, w.at.Add(later)))
+	if got := w.after(t, day); len(got) != 1 || !w.row(t, 1).FreeEndsAt.Equal(now.Add(30*day)) {
+		t.Errorf("after it: %q", got)
+	}
+}
+
+// Who paid on Stripe's page just before the end, or still can, does not lose
+// the plan to it.
+func TestFreeEndsBesideACheckout(t *testing.T) {
+	for name, c := range map[string]struct {
+		does func(w *world)
+		want model.Status
+	}{
+		"paid, and not read yet": {func(w *world) { w.stripe.Hold("cus_1", sub("active")) }, model.StatusActive},
+		"an open page": {func(w *world) {
+			must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET payable_until = ?", w.at.Add(8*day+30*time.Minute)).Error)
+		}, model.StatusFree},
+		"nobody paid": {func(*world) {}, model.StatusFreeEnded},
+		"no answer":   {func(w *world) { w.stripe.Hold("cus_1", sub("a status of tomorrow")) }, model.StatusFree},
+	} {
+		w := onFree(t, 1)
+		w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
+		w.after(t, 0)
+		w.stripe.Hold("cus_1")
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET customer_id = 'cus_1', stripe_account = ?, checkout_plan_id = 2, payable_until = ?", stripetest.Account+" sandbox", now.Add(7*day)).Error)
+		c.does(w)
+		if w.after(t, 8*day); w.row(t, 1).Status != c.want {
+			t.Errorf("%s: %v", name, w.row(t, 1))
+		}
+		// An hour on, nobody can pay on that page any more.
+		if w.after(t, 8*day+2*time.Hour); name == "an open page" && w.row(t, 1).Status != model.StatusFreeEnded {
+			t.Errorf("%s, and then closed: %v", name, w.row(t, 1))
+		}
+	}
+}
+
 // An email that went is not sent again, though the server stops, or the admin
-// opens a checkout, before it is saved.
+// opens a checkout, before it is saved. A server that stops writes to no other
+// admin first.
 func TestFreeIsToldOnce(t *testing.T) {
 	w := onFree(t, 1)
+	w.member(t, 1, 11, 1)
 	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
 	w.Grace = time.Minute
 	stopping, stop := context.WithCancel(ctx)
@@ -485,11 +642,13 @@ func TestFreeEndLeavesOthersAlone(t *testing.T) {
 	if row := w.row(t, 1); row.Status != 99 || row.FreeEndsAt == nil {
 		t.Errorf("a later release's: %+v", row)
 	}
-	if row := w.row(t, 2); row.Status != model.StatusFree || row.FreeEndsAt != nil || row.FreeNoticeAt != 0 {
+	if row := w.row(t, 2); row.Status != model.StatusFree || row.FreeEndsAt == nil {
 		t.Errorf("one that pays in Stripe: %+v", row)
 	}
-	if p, err := w.FreePlan(ctx); err != nil || p.Organizations != 0 {
-		t.Errorf("counted: %+v, %v", p, err)
+	// Once it pays nothing there any more, the date counts.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", false).Error)
+	if w.after(t, 9*day+time.Hour); w.row(t, 2).Status != model.StatusFreeEnded {
+		t.Errorf("then: %+v", w.row(t, 2))
 	}
 }
 

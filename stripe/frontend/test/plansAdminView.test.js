@@ -366,8 +366,18 @@ describe('a plan', () => {
       await settled()
       expect(toasts.value.at(-1).message).toBe('Free is saved. Nobody has it any more, so it is not listed.')
       expect([at(), all('plan-row').length]).toEqual(leaves ? ['/admin/other', 0] : ['/admin/stripe', 1])
-      if (!leaves) { app.unmount(); page.remove() }
+      app.unmount()
+      page.remove()
     }
+    // Its limits would count for nobody: they are not sent, and that is said.
+    server.plans = [FREE, PRO]
+    await open('?plan=1')
+    await type('description', 'For friends.')
+    await pick('Machines', 'Unlimited')
+    over['PUT /stripe/plans/1'] = () => { server.plans = [PRO]; return json(server) }
+    await save()
+    expect(toasts.value.at(-1)).toMatchObject({ message: 'Free is saved, but not its limits. Nobody has it any more, so it is not listed.', type: 'info' })
+    expect(sent('PUT').some(([c]) => c.includes('/limits/'))).toBe(false)
   })
 
   it('says what became of a save when the page was left', async () => {

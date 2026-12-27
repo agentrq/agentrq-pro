@@ -102,7 +102,7 @@ describe('the end of Free', () => {
     await setDate(d)
     await submit()
     expect(dialog()).toContain('End Free for all 3 organizations?')
-    expect(dialog()).toContain('Nothing is deleted, then or later.')
+    expect(dialog()).toContain('Nothing is deleted while there is none.')
     expect(dialog()).toContain('Every admin gets an email now.')
     expect(dialog()).not.toContain('replaces')
     expect(sent('PUT /free')).toEqual([])
@@ -231,7 +231,16 @@ describe('the end of Free', () => {
     await click('free-keep')
     await click('free-confirm')
     expect(sent('PUT /free')[1]).toEqual({ was: first })
-    expect(said()[1]).toBe('Nothing was changed: nobody there has the plan, or the date, any more.')
+    expect(said()[1]).toBe('Nothing was changed: nobody there has the plan any more, or it goes on already.')
+  })
+
+  it('says so when the date was there already', async () => {
+    over['PUT /free'] = () => json({ ...free, changed: 0 })
+    await open()
+    await setDate(ahead(30))
+    await submit()
+    await click('free-confirm')
+    expect(said()).toEqual(['Nothing was changed: nobody there has the plan any more, or it ends then already.'])
   })
 
   it('stays as it was when it is not saved', async () => {

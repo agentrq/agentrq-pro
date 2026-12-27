@@ -13,7 +13,7 @@
   </div>
   <LoadingState v-else-if="!free" class="py-8" :label="waiting ? SERVER_AWAY : undefined" />
 
-  <SettingsPanel v-else ref="panel" tabindex="-1" data-test="free-ending" :title="`End of ${plan.name}`" :help="`After it, an organization has no plan until it subscribes. Its data is never deleted for that. ${MAIL[free.mail]}`" @submit="ask">
+  <SettingsPanel v-else ref="panel" tabindex="-1" data-test="free-ending" :title="`End of ${plan.name}`" :help="`After it, an organization has no plan until it subscribes. Its data stays for as long as it has none. ${MAIL[free.mail]}`" @submit="ask">
     <SettingsCategory title="Set a date">
       <SettingRow id="free-who" label="For">
         <SegmentedControl v-model="who" :options="whom" aria-label="For" @update:model-value="problems = {}" />
@@ -64,7 +64,7 @@
   <ModalShell :show="!!asking" wide :title="asking?.endsAt ? `End ${plan.name} for ${asking.name}?` : `Keep ${plan.name} for ${asking?.name}?`" @close="close">
     <div data-test="free-asking" class="space-y-3 text-sm/6 text-quiet text-pretty">
       <template v-if="asking.endsAt">
-        <p>The plan ends on {{ when(asking.endsAt) }}. After that there is no plan until somebody subscribes. Nothing is deleted, then or later.</p>
+        <p>The plan ends on {{ when(asking.endsAt) }}. After that there is no plan until somebody subscribes. Nothing is deleted while there is none.</p>
         <p v-if="replaced">{{ plural(replaced, 'organization') }} {{ replaced === 1 ? 'has' : 'have' }} a date already, which this one replaces.</p>
         <p>{{ free.mail ? 'Every admin gets an email now. Where the first one cannot be sent, the plan ends later: 7 days after one was.' : 'This server sends no email, so nobody is told by one. The Billing page shows the date.' }}</p>
       </template>
@@ -238,7 +238,7 @@ async function save() {
 }
 
 const said = (n, endsAt) => {
-  if (!n) return ['Nothing was changed: nobody there has the plan, or the date, any more.', 'info']
+  if (!n) return [`Nothing was changed: nobody there has the plan any more, or it ${endsAt ? 'ends then' : 'goes on'} already.`, 'info']
   return [endsAt ? `${props.plan.name} ends on ${day(endsAt)} for ${plural(n, 'organization')}.` : `${props.plan.name} goes on for ${plural(n, 'organization')}.`, 'success']
 }
 

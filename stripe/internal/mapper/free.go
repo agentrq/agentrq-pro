@@ -17,10 +17,10 @@ import (
 
 var (
 	toldToEntity = map[model.Told]entity.Told{
-		model.ToldNothing: entity.ToldNothing, model.ToldFirst: entity.ToldFirst, model.ToldWeek: entity.ToldWeek, model.ToldDay: entity.ToldDay, model.ToldEarlier: entity.ToldEarlier,
+		model.ToldNothing: entity.ToldNothing, model.ToldFirst: entity.ToldFirst, model.ToldWeek: entity.ToldWeek, model.ToldDay: entity.ToldDay, model.ToldEarlier: entity.ToldEarlier, model.ToldNobody: entity.ToldNobody,
 	}
 	toldToModel = map[entity.Told]model.Told{
-		entity.ToldNothing: model.ToldNothing, entity.ToldFirst: model.ToldFirst, entity.ToldWeek: model.ToldWeek, entity.ToldDay: model.ToldDay, entity.ToldEarlier: model.ToldEarlier,
+		entity.ToldNothing: model.ToldNothing, entity.ToldFirst: model.ToldFirst, entity.ToldWeek: model.ToldWeek, entity.ToldDay: model.ToldDay, entity.ToldEarlier: model.ToldEarlier, entity.ToldNobody: model.ToldNobody,
 	}
 )
 

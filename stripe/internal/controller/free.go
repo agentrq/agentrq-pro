@@ -86,6 +86,13 @@ func (c *controller) EndFree(ctx context.Context, e entity.EndFree) (int64, erro
 
 // runFree sees to the Free plans that end, until ctx does.
 func (c *controller) runFree(ctx context.Context) {
+	if now := c.Now(); c.MailOn() {
+		// Email may have been off when a date was set. A claim is never further
+		// ahead than later.
+		if err := c.Repository.SaveFreeUntoldDue(ctx, now, now.Add(later)); err != nil {
+			zlog.Warn().Err(err).Msg("[stripe] whom nobody told of the end of the Free plan could not be looked up; they are at the date")
+		}
+	}
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
@@ -103,9 +110,7 @@ func (c *controller) runFree(ctx context.Context) {
 
 // seeToFree sends the emails that are due, and ends the plans that are.
 func (c *controller) seeToFree(ctx context.Context) error {
-	// Once the mail server is silent, no other email waits for it in this
-	// round: what ends without one still does.
-	silent := false
+	r := &round{}
 	for {
 		rows, err := c.Repository.ListFreeDue(ctx, c.Now(), page)
 		if err != nil || len(rows) == 0 {
@@ -115,6 +120,10 @@ func (c *controller) seeToFree(ctx context.Context) error {
 			// The server that moves it is the one that sees to it. What fails
 			// waits until then.
 			claimed := c.Now().Add(later)
+			if r.silent() {
+				// Before those that hang, in the next round.
+				claimed = c.Now().Add(soon)
+			}
 			mine, err := c.Repository.ClaimFree(ctx, row, claimed)
 			if err != nil {
 				return err
@@ -122,38 +131,54 @@ func (c *controller) seeToFree(ctx context.Context) error {
 			if !mine {
 				continue
 			}
-			if err := c.seeTo(ctx, mapper.SubscriptionToEntity(row), claimed, silent); err != nil {
-				silent = silent || errors.Is(err, errSilent)
-				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] an organization could not be told of the end of its Free plan, which waits for it; it is tried again in an hour")
+			if err := c.seeTo(ctx, mapper.SubscriptionToEntity(row), claimed, r); err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] the end of an organization's Free plan could not be seen to, and waits; it is tried again in an hour")
 			}
 		}
 	}
 }
 
-// seeTo does what is due for s, which this server claimed. A later release's
-// row is left to that release.
-func (c *controller) seeTo(ctx context.Context, s entity.Subscription, claimed time.Time, silent bool) error {
-	if s.Status == entity.StatusUnknown {
+// round is one time of seeing to all that are due. hung counts the addresses
+// that the mail server gave no answer for.
+type round struct{ hung int }
+
+// silent is whether no other email is to wait for the mail server in this
+// round. One that hangs may be the address: the others still get theirs.
+func (r *round) silent() bool { return r.hung >= 2 }
+
+// seeTo does what is due for s, which this server claimed.
+func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed time.Time, r *round) error {
+	if was.Status == entity.StatusUnknown || was.Status == entity.StatusFree && was.UnknownPrice {
+		// A later release's is left to that release. Who pays a price of
+		// Stripe's own works on, and the date waits: it counts once that is over.
 		return nil
 	}
 	now, mail := c.Now(), c.MailOn()
-	s, says, next := stepFree(s, now, mail)
-	if says != nil && mail {
-		if silent {
-			return errSilent
+	s, says, next := stepFree(was, now, mail)
+	if s.Status == entity.StatusFreeEnded && was.CheckoutPlanID != entity.PlanNone {
+		// Somebody may have paid on Stripe's page, or still can.
+		read, err := c.Refresh(ctx, was.OrganizationID)
+		if err != nil {
+			return err
 		}
-		if err := c.tell(ctx, s, says); err != nil {
+		if read.Status != entity.StatusFree || read.UnknownPrice || read.CheckoutPlanID != entity.PlanNone {
+			return nil // seen to again once the claim is over
+		}
+		s, says, next = stepFree(read, now, mail)
+	}
+	if says != nil && mail {
+		if err := c.tell(ctx, s, says, r); err != nil && (untold(was) || !errors.Is(err, entity.ErrNoAddress)) {
+			if was.FreeTold == entity.ToldNothing || was.FreeTold == entity.ToldNobody {
+				was.FreeTold = entity.ToldNobody
+				err = errors.Join(err, c.keepTold(ctx, was, claimed, now, claimed))
+			}
 			return err
 		}
 	}
-	row := mapper.FreeToModel(s, next, now)
 	if s.Status != entity.StatusFreeEnded {
-		// What went is kept, also by a server that stops: it would go again.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
-		defer cancel()
-		return c.Repository.SaveFreeTold(ctx, row, claimed)
+		return c.keepTold(ctx, s, next, now, claimed)
 	}
-	saved, err := c.Repository.SaveFreeEnded(ctx, row, claimed)
+	saved, err := c.Repository.SaveFreeEnded(ctx, mapper.FreeToModel(s, next, now), claimed)
 	if err != nil {
 		return err
 	}
@@ -163,23 +188,40 @@ func (c *controller) seeTo(ctx context.Context, s entity.Subscription, claimed t
 	return nil
 }
 
+// keepTold keeps what was told, also by a server that stops: it would be told
+// again.
+func (c *controller) keepTold(ctx context.Context, s entity.Subscription, next, now, claimed time.Time) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+	defer cancel()
+	return c.Repository.SaveFreeTold(ctx, mapper.FreeToModel(s, next, now), claimed)
+}
+
+// untold is whether the Free plan of s has a date that no admin was told of.
+func untold(s entity.Subscription) bool {
+	switch s.FreeTold {
+	case entity.ToldNothing, entity.ToldEarlier, entity.ToldNobody:
+		return !s.FreeEndsAt.IsZero()
+	}
+	return false
+}
+
 // stepFree is s after what is due at now, the email that is to go before, nil
 // for none, and when to look again, zero for never. Without email nobody is
 // told, and the date stands. With it, the plan ends a week after the first
 // email went, or later.
 func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscription, says email, next time.Time) {
 	switch {
-	case s.Status != entity.StatusFree || s.UnknownPrice:
-		// It subscribed, here or in Stripe, and has no Free plan that could end.
+	case s.Status != entity.StatusFree:
+		// It subscribed, and has no Free plan that could end.
 		s.FreeEndsAt, s.FreeTold, s.FreeToldAt = time.Time{}, entity.ToldNothing, time.Time{}
 		return s, nil, time.Time{}
 	case s.FreeEndsAt.IsZero():
-		if s.FreeTold != entity.ToldNothing {
+		if s.FreeTold != entity.ToldNothing && s.FreeTold != entity.ToldNobody {
 			says = staysFree
 		}
 		s.FreeTold, s.FreeToldAt = entity.ToldNothing, time.Time{}
 		return s, says, time.Time{}
-	case mail && (s.FreeTold == entity.ToldNothing || s.FreeTold == entity.ToldEarlier):
+	case mail && untold(s):
 		says, s.FreeTold, s.FreeToldAt = endsFirst, entity.ToldFirst, now
 		if least := now.Add(week); s.FreeEndsAt.Before(least) {
 			// To the full hour, so that those who waited together end together.
@@ -197,6 +239,8 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		says, s.FreeTold = endsSoon, entity.ToldDay
 	case s.FreeTold == entity.ToldFirst && !s.FreeEndsAt.After(now.Add(week)):
 		says, s.FreeTold = endsSoon, entity.ToldWeek
+	case s.FreeTold == entity.ToldNothing:
+		s.FreeTold = entity.ToldNobody // without email
 	}
 	switch s.FreeTold {
 	case entity.ToldFirst:
@@ -235,7 +279,8 @@ func (c *controller) send(ctx context.Context, userID int64, subject, body strin
 
 // tell sends says to every admin of the organization of s. It is told once
 // anybody was: the others are not told twice for one whose address fails.
-func (c *controller) tell(ctx context.Context, s entity.Subscription, says email) error {
+// ErrNoAddress when there is nobody to send it to.
+func (c *controller) tell(ctx context.Context, s entity.Subscription, says email, r *round) error {
 	admins, err := c.Repository.ListAdmins(ctx, s.OrganizationID)
 	if err != nil {
 		return err
@@ -248,23 +293,31 @@ func (c *controller) tell(ctx context.Context, s entity.Subscription, says email
 	var failed error
 	told := 0
 	for _, id := range admins {
-		err := c.send(ctx, id, subject, body)
-		if err != nil {
-			failed = errors.Join(failed, err)
-		}
-		if errors.Is(err, errSilent) {
+		if r.silent() {
+			failed = errors.Join(failed, errSilent)
 			break
 		}
-		if err != nil {
-			continue
+		switch err := c.send(ctx, id, subject, body); {
+		case err == nil:
+			told++
+		case errors.Is(err, entity.ErrNoAddress):
+		default:
+			if errors.Is(err, errSilent) {
+				r.hung++
+			}
+			failed = errors.Join(failed, err)
 		}
-		told++
-	}
-	if told > 0 || failed == nil {
-		if failed != nil {
-			zlog.Warn().Err(failed).Int64("organization_id", s.OrganizationID).Msg("[stripe] not every admin could be told of the end of the Free plan")
+		if told > 0 && ctx.Err() != nil {
+			break // the server stops: what went is to be kept first
 		}
-		return nil
 	}
-	return fmt.Errorf("no admin could be told: %w", failed)
+	switch {
+	case told == 0 && failed == nil:
+		return entity.ErrNoAddress
+	case told == 0:
+		return fmt.Errorf("no admin could be told: %w", failed)
+	case failed != nil:
+		zlog.Warn().Err(failed).Int64("organization_id", s.OrganizationID).Msg("[stripe] not every admin could be told of the end of the Free plan")
+	}
+	return nil
 }

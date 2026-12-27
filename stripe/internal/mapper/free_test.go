@@ -36,7 +36,7 @@ func TestFreeColumns(t *testing.T) {
 			t.Errorf("%d is stored as %d, and read as %d", told, stored, toldToEntity[stored])
 		}
 	}
-	if len(toldToModel) != int(entity.ToldEarlier)+1 {
+	if len(toldToModel) != int(entity.ToldNobody)+1 {
 		t.Errorf("%d of the emails can be stored", len(toldToModel))
 	}
 }

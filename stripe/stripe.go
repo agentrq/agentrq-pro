@@ -120,7 +120,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
-		Email: h.Email, MailOn: h.MailOn,
+		Email: mailer(h), MailOn: h.MailOn,
 		UserByEmail: func(ctx context.Context, email string) (int64, error) {
 			u, err := h.UserByEmail(ctx, email)
 			if errors.Is(err, addon.ErrNotFound) {
@@ -141,6 +141,21 @@ func build(h addon.Host) (addon.Parts, error) {
 		Start:       c.Start,
 		Stop:        c.Stop,
 	}, nil
+}
+
+// mailer is h.Email, but for who has no address: it sends them nothing and says
+// nothing, and here that is ErrNoAddress.
+func mailer(h addon.Host) func(ctx context.Context, userID int64, subject, body string) error {
+	return func(ctx context.Context, userID int64, subject, body string) error {
+		users, err := h.Users(ctx, []int64{userID})
+		if err != nil {
+			return err
+		}
+		if users[userID].Email == "" {
+			return entity.ErrNoAddress
+		}
+		return h.Email(ctx, userID, subject, body)
+	}
 }
 
 // newID is an id for a product in Stripe. The random part keeps the products of

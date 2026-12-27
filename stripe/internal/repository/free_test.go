@@ -109,8 +109,43 @@ func TestFree(t *testing.T) {
 		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldFirst {
 			t.Errorf("told %d by a claim that was overtaken", got.FreeTold)
 		}
-		// Who pays a price of Stripe's own has no Free plan to end.
-		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = 2, unknown_price = ? WHERE organization_id = 3", true).Error)
+
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = 2 WHERE organization_id = 3").Error)
+		// A row that was read before its date was set, or taken back, is not
+		// claimed, however little time passed.
+		set(model.FreeWhich{OrganizationID: 3}, nil, now, 1)
+		set(model.FreeWhich{OrganizationID: 3}, &soon, now, 1)
+		was, err := r.GetByOrganization(ctx, 3)
+		must(t, err)
 		set(model.FreeWhich{OrganizationID: 3}, &soon, now, 0)
+		set(model.FreeWhich{OrganizationID: 3}, nil, now, 1)
+		if mine, err := r.ClaimFree(ctx, was, late); err != nil || mine {
+			t.Errorf("a date that is off is claimed: %v, %v", mine, err)
+		}
+		is, err := r.GetByOrganization(ctx, 3)
+		must(t, err)
+		if mine, err := r.ClaimFree(ctx, is, late); err != nil || !mine {
+			t.Errorf("one without a date: %v, %v", mine, err)
+		}
+
+		// Only those that nobody was told of, and that nobody sees to now, are
+		// brought forward.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET free_ends_at = ?, free_told = 5, free_notice_at = ? WHERE organization_id = 3", late, late.Unix()).Error)
+		must(t, r.SaveFreeUntoldDue(ctx, now, late))
+		if got, _ := r.GetByOrganization(ctx, 3); got.FreeNoticeAt != late.Unix() {
+			t.Errorf("a claimed one is seen to at %d", got.FreeNoticeAt)
+		}
+		must(t, r.SaveFreeUntoldDue(ctx, now, soon))
+		is, err = r.GetByOrganization(ctx, 3)
+		if must(t, err); is.FreeNoticeAt != now.Unix() {
+			t.Errorf("seen to at %d", is.FreeNoticeAt)
+		}
+		// While somebody sees to it, it may have been told.
+		if mine, err := r.ClaimFree(ctx, is, late); err != nil || !mine {
+			t.Errorf("claimed: %v, %v", mine, err)
+		}
+		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldNothing {
+			t.Errorf("claimed, and told %d", got.FreeTold)
+		}
 	})
 }

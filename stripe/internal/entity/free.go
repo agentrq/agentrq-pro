@@ -23,6 +23,8 @@ const (
 	// ToldEarlier is of another date than the one there is now, or of one
 	// while there is none any more.
 	ToldEarlier
+	// ToldNobody is of a date that no admin could be told of so far.
+	ToldNobody
 )
 
 // EndFree has the Free plan of organizations end.
@@ -59,6 +61,9 @@ type FreeOrganization struct {
 	Name   string
 	EndsAt time.Time
 }
+
+// ErrNoAddress is somebody who has no email address.
+var ErrNoAddress = errors.New("no email address")
 
 // ErrNobody is an email address of no account.
 var ErrNobody = errors.New("nobody here has this email address")

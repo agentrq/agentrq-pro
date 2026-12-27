@@ -319,7 +319,9 @@ type world struct {
 	mails, bodies []string
 	noMail        bool
 	unreachable   map[int64]bool
-	at            time.Time
+	// homeless have no address.
+	homeless map[int64]bool
+	at       time.Time
 }
 
 func start(t *testing.T) *world {
@@ -347,6 +349,9 @@ func start(t *testing.T) *world {
 		Email: func(_ context.Context, userID int64, subject, body string) error {
 			if w.unreachable[userID] {
 				return down
+			}
+			if w.homeless[userID] {
+				return entity.ErrNoAddress
 			}
 			w.mails, w.bodies = append(w.mails, fmt.Sprintf("%d: %s", userID, subject)), append(w.bodies, body)
 			return nil

@@ -209,9 +209,9 @@ async function store(plan, changes) {
     // A new one is known by its name, which no other has.
     const now = answer.plans.find((p) => (plan.id ? p.id === plan.id : p.name === plan.name))
     if (!now) {
-      // Free, whose last organization left it meanwhile. Its limits count for
-      // nobody any more.
-      addToast(`${plan.name} is saved. Nobody has it any more, so it is not listed.`, 'success')
+      // Free, whose last organization left it meanwhile: it has no limits to
+      // set any more either.
+      addToast(`${plan.name} is saved${changes.length ? ', but not its limits' : ''}. Nobody has it any more, so it is not listed.`, changes.length ? 'info' : 'success')
       return left || emit('close')
     }
     was.value = now

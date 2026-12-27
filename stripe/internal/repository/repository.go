@@ -111,11 +111,15 @@ type (
 		// admin of.
 		ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrganization, error)
 		// SaveFreeEnd has the Free plan of those that which names end at
-		// endsAt, null for never, and is how many. It is seen to at now.
+		// endsAt, null for never, and is for how many that is new. It is seen to
+		// at now.
 		SaveFreeEnd(ctx context.Context, which model.FreeWhich, endsAt *time.Time, now time.Time) (int64, error)
 		// ListFreeDue are the rows whose Free plan is to be seen to at now, up
 		// to most, those that wait longest first. ClaimFree moves that of s to
 		// until, if nobody moved it since s was read, and is whether it did.
+		// SaveFreeUntoldDue has those whose date no admin was told of be seen to
+		// at now, where that is due only later than after.
+		SaveFreeUntoldDue(ctx context.Context, now, after time.Time) error
 		// SaveFreeTold writes what was told of a claimed one, also if a reading
 		// was saved meanwhile, unless the claim was overtaken. SaveFreeEnded
 		// writes its end, unless either was, and is whether it did.

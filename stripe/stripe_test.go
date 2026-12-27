@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -349,6 +351,28 @@ func TestMissingSecret(t *testing.T) {
 
 // An admin has the Free plan end for one person's organization, whom they find
 // by the email address.
+func TestMailer(t *testing.T) {
+	down := errors.New("down")
+	sent := 0
+	h := addon.Host{
+		Users: func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+			if ids[0] == 3 {
+				return nil, down
+			}
+			return map[int64]addon.User{ada: {Email: "ada@example.com"}, 2: {}}, nil
+		},
+		Email: func(context.Context, int64, string, string) error { sent++; return nil },
+	}
+	for id, want := range map[int64]error{ada: nil, 2: entity.ErrNoAddress, 4: entity.ErrNoAddress, 3: down} {
+		if err := mailer(h)(t.Context(), id, "", ""); !errors.Is(err, want) {
+			t.Errorf("to %d: %v, want %v", id, err, want)
+		}
+	}
+	if sent != 1 {
+		t.Errorf("sent %d", sent)
+	}
+}
+
 func TestEndOfFree(t *testing.T) {
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		s := start(t, config, false, stripetest.Key)
