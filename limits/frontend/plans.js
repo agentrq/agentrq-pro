@@ -12,5 +12,6 @@ export function planSays(plan, { key, unit }) {
   const value = plan.limits.find((l) => l.kind === key)?.value ?? DEFAULT
   if (value === DEFAULT) return 'Default'
   if (value === 'unlimited') return 'Unlimited'
-  return unit ? `${number(value)} ${unit}` : number(value)
+  // A unit is a plural, "days".
+  return unit ? `${number(value)} ${value === '1' ? unit.replace(/s$/, '') : unit}` : number(value)
 }

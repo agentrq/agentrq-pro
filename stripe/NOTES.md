@@ -147,6 +147,11 @@
 - **Only a plan that runs has limits.** Whoever has none any more, or a price
   that is not known here, `KeepsData`: how old data goes is not the limits' to
   decide then.
+- **So does one that may have another plan by now** (`unsure`): a checkout
+  that was not read after, a payment that waits, a change whose answer was lost,
+  or a plan that runs and was not read for two days. The row may say a plan that
+  keeps data for less long than the one paid for, and a deleted task stays
+  deleted.
 - **`plan_since` is set when a subscription begins to give a plan, not only when
   the plan is another**: who comes back to a plan with fewer days than their
   data is old has a day to see it. A price that is known again counts as a

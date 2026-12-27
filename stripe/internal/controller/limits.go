@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -14,12 +15,26 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 )
 
+// unheard is how long a plan that runs may go unread and still say which of its
+// data may go: Stripe is asked about it every day.
+const unheard = 2 * nightly
+
+// unsure is whether what s says may be behind what is paid, at the time now:
+// somebody may have paid on a page of Stripe's, a change may have been made
+// that nobody could read, or Stripe could not be read for days. What is stored
+// may keep data for less long than what they have.
+func unsure(s entity.Subscription, now time.Time) bool {
+	// Once a plan runs there is no other page to pay on.
+	return s.CheckoutPlanID != entity.PlanNone && !runs(s.Status) || !s.PendingUntil.IsZero() ||
+		s.ChangingUntil.After(s.SyncedAt) || runs(s.Status) && now.Sub(s.SyncedAt) > unheard
+}
+
 // PlanOf is the plan that the limits of account's organization are of, as r
-// sees it. One that no admin has decided on has none, and the system defaults
+// sees it at the time now. One that no admin has decided on has none, and the system defaults
 // count. One that has no plan any more, or whose subscription is of no plan
 // here, keeps its data whatever its age: what becomes of it is decided
-// elsewhere, or not known.
-func PlanOf(ctx context.Context, r repository.Repository, account int64) (limit.Plan, error) {
+// elsewhere, or not known. So does one that may have another plan by now.
+func PlanOf(ctx context.Context, r repository.Repository, account int64, now time.Time) (limit.Plan, error) {
 	organization, err := r.PersonalOrganization(ctx, account)
 	if err != nil || organization == 0 {
 		return limit.Plan{}, err
@@ -46,7 +61,9 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64) (limit.
 			return limit.Plan{}, err
 		}
 	}
-	return mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people), nil
+	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people)
+	out.KeepsData = out.KeepsData || unsure(s, now)
+	return out, nil
 }
 
 func (c *controller) LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error) {
