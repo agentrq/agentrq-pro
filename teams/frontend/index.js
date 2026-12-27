@@ -60,13 +60,14 @@ export default {
   // It names no feature, so the admin's sidebar lists it under Add-ons.
   adminConfig: {
     help: {
-      teams: 'Teams let accounts read the workspaces their members share with them. Limits here are counted across all instances.',
-      'teams.licenseKey': 'A license key for Teams, which the page checks. Without one, Teams runs on the server\'s own key or the one Projects has: a key that names Projects covers Teams too. With none that covers it, Teams stays off and its data is kept.',
-      'teams.maxInvitesPerDay': 'The invitations one team may create in any 24 hours, revoked ones included. 0 turns invitations off.',
-      'teams.maxInvitesPerUserPerDay': 'The invitations one account may create in any 24 hours, across all its teams. 0 is no such cap.',
-      'teams.maxTeamsPerUser': 'The teams one account may be in. Past it, creating or joining a team is refused; an account already past it keeps its teams. 0 is no cap.',
-      'teams.emailInvites': 'Emails invitations when SMTP is set up. Off, the person inviting shares the link themselves.',
-      'teams.maxSkillsPerWorkspace': 'The most skills a team workspace may hold. 0 uses the default, 100.',
+      teams: { help: 'Teams let accounts read the workspaces their members share with them.', more: 'Limits here are counted across all instances.' },
+      'teams.licenseKey': { help: 'A license key for this add-on, which the page checks.', more: "Without one, Teams runs on the server's own key or the one Projects has: a key that names Projects covers Teams too. With none that covers it, Teams stays off and its data is kept.", empty: "None, the server's or Projects' key" },
+      // 0 is said in sight, and an emptied field is not saved as 0: here it is no cap, but off.
+      'teams.maxInvitesPerDay': { help: 'The invitations one team may create in any 24 hours. 0 turns invitations off.', more: 'Revoked ones count too.', unit: 'a day' },
+      'teams.maxInvitesPerUserPerDay': { help: 'The invitations one account may create in any 24 hours, across all its teams.', unit: 'a day', empty: 'No cap' },
+      'teams.maxTeamsPerUser': { help: 'The teams one account may be in.', more: 'Past it, creating or joining a team is refused. An account already past it keeps its teams.', unit: 'teams', empty: 'No cap' },
+      'teams.emailInvites': { help: 'Emails invitations when SMTP is set up.', more: 'Off, the person inviting shares the link themselves.' },
+      'teams.maxSkillsPerWorkspace': { help: 'The most skills a team workspace may hold.', unit: 'skills', empty: '100' },
     },
   },
 };
