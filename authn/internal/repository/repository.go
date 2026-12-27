@@ -2,14 +2,14 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package repository reads and writes the sign-in add-on's tables.
+// Package repository reads and writes the sign-in add-on's tables, and the two
+// tables of accounts, in small steps. What to read and write is the
+// controller's to decide.
 package repository
 
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -17,32 +17,62 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 )
 
-const (
-	// batch is how many rows one INSERT writes.
-	batch = 500
-	// attempts is how many times CreateMissingPersonal starts over when
-	// another instance writes the same rows.
-	attempts = 10
-)
+// batch is how many rows one INSERT writes.
+const batch = 500
 
 type (
 	// Repository reads and writes organizations and their members.
 	Repository interface {
-		// PersonalID is the id of a person's Personal organization;
-		// ErrNotFound when they have none yet.
-		PersonalID(ctx context.Context, userID int64) (int64, error)
-		// CreatePersonal stores p, and reports whether it did: not when the
-		// person has one already. ErrNotFound when there is no such account.
-		CreatePersonal(ctx context.Context, p model.Personal) (bool, error)
-		// CreateMissingPersonal stores what personal gives for each account
-		// without a Personal organization, all of them or, when any account
-		// would still not have one, none: ErrCounts.
-		CreateMissingPersonal(ctx context.Context, personal func(userID int64) model.Personal) (model.Counts, error)
-		// Organization is an organization and its members, the first to join
-		// first; ErrNotFound when there is none. It does not ask who reads.
-		Organization(ctx context.Context, id int64) (model.Organization, []model.Member, error)
-		// MoveAccounts is MoveAccount for each, in turn, all or none.
-		MoveAccounts(ctx context.Context, moves []model.Move) error
+		// Transaction runs steps in one transaction: all that they do through
+		// the Repository they get is done, or, after an error, none of it. In a
+		// transaction of the server's, which Within is on, they are part of it.
+		Transaction(ctx context.Context, steps func(Repository) error) error
+		// SnapshotTransaction is a Transaction whose reads are all of one
+		// moment.
+		SnapshotTransaction(ctx context.Context, steps func(Repository) error) error
+		// HoldWrites writes nothing, and holds the right to write until the
+		// transaction ends.
+		HoldWrites(ctx context.Context) error
+
+		// GetPersonalID is the id of a person's Personal organization;
+		// ErrNotFound when they have none.
+		GetPersonalID(ctx context.Context, userID int64) (int64, error)
+		// GetOrganization is ErrNotFound when there is none. It does not ask
+		// who reads.
+		GetOrganization(ctx context.Context, id int64) (model.Organization, error)
+		// ListMembers are an organization's, the first to join first.
+		ListMembers(ctx context.Context, organizationID int64) ([]model.Member, error)
+		// CountMembers is how many memberships have the id.
+		CountMembers(ctx context.Context, id int64) (int64, error)
+		// CountAccounts is how many of the server's accounts have the id.
+		CountAccounts(ctx context.Context, id int64) (int64, error)
+		// ListAccountsWithoutPersonal are the accounts with no Personal
+		// organization, by id.
+		ListAccountsWithoutPersonal(ctx context.Context) ([]int64, error)
+		CountPersonal(ctx context.Context) (model.Counts, error)
+		// HasAccount is whether the add-on's table of accounts has the one with
+		// the id, and HasAccounts whether it has any.
+		HasAccount(ctx context.Context, id int64) (bool, error)
+		HasAccounts(ctx context.Context) (bool, error)
+
+		// CreateMember stores m, and reports whether it did: not when there is
+		// a membership in its place already.
+		CreateMember(ctx context.Context, m model.Member) (bool, error)
+		// CreateMembers stores those that have no membership in their place.
+		CreateMembers(ctx context.Context, ms []model.Member) error
+		CreateOrganization(ctx context.Context, o model.Organization) error
+		CreateOrganizations(ctx context.Context, os []model.Organization) error
+
+		// SaveMemberID gives the membership oldID the id newID, and
+		// SaveMemberUser every membership of the account oldID to newID.
+		SaveMemberID(ctx context.Context, oldID, newID int64) error
+		SaveMemberUser(ctx context.Context, oldID, newID int64) error
+
+		// DeleteMembersOf deletes every membership of an organization.
+		DeleteMembersOf(ctx context.Context, organizationID int64) error
+		DeleteOrganization(ctx context.Context, id int64) error
+		// DeleteMemberships deletes every membership of an account.
+		DeleteMemberships(ctx context.Context, userID int64) error
 	}
 
 	// Params are what New makes a Repository from.
@@ -53,11 +83,25 @@ type (
 		Accounts func(tx *gorm.DB) *gorm.DB
 	}
 
-	repository struct{ Params }
+	repository struct {
+		Params
+		// joins has Transaction be part of one that runs already.
+		joins bool
+	}
 )
 
 // New is a Repository on p's database.
-func New(p Params) Repository { return &repository{p} }
+func New(p Params) Repository { return &repository{Params: p} }
+
+// Within is a Repository in tx, a transaction of the server's: for what the
+// server calls in it.
+func Within(tx *gorm.DB) Repository {
+	return &repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: AccountIDs}, joins: true}
+}
+
+// ContextOf is the context a transaction of the server's runs in, which what
+// the server calls in it goes on in: the root may not read a *gorm.DB itself.
+func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
 
 // Memberships selects who is in which organization: id, organization_id and
 // user_id.
@@ -82,96 +126,22 @@ func Organizations(db *gorm.DB) *gorm.DB {
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.DB(ctx).WithContext(ctx) }
 
-func (r *repository) PersonalID(ctx context.Context, userID int64) (int64, error) {
-	var ids []int64
-	if err := r.conn(ctx).Model(&model.Member{}).Where("id = ?", userID).Pluck("organization_id", &ids).Error; err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, ErrNotFound
-	}
-	return ids[0], nil
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.transaction(ctx, steps)
 }
 
-func (r *repository) CreatePersonal(ctx context.Context, p model.Personal) (bool, error) {
-	created := false
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// The membership first: of two at once the second waits here for the
-		// first, then finds its row.
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p.Member)
-		if res.Error != nil || res.RowsAffected == 0 {
-			return res.Error
-		}
-		var there int64
-		if err := tx.Table("(?) AS a", r.Accounts(tx)).Where("a.id = ?", p.Member.UserID).Count(&there).Error; err != nil {
-			return err
-		}
-		if there == 0 {
-			return ErrNotFound
-		}
-		created = true
-		return tx.Create(&p.Organization).Error
-	})
-	return created && err == nil, err
+func (r *repository) SnapshotTransaction(ctx context.Context, steps func(Repository) error) error {
+	return r.transaction(ctx, steps, snapshot(r.conn(ctx))...)
 }
 
-func (r *repository) CreateMissingPersonal(ctx context.Context, personal func(userID int64) model.Personal) (model.Counts, error) {
-	for attempt := 1; ; attempt++ {
-		var c model.Counts
-		err := r.conn(ctx).Transaction(func(tx *gorm.DB) (err error) {
-			if err := writeFirst(tx); err != nil {
-				return err
-			}
-			c, err = r.createMissingPersonal(tx, personal)
-			return err
-		}, snapshot(r.conn(ctx))...)
-		if !writtenMeanwhile(err) || attempt == attempts {
-			return c, err
-		}
+func (r *repository) transaction(ctx context.Context, steps func(Repository) error, options ...*sql.TxOptions) error {
+	db := r.conn(ctx)
+	if r.joins {
+		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
 	}
-}
-
-func (r *repository) createMissingPersonal(tx *gorm.DB, personal func(userID int64) model.Personal) (model.Counts, error) {
-	var c model.Counts
-	var missing []int64
-	if err := tx.Table("(?) AS a", r.Accounts(tx)).Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id").
-		Where("m.id IS NULL").Order("a.id").Pluck("a.id", &missing).Error; err != nil {
-		return c, err
-	}
-	if len(missing) > 0 {
-		organizations, members := make([]model.Organization, len(missing)), make([]model.Member, len(missing))
-		for i, userID := range missing {
-			p := personal(userID)
-			organizations[i], members[i] = p.Organization, p.Member
-		}
-		// A membership another instance stores meanwhile fails this one on
-		// Postgres, by the snapshot, as a conflict to start over from.
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(members, batch).Error; err != nil {
-			return c, err
-		}
-		if err := tx.CreateInBatches(organizations, batch).Error; err != nil {
-			return c, err
-		}
-	}
-	if err := tx.Table("(?) AS a", r.Accounts(tx)).
-		Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id AND m.user_id = a.id AND m.role = ?", model.RoleAdmin).
-		Joins("LEFT JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
-		Select("COUNT(*) AS accounts, COUNT(m.id) AS members, COUNT(DISTINCT o.id) AS organizations").Scan(&c).Error; err != nil {
-		return c, err
-	}
-	if c.Members != c.Accounts || c.Organizations != c.Accounts {
-		return c, fmt.Errorf("%w: %d accounts, %d admins of their own, %d organizations", ErrCounts, c.Accounts, c.Members, c.Organizations)
-	}
-	c.Created = int64(len(missing))
-	return c, nil
-}
-
-// writeFirst makes a transaction that reads before it writes start with a
-// write, of nothing. On SQLite it then waits for another's write; begun with
-// a read, it would fail with "database is locked" when one lands in between,
-// as an operator's DSN need not have _txlock=immediate.
-func writeFirst(tx *gorm.DB) error {
-	return tx.Model(&model.Member{}).Where("id = 0").UpdateColumn("role", gorm.Expr("role")).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		return steps(&repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: r.Accounts}, joins: r.joins})
+	}, options...)
 }
 
 // snapshot has a Postgres transaction see one moment, so that an account
@@ -184,83 +154,111 @@ func snapshot(db *gorm.DB) []*sql.TxOptions {
 	return nil
 }
 
-// writtenMeanwhile is whether err is another transaction's doing, which a new
-// one gets past.
-func writtenMeanwhile(err error) bool {
-	var pg interface{ SQLState() string }
-	return errors.As(err, &pg) && (pg.SQLState() == "40001" || pg.SQLState() == "40P01") // serialization failure, deadlock
+// HoldWrites makes a transaction that reads before it writes start with a
+// write, of nothing. On SQLite it then waits for another's write; begun with
+// a read, it would fail with "database is locked" when one lands in between,
+// as an operator's DSN need not have _txlock=immediate.
+func (r *repository) HoldWrites(ctx context.Context) error {
+	return r.conn(ctx).Model(&model.Member{}).Where("id = 0").UpdateColumn("role", gorm.Expr("role")).Error
 }
 
-func (r *repository) Organization(ctx context.Context, id int64) (model.Organization, []model.Member, error) {
+func (r *repository) GetPersonalID(ctx context.Context, userID int64) (int64, error) {
+	var ids []int64
+	if err := r.conn(ctx).Model(&model.Member{}).Where("id = ?", userID).Pluck("organization_id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, ErrNotFound
+	}
+	return ids[0], nil
+}
+
+func (r *repository) GetOrganization(ctx context.Context, id int64) (model.Organization, error) {
 	var found []model.Organization
 	if err := r.conn(ctx).Where("id = ?", id).Find(&found).Error; err != nil {
-		return model.Organization{}, nil, err
+		return model.Organization{}, err
 	}
 	if len(found) == 0 {
-		return model.Organization{}, nil, ErrNotFound
+		return model.Organization{}, ErrNotFound
 	}
+	return found[0], nil
+}
+
+func (r *repository) ListMembers(ctx context.Context, organizationID int64) ([]model.Member, error) {
 	var members []model.Member
-	if err := r.conn(ctx).Where("organization_id = ?", id).Order("created_at, id").Find(&members).Error; err != nil {
-		return model.Organization{}, nil, err
-	}
-	return found[0], members, nil
+	err := r.conn(ctx).Where("organization_id = ?", organizationID).Order("created_at, id").Find(&members).Error
+	return members, err
 }
 
-func (r *repository) MoveAccounts(ctx context.Context, moves []model.Move) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := writeFirst(tx); err != nil {
-			return err
-		}
-		for _, m := range moves {
-			if err := MoveAccount(tx, m.OldID, m.NewID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+func (r *repository) CountMembers(ctx context.Context, id int64) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Member{}).Where("id = ?", id).Count(&n).Error
+	return n, err
 }
 
-// MoveAccount moves the memberships of the account oldID to newID, in tx, the
-// Personal one's own id with it. Again, it finds nothing to move. When newID
-// has a Personal organization already, that one stays and oldID's goes: a
-// person has one.
-func MoveAccount(tx *gorm.DB, oldID, newID int64) error {
-	if oldID == 0 || oldID == newID {
-		return nil
-	}
-	var taken int64
-	if err := tx.Model(&model.Member{}).Where("id = ?", newID).Count(&taken).Error; err != nil {
-		return err
-	}
-	if taken > 0 {
-		if err := deletePersonal(tx, oldID); err != nil {
-			return err
-		}
-	}
-	if err := tx.Model(&model.Member{}).Where("id = ?", oldID).UpdateColumn("id", newID).Error; err != nil {
-		return err
-	}
-	return tx.Model(&model.Member{}).Where("user_id = ?", oldID).UpdateColumn("user_id", newID).Error
+func (r *repository) CountAccounts(ctx context.Context, id int64) (n int64, err error) {
+	db := r.conn(ctx)
+	err = db.Table("(?) AS a", r.Accounts(db)).Where("a.id = ?", id).Count(&n).Error
+	return n, err
 }
 
-// DeleteAccount deletes a deleted account's Personal organization and every
-// membership of theirs, in tx. Again, it finds nothing to delete.
-func DeleteAccount(tx *gorm.DB, userID int64) error {
-	if err := deletePersonal(tx, userID); err != nil {
-		return err
-	}
-	return tx.Where("user_id = ?", userID).Delete(&model.Member{}).Error
+func (r *repository) ListAccountsWithoutPersonal(ctx context.Context) (ids []int64, err error) {
+	db := r.conn(ctx)
+	err = db.Table("(?) AS a", r.Accounts(db)).Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id").
+		Where("m.id IS NULL").Order("a.id").Pluck("a.id", &ids).Error
+	return ids, err
 }
 
-// deletePersonal deletes a person's Personal organization with everyone's
-// membership of it.
-func deletePersonal(tx *gorm.DB, userID int64) error {
-	var ids []int64
-	if err := tx.Model(&model.Member{}).Where("id = ?", userID).Pluck("organization_id", &ids).Error; err != nil || len(ids) == 0 {
-		return err
-	}
-	if err := tx.Where("organization_id IN ?", ids).Delete(&model.Member{}).Error; err != nil {
-		return err
-	}
-	return tx.Where("id IN ?", ids).Delete(&model.Organization{}).Error
+// CountPersonal is one statement, which sees one moment.
+func (r *repository) CountPersonal(ctx context.Context) (c model.Counts, err error) {
+	db := r.conn(ctx)
+	err = db.Table("(?) AS a", r.Accounts(db)).
+		Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id AND m.user_id = a.id AND m.role = ?", model.RoleAdmin).
+		Joins("LEFT JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
+		Select("COUNT(*) AS accounts, COUNT(m.id) AS members, COUNT(DISTINCT o.id) AS organizations").Scan(&c).Error
+	return c, err
+}
+
+func (r *repository) HasAccount(ctx context.Context, id int64) (bool, error) {
+	return HasAccounts(r.conn(ctx).Where("id = ?", id))
+}
+
+func (r *repository) HasAccounts(ctx context.Context) (bool, error) {
+	return HasAccounts(r.conn(ctx))
+}
+
+func (r *repository) CreateMember(ctx context.Context, m model.Member) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&m)
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) CreateMembers(ctx context.Context, ms []model.Member) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(ms, batch).Error
+}
+
+func (r *repository) CreateOrganization(ctx context.Context, o model.Organization) error {
+	return r.conn(ctx).Create(&o).Error
+}
+
+func (r *repository) CreateOrganizations(ctx context.Context, os []model.Organization) error {
+	return r.conn(ctx).CreateInBatches(os, batch).Error
+}
+
+func (r *repository) SaveMemberID(ctx context.Context, oldID, newID int64) error {
+	return r.conn(ctx).Model(&model.Member{}).Where("id = ?", oldID).UpdateColumn("id", newID).Error
+}
+
+func (r *repository) SaveMemberUser(ctx context.Context, oldID, newID int64) error {
+	return r.conn(ctx).Model(&model.Member{}).Where("user_id = ?", oldID).UpdateColumn("user_id", newID).Error
+}
+
+func (r *repository) DeleteMembersOf(ctx context.Context, organizationID int64) error {
+	return r.conn(ctx).Where("organization_id = ?", organizationID).Delete(&model.Member{}).Error
+}
+
+func (r *repository) DeleteOrganization(ctx context.Context, id int64) error {
+	return r.conn(ctx).Where("id = ?", id).Delete(&model.Organization{}).Error
+}
+
+func (r *repository) DeleteMemberships(ctx context.Context, userID int64) error {
+	return r.conn(ctx).Where("user_id = ?", userID).Delete(&model.Member{}).Error
 }
