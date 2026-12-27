@@ -14,6 +14,7 @@ import (
 	"os"
 	"time"
 
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn"
@@ -102,6 +103,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	})
 	if err != nil {
 		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
+	}
+	if os.Getenv(webhookSecretEnv) == "" {
+		zlog.Warn().Msg("[stripe] there is no signing secret in " + webhookSecretEnv + ": every webhook is refused, and what changes in Stripe is only seen once a day")
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,

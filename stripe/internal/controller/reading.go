@@ -64,8 +64,10 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	}
 	s.SyncedAt, s.UnknownPrice = at, false
 	for _, one := range bought {
-		// The trial is one for all time, whatever became of it.
-		s.TrialUsed = s.TrialUsed || one.Trial
+		// Ours is one for all time, whatever became of it. Another product's
+		// takes it from nobody.
+		_, ours := whatFor(one.Items, prices)
+		s.TrialUsed = s.TrialUsed || one.Trial && ours
 	}
 	if b.Status == entity.StatusNone {
 		// Nothing bought yet: a Free organization stays Free.
