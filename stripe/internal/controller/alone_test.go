@@ -234,6 +234,7 @@ func TestTakenBackWithoutAnAnswer(t *testing.T) {
 	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrUnclear) || w.held().Next == nil {
 		t.Errorf("perhaps: %v", err)
 	}
+	w.runOut(t)
 	w.stripe.Break(schedules, http.StatusBadRequest, false)
 	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || errors.Is(err, entity.ErrUnclear) {
 		t.Errorf("refused: %v", err)

@@ -40,6 +40,16 @@ func (w *world) hold(t *testing.T, do func(s *stripetest.Subscription)) {
 	w.stripe.Hold(customer, held...)
 }
 
+// runOut is that the hold after an unclear answer has come to its end; before
+// it no other change is begun, as Stripe may still be at work.
+func (w *world) runOut(t *testing.T) {
+	t.Helper()
+	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrChanging) {
+		t.Errorf("after an unclear answer: %v", err)
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET changing_until = 0").Error)
+}
+
 func (w *world) held() stripetest.Subscription { return w.stripe.Held(w.stripe.Customers()[0].ID)[0] }
 
 // make asks what ch costs, and has it made.
@@ -295,6 +305,7 @@ func TestADeclinedCard(t *testing.T) {
 	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) {
 		t.Errorf("not dropped: %v", err)
 	}
+	w.runOut(t)
 	must(t, w.TakeBack(ctx, ada))
 	w.stripe.Decline(false)
 	if _, b := w.make(t, pro(1)); b.ExtraAgents != 1 || !b.PendingUntil.IsZero() {
@@ -355,6 +366,9 @@ func TestChangeBreaksOff(t *testing.T) {
 		if is := w.held(); is.Agents != 5 || is.Next != nil {
 			t.Fatalf("without %s: %+v", path, is)
 		}
+		if strings.HasPrefix(path, "/v1/subscription") {
+			w.runOut(t)
+		}
 	}
 	// A schedule that was not filled in stayed: nobody can cancel with one, so
 	// the portal takes it back, and a new try makes another.
@@ -376,6 +390,7 @@ func TestChangeBreaksOff(t *testing.T) {
 			if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || w.held().Next == nil {
 				t.Errorf("%v", err)
 			}
+			w.runOut(t)
 			must(t, w.TakeBack(ctx, ada))
 		},
 	} {
