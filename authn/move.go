@@ -27,8 +27,8 @@ const (
 // exit ends the process; a test replaces it.
 var exit = os.Exit
 
-func mover(h addon.Host) repository.Mover {
-	return repository.Mover{DB: h.DB(context.Background()), Lock: h.LockAccounts}
+func mover(h addon.Host) controller.Mover {
+	return controller.NewMover(repository.NewTables(h.DB(context.Background()), h.LockAccounts))
 }
 
 func accountsMove(h addon.Host) controller.AccountsMove {

@@ -11,6 +11,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammapper"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -342,12 +343,9 @@ func (h *handler) revokeTeamInvitation() fiber.Handler {
 // the activity ?before= names.
 func (h *handler) listTeamActivities() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		rq := teamentity.ListTeamActivitiesRequest{UserID: h.userID(c), TeamID: ids[0]}
-		rq.Limit, _ = strconv.Atoi(c.Query("limit"))
-		if b := c.Query("before"); b != "" {
-			if rq.Before = monoflake.IDFromBase62(b).Int64(); rq.Before == 0 {
-				return nil, errBadRequest
-			}
+		rq, ok := teammapper.FromQueryToTeamActivitiesRequestEntity(c, h.userID(c), ids[0])
+		if !ok {
+			return nil, errBadRequest
 		}
 		ctx, cancel := h.p.Request(c)
 		defer cancel()

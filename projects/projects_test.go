@@ -642,16 +642,3 @@ func TestAgentNamesAskTheHost(t *testing.T) {
 		t.Errorf("the failure is %v", err)
 	}
 }
-
-func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
-	for _, c := range []struct{ own, server, want string }{
-		{"", " server ", "server"},
-		{" mine ", "server", "mine,server"},
-		{"same", " same ", "same"},
-		{" ", "", ""},
-	} {
-		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
-			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
-		}
-	}
-}

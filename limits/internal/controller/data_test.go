@@ -572,3 +572,22 @@ func TestPreviewOfAPlan(t *testing.T) {
 		t.Errorf("a plan is not known: %v", err)
 	}
 }
+
+// The server recovers no goroutine of an add-on's: a panic in the job ends
+// that try alone.
+func TestRunGoesOnAfterAPanic(t *testing.T) {
+	o := newOld()
+	until, stop := context.WithCancel(ctx)
+	d := o.data()
+	tries := 0
+	d.NextID = func() int64 {
+		if tries++; tries == 1 {
+			panic("no ids now")
+		}
+		stop()
+		return 5
+	}
+	if line := logged(t, func() { d.Run(until) }); !strings.Contains(line, `"panic":"no ids now"`) || tries != 2 {
+		t.Errorf("tried %d times, logged %s", tries, line)
+	}
+}

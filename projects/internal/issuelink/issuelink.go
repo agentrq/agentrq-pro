@@ -25,6 +25,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/msglinks"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
@@ -102,11 +103,13 @@ func New(p Params) *Copier {
 // FromMessage copies the links in message m, just saved on its task, onto
 // the task's issue: in its text and in its card's Text components. Its
 // writer is m's, or the workspace and agent the context names, as the
-// message was put down to them.
+// message was put down to them. It runs after the message is saved, so
+// nothing here, a panic neither, fails it.
 func (c *Copier) FromMessage(ctx context.Context, m addon.Message) {
 	if c == nil {
 		return
 	}
+	defer recovered.Log("projects: copying a message's links onto its issue")
 	issueID, err := c.repo.TaskIssue(ctx, m.TaskID)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task", m.TaskID).Msg("[issues] failed to read a task's issue")

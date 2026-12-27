@@ -14,6 +14,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/mapper"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
@@ -115,9 +116,12 @@ func (d *Data) Run(ctx context.Context) {
 	t := time.NewTicker(d.Every)
 	defer t.Stop()
 	for {
-		if err := d.once(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[limits] deleting old finished tasks failed; trying again later")
-		}
+		func() {
+			defer recovered.Log("limits: deleting old finished tasks")
+			if err := d.once(ctx); err != nil && ctx.Err() == nil {
+				zlog.Warn().Err(err).Msg("[limits] deleting old finished tasks failed; trying again later")
+			}
+		}()
 		select {
 		case <-ctx.Done():
 			return

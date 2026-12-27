@@ -841,3 +841,19 @@ resource "aws_route53_record" "this" {
     evaluate_target_health = false
   }
 }
+
+# ---- email: only the identity. The DNS records and the SMTP credentials are
+# made by hand (../README.md, "Email").
+resource "aws_sesv2_email_identity" "mail" {
+  count          = var.mail_domain == "" ? 0 : 1
+  email_identity = var.mail_domain
+  tags           = var.tags
+}
+
+resource "aws_sesv2_email_identity_mail_from_attributes" "mail" {
+  count            = var.mail_domain == "" ? 0 : 1
+  email_identity   = aws_sesv2_email_identity.mail[0].email_identity
+  mail_from_domain = "bounce.${var.mail_domain}"
+  # Mail still goes while the MX record of bounce. is missing.
+  behavior_on_mx_failure = "USE_DEFAULT_VALUE"
+}
