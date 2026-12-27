@@ -128,18 +128,31 @@ func build(h addon.Host) (addon.Parts, error) {
 			}
 			return u.ID, err
 		},
-		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
+		ClosedChanged: h.ClosedAccountsChanged,
+		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
-	authn.OnNewOrganization(organizationMade)
+	authn.OnNewOrganization(func(tx *gorm.DB, id int64) error {
+		// Without a plan it cannot work: better known before the first page than
+		// half a minute after it.
+		addon.AfterCommit(tx, c.ReadClosed)
+		return organizationMade(tx, id)
+	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
 	return addon.Parts{
-		Routes:      handler.Billing(routes),
-		AdminRoutes: handler.Admin(routes),
-		Start:       c.Start,
-		Stop:        c.Stop,
+		Routes:       handler.Billing(routes),
+		AdminRoutes:  handler.Admin(routes),
+		PublicRoutes: handler.Public(routes),
+		ClosedAccounts: &addon.ClosedAccounts{
+			List:    c.ClosedAccounts,
+			Pages:   []string{"/billing"},
+			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
+			Open:    append([]string{authn.OrganizationRead}, handler.BillingRoutes...),
+		},
+		Start: c.Start,
+		Stop:  c.Stop,
 	}, nil
 }
 

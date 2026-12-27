@@ -65,6 +65,9 @@ var (
 // has them calls it at each start, with nil when it does not run.
 func HavePlans(p *Plans) { plans.Store(p) }
 
+// HasPlans is whether an add-on that has plans runs.
+func HasPlans() bool { return plans.Load() != nil }
+
 // HadPlans has f say whether any organization has or had a plan, also while the
 // add-on with the plans does not run. That add-on calls it in its init.
 func HadPlans(f func(tx *gorm.DB) (bool, error)) { hadPlans = f }

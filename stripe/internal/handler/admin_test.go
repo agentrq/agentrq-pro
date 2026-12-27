@@ -47,7 +47,7 @@ func (f *fake) Decide(_ context.Context, isFree bool) (int, error) {
 
 func TestAdmin(t *testing.T) {
 	const (
-		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2,"missing":false}],"undecided":4,"unknownPrice":1}`
+		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2,"missing":false}],"undecided":4,"reopened":0,"waiting":0,"unknownPrice":1}`
 		pro    = `{"name":"Pro","state":"onSale","revision":3}`
 	)
 	for _, tc := range []struct {

@@ -57,6 +57,12 @@ describe('the Organization tab', () => {
     expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])
   })
 
+  it('names no plan where another add-on has the plans', async () => {
+    reply = answer({ ...personal, plan: 'unknown' })
+    await open()
+    expect([text('organization-name'), text('organization-plan')]).toEqual([['Personal'], []])
+  })
+
   it('names a person with no name by their address, once', async () => {
     reply = answer({ ...personal, members: [{ ...personal.members[0], name: '', role: 'member' }] })
     await open()

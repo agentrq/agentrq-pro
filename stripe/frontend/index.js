@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The Stripe add-on's part of the web app: the Billing tab of the account's
-// settings, after the organization it is about, and on the admin pages its
-// settings and the plans.
+// settings, after the organization it is about, the same as a page of its own,
+// and on the admin pages its settings and the plans.
 import { adminConfig } from './adminConfig'
 import BillingPanel from './components/BillingPanel.vue'
 
@@ -18,5 +18,6 @@ export default {
   adminPage: { label: 'Plans', icon: PLANS_ICON, component: () => import('./views/PlansAdminView.vue') },
   // The server's address of this tab, where Stripe's pages lead back to, is
   // made of the add-on's name and this id (billingPath).
+  pages: [{ path: '/billing', component: () => import('./views/BillingView.vue') }],
   accountSettingsTabs: [{ id: 'billing', label: 'Billing', icon: BILLING_ICON, after: 'profile', component: BillingPanel }],
 }

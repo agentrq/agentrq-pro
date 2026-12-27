@@ -17,6 +17,12 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/view"
 )
 
+// BillingRoutes are the names of the routes of Billing, which stay open to an
+// account without a plan.
+var BillingRoutes = []string{
+	"billing:read", "billing:refresh", "billing_checkout:create", "billing_portal:create", "billing_payment:read", "billing_change:preview", "billing_change:create", "billing_change:delete",
+}
+
 // Billing are the routes of what the organization a person works in has and
 // can buy. None takes an organization's id.
 func Billing(p Params) func(fiber.Router) {

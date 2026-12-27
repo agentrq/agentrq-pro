@@ -96,6 +96,10 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		// An admin decided after this subscription was over.
 		return s, b, nil
 	}
+	if b.ID != s.SubscriptionID && slices.Contains(planless, s.Status) {
+		// They took another plan since, though it may be over by now.
+		s.Reopened = false
+	}
 	if has.PlanID != s.PlanID || runs(b.Status) != runs(s.Status) {
 		s.PlanSince = at
 	}
@@ -106,6 +110,7 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		next, _ := whatFor(b.Next, prices)
 		s.Next = entity.Next{From: b.NextFrom, PlanID: next.PlanID, PriceID: next.PriceID, Seats: next.Seats, ExtraAgents: next.ExtraAgents}
 	}
+	s.Reopened = s.Reopened && slices.Contains(planless, s.Status)
 	s.PlanID, s.PriceID, s.AgentPriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.AgentPriceID, has.Seats, has.ExtraAgents
 	return s, b, nil
 }

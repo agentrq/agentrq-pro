@@ -10,7 +10,7 @@ type Organization struct {
 	ID string `json:"id"`
 	// Name is Personal for the one everyone has of their own.
 	Name string `json:"name"`
-	// Plan is free.
+	// Plan is free, or unknown where another add-on has the plans.
 	Plan    string   `json:"plan"`
 	Members []Member `json:"members"`
 }

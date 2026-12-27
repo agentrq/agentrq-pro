@@ -54,7 +54,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	undecided, err := c.Undecided(ctx)
+	undecided, reopened, err := c.Undecided(ctx)
 	if err != nil {
 		return entity.Plans{}, err
 	}
@@ -66,7 +66,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Undecided: undecided, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
+	out, on := entity.Plans{Undecided: undecided, Reopened: reopened, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
 	all, dates := mapper.FreeEndingsToEntity(ends)
 	if len(dates) > 0 {
@@ -88,7 +88,10 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 		}
 		out.Plans = append(out.Plans, entity.PlanInUse{Plan: p, Organizations: on[p.ID], Missing: missing})
 	}
-	return out, nil
+	if !slices.ContainsFunc(out.Plans, func(p entity.PlanInUse) bool { return sells(p.Plan) }) {
+		out.Waiting, err = c.Repository.CountClosed(ctx, mapper.StatusesToModel(planless...))
+	}
+	return out, err
 }
 
 // missing is whether p is on sale without all its prices in the account in
@@ -275,6 +278,9 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		return err
 	}
 	audit.SuccessFromContext(ctx, AuditPlanSave).Int16("plan", p.ID).Str("name", p.Name).Strs("changes", changes(was, p)).Msg("a plan was saved")
+	if sells(p) != sells(was) {
+		c.ReadClosed(ctx)
+	}
 	return nil
 }
 
@@ -451,6 +457,7 @@ func (c *controller) DeletePlan(ctx context.Context, id int16, revision int64) e
 	if p.Revision != revision {
 		return entity.ErrChanged
 	}
+	sold := sells(p)
 	p.State = entity.PlanDeleted
 	err = c.changePlans(ctx, func(r repository.Repository) error {
 		n, err := r.CountOfPlan(ctx, id)
@@ -470,6 +477,9 @@ func (c *controller) DeletePlan(ctx context.Context, id int16, revision int64) e
 		return err
 	}
 	audit.SuccessFromContext(ctx, AuditPlanDelete).Int16("plan", id).Str("name", p.Name).Msg("a plan was deleted")
+	if sold {
+		c.ReadClosed(ctx)
+	}
 	// Only now: a plan that stays must not be off sale in Stripe. Without this
 	// nobody can buy it either, as only this server sells it.
 	if err := c.archive(ctx, id); err != nil {

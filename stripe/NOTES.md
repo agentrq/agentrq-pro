@@ -232,6 +232,29 @@
 - **The prices of the agents are stored before those of a person** (`wanted`):
   whoever has a price for a person can buy agents at the one that it names, also
   if making them broke off and the plan is off sale by then.
+- **Who is closed is read from the database alone** (`ClosedAccounts`), never
+  from Stripe: a Stripe that does not answer would close everybody.
+- **Nobody is closed while no plan is on sale** (`closing`): there would be no
+  way back in.
+- **That the add-on was off is told by `seen_at` alone**, which each round
+  writes: nothing of the add-on runs while it is off. So a server that is down
+  for longer than `away` reads as one that ran without it, which leaves people
+  open, not closed. Do not make `away` shorter than a night.
+- **The ends of Free are moved in the same step** (`delayFree`). The first round
+  would otherwise end those that came meanwhile, and close people who heard of
+  it long ago or never.
+- **The Organization tab names no plan while this add-on runs** (`limit.HasPlans`):
+  the one in the row of `authn` is what everybody began with, "Free" also for
+  who pays or has none.
+- **`reopened` is also set on those with a subscription that runs**, as it may
+  have ended in Stripe meanwhile. It counts only once they have no plan.
+- **An unpaid subscription of another account of Stripe's closes nobody**
+  (`stuck`): it can neither be paid here nor another one be bought beside it.
+- **`reopened` goes with the first plan that runs** (`apply`). Left on the row it
+  would keep the organization open for good once that plan is over.
+- **`ReadClosed` runs after the commit** (`addon.AfterCommit`): inside a
+  transaction SQLite answers that it is locked, and Postgres with the state
+  before.
 - **The webhook's secret goes into the file and nowhere else** (`SetUp`): not on
   the screen, into a log or an error. The place for it is made before the
   webhook, as Stripe tells a secret only once.

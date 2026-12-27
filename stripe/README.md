@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. No organization is closed yet, and the server does not answer at the address of Stripe's webhooks yet.
+**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. Nobody is told by email of a payment that failed, and nothing is done yet about somebody who leaves an organization they pay for.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 
@@ -48,6 +48,23 @@ You need not make anything else in Stripe. The server makes the products and pri
 | There before, made while the add-on was off, or made by a start of the server for an account without one | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
 
 The admins' **Plans** page says how many organizations nothing is decided on, and gives all of them Free or no plan at once. It asks once, with the number.
+
+## Without a plan
+
+**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, and in their settings they can export it or delete their account. It works again as soon as it has a plan.
+
+- **So it is once Stripe has stopped trying to collect a payment**, until the open invoice is paid. While Stripe still tries, everything works.
+- **Without a clear answer from Stripe nobody is stopped.** What was last read counts.
+- **While no plan is on sale, nobody needs one.** Before you put the first one on sale, its page says how many organizations stop working with it.
+
+## Turning it off, and on again
+
+While it is off, everybody works. **Stripe goes on charging** those that subscribed: pause or cancel their subscriptions in Stripe first, if they are not to pay.
+
+When it was off for a day or longer, organizations that had no plan before are not stopped as it is turned on again. They count as not decided on, and the **Plans** page asks once more: Free, or no plan. After less than a day they stand where they stood. Who still has an open invoice that Stripe no longer tries to collect is not asked about.
+
+- **A Free plan that was to end meanwhile, or in the week after, ends a week later.** Its admins are told the new date by email, if the server sends any.
+- **Who still had a subscription that ended in Stripe meanwhile** is asked about too, once the server has read that.
 
 ## The end of Free
 

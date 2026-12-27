@@ -15,7 +15,9 @@
         <SettingRow id="plan-name" label="Name" :error="errors.name"><template #default="f"><input :id="f.id" v-model="form.name" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-sm" @input="edited('name')" /></template></SettingRow>
         <SettingRow id="plan-description" label="Description" help="Shown under the name on the Billing page." :error="errors.description"><template #default="f"><input :id="f.id" v-model="form.description" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-xl" @input="edited('description')" /></template></SettingRow>
         <SettingRow v-if="sold && was.id" id="plan-state" label="Sale" :help="SALE_HELP" :error="errors.state">
-          <template #default><SegmentedControl v-model="form.state" :options="sales" aria-label="Sale" @update:model-value="edited('state')" /></template>
+          <template #default><SegmentedControl v-model="form.state" :options="sales" aria-label="Sale" @update:model-value="edited('state')" />
+            <p v-if="form.state === 'onSale' && waiting" data-test="plan-closes" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ plural(waiting, 'organization') }} without a plan can't work from then on until {{ waiting === 1 ? 'it chooses' : 'they choose' }} one.</p>
+          </template>
         </SettingRow>
         <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
         <SettingRow v-if="was.id" id="plan-position" label="Place" help="Plans with a lower number come first." :error="errors.position"><template #default="f"><NumberField :id="f.id" v-model="form.position" placeholder="First" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('position')" /></template></SettingRow>
@@ -64,6 +66,7 @@ import { CANCEL_BUTTON, ERROR, fieldClass, PRIMARY_BUTTON, SECONDARY_BUTTON } fr
 import { goToField } from '../../../agentrq/frontend/src/utils/forms'
 import { planImpact, previewPlan, savePlanLimits } from '../../../limits/frontend/api'
 import { createPlan, savePlan } from '../adminApi'
+import { plural } from '../money'
 import { defaultSays, fromForm, keepsLess, kindsOf, limitChanges, lowered, newPrice, planChanged, STATES, toForm } from '../plans'
 import PlanLimitField from './PlanLimitField.vue'
 import PlanLowerDialog from './PlanLowerDialog.vue'
@@ -77,6 +80,8 @@ const props = defineProps({
   plans: { type: Array, required: true },
   // The Limits add-on's answer, null while it is off.
   limits: { type: Object, default: null },
+  // How many have no plan, and stop working with the first one on sale.
+  waiting: { type: Number, default: 0 },
 })
 // saving is whether a save runs: the page's own buttons wait too. stored hands
 // on the plans as a save left them, also where the limits fail after it.

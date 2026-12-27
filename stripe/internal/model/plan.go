@@ -41,6 +41,9 @@ type Plan struct {
 	SeatYear   int64 `gorm:"not null"`
 	AgentMonth int64 `gorm:"not null"`
 	AgentYear  int64 `gorm:"not null"`
+	// SeenAt is when, in seconds, a server ran with the add-on on last: of the
+	// Free plan alone, 0 for the others.
+	SeenAt int64 `gorm:"not null;default:0"`
 	// Revision goes up with each save.
 	Revision int64 `gorm:"not null;default:0"`
 }

@@ -151,7 +151,7 @@ describe('the list', () => {
     await open()
     expect(text('plans-undecided')).toContain('They were here before plans were turned on. Everything works for them until you decide.')
     await click('plans-none')
-    expect(text('plans-decide')).toContain('Nothing is stopped or deleted.')
+    expect(text('plans-decide')).toContain("They can't work from now on until they choose a plan. Their data stays")
     await press('Cancel')
     expect(sent('POST')).toEqual([])
     await click('plans-none')
@@ -177,6 +177,15 @@ describe('the list', () => {
     await press('Cancel')
     await click('plans-none')
     expect(one('plans-free-deletes')).toBeUndefined()
+    // Those that had no plan before keep everything, also what the system deletes.
+    app.unmount()
+    page.remove()
+    server.reopened = 1
+    limits.plans.pop()
+    limits.defaults = [{ kind: 'data', value: '45' }]
+    await open()
+    await click('plans-free')
+    expect(text('plans-free-deletes')).toContain('for 45 days is deleted')
   })
 
   it('says what Free deletes by the limits of now', async () => {
@@ -222,6 +231,31 @@ describe('the list', () => {
     await click('plans-decide-confirm')
     expect(sent('POST')).toEqual([['POST /stripe/undecided', { free: false }]])
     expect(toasts.value[0].message).toBe('1 organization given no plan.')
+  })
+
+  it.each([
+    [2, 2, 'They worked without a plan while plans were turned off.'],
+    [1, 1, 'It worked without a plan while plans were turned off.'],
+    [3, 2, 'They came while plans were turned off, or worked without a plan then.'],
+  ])('asks about those that worked while it was off: %i, %i of them without a plan before', async (undecided, reopened, says) => {
+    Object.assign(server, { undecided, reopened })
+    await open()
+    expect(text('plans-undecided')).toContain(says)
+  })
+
+  it('says that nobody stops working while there is no plan to buy', async () => {
+    Object.assign(server, { undecided: 2, plans: [FREE, { ...PRO, state: 'draft' }] })
+    await open()
+    await click('plans-none')
+    expect(text('plans-decide')).toContain('They go on working until you put a plan on sale.')
+  })
+
+  it.each([[1, "1 organization without a plan can't work from then on until it chooses one."], [2, "2 organizations without a plan can't work from then on until they choose one."]])('says how many the first plan on sale stops: %i', async (waiting, says) => {
+    Object.assign(server, { waiting, plans: [FREE, { ...PRO, state: 'draft' }] })
+    await open('?plan=2')
+    expect(one('plan-closes')).toBeUndefined()
+    await pick('Sale', 'On sale')
+    expect(text('plan-closes')).toBe(says)
   })
 
   it('says why it could not be read, and tries again', async () => {

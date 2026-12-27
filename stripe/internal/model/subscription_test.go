@@ -43,6 +43,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_plans.agent_month":               "a price",
 			"addon_stripe_plans.agent_year":                "a price",
 			"addon_stripe_plans.revision":                  "a counter",
+			"addon_stripe_plans.seen_at":                   "a time",
 			"addon_stripe_products.id":                     "a product's in Stripe",
 			"addon_stripe_products.stripe_account":         "Stripe's",
 			"addon_stripe_products.plan_id":                "a plan",

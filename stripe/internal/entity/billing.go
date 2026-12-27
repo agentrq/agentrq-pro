@@ -50,6 +50,8 @@ type Billing struct {
 	// Changing is whether a change is being made at this moment, or may be: no
 	// other can be made until it is over.
 	Changing bool
+	// Closed is whether the organization cannot work until this is seen to.
+	Closed bool
 	// People are in the organization, and paid for with each of Offers.
 	People int64
 	// Offers are the plans they can subscribe to.

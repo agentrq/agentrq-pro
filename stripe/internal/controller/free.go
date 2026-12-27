@@ -244,7 +244,7 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		says, s.FreeTold, s.FreeToldAt = endsFirst, entity.ToldFirst, now
 		if least := now.Add(week); s.FreeEndsAt.Before(least) {
 			// To the full hour, so that those who waited together end together.
-			s.FreeEndsAt = least.Add(time.Hour - 1).Truncate(time.Hour)
+			s.FreeEndsAt = fullHour(least)
 		}
 		if !s.FreeEndsAt.After(now.Add(week + day)) {
 			// The next one would come right after it.
@@ -340,3 +340,6 @@ func (c *controller) tell(ctx context.Context, s entity.Subscription, says email
 	}
 	return nil
 }
+
+// fullHour is t, or the next full hour: those who waited together end together.
+func fullHour(t time.Time) time.Time { return t.Add(time.Hour - 1).Truncate(time.Hour) }

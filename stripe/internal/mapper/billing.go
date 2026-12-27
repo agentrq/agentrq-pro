@@ -43,7 +43,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
 		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People,
-		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, UnknownPrice: b.UnknownPrice,
+		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
 	}

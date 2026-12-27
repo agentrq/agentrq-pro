@@ -21,7 +21,8 @@
           <label for="organization-name" :class="LABEL">Organization</label>
           <input id="organization-name" data-test="organization-name" :value="organization.name" :title="organization.name" type="text" readonly :class="READONLY_FIELD" />
         </div>
-        <div class="space-y-2 min-w-0">
+        <!-- With an add-on that has the plans, its own tab says it. -->
+        <div v-if="organization.plan !== 'unknown'" class="space-y-2 min-w-0">
           <label for="organization-plan" :class="LABEL">Plan</label>
           <input id="organization-plan" data-test="organization-plan" :value="named(organization.plan)" type="text" readonly :class="READONLY_FIELD" />
         </div>

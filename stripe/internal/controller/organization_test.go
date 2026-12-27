@@ -47,12 +47,12 @@ func TestDecide(t *testing.T) {
 	for range 2 {
 		must(t, OrganizationMade(ctx, w.repo, 9001, now))
 	}
-	if n, err := w.Undecided(ctx); err != nil || n != page+3 {
+	if n, _, err := w.Undecided(ctx); err != nil || n != page+3 {
 		t.Errorf("undecided: %d, %v", n, err)
 	}
 
 	// An answer that stops in the middle leaves everybody undecided.
-	for _, fails := range []string{"Create", "ListOrganizationsWithoutRow"} {
+	for _, fails := range []string{"SaveDecided", "Create", "ListOrganizationsWithoutRow"} {
 		w.repo.fails, w.repo.creates = fails, 0
 		if n, err := w.Decide(ctx, true); !errors.Is(err, down) || n != 0 || len(w.rows(t)) != 1 {
 			t.Errorf("%s: %d, %v, with %d rows", fails, n, err, len(w.rows(t)))
@@ -81,7 +81,7 @@ func TestDecide(t *testing.T) {
 	if n, err := w.Decide(ctx, false); err != nil || n != 1 || w.rows(t)[9002] != hasNone || w.rows(t)[1] != isFree {
 		t.Errorf("no plan for %d, %v", n, err)
 	}
-	if n, err := w.Undecided(ctx); err != nil || n != 0 {
+	if n, _, err := w.Undecided(ctx); err != nil || n != 0 {
 		t.Errorf("then undecided: %d, %v", n, err)
 	}
 	// With nobody left to decide on nothing was done, and nothing is said.

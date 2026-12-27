@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -69,6 +70,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		NextID:          h.NextID,
 		Count:           h.Count,
 		AccountIDResets: h.AccountIDResets,
+		HasPlans:        limit.HasPlans,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,

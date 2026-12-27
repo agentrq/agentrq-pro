@@ -44,6 +44,8 @@ type Billing struct {
 	// Changing is whether a change is being made, or may be: until it is over
 	// there is no other.
 	Changing bool `json:"changing"`
+	// Closed is whether nothing works until there is a plan.
+	Closed bool `json:"closed"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here.
 	UnknownPrice bool  `json:"unknownPrice"`
 	SeatAmount   int64 `json:"seatAmount"`

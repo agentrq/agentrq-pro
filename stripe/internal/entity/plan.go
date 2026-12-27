@@ -103,8 +103,11 @@ func (p Plan) BoughtAt(seat Price) Plan {
 // Plans are what an admin sees of them.
 type Plans struct {
 	Plans []PlanInUse
-	// Undecided is how many organizations no admin has decided on.
-	Undecided int64
+	// Undecided is how many organizations no admin has decided on, and Reopened
+	// how many of them worked without a plan while the add-on was off.
+	Undecided, Reopened int64
+	// Waiting is how many have no plan and can work only as none is on sale.
+	Waiting int64
 	// UnknownPrice is how many pay a price that is not known here.
 	UnknownPrice int64
 	// FreeEnds is the first date on which the Free plan of organizations ends;

@@ -172,6 +172,7 @@ func orgsOn(f *fakeRepository, people error, resets func() ([]addon.AccountIDRes
 		NextID:          func() int64 { next++; return next },
 		Count:           func(_ context.Context, c addon.Count) { *counted = append(*counted, c) },
 		AccountIDResets: func(_ context.Context, since time.Time) ([]addon.AccountIDReset, error) { return resets() },
+		HasPlans:        func() bool { return false },
 	}), counted
 }
 

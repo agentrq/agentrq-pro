@@ -73,6 +73,9 @@ type (
 		NextID          func() int64
 		Count           func(ctx context.Context, c addon.Count)
 		AccountIDResets func(ctx context.Context, since time.Time) ([]addon.AccountIDReset, error)
+		// HasPlans is whether another add-on has the plans, which are not told
+		// here then: the one in the row is what everybody began with.
+		HasPlans func() bool
 	}
 
 	organizations struct{ OrganizationsParams }
@@ -132,7 +135,11 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 	if err != nil {
 		return entity.Organization{}, err
 	}
-	return mapper.OrganizationToEntity(org, members, people), nil
+	out := mapper.OrganizationToEntity(org, members, people)
+	if o.HasPlans() {
+		out.Plan = entity.PlanUnknown
+	}
+	return out, nil
 }
 
 func (o *organizations) CatchUp(ctx context.Context) error {

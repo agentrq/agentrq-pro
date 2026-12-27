@@ -33,7 +33,7 @@
         <div v-else-if="!answer"><button type="button" data-test="plans-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button></div>
 
         <FreeEnding v-else-if="ending" :plan="plan" @close="open(plan.id)" @signed-out="signedOut" />
-        <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits"
+        <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits" :waiting="answer.waiting"
           @saved="saved" @stored="answer = $event" @saving="saving = $event" @copy="copy" @close="open()" @reload="reload" @signed-out="signedOut" />
 
         <!-- The page itself does not scroll. -->
@@ -41,7 +41,7 @@
           <section v-if="answer.undecided" data-test="plans-undecided" :class="BOX" class="p-4 sm:px-8 flex flex-col sm:flex-row sm:items-center gap-4">
             <div class="flex-1 min-w-0">
               <h2 class="text-sm/6 font-bold text-ink">{{ plural(answer.undecided, 'organization') }} without a decision</h2>
-              <p class="text-xs/5 text-quiet text-pretty">{{ answer.undecided === 1 ? 'It was' : 'They were' }} here before plans were turned on. Everything works for {{ answer.undecided === 1 ? 'it' : 'them' }} until you decide.</p>
+              <p class="text-xs/5 text-quiet text-pretty">{{ cameHow }} Everything works for {{ answer.undecided === 1 ? 'it' : 'them' }} until you decide.</p>
             </div>
             <div class="grid sm:flex gap-2 shrink-0">
               <button type="button" data-test="plans-none" :disabled="busy" :class="SECONDARY_BUTTON" @click="deciding = 'none'">Give no plan</button>
@@ -71,18 +71,19 @@
       </div>
     </div>
 
-    <ModalShell :show="!!deciding" wide :danger="deciding === 'free' && !!freeDays" :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? 'Free' : 'no plan'}?`" @close="deciding = ''">
+    <ModalShell :show="!!deciding" wide :danger="harsh" :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? 'Free' : 'no plan'}?`" @close="deciding = ''">
       <div data-test="plans-decide">
         <template v-if="deciding === 'free'">
           <p>They go on working, with the limits of Free. What is over a limit stays, but nothing new can be added there.</p>
           <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: Free keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
         </template>
-        <p v-else>They have no plan until they subscribe. Nothing is stopped or deleted.</p>
+        <p v-else-if="selling">They can't work from now on until they choose a plan. Their data stays, and they can export it. To give them time, give Free instead, and set a date for its end.</p>
+        <p v-else>They go on working until you put a plan on sale. From then on they can't work until they choose one. Their data stays, and they can export it.</p>
         <p v-if="failed" role="alert" :class="ERROR" class="mt-3">{{ failed }}</p>
       </div>
       <template #footer>
         <button type="button" :class="CANCEL_BUTTON" @click="deciding = ''">Cancel</button>
-        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="deciding === 'free' && freeDays ? DANGER_BUTTON : PRIMARY_BUTTON" @click="give">{{ deciding === 'free' ? 'Give Free' : 'Give no plan' }}</button>
+        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="harsh ? DANGER_BUTTON : PRIMARY_BUTTON" @click="give">{{ deciding === 'free' ? 'Give Free' : 'Give no plan' }}</button>
       </template>
     </ModalShell>
 
@@ -118,7 +119,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, undecided, unknownPrice, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
+// { plans, undecided, reopened, waiting, unknownPrice, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)
@@ -150,7 +151,18 @@ const about = computed(() => {
 })
 
 // After how many days those that get Free lose tasks, 0 for no change.
-const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans))
+const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans, !!answer.value.reopened))
+
+const selling = computed(() => answer.value.plans.some((p) => p.state === 'onSale'))
+// Whether the answer takes something from them at once.
+const harsh = computed(() => (deciding.value === 'free' ? !!freeDays.value : !!deciding.value && selling.value))
+// Why nobody has decided on them yet.
+const cameHow = computed(() => {
+  const one = answer.value.undecided === 1
+  if (!answer.value.reopened) return `${one ? 'It was' : 'They were'} here before plans were turned on.`
+  if (answer.value.reopened === answer.value.undecided) return `${one ? 'It' : 'They'} worked without a plan while plans were turned off.`
+  return 'They came while plans were turned off, or worked without a plan then.'
+})
 
 const signedOut = () => router.replace('/admin/login')
 const open = (id) => router.push({ query: id ? { plan: id } : {} })

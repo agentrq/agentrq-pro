@@ -85,7 +85,7 @@ func (c *controller) LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error
 	over := false
 	if len(free) == 0 {
 		// An admin gives it only to those that were there before.
-		undecided, err := c.Undecided(ctx)
+		undecided, _, err := c.Undecided(ctx)
 		if err != nil {
 			return nil, err
 		}

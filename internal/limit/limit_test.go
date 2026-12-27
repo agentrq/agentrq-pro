@@ -157,7 +157,13 @@ func TestTakeWithAPlan(t *testing.T) {
 	t.Cleanup(func() { HavePlans(nil) })
 	down := errors.New("down")
 	var failing error
+	if HavePlans(nil); HasPlans() {
+		t.Error("there are plans with nobody to ask")
+	}
 	HavePlans(&Plans{Of: func(*gorm.DB, int64) (Plan, error) { return Plan{ID: 2}, failing }})
+	if !HasPlans() {
+		t.Error("there are no plans")
+	}
 	Keep(func(*gorm.DB, int64, []int64, Kind) (int64, int64, error) { return 3, 1, nil })
 	things := Kind{Key: "things", Label: "Things", Free: "Drop"}
 	if err := Take(nil, 7, things); err == nil || err.Error() != "Your organization has reached its limit of things (3). Drop one first, or get more under Settings, Billing." {
