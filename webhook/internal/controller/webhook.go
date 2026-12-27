@@ -139,6 +139,8 @@ type controller struct {
 	openQueue func(dir string) (fq.FileQueue, error)
 	// failed are the places that could not be taken over, once logged.
 	failed sync.Map
+	// unread is how many times in a row each delivery could not be read.
+	unread sync.Map
 	// lanes are the webhooks with deliveries waiting to be sent, and sends
 	// a slot for each attempt being made, server-wide.
 	lanesMu sync.Mutex
