@@ -32,6 +32,7 @@ const (
 	ToldFirst   Told = 1
 	ToldWeek    Told = 2
 	ToldDay     Told = 3
+	ToldEarlier Told = 4
 )
 
 // FreeEnding is how many organizations have their Free plan end at EndsAt,

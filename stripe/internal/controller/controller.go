@@ -135,6 +135,8 @@ type (
 		done chan struct{}
 		// free says that the Free plan was given an end, or not any more.
 		free chan struct{}
+		// mailTime is how long one email can take.
+		mailTime time.Duration
 		// tried is the last organization that endGone could not end: it goes
 		// on after it.
 		tried int64
@@ -143,7 +145,10 @@ type (
 
 // New is a Controller on p.
 func New(p Params) Controller {
-	return &controller{Params: p, done: make(chan struct{}), free: make(chan struct{}, 1)}
+	// In UTC, as SQLite compares the text of times.
+	local := p.Now
+	p.Now = func() time.Time { return local().UTC() }
+	return &controller{Params: p, mailTime: time.Minute, done: make(chan struct{}), free: make(chan struct{}, 1)}
 }
 
 func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {

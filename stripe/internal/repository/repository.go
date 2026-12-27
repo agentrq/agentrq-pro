@@ -116,11 +116,13 @@ type (
 		// ListFreeDue are the rows whose Free plan is to be seen to at now, up
 		// to most, those that wait longest first. ClaimFree moves that of s to
 		// until, if nobody moved it since s was read, and is whether it did.
-		// SaveFree writes what became of a claimed one, if neither the claim
-		// nor a reading was overtaken, and is whether it did.
+		// SaveFreeTold writes what was told of a claimed one, also if a reading
+		// was saved meanwhile, unless the claim was overtaken. SaveFreeEnded
+		// writes its end, unless either was, and is whether it did.
 		ListFreeDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
 		ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error)
-		SaveFree(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error)
+		SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error
+		SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error)
 		// ListAdmins are the accounts of an organization's admins, and
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)

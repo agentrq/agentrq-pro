@@ -26,9 +26,12 @@ const (
 
 const (
 	day, week = 24 * time.Hour, 7 * 24 * time.Hour
-	// mailTime is how long one email can take.
-	mailTime = time.Minute
+	// saveTime is how long a server that stops takes to keep what it told.
+	saveTime = 2 * time.Second
 )
+
+// errSilent is a mail server that does not answer.
+var errSilent = errors.New("the mail server does not answer")
 
 func (c *controller) FreePlan(ctx context.Context) (entity.FreePlan, error) {
 	rows, err := c.Repository.ListFreeEndings(ctx)
@@ -54,7 +57,7 @@ func (c *controller) FindFree(ctx context.Context, email string) ([]entity.FreeO
 func (c *controller) EndFree(ctx context.Context, e entity.EndFree) (int64, error) {
 	now := c.Now()
 	// To the second, as the pages send it back to name those that end then.
-	e.EndsAt = e.EndsAt.Truncate(time.Second)
+	e.EndsAt, e.Was = e.EndsAt.UTC().Truncate(time.Second), e.Was.UTC()
 	if !e.EndsAt.IsZero() && e.EndsAt.Before(now.Add(week)) {
 		return 0, entity.WrongError{Field: "endsAt", Text: "Pick a time at least 7 days from now, so that everybody hears of it before."}
 	}
@@ -100,6 +103,9 @@ func (c *controller) runFree(ctx context.Context) {
 
 // seeToFree sends the emails that are due, and ends the plans that are.
 func (c *controller) seeToFree(ctx context.Context) error {
+	// Once the mail server is silent, no other email waits for it in this
+	// round: what ends without one still does.
+	silent := false
 	for {
 		rows, err := c.Repository.ListFreeDue(ctx, c.Now(), page)
 		if err != nil || len(rows) == 0 {
@@ -116,27 +122,42 @@ func (c *controller) seeToFree(ctx context.Context) error {
 			if !mine {
 				continue
 			}
-			if err := c.seeTo(ctx, mapper.SubscriptionToEntity(row), claimed); err != nil {
+			if err := c.seeTo(ctx, mapper.SubscriptionToEntity(row), claimed, silent); err != nil {
+				silent = silent || errors.Is(err, errSilent)
 				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] an organization could not be told of the end of its Free plan, which waits for it; it is tried again in an hour")
 			}
 		}
 	}
 }
 
-// seeTo does what is due for s, which this server claimed.
-func (c *controller) seeTo(ctx context.Context, s entity.Subscription, claimed time.Time) error {
+// seeTo does what is due for s, which this server claimed. A later release's
+// row is left to that release.
+func (c *controller) seeTo(ctx context.Context, s entity.Subscription, claimed time.Time, silent bool) error {
+	if s.Status == entity.StatusUnknown {
+		return nil
+	}
 	now, mail := c.Now(), c.MailOn()
 	s, says, next := stepFree(s, now, mail)
 	if says != nil && mail {
+		if silent {
+			return errSilent
+		}
 		if err := c.tell(ctx, s, says); err != nil {
 			return err
 		}
 	}
-	saved, err := c.Repository.SaveFree(ctx, mapper.FreeToModel(s, next, now), claimed)
+	row := mapper.FreeToModel(s, next, now)
+	if s.Status != entity.StatusFreeEnded {
+		// What went is kept, also by a server that stops: it would go again.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+		defer cancel()
+		return c.Repository.SaveFreeTold(ctx, row, claimed)
+	}
+	saved, err := c.Repository.SaveFreeEnded(ctx, row, claimed)
 	if err != nil {
 		return err
 	}
-	if saved && s.Status == entity.StatusFreeEnded {
+	if saved {
 		audit.SuccessFromContext(ctx, AuditFreeEnded).Str("organization_id", mapper.IDToView(s.OrganizationID)).Msg("the Free plan of an organization ended")
 	}
 	return nil
@@ -148,8 +169,8 @@ func (c *controller) seeTo(ctx context.Context, s entity.Subscription, claimed t
 // email went, or later.
 func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscription, says email, next time.Time) {
 	switch {
-	case s.Status != entity.StatusFree:
-		// It subscribed, and has no Free plan that could end.
+	case s.Status != entity.StatusFree || s.UnknownPrice:
+		// It subscribed, here or in Stripe, and has no Free plan that could end.
 		s.FreeEndsAt, s.FreeTold, s.FreeToldAt = time.Time{}, entity.ToldNothing, time.Time{}
 		return s, nil, time.Time{}
 	case s.FreeEndsAt.IsZero():
@@ -158,7 +179,7 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		}
 		s.FreeTold, s.FreeToldAt = entity.ToldNothing, time.Time{}
 		return s, says, time.Time{}
-	case mail && s.FreeTold == entity.ToldNothing:
+	case mail && (s.FreeTold == entity.ToldNothing || s.FreeTold == entity.ToldEarlier):
 		says, s.FreeTold, s.FreeToldAt = endsFirst, entity.ToldFirst, now
 		if least := now.Add(week); s.FreeEndsAt.Before(least) {
 			// To the full hour, so that those who waited together end together.
@@ -172,7 +193,7 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		s.Status, s.EndedAt = entity.StatusFreeEnded, now
 		s.FreeEndsAt, s.FreeTold, s.FreeToldAt = time.Time{}, entity.ToldNothing, time.Time{}
 		return s, nil, time.Time{}
-	case s.FreeTold != entity.ToldNothing && s.FreeTold != entity.ToldDay && !s.FreeEndsAt.After(now.Add(day)):
+	case (s.FreeTold == entity.ToldFirst || s.FreeTold == entity.ToldWeek) && !s.FreeEndsAt.After(now.Add(day)):
 		says, s.FreeTold = endsSoon, entity.ToldDay
 	case s.FreeTold == entity.ToldFirst && !s.FreeEndsAt.After(now.Add(week)):
 		says, s.FreeTold = endsSoon, entity.ToldWeek
@@ -184,6 +205,32 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		return s, says, s.FreeEndsAt.Add(-day)
 	}
 	return s, says, s.FreeEndsAt
+}
+
+// send sends one email, and waits no longer than mailTime for it: the server's
+// own sender knows no limit. A server that stops waits a moment, as the email
+// is most likely on its way.
+func (c *controller) send(ctx context.Context, userID int64, subject, body string) error {
+	sent := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.mailTime)
+		defer cancel()
+		sent <- c.Email(ctx, userID, subject, body)
+	}()
+	limit := time.NewTimer(c.mailTime)
+	defer limit.Stop()
+	stopping := ctx.Done()
+	for {
+		select {
+		case err := <-sent:
+			return err
+		case <-limit.C:
+			return errSilent
+		case <-stopping:
+			stopping = nil
+			limit.Reset(c.Grace / 2)
+		}
+	}
 }
 
 // tell sends says to every admin of the organization of s. It is told once
@@ -201,11 +248,14 @@ func (c *controller) tell(ctx context.Context, s entity.Subscription, says email
 	var failed error
 	told := 0
 	for _, id := range admins {
-		ctx, cancel := context.WithTimeout(ctx, mailTime)
-		err := c.Email(ctx, id, subject, body)
-		cancel()
+		err := c.send(ctx, id, subject, body)
 		if err != nil {
 			failed = errors.Join(failed, err)
+		}
+		if errors.Is(err, errSilent) {
+			break
+		}
+		if err != nil {
 			continue
 		}
 		told++

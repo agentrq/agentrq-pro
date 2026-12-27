@@ -49,6 +49,10 @@
   one writes the emails, and a date moved meanwhile is not written over.
 - **The first email comes before the end, not only before the date**: with email
   on, `stepFree` ends nothing that nobody was told of.
+- **What was told is saved though a reading came between, the end is not**: the
+  email went, and would go again, but who subscribed meanwhile has no end.
+- **Do not wait for the mail server without a limit** (`send`): AgentRQ's sender
+  ignores its context, and one silent server would keep Free from ending.
 - **An organization's id of 0 in a request is refused**, never read as none: no
   id means all of them.
 - **The keys are read from the environment in `Build`, never named in

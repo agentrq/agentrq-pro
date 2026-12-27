@@ -193,6 +193,27 @@ describe('the end of Free', () => {
     expect(all('free-found')).toEqual([])
   })
 
+  it('shows nothing for an address that was changed while it was looked for', async () => {
+    await open()
+    await whom('One')
+    const field = document.getElementById('free-email')
+    for (const says of [() => json({ organizations: found }), refusal(404, 'Nobody here has this email address.')]) {
+      let answer
+      over['POST /free/find'] = () => new Promise((r) => { answer = r })
+      await find('ada@example.com')
+      await type(field, 'bob@example.com')
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+      answer(says())
+      await settled()
+      expect([all('free-found').length, field.getAttribute('aria-invalid')]).toEqual([0, null])
+    }
+    // Enter began no second one before the first was answered.
+    expect(sent('POST /free/find')).toHaveLength(2)
+    delete over['POST /free/find']
+    await find('bob@example.com')
+    expect(all('free-found')).toHaveLength(1)
+  })
+
   it('moves a date, and takes it back, for those that have it', async () => {
     const first = midnight(ahead(20)), second = midnight(ahead(40))
     free.endings = [{ endsAt: first, organizations: 1, untold: 0 }, { endsAt: second, organizations: 2, untold: 0 }]

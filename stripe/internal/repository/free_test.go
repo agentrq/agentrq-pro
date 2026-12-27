@@ -73,7 +73,7 @@ func TestFree(t *testing.T) {
 			claimed time.Time
 			want    bool
 		}{{soon, false}, {late, true}, {late, false}} {
-			if saved, err := r.SaveFree(ctx, s, tc.claimed); err != nil || saved != tc.want {
+			if saved, err := r.SaveFreeEnded(ctx, s, tc.claimed); err != nil || saved != tc.want {
 				t.Errorf("saved: %v, %v", saved, err)
 			}
 		}
@@ -93,8 +93,24 @@ func TestFree(t *testing.T) {
 			t.Errorf("claimed: %v, %v", mine, err)
 		}
 		set(model.FreeWhich{OrganizationID: 3}, nil, now, 1)
-		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldFirst || got.FreeNoticeAt != now.Unix() {
+		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldEarlier || got.FreeNoticeAt != now.Unix() {
 			t.Errorf("one is on its way: told %d, seen to at %d", got.FreeTold, got.FreeNoticeAt)
 		}
+
+		// What was told is kept though a reading came between, but not over a
+		// date that was set since, and it writes no status.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = 9, readings = 5 WHERE organization_id = 3").Error)
+		s = model.Subscription{OrganizationID: 3, UpdatedAt: now, Status: model.StatusFree, FreeEndsAt: &late, FreeTold: model.ToldFirst, FreeToldAt: &now, FreeNoticeAt: soon.Unix()}
+		must(t, r.SaveFreeTold(ctx, s, now))
+		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldFirst || !got.FreeEndsAt.Equal(late) || got.Status != 9 || got.Readings != 5 || got.FreeNoticeAt != soon.Unix() {
+			t.Errorf("told, and saved as %+v", got)
+		}
+		must(t, r.SaveFreeTold(ctx, model.Subscription{OrganizationID: 3}, late))
+		if got, _ := r.GetByOrganization(ctx, 3); got.FreeTold != model.ToldFirst {
+			t.Errorf("told %d by a claim that was overtaken", got.FreeTold)
+		}
+		// Who pays a price of Stripe's own has no Free plan to end.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = 2, unknown_price = ? WHERE organization_id = 3", true).Error)
+		set(model.FreeWhich{OrganizationID: 3}, &soon, now, 0)
 	})
 }

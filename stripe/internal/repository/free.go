@@ -15,11 +15,11 @@ import (
 )
 
 func onFree(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Subscription{}).Where("status = ?", model.StatusFree)
+	return db.Model(&model.Subscription{}).Where("status = ? AND unknown_price = ?", model.StatusFree, false)
 }
 
 func (r *repository) ListFreeEndings(ctx context.Context) (out []model.FreeEnding, err error) {
-	err = onFree(r.conn(ctx)).Select("free_ends_at AS ends_at, COUNT(1) AS organizations, SUM(CASE WHEN free_told = 0 THEN 1 ELSE 0 END) AS untold").
+	err = onFree(r.conn(ctx)).Select("free_ends_at AS ends_at, COUNT(1) AS organizations, SUM(CASE WHEN free_told IN (0, 4) THEN 1 ELSE 0 END) AS untold").
 		Group("free_ends_at").Order("free_ends_at").Scan(&out).Error
 	return out, err
 }
@@ -41,12 +41,12 @@ func (r *repository) SaveFreeEnd(ctx context.Context, which model.FreeWhich, end
 	if which.EndsAt != nil {
 		db = db.Where("free_ends_at = ?", which.EndsAt)
 	}
-	set := map[string]any{"updated_at": now, "free_ends_at": endsAt, "free_notice_at": now.Unix(), "free_told_at": nil, "free_told": model.ToldNothing}
+	set := map[string]any{"updated_at": now, "free_ends_at": endsAt, "free_notice_at": now.Unix(), "free_told_at": nil,
+		// Whoever was told of a date, or is being told now, is to hear when none
+		// is left: 4 is ToldEarlier.
+		"free_told": gorm.Expr("CASE WHEN free_told = 0 AND free_notice_at <= ? THEN 0 ELSE 4 END", now.Unix())}
 	if endsAt == nil {
-		// Whoever was told of the date, or is being told now, is told that it
-		// is off: 1 is ToldFirst.
 		db = db.Where("free_ends_at IS NOT NULL")
-		set["free_told"] = gorm.Expr("CASE WHEN free_told = 0 AND free_notice_at <= ? THEN 0 ELSE 1 END", now.Unix())
 	}
 	res := db.UpdateColumns(set)
 	return res.RowsAffected, res.Error
@@ -63,7 +63,14 @@ func (r *repository) ClaimFree(ctx context.Context, s model.Subscription, until 
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) SaveFree(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error) {
+func (r *repository) SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error {
+	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND free_notice_at = ?", s.OrganizationID, claimed.Unix()).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "free_ends_at": s.FreeEndsAt, "free_told": s.FreeTold, "free_told_at": s.FreeToldAt, "free_notice_at": s.FreeNoticeAt,
+		}).Error
+}
+
+func (r *repository) SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND free_notice_at = ? AND readings = ?", s.OrganizationID, claimed.Unix(), s.Readings).
 		UpdateColumns(map[string]any{
 			"updated_at": s.UpdatedAt, "status": s.Status, "ended_at": s.EndedAt, "free_ends_at": s.FreeEndsAt, "free_told": s.FreeTold, "free_told_at": s.FreeToldAt,

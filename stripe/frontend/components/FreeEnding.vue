@@ -165,18 +165,22 @@ async function refuse(at) {
 }
 
 async function find() {
+  if (busy.value) return
   const typed = email.value.trim()
+  // An answer for an address that was changed since names somebody else.
+  const late = () => typed !== email.value.trim()
   if (!typed) return refuse({ email: 'Type an email address.' })
   busy.value = true
   try {
     const answer = await findFree(typed)
     if (!answer) return emit('signedOut')
+    if (late()) return
     if (!answer.organizations.length) return refuse({ email: 'They are an admin of no organization that has this plan.' })
     found.value = answer.organizations
     chosen.value = answer.organizations[0].id
     problems.value = {}
   } catch (e) {
-    return refuse({ email: e.message })
+    if (!late()) return refuse({ email: e.message })
   } finally {
     busy.value = false
   }

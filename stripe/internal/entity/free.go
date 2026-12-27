@@ -20,6 +20,9 @@ const (
 	ToldFirst
 	ToldWeek
 	ToldDay
+	// ToldEarlier is of another date than the one there is now, or of one
+	// while there is none any more.
+	ToldEarlier
 )
 
 // EndFree has the Free plan of organizations end.

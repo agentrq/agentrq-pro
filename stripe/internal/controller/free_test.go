@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,11 +54,18 @@ func (b *broken) ClaimFree(ctx context.Context, s model.Subscription, until time
 	return mine && !b.claimed, err
 }
 
-func (b *broken) SaveFree(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error) {
-	if err := b.fail("SaveFree"); err != nil {
+func (b *broken) SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error {
+	if err := b.fail("SaveFreeTold"); err != nil {
+		return err
+	}
+	return b.Repository.SaveFreeTold(ctx, s, claimed)
+}
+
+func (b *broken) SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error) {
+	if err := b.fail("SaveFreeEnded"); err != nil {
 		return false, err
 	}
-	return b.Repository.SaveFree(ctx, s, claimed)
+	return b.Repository.SaveFreeEnded(ctx, s, claimed)
 }
 
 func (b *broken) ListAdmins(ctx context.Context, id int64) ([]int64, error) {
@@ -302,7 +310,7 @@ func TestFreeWithoutADatabase(t *testing.T) {
 			t.Errorf("%s: %v, %q", fails, err, w.mails)
 		}
 	}
-	for _, fails := range []string{"ListAdmins", "OrganizationName", "SaveFree"} {
+	for _, fails := range []string{"ListAdmins", "OrganizationName", "SaveFreeTold"} {
 		w := onFree(t, 1)
 		w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
 		w.repo.fails = fails
@@ -315,8 +323,21 @@ func TestFreeWithoutADatabase(t *testing.T) {
 			t.Errorf("%s: an hour later: %q", fails, got)
 		}
 	}
-	// Another server sees to it.
+	// An end that is not saved comes an hour later.
 	w := onFree(t, 1)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
+	w.after(t, 0)
+	w.repo.fails = "SaveFreeEnded"
+	w.after(t, 8*day)
+	w.repo.fails = ""
+	if w.after(t, 8*day+time.Minute); w.rows(t)[1] != isFree {
+		t.Errorf("not saved: %v", w.rows(t))
+	}
+	if w.after(t, 8*day+time.Hour); w.rows(t)[1][0] != int16(model.StatusFreeEnded) {
+		t.Errorf("an hour later: %v", w.rows(t))
+	}
+	// Another server sees to it.
+	w = onFree(t, 1)
 	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
 	w.repo.claimed = true
 	if got := w.after(t, 0); got != nil {
@@ -367,5 +388,121 @@ func TestFreeIsToldAtOnce(t *testing.T) {
 	<-done
 	if n := strings.Count(lines.String(), "could not be seen to"); n < 2 {
 		t.Errorf("tried %d times: %s", n, lines)
+	}
+}
+
+// Who was told of a date hears that it is off, also when it was moved in
+// between and nobody was told of that.
+func TestFreeStaysAfterAMove(t *testing.T) {
+	w := onFree(t, 1)
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
+	w.after(t, 0)
+	w.end(t, entity.EndFree{EndsAt: now.Add(40 * day)})
+	w.end(t, entity.EndFree{})
+	// Set and taken back again before the word of it went.
+	w.end(t, entity.EndFree{EndsAt: now.Add(50 * day)})
+	if p, err := w.FreePlan(ctx); err != nil || p.Endings[0].Untold != 1 {
+		t.Errorf("told of the new date: %+v, %v", p, err)
+	}
+	w.end(t, entity.EndFree{})
+	if got := w.after(t, day); !slices.Equal(got, []string{"10: " + stays}) {
+		t.Errorf("told %q", got)
+	}
+	if got := w.after(t, 2*day); got != nil {
+		t.Errorf("told again: %q", got)
+	}
+	// Without email the last date stands, whatever was told of another.
+	w.end(t, entity.EndFree{EndsAt: w.at.Add(30 * day)})
+	w.after(t, 2*day)
+	w.end(t, entity.EndFree{EndsAt: w.at.Add(8 * day)})
+	w.noMail = true
+	w.after(t, 9*day+time.Hour)
+	if row := w.row(t, 1); row.Status != model.StatusFree || row.FreeTold != model.ToldEarlier {
+		t.Errorf("before the date: %+v", row)
+	}
+	if w.after(t, 10*day); w.rows(t)[1][0] != int16(model.StatusFreeEnded) {
+		t.Errorf("at the date: %v", w.rows(t))
+	}
+}
+
+// A mail server that takes a connection and says nothing holds nobody up.
+func TestFreeWithASilentMailServer(t *testing.T) {
+	w := onFree(t, 1, 2, 3)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day), OrganizationID: 3})
+	w.after(t, 0)
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day), OrganizationID: 1})
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day), OrganizationID: 2})
+	var asked atomic.Int32
+	forever := make(chan struct{})
+	t.Cleanup(func() { close(forever) })
+	w.Email = func(context.Context, int64, string, string) error { asked.Add(1); <-forever; return nil }
+	w.mailTime = 20 * time.Millisecond
+	w.after(t, 8*day)
+	if rows := w.rows(t); asked.Load() != 1 || rows[1] != isFree || rows[2] != isFree || rows[3][0] != int16(model.StatusFreeEnded) {
+		t.Errorf("asked %d times: %v", asked.Load(), rows)
+	}
+	// A server that stops does not wait for it either.
+	w.mailTime, w.Grace, w.at = time.Hour, 20*time.Millisecond, now.Add(9*day)
+	stopping, stop := context.WithCancel(ctx)
+	w.Email = func(context.Context, int64, string, string) error { stop(); <-forever; return nil }
+	if err := w.seeToFree(stopping); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped with %v", err)
+	}
+}
+
+// An email that went is not sent again, though the server stops, or the admin
+// opens a checkout, before it is saved.
+func TestFreeIsToldOnce(t *testing.T) {
+	w := onFree(t, 1)
+	w.end(t, entity.EndFree{EndsAt: now.Add(30 * day)})
+	w.Grace = time.Minute
+	stopping, stop := context.WithCancel(ctx)
+	w.Email = func(ctx context.Context, _ int64, subject, _ string) error {
+		stop()
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET readings = readings + 1").Error)
+		time.Sleep(20 * time.Millisecond)
+		w.mails = append(w.mails, subject)
+		return ctx.Err()
+	}
+	if err := w.seeToFree(stopping); !errors.Is(err, context.Canceled) || len(w.mails) != 1 {
+		t.Errorf("stopped with %v, and told %q", err, w.mails)
+	}
+	if got := w.after(t, 2*time.Hour); got != nil {
+		t.Errorf("told again: %q", got)
+	}
+}
+
+// What another release, or Stripe alone, made of an organization is not ended.
+func TestFreeEndLeavesOthersAlone(t *testing.T) {
+	w := onFree(t, 1, 2)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
+	w.after(t, 0)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = 99 WHERE organization_id = 1").Error)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", true).Error)
+	if got := w.after(t, 9*day); got != nil {
+		t.Errorf("told %q", got)
+	}
+	if row := w.row(t, 1); row.Status != 99 || row.FreeEndsAt == nil {
+		t.Errorf("a later release's: %+v", row)
+	}
+	if row := w.row(t, 2); row.Status != model.StatusFree || row.FreeEndsAt != nil || row.FreeNoticeAt != 0 {
+		t.Errorf("one that pays in Stripe: %+v", row)
+	}
+	if p, err := w.FreePlan(ctx); err != nil || p.Organizations != 0 {
+		t.Errorf("counted: %+v, %v", p, err)
+	}
+}
+
+// A server whose clock is not on UTC finds the date the page names.
+func TestFreeEndInAnotherZone(t *testing.T) {
+	w := onFree(t, 1)
+	zone := time.FixedZone("", 3600)
+	w.controller = New(Params{Repository: w.repo, Now: func() time.Time { return w.at.In(zone) }, Email: w.Email, MailOn: w.MailOn}).(*controller)
+	w.end(t, entity.EndFree{EndsAt: now.Add(week).In(zone)})
+	w.after(t, time.Minute) // moves it to the next full hour
+	p, err := w.FreePlan(ctx)
+	must(t, err)
+	if n := w.end(t, entity.EndFree{Was: p.Endings[0].EndsAt.In(time.FixedZone("", -7200))}); n != 1 {
+		t.Errorf("taken back for %d", n)
 	}
 }
