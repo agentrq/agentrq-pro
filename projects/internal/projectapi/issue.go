@@ -5,13 +5,10 @@
 package projectapi
 
 import (
-	"strconv"
-
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 // registerIssueRoutes adds a team's issues (NOTES.md). A
@@ -43,7 +40,7 @@ func (h *handler) issueRoute(byIdentifier bool, fn func(c fiber.Ctx, ref project
 		if ref == nil {
 			return nil, errBadRequest
 		}
-		ref.Version, _ = strconv.ParseInt(c.Query("version"), 10, 64)
+		ref.Version = projectmapper.FromQueryToVersionEntity(c.Query("version"))
 		return fn(c, *ref)
 	})
 }
@@ -80,7 +77,7 @@ func (h *handler) createIssue() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		d, err := h.issues.CreateIssue(ctx, projectentity.CreateIssueRequest{UserID: h.sessionUser(c), TeamID: ids[0], Fields: *f})
+		d, err := h.issues.CreateIssue(ctx, projectmapper.FromIssueFieldsEntityToCreateIssueRequestEntity(*f, h.sessionUser(c), ids[0]))
 		return created(c, projectmapper.FromIssueDetailEntityToHTTPResponse(d), err)
 	}
 }
@@ -102,9 +99,7 @@ func (h *handler) updateIssue() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		i, err := h.issues.UpdateIssue(ctx, projectentity.UpdateIssueRequest{
-			UserID: ref.UserID, TeamID: ref.TeamID, IssueID: ref.IssueID, Version: rq.Version, Fields: *f,
-		})
+		i, err := h.issues.UpdateIssue(ctx, projectmapper.FromIssueRequestViewToUpdateIssueRequestEntity(rq, *f, ref))
 		return projectmapper.FromIssueEntityToHTTPResponse(i), err
 	})
 }
@@ -141,7 +136,7 @@ func (h *handler) workOnIssue() fiber.Handler {
 
 func (h *handler) unlinkIssueTask() fiber.Handler {
 	return h.issueRoute(false, func(c fiber.Ctx, ref projectentity.IssueRef) ([]byte, error) {
-		if ref.ID = monoflake.IDFromBase62(c.Params("taskId")).Int64(); ref.ID == 0 {
+		if ref.ID = projectmapper.FromStringToIDEntity(c.Params("taskId")); ref.ID == 0 {
 			return nil, errBadRequest
 		}
 		ctx, cancel := newContext(c)
@@ -152,21 +147,13 @@ func (h *handler) unlinkIssueTask() fiber.Handler {
 
 func (h *handler) issueHistory() fiber.Handler {
 	return h.issueRoute(true, func(c fiber.Ctx, ref projectentity.IssueRef) ([]byte, error) {
-		if l := c.Query("limit"); l != "" {
-			n, err := strconv.Atoi(l)
-			if err != nil || n < 1 {
-				return nil, errBadRequest
-			}
-			ref.Limit = n
-		}
-		if cur := c.Query("cursor"); cur != "" {
-			if ref.Cursor = monoflake.IDFromBase62(cur).Int64(); ref.Cursor == 0 {
-				return nil, errBadRequest
-			}
+		page := projectmapper.FromQueryToIssueHistoryRefEntity(func(k string) string { return c.Query(k) }, ref)
+		if page == nil {
+			return nil, errBadRequest
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		p, err := h.issues.ListHistory(ctx, ref)
+		p, err := h.issues.ListHistory(ctx, *page)
 		return projectmapper.FromIssueActivityPageEntityToHTTPResponse(p), err
 	})
 }
@@ -195,7 +182,7 @@ func (h *handler) addIssueLink() fiber.Handler {
 
 func (h *handler) removeIssueLink() fiber.Handler {
 	return h.issueRoute(false, func(c fiber.Ctx, ref projectentity.IssueRef) ([]byte, error) {
-		if ref.ID = monoflake.IDFromBase62(c.Params("linkId")).Int64(); ref.ID <= 0 {
+		if ref.ID = projectmapper.FromStringToIDEntity(c.Params("linkId")); ref.ID <= 0 {
 			return nil, errBadRequest
 		}
 		ctx, cancel := newContext(c)

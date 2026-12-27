@@ -7,8 +7,6 @@ package projectconfig
 import (
 	"fmt"
 
-	"github.com/agentrq/agentrq-pro/projects/internal/issue"
-	"github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -86,9 +84,32 @@ func checkProjects(c ProjectsConfig) error {
 	return nil
 }
 
+// ProjectCapSettings are the admin's projects settings the projects
+// controller meets: each cap's 0 is no cap. MaxIssuesPerProject,
+// MaxLinksPerIssue and MaxBlockersPerIssue are enforced by issues, and shown
+// there.
+type ProjectCapSettings struct {
+	MaxProjectsPerTeam       int
+	MaxActiveProjectsPerTeam int
+	MaxIssuesPerProject      int
+	MaxMilestonesPerProject  int
+	MaxLinksPerProject       int
+	MaxWorkspacesPerProject  int
+	MaxLinksPerIssue         int
+	MaxBlockersPerIssue      int
+}
+
+// IssueCapSettings are those the issues controller meets.
+type IssueCapSettings struct {
+	MaxIssuesPerProject     int
+	MaxWorkspacesPerProject int
+	MaxLinksPerIssue        int
+	MaxBlockersPerIssue     int
+}
+
 // ProjectCaps are the caps the projects controller meets.
-func ProjectCaps(c ProjectsConfig) project.Caps {
-	return project.Caps{
+func ProjectCaps(c ProjectsConfig) ProjectCapSettings {
+	return ProjectCapSettings{
 		MaxProjectsPerTeam:       c.MaxPerTeam,
 		MaxActiveProjectsPerTeam: c.MaxActivePerTeam,
 		MaxIssuesPerProject:      c.MaxIssuesPerProject,
@@ -101,8 +122,8 @@ func ProjectCaps(c ProjectsConfig) project.Caps {
 }
 
 // IssueCaps are the caps the issues controller meets.
-func IssueCaps(c ProjectsConfig) issue.Caps {
-	return issue.Caps{
+func IssueCaps(c ProjectsConfig) IssueCapSettings {
+	return IssueCapSettings{
 		MaxIssuesPerProject:     c.MaxIssuesPerProject,
 		MaxWorkspacesPerProject: c.MaxWorkspacesPerProject,
 		MaxLinksPerIssue:        c.MaxLinksPerIssue,

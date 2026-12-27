@@ -19,8 +19,8 @@ change that add-on**.
 
 - A new package is checked only once its path is in a rule of `.golangci.yml`;
   `go test ./internal/layers` fails until it is.
-- Of the top files, only those of `authn`, `authz`, `limits` and `webhook` are
-  checked. Teams and Projects still choose their license key there, and Teams'
+- Of the top files, only those of `authn`, `authz`, `limits`, `projects` and
+  `webhook` are checked. Teams still chooses its license key there, and its
   `api.go` builds queries. Don't copy that.
 - It sees direct imports only, not what a package brings in through another.
 - A repository may take the types of `backend/addon`: the server calls its
