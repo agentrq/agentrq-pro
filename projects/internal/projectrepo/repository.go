@@ -94,8 +94,14 @@ type Repository interface {
 	LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error
 	GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (IssueLinkRow, error)
 	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
-	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
-	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error
+	LockIssues(ctx context.Context, ids []int64) (map[int64]projectmodel.Issue, error)
+	LockIssueCounter(ctx context.Context, teamID int64) error
+	HasIssueBlocker(ctx context.Context, issueID, blockerID int64) (bool, error)
+	CountIssueBlockers(ctx context.Context, issueID int64) (int64, error)
+	IssueBlockerPath(ctx context.Context, from, to int64) ([]int64, error)
+	CreateIssueBlocker(ctx context.Context, b projectmodel.IssueBlocker) error
+	DeleteIssueBlocker(ctx context.Context, issueID, blockerID int64) (bool, error)
+	AddIssueActivity(ctx context.Context, a projectmodel.IssueActivity) error
 	ListIssueBlockers(ctx context.Context, issueID int64) (blockedBy, blocks []IssueBlockerRow, err error)
 	CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]OpenBlockerCount, error)
 	// CreateTriggeredIssue creates an event trigger's issue in its project's
