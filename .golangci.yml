@@ -187,6 +187,12 @@ linters:
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
               desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/repository
@@ -215,6 +221,12 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
               desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
               desc: "a controller never calls a handler"
             - pkg: github.com/gofiber/fiber
@@ -276,6 +288,18 @@ linters:
               desc: "a controller maps, before it calls a repository"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
               desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/issuelink
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/license
+              desc: "a repository never calls a service"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a repository never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/teams/team$
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
