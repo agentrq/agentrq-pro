@@ -436,7 +436,16 @@ resource "aws_db_instance" "this" {
   final_snapshot_identifier           = "${var.name}-final"
   skip_final_snapshot                 = false
   iam_database_authentication_enabled = false
-  tags                                = var.tags
+  # A change of class must be done before tasks that count on it start, not
+  # wait for the maintenance window.
+  apply_immediately = true
+  tags              = var.tags
+}
+
+# The class the database runs at, read after any change of it.
+data "aws_db_instance" "now" {
+  db_instance_identifier = aws_db_instance.this.identifier
+  depends_on             = [aws_db_instance.this]
 }
 
 # ---- the task
@@ -821,9 +830,15 @@ resource "aws_ecs_service" "this" {
   depends_on = [aws_lb_listener.this, aws_vpc_security_group_ingress_rule.task_from_tasks]
 
   lifecycle {
+    # Twice the count with stop-first too: the one task it runs keeps its
+    # connections while the next rolling update starts others beside it.
     precondition {
-      condition     = (var.db_connections_per_task + 5) * (local.stops_first ? 1 : var.task_count * 2) + 20 <= local.db_max_connections
+      condition     = (var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections
       error_message = "The tasks, with db_connections_per_task connections each, do not fit this db_instance_class. Take a larger class, or lower db_connections_per_task or task_count (../README.md, \"The database\")."
+    }
+    precondition {
+      condition     = data.aws_db_instance.now.db_instance_class == var.db_instance_class
+      error_message = "The database still runs ${data.aws_db_instance.now.db_instance_class}, with the connections of that class. Apply again once it runs ${var.db_instance_class} (../README.md, \"The database\")."
     }
   }
 }

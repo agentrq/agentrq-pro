@@ -191,12 +191,22 @@ func (r *repository) DeleteWebhookDeliveriesBefore(ctx context.Context, before t
 	return r.conn(ctx).Where("created_at < ?", before).Delete(&model.WebhookDelivery{}).Error
 }
 
+// HasWebhookDelivery reports whether a delivery is still in a webhook's log.
+func (r *repository) HasWebhookDelivery(ctx context.Context, id int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", id).Count(&n).Error
+	return n > 0, err
+}
+
 // QuietWorkspaces lists the workspaces whose webhooks have all had no
-// delivery since a time, for the sweep to check whether each is gone: one
-// still being retried needs its webhook.
+// delivery since a time, and have none waiting to be sent, however old, for
+// the sweep to check whether each is gone: one still being retried needs its
+// webhook.
 func (r *repository) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error) {
 	pending := r.conn(ctx).Model(&model.WebhookDelivery{}).Select("1").
-		Where("addon_webhook_webhook_deliveries.webhook_id = addon_webhook_webhooks.id AND addon_webhook_webhook_deliveries.created_at >= ?", quietSince)
+		Where("addon_webhook_webhook_deliveries.webhook_id = addon_webhook_webhooks.id").
+		// A delivery keeps its message until it is done.
+		Where("addon_webhook_webhook_deliveries.created_at >= ? OR length(addon_webhook_webhook_deliveries.payload) > 0", quietSince)
 	var all, busy []int64
 	if err := r.conn(ctx).Model(&model.Webhook{}).Distinct().Pluck("workspace_id", &all).Error; err != nil {
 		return nil, err

@@ -81,11 +81,15 @@ update would let a new task start beside the old one.
    With Terraform, set the module's new `ref`, the `image` and
    `rollout = "stop-first"`, then apply. The service is down from the old
    task's stop to the new one's first healthy check.
+
+   **On a class below db.t4g.medium, add `DbConnectionsPerTask` here**
+   (`db_connections_per_task`), at [the value it keeps](#the-database): 10 on a
+   micro, 30 or less on a small, with two tasks. The task of this step keeps its
+   connections while step 4 starts others beside it, so the template refuses
+   here already what step 4 could not hold.
 3. Wait until the service is steady and `https://app.<domain>` answers.
 4. **Then set `Rollout=rolling`** (`rollout = "rolling"`), changing nothing
-   else. The other task starts beside the first, without an outage. On a class
-   below db.t4g.medium the defaults are refused: give `DbConnectionsPerTask`
-   too ([The database](#the-database)).
+   else. The other task starts beside the first, without an outage.
 
 If you deploy step 2 with `rolling` by mistake, the service goes down each
 time ECS tries a new task. Cancel the update (`aws cloudformation
@@ -240,7 +244,8 @@ Keep the state in an encrypted backend all the same.
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
-   **Sign-in**: tasks with it and without it must not run together. Deploy with
+   **Sign-in** (called Authn before v0.9.0): tasks with it and without it must
+   not run together. Deploy with
    `Rollout=stop-first`, turn it on on `/admin/config`, force a new deployment
    (`aws ecs update-service --cluster <cluster> --service <service>
    --force-new-deployment`; changing `Rollout` alone starts no new task), and
@@ -285,10 +290,11 @@ Past the daily or per-second limit SES answers `454 Throttling failure`
 instead. Either is the `error` of `[memq] processing task failed` (a
 notification, which is not sent again) or of `team invitation email not sent;
 the inviter has only the link` (an invitation: the inviter can still pass the
-link on). To find them:
+link on). To find them (`stack` is the stack's name; with Terraform, the
+module's `name`):
 
 ```sh
-stack=agentrq   # Terraform: the module's name
+stack=agentrq
 aws logs filter-log-events --log-group-name "/agentrq/$stack" \
   --filter-pattern '?"Message rejected" ?"Throttling failure"' \
   --query 'events[].message' --output text
@@ -344,7 +350,8 @@ on its own, and everyone would get a new, empty account there. Update first
 with Sign-in off, wait until the service is steady, snapshot the database, then
 turn Sign-in on, as step 4 of [After the first deploy](#after-the-first-deploy)
 says. **Do that on a release from v0.5.0 to
-v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
+v0.6.1, before an image built on agentrq v0.31.0 or later** (there the page calls it Authn, as every release
+before v0.9.0 does): earlier ones have
 no Sign-in add-on, and from that one on only root can sign in while it is off.
 
 To go back to an older image after Sign-in is on, follow the order in the [upgrade
@@ -378,13 +385,27 @@ from their list, and then they are served elsewhere. Clients reconnect their
 event streams by themselves. Each task keeps its own count for the per-address
 limits, so a client that reaches two tasks gets up to twice each limit.
 
+**Webhook retries do not survive their task.** The [Webhooks
+add-on](../../webhook/README.md) keeps what waits to be sent on the task's own
+disk, which goes with the task, and the tasks share none. So **every update**,
+a scale-in, a move between zones and a task that fails lose the deliveries that
+task still had waiting: mostly retries for an endpoint that was failing, which
+may be due up to about 18 hours after their event, and on a busy server some
+not yet tried. They are not sent later, and nothing says so: the delivery's row
+keeps the status of its last try (0 if there was none). After an outage of its
+own a receiver can read from the API what still exists, but it cannot get every
+missed event back: the delivery log keeps no message to send again, and what an
+event was about may have changed or gone since.
+
 ## The database
 
 **Multi-AZ** (`DbMultiAz`, `db_multi_az`) is on by default and costs about
 twice as much as a single instance. Without it, the zone the database is in is
 a single point of failure however many tasks run. With it, a failover still
-takes a minute or two, and a database away for longer than about 25 s takes
-every task down: ECS starts them again once it is back.
+takes a minute or two. After about 25 s without the database every task
+answers 503, and goes on by itself once it is back. Away for longer than about
+5 minutes, the tasks fail their health checks and ECS replaces them. A new
+task is ready only once the database is back.
 
 **Connections.** `DbConnectionsPerTask` (`db_connections_per_task`, 50) is
 the most each task opens (`AGENTRQ_POSTGRES_MAX_OPEN_CONNS`). Each task also
@@ -395,7 +416,39 @@ this must hold:
 > `max_connections`
 
 The defaults, 2 tasks of 50, need at most 240 during an update, of about 400 on
-the default db.t4g.medium.
+the default db.t4g.medium. The sum is the same with `stop-first`, though it runs
+one task: that task's connections are still there when the next `rolling` update
+starts tasks beside it.
+
+**A change of class comes before a bigger pool.** A database has the
+connections of the class it runs at, not of the one asked for. Changing the
+class restarts it, so tasks are not ready for some minutes.
+
+- CloudFormation changes the class in the same update, and updates the tasks
+  only when the database is done.
+- The Terraform module applies a change to the database at once
+  (`apply_immediately`), not in the maintenance window, and reads the class it
+  then runs at. If that is still the old one, the apply stops before the tasks
+  change: apply again once the database shows the new class. A change left
+  waiting for the window by an earlier module: apply it in RDS first.
+- To a smaller class: lower the pool in one update, and the class in the next.
+
+`terraform apply` does not wait for the service, and ECS may have rolled the
+first of those two back. Before the second, this must print the new pool,
+nothing else and no error (`agentrq` there is the module's `name`;
+CloudFormation waits by itself, and fails when ECS rolls back):
+
+```sh
+cluster=agentrq service=agentrq
+aws ecs wait services-stable --cluster "$cluster" --services "$service" &&
+for s in RUNNING STOPPED; do
+  aws ecs list-tasks --cluster "$cluster" --desired-status "$s" --query 'taskArns[]' --output text
+done | xargs -n 100 aws ecs describe-tasks --cluster "$cluster" --output text \
+    --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn" --tasks |
+  xargs -n 1 aws ecs describe-task-definition --output text \
+    --query "taskDefinition.containerDefinitions[0].environment[?name=='AGENTRQ_POSTGRES_MAX_OPEN_CONNS'].value" \
+    --task-definition | sort -u
+```
 
 RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`), and its share of that memory
@@ -413,9 +466,7 @@ says the same):
 
 The empty stack stays in `ROLLBACK_COMPLETE`: delete it
 (`aws cloudformation delete-stack --stack-name agentrq`) and deploy again with
-numbers that fit. An update of a running stack was not tried. `stop-first` runs
-one task and never two sets, so there only 80 and 100 on a `micro` are refused.
-The most tasks with `rolling`:
+numbers that fit. An update of a running stack was not tried. The most tasks:
 
 | Connections per task | micro | small | medium | large |
 |---|---|---|---|---|
@@ -530,8 +581,10 @@ of() { aws cloudformation describe-stack-resource --stack-name agentrq --logical
 cluster=$(of Cluster) service=$(of Service)
 ```
 
+For Terraform:
+
 ```sh
-cluster=agentrq service=agentrq # Terraform
+cluster=agentrq service=agentrq
 ```
 
 Then, for both:
@@ -607,13 +660,61 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
 
 - If the encryption key was changed after the backup was made, first do steps 3
   to 5 of [Restore a database from before a change of the
-  key](#restore-a-database-from-before-a-change-of-the-key), on this release and
-  with no `DatabaseAddress`; then set the count to 0 again.
-- To go back a release, do steps 3 and 4 of the AWS list in [Going
-  back](../../docs/SIGN-IN-UPGRADE.md#going-back), and all four if the backup is
-  from after the upgrade to sign-in. If `DatabaseAddress` was set,
-  give step 3's revision the deployment's own address as
-  `AGENTRQ_POSTGRES_HOST`, and give `DatabaseAddress=` (Terraform: remove
+  key](#restore-a-database-from-before-a-change-of-the-key), on this release,
+  with `DatabaseAddress=` in place of the address in its step 3 (Terraform:
+  without `database_address`); then set the count to 0 again.
+- To go back a release, do **all four** steps of the AWS list in [Going
+  back](../../docs/SIGN-IN-UPGRADE.md#going-back), whatever the backup's date.
+  A release with sign-in that has started on the copy, in the step above or
+  before, has moved its accounts, even if the backup is from before sign-in.
+  Where nothing was moved, step 2 changes nothing and says so.
+
+  **The revisions of steps 2 and 3 must use the deployment's own database.**
+  The service's task definition still names the restored instance if
+  `DatabaseAddress` was set, and step 2 would then put the accounts back there,
+  not on the copy. So make step 2's revision and run it with this, which names
+  the database itself:
+
+  ```sh
+  task= own=$(address "$db") && [ -n "$own" ] &&
+  def=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+    --query 'services[0].taskDefinition' --output text) &&
+  aws ecs describe-task-definition --task-definition "$def" --query taskDefinition |
+    jq --arg host "$own" '
+      .containerDefinitions[0] |= (del(.healthCheck, .command)
+        | .entryPoint = ["/agentrq"]
+        | .environment |= map(select(.name != "AGENTRQ_POSTGRES_HOST" and .name != "AGENTRQ_AUTHN_RESTORE_ACCOUNTS"))
+          + [{name: "AGENTRQ_POSTGRES_HOST", value: $host}, {name: "AGENTRQ_AUTHN_RESTORE_ACCOUNTS", value: "true"}])
+      | {family: "agentrq-restore-accounts", containerDefinitions, requiresCompatibilities, networkMode,
+         runtimePlatform, executionRoleArn, taskRoleArn, cpu, memory, volumes}
+      | with_entries(select(.value != null))' > restore.json &&
+  restore=$(aws ecs register-task-definition --cli-input-json file://restore.json \
+    --query 'taskDefinition.taskDefinitionArn' --output text) &&
+  task=$(aws ecs run-task --cluster "$cluster" --task-definition "$restore" --launch-type FARGATE \
+    --network-configuration "$net" --query 'tasks[0].taskArn' --output text)
+  case $task in
+    arn:*)
+      until aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task"; do sleep 10; done
+      aws logs tail "$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' restore.json)" \
+        --since 1h --log-stream-name-prefix "$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' restore.json)/agentrq/${task##*/}"
+      aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+        --query 'tasks[0].containers[0].exitCode' --output text ;;
+    *) echo "no task was started" ;;
+  esac
+  ```
+
+  Go on only when the exit code is 0 and the log says `put the accounts back in
+  the users table` or `the accounts are in the users table already`. Before you
+  point the service at step 3's revision, check which database it names:
+
+  ```sh
+  host_of() { aws ecs describe-task-definition --task-definition "$1" --output text \
+    --query "taskDefinition.containerDefinitions[0].environment[?name=='AGENTRQ_POSTGRES_HOST'].value"; }
+  own=$(address "$db") && named=$(host_of <revision>) && [ -n "$own" ] && [ "$named" = "$own" ] &&
+    echo "on the deployment's own database" || echo "STOP: not shown to be on the deployment's own database"
+  ```
+
+  If `DatabaseAddress` was set, also give `DatabaseAddress=` (Terraform: remove
   `database_address`) to every deploy of this template from here on, the extra
   `stop-first` one too: it still holds the restored instance's address.
 - To stay on this release, deploy `DatabaseAddress=` (Terraform: remove
@@ -678,6 +779,14 @@ when the task did, or when there was none; `$task` is the last one's name.
 `digest` reads a key and keeps only a digest of it; `same_key` fails unless the
 two secrets hold the same key, and `another_key` unless a new one waits.
 
+`runs` prints the task definitions the service runs, which is not always what
+was last deployed: after a failed rollout ECS goes back to the tasks before,
+and `steady` then succeeds all the same. So `reads_next`, `reads_two` and
+`writes_next` fail unless every deployment, every task not yet stopped **and
+the `rekey` task** have what they name: the new key to read with, as after
+rollout 1; any second key; the new key to write with, as after rollout 2. Run
+`names` after every deploy, as it reads which `rekey` task there now is.
+
 ```sh
 steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
 rekey_task() {
@@ -706,6 +815,29 @@ another_key() {
   local now next
   now=$(digest "$key") && next=$(digest "$key" NEXT) && [ "$now" != "$next" ]
 }
+runs() {
+  local ids
+  ids=$(for s in RUNNING STOPPED; do
+    aws ecs list-tasks --cluster "$cluster" --desired-status "$s" \
+      --query 'taskArns[]' --output text || exit 1
+  done) || return 1
+  aws ecs describe-services --cluster "$cluster" --services "$service" \
+    --query 'services[0].deployments[].taskDefinition' --output text || return 1
+  [ -z "$ids" ] || echo $ids | xargs -n 100 aws ecs describe-tasks --cluster "$cluster" --output text \
+    --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn" --tasks
+}
+all_give() {
+  local defs d
+  defs=$(runs) && [ -n "$defs" ] && [ -n "$rekey" ] || return 1
+  for d in $(echo "$defs") "$rekey"; do
+    aws ecs describe-task-definition --task-definition "$d" --output text \
+      --query "taskDefinition.containerDefinitions[0].secrets[?name=='$1'].valueFrom" |
+      grep -q "$2" || { echo "still in use, without it: $d" >&2; return 1; }
+  done
+}
+reads_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY '::NEXT:$'; }
+reads_two() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY .; }
+writes_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_KEY '::NEXT:$'; }
 ```
 
 If a `rekey_task` log has no end and the exit code is `none`, the task may
@@ -759,8 +891,9 @@ run this again.
 
 **2. Rollout 1: read with the new key.**
 
+With CloudFormation, the other parameters staying as they are:
+
 ```sh
-# CloudFormation: the other parameters stay as they are
 aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
   --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
   --parameter-overrides KeyChange=new
@@ -776,7 +909,7 @@ key_rollout  = "new"
 Then check, before any task writes with the new key:
 
 ```sh
-names && steady && rekey_task '["rekey","--check"]' &&
+names && steady && reads_next && rekey_task '["rekey","--check"]' &&
   same_key && another_key &&
   echo "the copy is of the key in use, and the new key is another"
 ```
@@ -790,16 +923,14 @@ remove `key_changing` and `key_rollout`).
 keys, so they run side by side.
 
 **4. Encrypt everything again, once.** Run `names` again first: rollout 2
-replaced the `rekey` task definition. `writes_next` fails unless that rollout
-is the one deployed:
+replaced the `rekey` task definition. `writes_next` fails unless the `rekey`
+task and every task the service runs write with the new key: one left from
+rollout 1 would go on writing with the old one, which step 5 takes away. If it
+fails, rollout 2 did not take: read the service's events, fix the cause and
+deploy it again, the whole module or stack.
 
 ```sh
-writes_next() {
-  aws ecs describe-task-definition --task-definition "$rekey" --output text \
-    --query "taskDefinition.containerDefinitions[0].secrets[?name=='AGENTRQ_SECRETS_ENCRYPTION_KEY'].valueFrom" |
-    grep -q '::NEXT:$'
-}
-names && writes_next && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
+names && steady && writes_next && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
 ```
 
 Both must end with exit code 0, and the second with 0 under **Other key**.
@@ -810,7 +941,7 @@ secret's current one, then deploy `KeyChange=no` (Terraform: remove
 `key_changing` and `key_rollout`; leave `key_changes` as it is):
 
 ```sh
-names && writes_next && {
+names && steady && writes_next && {
   next=$(version_of NEXT) current=$(version_of AWSCURRENT)
   [ -n "$next" ] && { [ "$next" = "$current" ] ||
     aws secretsmanager update-secret-version-stage --secret-id "$key" \
@@ -825,9 +956,10 @@ the database, and ECS rolls the update back.
 
 **Stopped on the way?** Through rollout 1, `KeyChange=no` undoes everything.
 From rollout 2 on the tasks write with the new key: finish. To undo instead,
-before step 5, deploy `KeyChange=new` (`key_rollout = "new"`), wait until
-steady, run `names && rekey_task '["rekey"]' && rekey_task
-'["rekey","--check"]'` (which then encrypts with the old key), then deploy
+before step 5, deploy `KeyChange=new` (`key_rollout = "new"`), then run
+`names && steady && reads_next && rekey_task '["rekey"]' && rekey_task
+'["rekey","--check"]'` (which then encrypts with the old key). `reads_next`
+fails while a task, or `rekey`, still has the new key to write with. Then deploy
 `KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`).
 
 ### Straight to the new key
@@ -837,8 +969,9 @@ This stops every task once. Do not mix it with the steps above.
 **1. Begin.** The copy is made, the server gets both keys (the same value, for
 now) and a `rekey` task definition is added. Wait until the service is steady.
 
+With CloudFormation, the other parameters staying as they are:
+
 ```sh
-# CloudFormation: the other parameters stay as they are
 aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
   --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
   --parameter-overrides KeyChange=yes
@@ -858,7 +991,7 @@ Pass the module's `key_change` output out of your configuration (as
 **3. Check, before the new key is made.**
 
 ```sh
-steady && rekey_task '["rekey","--check"]' &&
+steady && reads_two && rekey_task '["rekey","--check"]' &&
   same_key && echo "the copy is of the key in use"
 ```
 
@@ -890,9 +1023,10 @@ On a second run it says the version exists already: the new key is in, go on.
 **5. Stop every task, then start them again**, so that all write with the new
 key and read with both. A rolling restart would not do: a task still running
 could not read what a new one wrote. This is a minute or so without service.
+Set `count` to your `TaskCount`:
 
 ```sh
-count=2 # your TaskCount
+count=2
 old=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
   --query 'taskArns[]' --output text)
 aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
@@ -962,8 +1096,9 @@ aws secretsmanager list-secrets --output text --query \
 restored database](#run-on-a-restored-database). Keep the image the deployment
 has. To go back a release as well, do that after step 5: from before cluster
 mode, [put the database into the deployment's
-own](#put-a-restored-database-into-the-deployments-own) first, then follow
-[Going back](../../docs/SIGN-IN-UPGRADE.md#going-back). On its own key, the server
+own](#put-a-restored-database-into-the-deployments-own), and go back as its step
+4 says, the accounts included: this release has started on the database, so they
+may have moved. On its own key, the server
 does not start on such a database: the log says `cannot decrypt it with
 auth.secretsEncryptionKey`.
 

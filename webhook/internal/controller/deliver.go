@@ -349,10 +349,11 @@ func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 // minute, then every 5 minutes for about an hour, then every 30 minutes.
 const soonReads, laterReads = 12, 12
 
-// unsent queues a job whose delivery could not be read, for the failed-th
-// time in a row: nothing was sent, so it keeps the attempts it has, and is
-// read again for as long as its row is there. Only the first failure is
-// logged. It reports false as retry does.
+// unsent queues a job whose delivery or webhook could not be read, for the
+// failed-th time in a row: nothing was sent this time, so it keeps the
+// attempts it has, and is read again for as long as its row is there. Only
+// the first failure is logged. It reports whether the job is done with, as
+// attempt does.
 func (c *controller) unsent(ctx context.Context, j job, failed int, err error, what string) bool {
 	if failed == 1 {
 		zlog.Error().Err(err).Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read " + what)
@@ -368,6 +369,17 @@ func (c *controller) unsent(ctx context.Context, j job, failed int, err error, w
 	return c.push(ctx, tier, job{message: j.message, attempts: j.attempts, due: c.now().Add(tiers[tier])})
 }
 
+// gone says that a job held back by failed reads ends, its row no longer
+// there.
+func gone(j job) {
+	end := "never sent"
+	if j.attempts > 0 {
+		end = "not retried"
+	}
+	zlog.Warn().Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).
+		Msg("[webhook] a delivery that could not be read is gone, " + end + ": its log entry was removed, or its webhook deleted")
+}
+
 // attempt makes one attempt of a delivery, and queues the next if it failed
 // and has one left. It reports whether the job is done with: false keeps it
 // held, when its next attempt could not be queued.
@@ -378,22 +390,27 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	if before, ok := c.unread.LoadAndDelete(j.id); ok {
 		failed += before.(int)
 	}
-	// The delivery first: once its row is swept, a job ends here even if its
-	// webhook can never be read.
+	// The delivery first: once its row is swept, a job ends here, unsent, even
+	// if its webhook can never be read. A job that carries its message asks
+	// only whether the row is there.
 	m := j.message
+	var kept bool
+	var err error
 	if len(m.payload) == 0 {
-		var err error
-		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
-			return c.unsent(ctx, j, failed, err, "a delivery")
+		m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id)
+		kept = len(m.payload) > 0
+	} else {
+		kept, err = c.repo.HasWebhookDelivery(ctx, j.id)
+	}
+	if err != nil {
+		return c.unsent(ctx, j, failed, err, "a delivery")
+	}
+	if !kept {
+		// Done already, or deleted. After failed reads, say it ends.
+		if failed > 1 {
+			gone(j)
 		}
-		if len(m.payload) == 0 {
-			// Done already, or deleted. After failed reads it was never sent.
-			if failed > 1 {
-				zlog.Warn().Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).
-					Msg("[webhook] a delivery that could not be read is gone, never sent: its log entry was removed, or its webhook deleted")
-			}
-			return true
-		}
+		return true
 	}
 	w, err := c.stored(c.repo.GetWebhookByID(ctx, j.webhookID))
 	if isNotFound(err) {
@@ -550,10 +567,11 @@ func (c *controller) sweep(ctx context.Context) {
 }
 
 // deleteOrphans removes the webhooks of workspaces that are gone, with their
-// logs, once they have had no delivery for as long as a delivery is retried:
-// one still being retried needs its webhook. A workspace's delete leaves its
-// webhooks, so they are sent the workspace.deleted event. One that is gone
-// because its id was reset is moved instead.
+// logs, once they have had no delivery for a day and have none waiting to be
+// sent: one still being retried needs its webhook. The sweep deletes a
+// delivery after deliveryRetention, so none waits longer. A workspace's
+// delete leaves its webhooks, so they are sent the workspace.deleted event.
+// One that is gone because its id was reset is moved instead.
 func (c *controller) deleteOrphans(ctx context.Context) error {
 	ids, err := c.repo.QuietWorkspaces(ctx, c.now().Add(-disableAfter))
 	if err != nil {

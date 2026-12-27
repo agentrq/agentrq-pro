@@ -65,13 +65,13 @@ func TestTake(t *testing.T) {
 		t.Errorf("with nothing that keeps the limits: %v", err)
 	}
 	tx, down := &gorm.DB{}, errors.New("down")
-	over := int64(1)
+	places, over := int64(3), int64(1)
 	var failing error
 	Keep(func(in *gorm.DB, account int64, others []int64, k Kind) (int64, int64, error) {
 		if in != tx || account != 7 || k.Key != "things" || !slices.Equal(others, []int64{8, 9}) {
 			t.Errorf("asked for %d, %v, %s, or not in the transaction", account, others, k.Key)
 		}
-		return 3, over, failing
+		return places, over, failing
 	})
 	var refusal *addon.Refusal
 	err := Take(tx, 7, things, 8, 9)
@@ -84,7 +84,12 @@ func TestTake(t *testing.T) {
 	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
 		t.Errorf("far over the limit: %v", err)
 	}
-	over = 0
+	// Where the limit is zero, nothing else helps.
+	places = 0
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (0). Those of others count too. Drop 6 first, or ask the admin of this server for more." {
+		t.Errorf("a limit of zero: %v", err)
+	}
+	places, over = 3, 0
 	if err := Take(tx, 7, things, 8, 9); err != nil {
 		t.Errorf("with a place: %v", err)
 	}

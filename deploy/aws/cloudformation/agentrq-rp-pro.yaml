@@ -127,8 +127,8 @@ Parameters:
     Description: >-
       The most connections each task opens to the database
       (AGENTRQ_POSTGRES_MAX_OPEN_CONNS). Each also holds 5 outside that pool.
-      (The number + 5) times twice TaskCount (an update runs both sets), and 20
-      to spare, must fit the database's max_connections: about 80 on a
+      (The number + 5) times twice TaskCount (an update runs both sets; asked
+      with stop-first too), and 20 to spare, must fit the database's max_connections: about 80 on a
       db.t4g.micro, 180 on a small, 400 on a medium and 850 on a large. The
       stack refuses what does not fit a db.t3 or db.t4g class up to large. An
       older image ignores this and opens up to 100.
@@ -202,22 +202,10 @@ Rules:
         AssertDescription: Set KeyChange to no, or RestoredKeySecretArn to nothing. The server has one second key.
   # (DbConnectionsPerTask + 5) x TaskCount x 2 + 20 within the class's
   # max_connections: 80, 180, 400, 850. A rule cannot count, so each pool size
-  # lists the TaskCounts that fit. stop-first runs one task, never two sets:
-  # only on a micro does a pool then not fit.
-  DbMicroHoldsOneTask:
-    RuleCondition: !And
-      - !Equals [!Ref Rollout, stop-first]
-      - !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
-    Assertions:
-      - Assert: !Contains [["10", "20", "30", "50"], !Ref DbConnectionsPerTask]
-        AssertDescription: >-
-          One task with that many DbConnectionsPerTask does not fit a micro
-          DbInstanceClass. Lower it, or take a larger class (deploy/aws/README.md,
-          "The database").
+  # lists the TaskCounts that fit. stop-first is held to the same: the one task
+  # it runs keeps its connections while the next rolling update starts others.
   DbMicroHoldsTheTasks:
-    RuleCondition: !And
-      - !Equals [!Ref Rollout, rolling]
-      - !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
+    RuleCondition: !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
     Assertions:
       - Assert: !Or
             - !And
@@ -231,9 +219,7 @@ Rules:
           this DbInstanceClass during an update. Take a larger class, or lower
           one of the two (deploy/aws/README.md, "The database").
   DbSmallHoldsTheTasks:
-    RuleCondition: !And
-      - !Equals [!Ref Rollout, rolling]
-      - !Contains [[db.t3.small, db.t4g.small], !Ref DbInstanceClass]
+    RuleCondition: !Contains [[db.t3.small, db.t4g.small], !Ref DbInstanceClass]
     Assertions:
       - Assert: !Or
             - !And
@@ -253,9 +239,7 @@ Rules:
           this DbInstanceClass during an update. Take a larger class, or lower
           one of the two (deploy/aws/README.md, "The database").
   DbMediumHoldsTheTasks:
-    RuleCondition: !And
-      - !Equals [!Ref Rollout, rolling]
-      - !Contains [[db.t3.medium, db.t4g.medium], !Ref DbInstanceClass]
+    RuleCondition: !Contains [[db.t3.medium, db.t4g.medium], !Ref DbInstanceClass]
     Assertions:
       - Assert: !Or
             - !And
@@ -281,9 +265,7 @@ Rules:
           this DbInstanceClass during an update. Take a larger class, or lower
           one of the two (deploy/aws/README.md, "The database").
   DbLargeHoldsTheTasks:
-    RuleCondition: !And
-      - !Equals [!Ref Rollout, rolling]
-      - !Contains [[db.t3.large, db.t4g.large], !Ref DbInstanceClass]
+    RuleCondition: !Contains [[db.t3.large, db.t4g.large], !Ref DbInstanceClass]
     Assertions:
       - Assert: !Or
             - !And
