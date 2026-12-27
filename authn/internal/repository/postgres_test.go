@@ -5,6 +5,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -74,7 +75,7 @@ func TestHoldingTheTablesOnPostgres(t *testing.T) {
 			}
 			return c.lock
 		})
-		_, err := count(db, c.there)
+		err := NewTables(db, nil).HoldTables(context.Background(), c.there)
 		if !errors.Is(err, c.want) || c.want == down && errors.Is(err, ErrHeld) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
@@ -95,8 +96,14 @@ func TestAskingPostgresCatalog(t *testing.T) {
 		want string
 		vars []any
 	}{
-		"what uses the table": {func(db *gorm.DB) error { return drop(db, addon.AccountsTable) }, "FROM pg_trigger", []any{addon.AccountsTable}},
-		"whether it is there": {func(db *gorm.DB) error { _, err := hasTable(db, addon.AccountsTable); return err },
+		"what uses the table": {func(db *gorm.DB) error {
+			_, err := NewTables(db, nil).ListUses(context.Background(), addon.AccountsTable)
+			return err
+		}, "FROM pg_trigger", []any{addon.AccountsTable}},
+		"whether it is there": {func(db *gorm.DB) error {
+			_, err := NewTables(db, nil).HasTable(context.Background(), addon.AccountsTable)
+			return err
+		},
 			"FROM information_schema.tables", []any{"BASE TABLE", addon.AccountsTable}},
 	} {
 		var asked string

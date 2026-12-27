@@ -9,28 +9,28 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // fakeMover answers moved and err, or why it may not move.
 type fakeMover struct {
-	moved  model.Moved
+	moved  entity.Moved
 	there  bool
 	err    error
 	closed bool
 }
 
-func (f *fakeMover) TakeUnless(refuse error) (model.Moved, error) {
+func (f *fakeMover) TakeUnless(refuse error) (entity.Moved, error) {
 	if refuse != nil {
-		return model.Moved{}, refuse
+		return entity.Moved{}, refuse
 	}
 	return f.moved, f.err
 }
 
-func (f *fakeMover) GiveBack() (model.Moved, error) { return f.moved, f.err }
-func (f *fakeMover) HaveMoved() (bool, error)       { return f.there, f.err }
-func (f *fakeMover) Close()                         { f.closed = true }
+func (f *fakeMover) GiveBack() (entity.Moved, error) { return f.moved, f.err }
+func (f *fakeMover) HaveMoved() (bool, error)        { return f.there, f.err }
+func (f *fakeMover) Close()                          { f.closed = true }
 
 const env = "PUT_BACK"
 
@@ -41,9 +41,9 @@ func TestTake(t *testing.T) {
 		want  []error
 		log   string
 	}{
-		"moved":              {fakeMover{moved: model.Moved{Accounts: 3, Deleted: 1, Done: true}}, false, nil, `"accounts":3,"deleted":1`},
+		"moved":              {fakeMover{moved: entity.Moved{Accounts: 3, Deleted: 1, Done: true}}, false, nil, `"accounts":3,"deleted":1`},
 		"moved before":       {fakeMover{}, false, nil, ""},
-		"an older release":   {fakeMover{moved: model.Moved{DroppedEmpty: true}}, false, nil, "an older release ran"},
+		"an older release":   {fakeMover{moved: entity.Moved{DroppedEmpty: true}}, false, nil, "an older release ran"},
 		"an ended license":   {fakeMover{}, true, []error{ErrEnded, addon.ErrNotLicensed}, ""},
 		"it cannot be moved": {fakeMover{err: errDown}, false, []error{ErrTake, errDown}, ""},
 	} {
@@ -84,7 +84,7 @@ func TestWayBack(t *testing.T) {
 // could not be put there.
 func TestGiveBack(t *testing.T) {
 	for want, f := range map[string]*fakeMover{
-		`"accounts":3,"deleted":1`: {moved: model.Moved{Accounts: 3, Deleted: 1, Done: true}}, "nothing was changed": {}, "": {err: errDown},
+		`"accounts":3,"deleted":1`: {moved: entity.Moved{Accounts: 3, Deleted: 1, Done: true}}, "nothing was changed": {}, "": {err: errDown},
 	} {
 		log := logged(t)
 		err := AccountsMove{Mover: f, RestoreEnv: env}.GiveBack()

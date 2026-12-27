@@ -5,9 +5,9 @@
 package authn
 
 import (
-	"fmt"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -27,11 +27,7 @@ var keyBlocks = []string{"teams", "projects", "webhooks"}
 // add-on it is addon.ErrNotLicensed, with the reason, and the server starts
 // without the add-on, letting only root in.
 func licensed(h addon.Host) (ended bool, err error) {
-	ended, err = license.Choose(license.Choice{Edition: h.LicenseEdition, Keys: keys(h), Names: h.LicenseNames, Now: now(), Cover: cover})
-	if err != nil {
-		return false, fmt.Errorf("authn: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
-	}
-	return ended, nil
+	return controller.Licensed(license.Choice{Edition: h.LicenseEdition, Keys: keys(h), Names: h.LicenseNames, Now: now(), Cover: cover})
 }
 
 // keys are the license keys the server has: its own first, then the other

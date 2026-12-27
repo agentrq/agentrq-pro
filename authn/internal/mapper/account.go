@@ -5,6 +5,8 @@
 package mapper
 
 import (
+	"time"
+
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/provider"
@@ -32,11 +34,26 @@ func AccountToServer(a entity.Account) addon.User {
 	return addon.User{ID: a.ID, Email: a.Email, Name: a.Name, Picture: a.Picture}
 }
 
-// ResetsToModel are the accounts that got another id, in the order they did.
-func ResetsToModel(resets []addon.AccountIDReset) []model.Move {
-	out := make([]model.Move, len(resets))
+// ResetsToEntity are the accounts that got another id, in the order they did.
+func ResetsToEntity(resets []addon.AccountIDReset) []entity.Move {
+	out := make([]entity.Move, len(resets))
 	for i, r := range resets {
-		out[i] = model.Move{OldID: r.OldID, NewID: r.NewID}
+		out[i] = entity.Move{OldID: r.OldID, NewID: r.NewID}
 	}
 	return out
+}
+
+// CountsToEntity are the counts of a start, with no organization created yet.
+func CountsToEntity(c model.Counts) entity.Counts {
+	return entity.Counts{Accounts: c.Accounts, Members: c.Members, Organizations: c.Organizations}
+}
+
+// CopiedToEntity is a move of the accounts that are in c.
+func CopiedToEntity(c model.Copied) entity.Moved {
+	return entity.Moved{Accounts: c.Accounts, Deleted: c.Deleted, Done: true}
+}
+
+// RootToModel is root's row in the server's table, made at made.
+func RootToModel(id int64, email, name string, made time.Time) model.ServerAccount {
+	return model.ServerAccount{ID: id, CreatedAt: made, UpdatedAt: made, Email: email, Name: name}
 }
