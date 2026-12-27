@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/agentrq/agentrq/backend v0.0.0
 	github.com/cespare/xxhash/v2 v2.3.0
+	github.com/getsentry/sentry-go v0.50.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
@@ -47,7 +48,6 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/getkin/kin-openapi v0.153.0 // indirect
-	github.com/getsentry/sentry-go v0.50.0 // indirect
 	github.com/glebarez/go-sqlite v1.22.0 // indirect
 	github.com/go-openapi/jsonpointer v1.0.3 // indirect
 	github.com/go-sql-driver/mysql v1.10.0 // indirect
