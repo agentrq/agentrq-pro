@@ -221,7 +221,10 @@ Use `stop-first` instead, then `rolling` in a second deploy, for:
 
 **An image from before cluster mode needs the template from before it too.**
 Deploy this template with `stop-first` and the same image, so that one task
-runs, then deploy the earlier template or module with the older image.
+runs, then deploy the earlier template or module with the older image. When
+you go back across [Authn](#the-sign-in-setting), set `SignInEnabled=false`
+(`sign_in_enabled = false`) in the first of these too: left `true`, it moves
+the accounts again.
 
 The task gets the encryption key under two names, from the one secret:
 `AGENTRQ_SECRETS_ENCRYPTION_KEY`, its current name, and
@@ -284,8 +287,11 @@ many tasks. `DbConnectionsPerTask` (`db_connections_per_task`, 80) lowers that
 in a release that reads `AGENTRQ_POSTGRES_MAX_OPEN_CONNS`. **No release does
 yet**: until then count 100 for each task. Count:
 
-> connections per task × task count × 2, and some 20 to spare, within the
-> database's `max_connections`
+> (connections per task + those outside its pool) × task count × 2, and some 20
+> to spare, within the database's `max_connections`
+
+Outside the pool each task holds a few more, for what the tasks share: 5 in the
+release that reads the setting.
 
 RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`): at most about 110 on
@@ -465,28 +471,42 @@ gives every task the new key to read with, the second makes it the key they
 write with, and only then is everything encrypted again.
 
 **1. Put the new key beside the old one**, which stays in use. Find the secret,
-for CloudFormation with the first line, for Terraform with the second (`agentrq`
-there is the module's `name`):
+for CloudFormation:
 
 ```sh
 key=$(aws cloudformation describe-stack-resource --stack-name agentrq \
   --logical-resource-id WorkspaceTokenKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
+```
+
+For Terraform (`agentrq` there is the module's `name`):
+
+```sh
 key=$(aws secretsmanager list-secrets --output text \
   --query "SecretList[?starts_with(Name, 'agentrq/workspace-token-key-')].ARN")
 ```
 
+Then, for both. A key is waiting only when the secret's newest version is the
+one labelled `NEXT` and is not in use; a `NEXT` left from an earlier change is
+an old key, and is replaced:
+
 ```sh
 version_of() { aws secretsmanager list-secret-version-ids --secret-id "$key" \
   --query "Versions[?contains(VersionStages, '$1')].VersionId" --output text; }
-next=$(version_of NEXT) current=$(version_of AWSCURRENT)
-[ -n "$next" ] && [ "$next" != "$current" ] && echo "a new key is waiting already" ||
-LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
-  aws secretsmanager put-secret-value --secret-id "$key" \
-    --secret-string file:///dev/stdin --version-stages NEXT
+newest=$(aws secretsmanager list-secret-version-ids --secret-id "$key" \
+  --query 'sort_by(Versions, &CreatedDate)[-1].VersionStages' --output text)
+case $newest in
+  *AWSCURRENT*) LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
+    aws secretsmanager put-secret-value --secret-id "$key" \
+      --secret-string file:///dev/stdin --version-stages NEXT ;;
+  *NEXT*) echo "a new key is waiting already" ;;
+  *) echo "could not read the secret's versions" ;;
+esac
 ```
 
 **Never put another one once rollout 2 has started**: a task started after that
-would write with it.
+would write with it. So if step 5 has already moved the label, deploy
+`KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`) before you
+run this again.
 
 **2. Rollout 1: read with the new key.**
 
@@ -520,10 +540,17 @@ remove `key_changing` and `key_rollout`).
 "swap"`), deploy, then `steady`. Tasks of rollout 1 and of this one read both
 keys, so they run side by side.
 
-**4. Encrypt everything again, once.**
+**4. Encrypt everything again, once.** Run `names` again first: rollout 2
+replaced the `rekey` task definition. `writes_next` fails unless that rollout
+is the one deployed:
 
 ```sh
-rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
+writes_next() {
+  aws ecs describe-task-definition --task-definition "$rekey" --output text \
+    --query "taskDefinition.containerDefinitions[0].secrets[?name=='AGENTRQ_SECRETS_ENCRYPTION_KEY'].valueFrom" |
+    grep -q '::NEXT:$'
+}
+names && writes_next && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
 ```
 
 Both must end with exit code 0, and the second with 0 under **Other key**.
@@ -534,19 +561,25 @@ secret's current one, then deploy `KeyChange=no` (Terraform: remove
 `key_changing` and `key_rollout`; leave `key_changes` as it is):
 
 ```sh
-next=$(version_of NEXT) current=$(version_of AWSCURRENT)
-[ "$next" = "$current" ] ||
-  aws secretsmanager update-secret-version-stage --secret-id "$key" \
-    --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"
+names && writes_next && {
+  next=$(version_of NEXT) current=$(version_of AWSCURRENT)
+  [ "$next" = "$current" ] ||
+    aws secretsmanager update-secret-version-stage --secret-id "$key" \
+      --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"
+} && echo "the new key is the current one"
 ```
+
+Deploy `KeyChange=no` only when it has said so.
 
 In this order only: tasks that start with the old key after step 4 cannot read
 the database, and ECS rolls the update back.
 
 **Stopped on the way?** Through rollout 1, `KeyChange=no` undoes everything.
 From rollout 2 on the tasks write with the new key: finish. To undo instead,
-before step 5, deploy `KeyChange=new`, run step 4 (which then encrypts with the old key), then
-`KeyChange=no`.
+before step 5, deploy `KeyChange=new` (`key_rollout = "new"`), wait until
+steady, run `names && rekey_task '["rekey"]' && rekey_task
+'["rekey","--check"]'` (which then encrypts with the old key), then deploy
+`KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`).
 
 ### Straight to the new key
 

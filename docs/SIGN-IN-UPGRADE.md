@@ -374,7 +374,9 @@ both names.
    of it on the service's subnets and security group, and check its log.
 3. Point the service at the older image, with the count still 0. Register one
    more revision, copied from the one the service uses (not the one from step
-   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, then:
+   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, and, for an
+   image from before cluster mode, without `AGENTRQ_RP_CLUSTER`, which it
+   refuses to start with. Then:
 
    ```sh
    aws ecs update-service --cluster <cluster> --service <service> \
@@ -393,8 +395,8 @@ both names.
 
 4. Deploy the older image with `SignInEnabled=false` or
    `sign_in_enabled = false`, and check that the tasks run again. With a
-   template that has `Rollout`, add `stop-first`; an image from before cluster
-   mode needs the [template from before
+   template that has `Rollout`, add `stop-first`, then `rolling` once it
+   serves; an image from before cluster mode needs the [template from before
    it](../deploy/aws/README.md#updating).
    - **CloudFormation:** a failed deploy now stops at `UPDATE_ROLLBACK_FAILED`
      with nothing newer started. Run `aws cloudformation
