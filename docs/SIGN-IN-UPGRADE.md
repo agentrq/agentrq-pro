@@ -208,8 +208,8 @@ the add-on off, that one signs in only root. From an image older than v0.5.0,
 deploy v0.6.1 in step 1. Once the add-on is on, a newer image is one deploy,
 with the setting left `true`.
 
-**The admin page**: turn on **Enabled** in the Sign-in block, then restart the
-new version. With several instances, stop them all first; on the AWS templates
+**The admin page**: turn on **Enabled** in the Sign-in block (called Authn
+before v0.9.0), then restart the new version. With several instances, stop them all first; on the AWS templates
 with `Rollout`, see [After the first
 deploy](../deploy/aws/README.md#after-the-first-deploy).
 

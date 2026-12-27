@@ -74,6 +74,12 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   first lock file cannot be made (a full disk, a folder that takes no new
   file), a server takes the first place and looks at no other: a setup that
   ran before must still start.
+- **A queue on a disk that goes with its server is lost with it.** The AWS
+  templates give each task its own disk and no shared folder, so an update, a
+  scale-in, a zone rebalance or a failed task drops what that task had waiting:
+  retries due up to about 18 hours after their event, and jobs not yet tried.
+  Nothing sends them later; the delivery's row keeps its last status. Taking
+  over needs the folder, so only a queue in the database would keep them.
 - **Workers never send; a lane per webhook does**, 2 at a time and 256
   waiting at most, so one slow endpoint cannot take every sender. A job a
   full lane turns away goes back on a queue with the attempts it had: a
