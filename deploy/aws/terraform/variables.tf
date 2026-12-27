@@ -110,6 +110,23 @@ variable "key_changing" {
   }
 }
 
+variable "key_rollout" {
+  description = "\"\", except in a change of the encryption key that does not stop the service (../README.md): \"new\", then \"swap\", with key_changing true. The new key, which you put in the key's secret under the label NEXT, is first only read with, then written with."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = contains(["", "new", "swap"], var.key_rollout)
+    error_message = "key_rollout is \"\", \"new\" or \"swap\"."
+  }
+
+  validation {
+    condition     = var.key_rollout == "" || var.key_changing
+    error_message = "key_rollout goes with key_changing = true."
+  }
+}
+
 variable "restored_key" {
   description = "0, except after a database from before a change of the encryption key was restored: the number of the earlier key's secret (earlier-key-<number>) to read with as well, until rekey has run (../README.md, \"Restore a database from before a change of the key\")."
   type        = number

@@ -574,14 +574,21 @@ locals {
   ] : [])
 
   container_secrets = concat(
-    [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = s.arn }],
+    [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = k == "workspace-token-key" ? local.key_ref : s.arn }],
     [for s in aws_secretsmanager_secret.pro_licence : { name = "AGENTRQ_LICENSE_KEY", valueFrom = s.arn }],
     # The encryption key under its old name too, the only one agentrq-pro
     # v0.4.4 and older read: the same secret, so the same value.
-    [{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = aws_secretsmanager_secret.this["workspace-token-key"].arn }],
-    # Only read with: what a change of key has not reached yet.
-    [for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }],
+    [{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = local.key_ref }],
+    # Only read with: the new key before it is written with, or what a change
+    # of key has not reached yet.
+    [for ref in local.other_key_refs : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = ref }],
   )
+
+  # The key written with, and in a change without stopping the new one, which
+  # waits under the label NEXT until the last rollout.
+  next_key       = "${aws_secretsmanager_secret.this["workspace-token-key"].arn}::NEXT:"
+  key_ref        = var.key_rollout == "swap" ? local.next_key : aws_secretsmanager_secret.this["workspace-token-key"].arn
+  other_key_refs = var.key_rollout == "new" ? [local.next_key] : local.other_key_arns
 
   # The second key: that of before, while it is being changed; or that of the
   # restored database's time (restored_key). Which change's copy, else 0.

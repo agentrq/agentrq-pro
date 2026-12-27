@@ -161,12 +161,15 @@ Parameters:
   KeyChange:
     Type: String
     Default: "no"
-    AllowedValues: ["no", "yes"]
+    AllowedValues: ["no", "new", "swap", "yes"]
     Description: >-
-      yes only while the encryption key is being changed, in the order of
-      deploy/aws/README.md ("Change the encryption key"). The stack then copies
-      the key into a secret of its own, which it keeps, before you make the new
-      one. Needs agentrq-pro v0.7.0 or later.
+      no, except while the encryption key is being changed, in the order of
+      deploy/aws/README.md ("Change the encryption key"). Without stopping, new
+      then swap: the new key, which you put in the key's secret under the label
+      NEXT, is first only read with, then written with. Stopping every task,
+      yes. Any of the three copies the key into a secret of its own, which the
+      stack keeps.
+      Needs agentrq-pro v0.7.0 or later.
   RestoredKeySecretArn:
     Type: String
     Default: ""
@@ -191,7 +194,10 @@ Conditions:
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
   StopsFirst: !Equals [!Ref Rollout, stop-first]
   OtherDatabase: !Not [!Equals [!Ref DatabaseAddress, ""]]
-  KeyChanging: !Equals [!Ref KeyChange, "yes"]
+  KeyChanging: !Not [!Equals [!Ref KeyChange, "no"]]
+  # The two rollouts of a change without stopping.
+  KeyComing: !Equals [!Ref KeyChange, new]
+  KeySwapped: !Equals [!Ref KeyChange, swap]
   Restoring: !Not [!Equals [!Ref RestoredKeySecretArn, ""]]
   # The server reads with a second key, and there is a rekey task.
   TwoKeys: !Or [!Condition KeyChanging, !Condition Restoring]
@@ -648,16 +654,20 @@ Resources:
             - { Name: AGENTRQ_AUTH_JWT_SECRET, ValueFrom: !Ref JwtSecret }
             # The settings' encryption key, under its name and, for agentrq-pro
             # v0.4.4 and older, its old one: one secret, so one value.
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            # Only read with: what the change has not reached yet.
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            # Only read with: the new key before it is written with, or what
+            # the change has not reached yet.
             - !If
-              - KeyChanging
-              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+              - KeyComing
+              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Sub "${WorkspaceTokenKeySecret}::NEXT:" }
               - !If
-                - Restoring
-                - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }
-                - !Ref AWS::NoValue
+                - KeyChanging
+                - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+                - !If
+                  - Restoring
+                  - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }
+                  - !Ref AWS::NoValue
             - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
             - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }
             - { Name: AGENTRQ_CLUSTER_SECRET, ValueFrom: !Ref ClusterSecret }
@@ -701,8 +711,8 @@ Resources:
             - { Name: AGENTRQ_POSTGRES_MAX_OPEN_CONNS, Value: !Ref DbConnectionsPerTask }
           Secrets:
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyComing, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]] }
           LogConfiguration:
             LogDriver: awslogs
             Options:

@@ -56,6 +56,11 @@ DNS must point at the load balancer before it can be issued.
 > it takes the whole service down. So the first update is **`Rollout=stop-first`**
 > (`rollout = "stop-first"`), and only the second is `rolling`.
 
+**It is one outage of about 4 minutes.** In one such move it took 3 min 47 s
+from the last answer to the first: the old task is stopped completely before
+the new one starts, and ECS sends the stop signal only once the load balancer
+has let the old one go. Plan it, and tell the people who use it.
+
 `Rollout` has no default, so this update cannot be made without choosing.
 `stop-first` also runs **one task, whatever `TaskCount` says**: ECS counts
 running tasks against 100% of the count, so a count that rose in the same
@@ -201,7 +206,11 @@ Keep the state in an encrypted backend all the same.
 Set the new image digest and deploy (the `Image` parameter, or `image`), with
 `Rollout=rolling`. ECS starts new tasks, waits until the load balancer finds
 them healthy, then stops the old ones; if the new ones never become healthy,
-it rolls back. A task's logs are in the log group the stack names.
+it rolls back. A task's logs are in the log group the stack names. In one such
+update of two tasks, with a request every half second, none failed; agents'
+connections were not part of that trial. A setting saved on `/admin/config`
+that applies at a restart, such as who can sign in, takes effect with the next
+update: look at `https://app.<domain>/api/v1/auth/config` before and after.
 
 Use `stop-first` instead, then `rolling` in a second deploy, for:
 
@@ -252,7 +261,7 @@ would move the accounts in the same deploy as its new image.
 | Load balancer check, 443 | `GET /readyz` on 9090: the task's agentrq-pro answers and the others list it |
 | Load balancer check, 80 | `GET /healthz` on 9090: never `/readyz`, or a new deployment could not get its certificate |
 | Checks | every 10 s, out after 3 failures, back after 2 |
-| Deregistration delay | 60 s before a stopping task gets its signal |
+| Deregistration delay | 60 s before a stopping task gets its signal, at least: in one trial it served for almost 2 minutes first |
 | Stop timeout | 70 s: the drain delay (5 s), agentrq-pro handing its accounts over (about 15 s), the proxy's shutdown (30 s at most) |
 | Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts |
 | Deployment | minimum healthy 100%, maximum 200%, circuit breaker with rollback; `stop-first`: 0% and 100% |
@@ -363,9 +372,16 @@ below](#restore-a-database-from-before-a-change-of-the-key).
 
 ## Change the encryption key
 
-The key is changed in this order. The key of before is copied into a secret of
-its own first, the server reads with either while `rekey` encrypts everything
-again, and no step prints a key or passes one on a command line.
+The server reads with a second key while `rekey` encrypts everything again with
+the new one. The key of before is copied into a secret of its own first, and no
+step prints a key or passes one on a command line. There are two ways:
+
+- **[Without stopping](#without-stopping-three-rollouts)**, three rolling
+  updates, in the order of agentrq's
+  [docs/ENCRYPTION_KEY.md](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md)
+  for several instances.
+- **[Straight to the new key](#straight-to-the-new-key)**, one stop of every
+  task, a minute or so without service.
 
 **Before you start**
 
@@ -377,6 +393,164 @@ again, and no step prints a key or passes one on a command line.
 - Until the last step, change nothing else in the stack or the module: no other
   update, new image or tag. A stack update then could copy the new key over the
   old one in the earlier key's secret.
+
+Both ways use these, in one shell. For CloudFormation:
+
+```sh
+out() { aws cloudformation describe-stacks --stack-name agentrq \
+  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+names() {
+  cluster=$(out ClusterName) service=$(out ServiceName) group=$(out LogGroup)
+  subnets=$(out TaskSubnets) sg=$(out TaskSecurityGroupId) rekey=$(out RekeyTaskDefinition)
+  key=$(out EncryptionKeySecret) earlier=$(out EarlierKeySecret)
+}
+```
+
+For Terraform (it needs `jq`; pass the module's `key_change` output out of your
+configuration, as [the example](terraform/example/main.tf) does):
+
+```sh
+out() { terraform output -json key_change | jq -r ".$1"; }
+names() {
+  cluster=$(out cluster) service=$(out service) group=$(out log_group)
+  subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task)
+  key=$(out key_secret) earlier=$(out earlier_key_secret)
+}
+```
+
+Then, for both. `rekey_task` runs one task and shows what it said, and it fails
+when the task did, or when there was none; `$task` is the last one's name.
+`digest` reads a key and keeps only a digest of it; `same_key` fails unless the
+two secrets hold the same key, and `another_key` unless a new one waits.
+
+```sh
+steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
+rekey_task() {
+  local code=
+  task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
+    --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
+    --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
+    --query 'tasks[0].taskArn' --output text) || return 1
+  aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task" &&
+  code=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+    --query 'tasks[0].containers[0].exitCode' --output text)
+  aws logs tail "$group" --since 1h --log-stream-names "rekey/agentrq/${task##*/}"
+  echo "exit code: ${code:-none}"
+  [ "$code" = 0 ]
+}
+digest() {
+  local v
+  v=$(aws secretsmanager get-secret-value --secret-id "$1" --version-stage "${2:-AWSCURRENT}" \
+    --query SecretString --output text) && printf %s "$v" | sha256sum
+}
+same_key() {
+  local now was
+  now=$(digest "$key") && was=$(digest "$earlier") && [ "$now" = "$was" ]
+}
+another_key() {
+  local now next
+  now=$(digest "$key") && next=$(digest "$key" NEXT) && [ "$now" != "$next" ]
+}
+```
+
+If a `rekey_task` log has no end and the exit code is `none`, the task may
+still be running: wait with `aws ecs wait tasks-stopped --cluster "$cluster"
+--tasks "$task"` before you start another. A log that shows a server starting
+means the image is older than v0.7.0: stop it with `aws ecs stop-task`.
+
+### Without stopping: three rollouts
+
+The new key waits in the key's secret under the label `NEXT`. The first rollout
+gives every task the new key to read with, the second makes it the key they
+write with, and only then is everything encrypted again.
+
+**1. Put the new key beside the old one**, which stays in use. Find the secret,
+for CloudFormation with the first line, for Terraform with the second (`agentrq`
+there is the module's `name`):
+
+```sh
+key=$(aws cloudformation describe-stack-resource --stack-name agentrq \
+  --logical-resource-id WorkspaceTokenKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
+key=$(aws secretsmanager list-secrets --output text \
+  --query "SecretList[?starts_with(Name, 'agentrq/workspace-token-key-')].ARN")
+```
+
+```sh
+version_of() { aws secretsmanager list-secret-version-ids --secret-id "$key" \
+  --query "Versions[?contains(VersionStages, '$1')].VersionId" --output text; }
+next=$(version_of NEXT) current=$(version_of AWSCURRENT)
+[ -n "$next" ] && [ "$next" != "$current" ] && echo "a new key is waiting already" ||
+LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
+  aws secretsmanager put-secret-value --secret-id "$key" \
+    --secret-string file:///dev/stdin --version-stages NEXT
+```
+
+**Never put another one once rollout 2 has started**: a task started after that
+would write with it.
+
+**2. Rollout 1: read with the new key.**
+
+```sh
+# CloudFormation: the other parameters stay as they are
+aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
+  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
+  --parameter-overrides KeyChange=new
+```
+
+```hcl
+# Terraform, in the module block: then terraform apply
+key_changes  = 1 # one more than last time
+key_changing = true
+key_rollout  = "new"
+```
+
+Then check, before any task writes with the new key:
+
+```sh
+names && steady && rekey_task '["rekey","--check"]' &&
+  same_key && another_key &&
+  echo "the copy is of the key in use, and the new key is another"
+```
+
+Everything must be under **Current key** and 0 under **Neither key**. **If it
+does not say the last line, stop here** and deploy `KeyChange=no` (Terraform:
+remove `key_changing` and `key_rollout`).
+
+**3. Rollout 2: write with the new key.** `KeyChange=swap` (`key_rollout =
+"swap"`), deploy, then `steady`. Tasks of rollout 1 and of this one read both
+keys, so they run side by side.
+
+**4. Encrypt everything again, once.**
+
+```sh
+rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
+```
+
+Both must end with exit code 0, and the second with 0 under **Other key**.
+`rekey` changes every value or none: if it fails or is stopped, run it again.
+
+**5. Rollout 3: the new key alone.** Only when step 4 did, make the new key the
+secret's current one, then deploy `KeyChange=no` (Terraform: remove
+`key_changing` and `key_rollout`; leave `key_changes` as it is):
+
+```sh
+next=$(version_of NEXT) current=$(version_of AWSCURRENT)
+[ "$next" = "$current" ] ||
+  aws secretsmanager update-secret-version-stage --secret-id "$key" \
+    --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"
+```
+
+In this order only: tasks that start with the old key after step 4 cannot read
+the database, and ECS rolls the update back.
+
+**Stopped on the way?** Through rollout 1, `KeyChange=no` undoes everything.
+From rollout 2 on the tasks write with the new key: finish. To undo instead,
+before step 5, deploy `KeyChange=new`, run step 4 (which then encrypts with the old key), then
+`KeyChange=no`.
+
+### Straight to the new key
+
+This stops every task once. Do not mix it with the steps above.
 
 **1. Begin.** The copy is made, the server gets both keys (the same value, for
 now) and a `rekey` task definition is added. Wait until the service is steady.
@@ -397,55 +571,7 @@ key_changing = true
 Pass the module's `key_change` output out of your configuration (as
 [the example](terraform/example/main.tf) does).
 
-**2. Name what you have.** In one shell, for CloudFormation:
-
-```sh
-out() { aws cloudformation describe-stacks --stack-name agentrq \
-  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-cluster=$(out ClusterName) service=$(out ServiceName) group=$(out LogGroup)
-subnets=$(out TaskSubnets) sg=$(out TaskSecurityGroupId) rekey=$(out RekeyTaskDefinition)
-key=$(out EncryptionKeySecret) earlier=$(out EarlierKeySecret)
-```
-
-For Terraform (it needs `jq`):
-
-```sh
-out() { terraform output -json key_change | jq -r ".$1"; }
-cluster=$(out cluster) service=$(out service) group=$(out log_group)
-subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task)
-key=$(out key_secret) earlier=$(out earlier_key_secret)
-```
-
-Then, for both. `rekey_task` runs one task and shows what it said, and it fails
-when the task did, or when there was none; `$task` is the last one's name.
-`same_key` fails unless the two secrets hold the same key. It reads both, and
-keeps only a digest of each.
-
-```sh
-steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
-rekey_task() {
-  local code=
-  task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
-    --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=DISABLED}" \
-    --overrides "{\"containerOverrides\":[{\"name\":\"agentrq\",\"command\":$1}]}" \
-    --query 'tasks[0].taskArn' --output text) || return 1
-  aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task" &&
-  code=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
-    --query 'tasks[0].containers[0].exitCode' --output text)
-  aws logs tail "$group" --since 1h --log-stream-names "rekey/agentrq/${task##*/}"
-  echo "exit code: ${code:-none}"
-  [ "$code" = 0 ]
-}
-digest() {
-  local v
-  v=$(aws secretsmanager get-secret-value --secret-id "$1" \
-    --query SecretString --output text) && printf %s "$v" | sha256sum
-}
-same_key() {
-  local now was
-  now=$(digest "$key") && was=$(digest "$earlier") && [ "$now" = "$was" ]
-}
-```
+**2. Name what you have:** `names`.
 
 **3. Check, before the new key is made.**
 
@@ -464,11 +590,6 @@ is of an earlier key (`key_changes` was not raised, or step 7 of the last
 change was not done), and step 4 would change nothing while seeming to. Deploy
 `KeyChange=no` (Terraform: raise `key_changes` by one, and apply), and begin
 again at step 1.
-
-If the log has no end and the exit code is `none`, the task may still be
-running: wait with `aws ecs wait tasks-stopped --cluster "$cluster" --tasks
-"$task"` before you start another. A log that shows a server starting means the
-image is older than v0.7.0: stop it with `aws ecs stop-task`.
 
 **4. Make the new key**, once. The first command fails unless the copy is
 there. The token is made from the copy's name, so running this again cannot
@@ -630,8 +751,8 @@ stays, as the snapshot still needs it.
 
 ## Limits
 
-- A `stop-first` update, step 5 of a key change and a database failover are
-  each a short time without service.
+- A `stop-first` update, a key change that goes straight to the new key and a
+  database failover are each a time without service.
 - A Network Load Balancer cannot carry AWS WAF. Put CloudFront or Global
   Accelerator in front of it if you need one; that is outside this template.
 - The database password does not rotate by itself: agentrq-pro reads it at

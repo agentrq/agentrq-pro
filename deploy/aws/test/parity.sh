@@ -40,15 +40,17 @@ if [ ! -s "$work/cfn-signin" ] || [ ! -s "$work/tf-signin" ] ||
 	failed=1
 fi
 # The encryption key, under its name and its old one, from the one secret:
-# an image before the rename reads the old name alone.
+# an image before the rename reads the old name alone. Its current version,
+# but in the second rollout of a change, where both take the one labelled NEXT.
 for n in AGENTRQ_SECRETS_ENCRYPTION_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY; do
-	if ! grep -q "{ Name: $n, ValueFrom: !Ref WorkspaceTokenKeySecret }" "$cfn"; then
+	if ! grep -qF -- "- { Name: $n, ValueFrom: !If [KeySwapped, !Sub \"\${WorkspaceTokenKeySecret}::NEXT:\", !Ref WorkspaceTokenKeySecret] }" "$cfn"; then
 		echo "parity: $cfn must give the task $n from WorkspaceTokenKeySecret" >&2
 		failed=1
 	fi
 done
 if ! grep -q '^ *workspace-token-key = .* env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }$' "$tf" ||
-	! grep -qF '{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = aws_secretsmanager_secret.this["workspace-token-key"].arn }' "$tf"; then
+	! grep -qF 'valueFrom = k == "workspace-token-key" ? local.key_ref : s.arn }' "$tf" ||
+	! grep -qF '{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = local.key_ref }' "$tf"; then
 	echo "parity: $tf must give the task both names of the key from workspace-token-key" >&2
 	failed=1
 fi
@@ -88,7 +90,7 @@ must() {
 	fi
 }
 must "$work/cfn-change" 'Default: "no"' "CloudFormation changes no key unasked"
-for v in 'key_changes 0' 'key_changing false'; do
+for v in 'key_changes 0' 'key_changing false' 'key_rollout ""'; do
 	awk -v n="${v% *}" '$0 == "variable \"" n "\" {" { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-change"
 	must "$work/tf-change" "default     = ${v#* }" "Terraform's ${v% *}"
 done
@@ -100,7 +102,8 @@ must "$work/tf-earlier" 'secret_string_wo         = ephemeral.aws_secretsmanager
 must "$work/tf-earlier" 'secret_string_wo_version = 1' "Terraform writes each copy once"
 must "$work/tf-earlier" 'prevent_destroy = true' "Terraform keeps the earlier keys"
 must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }' "CloudFormation's second key is the earlier one"
-must "$tf" '[for arn in local.other_key_arns : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = arn }]' "Terraform's second key is the earlier one"
+must "$tf" '[for ref in local.other_key_refs : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = ref }]' "Terraform's second key"
+must "$tf" 'other_key_refs = var.key_rollout == "new" ? [local.next_key] : local.other_key_arns' "Terraform's second key is the earlier one, but in the first rollout the new one"
 must "$tf" 'second_key     = var.restored_key > 0 ? var.restored_key : var.key_changing ? var.key_changes : 0' "Terraform's second key only while changing or restoring"
 must "$tf" 'other_key_arns = local.second_key > 0 ? [aws_secretsmanager_secret.earlier_key[local.second_key - 1].arn] : []' "Terraform's second key is a kept one"
 # After a restore from before a change: a kept key's secret as the second key,
@@ -111,7 +114,19 @@ awk '$0 == "variable \"restored_key\" {" { f = 1 } f { print } f && /^}/ { exit 
 must "$work/tf-restore" 'default     = 0' "Terraform's restored_key"
 must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }' "CloudFormation reads with the restored database's key"
 must "$cfn" '!If [Restoring, !Ref RestoredKeySecretArn, !Ref RpLicenseSecret]' "CloudFormation lets the task read it"
-must "$work/cfn-rekey" 'ValueFrom: !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]' "CloudFormation's rekey task has the server's second key"
+# shellcheck disable=SC2016
+must "$work/cfn-rekey" '!If [KeyComing, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]]' "CloudFormation's rekey task has the server's second key"
+# A change without stopping: the new key is read with in the first rollout and
+# written with in the second, by the server and the rekey task alike.
+# shellcheck disable=SC2016
+must "$cfn" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Sub "${WorkspaceTokenKeySecret}::NEXT:" }' "CloudFormation reads with the new key first"
+# shellcheck disable=SC2016
+for f in "$cfn" "$work/cfn-rekey"; do
+	must "$f" '{ Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }' "CloudFormation then writes with the new key"
+done
+# shellcheck disable=SC2016
+must "$tf" 'next_key       = "${aws_secretsmanager_secret.this["workspace-token-key"].arn}::NEXT:"' "Terraform's new key"
+must "$tf" 'key_ref        = var.key_rollout == "swap" ? local.next_key :' "Terraform then writes with the new key"
 must "$work/cfn-rekey" 'EntryPoint: [/agentrq]' "CloudFormation's rekey task"
 must "$work/cfn-rekey" 'Command: [rekey]' "CloudFormation's rekey task"
 must "$work/tf-rekey" 'entryPoint  = ["/agentrq"]' "Terraform's rekey task"
