@@ -141,7 +141,7 @@ export function freeEnds({ freeEndsAt, freeEnding, freeEndsForAll }) {
 export function newPrice(plan, before, item) {
   const n = before.organizations
   if (!n || !PRICES.some((f) => f.startsWith(item) && before[f] && plan[f] !== before[f])) return ''
-  // Who came while no extra agents were sold has no old price for them.
-  if (item === 'agent') return 'A new price is for new customers. Who could buy extra agents at the old price keeps it.'
+  // Not who came while no extra agents were sold: they have no old price.
+  if (item === 'agent') return 'A new price is for new customers. Who subscribed at the old price keeps it.'
   return `A new price is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price.`
 }
