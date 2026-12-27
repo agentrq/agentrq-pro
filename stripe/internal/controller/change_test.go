@@ -395,7 +395,8 @@ func TestChangeBreaksOff(t *testing.T) {
 		},
 	} {
 		t.Log(name)
-		w.hold(t, func(s *stripetest.Subscription) { s.Schedule = "sub_sched_9" })
+		// It is an old one, and not one that is being made just now.
+		w.hold(t, func(s *stripetest.Subscription) { s.Schedule, s.Made = "sub_sched_9", 0 })
 		then()
 	}
 	// What was changed is changed, also when it cannot be read again.
