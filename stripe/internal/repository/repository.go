@@ -49,9 +49,9 @@ type (
 		// their account, and ListProducts are a plan's in account.
 		CreateProducts(ctx context.Context, rows []model.Product) error
 		ListProducts(ctx context.Context, account string, planID int16) ([]model.Product, error)
-		// CreatePrice stores p, unless it is there, and ListPricesOfPlan are a
-		// plan's in account.
-		CreatePrice(ctx context.Context, p model.Price) error
+		// SavePrice stores p, or when it was offered last if it is there.
+		// ListPricesOfPlan are a plan's in account, those offered last first.
+		SavePrice(ctx context.Context, p model.Price) error
 		ListPricesOfPlan(ctx context.Context, account string, planID int16) ([]model.Price, error)
 		// ListPrices are the stored ones of ids.
 		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
@@ -173,12 +173,12 @@ func (r *repository) ListProducts(ctx context.Context, account string, planID in
 	return out, err
 }
 
-func (r *repository) CreatePrice(ctx context.Context, p model.Price) error {
-	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p).Error
+func (r *repository) SavePrice(ctx context.Context, p model.Price) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"offered_at"})}).Create(&p).Error
 }
 
 func (r *repository) ListPricesOfPlan(ctx context.Context, account string, planID int16) (out []model.Price, err error) {
-	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("created_at, id").Find(&out).Error
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("offered_at DESC, id").Find(&out).Error
 	return out, err
 }
 

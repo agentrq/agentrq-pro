@@ -53,6 +53,7 @@ type (
 	Price struct {
 		ID, Key, Product, Interval, Currency, Tax string
 		Amount                                    int64
+		Archived                                  bool
 	}
 
 	// Stripe is a pretend one.
@@ -129,6 +130,17 @@ func (s *Stripe) Prices() []Price {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.prices)
+}
+
+// Edit has somebody change the price id, as in Stripe's dashboard.
+func (s *Stripe) Edit(id string, change func(*Price)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.prices {
+		if s.prices[i].ID == id {
+			change(&s.prices[i])
+		}
+	}
 }
 
 // BeforeAnswer runs f once, after the next answer is made up and before it is
@@ -233,7 +245,10 @@ func (s *Stripe) pricesByKey(key string) (int, []byte) {
 	list := []map[string]any{}
 	for _, p := range s.prices {
 		if p.Key == key {
-			list = append(list, map[string]any{"object": "price", "id": p.ID})
+			list = append(list, map[string]any{
+				"object": "price", "id": p.ID, "active": !p.Archived, "product": p.Product, "unit_amount": p.Amount, "currency": p.Currency, "tax_behavior": p.Tax,
+				"billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
+			})
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list})
@@ -264,6 +279,8 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 		product = Product{Name: r.Form.Get("name"), Description: r.Form.Get("description"), Unit: r.Form.Get("unit_label"), TaxCode: r.Form.Get("tax_code")}
 	case r.URL.Path == "/v1/prices":
 		return s.price(r)
+	case strings.HasPrefix(r.URL.Path, "/v1/prices/"):
+		return s.changePrice(strings.TrimPrefix(r.URL.Path, "/v1/prices/"), r.Form.Get("active") == "false")
 	default:
 		return wrong(http.StatusBadRequest, "not_pretended")
 	}
@@ -283,11 +300,25 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 		Interval: r.Form.Get("recurring[interval]"), Currency: r.Form.Get("currency"), Tax: r.Form.Get("tax_behavior"),
 	}
 	p.Amount, _ = strconv.ParseInt(r.Form.Get("unit_amount"), 10, 64)
-	if _, there := s.products[p.Product]; !there || slices.ContainsFunc(s.prices, func(o Price) bool { return o.Key == p.Key }) {
+	holds := slices.IndexFunc(s.prices, func(o Price) bool { return o.Key == p.Key })
+	moves := r.Form.Get("transfer_lookup_key") == "true"
+	if _, there := s.products[p.Product]; !there || holds >= 0 && !moves {
 		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	if holds >= 0 {
+		s.prices[holds].Key = ""
 	}
 	s.prices = append(s.prices, p)
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, p.ID)
+}
+
+func (s *Stripe) changePrice(id string, archived bool) (int, []byte) {
+	i := slices.IndexFunc(s.prices, func(p Price) bool { return p.ID == id })
+	if i < 0 {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	s.prices[i].Archived = archived
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, id)
 }
 
 func (s Subscription) json() map[string]any {

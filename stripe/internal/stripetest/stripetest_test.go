@@ -91,6 +91,9 @@ func TestProductsAndPrices(t *testing.T) {
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 200, "price_1"},
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 400, "pretend_refusal"},
 		{"/v1/prices", "product=p2&lookup_key=l&unit_amount=5", 400, "pretend_refusal"},
+		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5&transfer_lookup_key=true", 200, "price_2"},
+		{"/v1/prices/price_1", "active=false", 200, "price_1"},
+		{"/v1/prices/price_9", "active=false", 404, "resource_missing"},
 		{"/v1/customers", "", 400, "not_pretended"},
 	} {
 		if tc.form == "name=Pro" {
@@ -116,10 +119,11 @@ func TestProductsAndPrices(t *testing.T) {
 			t.Errorf("a repeated request: %d", res.StatusCode)
 		}
 	}
-	if p := s.Products()["p1"]; p.Name != "Team" || !p.Archived || len(s.Prices()) != 1 || s.Prices()[0].Amount != 5 {
+	if p := s.Products()["p1"]; p.Name != "Team" || !p.Archived || len(s.Prices()) != 2 || !s.Prices()[0].Archived || s.Prices()[1].Amount != 5 {
 		t.Errorf("made %v and %v", s.Products(), s.Prices())
 	}
-	for key, want := range map[string]string{"k": "price_1", "l": `"data":[]`} {
+	s.Edit("price_2", func(p *Price) { p.Amount = 6 })
+	for key, want := range map[string]string{"k": `"unit_amount":6`, "l": `"data":[]`} {
 		if _, body := send("GET", "/v1/prices?lookup_keys[0]="+key, ""); !strings.Contains(body, want) {
 			t.Errorf("by the key %s: %s", key, body)
 		}

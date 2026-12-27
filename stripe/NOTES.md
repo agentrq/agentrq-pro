@@ -35,7 +35,11 @@
 - **A deleted plan is archived in Stripe after it is deleted here**, never
   before: a plan that stays would be on sale here and off sale there.
 - **A price in the table is never changed**: a new amount is a new row, as who
-  bought at the old one is recognized by it.
+  bought at the old one is recognized by it. Of two for the same the one offered
+  last (`offered_at`) is sold.
+- **A save asks Stripe for every price of the plan, and compares it** (`fits`):
+  a lookup key can be moved to another price in the dashboard, and an archived
+  price keeps it. Do not trust the key, or our row, for what is charged.
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have

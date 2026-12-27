@@ -18,10 +18,14 @@ import (
 const taxCode = "txcd_10103001"
 
 func (s *service) SaveProduct(ctx context.Context, p Product) error {
-	_, err := s.client.V1Products.Update(ctx, p.ID, &stripe.ProductUpdateParams{
-		Active: stripe.Bool(true), Name: stripe.String(p.Name), Description: stripe.String(p.Description),
-		TaxCode: stripe.String(taxCode), UnitLabel: stripe.String(p.Unit),
-	})
+	update := func() error {
+		_, err := s.client.V1Products.Update(ctx, p.ID, &stripe.ProductUpdateParams{
+			Active: stripe.Bool(true), Name: stripe.String(p.Name), Description: stripe.String(p.Description),
+			TaxCode: stripe.String(taxCode), UnitLabel: stripe.String(p.Unit),
+		})
+		return err
+	}
+	err := update()
 	if !is(err, stripe.ErrorCodeResourceMissing) {
 		return refused(err)
 	}
@@ -33,7 +37,7 @@ func (s *service) SaveProduct(ctx context.Context, p Product) error {
 	}
 	_, err = s.client.V1Products.Create(ctx, params)
 	if is(err, stripe.ErrorCodeResourceAlreadyExists) {
-		return nil // another server made it just now
+		err = update() // another server made it just now, maybe with another name
 	}
 	return refused(err)
 }
@@ -56,8 +60,17 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 	// what it said first, for a day, also when that was an error of its own.
 	// The library makes one for each call, for its own retries.
 	key := fmt.Sprintf("%s_%s_%d", p.ProductID, interval, p.Amount)
-	if id, err := s.priceByKey(ctx, key); err != nil || id != "" {
-		return id, err
+	held, err := s.priceByKey(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if held != nil && fits(held, p, interval) {
+		if held.Active {
+			return held.ID, nil
+		}
+		// Somebody archived it in Stripe.
+		_, err := s.client.V1Prices.Update(ctx, held.ID, &stripe.PriceUpdateParams{Active: stripe.Bool(true)})
+		return held.ID, refused(err)
 	}
 	params := &stripe.PriceCreateParams{
 		Currency: stripe.String(stripe.CurrencyUSD), Product: stripe.String(p.ProductID), UnitAmount: stripe.Int64(p.Amount), LookupKey: stripe.String(key),
@@ -65,28 +78,40 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 		// Tax comes on top.
 		TaxBehavior: stripe.String(stripe.PriceTaxBehaviorExclusive),
 	}
+	if held != nil {
+		// Somebody gave the key to another price in Stripe.
+		params.TransferLookupKey = stripe.Bool(true)
+	}
 	made, err := s.client.V1Prices.Create(ctx, params)
 	if err == nil {
 		return made.ID, nil
 	}
 	// Another server may have made it just now.
-	if id, again := s.priceByKey(ctx, key); again == nil && id != "" {
-		return id, nil
+	if held, again := s.priceByKey(ctx, key); again == nil && held != nil && held.Active && fits(held, p, interval) {
+		return held.ID, nil
 	}
 	return "", refused(err)
 }
 
-// priceByKey is the id of the price with the lookup key; "" for none.
-func (s *service) priceByKey(ctx context.Context, key string) (string, error) {
+// fits is whether held charges what p says, whoever made it.
+func fits(held *stripe.Price, p Price, interval stripe.PriceRecurringInterval) bool {
+	every := held.Recurring
+	return held.UnitAmount == p.Amount && held.Currency == stripe.CurrencyUSD && held.BillingScheme == stripe.PriceBillingSchemePerUnit &&
+		held.TransformQuantity == nil && held.TaxBehavior == stripe.PriceTaxBehaviorExclusive && held.Product != nil && held.Product.ID == p.ProductID &&
+		every != nil && every.Interval == interval && every.IntervalCount == 1 && every.UsageType == stripe.PriceRecurringUsageTypeLicensed
+}
+
+// priceByKey is the price with the lookup key, archived or not; nil for none.
+func (s *service) priceByKey(ctx context.Context, key string) (*stripe.Price, error) {
 	params := &stripe.PriceListParams{LookupKeys: []*string{stripe.String(key)}}
 	params.Limit = stripe.Int64(1)
 	for price, err := range s.client.V1Prices.List(ctx, params).All(ctx) {
 		if err != nil {
-			return "", refused(err)
+			return nil, refused(err)
 		}
-		return price.ID, nil
+		return price, nil
 	}
-	return "", nil
+	return nil, nil
 }
 
 // is is whether Stripe said code.

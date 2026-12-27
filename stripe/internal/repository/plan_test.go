@@ -111,11 +111,18 @@ func TestProductsAndPrices(t *testing.T) {
 			t.Errorf("products %+v: %v", products, err)
 		}
 		for _, p := range []model.Price{{ID: "1", StripeAccount: "a", PlanID: 2, Amount: 5}, {ID: "1", StripeAccount: "a", PlanID: 2, Amount: 6}, {ID: "2", StripeAccount: "b", PlanID: 2}, {ID: "3", StripeAccount: "a", PlanID: 3}} {
-			must(t, r.CreatePrice(ctx, p))
+			must(t, r.SavePrice(ctx, p))
 		}
 		prices, err := r.ListPricesOfPlan(ctx, "a", 2)
 		if err != nil || len(prices) != 1 || prices[0].ID != "1" || prices[0].Amount != 5 {
 			t.Errorf("prices %+v: %v", prices, err)
+		}
+		// The one offered last is the first, also when it was there before.
+		for i, id := range []string{"1", "4", "1"} {
+			must(t, r.SavePrice(ctx, model.Price{ID: id, StripeAccount: "a", CreatedAt: time.Unix(int64(i), 0), OfferedAt: time.Unix(int64(i), 0), PlanID: 2, Amount: 5}))
+			if prices, err := r.ListPricesOfPlan(ctx, "a", 2); err != nil || prices[0].ID != id || prices[0].CreatedAt.Unix() == 2 {
+				t.Errorf("%d: %+v, %v", i, prices, err)
+			}
 		}
 	})
 }

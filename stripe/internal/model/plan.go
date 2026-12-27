@@ -83,9 +83,12 @@ type Price struct {
 	// StripeAccount is the account in Stripe, sandbox or live, that has it.
 	StripeAccount string    `gorm:"type:varchar(255);not null"`
 	CreatedAt     time.Time `gorm:"not null"`
-	PlanID        int16     `gorm:"not null;index:idx_addon_stripe_prices_plan_id"`
-	Item          Item      `gorm:"not null"`
-	Period        Period    `gorm:"not null"`
+	// OfferedAt is when its plan was last saved with it: of two for the same,
+	// the later one is sold.
+	OfferedAt time.Time `gorm:"not null"`
+	PlanID    int16     `gorm:"not null;index:idx_addon_stripe_prices_plan_id"`
+	Item      Item      `gorm:"not null"`
+	Period    Period    `gorm:"not null"`
 	// Amount is in cents.
 	Amount int64 `gorm:"not null"`
 }
