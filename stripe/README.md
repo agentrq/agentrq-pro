@@ -81,11 +81,11 @@ An admin can have Free end later, for all organizations or for one, which they f
 
 - **Every admin of the organization gets an email** as soon as it ended. While no plan is on sale everything works without one, so the email waits until there is one. One that cannot be sent is tried again every hour.
 - **Plans → Cancelled** lists them for the server's admins.
-- **Nothing is deleted**: this version has no way to delete the data of a cancelled organization.
-
-The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
+- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. Nobody but the server's admins sees that date, and the emails say that the data is still there.
 
 ## Plans
+
+The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
 An admin makes the plans on the **Plans** page, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again.
 

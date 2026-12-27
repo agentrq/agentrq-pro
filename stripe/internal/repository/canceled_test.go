@@ -129,5 +129,21 @@ func TestCanceled(t *testing.T) {
 		due(now, 9, 3, 6)
 		must(t, r.SaveCanceledDue(ctx, told, now, soon))
 		due(now, 9, 1, 2, 3, 6)
+
+		// The date it would have been counts like one, and what is over is last.
+		// Whoever has none, or has one that nobody looks at again, is seen to.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_ended_at = ended_at, canceled_told = 1, canceled_notice_at = 0, canceled_deletes_at = NULL").Error)
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_would_delete_at = ? WHERE organization_id IN (2, 6, 8)", soon).Error)
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_confirmed_at = ? WHERE organization_id = 2", late).Error)
+		list, err = r.ListCanceled(ctx, 9)
+		if err != nil || len(list) != 5 || list[0].ID != 6 || list[1].ID != 8 || list[2].ID != 3 || list[3].ID != 1 || list[4].ID != 2 || !list[0].WouldDeleteAt.Equal(soon) || !list[4].ConfirmedAt.Equal(late) {
+			t.Errorf("canceled: %+v, %v", list, err)
+		}
+		must(t, r.SaveCanceledDue(ctx, nil, now, soon))
+		due(now, 9, 1, 3, 6, 8)
+		// One that was confirmed is not, but where that was of an earlier end.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_confirmed_at = ? WHERE organization_id = 2", earlier.Add(-time.Hour)).Error)
+		must(t, r.SaveCanceledDue(ctx, nil, now, soon))
+		due(now, 9, 1, 2, 3, 6, 8)
 	})
 }

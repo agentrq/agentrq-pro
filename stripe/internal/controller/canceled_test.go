@@ -314,6 +314,169 @@ func TestCanceledWithNothingOnSale(t *testing.T) {
 	w.tells(t, 0)
 }
 
+// While nothing is deleted, an admin of the server sees when it would have been,
+// and Stripe is asked then as if it counted. Nobody else hears of that date.
+func TestCanceledWouldBeDeleted(t *testing.T) {
+	log := logged(t)
+	// is checks what an admin sees of organization 1, and what its own page says.
+	is := func(w *world, date time.Time, confirmed bool) {
+		t.Helper()
+		plan, err := w.Canceled(ctx)
+		must(t, err)
+		if len(plan.Organizations) != 1 {
+			t.Fatalf("an admin sees %+v", plan)
+		}
+		if o := plan.Organizations[0]; !o.WouldDeleteAt.Equal(date) || o.ConfirmedAt.IsZero() == confirmed || !o.DeletesAt.IsZero() {
+			t.Errorf("an admin sees %+v, want %v and confirmed %v", o, date, confirmed)
+		}
+		if b, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 10}); err != nil || !b.DeletesAt().IsZero() {
+			t.Errorf("their page says %v, %v", b.DeletesAt(), err)
+		}
+	}
+	// ended is an organization that was told of its end now.
+	ended := func() *world {
+		t.Helper()
+		w := canceled(t, false)
+		is(w, time.Time{}, false)
+		w.tells(t, 0, isEnded)
+		if strings.Contains(w.bodies[0], date(inFull(14*day))) {
+			t.Errorf("told %s", w.bodies[0])
+		}
+		is(w, inFull(14*day), false)
+		return w
+	}
+	const said = "its data would be deleted now"
+
+	w := ended()
+	w.tells(t, 11*day)
+	w.tells(t, 14*day-time.Hour)
+	is(w, inFull(14*day), false)
+	// Stripe gives no answer, so nothing is said. Then it does.
+	w.stripe.Fail(500)
+	w.tells(t, 14*day+time.Hour)
+	if is(w, inFull(14*day), false); strings.Contains(log.String(), said) {
+		t.Errorf("said without an answer: %s", log)
+	}
+	w.stripe.Fail(0)
+	w.tells(t, 14*day+3*time.Hour)
+	w.tells(t, 40*day)
+	w.canceledAnew(ctx)
+	w.tells(t, 41*day)
+	if is(w, inFull(14*day), true); strings.Count(log.String(), said) != 1 {
+		t.Errorf("the log says %s", log)
+	}
+	// Once it is on, they are told, and have the full time.
+	w.Deletes = true
+	if plan, err := w.Canceled(ctx); err != nil || !plan.Organizations[0].WouldDeleteAt.IsZero() || !plan.Organizations[0].ConfirmedAt.IsZero() {
+		t.Errorf("turned on: %+v, %v", plan, err)
+	}
+	w.canceledAnew(ctx)
+	w.tells(t, 41*day, isEnded)
+	w.deletes(t, inFull(55*day))
+	if row := w.row(t, 1); row.CanceledWouldDeleteAt != nil || row.CanceledConfirmedAt != nil {
+		t.Errorf("kept as %+v", row)
+	}
+
+	// Somebody subscribed, and nobody here heard of it.
+	w = ended()
+	w.tells(t, 11*day)
+	w.stripe.Hold("cus_1", sub("active"))
+	w.tells(t, 14*day+time.Hour)
+	if row := w.row(t, 1); row.CanceledConfirmedAt != nil || row.CanceledWouldDeleteAt != nil || row.CanceledNoticeAt != 0 {
+		t.Errorf("subscribed again: %+v", row)
+	}
+	// Nor for one of another account in Stripe, which cannot be asked.
+	w = ended()
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_other sandbox'").Error)
+	w.tells(t, 15*day)
+	is(w, inFull(14*day), false)
+
+	// Stripe knows no such customer, which is no clear answer.
+	w = ended()
+	w.tells(t, 11*day)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET customer_id = 'cus_none' WHERE organization_id = 1").Error)
+	w.tells(t, 14*day+time.Hour)
+	is(w, inFull(14*day), false)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET customer_id = 'cus_1' WHERE organization_id = 1").Error)
+	w.tells(t, 14*day+3*time.Hour)
+	is(w, inFull(14*day), true)
+
+	// While no plan is on sale nobody could have kept it, and they would have
+	// been warned later.
+	w = ended()
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
+	w.tells(t, 11*day)
+	w.tells(t, 13*day)
+	must(t, w.change(t, entity.PlanPro, onSale))
+	w.tells(t, 14*day+10*time.Hour)
+	is(w, inFull(17*day+10*time.Hour), false)
+	w.tells(t, 17*day+11*time.Hour)
+	is(w, inFull(17*day+10*time.Hour), true)
+
+	// Nobody saw to it for long, as the add-on was off.
+	w = ended()
+	w.tells(t, 30*day)
+	is(w, inFull(33*day), false)
+	w.tells(t, 40*day)
+	is(w, inFull(43*day), false)
+	w.tells(t, 43*day+time.Hour)
+	is(w, inFull(43*day), true)
+
+	// One that was told by the release before has a date from now on, and hears
+	// nothing. Email may be off by now, and the mail server away.
+	w = ended()
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_would_delete_at = NULL, canceled_notice_at = 0").Error)
+	w.noMail, w.at = true, now.Add(day)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
+	w.canceledAnew(ctx)
+	w.tells(t, day)
+	is(w, time.Time{}, false)
+	must(t, w.change(t, entity.PlanPro, onSale))
+	w.tells(t, 2*day)
+	is(w, inFull(16*day), false)
+	w.tells(t, 13*day)
+	w.tells(t, 16*day+time.Hour)
+	is(w, inFull(16*day), true)
+
+	// What was confirmed stays so, whenever it is looked at.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_notice_at = 1").Error)
+	w.tells(t, 30*day)
+	is(w, inFull(16*day), true)
+
+	// An older server that still ran left it with nobody to look again. Then it
+	// told of a second end, and left what is of the first.
+	w = ended()
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_notice_at = 0").Error)
+	w.canceledAnew(ctx)
+	w.tells(t, 5*day)
+	w.tells(t, 11*day)
+	w.tells(t, 14*day+time.Hour)
+	is(w, inFull(14*day), true)
+	w.endsAt(now.Add(20 * day))
+	w.at = now.Add(20 * day)
+	_, err := w.Refresh(ctx, 1)
+	must(t, err)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_ended_at = ended_at, canceled_told = 1, canceled_notice_at = 0").Error)
+	is(w, time.Time{}, false)
+	w.canceledAnew(ctx)
+	w.tells(t, 20*day)
+	is(w, inFull(34*day), false)
+
+	// Root's never would be, also once it joins one that has a date.
+	must(t, w.db.Exec("UPDATE addon_authn_members SET user_id = 1 WHERE user_id = 10").Error)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_notice_at = 1").Error)
+	w.tells(t, 31*day)
+	if row := w.row(t, 1); row.CanceledWouldDeleteAt != nil || row.CanceledConfirmedAt != nil || row.CanceledNoticeAt != 0 {
+		t.Errorf("root's: %+v", row)
+	}
+	w = canceled(t, false)
+	must(t, w.db.Exec("UPDATE addon_authn_members SET user_id = 1 WHERE user_id = 10").Error)
+	w.tells(t, 0, "1: Your subscription has ended")
+	if plan, err := w.Canceled(ctx); err != nil || len(plan.Organizations) != 1 || !plan.Organizations[0].WouldDeleteAt.IsZero() {
+		t.Errorf("root's: %+v, %v", plan, err)
+	}
+}
+
 // Without an email there is no date.
 func TestCanceledThatNobodyHearsOf(t *testing.T) {
 	w := canceled(t, true)
@@ -453,12 +616,12 @@ func TestCanceledAnewWhileItIsTold(t *testing.T) {
 func TestCanceledLeavesTheFullTime(t *testing.T) {
 	for _, late := range []time.Duration{0, time.Minute, 23 * time.Hour, 25 * time.Hour, 40 * day} {
 		at := now.Add(late)
-		s, says, next := stepCanceled(entity.Subscription{Status: entity.StatusEnded, EndedAt: now, Canceled: entity.Canceled{EndedAt: now}}, at, true, true)
+		s, says, next := stepCanceled(entity.Subscription{Status: entity.StatusEnded, EndedAt: now, Canceled: entity.Canceled{EndedAt: now}}, at, terms{deletes: true, selling: true})
 		if says == nil || s.Canceled.DeletesAt.Before(at.Add(keeps)) || !s.Canceled.DeletesAt.Before(at.Add(keeps+time.Hour)) || !next.Equal(s.Canceled.DeletesAt.Add(-warningDue)) {
 			t.Errorf("told after %v: deleted at %v, seen to again at %v", late, s.Canceled.DeletesAt, next)
 		}
 		// The second one names the same date, though it goes a while later.
-		if warned, says, _ := stepCanceled(s, next.Add(59*time.Minute), true, true); says == nil || !warned.Canceled.DeletesAt.Equal(s.Canceled.DeletesAt) {
+		if warned, says, _ := stepCanceled(s, next.Add(59*time.Minute), terms{deletes: true, selling: true}); says == nil || !warned.Canceled.DeletesAt.Equal(s.Canceled.DeletesAt) {
 			t.Errorf("told after %v: first %v, then %v", late, s.Canceled.DeletesAt, warned.Canceled.DeletesAt)
 		}
 	}
@@ -561,7 +724,7 @@ func TestCanceledIsToldAtOnce(t *testing.T) {
 	}
 	stop()
 	<-done
-	if !strings.Contains(log.String(), "it is within a day, or at the next start") {
+	if !strings.Contains(log.String(), "it is tried again in a day") {
 		t.Errorf("the log says %s", log)
 	}
 
