@@ -63,6 +63,8 @@ type Repository interface {
 	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error)
 	SaveGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync) error
 	DeleteGitSync(ctx context.Context, teamWorkspaceID int64) (bool, error)
+	SharedTexts(ctx context.Context, teamWorkspaceID, workspaceID int64) (SharedTexts, error)
+	SaveTeamWorkspaceTexts(ctx context.Context, teamWorkspaceID int64, mission, note string, at time.Time) error
 	Record(ctx context.Context, act teammodel.TeamManagementActivity) error
 }
 

@@ -37,6 +37,8 @@ const (
 // version; a member of team 20 reads and changes team workspace 30's, and
 // anyone else's is addon.ErrNotFound. err fails every call.
 type store struct {
+	teamrepo.Repository // only what git sync uses is here
+
 	row     *teammodel.TeamWorkspaceGitSync
 	version int64
 	acts    []teammodel.TeamManagementActivity
