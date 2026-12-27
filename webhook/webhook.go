@@ -67,15 +67,18 @@ func init() { addon.Register(AddOn) }
 // The server calls these in a transaction of its own.
 
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
-	return webhookctrl.AccountDeleted(repository.ContextOf(tx), repository.Within(tx), userID)
+	ctx, r := repository.In(tx)
+	return webhookctrl.AccountDeleted(ctx, r, userID)
 }
 
 func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
-	return webhookctrl.AccountIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
+	ctx, r := repository.In(tx)
+	return webhookctrl.AccountIDReset(ctx, r, oldID, newID)
 }
 
 func workspaceIDReset(tx *gorm.DB, _, oldID, newID int64) error {
-	return webhookctrl.WorkspaceIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
+	ctx, r := repository.In(tx)
+	return webhookctrl.WorkspaceIDReset(ctx, r, oldID, newID)
 }
 
 // config is the add-on's block.
@@ -145,7 +148,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := licensed(h, cfg.LicenseKey); err != nil {
 		return addon.Parts{}, err
 	}
-	if err := accountid.CatchUp(context.Background(), h, repository.MoveAccountID); err != nil {
+	if err := accountid.CatchUp(context.Background(), h, accountIDReset); err != nil {
 		return addon.Parts{}, err
 	}
 	// A place of this server's own: the folder may be shared with others.

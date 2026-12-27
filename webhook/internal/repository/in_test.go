@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestWithinIsTheServersOwnTransaction(t *testing.T) {
+func TestInIsTheServersOwnTransaction(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()
 	if err := r.CreateWebhook(ctx, testWebhook(1, 10)); err != nil {
@@ -20,7 +20,7 @@ func TestWithinIsTheServersOwnTransaction(t *testing.T) {
 	}
 	undone := errors.New("undone")
 	err := db.Transaction(func(tx *gorm.DB) error {
-		ctx, in := ContextOf(tx), Within(tx)
+		ctx, in := In(tx)
 		if err := in.SaveAccountID(ctx, 1, 2); err != nil {
 			return err
 		}

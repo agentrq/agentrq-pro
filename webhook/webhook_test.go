@@ -127,6 +127,35 @@ func TestADeletedAccountsWebhooksGo(t *testing.T) {
 	}
 }
 
+// An account's webhooks follow it to its new id, in the server's transaction,
+// though the add-on was never built; others' stay. A start would move them
+// too, so only this tells that the hook does.
+func TestAnAccountsWebhooksFollowItsNewID(t *testing.T) {
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := db.AutoMigrate(AddOn.Models...); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{&model.Webhook{ID: 1, WorkspaceID: 10, UserID: 1}, &model.Webhook{ID: 2, WorkspaceID: 20, UserID: 2}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return AddOn.Hooks.AccountIDReset(tx, 1, 9) }); err != nil {
+		t.Fatal(err)
+	}
+	var accounts []int64
+	db.Model(&model.Webhook{}).Order("id").Pluck("user_id", &accounts)
+	if !slices.Equal(accounts, []int64{9, 2}) {
+		t.Errorf("accounts = %v, want 9 and 2", accounts)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	fakeLicense(t, time.Time{})
 	for block, ok := range map[string]bool{

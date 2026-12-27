@@ -28,7 +28,7 @@ change that add-on**.
 - Some controllers of Teams and Projects are older and take a `*gorm.DB`.
   Don't copy them.
 - **A transaction:** the repository has `Transaction(ctx, func(Repository) error)`,
-  and `Within(tx)` for a hook the server calls in its own. A controller never sees a
+  and `In(tx)`, with its context, for a hook the server calls in its own. A controller never sees a
   `*gorm.DB`.
 
 ## AgentRQ is a pinned submodule

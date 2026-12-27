@@ -44,35 +44,56 @@ func pattern(glob string) *regexp.Regexp {
 	return regexp.MustCompile(s + "$")
 }
 
-// ruleFiles are the files the layer rules name.
-func ruleFiles(t *testing.T) []*regexp.Regexp {
+// lintConfig is what .golangci.yml says of the layers.
+type lintConfig struct {
+	Linters struct {
+		Settings struct {
+			Depguard struct {
+				Rules map[string]struct {
+					Files []string `yaml:"files"`
+				} `yaml:"rules"`
+			} `yaml:"depguard"`
+		} `yaml:"settings"`
+		Exclusions struct {
+			Rules []struct {
+				Linters    []string `yaml:"linters"`
+				PathExcept string   `yaml:"path-except"`
+			} `yaml:"rules"`
+		} `yaml:"exclusions"`
+	} `yaml:"linters"`
+}
+
+func lint(t *testing.T) lintConfig {
 	t.Helper()
 	b, err := os.ReadFile(path.Join(root, ".golangci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cfg struct {
-		Linters struct {
-			Settings struct {
-				Depguard struct {
-					Rules map[string]struct {
-						Files []string `yaml:"files"`
-					} `yaml:"rules"`
-				} `yaml:"depguard"`
-			} `yaml:"settings"`
-		} `yaml:"linters"`
-	}
+	var cfg lintConfig
 	if err := yaml.NewDecoder(bytes.NewReader(b)).Decode(&cfg); err != nil {
 		t.Fatal(err)
 	}
+	return cfg
+}
+
+// patterns are a rule's file patterns.
+func patterns(files []string) []*regexp.Regexp {
 	var out []*regexp.Regexp
-	for _, rule := range cfg.Linters.Settings.Depguard.Rules {
-		for _, f := range rule.Files {
-			// "!..." narrows a rule, and "$test" is the tests.
-			if !strings.HasPrefix(f, "!") {
-				out = append(out, pattern(f))
-			}
+	for _, f := range files {
+		// "!..." narrows a rule, and "$test" is the tests.
+		if !strings.HasPrefix(f, "!") {
+			out = append(out, pattern(f))
 		}
+	}
+	return out
+}
+
+// ruleFiles are the files the layer rules name.
+func ruleFiles(t *testing.T) []*regexp.Regexp {
+	t.Helper()
+	var out []*regexp.Regexp
+	for _, rule := range lint(t).Linters.Settings.Depguard.Rules {
+		out = append(out, patterns(rule.Files)...)
 	}
 	return out
 }
@@ -153,6 +174,29 @@ func TestEveryPackageOfAnAddOnIsInALayerRule(t *testing.T) {
 	for _, dir := range notYet {
 		if !walked[dir] {
 			t.Errorf("%s holds no code: take it off notYet", dir)
+		}
+	}
+}
+
+// The top files of an add-on are under a second rule, forbidigo's "no query",
+// which names them in a path of its own.
+func TestEveryRootInTheRootsRuleIsCheckedForQueries(t *testing.T) {
+	cfg := lint(t)
+	roots := patterns(cfg.Linters.Settings.Depguard.Rules["roots"].Files)
+	var checked *regexp.Regexp
+	for _, rule := range cfg.Linters.Exclusions.Rules {
+		if slices.Contains(rule.Linters, "forbidigo") && rule.PathExcept != "" {
+			checked = regexp.MustCompile(rule.PathExcept)
+		}
+	}
+	if len(roots) == 0 || checked == nil {
+		t.Fatalf("no roots rule (%d patterns) or no forbidigo path-except", len(roots))
+	}
+	for _, addOn := range addOns(t) {
+		for _, file := range packages(t, addOn)[addOn] {
+			if slices.ContainsFunc(roots, func(r *regexp.Regexp) bool { return r.MatchString(file) }) && !checked.MatchString(file) {
+				t.Errorf("%s is in the roots rule but forbidigo leaves it out: add %s to its path-except", file, addOn)
+			}
 		}
 	}
 }
