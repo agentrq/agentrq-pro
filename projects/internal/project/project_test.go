@@ -699,7 +699,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().DeleteProject(any, any).Return(errDB)
 		}, func(c Controller) error { return c.DeleteProject(ctx, ref) }},
 		"add a milestone": {func(r *MockRepository) {
-			r.EXPECT().CreateProjectMilestone(any, any, any, any).Return(projectmodel.ProjectMilestone{}, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error {
 			_, err := c.CreateMilestone(ctx, ref, projectentity.MilestoneFields{Name: ptr("m")})
 			return err
@@ -721,7 +721,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().DeleteProjectMilestone(any, any).Return(errDB)
 		}, func(c Controller) error { return c.DeleteMilestone(ctx, ref) }},
 		"add a link": {func(r *MockRepository) {
-			r.EXPECT().AddProjectLink(any, any, any, any, any, any).Return(projectrepo.ProjectLinkRow{}, false, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error {
 			_, err := c.AddLink(ctx, projectentity.AddProjectLinkRequest{Ref: ref, URL: "https://x.io"})
 			return err
@@ -999,5 +999,150 @@ func TestTeamIssueKey(t *testing.T) {
 	}
 	if _, err := f.c.IssueKey(f.ctx, carol, 1); !errors.Is(err, coredb.ErrNotFound) {
 		t.Errorf("a stranger's read: %v", err)
+	}
+}
+
+// capStore is the repository inside a transaction adding what has a cap:
+// calls records what it is asked, in order, and fail names the step that
+// fails.
+type capStore struct {
+	projectrepo.Repository
+	has   int64
+	there bool
+	fail  string
+	calls []string
+}
+
+func (s *capStore) step(name string) error {
+	s.calls = append(s.calls, name)
+	if s.fail == name {
+		return errDB
+	}
+	return nil
+}
+
+func (s *capStore) GetTeamMember(context.Context, int64, int64) (teammodel.TeamMember, error) {
+	return teammodel.TeamMember{}, s.step("member")
+}
+
+func (s *capStore) LockProject(context.Context, int64, int64) error { return s.step("lock") }
+
+func (s *capStore) CountProjectMilestones(context.Context, int64) (int64, error) {
+	return s.has, s.step("count")
+}
+
+func (s *capStore) AddProjectMilestone(_ context.Context, m projectmodel.ProjectMilestone) (projectmodel.ProjectMilestone, error) {
+	return m, s.step("add")
+}
+
+// A milestone is added in one transaction: a member, the project held, then
+// counted against the cap, and only then stored.
+func TestAMilestoneIsCountedUnderTheProjectsLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		cap   int
+		has   int64
+		fail  string
+		calls string
+		full  bool
+	}{
+		"room":            {cap: 3, has: 2, calls: "member lock count add"},
+		"full":            {cap: 3, has: 3, calls: "member lock count", full: true},
+		"no cap":          {has: 9, calls: "member lock add"},
+		"not a member":    {cap: 3, fail: "member", calls: "member"},
+		"no project":      {cap: 3, fail: "lock", calls: "member lock"},
+		"a failing count": {cap: 3, fail: "count", calls: "member lock count"},
+		"a failing store": {cap: 3, fail: "add", calls: "member lock count add"},
+	} {
+		tx := &capStore{has: c.has, fail: c.fail}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r, caps: Caps{MaxMilestonesPerProject: c.cap}}
+		_, err := ctrl.addMilestone(context.Background(), projectmodel.ProjectMilestone{TeamID: 1, ProjectID: 5}, 7)
+
+		var full *projectrepo.ProjectCapReached
+		switch {
+		case c.full:
+			if !errors.As(err, &full) || full.Cap != projectrepo.CapProjectMilestones || full.Limit != int64(c.cap) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case c.fail != "":
+			if !errors.Is(err, errDB) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := strings.Join(tx.calls, " "); got != c.calls {
+			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
+		}
+	}
+}
+
+func (s *capStore) LinkPanoDoc(context.Context, int64, int64, int64, time.Time, teammodel.PanoDocShare, teammodel.TeamManagementActivity) (string, bool, error) {
+	return "the doc", true, s.step("doc")
+}
+
+func (s *capStore) ProjectHasLink(context.Context, int64, int64) (bool, error) {
+	return s.there, s.step("has")
+}
+
+func (s *capStore) CountProjectLinks(context.Context, int64) (int64, error) {
+	return s.has, s.step("count")
+}
+
+func (s *capStore) AddProjectLink(_ context.Context, l projectmodel.ProjectLink, _ time.Time) (projectrepo.ProjectLinkRow, error) {
+	return projectrepo.ProjectLinkRow{ProjectLink: l}, s.step("add")
+}
+
+// A link is added in one transaction: a doc readied or the member checked,
+// the project held, the link looked for, then counted against the cap.
+func TestALinkIsCountedUnderTheProjectsLock(t *testing.T) {
+	for name, c := range map[string]struct {
+		doc, there bool
+		cap        int
+		has        int64
+		fail       string
+		calls      string
+		err        error
+		full       bool
+	}{
+		"room":            {cap: 3, has: 2, calls: "member lock has count add"},
+		"a doc":           {doc: true, cap: 3, calls: "doc lock has count add"},
+		"already there":   {there: true, cap: 1, has: 1, calls: "member lock has", err: projectrepo.ErrProjectLinkExists},
+		"full":            {cap: 3, has: 3, calls: "member lock has count", full: true},
+		"no cap":          {has: 9, calls: "member lock has add"},
+		"not a member":    {cap: 3, fail: "member", calls: "member", err: errDB},
+		"a failing doc":   {doc: true, cap: 3, fail: "doc", calls: "doc", err: errDB},
+		"no project":      {cap: 3, fail: "lock", calls: "member lock", err: errDB},
+		"a failing look":  {cap: 3, fail: "has", calls: "member lock has", err: errDB},
+		"a failing count": {cap: 3, fail: "count", calls: "member lock has count", err: errDB},
+		"a failing store": {cap: 3, fail: "add", calls: "member lock has count add", err: errDB},
+	} {
+		tx := &capStore{has: c.has, there: c.there, fail: c.fail}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r, caps: Caps{MaxLinksPerProject: c.cap}}
+		l := projectmodel.ProjectLink{TeamID: 1, ProjectID: 5, Kind: projectmodel.LinkKindExternal}
+		if c.doc {
+			l.Kind = projectmodel.LinkKindPano
+		}
+		row, err := ctrl.addLink(context.Background(), l, teammodel.PanoDocShare{}, teammodel.TeamManagementActivity{}, t0)
+
+		var full *projectrepo.ProjectCapReached
+		switch {
+		case c.full:
+			if !errors.As(err, &full) || full.Cap != projectrepo.CapProjectLinks || full.Limit != int64(c.cap) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case !errors.Is(err, c.err):
+			t.Errorf("%s: %v, want %v", name, err, c.err)
+		case err == nil && c.doc && row.Title != "the doc":
+			t.Errorf("%s: title %q, want the doc's", name, row.Title)
+		}
+		if got := strings.Join(tx.calls, " "); got != c.calls {
+			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
+		}
 	}
 }

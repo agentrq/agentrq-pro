@@ -5,7 +5,6 @@
 package authz_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,8 +18,6 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -35,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
 const (
@@ -904,14 +902,18 @@ func TestHooks(t *testing.T) {
 	})
 }
 
+// logged reads what the process has logged since s started. The process's
+// logger is set once, by the first test server, and a server's scheduler goes
+// on reading it after its test is over: a test that sets it again races.
+type logged struct{ s *servertest.Server }
+
+func (l logged) String() string { return fmt.Sprint(l.s.Log()) }
+
 // What the database refuses this add-on keeps nobody from making, moving or
 // deleting what is theirs: it is logged, and the next start repairs it.
 func TestHooksAreRefused(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		var out bytes.Buffer
-		was := zlog.Logger
-		zlog.Logger = zerolog.New(&out)
-		t.Cleanup(func() { zlog.Logger = was })
+		out := logged{servertest.Start(t, servertest.Options{})}
 
 		create := func(k kind, id int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {

@@ -93,6 +93,7 @@ type Controller interface {
 
 // Repository is what the controller reads and writes.
 type Repository interface {
+	Transaction(ctx context.Context, steps func(projectrepo.Repository) error) error
 	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
@@ -105,12 +106,10 @@ type Repository interface {
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
 	UpdateProject(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any, maxActive int64) (projectrepo.ProjectRow, error)
 	DeleteProject(ctx context.Context, ch projectrepo.ProjectChange) error
-	CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error)
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
 	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]projectrepo.MilestoneIssueCount, error)
 	UpdateProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange) error
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (projectrepo.ProjectLinkRow, bool, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]projectrepo.ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch projectrepo.ProjectChange) error
 	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (projectrepo.ProjectWorkspaceRow, error)
@@ -737,13 +736,40 @@ func (c *controller) CreateMilestone(ctx context.Context, ref projectentity.Proj
 	if t, ok := set["target_date"].(*time.Time); ok {
 		m.TargetDate = t
 	}
-	m, err = c.repo.CreateProjectMilestone(ctx, m, ref.UserID, int64(c.caps.MaxMilestonesPerProject))
+	m, err = c.addMilestone(ctx, m, ref.UserID)
 	if err != nil {
 		return projectentity.ProjectMilestone{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionProjectMilestoneCreate, ref.UserID, ref.TeamID, ref.ProjectID, 0)
 	// A new milestone has no issues yet: its progress is 0 / 0.
 	return projectmapper.FromProjectMilestoneModelToEntity(m), nil
+}
+
+// addMilestone adds m to a team's project as a member, last, unless the
+// project is at its cap (0 is none), counted under the project's lock so that
+// two changes at once do not both take the last place.
+func (c *controller) addMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID int64) (projectmodel.ProjectMilestone, error) {
+	err := c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		if _, err := tx.GetTeamMember(ctx, m.TeamID, userID); err != nil {
+			return err
+		}
+		if err := tx.LockProject(ctx, m.TeamID, m.ProjectID); err != nil {
+			return err
+		}
+		if max := int64(c.caps.MaxMilestonesPerProject); max > 0 {
+			n, err := tx.CountProjectMilestones(ctx, m.ProjectID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectMilestones, Limit: max}
+			}
+		}
+		var err error
+		m, err = tx.AddProjectMilestone(ctx, m)
+		return err
+	})
+	return m, err
 }
 
 func (c *controller) UpdateMilestone(ctx context.Context, ref projectentity.ProjectRef, f projectentity.MilestoneFields) (projectentity.ProjectMilestone, error) {
@@ -851,7 +877,7 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddProjectLi
 	l.CreatedAt, l.ByWorkspaceID = now, c.caller(ctx).WorkspaceID
 	share := teammodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
 	act := teammodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
-	row, _, err := c.repo.AddProjectLink(ctx, l, int64(c.caps.MaxLinksPerProject), share, act, now)
+	row, err := c.addLink(ctx, l, share, act, now)
 	if err != nil {
 		return projectentity.ProjectLink{}, fromRepo(err)
 	}
@@ -859,6 +885,50 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddProjectLi
 	// The link is stored: without a name rather than as one that failed.
 	_ = c.users.Name(ctx, []people.Person{{ID: row.UserID, Name: &row.AdderName, Picture: &row.AdderPicture}})
 	return projectmapper.FromProjectLinkModelToEntity(row.ProjectLink, row.AdderName, row.AdderPicture), nil
+}
+
+// addLink adds a link to a team's project as its adder, a member, last,
+// unless the project has it or is at its cap (0 is none), counted under the
+// project's lock. A Pano doc is linked only if it has not expired at now, and
+// is the adder's own or shared with the team; their own is shared with the
+// team in the same change, recorded with shareAct.
+func (c *controller) addLink(ctx context.Context, l projectmodel.ProjectLink, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out projectrepo.ProjectLinkRow, err error) {
+	err = c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		if l.Kind == projectmodel.LinkKindPano {
+			title, _, err := tx.LinkPanoDoc(ctx, l.TeamID, l.UserID, l.TargetID, now, share, shareAct)
+			if err != nil {
+				return err
+			}
+			if l.Title == "" {
+				l.Title = title
+			}
+		} else if _, err := tx.GetTeamMember(ctx, l.TeamID, l.UserID); err != nil {
+			return err
+		}
+		if err := tx.LockProject(ctx, l.TeamID, l.ProjectID); err != nil {
+			return err
+		}
+		// One the project has is that, not a cap reached.
+		has, err := tx.ProjectHasLink(ctx, l.ProjectID, l.KeyHash)
+		if err != nil {
+			return err
+		}
+		if has {
+			return projectrepo.ErrProjectLinkExists
+		}
+		if max := int64(c.caps.MaxLinksPerProject); max > 0 {
+			n, err := tx.CountProjectLinks(ctx, l.ProjectID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectLinks, Limit: max}
+			}
+		}
+		out, err = tx.AddProjectLink(ctx, l, now)
+		return err
+	})
+	return out, err
 }
 
 func (c *controller) RemoveLink(ctx context.Context, ref projectentity.ProjectRef) error {
