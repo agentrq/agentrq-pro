@@ -707,12 +707,18 @@ func TestAJobThatCarriesItsMessageEndsWithItsRow(t *testing.T) {
 	if j, ok = f.pop(t, 1); !ok {
 		t.Fatal("dropped without knowing its row is gone")
 	}
+	// The reads are back, and its row is gone all the same: it is not sent.
 	f.repo.failOn("HasWebhookDelivery", nil)
+	f.repo.failOn("GetWebhookByID", nil)
 	if !f.c.attempt(ctx, j) {
 		t.Fatal("not done with")
 	}
 	if r, ok := f.pop(t, 1); ok || rcv.count() != 0 || strings.Count(logged.String(), "is gone, never sent") != 1 {
 		t.Errorf("queued again %v %+v, sent %d, logged %s", ok, r, rcv.count(), logged)
+	}
+	// Nor after a restart, which forgets the failed reads.
+	if !f.c.attempt(ctx, j) || rcv.count() != 0 {
+		t.Errorf("sent %d", rcv.count())
 	}
 }
 
@@ -747,6 +753,11 @@ func TestAJobThatCarriesItsMessageIsSent(t *testing.T) {
 	f := setup(t)
 	rcv := newReceiver(t, 500, 204)
 	w := f.create(t, rcv.URL, "*")
+	// An older server logged the delivery before it queued the job.
+	row := model.WebhookDelivery{ID: 1, WebhookID: w.ID, EventType: codes[TestEventType], CreatedAt: f.clock.now()}
+	if err := f.repo.Repository.CreateWebhookDeliveries(context.Background(), []model.WebhookDelivery{row}); err != nil {
+		t.Fatal(err)
+	}
 	f.c.push(context.Background(), 0, job{message: message{id: 1, webhookID: w.ID, payload: []byte(`{"old":1}`)}, due: f.clock.now()})
 	f.run(t)
 	if rcv.count() != 2 || string(rcv.bodies[1]) != `{"old":1}` {

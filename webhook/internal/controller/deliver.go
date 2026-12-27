@@ -355,14 +355,6 @@ const soonReads, laterReads = 12, 12
 // the first failure is logged. It reports whether the job is done with, as
 // attempt does.
 func (c *controller) unsent(ctx context.Context, j job, failed int, err error, what string) bool {
-	// Reading its payload ends any other job with its row. One that carries
-	// its message reads none, so it asks.
-	if len(j.payload) > 0 {
-		if kept, err := c.repo.HasWebhookDelivery(ctx, j.id); err == nil && !kept {
-			gone(j)
-			return true
-		}
-	}
 	if failed == 1 {
 		zlog.Error().Err(err).Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read " + what)
 	}
@@ -398,21 +390,27 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	if before, ok := c.unread.LoadAndDelete(j.id); ok {
 		failed += before.(int)
 	}
-	// The delivery first: once its row is swept, a job ends here even if its
-	// webhook can never be read.
+	// The delivery first: once its row is swept, a job ends here, unsent, even
+	// if its webhook can never be read. A job that carries its message asks
+	// only whether the row is there.
 	m := j.message
+	var kept bool
+	var err error
 	if len(m.payload) == 0 {
-		var err error
-		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
-			return c.unsent(ctx, j, failed, err, "a delivery")
+		m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id)
+		kept = len(m.payload) > 0
+	} else {
+		kept, err = c.repo.HasWebhookDelivery(ctx, j.id)
+	}
+	if err != nil {
+		return c.unsent(ctx, j, failed, err, "a delivery")
+	}
+	if !kept {
+		// Done already, or deleted. After failed reads, say it ends.
+		if failed > 1 {
+			gone(j)
 		}
-		if len(m.payload) == 0 {
-			// Done already, or deleted. After failed reads, say it ends.
-			if failed > 1 {
-				gone(j)
-			}
-			return true
-		}
+		return true
 	}
 	w, err := c.stored(c.repo.GetWebhookByID(ctx, j.webhookID))
 	if isNotFound(err) {

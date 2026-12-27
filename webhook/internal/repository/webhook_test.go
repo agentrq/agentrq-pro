@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -34,6 +36,48 @@ func webhookRepo(t *testing.T) (*gorm.DB, Repository) {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(func(context.Context) *gorm.DB { return db })
+}
+
+// onEachDatabase runs run on SQLite, and on Postgres, in a database of its
+// own, when AGENTRQ_TEST_POSTGRES_DSN names one.
+func onEachDatabase(t *testing.T, run func(t *testing.T, r Repository)) {
+	t.Run("sqlite", func(t *testing.T) {
+		_, r := webhookRepo(t)
+		run(t, r)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+		}
+		admin, err := columnstest.Open(postgres.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("webhook_repo_%d", time.Now().UnixNano())
+		if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+			if conns, err := admin.DB(); err == nil {
+				_ = conns.Close()
+			}
+		})
+		db, err := columnstest.Open(postgres.Open(dsn+" dbname="+name), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if conns, err := db.DB(); err == nil {
+				_ = conns.Close()
+			}
+		})
+		if err := db.AutoMigrate(&model.Webhook{}, &model.WebhookDelivery{}); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		run(t, New(func(context.Context) *gorm.DB { return db }))
+	})
 }
 
 func testWebhook(id, workspaceID int64) model.Webhook {
@@ -364,42 +408,56 @@ func TestDeleteWebhookDeliveriesBefore(t *testing.T) {
 }
 
 func TestHasWebhookDelivery(t *testing.T) {
-	_, r := webhookRepo(t)
-	ctx := context.Background()
-	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, time.Now())})
-	for id, want := range map[int64]bool{1: true, 2: false} {
-		if got, err := r.HasWebhookDelivery(ctx, id); err != nil || got != want {
-			t.Errorf("delivery %d = %v, %v, want %v", id, got, err, want)
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx := context.Background()
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, time.Now())}); err != nil {
+			t.Fatal(err)
 		}
-	}
+		for id, want := range map[int64]bool{1: true, 2: false} {
+			if got, err := r.HasWebhookDelivery(ctx, id); err != nil || got != want {
+				t.Errorf("delivery %d = %v, %v, want %v", id, got, err, want)
+			}
+		}
+	})
 }
 
 func TestQuietWorkspaces(t *testing.T) {
-	_, r := webhookRepo(t)
-	ctx := context.Background()
-	quiet := time.Now().Add(-24 * time.Hour)
-	if got, err := r.QuietWorkspaces(ctx, quiet); err != nil || len(got) != 0 {
-		t.Fatalf("with no webhooks = %v, %v", got, err)
-	}
-	now := time.Now()
-	for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30), testWebhook(5, 40)} {
-		_ = r.CreateWebhook(ctx, w)
-	}
-	waiting := testDelivery(3, 5, 0, now.Add(-25*time.Hour)) // old, still to be sent: 40 is busy
-	waiting.Payload = []byte("{}")
-	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		waiting,
-		testDelivery(1, 1, 500, now), // still being retried: 10 is busy
-		testDelivery(2, 3, 200, now.Add(-25*time.Hour)), // past its retries: 20 is quiet
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx := context.Background()
+		quiet := time.Now().Add(-24 * time.Hour)
+		if got, err := r.QuietWorkspaces(ctx, quiet); err != nil || len(got) != 0 {
+			t.Fatalf("with no webhooks = %v, %v", got, err)
+		}
+		now := time.Now()
+		for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30), testWebhook(5, 40), testWebhook(6, 50)} {
+			if err := r.CreateWebhook(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := now.Add(-25 * time.Hour)
+		waiting := testDelivery(3, 5, 0, old) // still to be sent: 40 is busy
+		waiting.Payload = []byte("{}")
+		done := testDelivery(4, 6, 0, old) // sent, so its message is gone: 50 is quiet
+		done.Payload = []byte("{}")
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
+			waiting, done,
+			testDelivery(1, 1, 500, now), // still being retried: 10 is busy
+			testDelivery(2, 3, 200, old), // past its retries, with no message: 20 is quiet
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetWebhookDeliveryStatus(ctx, done.ID, 200, true); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.QuietWorkspaces(ctx, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, []int64{20, 30, 50}) {
+			t.Errorf("quiet = %v, want [20 30 50]", got)
+		}
 	})
-	got, err := r.QuietWorkspaces(ctx, quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, []int64{20, 30}) {
-		t.Errorf("quiet = %v, want [20 30]", got)
-	}
 }
 
 func TestQuietWorkspacesFails(t *testing.T) {
