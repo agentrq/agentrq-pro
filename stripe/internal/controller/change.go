@@ -43,9 +43,10 @@ type move struct {
 	since time.Time
 }
 
-// work works out what ch does, or why it cannot be done.
-func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Change) (m move, _ error) {
-	if err := c.admin(ctx, &who); err != nil {
+// work works out what ch does, or why it cannot be done. Like admin, it sees to
+// it that who has an organization.
+func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Change) (m move, _ error) {
+	if err := c.admin(ctx, who); err != nil {
 		return m, err
 	}
 	s, b, err := c.changeable(ctx, who.OrganizationID)
@@ -225,7 +226,7 @@ func (c *controller) quote(ctx context.Context, m move, at time.Time) (q entity.
 }
 
 func (c *controller) Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error) {
-	m, err := c.work(ctx, who, ch)
+	m, err := c.work(ctx, &who, ch)
 	if err != nil {
 		return entity.Quote{}, err
 	}
@@ -238,7 +239,7 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if age := c.Now().Sub(q.At); age < -time.Second || age > stands {
 		return "", entity.ErrAmount
 	}
-	m, err := c.work(ctx, who, ch)
+	m, err := c.work(ctx, &who, ch)
 	if err != nil {
 		return "", err
 	}
