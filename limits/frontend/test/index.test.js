@@ -14,7 +14,8 @@ describe('the limits add-on', () => {
 
   it('says what the block and its switch do, and what it needs', () => {
     expect(Object.keys(addOn.adminConfig.help)).toEqual(['limits', 'limits.enabled'])
-    expect(addOn.adminConfig.help.limits).toContain('needs the Sign-in add-on on')
-    expect(addOn.adminConfig.help['limits.enabled']).toContain('AGENTRQ_LIMITS_ENABLED')
+    const enabled = addOn.adminConfig.help['limits.enabled']
+    expect(enabled.help).toContain('needs the Sign-in add-on on')
+    expect(enabled.more).toContain('AGENTRQ_LIMITS_ENABLED')
   })
 })

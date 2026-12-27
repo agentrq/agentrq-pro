@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -85,82 +86,6 @@ func TestTheTeamTextsAWorkspaceGets(t *testing.T) {
 			t.Errorf("a failed read answered %v", err)
 		}
 	})
-}
-
-// A member reads and sets a team workspace's texts, or copies them from a
-// workspace shared into it, from the team's version; anyone else, and any
-// workspace not shared into it, is not found.
-func TestSettingATeamWorkspacesTexts(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-		seedTeamSkills(t, db)
-		ctx := context.Background()
-		db.Model(&Workspace{}).Where("id = 200").Updates(map[string]any{"description": "Bob's mission.", "self_learning_loop_note": "Bob's note."})
-
-		if tw, err := r.GetTeamWorkspace(ctx, tsBob, 1, tsBackend); err != nil || tw.Name != "backend" {
-			t.Errorf("Bob reads backend as %+v (%v)", tw, err)
-		}
-		if _, err := r.GetTeamWorkspace(ctx, tsCarol, 1, tsBackend); !errors.Is(err, addon.ErrNotFound) {
-			t.Errorf("Carol, in another team, reads backend: %v", err)
-		}
-		if _, err := r.GetTeamWorkspace(ctx, tsAlice, 1, tsInfra); !errors.Is(err, addon.ErrNotFound) {
-			t.Errorf("Alice reads team 2's infra through team 1: %v", err)
-		}
-
-		a := act()
-		tw, next, err := r.SetTeamWorkspaceTexts(ctx, teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1, Mission: "Ship.", SelfLearningLoopNote: "Learn."}, tsAlice, 1, 0, a)
-		if err != nil || next != 2 || tw.Mission != "Ship." || tw.SelfLearningLoopNote != "Learn." || tw.Name != "backend" || !tw.UpdatedAt.Equal(a.CreatedAt) {
-			t.Fatalf("Alice setting backend's texts answered %+v %d (%v)", tw, next, err)
-		}
-		var logged teammodel.TeamManagementActivity
-		db.Where("id = ?", a.ID).First(&logged)
-		if logged.Action != teammodel.TeamActivityTeamWorkspaceTexts || logged.ActorUserID != tsAlice || logged.Details != `{"name":"backend"}` {
-			t.Errorf("the change was recorded as %+v", logged)
-		}
-		if _, _, err := r.SetTeamWorkspaceTexts(ctx, teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1}, tsAlice, 1, 0, act()); !isConflict(err, 2) {
-			t.Errorf("a change from a replaced version answered %v", err)
-		}
-
-		tw, next, err = r.SetTeamWorkspaceTexts(ctx, teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1, Mission: "ignored"}, tsAlice, 2, 200, act())
-		if err != nil || next != 3 || tw.Mission != "Bob's mission." || tw.SelfLearningLoopNote != "Bob's note." {
-			t.Errorf("copying from Bob's 200 answered %+v %d (%v)", tw, next, err)
-		}
-		var stored teammodel.TeamWorkspace
-		db.First(&stored, tsBackend)
-		if stored.Mission != "Bob's mission." || stored.SelfLearningLoopNote != "Bob's note." {
-			t.Errorf("backend stored %+v", stored)
-		}
-
-		for what, c := range map[string]struct{ user, tw, from int64 }{
-			"Carol, in another team":       {tsCarol, tsBackend, 0},
-			"another team's workspace":     {tsAlice, tsInfra, 0},
-			"a workspace shared elsewhere": {tsAlice, tsBackend, 201},
-			"an archived workspace":        {tsAlice, tsBackend, 104},
-		} {
-			if _, _, err := r.SetTeamWorkspaceTexts(ctx, teammodel.TeamWorkspace{ID: c.tw, TeamID: 1}, c.user, 3, c.from, act()); !errors.Is(err, addon.ErrNotFound) {
-				t.Errorf("%s answered %v, want not found", what, err)
-			}
-		}
-	})
-}
-
-// Each statement of a change failing fails the change, and leaves nothing.
-func TestSettingTeamTextsFailsWithItsStatements(t *testing.T) {
-	for _, c := range []struct{ kind, table string }{
-		{"update", "addon_teams_workspaces"}, {"create", "addon_teams_management_activities"},
-	} {
-		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-			seedTeamSkills(t, db)
-			failTeamStatement(t, db, c.kind, c.table, 0)
-			if _, _, err := r.SetTeamWorkspaceTexts(context.Background(), teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1, Mission: "x"}, tsAlice, 1, 0, act()); !errors.Is(err, errTeamDB) {
-				t.Errorf("%s %s failing answered %v", c.kind, c.table, err)
-			}
-			var stored teammodel.TeamWorkspace
-			db.First(&stored, tsBackend)
-			if stored.Mission != "" {
-				t.Errorf("a failed change stored %q", stored.Mission)
-			}
-		})
-	}
 }
 
 // The first share of a name creates its team workspace with the sharer's
@@ -304,21 +229,30 @@ func TestTextDetailsSayWhichTeamTextsAreUsed(t *testing.T) {
 	}
 }
 
-// A teammate's workspace that keeps both texts for its own agent gives the
-// team neither, and is not found.
-func TestATeammatesOwnTextsAreNotCopied(t *testing.T) {
+// The store's own write and read of a team workspace's texts.
+func TestTheTeamTextsStore(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedTeamSkills(t, db)
-		setTexts(t, db, tsBackend, "Ship.", "Learn.")
-		if err := db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = 200 AND team_workspace_id = ?", tsBackend).
-			Updates(map[string]any{"own_mission": true, "own_self_learning_note": true}).Error; err != nil {
+		ctx := context.Background()
+		db.Model(&Workspace{}).Where("id = 200").Updates(map[string]any{"description": "Bob's mission.", "self_learning_loop_note": "Bob's note."})
+		db.Model(&teammodel.WorkspaceShare{}).Where("id = 2").Update("own_mission", true)
+
+		if err := r.SaveTeamWorkspaceTexts(ctx, tsBackend, "Ship.", "Learn.", teamT0.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := r.SetTeamWorkspaceTexts(context.Background(), teammodel.TeamWorkspace{ID: tsBackend, TeamID: 1}, tsAlice, 1, 200, act()); !errors.Is(err, addon.ErrNotFound) {
-			t.Errorf("Alice copying what Bob keeps gave %v", err)
+		tw, err := r.GetTeamWorkspace(ctx, tsBob, 1, tsBackend)
+		if err != nil || tw.Mission != "Ship." || tw.SelfLearningLoopNote != "Learn." || !tw.UpdatedAt.Equal(teamT0.Add(time.Hour)) {
+			t.Errorf("saved %+v (%v)", tw, err)
 		}
-		if tw, err := r.GetTeamWorkspace(context.Background(), tsAlice, 1, tsBackend); err != nil || tw.Mission != "Ship." || teamVersion(db, 1) != 1 {
-			t.Errorf("the refused copy left %+v at version %d (%v)", tw, teamVersion(db, 1), err)
+		got, err := r.SharedTexts(ctx, tsBackend, 200)
+		want := teammodel.SharedTexts{Description: "Bob's mission.", SelfLearningLoopNote: "Bob's note.", UserID: tsBob, OwnMission: true}
+		if err != nil || got != want {
+			t.Errorf("Bob's 200 shares %+v (%v)", got, err)
+		}
+		for _, ws := range []int64{201, 104} {
+			if _, err := r.SharedTexts(ctx, tsBackend, ws); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("%d, not shared into backend or archived, answered %v", ws, err)
+			}
 		}
 	})
 }

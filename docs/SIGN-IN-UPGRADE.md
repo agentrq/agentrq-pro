@@ -7,7 +7,7 @@ SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Upgrading to the new sign-in
 
 From agentrq-pro v0.5.0, which runs on agentrq v0.29.0, the **Sign-in** add-on
-(the **Authn** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
+(the **Sign-in** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
 OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
 it on moves everyone's account into the add-on. It happens by itself, at the
 first start with the add-on on. Read this before that start. agentrq v0.31.0
@@ -20,7 +20,7 @@ It is on when either is true:
 - `AGENTRQ_AUTHN_ENABLED=true` is set. It turns the add-on on at every start,
   even over a block saved as off.
 - The variable is not set, and an admin has turned **Enabled** on in the
-  Authn block.
+  Sign-in block.
 
 `deploy/setup.sh` and the AWS templates set the variable for a new server.
 An existing server is left as it is until you say so.
@@ -154,8 +154,9 @@ instance before it stops the old one. Stop first, then start:
 - `docker`: `docker stop` the old container before `docker run`.
 - The deploy kit: `docker compose` stops the old container before it starts
   the new one. A standby runs no agentrq-pro.
-- The AWS templates: the service stops the old task before it starts the new
-  one.
+- The AWS templates: deploy with `Rollout=stop-first`
+  (`rollout = "stop-first"`), then `rolling` once it serves. Templates from
+  before that setting always stop the old task first.
 - Kubernetes: the `Recreate` strategy, not `RollingUpdate`.
 - [Cluster mode](CLUSTER-MODE.md#upgrading-with-it-on): stop all instances,
   start one, wait until it serves, then start the others.
@@ -196,7 +197,8 @@ itself, after the accounts may have moved.
 1. Deploy v0.5.0's template or module, and its image, with
    `SignInEnabled=false` (CloudFormation) or `sign_in_enabled = false`
    (Terraform). Wait until the service is steady.
-2. Take the RDS snapshot, then deploy again with `true`.
+2. Take the RDS snapshot, then deploy again with `true`. With a template that
+   has `Rollout`, deploy this with `stop-first`, then `rolling` once it serves.
 
 Neither setting has a default, so a deployment from an earlier template is
 never turned on unasked.
@@ -206,8 +208,10 @@ the add-on off, that one signs in only root. From an image older than v0.5.0,
 deploy v0.6.1 in step 1. Once the add-on is on, a newer image is one deploy,
 with the setting left `true`.
 
-**The admin page**: turn on **Enabled** in the Authn block, then restart the
-new version.
+**The admin page**: turn on **Enabled** in the Sign-in block (called Authn
+before v0.9.0), then restart the new version. With several instances, stop them all first; on the AWS templates
+with `Rollout`, see [After the first
+deploy](../deploy/aws/README.md#after-the-first-deploy).
 
 ## What happens at the first start
 
@@ -215,7 +219,7 @@ Before it answers any request, the server:
 
 1. Moves root's account to id 1, if it has another one and no earlier upgrade
    has done it.
-2. Takes the providers over from the Auth block into the Authn block.
+2. Takes the providers over from the Auth block into the Sign-in block.
 3. Moves every account but root's from the `users` table to
    `addon_authn_users`, with the same ids, compares them row by row, and drops
    `users`. This is one transaction: on any difference nothing is moved, the
@@ -370,7 +374,9 @@ both names.
    of it on the service's subnets and security group, and check its log.
 3. Point the service at the older image, with the count still 0. Register one
    more revision, copied from the one the service uses (not the one from step
-   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, then:
+   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, and, for an
+   image from before cluster mode, without `AGENTRQ_RP_CLUSTER`, which it
+   refuses to start with. Then:
 
    ```sh
    aws ecs update-service --cluster <cluster> --service <service> \
@@ -388,7 +394,10 @@ both names.
    ```
 
 4. Deploy the older image with `SignInEnabled=false` or
-   `sign_in_enabled = false`, and check that the desired count is 1 again.
+   `sign_in_enabled = false`, and check that the tasks run again. With a
+   template that has `Rollout`, add `stop-first`, then `rolling` once it
+   serves; an image from before cluster mode needs the [template from before
+   it](../deploy/aws/README.md#updating).
    - **CloudFormation:** a failed deploy now stops at `UPDATE_ROLLBACK_FAILED`
      with nothing newer started. Run `aws cloudformation
      continue-update-rollback --stack-name <stack> --resources-to-skip Service`,
@@ -397,7 +406,7 @@ both names.
      ECS. A failed one goes back to step 3's revision.
 
 Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too, and if the
-add-on was turned on on the admin page, turn **Enabled** off in the Authn block
+add-on was turned on on the admin page, turn **Enabled** off in the Sign-in block
 before you stop the server. A version without the add-on ignores both, but the
 next upgrade would move the accounts before you are ready.
 
@@ -459,6 +468,7 @@ the server has started, the `setup.sh` line above is not enough by itself.
 > **Warning: on AWS, deploying an older image can start the newer version**,
 > which moves the accounts of the restored database again.
 
-On AWS, set the desired count to 0, restore the snapshot to a new instance and
-point the server at it, then do steps 3 and 4 of the AWS list in [Going
-back](#going-back). On SQLite, put the copy of `_storage` back.
+On AWS, [put the snapshot into the deployment's own
+database](../deploy/aws/README.md#put-a-restored-database-into-the-deployments-own),
+which stops the service first, then go on as its step 4 says. On SQLite, put
+the copy of `_storage` back.

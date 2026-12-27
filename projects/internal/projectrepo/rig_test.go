@@ -369,14 +369,9 @@ func (c fakeCore) DeletePanoDoc(ctx context.Context, docID int64) error {
 	})
 }
 
-// CreateEventTrigger saves a trigger into a project, once the add-on's
-// check passes, as AgentRQ saves one.
-func (c fakeCore) CreateEventTrigger(ctx context.Context, r Repository, t coremodel.EventTrigger) (coremodel.EventTrigger, error) {
-	if t.TargetKind == coremodel.TriggerKind {
-		if err := r.CheckTrigger(ctx, t.UserID, t.TargetID); err != nil {
-			return t, err
-		}
-	}
+// CreateEventTrigger saves a trigger, as AgentRQ saves one once the add-on's
+// check passed.
+func (c fakeCore) CreateEventTrigger(ctx context.Context, t coremodel.EventTrigger) (coremodel.EventTrigger, error) {
 	return t, c.db.WithContext(ctx).Create(&t).Error
 }
 

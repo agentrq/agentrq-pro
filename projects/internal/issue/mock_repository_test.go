@@ -58,20 +58,19 @@ func (mr *MockRepositoryMockRecorder) AddIssueBlocker(arg0, arg1, arg2, arg3 int
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddIssueBlocker", reflect.TypeOf((*MockRepository)(nil).AddIssueBlocker), arg0, arg1, arg2, arg3)
 }
 
-// AddIssueLink mocks base method.
-func (m *MockRepository) AddIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink, arg2 int64, arg3 teammodel.PanoDocShare, arg4 teammodel.TeamManagementActivity, arg5 time.Time) (projectrepo.IssueLinkRow, bool, error) {
+// CountIssueLinks mocks base method.
+func (m *MockRepository) CountIssueLinks(arg0 context.Context, arg1 int64) (int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AddIssueLink", arg0, arg1, arg2, arg3, arg4, arg5)
-	ret0, _ := ret[0].(projectrepo.IssueLinkRow)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "CountIssueLinks", arg0, arg1)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// AddIssueLink indicates an expected call of AddIssueLink.
-func (mr *MockRepositoryMockRecorder) AddIssueLink(arg0, arg1, arg2, arg3, arg4, arg5 interface{}) *gomock.Call {
+// CountIssueLinks indicates an expected call of CountIssueLinks.
+func (mr *MockRepositoryMockRecorder) CountIssueLinks(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddIssueLink", reflect.TypeOf((*MockRepository)(nil).AddIssueLink), arg0, arg1, arg2, arg3, arg4, arg5)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountIssueLinks", reflect.TypeOf((*MockRepository)(nil).CountIssueLinks), arg0, arg1)
 }
 
 // CountOpenBlockers mocks base method.
@@ -117,6 +116,21 @@ func (m *MockRepository) CreateIssue(arg0 context.Context, arg1 projectmodel.Iss
 func (mr *MockRepositoryMockRecorder) CreateIssue(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssue", reflect.TypeOf((*MockRepository)(nil).CreateIssue), arg0, arg1, arg2)
+}
+
+// CreateIssueLink mocks base method.
+func (m *MockRepository) CreateIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink) (projectmodel.IssueLink, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateIssueLink", arg0, arg1)
+	ret0, _ := ret[0].(projectmodel.IssueLink)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateIssueLink indicates an expected call of CreateIssueLink.
+func (mr *MockRepositoryMockRecorder) CreateIssueLink(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssueLink", reflect.TypeOf((*MockRepository)(nil).CreateIssueLink), arg0, arg1)
 }
 
 // CreateTriggeredIssue mocks base method.
@@ -178,6 +192,36 @@ func (mr *MockRepositoryMockRecorder) GetIssueByNumber(arg0, arg1, arg2, arg3 in
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIssueByNumber", reflect.TypeOf((*MockRepository)(nil).GetIssueByNumber), arg0, arg1, arg2, arg3)
 }
 
+// GetIssueLinkByKey mocks base method.
+func (m *MockRepository) GetIssueLinkByKey(arg0 context.Context, arg1, arg2 int64) (projectmodel.IssueLink, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetIssueLinkByKey", arg0, arg1, arg2)
+	ret0, _ := ret[0].(projectmodel.IssueLink)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetIssueLinkByKey indicates an expected call of GetIssueLinkByKey.
+func (mr *MockRepositoryMockRecorder) GetIssueLinkByKey(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIssueLinkByKey", reflect.TypeOf((*MockRepository)(nil).GetIssueLinkByKey), arg0, arg1, arg2)
+}
+
+// GetIssueLinkRow mocks base method.
+func (m *MockRepository) GetIssueLinkRow(arg0 context.Context, arg1 int64, arg2 time.Time) (projectrepo.IssueLinkRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetIssueLinkRow", arg0, arg1, arg2)
+	ret0, _ := ret[0].(projectrepo.IssueLinkRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetIssueLinkRow indicates an expected call of GetIssueLinkRow.
+func (mr *MockRepositoryMockRecorder) GetIssueLinkRow(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIssueLinkRow", reflect.TypeOf((*MockRepository)(nil).GetIssueLinkRow), arg0, arg1, arg2)
+}
+
 // GetTeamMember mocks base method.
 func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (teammodel.TeamMember, error) {
 	m.ctrl.T.Helper()
@@ -191,6 +235,22 @@ func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (
 func (mr *MockRepositoryMockRecorder) GetTeamMember(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTeamMember", reflect.TypeOf((*MockRepository)(nil).GetTeamMember), arg0, arg1, arg2)
+}
+
+// LinkPanoDoc mocks base method.
+func (m *MockRepository) LinkPanoDoc(arg0 context.Context, arg1, arg2, arg3 int64, arg4 time.Time, arg5 teammodel.PanoDocShare, arg6 teammodel.TeamManagementActivity) (string, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LinkPanoDoc", arg0, arg1, arg2, arg3, arg4, arg5, arg6)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// LinkPanoDoc indicates an expected call of LinkPanoDoc.
+func (mr *MockRepositoryMockRecorder) LinkPanoDoc(arg0, arg1, arg2, arg3, arg4, arg5, arg6 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LinkPanoDoc", reflect.TypeOf((*MockRepository)(nil).LinkPanoDoc), arg0, arg1, arg2, arg3, arg4, arg5, arg6)
 }
 
 // ListEventIssues mocks base method.
@@ -269,6 +329,35 @@ func (mr *MockRepositoryMockRecorder) ListIssueTasks(arg0, arg1 interface{}) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListIssueTasks", reflect.TypeOf((*MockRepository)(nil).ListIssueTasks), arg0, arg1)
 }
 
+// LockIssue mocks base method.
+func (m *MockRepository) LockIssue(arg0 context.Context, arg1 int64) (projectmodel.Issue, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockIssue", arg0, arg1)
+	ret0, _ := ret[0].(projectmodel.Issue)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockIssue indicates an expected call of LockIssue.
+func (mr *MockRepositoryMockRecorder) LockIssue(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockIssue", reflect.TypeOf((*MockRepository)(nil).LockIssue), arg0, arg1)
+}
+
+// LogIssueLinkAdded mocks base method.
+func (m *MockRepository) LogIssueLinkAdded(arg0 context.Context, arg1 projectmodel.Issue, arg2 projectmodel.IssueLink, arg3 time.Time) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LogIssueLinkAdded", arg0, arg1, arg2, arg3)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// LogIssueLinkAdded indicates an expected call of LogIssueLinkAdded.
+func (mr *MockRepositoryMockRecorder) LogIssueLinkAdded(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LogIssueLinkAdded", reflect.TypeOf((*MockRepository)(nil).LogIssueLinkAdded), arg0, arg1, arg2, arg3)
+}
+
 // RemoveIssueBlocker mocks base method.
 func (m *MockRepository) RemoveIssueBlocker(arg0 context.Context, arg1 projectrepo.IssueChange, arg2 int64) error {
 	m.ctrl.T.Helper()
@@ -295,6 +384,20 @@ func (m *MockRepository) RemoveIssueLink(arg0 context.Context, arg1 projectrepo.
 func (mr *MockRepositoryMockRecorder) RemoveIssueLink(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveIssueLink", reflect.TypeOf((*MockRepository)(nil).RemoveIssueLink), arg0, arg1, arg2)
+}
+
+// RestoreIssueLink mocks base method.
+func (m *MockRepository) RestoreIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RestoreIssueLink", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RestoreIssueLink indicates an expected call of RestoreIssueLink.
+func (mr *MockRepositoryMockRecorder) RestoreIssueLink(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RestoreIssueLink", reflect.TypeOf((*MockRepository)(nil).RestoreIssueLink), arg0, arg1)
 }
 
 // SearchIssues mocks base method.
@@ -340,6 +443,20 @@ func (m *MockRepository) TeamWorkspaceInfo(arg0 context.Context, arg1 int64) (pr
 func (mr *MockRepositoryMockRecorder) TeamWorkspaceInfo(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TeamWorkspaceInfo", reflect.TypeOf((*MockRepository)(nil).TeamWorkspaceInfo), arg0, arg1)
+}
+
+// Transaction mocks base method.
+func (m *MockRepository) Transaction(arg0 context.Context, arg1 func(projectrepo.Repository) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Transaction", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Transaction indicates an expected call of Transaction.
+func (mr *MockRepositoryMockRecorder) Transaction(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Transaction", reflect.TypeOf((*MockRepository)(nil).Transaction), arg0, arg1)
 }
 
 // UnlinkIssueTask mocks base method.

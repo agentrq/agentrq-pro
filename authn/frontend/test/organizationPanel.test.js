@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
+import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
 
 const personal = {
@@ -16,16 +17,27 @@ const answer = (organization) => ({ ok: true, status: 200, json: async () => ({ 
 const [tab] = addOn.accountSettingsTabs
 const settled = () => new Promise((r) => setTimeout(r, 0))
 
+// The server's answers: organization for the tab's own read, and who is signed in.
+const ada = { ok: true, status: 200, json: async () => ({ id: '00000000007', name: 'Ada' }) }
+const serve = (organization, user = async () => ada) => vi.fn((url) => (url.endsWith('/auth/user') ? user() : organization()))
+const asked = () => fetch.mock.calls.map(([url]) => url).filter((url) => !url.endsWith('/auth/user'))
+afterEach(() => forgetUser())
+
 describe('the Organization tab', () => {
-  beforeEach(() => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(personal))))
-  let app, page
+  let app, page, reply
+  beforeEach(() => {
+    reply = answer(personal)
+    vi.stubGlobal('fetch', serve(async () => reply))
+  })
   afterEach(() => {
     app?.unmount()
+    page?.remove()
     vi.unstubAllGlobals()
   })
 
   const open = async () => {
     page = document.createElement('div')
+    document.body.append(page)
     app = createApp(tab.component)
     app.mount(page)
     await settled()
@@ -39,16 +51,31 @@ describe('the Organization tab', () => {
 
   it('shows the name, the plan and the people with their role', async () => {
     await open()
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/organization'])
+    expect(asked()).toEqual(['/api/v1/organization'])
     expect(text('organization-name')).toEqual(['Personal'])
     expect(text('organization-plan')).toEqual(['Free'])
-    expect(text('organization-member')).toEqual(['AAdaada@example.comAdmin'])
+    expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])
   })
 
   it('names a person with no name by their address, once', async () => {
-    fetch.mockResolvedValue(answer({ ...personal, members: [{ ...personal.members[0], name: '', role: 'member' }] }))
+    reply = answer({ ...personal, members: [{ ...personal.members[0], name: '', role: 'member' }] })
     await open()
-    expect(text('organization-member')).toEqual(['Aada@example.comMember'])
+    expect(text('organization-member')).toEqual(['Aada@example.com(you)Member'])
+  })
+
+  it('draws a line between people, and says which one is you, or nobody when that is not known', async () => {
+    const bea = { userId: '00000000008', name: 'Bea', email: 'bea@example.com', picture: '', role: 'member' }
+    reply = answer({ ...personal, members: [bea, ...personal.members] })
+    await open()
+    expect(text('organization-member')).toEqual(['BBeabea@example.comMember', 'AAda(you)ada@example.comAdmin'])
+    expect(one('organization-member').parentElement.classList).toContain('divide-y')
+    app.unmount()
+    page.remove()
+
+    forgetUser()
+    vi.stubGlobal('fetch', serve(async () => reply, async () => ({ ok: false, status: 404 })))
+    await open()
+    expect(page.textContent).not.toContain('(you)')
   })
 
   it('offers nothing to change, buy or add', async () => {
@@ -58,13 +85,16 @@ describe('the Organization tab', () => {
   })
 
   it('says when it could not be loaded, and tries again', async () => {
-    fetch.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) })
+    reply = { ok: false, status: 500, json: async () => ({}) }
     await open()
     expect(one('organization-error').textContent).toContain('could not be loaded')
-    fetch.mockResolvedValue(answer(personal))
+    reply = answer(personal)
+    one('organization-retry').focus()
     one('organization-retry').click()
     await nextTick()
     expect(page.textContent).toContain('Loading')
+    // The button is gone: the keyboard goes on from the panel.
+    expect(document.activeElement).toBe(one('settings-organization'))
     await settled()
     expect(text('organization-name')).toEqual(['Personal'])
     expect(one('organization-error')).toBeNull()
@@ -87,7 +117,7 @@ describe('the Organization tab while the server is away', () => {
   const status = (code) => ({ ok: false, status: code, headers: new Headers(), json: async () => ({}) })
 
   it('says it is waiting and reads it by itself once the server is back', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(status(503)).mockResolvedValue(answer(personal)))
+    vi.stubGlobal('fetch', serve(vi.fn().mockResolvedValueOnce(status(503)).mockResolvedValue(answer(personal))))
     await open()
 
     expect(page.textContent).toContain('The server is not available right now. Trying again…')
@@ -96,11 +126,11 @@ describe('the Organization tab while the server is away', () => {
   })
 
   it('takes a refusal as the answer, asked for once', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(status(404)))
+    vi.stubGlobal('fetch', serve(async () => status(404)))
     await open()
     await new Promise((r) => setTimeout(r, 1200))
 
     expect(page.querySelector('[data-test="organization-retry"]')).not.toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(asked()).toHaveLength(1)
   })
 })

@@ -12,8 +12,10 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	zlog "github.com/rs/zerolog/log"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 const webhookDisabledSubject = "A webhook was turned off"
@@ -36,7 +38,7 @@ const SettingsTab = "addon-webhook-webhooks"
 // notifyDisabled emails the owner of a webhook the server turned off for
 // failing, when the server sends email.
 // status is the attempt that turned it off.
-func (c *controller) notifyDisabled(ctx context.Context, w model.Webhook, status int16) {
+func (c *controller) notifyDisabled(ctx context.Context, w entity.StoredWebhook, status int16) {
 	ws, err := c.host.Workspace(ctx, w.WorkspaceID)
 	if isNotFound(err) {
 		// Its id may have been reset while the delivery was being sent. With

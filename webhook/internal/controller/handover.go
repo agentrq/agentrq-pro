@@ -13,9 +13,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 )
 
 // handOverEvery is how often a server looks for the places of servers that

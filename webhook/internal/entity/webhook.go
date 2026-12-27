@@ -5,7 +5,6 @@
 package entity
 
 import (
-	"errors"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -14,9 +13,20 @@ import (
 // ErrNotFound is what is not there, or is not the caller's: the server's own.
 var ErrNotFound = addon.ErrNotFound
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // ErrConflict is a change to a webhook that was changed since it was read:
 // turned off by the server for failing, or its secret rotated.
-var ErrConflict = errors.New("the webhook was changed meanwhile; reload it and try again")
+const ErrConflict err = "the webhook was changed meanwhile; reload it and try again"
+
+// A page of a webhook's log: how many deliveries one has unless asked for
+// another number, and at most.
+const (
+	DefaultDeliveryPage = 25
+	MaxDeliveryPage     = 100
+)
 
 // Webhook is an endpoint a workspace sends its events to.
 type Webhook struct {
@@ -40,6 +50,27 @@ type Webhook struct {
 	// PrevSecretUntil is when the secret a rotation replaced stops being
 	// signed with.
 	PrevSecretUntil *time.Time
+}
+
+// StoredWebhook is a webhook as the controller works with it: with its owner
+// and its secrets as stored, sealed. A caller is only given the Webhook in it.
+type StoredWebhook struct {
+	Webhook
+	UserID int64
+	// SealedPrevSecret is the secret a rotation replaced, or empty.
+	SealedSecret, SealedPrevSecret string
+}
+
+// WebhookChange is what a change writes of a webhook; a nil field stays.
+type WebhookChange struct {
+	URL, Description *string
+	Events           *[]string
+	// Enabled applies only while the webhook is still the other way, and the
+	// next two only with it.
+	Enabled           *bool
+	DisabledReason    *string
+	ClearFailingSince bool
+	UpdatedAt         time.Time
 }
 
 // WebhookRequest creates a webhook, or changes the fields it sets.

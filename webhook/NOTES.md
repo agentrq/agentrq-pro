@@ -16,8 +16,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
-  `workspace.deleted` would reach nobody. A deleted account's go at once, on
-  or off: its data is sent nowhere any more.
+  `workspace.deleted` would reach nobody; the sweep waits for a day without a
+  delivery and for every one still to be sent, 3 days at most. A deleted
+  account's go at once, on or off: its data is sent nowhere any more.
 - **The message waits in its delivery's row, never in the queue's files.**
   A file on an instance's disk cannot be deleted with its webhook: fq takes
   out no single job, and a hook has no disk while the add-on is off. The
@@ -56,7 +57,7 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   pushed back.** fq gives a job up when it is popped, and a retry can wait
   10 hours: in memory only, a crash would lose it, and pushing it back on a
   stop would put it behind later jobs in a queue read as due in order.
-- **Each server on the folder has a place of its own** (`internal/slots`),
+- **Each server on the folder has a place of its own** (`internal/repository/slots`),
   with its own queue and held files: fq is for one process, and a start
   removes what is half written. The first place is the folder itself, where
   a server alone keeps them as before; the others are `server-<n>` in it.
@@ -74,10 +75,25 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   first lock file cannot be made (a full disk, a folder that takes no new
   file), a server takes the first place and looks at no other: a setup that
   ran before must still start.
+- **A queue on a disk that goes with its server is lost with it.** The AWS
+  templates give each task its own disk and no shared folder, so an update, a
+  scale-in, a zone rebalance or a failed task drops what that task had waiting:
+  retries due up to about 18 hours after their event, and jobs not yet tried.
+  Nothing sends them later; the delivery's row keeps its last status. Taking
+  over needs the folder, so only a queue in the database would keep them.
 - **Workers never send; a lane per webhook does**, 2 at a time and 256
   waiting at most, so one slow endpoint cannot take every sender. A job a
   full lane turns away goes back on a queue with the attempts it had: a
   held file is named by its due time too, so the two never clash.
+- **A read that fails spends no attempt**, since nothing was sent: the job
+  is read again, ever less often (5s, then 5m, then 30m) and logged once, for
+  as long as the reads fail. Counted, a
+  database that was away dropped deliveries never made. The delivery is read
+  before its webhook, so the retries end with its row (a job that carries its
+  message asks whether the row is there); one that ends so after failed reads
+  is logged, as never sent or not retried.
+- **An event that arrives while the database cannot be read is logged and
+  dropped**: only a queued delivery is retried.
 - **An event code is stored, so it is never renumbered or reused.** A new
   event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**

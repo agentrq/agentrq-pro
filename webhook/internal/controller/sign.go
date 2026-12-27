@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"strconv"
 	"strings"
 )
@@ -32,8 +31,6 @@ func newSecret() string {
 	_, _ = rand.Read(b)
 	return secretPrefix + base64.StdEncoding.EncodeToString(b)
 }
-
-var errBadSecret = errors.New("webhook: malformed secret")
 
 // signature is the webhook-signature value of a message for one secret:
 // "v1," and the base64 HMAC-SHA256 of "id.timestamp.body" under its key.

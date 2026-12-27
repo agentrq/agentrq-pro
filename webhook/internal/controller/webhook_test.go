@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 func wantWebhookError(t *testing.T, err error, text string) {
@@ -287,7 +289,7 @@ func TestRotateSecretKeepsTheOldOneSigningForADay(t *testing.T) {
 		rot.PrevSecretUntil == nil || !rot.PrevSecretUntil.Equal(f.clock.now().Add(rotationOverlap)) {
 		t.Fatalf("rotated = %+v, %v", rot, err)
 	}
-	row := f.webhook(t, w.ID)
+	row := mapper.FromWebhookModelToStoredEntity(f.webhook(t, w.ID))
 	got, err := f.c.secrets(row)
 	if err != nil || !slices.Equal(got, []string{rot.Secret, w.Secret}) {
 		t.Fatalf("secrets = %v, %v", got, err)
@@ -297,7 +299,7 @@ func TestRotateSecretKeepsTheOldOneSigningForADay(t *testing.T) {
 		t.Errorf("after a day: secrets = %v", got)
 	}
 	row.PrevSecretUntil = ptr(f.clock.now().Add(time.Hour))
-	row.PrevSecret = "bad:seal"
+	row.SealedPrevSecret = "bad:seal"
 	if _, err := f.c.secrets(row); err == nil {
 		t.Error("an unreadable previous secret was read")
 	}
@@ -415,20 +417,6 @@ func TestListDeliveriesPagesAWebhooksLog(t *testing.T) {
 	}
 }
 
-func TestToEntityReportsTheLastOutcome(t *testing.T) {
-	until := time.Now()
-	w := toEntity(model.Webhook{Events: `["*"]`, LastStatus: model.WebhookDeliverySucceeded, PrevSecret: "x", PrevSecretUntil: &until})
-	if w.LastStatus != "succeeded" || w.PrevSecretUntil != &until {
-		t.Errorf("entity = %+v", w)
-	}
-	if w := toEntity(model.Webhook{Events: `[]`, PrevSecretUntil: &until}); w.PrevSecretUntil != nil || w.LastStatus != "" {
-		t.Errorf("no previous secret: %+v", w)
-	}
-	if statusName(9) != "" {
-		t.Error("an unknown status has a name")
-	}
-}
-
 func TestToDeliveryEntityNamesItsEvent(t *testing.T) {
 	at := time.Unix(100, 0)
 	d := toDeliveryEntity(model.WebhookDelivery{ID: 7, EventType: codes[TestEventType], Status: -1, CreatedAt: at})
@@ -437,6 +425,34 @@ func TestToDeliveryEntityNamesItsEvent(t *testing.T) {
 	}
 	if d := toDeliveryEntity(model.WebhookDelivery{EventType: 999}); d.EventType != "" {
 		t.Errorf("an unknown event = %q", d.EventType)
+	}
+}
+
+// Off by hand is not failing: the failure the server noted is cleared.
+func TestTurningAWebhookOffByHandClearsItsFailure(t *testing.T) {
+	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	if _, err := f.repo.Repository.RecordWebhookAttempt(context.Background(), w.ID, f.clock.now(), false, time.Unix(0, 0), time.Unix(0, 0), DisabledFailing); err != nil {
+		t.Fatal(err)
+	}
+	if f.webhook(t, w.ID).FailingSince == nil {
+		t.Fatal("the failure was not noted")
+	}
+	got, err := f.c.Update(context.Background(), owner, wsID, w.ID, entity.WebhookRequest{Enabled: new(bool)})
+	if err != nil || got.Enabled || got.DisabledReason != "" || got.FailingSince != nil {
+		t.Errorf("turned off = %+v, %v", got, err)
+	}
+}
+
+func TestAPageOfTheLogHoldsFromOneToAHundredDeliveries(t *testing.T) {
+	c := setup(t).c
+	if limit, ok := c.DeliveryPageLimit(nil); limit != 25 || !ok {
+		t.Errorf("none asked = %d, %v", limit, ok)
+	}
+	for asked, fits := range map[int]bool{-1: false, 0: false, 1: true, 100: true, 101: false} {
+		if limit, ok := c.DeliveryPageLimit(&asked); ok != fits || limit != asked {
+			t.Errorf("%d asked = %d, %v", asked, limit, ok)
+		}
 	}
 }
 

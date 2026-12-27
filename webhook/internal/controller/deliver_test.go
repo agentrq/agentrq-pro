@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,10 +21,12 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // receiver is an endpoint that records what it is sent and answers with
@@ -249,32 +252,46 @@ func TestADeliveryWithNoAnswerSaysSo(t *testing.T) {
 	}
 }
 
-func TestAttemptRetriesWhatItCannotRead(t *testing.T) {
-	f, ctx := setup(t), context.Background()
-	rcv := newReceiver(t, 200)
-	w := f.create(t, rcv.URL, "*")
-	d, _ := f.c.Test(ctx, owner, wsID, w.ID)
-	f.repo.failOn("GetWebhookByID", errDown)
-	j, _ := f.pop(t, 0)
-	if !f.c.attempt(ctx, j) {
-		t.Fatal("not done with")
-	}
-	if r, ok := f.pop(t, 1); !ok || r.id != d.ID || r.attempts != 1 {
-		t.Fatalf("retry = %+v, %v", r, ok)
-	}
-	// Unread on every attempt: never sent, and never answered.
-	f.c.push(ctx, 1, job{message: j.message, attempts: 1, due: f.clock.now()})
-	f.run(t)
-	if rcv.count() != 0 || f.delivery(t, d.ID).Status != model.WebhookDeliveryNoAnswer {
-		t.Errorf("webhook unread: sent %d, delivery %+v", rcv.count(), f.delivery(t, d.ID))
+func TestAttemptKeepsItsAttemptsWhileItCannotRead(t *testing.T) {
+	ctx := context.Background()
+	for name, read := range map[string]func(f fixture, err error){
+		"the webhook": func(f fixture, err error) { f.repo.failOn("GetWebhookByID", err) },
+		"the message": func(f fixture, err error) { f.repo.failOn("WebhookDeliveryPayload", err) },
+		"the resets":  func(f fixture, err error) { f.host.resetsErr = err },
+	} {
+		f := setup(t)
+		rcv := newReceiver(t, 200)
+		w := f.create(t, rcv.URL, "*")
+		d, _ := f.c.Test(ctx, owner, wsID, w.ID)
+		read(f, errDown)
+		j, _ := f.pop(t, 0)
+		// The last attempt too: nothing was sent, so it is not spent.
+		for _, attempts := range []int16{0, int16(len(tiers) - 1)} {
+			j.attempts = attempts
+			if !f.c.attempt(ctx, j) {
+				t.Fatalf("%s: not done with", name)
+			}
+			r, ok := f.pop(t, 1)
+			if !ok || r.id != d.ID || r.attempts != attempts || !r.due.Equal(f.clock.now().Add(tiers[1])) {
+				t.Fatalf("%s: queued again = %+v, %v", name, r, ok)
+			}
+			j = r
+		}
+		if rcv.count() != 0 || f.delivery(t, d.ID).Payload == nil {
+			t.Fatalf("%s unread: sent %d, delivery %+v", name, rcv.count(), f.delivery(t, d.ID))
+		}
+		read(f, nil)
+		if !f.c.attempt(ctx, j) || rcv.count() != 1 || f.delivery(t, d.ID).Status != 200 {
+			t.Errorf("%s read again: sent %d, delivery %+v", name, rcv.count(), f.delivery(t, d.ID))
+		}
 	}
 
 	// A webhook deleted while its delivery waited: nothing is sent, and no
 	// message stays.
-	f = setup(t)
-	rcv = newReceiver(t, 200)
-	w = f.create(t, rcv.URL, "*")
-	d, _ = f.c.Test(ctx, owner, wsID, w.ID)
+	f := setup(t)
+	rcv := newReceiver(t, 200)
+	w := f.create(t, rcv.URL, "*")
+	d, _ := f.c.Test(ctx, owner, wsID, w.ID)
 	f.repo.db.Delete(&model.Webhook{}, w.ID)
 	f.run(t)
 	if rcv.count() != 0 || f.delivery(t, d.ID).Payload != nil {
@@ -311,7 +328,7 @@ func TestSendDescribesWhatWentWrong(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	redirect := newReceiver(t, 302)
 	w := f.create(t, redirect.URL, "*")
-	row := f.webhook(t, w.ID)
+	row := mapper.FromWebhookModelToStoredEntity(f.webhook(t, w.ID))
 	m := message{id: 1, webhookID: w.ID, payload: []byte(`{}`)}
 	if r := f.c.send(ctx, row, m, f.clock.now(), requestTimeout); r.ok || r.status != 302 || !strings.Contains(r.err, "redirects are not followed") {
 		t.Errorf("redirect: %+v", r)
@@ -327,12 +344,12 @@ func TestSendDescribesWhatWentWrong(t *testing.T) {
 		t.Errorf("bad URL: %+v", r)
 	}
 	bad := row
-	bad.Secret = "zz:zz" // not sealed
+	bad.SealedSecret = "zz:zz" // not sealed
 	if r := f.c.send(ctx, bad, m, f.clock.now(), requestTimeout); r.err != "the signing secret could not be read" {
 		t.Errorf("bad seal: %+v", r)
 	}
 	sealed, _ := f.c.seal("whsec_!!")
-	bad.Secret = sealed
+	bad.SealedSecret = sealed
 	if r := f.c.send(ctx, bad, m, f.clock.now(), requestTimeout); r.err != "the signing secret could not be read" {
 		t.Errorf("bad secret: %+v", r)
 	}
@@ -563,16 +580,153 @@ func TestAMessageWaitsInTheDatabaseAlone(t *testing.T) {
 	}
 }
 
+// What cannot be read is read ever less often, and logged once until it is
+// read again.
+func TestUnreadReadsSlowDownAndAreLoggedOnce(t *testing.T) {
+	logged := &bytes.Buffer{}
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	f, ctx := setup(t), context.Background()
+	rcv := newReceiver(t, 500)
+	w := f.create(t, rcv.URL, "*")
+	_, _ = f.c.Test(ctx, owner, wsID, w.ID)
+	j, _ := f.pop(t, 0)
+	zlog.Logger = zerolog.New(logged)
+	said := func() int { return strings.Count(logged.String(), "failed to read a webhook") }
+	fails := func(tier int) {
+		t.Helper()
+		if !f.c.attempt(ctx, j) {
+			t.Fatal("not done with")
+		}
+		r, ok := f.pop(t, tier)
+		if !ok || !r.due.Equal(f.clock.now().Add(tiers[tier])) {
+			t.Fatalf("not on tier %d: %+v, %v", tier, r, ok)
+		}
+		j = r
+	}
+	f.repo.failOn("GetWebhookByID", errDown)
+	for n := 1; n <= soonReads+laterReads+2; n++ {
+		switch {
+		case n > soonReads+laterReads:
+			fails(3)
+		case n > soonReads:
+			fails(2)
+		default:
+			fails(1)
+		}
+	}
+	if said() != 1 {
+		t.Errorf("logged %d times", said())
+	}
+	// Read again, it is sent, and the count starts over.
+	f.repo.failOn("GetWebhookByID", nil)
+	fails(1) // the receiver's 500: the delivery's own first retry
+	f.repo.failOn("GetWebhookByID", errDown)
+	fails(1)
+	if rcv.count() != 1 || j.attempts != 1 || said() != 2 {
+		t.Errorf("sent %d, attempts %d, logged %d times", rcv.count(), j.attempts, said())
+	}
+}
+
+// The sweep ends what can never be read.
+func TestAnUnreadJobEndsWithItsRow(t *testing.T) {
+	logged := &bytes.Buffer{}
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	f, ctx := setup(t), context.Background()
+	rcv := newReceiver(t, 200)
+	w := f.create(t, rcv.URL, "*")
+	_, _ = f.c.Test(ctx, owner, wsID, w.ID)
+	f.repo.failOn("GetWebhookByID", errDown)
+	j, _ := f.pop(t, 0)
+	zlog.Logger = zerolog.New(logged)
+	gone := func() int { return strings.Count(logged.String(), "is gone, never sent") }
+	if !f.c.attempt(ctx, j) || gone() != 0 {
+		t.Fatalf("not done with, or said gone %d times", gone())
+	}
+	j, _ = f.pop(t, 1)
+	if err := f.repo.DeleteWebhookDeliveriesBefore(ctx, f.clock.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	if r, ok := f.pop(t, 1); ok || rcv.count() != 0 || gone() != 1 {
+		t.Errorf("queued again %v %+v, sent %d, said gone %d times", ok, r, rcv.count(), gone())
+	}
+	// One that was never held back by a read is done with without a word.
+	if !f.c.attempt(ctx, j) || gone() != 1 {
+		t.Errorf("said gone %d times", gone())
+	}
+	// One sent before is not said to be never sent.
+	logged.Reset()
+	j.attempts = 1
+	f.repo.failOn("WebhookDeliveryPayload", errDown)
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	j, _ = f.pop(t, 1)
+	f.repo.failOn("WebhookDeliveryPayload", nil)
+	if !f.c.attempt(ctx, j) || gone() != 0 || strings.Count(logged.String(), "is gone, not retried") != 1 {
+		t.Errorf("logged %s", logged)
+	}
+}
+
+// One that carries its message cannot be ended by reading it, so it is by
+// its row: while the row is there it is read again, then dropped.
+func TestAJobThatCarriesItsMessageEndsWithItsRow(t *testing.T) {
+	logged := &bytes.Buffer{}
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	f, ctx := setup(t), context.Background()
+	rcv := newReceiver(t, 200)
+	w := f.create(t, rcv.URL, "*")
+	row := model.WebhookDelivery{ID: 1, WebhookID: w.ID, EventType: codes[TestEventType], CreatedAt: f.clock.now()}
+	if err := f.repo.Repository.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{row}); err != nil {
+		t.Fatal(err)
+	}
+	f.c.push(ctx, 0, job{message: message{id: 1, webhookID: w.ID, payload: []byte(`{"old":1}`)}, due: f.clock.now()})
+	f.repo.failOn("GetWebhookByID", errDown)
+	j, _ := f.pop(t, 0)
+	zlog.Logger = zerolog.New(logged)
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	j, ok := f.pop(t, 1)
+	if !ok || string(j.payload) != `{"old":1}` {
+		t.Fatalf("while its row is there: queued %v %+v", ok, j)
+	}
+	if err := f.repo.DeleteWebhookDeliveriesBefore(ctx, f.clock.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// Not known to be gone, it is kept.
+	f.repo.failOn("HasWebhookDelivery", errDown)
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	if j, ok = f.pop(t, 1); !ok {
+		t.Fatal("dropped without knowing its row is gone")
+	}
+	// The reads are back, and its row is gone all the same: it is not sent.
+	f.repo.failOn("HasWebhookDelivery", nil)
+	f.repo.failOn("GetWebhookByID", nil)
+	if !f.c.attempt(ctx, j) {
+		t.Fatal("not done with")
+	}
+	if r, ok := f.pop(t, 1); ok || rcv.count() != 0 || strings.Count(logged.String(), "is gone, never sent") != 1 {
+		t.Errorf("queued again %v %+v, sent %d, logged %s", ok, r, rcv.count(), logged)
+	}
+	// Nor after a restart, which forgets the failed reads.
+	if !f.c.attempt(ctx, j) || rcv.count() != 0 {
+		t.Errorf("sent %d", rcv.count())
+	}
+}
+
 // Whatever ends a delivery deletes its message.
 func TestAMessageIsDeletedWithItsLastAttempt(t *testing.T) {
 	ctx := context.Background()
 	for name, end := range map[string]func(f fixture, j job){
 		"its attempts used up": func(f fixture, j job) {
-			j.attempts = int16(len(tiers) - 1)
-			f.c.attempt(ctx, j)
-		},
-		"never read": func(f fixture, j job) {
-			f.repo.failOn("WebhookDeliveryPayload", errDown)
 			j.attempts = int16(len(tiers) - 1)
 			f.c.attempt(ctx, j)
 		},
@@ -599,6 +753,11 @@ func TestAJobThatCarriesItsMessageIsSent(t *testing.T) {
 	f := setup(t)
 	rcv := newReceiver(t, 500, 204)
 	w := f.create(t, rcv.URL, "*")
+	// An older server logged the delivery before it queued the job.
+	row := model.WebhookDelivery{ID: 1, WebhookID: w.ID, EventType: codes[TestEventType], CreatedAt: f.clock.now()}
+	if err := f.repo.Repository.CreateWebhookDeliveries(context.Background(), []model.WebhookDelivery{row}); err != nil {
+		t.Fatal(err)
+	}
 	f.c.push(context.Background(), 0, job{message: message{id: 1, webhookID: w.ID, payload: []byte(`{"old":1}`)}, due: f.clock.now()})
 	f.run(t)
 	if rcv.count() != 2 || string(rcv.bodies[1]) != `{"old":1}` {
@@ -744,13 +903,23 @@ func TestASlowEndpointHoldsUpOnlyItsOwnLane(t *testing.T) {
 	}
 	f.c.toLane(ctx, f.firstAttempt(t, b))
 	deadline := time.Now().Add(10 * time.Second)
-	for fast.count() < 1 && time.Now().Before(deadline) {
+	atSlow := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return inFlight
+	}
+	// Released sooner, the slow lane may not have had both attempts out yet.
+	for (fast.count() < 1 || atSlow() < laneSends) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	held := atSlow()
+	close(release)
 	if fast.count() != 1 {
 		t.Fatal("the fast endpoint waited on the slow one")
 	}
-	close(release)
+	if held != laneSends {
+		t.Errorf("%d in flight to the slow endpoint, want %d", held, laneSends)
+	}
 	f.c.Wait()
 	mu.Lock()
 	defer mu.Unlock()
@@ -824,6 +993,33 @@ func TestSweepDeletesOldDeliveriesAndOrphans(t *testing.T) {
 	f.repo.failOn("DeleteWebhookDeliveriesBefore", errDown)
 	f.repo.failOn("QuietWorkspaces", errDown)
 	f.c.sweep(context.Background()) // logs both, and stops at the canceled sleep
+}
+
+// A delivery still to be sent keeps a gone workspace's webhook past the
+// quiet day, until the log's retention ends the delivery.
+func TestAWaitingDeliveryKeepsAGoneWorkspacesWebhook(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://x.io", "*")
+	d, err := f.c.Test(ctx, owner, wsID, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.remove(wsID)
+	f.c.sleep = func(context.Context, time.Duration) bool { return false }
+	hooks := func() (n int64) {
+		f.repo.db.Model(&model.Webhook{}).Count(&n)
+		return n
+	}
+	f.clock.add(disableAfter + time.Hour)
+	f.c.sweep(ctx)
+	if hooks() != 1 || len(f.delivery(t, d.ID).Payload) == 0 {
+		t.Fatalf("with a delivery waiting: %d webhooks", hooks())
+	}
+	f.clock.add(deliveryRetention)
+	f.c.sweep(ctx)
+	if hooks() != 0 {
+		t.Errorf("past retention: %d webhooks", hooks())
+	}
 }
 
 func TestDeleteOrphansRemovesTheWebhooksOfWorkspacesGone(t *testing.T) {

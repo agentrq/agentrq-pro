@@ -8,13 +8,7 @@ import (
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	mapper "github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
-)
-
-const (
-	defaultWebhookDeliveryPage = 25
-	maxWebhookDeliveryPage     = 100
 )
 
 // registerWebhookRoutes adds a workspace's webhooks, and the events one may
@@ -30,12 +24,6 @@ func (h *handler) registerWebhookRoutes(workspaces fiber.Router) {
 	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.webhookAction(h.webhookRotate)).Name("webhook_secret:rotate")
 	workspaces.Post("/:id/webhooks/:webhookId/test", h.testWebhook()).Name("webhook:test")
 	workspaces.Get("/:id/webhooks/:webhookId/deliveries", h.listWebhookDeliveries()).Name("webhook_delivery:list")
-}
-
-// webhookIDs reads the workspace and webhook a request names, 0 for one
-// that is not an id.
-func webhookIDs(c fiber.Ctx) (int64, int64) {
-	return monoflake.IDFromBase62(c.Params("id")).Int64(), monoflake.IDFromBase62(c.Params("webhookId")).Int64()
 }
 
 func webhookError(c fiber.Ctx, err error) error {
@@ -59,7 +47,7 @@ func (h *handler) listWebhookEventTypes() fiber.Handler {
 
 func (h *handler) listWebhooks() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID := monoflake.IDFromBase62(c.Params("id")).Int64()
+		wsID := mapper.FromHTTPRequestToWorkspaceID(c)
 		if wsID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
@@ -76,7 +64,7 @@ func (h *handler) listWebhooks() fiber.Handler {
 
 func (h *handler) createWebhook() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID := monoflake.IDFromBase62(c.Params("id")).Int64()
+		wsID := mapper.FromHTTPRequestToWorkspaceID(c)
 		rq := mapper.FromHTTPRequestToWebhookRequestEntity(c)
 		if wsID == 0 || rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
@@ -96,7 +84,7 @@ func (h *handler) createWebhook() fiber.Handler {
 // the webhook run returns.
 func (h *handler) webhookAction(run func(c fiber.Ctx, wsID, id int64) (entity.Webhook, error)) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID, id := webhookIDs(c)
+		wsID, id := mapper.FromHTTPRequestToWebhookIDs(c)
 		if wsID == 0 || id == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
@@ -141,7 +129,7 @@ func (h *handler) updateWebhook() fiber.Handler {
 
 func (h *handler) deleteWebhook() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID, id := webhookIDs(c)
+		wsID, id := mapper.FromHTTPRequestToWebhookIDs(c)
 		if wsID == 0 || id == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
@@ -156,7 +144,7 @@ func (h *handler) deleteWebhook() fiber.Handler {
 
 func (h *handler) testWebhook() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID, id := webhookIDs(c)
+		wsID, id := mapper.FromHTTPRequestToWebhookIDs(c)
 		if wsID == 0 || id == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
@@ -173,16 +161,11 @@ func (h *handler) testWebhook() fiber.Handler {
 
 func (h *handler) listWebhookDeliveries() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		wsID, id := webhookIDs(c)
-		limit := fiber.Query[int](c, "limit", defaultWebhookDeliveryPage)
-		if wsID == 0 || id == 0 || limit < 1 || limit > maxWebhookDeliveryPage {
+		wsID, id := mapper.FromHTTPRequestToWebhookIDs(c)
+		before, asked, ok := mapper.FromHTTPRequestToDeliveryPage(c)
+		limit, fits := h.webhooks.DeliveryPageLimit(asked)
+		if wsID == 0 || id == 0 || !ok || !fits {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
-		}
-		var before int64
-		if s := c.Query("before"); s != "" {
-			if before = monoflake.IDFromBase62(s).Int64(); before == 0 {
-				return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
-			}
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()

@@ -186,7 +186,7 @@ func TestIssueLinkRepositoryFailures(t *testing.T) {
 		}, func(c Controller) error { _, err := c.AddLink(ctx, linkReq(5, "https://x.io")); return err }},
 		"add, the link": {func(m *MockRepository) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
-			m.EXPECT().AddIssueLink(any, any, any, any, any, any).Return(projectrepo.IssueLinkRow{}, false, errDB)
+			m.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error { _, err := c.AddLink(ctx, linkReq(5, "https://x.io")); return err }},
 		"remove": {func(m *MockRepository) {
 			m.EXPECT().RemoveIssueLink(any, any, any).Return(errDB)

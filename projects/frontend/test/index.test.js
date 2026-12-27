@@ -36,7 +36,12 @@ describe('the projects add-on', () => {
   })
 
   it('says on its config block that it needs Teams on', () => {
-    expect(adminConfig.help.projects).toContain('Projects need Teams: turn Teams on too.')
+    expect(adminConfig.help.projects.help).toContain('Projects need Teams: turn Teams on too.')
+  })
+
+  it('names the unit of every cap, and says in the field that 0 is none', () => {
+    const caps = adminConfig.sections.projects.sections.flatMap((s) => s.keys)
+    for (const key of caps) expect(adminConfig.help[`projects.${key}`], key).toMatchObject({ unit: expect.any(String), empty: expect.stringMatching(/^No (cap|limit)$/) })
   })
 
   it('has a team\'s projects, one project and one issue as team pages, loaded when opened', async () => {

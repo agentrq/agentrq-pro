@@ -77,7 +77,7 @@ that start. To run an older image again, follow its
 within a minute. The admin console is at `https://app.example.com/admin/login`:
 sign in with `ROOT_ACCESS_TOKEN` from `/srv/agentrq-rp-pro/deploy/secrets.env`.
 To let people sign in with Google, GitHub or your own provider, turn on
-**Authn** there, on the config page, and restart (see
+**Sign-in** there, on the config page, and restart (see
 [Sign-in](../authn/README.md)).
 
 Run setup.sh again to change an answer. Your earlier answers and the
@@ -104,6 +104,13 @@ moves every account, so back up the database first and read the
 ```sh
 sudo ./setup.sh --yes --no-upgrade --sign-in yes
 ```
+
+## Several containers
+
+setup.sh runs one agentrq-rp-pro per server. To run several containers of it
+on one database, so that an update or a failed one does not stop the service,
+use the [AWS templates](aws/README.md), or follow agentrq-rp's README ("Several
+containers on one database").
 
 ## A hot standby
 

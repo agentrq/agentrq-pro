@@ -13,7 +13,7 @@ import (
 	"context"
 	"time"
 
-	"gorm.io/gorm"
+	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -27,7 +27,6 @@ import (
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamskill"
 	"github.com/agentrq/agentrq-pro/teams/teamview"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // AddOn is the add-on as it registers. Its team skills' files are kept like
@@ -72,7 +71,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	// Teams' changes run the hooks other add-ons added to Teams' own list
 	// (AddHooks).
-	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser))
+	store := teamrepo.New(teamrepo.OnContext(h.DB), hookDeps(h.LockUser))
 	live := teamlive.Live{Live: h.Live, Listening: h.Listening, AnyListening: h.AnyListening, LiveTask: h.LiveTask, Users: h.Users}
 	reads := hostReads{h}
 	skills := teamskill.New(teamskill.Params{

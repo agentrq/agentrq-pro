@@ -17,11 +17,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // tiers are the delays before each attempt, as Standard Webhooks suggests,
@@ -100,9 +102,6 @@ type job struct {
 	attempts int16
 	due      time.Time
 }
-
-// errTooLarge is a message over maxPayload, which is never queued.
-var errTooLarge = errors.New("the message is larger than a delivery may be")
 
 // encode is a job as its queue and its held file keep it.
 func (j job) encode() ([]byte, error) {
@@ -338,16 +337,47 @@ func (c *controller) drain(ctx context.Context, webhookID int64) {
 	}
 }
 
-// retry queues a job's next attempt, if it has one left, and otherwise
-// says it was never answered. It reports false when the attempt could not
-// be queued: the job is then kept held, for the next start.
+// retry queues a job's next attempt, which its caller has seen it has. It
+// reports false when the attempt could not be queued: the job is then kept
+// held, for the next start.
 func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 	next := j.attempts + 1
-	if int(next) >= len(tiers) {
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
-		return true
-	}
 	return c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
+}
+
+// A delivery that cannot be read is read again 5s later for about the first
+// minute, then every 5 minutes for about an hour, then every 30 minutes.
+const soonReads, laterReads = 12, 12
+
+// unsent queues a job whose delivery or webhook could not be read, for the
+// failed-th time in a row: nothing was sent this time, so it keeps the
+// attempts it has, and is read again for as long as its row is there. Only
+// the first failure is logged. It reports whether the job is done with, as
+// attempt does.
+func (c *controller) unsent(ctx context.Context, j job, failed int, err error, what string) bool {
+	if failed == 1 {
+		zlog.Error().Err(err).Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read " + what)
+	}
+	c.unread.Store(j.id, failed)
+	tier := 1
+	switch {
+	case failed > soonReads+laterReads:
+		tier = 3
+	case failed > soonReads:
+		tier = 2
+	}
+	return c.push(ctx, tier, job{message: j.message, attempts: j.attempts, due: c.now().Add(tiers[tier])})
+}
+
+// gone says that a job held back by failed reads ends, its row no longer
+// there.
+func gone(j job) {
+	end := "never sent"
+	if j.attempts > 0 {
+		end = "not retried"
+	}
+	zlog.Warn().Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).
+		Msg("[webhook] a delivery that could not be read is gone, " + end + ": its log entry was removed, or its webhook deleted")
 }
 
 // attempt makes one attempt of a delivery, and queues the next if it failed
@@ -355,39 +385,54 @@ func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 // held, when its next attempt could not be queued.
 func (c *controller) attempt(ctx context.Context, j job) bool {
 	ctx = context.WithoutCancel(ctx)
-	w, err := c.repo.GetWebhookByID(ctx, j.webhookID)
+	// Forgotten here, and kept by unsent if a read fails once more.
+	failed := 1
+	if before, ok := c.unread.LoadAndDelete(j.id); ok {
+		failed += before.(int)
+	}
+	// The delivery first: once its row is swept, a job ends here, unsent, even
+	// if its webhook can never be read. A job that carries its message asks
+	// only whether the row is there.
+	m := j.message
+	var kept bool
+	var err error
+	if len(m.payload) == 0 {
+		m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id)
+		kept = len(m.payload) > 0
+	} else {
+		kept, err = c.repo.HasWebhookDelivery(ctx, j.id)
+	}
+	if err != nil {
+		return c.unsent(ctx, j, failed, err, "a delivery")
+	}
+	if !kept {
+		// Done already, or deleted. After failed reads, say it ends.
+		if failed > 1 {
+			gone(j)
+		}
+		return true
+	}
+	w, err := c.stored(c.repo.GetWebhookByID(ctx, j.webhookID))
 	if isNotFound(err) {
 		// Deleted, with its log, unless this was logged just behind that.
 		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
 		return true
 	}
 	if err != nil {
-		zlog.Error().Err(err).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read a webhook")
-		return c.retry(ctx, j, c.now())
+		return c.unsent(ctx, j, failed, err, "a webhook")
 	}
 	if !w.Enabled {
 		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped, true)
 		return true
 	}
-	m := j.message
-	if len(m.payload) == 0 {
-		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
-			zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read a delivery")
-			return c.retry(ctx, j, c.now())
-		}
-		if len(m.payload) == 0 {
-			return true // done already, or deleted
-		}
-	}
 	resets, err := c.resets(ctx)
 	if err != nil {
-		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read the workspace id resets")
-		return c.retry(ctx, j, c.now())
+		return c.unsent(ctx, j, failed, err, "the workspace id resets")
 	}
 	m.payload = withIDsNow(m.payload, w.UserID, resets)
 	at := c.now()
 	res := c.send(ctx, w, m, at, requestTimeout)
-	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap))
+	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap), DisabledFailing)
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to record an attempt")
 	}
@@ -437,7 +482,7 @@ type result struct {
 }
 
 // send POSTs a message, signed, to a webhook.
-func (c *controller) send(ctx context.Context, w model.Webhook, m message, at time.Time, timeout time.Duration) result {
+func (c *controller) send(ctx context.Context, w entity.StoredWebhook, m message, at time.Time, timeout time.Duration) result {
 	secrets, err := c.secrets(w)
 	if err != nil {
 		return result{err: "the signing secret could not be read"}
@@ -522,10 +567,11 @@ func (c *controller) sweep(ctx context.Context) {
 }
 
 // deleteOrphans removes the webhooks of workspaces that are gone, with their
-// logs, once they have had no delivery for as long as a delivery is retried:
-// one still being retried needs its webhook. A workspace's delete leaves its
-// webhooks, so they are sent the workspace.deleted event. One that is gone
-// because its id was reset is moved instead.
+// logs, once they have had no delivery for a day and have none waiting to be
+// sent: one still being retried needs its webhook. The sweep deletes a
+// delivery after deliveryRetention, so none waits longer. A workspace's
+// delete leaves its webhooks, so they are sent the workspace.deleted event.
+// One that is gone because its id was reset is moved instead.
 func (c *controller) deleteOrphans(ctx context.Context) error {
 	ids, err := c.repo.QuietWorkspaces(ctx, c.now().Add(-disableAfter))
 	if err != nil {
@@ -560,6 +606,6 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 }
 
 // count is the add-on's telemetry: an action on a webhook.
-func (c *controller) count(ctx context.Context, action string, w model.Webhook, actor string) {
+func (c *controller) count(ctx context.Context, action string, w entity.StoredWebhook, actor string) {
 	c.host.Count(ctx, addon.Count{Action: action, UserID: w.UserID, WorkspaceID: w.WorkspaceID, Actor: actor})
 }

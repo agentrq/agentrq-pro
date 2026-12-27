@@ -20,10 +20,10 @@ import (
 // Named Project… so CI runs them on Postgres too.
 
 // trigger saves a trigger of user's on event 42 into a project, as
-// AgentRQ saves one: the add-on's check, then the row.
+// AgentRQ saves one once the add-on's check passed.
 func (g issueRig) trigger(t *testing.T, user, project int64) (coremodel.EventTrigger, error) {
 	t.Helper()
-	return g.r.CreateEventTrigger(context.Background(), g.r.Repository, coremodel.EventTrigger{ID: testIDs(), EventID: 42, UserID: user,
+	return g.r.CreateEventTrigger(context.Background(), coremodel.EventTrigger{ID: testIDs(), EventID: 42, UserID: user,
 		TargetKind: coremodel.TriggerKind, TargetID: project, Title: "t", CreatedAt: teamT0, UpdatedAt: teamT0})
 }
 
@@ -41,7 +41,7 @@ func (g issueRig) mustTrigger(t *testing.T, user, project int64) coremodel.Event
 // never touches.
 func (g issueRig) workspaceTrigger(t *testing.T, user, workspace int64) coremodel.EventTrigger {
 	t.Helper()
-	tr, err := g.r.CreateEventTrigger(context.Background(), g.r.Repository, coremodel.EventTrigger{ID: testIDs(), EventID: 42, UserID: user,
+	tr, err := g.r.CreateEventTrigger(context.Background(), coremodel.EventTrigger{ID: testIDs(), EventID: 42, UserID: user,
 		WorkspaceID: workspace, Title: "t", CreatedAt: teamT0, UpdatedAt: teamT0})
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +72,9 @@ func sameIDs(got []int64, want ...int64) bool {
 	return true
 }
 
-func TestProjectEventTriggerIsCheckedForAMemberOfAnOpenProject(t *testing.T) {
+func TestProjectTriggerProjectIsItsTeamAndStatus(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
 		archived := newProject(t, g.r, "Old", projectmodel.ProjectStatusArchived)
 
 		tr := g.mustTrigger(t, pjAlice, g.p.ID)
@@ -81,22 +82,11 @@ func TestProjectEventTriggerIsCheckedForAMemberOfAnOpenProject(t *testing.T) {
 		if err := g.db.First(&row, tr.ID).Error; err != nil || row.TargetID != g.p.ID || row.TargetKind != "project" {
 			t.Fatalf("saved %+v, %v", row, err)
 		}
-		if _, err := g.trigger(t, pjCarol, g.p.ID); !errors.Is(err, coredb.ErrNotFound) {
-			t.Errorf("someone outside the team: %v", err)
+		if p, err := g.r.TriggerProject(ctx, archived.ID); err != nil || p.ID != archived.ID || p.TeamID != 1 || p.Status != projectmodel.ProjectStatusArchived {
+			t.Errorf("an archived project: %+v, %v", p, err)
 		}
-		if _, err := g.trigger(t, pjAlice, 999); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := g.r.TriggerProject(ctx, 999); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a project that is gone: %v", err)
-		}
-		if _, err := g.trigger(t, pjAlice, archived.ID); !errors.Is(err, ErrProjectArchived) {
-			t.Errorf("an archived project: %v", err)
-		}
-		// The team's row gone under a project that names it.
-		orphan := projectmodel.Project{ID: testIDs(), TeamID: 77, Name: "orphan", Status: projectmodel.ProjectStatusOngoing}
-		if err := g.db.Create(&orphan).Error; err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.trigger(t, pjAlice, orphan.ID); !errors.Is(err, coredb.ErrNotFound) {
-			t.Errorf("a project whose team is gone: %v", err)
 		}
 	})
 }
@@ -109,7 +99,7 @@ func TestProjectEventTriggersGoWithTheirProjectAndTheirOwner(t *testing.T) {
 		alicesQ := g.mustTrigger(t, pjAlice, q.ID)
 		bobsP := g.mustTrigger(t, pjBob, g.p.ID)
 		bobsWorkspace := g.workspaceTrigger(t, pjBob, pjBobs)
-		ops, _, err := g.r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "Ops", NameKey: "ops",
+		ops, _, err := storeProject(ctx, g.r, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "Ops", NameKey: "ops",
 			Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjCarol, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 100, 0)
 		if err != nil {
 			t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // The issue page says an event trigger created the issue: the view names
@@ -20,5 +21,13 @@ func TestIssueNamesTheTriggerThatCreatedIt(t *testing.T) {
 	}
 	if got := FromIssueEntityToView(projectentity.Issue{ID: 1}).TriggerID; got != "" {
 		t.Fatalf("triggerId = %q, want none", got)
+	}
+}
+
+func TestFromTriggerToTriggeredIssueRequestEntity(t *testing.T) {
+	got := FromTriggerToTriggeredIssueRequestEntity(addon.Trigger{ID: 1, UserID: 2, EventID: 3, TargetID: 4}, "title", "body")
+	want := projectentity.TriggeredIssueRequest{UserID: 2, ProjectID: 4, TriggerID: 3, EventTriggerID: 1, Title: "title", Description: "body"}
+	if got != want {
+		t.Errorf("got %+v", got)
 	}
 }

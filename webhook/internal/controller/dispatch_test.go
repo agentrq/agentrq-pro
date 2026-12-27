@@ -8,13 +8,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // queued returns the payloads of the jobs on the first tier, by webhook.
@@ -253,5 +255,38 @@ func TestLoopbackHosts(t *testing.T) {
 		if got := isLoopbackHost(host); got != want {
 			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
 		}
+	}
+}
+
+// The server recovers no goroutine of an add-on's: a panic while an event is
+// queued drops that event, and the next is queued.
+func TestAPanicWhileAnEventIsQueuedEndsOnlyThat(t *testing.T) {
+	f := setup(t)
+	f.host.set(func(h *host) { h.snapEmpty = true })
+	w := f.create(t, "https://a.io", "task.created")
+	next, asked := f.c.host.NextID, make(chan struct{}, 1)
+	var once sync.Once
+	f.c.host.NextID = func() int64 {
+		once.Do(func() {
+			asked <- struct{}{}
+			panic("no ids now")
+		})
+		return next()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := f.c.subscribe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.host.events <- addon.Event{Type: "task.created", WorkspaceID: wsID}
+	<-asked
+	f.host.events <- addon.Event{Type: "task.created", WorkspaceID: wsID}
+	var got map[int64]map[string]any
+	for deadline := time.Now().Add(5 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		got = f.queued(t)
+	}
+	cancel()
+	f.c.Wait()
+	if got[w.ID]["type"] != "task.created" {
+		t.Errorf("queued %v", got)
 	}
 }

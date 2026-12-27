@@ -15,6 +15,49 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
+// FromStringToID reads an id as the routes and tools write one, 0 for text
+// that is not one.
+func FromStringToID(s string) int64 { return monoflake.IDFromBase62(s).Int64() }
+
+// FromHTTPRequestToWorkspaceID reads the workspace a request names, 0 for
+// one that is not an id.
+func FromHTTPRequestToWorkspaceID(c fiber.Ctx) int64 {
+	return FromStringToID(c.Params("id"))
+}
+
+// FromHTTPRequestToWebhookIDs reads the workspace and webhook a request
+// names, 0 for one that is not an id.
+func FromHTTPRequestToWebhookIDs(c fiber.Ctx) (workspaceID, id int64) {
+	return FromHTTPRequestToWorkspaceID(c), FromStringToID(c.Params("webhookId"))
+}
+
+// FromHTTPRequestToDeliveryPage reads which page of a webhook's log a request
+// asks for: as many deliveries as asked, nil when it names no limit (an
+// unreadable one reads as the default), older than before, 0 for the newest.
+// ok is false for a before that is no id.
+func FromHTTPRequestToDeliveryPage(c fiber.Ctx) (before int64, asked *int, ok bool) {
+	if c.Query("limit") != "" {
+		n := fiber.Query[int](c, "limit", entity.DefaultDeliveryPage)
+		asked = &n
+	}
+	if s := c.Query("before"); s != "" {
+		if before = FromStringToID(s); before == 0 {
+			return 0, nil, false
+		}
+	}
+	return before, asked, true
+}
+
+// FromToolToWebhookRequestEntity is a create from the tool's fields: the
+// URL and events always, a description only when one is given.
+func FromToolToWebhookRequestEntity(url, description string, events []string, enabled *bool) entity.WebhookRequest {
+	rq := entity.WebhookRequest{URL: &url, Events: &events, Enabled: enabled}
+	if description != "" {
+		rq.Description = &description
+	}
+	return rq
+}
+
 // FromHTTPRequestToWebhookRequestEntity reads a webhook's create or change,
 // or nil when the body is not one.
 func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {

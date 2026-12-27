@@ -6,14 +6,17 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 )
 
 const (
@@ -177,9 +180,7 @@ func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		if !w.Enabled {
 			continue
 		}
-		var list []string
-		_ = json.Unmarshal([]byte(w.Events), &list) // written by apply, a JSON list
-		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(list)})
+		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(mapper.FromWebhookModelToEntity(w).Events)})
 	}
 	return e, nil
 }
@@ -195,10 +196,13 @@ func (c *controller) subscribe(ctx context.Context) error {
 		go func() {
 			defer c.wg.Done()
 			for ev := range events {
-				if err := c.dispatch(ctx, ev); err != nil {
-					zlog.Error().Err(err).Str("event", ev.Type).Int64("workspaceID", ev.WorkspaceID).
-						Msg("[webhook] failed to queue an event")
-				}
+				func() {
+					defer recovered.Log(fmt.Sprintf("webhook: queueing the deliveries of %s in workspace %d", ev.Type, ev.WorkspaceID))
+					if err := c.dispatch(ctx, ev); err != nil {
+						zlog.Error().Err(err).Str("event", ev.Type).Int64("workspaceID", ev.WorkspaceID).
+							Msg("[webhook] failed to queue an event")
+					}
+				}()
 			}
 		}()
 	}

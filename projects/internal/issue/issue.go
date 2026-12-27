@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq-pro/internal/people"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 
 	"github.com/mustafaturan/monoflake"
@@ -99,7 +100,15 @@ type Repository interface {
 	UnlinkIssueTask(ctx context.Context, ch projectrepo.IssueChange, taskID int64) error
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (projectrepo.TeamWorkspaceRow, error)
 	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]projectrepo.IssueLinkRow, error)
-	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (projectrepo.IssueLinkRow, bool, error)
+	Transaction(ctx context.Context, steps func(projectrepo.Repository) error) error
+	LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error)
+	LockIssue(ctx context.Context, issueID int64) (projectmodel.Issue, error)
+	GetIssueLinkByKey(ctx context.Context, issueID, keyHash int64) (projectmodel.IssueLink, error)
+	RestoreIssueLink(ctx context.Context, l projectmodel.IssueLink) error
+	CountIssueLinks(ctx context.Context, issueID int64) (int64, error)
+	CreateIssueLink(ctx context.Context, l projectmodel.IssueLink) (projectmodel.IssueLink, error)
+	LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error
+	GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (projectrepo.IssueLinkRow, error)
 	RemoveIssueLink(ctx context.Context, ch projectrepo.IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID int64) error
@@ -124,12 +133,7 @@ type Limiter interface {
 }
 
 // Caps are the admin's settings that issues meet: each cap's 0 is no cap.
-type Caps struct {
-	MaxIssuesPerProject     int
-	MaxWorkspacesPerProject int
-	MaxLinksPerIssue        int
-	MaxBlockersPerIssue     int
-}
+type Caps = projectconfig.IssueCapSettings
 
 // Params are a controller's dependencies.
 type Params struct {
@@ -899,7 +903,7 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 	l.ByWorkspaceID = c.caller(ctx).WorkspaceID
 	share := teammodel.PanoDocShare{ID: c.nextID(), CreatedAt: now}
 	act := teammodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
-	row, _, err := c.repo.AddIssueLink(ctx, l, int64(c.caps.MaxLinksPerIssue), share, act, now)
+	row, err := c.addLink(ctx, l, share, act, now)
 	if err != nil {
 		return projectentity.IssueLink{}, fromRepo(err, "")
 	}
@@ -908,6 +912,67 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 	// The link is stored: without a name rather than as one that failed.
 	_ = c.users.Name(ctx, linkPeople(links))
 	return issueLinkEntity(links[0]), nil
+}
+
+// addLink adds a link to a team's issue as a member, l.AddedByUserID, unless
+// the issue shows it already. A link removed before is shown again, as
+// theirs; a new one counts toward the cap (0 is none), under the issue's
+// lock. A Pano doc is linked as on a project: their own is shared with the
+// team in the same change (shareAct), anyone else's must be shared already.
+// A history row records it.
+func (c *controller) addLink(ctx context.Context, l projectmodel.IssueLink, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out projectrepo.IssueLinkRow, err error) {
+	err = c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		if l.Kind == projectmodel.LinkKindPano {
+			title, _, err := tx.LinkPanoDoc(ctx, l.TeamID, l.AddedByUserID, l.TargetID, now, share, shareAct)
+			if err != nil {
+				return err
+			}
+			if l.Title == "" {
+				l.Title = title
+			}
+		} else if _, err := tx.GetTeamMember(ctx, l.TeamID, l.AddedByUserID); err != nil {
+			return err
+		}
+		iss, err := tx.LockIssue(ctx, l.IssueID)
+		if err != nil {
+			return err
+		}
+		if iss.TeamID != l.TeamID {
+			return coredb.ErrNotFound
+		}
+		old, err := tx.GetIssueLinkByKey(ctx, l.IssueID, l.KeyHash)
+		switch {
+		case err == nil && old.RemovedAt == nil:
+			return projectrepo.ErrIssueLinkExists
+		case err == nil:
+			l.ID, l.Source = old.ID, projectmodel.IssueLinkSourceManual
+			if err := tx.RestoreIssueLink(ctx, l); err != nil {
+				return err
+			}
+		case !errors.Is(err, coredb.ErrNotFound):
+			return err
+		default:
+			if max := int64(c.caps.MaxLinksPerIssue); max > 0 {
+				n, err := tx.CountIssueLinks(ctx, l.IssueID)
+				if err != nil {
+					return err
+				}
+				if n >= max {
+					return &projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueLinks, Limit: max}
+				}
+			}
+			l.Source, l.CreatedAt = projectmodel.IssueLinkSourceManual, now
+			if l, err = tx.CreateIssueLink(ctx, l); err != nil {
+				return err
+			}
+		}
+		if err := tx.LogIssueLinkAdded(ctx, iss, l, now); err != nil {
+			return err
+		}
+		out, err = tx.GetIssueLinkRow(ctx, l.ID, now)
+		return err
+	})
+	return out, err
 }
 
 func (c *controller) RemoveLink(ctx context.Context, ref projectentity.IssueRef) error {

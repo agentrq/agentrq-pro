@@ -15,10 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
 	"github.com/mustafaturan/fq"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 )
 
 func openQueueIn(place string) (fq.FileQueue, error) {

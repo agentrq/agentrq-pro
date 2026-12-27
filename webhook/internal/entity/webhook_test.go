@@ -11,3 +11,9 @@ func TestAWebhookErrorSaysWhy(t *testing.T) {
 		t.Errorf("Error() = %q", e.Error())
 	}
 }
+
+func TestAnErrorReadsAsItsText(t *testing.T) {
+	if got := ErrConflict.Error(); got != string(ErrConflict) {
+		t.Errorf("Error() = %q", got)
+	}
+}
