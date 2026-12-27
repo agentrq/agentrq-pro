@@ -520,7 +520,7 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Pro
 	if err := c.withMilestoneIssues(ctx, r.ID, out.Milestones); err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
-	links, err := c.repo.ListProjectLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx).WorkspaceID), c.now())
+	links, err := c.repo.ListProjectLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx)), c.now())
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
@@ -1123,7 +1123,7 @@ func (c *controller) addLink(ctx context.Context, l projectmodel.ProjectLink, sh
 				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectLinks, Limit: max}
 			}
 		}
-		out, err = tx.AddProjectLink(ctx, l, reach.LinkReader(l.UserID, l.ByWorkspaceID), now)
+		out, err = tx.AddProjectLink(ctx, l, reach.LinkReader(l.UserID, c.caller(ctx)), now)
 		return err
 	})
 	return out, err

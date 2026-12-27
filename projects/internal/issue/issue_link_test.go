@@ -130,7 +130,7 @@ func TestIssueLinksAtEveryOwnOrigin(t *testing.T) {
 }
 
 // A linked task in a workspace the team may not read is named to its owner,
-// not to a teammate, nor to an agent of one of the owner's workspaces.
+// not to a teammate, nor to an agent of the owner's, the supervisor included.
 func TestIssueTaskLinkIsNamedToItsOwner(t *testing.T) {
 	const unshared = 7700
 	f := newFixture(t)
@@ -148,11 +148,12 @@ func TestIssueTaskLinkIsNamedToItsOwner(t *testing.T) {
 		t.Errorf("added: %q, %v", link.Title, err)
 	}
 	agent := withCaller(f.ctx, addon.Caller{Origin: "mcp", WorkspaceID: backend})
+	supervisor := withCaller(f.ctx, addon.Caller{Origin: "mcp"})
 	for name, tc := range map[string]struct {
 		ctx  context.Context
 		user int64
 		want string
-	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}} {
+	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}, "her supervisor": {supervisor, alice, id}} {
 		at := ref
 		at.UserID = tc.user
 		d, err := f.c.GetIssue(tc.ctx, at)

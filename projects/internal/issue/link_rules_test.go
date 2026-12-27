@@ -132,7 +132,7 @@ func TestAnIssueLinkIsDecidedUnderTheIssuesLock(t *testing.T) {
 		r := NewMockRepository(gomock.NewController(t))
 		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
-		ctrl := &controller{repo: r, caps: caps()}
+		ctrl := &controller{repo: r, caller: caller, caps: caps()}
 		ctrl.caps.MaxLinksPerIssue = c.cap
 		l := projectmodel.IssueLink{ID: 9, TeamID: 1, IssueID: 5, Kind: projectmodel.LinkKindExternal}
 		if c.doc {

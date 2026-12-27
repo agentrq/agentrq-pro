@@ -543,7 +543,7 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Iss
 	if err != nil {
 		return projectentity.IssueDetail{}, err
 	}
-	links, err := c.repo.ListIssueLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx).WorkspaceID), c.now())
+	links, err := c.repo.ListIssueLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx)), c.now())
 	if err != nil {
 		return projectentity.IssueDetail{}, err
 	}
@@ -779,7 +779,7 @@ func (c *controller) ListHistory(ctx context.Context, ref projectentity.IssueRef
 		return projectentity.IssueActivityPage{}, err
 	}
 	limit := pageLimit(ref.Limit)
-	rows, err := c.repo.ListIssueActivities(ctx, r.ID, reach.LinkReader(ref.UserID, c.caller(ctx).WorkspaceID), limit+1, ref.Cursor)
+	rows, err := c.repo.ListIssueActivities(ctx, r.ID, reach.LinkReader(ref.UserID, c.caller(ctx)), limit+1, ref.Cursor)
 	if err != nil {
 		return projectentity.IssueActivityPage{}, err
 	}
@@ -970,7 +970,7 @@ func (c *controller) addLink(ctx context.Context, l projectmodel.IssueLink, shar
 		if err := tx.LogIssueLinkAdded(ctx, iss, l, now); err != nil {
 			return err
 		}
-		out, err = tx.GetIssueLinkRow(ctx, l.ID, reach.LinkReader(l.AddedByUserID, l.ByWorkspaceID), now)
+		out, err = tx.GetIssueLinkRow(ctx, l.ID, reach.LinkReader(l.AddedByUserID, c.caller(ctx)), now)
 		return err
 	})
 	return out, err

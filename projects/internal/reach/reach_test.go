@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 var errDown = errors.New("down")
@@ -401,11 +402,18 @@ func TestAWorkspacesIssue(t *testing.T) {
 	}
 }
 
-func TestLinkReaderIsThePersonNeverTheAgent(t *testing.T) {
-	if got := LinkReader(7, 0); got != 7 {
-		t.Errorf("a person: %d, want 7", got)
-	}
-	if got := LinkReader(7, 100); got != 0 {
-		t.Errorf("an agent: %d, want 0", got)
+func TestLinkReaderIsThePersonNeverAnAgent(t *testing.T) {
+	for name, c := range map[string]struct {
+		caller addon.Caller
+		want   int64
+	}{
+		"a person":                       {addon.Caller{Origin: "api"}, 7},
+		"a workspace's agent":            {addon.Caller{Origin: "mcp", WorkspaceID: 100}, 0},
+		"a supervisor with no workspace": {addon.Caller{Origin: "mcp"}, 0},
+		"a workspace alone":              {addon.Caller{WorkspaceID: 100}, 0},
+	} {
+		if got := LinkReader(7, c.caller); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // WorkspaceRepository is where a workspace's teams, their keys and a task's
@@ -403,12 +404,12 @@ func (w *Workspace) IssueProject(ctx context.Context, call projectentity.AgentCa
 }
 
 // LinkReader is who the titles of an issue's or a project's linked tasks are
-// read for, when userID, or the agent of their workspace workspaceID, asks:
-// the user, who reads their own tasks besides the team's, or 0, the team
-// alone, for the agent. An agent is not handed the titles of its owner's
-// other workspaces.
-func LinkReader(userID, workspaceID int64) int64 {
-	if workspaceID != 0 {
+// read for, when caller asks as userID: the user, who reads their own tasks
+// besides the team's, or 0, the team alone, for an agent, a supervisor's too,
+// which may have no workspace. An agent is not handed the titles of tasks its
+// owner holds back from the team.
+func LinkReader(userID int64, caller addon.Caller) int64 {
+	if caller.FromAgent() || caller.WorkspaceID != 0 {
 		return 0
 	}
 	return userID

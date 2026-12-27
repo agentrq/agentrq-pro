@@ -174,9 +174,12 @@ func (h hooks) dropping(tx *gorm.DB, teamID int64, fn func(tx *gorm.DB) error) e
 	return nil
 }
 
-// deleteTaskLinks deletes issues' links naming the tasks: links to tasks
-// that are gone.
+// deleteTaskLinks deletes issues' and projects' links naming the tasks: links
+// to tasks that are gone.
 func deleteTaskLinks(tx *gorm.DB, taskIDs any) error {
+	if err := tx.Where("target_id <> 0 AND kind = ? AND target_id IN (?)", projectmodel.LinkKindTask, taskIDs).Delete(&projectmodel.ProjectLink{}).Error; err != nil {
+		return err
+	}
 	return tx.Where("target_id <> 0 AND kind = ? AND target_id IN (?)", projectmodel.LinkKindTask, taskIDs).Delete(&projectmodel.IssueLink{}).Error
 }
 

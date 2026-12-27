@@ -811,7 +811,7 @@ func TestProjectTaskLinkShowsItsTitle(t *testing.T) {
 }
 
 // A linked task in a workspace the team may not read is named to its owner,
-// not to a teammate, nor to an agent of one of the owner's workspaces.
+// not to a teammate, nor to an agent of the owner's, the supervisor included.
 func TestProjectTaskLinkIsNamedToItsOwner(t *testing.T) {
 	const unshared = 7700
 	f := newFixture(t)
@@ -829,11 +829,12 @@ func TestProjectTaskLinkIsNamedToItsOwner(t *testing.T) {
 		t.Errorf("added: %q, %v", link.Title, err)
 	}
 	agent := withCaller(f.ctx, addon.Caller{Origin: "mcp", WorkspaceID: backend})
+	supervisor := withCaller(f.ctx, addon.Caller{Origin: "mcp"})
 	for name, tc := range map[string]struct {
 		ctx  context.Context
 		user int64
 		want string
-	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}} {
+	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}, "her supervisor": {supervisor, alice, id}} {
 		at := ref
 		at.UserID = tc.user
 		d, err := f.c.GetProject(tc.ctx, at)
@@ -1167,7 +1168,7 @@ func TestALinkIsCountedUnderTheProjectsLock(t *testing.T) {
 		r := NewMockRepository(gomock.NewController(t))
 		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
-		ctrl := &controller{repo: r, caps: Caps{MaxLinksPerProject: c.cap}}
+		ctrl := &controller{repo: r, caller: caller, caps: Caps{MaxLinksPerProject: c.cap}}
 		l := projectmodel.ProjectLink{TeamID: 1, ProjectID: 5, Kind: projectmodel.LinkKindExternal}
 		if c.doc {
 			l.Kind = projectmodel.LinkKindPano

@@ -1514,6 +1514,13 @@ func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
 				t.Errorf("listed to %d: %+v, %v; want %q", reader, rows, err, want)
 			}
 		}
+		// A deleted task takes its link with it, and no other.
+		if err := r.DeleteTask(ctx, pjFork, links["fork"].TargetID, pjAlice); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := r.ListProjectLinks(ctx, p.ID, pjAlice, teamT0); err != nil || len(rows) != 1 || rows[0].Title != "hidden" {
+			t.Errorf("after the delete, listed %+v, %v", rows, err)
+		}
 	})
 }
 
