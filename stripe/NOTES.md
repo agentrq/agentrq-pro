@@ -65,7 +65,9 @@
   (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
   two servers could each give out a page.
 - **`checkout_plan_id` stays until Stripe was read after the page was over**:
-  until then somebody may have paid that no row tells of. So its plan is not
+  until then somebody may have paid that no row tells of. Archiving does not
+  close an open page: tried in the sandbox, it was paid with its product, its
+  price or both archived, and the subscription ran. So its plan is not
   deleted, and a customer of another live account is not replaced.
 - **An unfinished subscription is ended by voiding its invoice, not by
   cancelling it**: Stripe refuses that once it is paid, and cancels one that
@@ -176,3 +178,8 @@
   "Default" there**: the subscription has its own, which a checkout sets. With
   Managed Payments the API may not change it, only the customer, at the plan in
   the portal. So the page says how (`ANOTHER_CARD`).
+- **What was unsure on the Billing page stays so until Stripe has answered**
+  (`fresh`), and `changing` says it in every other window: offered again too
+  early, a change could be made twice.
+- **A change is taken back by what was shown of it** (`waits`): an older page
+  would otherwise drop one that was planned since.
