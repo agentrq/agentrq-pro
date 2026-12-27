@@ -27,7 +27,7 @@ func TestSetUp(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "webhook.env")
 	run := func(file string, replace bool) (string, error) {
 		var out bytes.Buffer
-		err := SetUp(t.Context(), &out, "https://app.example", file, replace)
+		err := SetUp(t.Context(), nil, &out, SetUpParams{Server: "https://app.example", File: file, Replace: replace})
 		if said := out.String(); strings.Contains(said, "whsec_") || strings.Contains(said, stripetest.Key) {
 			t.Errorf("a secret is shown: %s", said)
 		}
@@ -81,5 +81,29 @@ func TestSetUp(t *testing.T) {
 	t.Setenv(keyEnv, "sk_live_1")
 	if _, err := run(file+"2", true); !errors.Is(err, service.ErrLiveKey) {
 		t.Errorf("a live key: %v", err)
+	}
+	t.Setenv(keyEnv, "")
+	if _, err := run(file+"2", true); !errors.Is(err, service.ErrNoKey) {
+		t.Errorf("no key: %v", err)
+	}
+	// A live one is set up after a yes, which this Stripe has no key for.
+	asked := len(pretended.Endpoints())
+	for _, tc := range []struct{ key, says, want string }{
+		{"sk_live_1", "yes\n", "ask Stripe"}, {"rk_live_1", "yes", "ask Stripe"},
+		{"sk_live_1", "y\n", "nothing was done"}, {"sk_live_1", "", "nothing was done"},
+		{stripetest.Key, "yes\n", "is a sandbox's"},
+	} {
+		t.Setenv(keyEnv, tc.key)
+		var out bytes.Buffer
+		err := SetUp(t.Context(), strings.NewReader(tc.says), &out, SetUpParams{Server: "https://app.example", File: file + "2", Live: true})
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error()+out.String(), tc.key) {
+			t.Errorf("live, with %s and %q: %v, and told %q", tc.key, tc.says, err, out.String())
+		}
+		if asks := strings.Contains(out.String(), "LIVE Stripe account "+stripetest.Account) && strings.Contains(out.String(), "https://app.example"); asks != (tc.key != stripetest.Key) {
+			t.Errorf("live, with %s: asked %q", tc.key, out.String())
+		}
+	}
+	if len(pretended.Endpoints()) != asked {
+		t.Error("a webhook was made")
 	}
 }
