@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
@@ -41,21 +42,6 @@ type TeamWorkspaceRow struct {
 	SharedName   string
 	OwnerName    string
 	OwnerPicture string
-}
-
-// TeamRow is a team the user is in, with its issue key, "" while unset.
-type TeamRow struct {
-	ID       int64
-	Name     string
-	IssueKey string
-}
-
-// ShareRow is a team a workspace is shared with, and whether its tasks are
-// held back from it.
-type ShareRow struct {
-	TeamID    int64
-	TeamName  string
-	HideTasks bool
 }
 
 // GetTeamMember is the user's membership of the team; ErrNotFound when
@@ -99,8 +85,8 @@ func (r *repository) ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int
 
 // ListUserTeams is the teams the user is in, by name, with their issue
 // keys.
-func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error) {
-	rows := []TeamRow{}
+func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error) {
+	rows := []projectmodel.TeamRow{}
 	db := r.conn(ctx)
 	err := db.Table("(?) AS teams", teams.Teams(db)).
 		Select("teams.id, teams.name, COALESCE(addon_projects_team_keys.issue_key, '') AS issue_key").
@@ -112,8 +98,8 @@ func (r *repository) ListUserTeams(ctx context.Context, userID int64) ([]TeamRow
 
 // ListWorkspaceShares is the teams the owner's workspace is shared with, by
 // name.
-func (r *repository) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error) {
-	rows := []ShareRow{}
+func (r *repository) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectmodel.ShareRow, error) {
+	rows := []projectmodel.ShareRow{}
 	db := r.conn(ctx)
 	err := fromShares(db).
 		Select("workspace_shares.team_id, teams.name AS team_name, workspace_shares.hide_tasks").

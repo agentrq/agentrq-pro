@@ -135,7 +135,7 @@ type Repository interface {
 	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]teamrepo.WorkspaceShareWithTeam, error)
 	DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep Keep) (int64, error)
 	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error)
-	SetTeamWorkspaceTexts(ctx context.Context, tw teammodel.TeamWorkspace, userID, version, fromWorkspaceID int64, act teammodel.TeamManagementActivity) (teammodel.TeamWorkspace, int64, error)
+	Transaction(ctx context.Context, fn func(teamrepo.Repository) error) error
 	OwnPanoDoc(ctx context.Context, userID, docID int64, now time.Time) (teamrepo.PanoDoc, error)
 	SetPanoDocShare(ctx context.Context, s teammodel.PanoDocShare, version int64, act teammodel.TeamManagementActivity) (teamrepo.PanoDocShareWithTeam, int64, error)
 	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]teamrepo.PanoDocShareWithTeam, error)

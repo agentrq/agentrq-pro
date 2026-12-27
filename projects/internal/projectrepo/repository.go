@@ -30,8 +30,8 @@ type Repository interface {
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
 	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
-	ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error)
-	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error)
+	ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error)
+	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectmodel.ShareRow, error)
 	ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error)
 	ReadIssueKey(ctx context.Context, teamID int64) (string, error)
 	AddProject(ctx context.Context, p projectmodel.Project) error

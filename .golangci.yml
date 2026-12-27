@@ -83,7 +83,9 @@ linters:
             - "**/authz/internal/handler/**"
             - "**/limits/internal/handler/**"
             - "**/projects/internal/projectapi/**"
+            - "**/projects/internal/projectmcp/**"
             - "**/projects/internal/teamtools/**"
+            - "**/projects/internal/workspacetools/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
             - "**/webhook/internal/webhookmcp/**"
@@ -125,6 +127,8 @@ linters:
             - "**/authz/internal/controller/**"
             - "**/limits/internal/controller/**"
             - "**/teams/internal/upkeep/**"
+            - "**/teams/teamgit/**"
+            - "**/projects/internal/reach/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -148,6 +152,18 @@ linters:
               desc: "a controller never reaches into the wiring"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
               desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectapi
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
+              desc: "a controller works on entities"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
@@ -194,6 +210,8 @@ linters:
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
               desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/reach
+              desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
@@ -235,7 +253,6 @@ linters:
             - "**/projects/internal/project/**"
             - "**/projects/internal/projectlive/**"
             - "**/teams/team/**"
-            - "**/teams/teamgit/**"
             - "**/teams/teamskill/**"
             - "**/teams/teamview/**"
             - "!$test"
@@ -314,6 +331,8 @@ linters:
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/issuelink
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/reach
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/license
               desc: "a repository never calls a service"

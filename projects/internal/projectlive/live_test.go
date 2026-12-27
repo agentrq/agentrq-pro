@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -39,11 +38,11 @@ func (r *repo) ListTeamMemberIDs(_ context.Context, teamID int64) ([]int64, erro
 	return map[int64][]int64{1: {10, 11, 12}, 2: {10}}[teamID], nil
 }
 
-func (r *repo) ListUserTeams(_ context.Context, userID int64) ([]projectrepo.TeamRow, error) {
+func (r *repo) ListUserTeams(_ context.Context, userID int64) ([]projectmodel.TeamRow, error) {
 	if r.teamsErr != nil {
 		return nil, r.teamsErr
 	}
-	return []projectrepo.TeamRow{{ID: 1, Name: "One"}, {ID: 2, Name: "Two"}}, nil
+	return []projectmodel.TeamRow{{ID: 1, Name: "One"}, {ID: 2, Name: "Two"}}, nil
 }
 
 func (r *repo) ListIssueTeams(_ context.Context, ids []int64) ([]projectmodel.Issue, error) {
