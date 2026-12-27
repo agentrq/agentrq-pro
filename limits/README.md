@@ -42,8 +42,9 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 - **Nothing is deleted until you set a number**, and nothing by a new number before it is a day old. Until then, change it back or empty the field, and nothing is lost.
 - **The page counts first.** Before it saves a shorter time, it says how many finished tasks would go now and from when, and asks. The time stays beside the field until then.
-- **Nothing else is ever deleted**: no open task, workspace, doc, memory or skill. A finished task that a doc links to stays too, and one that other tasks sit under, its runs or sub-tasks, until those are gone. So the page says "about" how many.
+- **Nothing else is ever deleted**: no open task, workspace, doc, memory or skill. A finished task that a doc links to, or whose file a doc shows, stays too, and one that other tasks sit under, its runs or sub-tasks, until those are gone. So the page says "about" how many.
 - **A day without a look counts as a new number.** When the add-on was off, the servers were down or their clock moved on for a day or longer, nothing goes for another day, and the page says from when.
+- **Files on the server's own disk still go after 7 days**, as they do without this add-on, also when a doc shows them. How long the server keeps attachments is a setting on the admin config page. Files in S3 stay with their task.
 - **Once a day, by one server**, however many are on the database, 20 tasks at a time with a pause in between. The server's log says how many there are before it begins, how many went for each organization, by the id of its account, and how many in all.
 - **Emptying the field or changing the number stops it**, also while it is at work.
 - A deleted task cannot be brought back, except from a backup of yours.
