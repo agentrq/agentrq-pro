@@ -346,3 +346,40 @@ func TestMissingSecret(t *testing.T) {
 		t.Errorf("with one: %q", says)
 	}
 }
+
+// An admin has the Free plan end for one person's organization, whom they find
+// by the email address.
+func TestEndOfFree(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, false, stripetest.Key)
+		comes(t, s, ada, "Ada")
+		s = start(t, config, true, stripetest.Key)
+		if status, body := s.CallAdmin("POST", "/addons/stripe/undecided", `{"free":true}`); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+		var found struct{ Organizations []struct{ ID string } }
+		status, body := s.CallAdmin("POST", "/addons/stripe/free/find", `{"email":"ada@example.com"}`)
+		if must(t, json.Unmarshal([]byte(body), &found)); status != 200 || len(found.Organizations) != 1 {
+			t.Fatalf("Ada: %d %s", status, body)
+		}
+		if status, body := s.CallAdmin("POST", "/addons/stripe/free/find", `{"email":"nobody@example.com"}`); status != 404 {
+			t.Errorf("nobody: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, "GET", "/addons/stripe/free", ""); status == 200 {
+			t.Errorf("who is no admin reads it: %s", body)
+		}
+		ends := time.Now().Add(20 * 24 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+		status, body = s.CallAdmin("PUT", "/addons/stripe/free", fmt.Sprintf(`{"endsAt":%q,"organizationId":%q}`, ends, found.Organizations[0].ID))
+		if status != 200 || !strings.Contains(body, `"changed":1`) || !strings.Contains(body, `"mail":false`) || !strings.Contains(body, ends) {
+			t.Errorf("set: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"freeEndsAt":"`+ends) {
+			t.Errorf("their page: %d %s", status, body)
+		}
+		// The date is there for those that end then, as the page sends it back.
+		status, body = s.CallAdmin("PUT", "/addons/stripe/free", fmt.Sprintf(`{"was":%q}`, ends))
+		if status != 200 || !strings.Contains(body, `"changed":1`) || !strings.Contains(body, `"endings":[]`) {
+			t.Errorf("taken back: %d %s", status, body)
+		}
+	})
+}

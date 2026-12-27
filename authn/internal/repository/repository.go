@@ -86,6 +86,11 @@ func Organizations(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Organization{}).Select("id")
 }
 
+// OrganizationNames selects every organization's id and name.
+func OrganizationNames(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Organization{}).Select("id", "name")
+}
+
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.DB(ctx).WithContext(ctx) }
 
 func (r *repository) PersonalID(ctx context.Context, userID int64) (int64, error) {

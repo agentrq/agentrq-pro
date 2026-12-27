@@ -23,6 +23,39 @@ const (
 	StatusFreeEnded Status = 8
 )
 
+// Told is the last email about the end of the Free plan, as stored: appended,
+// never renumbered.
+type Told int16
+
+const (
+	ToldNothing Told = 0
+	ToldFirst   Told = 1
+	ToldWeek    Told = 2
+	ToldDay     Told = 3
+)
+
+// FreeEnding is how many organizations have their Free plan end at EndsAt,
+// null for those that keep it, and how many of them no email told so far.
+type FreeEnding struct {
+	EndsAt        *time.Time
+	Organizations int64
+	Untold        int64
+}
+
+// FreeWhich names organizations on the Free plan: one, those that end at a
+// time, or, with neither, all.
+type FreeWhich struct {
+	OrganizationID int64
+	EndsAt         *time.Time
+}
+
+// FreeOrganization is one on the Free plan with its name.
+type FreeOrganization struct {
+	ID         int64
+	Name       string
+	FreeEndsAt *time.Time
+}
+
 // Subscription is an organization with what it bought. One with no row was
 // there before the add-on was turned on, and no admin has decided on it.
 type Subscription struct {
@@ -66,6 +99,13 @@ type Subscription struct {
 	PendingUntil *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
+	// FreeTold is which of the emails about it the admins got last, and
+	// FreeToldAt when the first of them went; 0 and null for none.
+	FreeTold   Told `gorm:"not null;default:0"`
+	FreeToldAt *time.Time
+	// FreeNoticeAt is from when on, in seconds, the next email or the end is
+	// due; 0 for never. It is also the claim of whoever sees to it.
+	FreeNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_free_notice_at"`
 	// PayableUntil is until when the last checkout made can be paid.
 	PayableUntil *time.Time
 	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0

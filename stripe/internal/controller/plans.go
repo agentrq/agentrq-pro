@@ -68,6 +68,10 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 		if p.State == entity.PlanDeleted {
 			continue
 		}
+		if p.ID == entity.PlanFree && on[p.ID] == 0 && undecided == 0 {
+			// Nobody has it, and nobody can get it any more.
+			continue
+		}
 		missing, err := c.missing(ctx, p)
 		if err != nil {
 			return entity.Plans{}, err

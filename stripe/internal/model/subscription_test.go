@@ -32,6 +32,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_subscriptions.next_extra_agents": "a number of agents",
 			"addon_stripe_subscriptions.changing_until":    "a time",
 			"addon_stripe_subscriptions.checkout_plan_id":  "a plan",
+			"addon_stripe_subscriptions.free_notice_at":    "a time",
 			"addon_stripe_plans.id":                        "a plan",
 			"addon_stripe_plans.agents_included":           "a number of agents",
 			"addon_stripe_plans.name":                      "the plan's",

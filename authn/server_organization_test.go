@@ -502,6 +502,10 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			if len(members) != 2 || members[1].ID != 7 || members[1].UserID != 7 || len(orgs) != 2 || !slices.Contains(orgs, members[1].OrganizationID) {
 				t.Errorf("the memberships are %+v, and the organizations %v", members, orgs)
 			}
+			var names []string
+			if must(t, OrganizationNames(s.DB()).Pluck("name", &names).Error); len(names) != 2 || names[0] == "" {
+				t.Errorf("they are called %q", names)
+			}
 			var admins []int64
 			if must(t, Admins(s.DB()).Pluck("user_id", &admins).Error); len(admins) != 2 || !slices.Contains(admins, 7) {
 				t.Errorf("the admins are %v", admins)

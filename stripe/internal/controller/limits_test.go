@@ -80,9 +80,29 @@ func TestLimitedPlans(t *testing.T) {
 	w := planned(t)
 	must(t, w.db.Create(&[]model.Plan{{ID: 5, Name: "Gone", Kind: model.PlanSold, State: model.PlanDeleted}, {ID: 6, Name: "Draft", Kind: model.PlanSold, State: model.PlanDraft, Position: 9, AgentsIncluded: 40}}).Error)
 	got, err := w.LimitedPlans(ctx)
-	if want := []limit.NamedPlan{{ID: entity.PlanFree, Name: "Free"}, {ID: entity.PlanPro, Name: "Pro", Agents: 10}, {ID: 6, Name: "Draft", Agents: 40}}; err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("%+v, %v", got, err)
+	if want := []limit.NamedPlan{{ID: entity.PlanFree, Name: "Free"}, {ID: entity.PlanPro, Name: "Pro", Agents: 10}, {ID: 6, Name: "Draft", Agents: 40}}; err != nil || !reflect.DeepEqual(got, want[1:]) {
+		t.Errorf("with Free of nobody: %+v, %v", got, err)
+	} else {
+		// As long as an admin can give it, and as long as somebody has it.
+		w.organizations(t, 1)
+		if got, err := w.LimitedPlans(ctx); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("with one to decide on: %+v, %v", got, err)
+		}
+		if _, err := w.Decide(ctx, true); err != nil {
+			t.Error(err)
+		}
+		if got, err := w.LimitedPlans(ctx); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("with one on it: %+v, %v", got, err)
+		}
 	}
+	must(t, w.db.Exec("DELETE FROM addon_authn_organizations").Error, w.db.Exec("DELETE FROM addon_stripe_subscriptions").Error)
+	for _, fails := range []string{"ListPlanCounts", "CountOrganizationsWithoutRow"} {
+		w.repo.fails = fails
+		if _, err := w.LimitedPlans(ctx); !errors.Is(err, down) {
+			t.Errorf("%s: %v", fails, err)
+		}
+	}
+	w.repo.fails = ""
 	must(t, w.db.Migrator().DropTable(&model.Plan{}))
 	if _, err := w.LimitedPlans(ctx); err == nil {
 		t.Error("listed without a table")

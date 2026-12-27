@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -46,6 +47,12 @@ type (
 		// nothing counts them.
 		Allowed      func(ctx context.Context, plan int16) (map[string]int64, error)
 		ActiveAgents func(ctx context.Context, userID int64) (int64, error)
+		// Email writes to an account, and does nothing for one without an
+		// address. MailOn is whether the server sends email. UserByEmail is
+		// the account with an address, ErrNobody for none.
+		Email       func(ctx context.Context, userID int64, subject, body string) error
+		MailOn      func() bool
+		UserByEmail func(ctx context.Context, email string) (int64, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
 		// Every is how often a server looks for readings that are due, and
@@ -95,7 +102,16 @@ type (
 		// Decide gives each of those the Free plan, or no plan, and is how
 		// many. It is all of them or, with an error, none.
 		Decide(ctx context.Context, isFree bool) (int, error)
-		// Plans are those that are not deleted, in their order.
+		// FreePlan is who has the Free plan, and when it ends. FindFree are the
+		// organizations on it that the person with an email address is an
+		// admin of; ErrNobody for no such person. EndFree has it end, or go on
+		// after all, and is for how many organizations. Their admins are told
+		// by email, at once and 7 days and 1 day before.
+		FreePlan(ctx context.Context) (entity.FreePlan, error)
+		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
+		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
+		// Plans are those that are not deleted, in their order, without Free
+		// once nobody has it or can get it.
 		Plans(ctx context.Context) (entity.Plans, error)
 		// CreatePlan adds a draft, which is not in Stripe. SavePlan changes a
 		// plan, and has Stripe make the product and the prices of one on sale:
@@ -107,8 +123,8 @@ type (
 		SavePlan(ctx context.Context, p entity.Plan) error
 		DeletePlan(ctx context.Context, id int16) error
 		// Start makes the first plans where there are none yet. Then, until ctx
-		// ends, it reads every subscription once a day, and ends what the
-		// organizations that are gone bought. Stop waits for the step in
+		// ends, it reads every subscription once a day, ends what the
+		// organizations that are gone bought, and the Free plans at their date. Stop waits for the step in
 		// progress.
 		Start(ctx context.Context) error
 		Stop(ctx context.Context) error
@@ -117,6 +133,8 @@ type (
 	controller struct {
 		Params
 		done chan struct{}
+		// free says that the Free plan was given an end, or not any more.
+		free chan struct{}
 		// tried is the last organization that endGone could not end: it goes
 		// on after it.
 		tried int64
@@ -124,7 +142,9 @@ type (
 )
 
 // New is a Controller on p.
-func New(p Params) Controller { return &controller{Params: p, done: make(chan struct{})} }
+func New(p Params) Controller {
+	return &controller{Params: p, done: make(chan struct{}), free: make(chan struct{}, 1)}
+}
 
 func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 	customer, err := c.Service.Customer(w.Body, w.Signature)
@@ -249,7 +269,10 @@ func (c *controller) Start(ctx context.Context) error {
 	}
 	go func() {
 		defer close(c.done)
+		var both sync.WaitGroup
+		both.Go(func() { c.runFree(ctx) })
 		c.run(ctx)
+		both.Wait()
 	}()
 	return nil
 }

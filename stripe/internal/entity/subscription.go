@@ -71,6 +71,10 @@ type Subscription struct {
 	PendingUntil time.Time
 	// FreeEndsAt is when an admin has the Free plan end; zero for never.
 	FreeEndsAt time.Time
+	// FreeTold is the last email that the admins got about it, and FreeToldAt
+	// when the first went; zero for none.
+	FreeTold   Told
+	FreeToldAt time.Time
 	// PayableUntil is until when the last checkout made can be paid: Stripe is
 	// asked again right after. Zero for none.
 	PayableUntil time.Time
