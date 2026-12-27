@@ -40,6 +40,9 @@ type Billing struct {
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period
+	// Changing is whether a change is being made at this moment, or may be: no
+	// other can be made until it is over.
+	Changing bool
 	// People are in the organization, and paid for with each of Offers.
 	People int64
 	// Offers are the plans they can subscribe to.
@@ -63,6 +66,21 @@ func (s Subscription) CanSubscribe() bool {
 		return !s.UnknownPrice
 	}
 	return false
+}
+
+// PaysAgain is whether a payment comes when the paid period is over. Whoever
+// has it end later still, as can be set in Stripe, pays until then.
+func (s Subscription) PaysAgain() bool {
+	return s.EndsAt.IsZero() || s.EndsAt.After(s.PaidUntil)
+}
+
+// Waiting is a change that is still to come, as it was shown: the one that waits
+// for its payment until PendingUntil, or else what the subscription becomes,
+// with no PriceID, and by which Period it is paid then.
+type Waiting struct {
+	PendingUntil time.Time
+	Next         Next
+	Period       Period
 }
 
 // Change is what an organization wants its subscription to be.

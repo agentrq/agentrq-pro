@@ -28,7 +28,8 @@ func Billing(p Params) func(fiber.Router) {
 		r.Get("/billing/payment", p.payment).Name("billing_payment:read")
 		r.Post("/billing/quote", p.quote).Name("billing_change:preview")
 		r.Post("/billing/change", p.change).Name("billing_change:create")
-		r.Delete("/billing/change", p.takeBack).Name("billing_change:delete")
+		// Not DELETE: what a proxy makes of the body of one is open.
+		r.Post("/billing/change/undo", p.takeBack).Name("billing_change:delete")
 	}
 }
 
@@ -95,9 +96,13 @@ func (p Params) change(c fiber.Ctx) error {
 }
 
 func (p Params) takeBack(c fiber.Ctx) error {
+	shown, ok := mapper.WaitingRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	if err := p.Controller.TakeBack(ctx, mapper.IdentityToEntity(p.Identity(c))); err != nil {
+	if err := p.Controller.TakeBack(ctx, mapper.IdentityToEntity(p.Identity(c)), shown); err != nil {
 		return notBought(c, err)
 	}
 	return c.JSON(view.Changed{})
@@ -119,7 +124,7 @@ var refusals = map[error]int{
 	entity.ErrNotAdmin: http.StatusForbidden, entity.ErrUndecided: http.StatusConflict, entity.ErrHasPlan: http.StatusConflict,
 	entity.ErrNotOffered: http.StatusConflict, entity.ErrElsewhere: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
 	entity.ErrNoSubscription: http.StatusConflict, entity.ErrPayFirst: http.StatusConflict, entity.ErrEnding: http.StatusConflict,
-	entity.ErrPlanned: http.StatusConflict, entity.ErrChanging: http.StatusConflict, entity.ErrNotTaken: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrNothingWaits: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict,
+	entity.ErrPlanned: http.StatusConflict, entity.ErrChanging: http.StatusConflict, entity.ErrNotTaken: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrNothingWaits: http.StatusConflict, entity.ErrNotShown: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict,
 }
 
 func notBought(c fiber.Ctx, err error) error {
