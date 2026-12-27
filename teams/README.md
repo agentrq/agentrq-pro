@@ -9,7 +9,7 @@ equal: there are no roles.
 
 Teams are an AgentRQ add-on, under the
 [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial
-use. For a commercial license, email hi@agentrq.com with the subject
+use. For a commercial license, email license@agentrq.com with the subject
 "Commercial License for Teams Add-on".
 
 ## License key
