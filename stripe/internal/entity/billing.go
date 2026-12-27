@@ -89,11 +89,10 @@ func (s Subscription) PaysAgain() bool {
 
 // Waiting is a change that is still to come, as it was shown: the one that waits
 // for its payment until PendingUntil, or else what the subscription becomes,
-// with no PriceID, and by which Period it is paid then.
+// with no PlanID: its PriceID tells that, the period and every amount.
 type Waiting struct {
 	PendingUntil time.Time
 	Next         Next
-	Period       Period
 }
 
 // Change is what an organization wants its subscription to be.
@@ -128,6 +127,9 @@ type Quote struct {
 	From      time.Time
 	// Seats are the people it pays for: everybody there is by now.
 	Seats int64
+	// AgentAmount is what an extra agent costs from then on, also where none is
+	// bought yet; 0 for a plan that sells none.
+	AgentAmount int64
 	// Revision is of the plan that is bought: what it brings may change, and
 	// not only its price.
 	Revision int64

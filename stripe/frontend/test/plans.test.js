@@ -105,9 +105,9 @@ describe('a change', () => {
     expect(newPrice({ ...PRO, seatMonth: 1 }, { ...PRO, organizations: 0 }, 'seat')).toBe('')
     // Beside the prices it is about, and not where there was none before.
     expect([newPrice({ ...PRO, agentMonth: 1 }, PRO, 'seat'), newPrice({ ...PRO, agentYear: 1 }, { ...PRO, agentYear: 0 }, 'agent')]).toEqual(['', ''])
-    expect(newPrice({ ...PRO, agentMonth: 1 }, PRO, 'agent')).toBe('A new price is for new customers. Who subscribed at the old price keeps it.')
-    expect(newPrice({ ...PRO, seatMonth: 1 }, PRO, 'seat')).toBe('A new price is for new customers. 2 organizations on this plan keep their price.')
-    expect(newPrice({ ...PRO, seatYear: 1 }, { ...PRO, organizations: 1 }, 'seat')).toBe('A new price is for new customers. 1 organization on this plan keeps its price.')
+    expect(newPrice({ ...PRO, agentMonth: 1 }, PRO, 'agent')).toBe('A new price, also a lower one, is for new customers. Who subscribed at the old price keeps it.')
+    expect(newPrice({ ...PRO, seatMonth: 1 }, PRO, 'seat')).toBe('A new price, also a lower one, is for new customers. 2 organizations on this plan keep their price.')
+    expect(newPrice({ ...PRO, seatYear: 1 }, { ...PRO, organizations: 1 }, 'seat')).toBe('A new price, also a lower one, is for new customers. 1 organization on this plan keeps its price.')
   })
 
   it('says it when finished tasks are kept for less time than on Free', () => {

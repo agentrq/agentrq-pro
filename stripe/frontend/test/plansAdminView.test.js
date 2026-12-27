@@ -294,7 +294,7 @@ describe('a plan', () => {
     await type('agentMonth', '2')
     await type('agentYear', '20')
     await type('agentsMost', '600')
-    expect(text('plan-form')).toContain('A new price is for new customers. 3 organizations on this plan keep their price.')
+    expect(text('plan-form')).toContain('A new price, also a lower one, is for new customers. 3 organizations on this plan keep their price.')
     await pick('Sale', 'Not on sale')
     await save()
     expect(sent('PUT')).toEqual([['PUT /stripe/plans/2', { ...PRO, trialDays: 14, position: 0, seatYear: 21000, agentMonth: 200, agentYear: 2000, agentsMost: 600, state: 'offSale' }]])

@@ -87,7 +87,7 @@ func TestSavePlan(t *testing.T) {
 		t.Errorf("Stripe was asked %d times for a draft", n)
 	}
 	must(t, w.change(t, entity.PlanPro, onSale))
-	if got := amounts(w.stripe); !slices.Equal(got, []int64{2000, 20000, 100, 1000}) {
+	if got := amounts(w.stripe); !slices.Equal(got, []int64{100, 1000, 2000, 20000}) {
 		t.Errorf("prices %v", got)
 	}
 	products := w.stripe.Products()
@@ -106,7 +106,7 @@ func TestSavePlan(t *testing.T) {
 
 	log.Reset()
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.Name, p.SeatMonth = "Team", 2500 }))
-	if got := amounts(w.stripe); !slices.Equal(got, []int64{2000, 20000, 100, 1000, 2500}) {
+	if got := amounts(w.stripe); !slices.Equal(got, []int64{100, 1000, 2000, 20000, 2500}) {
 		t.Errorf("after a new price %v", got)
 	}
 	if got := w.stripe.Products(); len(got) != 2 || !strings.Contains(log.String(), `"changes":["name: Pro -> Team","seatMonth: 2000 -> 2500"]`) {
@@ -151,7 +151,7 @@ func TestSavePlanAgain(t *testing.T) {
 						t.Fatalf("%s, done %v: %v", path, done, err)
 					}
 				}
-				if got := amounts(w.stripe); len(w.stripe.Products()) != 2 || !slices.Equal(got, []int64{2000, 20000, 100, 1000}) {
+				if got := amounts(w.stripe); len(w.stripe.Products()) != 2 || !slices.Equal(got, []int64{100, 1000, 2000, 20000}) {
 					t.Errorf("%s, done %v: %v at %v", path, done, w.stripe.Products(), got)
 				}
 			}
@@ -488,7 +488,7 @@ func TestSavePlanHalfDone(t *testing.T) {
 func TestSavePlanRepairsAPrice(t *testing.T) {
 	w := planned(t)
 	must(t, w.change(t, 2, onSale))
-	first := w.stripe.Prices()[0]
+	first := w.stripe.Prices()[2] // a person by the month
 	w.stripe.Edit(first.ID, func(p *stripetest.Price) { p.Amount = 1 })
 	w.Now = func() time.Time { return now.Add(time.Minute) }
 	must(t, w.change(t, 2, func(*entity.Plan) {}))
@@ -539,11 +539,14 @@ func TestPlanOfAnotherAccount(t *testing.T) {
 // The list says the first date on which Free ends.
 func TestPlansSayWhenFreeEnds(t *testing.T) {
 	w := planned(t)
-	forAll := false
+	forAll, have := false, int64(1)
 	ends := func() entity.FreeEnding {
 		plans, err := w.Plans(ctx)
 		must(t, err)
 		forAll = plans.FreeEndsForAll
+		if n := plans.Plans[0].Organizations; plans.Plans[0].ID != entity.PlanFree || n != have {
+			t.Errorf("the list says that %d have Free, not %d", n, have)
+		}
 		return plans.FreeEnds
 	}
 	free := func(id int64, at *time.Time) model.Subscription {
@@ -554,6 +557,7 @@ func TestPlansSayWhenFreeEnds(t *testing.T) {
 		t.Errorf("no date is set, and it says %+v", got)
 	}
 	first, later := now.AddDate(0, 0, 10), now.AddDate(0, 0, 20)
+	have = 4
 	must(t, w.db.Create(&[]model.Subscription{free(2, &later), free(3, &first), free(4, &first)}).Error)
 	if got := ends(); !got.EndsAt.Equal(first) || got.Organizations != 2 || forAll {
 		t.Errorf("it says %+v, for all: %v", got, forAll)
@@ -564,6 +568,7 @@ func TestPlansSayWhenFreeEnds(t *testing.T) {
 	}
 	// One more gets Free while the page is read: the date is not of all.
 	w.Repository = &broken{Repository: w.Repository, between: func() { must(t, w.db.Create(&[]model.Subscription{free(5, nil)}).Error) }}
+	have = 5
 	if got := ends(); got.Organizations != 4 || forAll {
 		t.Errorf("with one more meanwhile it says %+v, for all: %v", got, forAll)
 	}

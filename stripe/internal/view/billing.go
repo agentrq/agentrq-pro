@@ -77,6 +77,7 @@ type Offer struct {
 // was not made here.
 type Next struct {
 	From        time.Time `json:"from"`
+	PriceID     string    `json:"priceId"`
 	Plan        *Offer    `json:"plan"`
 	Period      string    `json:"period,omitempty"`
 	Seats       int64     `json:"seats"`
@@ -94,12 +95,12 @@ type Change struct {
 }
 
 // Waiting is the request to take back the change that was shown: PendingUntil
-// of one that waits for its payment, and all else of one that is to come.
+// of one that waits for its payment, and all else of one that is to come, whose
+// PriceID tells the plan, the period and what it costs.
 type Waiting struct {
 	PendingUntil time.Time `json:"pendingUntil"`
 	From         time.Time `json:"from"`
-	PlanID       int16     `json:"planId"`
-	Period       string    `json:"period"`
+	PriceID      string    `json:"priceId"`
 	Seats        int64     `json:"seats"`
 	ExtraAgents  int64     `json:"extraAgents"`
 }
@@ -118,7 +119,9 @@ type Quote struct {
 	RecurringTotal int64     `json:"recurringTotal"`
 	From           time.Time `json:"from"`
 	Seats          int64     `json:"seats"`
-	Revision       int64     `json:"revision"`
+	// AgentAmount is what an extra agent costs from then on, 0 for none sold.
+	AgentAmount int64 `json:"agentAmount"`
+	Revision    int64 `json:"revision"`
 }
 
 // Changed is a change that was made, or that waits for a payment on Stripe's

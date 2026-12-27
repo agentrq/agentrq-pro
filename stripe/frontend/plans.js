@@ -142,6 +142,6 @@ export function newPrice(plan, before, item) {
   const n = before.organizations
   if (!n || !PRICES.some((f) => f.startsWith(item) && before[f] && plan[f] !== before[f])) return ''
   // Not who came while no extra agents were sold: they have no old price.
-  if (item === 'agent') return 'A new price is for new customers. Who subscribed at the old price keeps it.'
-  return `A new price is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price.`
+  if (item === 'agent') return 'A new price, also a lower one, is for new customers. Who subscribed at the old price keeps it.'
+  return `A new price, also a lower one, is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price.`
 }
