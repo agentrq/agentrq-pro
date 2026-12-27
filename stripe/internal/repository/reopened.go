@@ -36,7 +36,11 @@ func (r *repository) CountClosed(ctx context.Context, statuses []model.Status) (
 }
 
 func (r *repository) SaveReopened(ctx context.Context, statuses []model.Status, now time.Time) error {
-	return closed(r.conn(ctx), statuses).UpdateColumns(map[string]any{"reopened": true, "updated_at": now, "readings": gorm.Expr("readings + 1")}).Error
+	// They go on working: a date they were told for their data does not stand,
+	// and once an admin has decided they are told anew.
+	set := canceledColumns(model.Subscription{UpdatedAt: now})
+	set["reopened"], set["readings"] = true, gorm.Expr("readings + 1")
+	return closed(r.conn(ctx), statuses).UpdateColumns(set).Error
 }
 
 // reopened are those at one of statuses that an admin has yet to decide on.

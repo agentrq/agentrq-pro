@@ -64,6 +64,7 @@ func (w *world) remove(id int16) error {
 func (w *world) change(t *testing.T, id int16, do func(p *entity.Plan)) error {
 	t.Helper()
 	p := w.get(t, id).Plan
+	p.Warned = 1 << 40
 	do(&p)
 	return w.SavePlan(ctx, p)
 }

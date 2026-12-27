@@ -138,7 +138,7 @@ func PlanRequestToEntity(body []byte) (entity.Plan, bool) {
 	return entity.Plan{
 		Name: v.Name, Description: v.Description, State: keyOf(stateNames, v.State), Position: v.Position, TrialDays: v.TrialDays,
 		AgentsIncluded: v.AgentsIncluded, AgentsMost: v.AgentsMost,
-		SeatMonth: v.SeatMonth, SeatYear: v.SeatYear, AgentMonth: v.AgentMonth, AgentYear: v.AgentYear, Revision: v.Revision,
+		SeatMonth: v.SeatMonth, SeatYear: v.SeatYear, AgentMonth: v.AgentMonth, AgentYear: v.AgentYear, Revision: v.Revision, Warned: v.Warned,
 	}, true
 }
 
@@ -149,14 +149,19 @@ func RevisionToEntity(s string) (int64, bool) {
 	return n, err == nil
 }
 
-// DecideRequestToEntity is whether those that no admin has decided on get
-// Free, and whether the request says so.
-func DecideRequestToEntity(body []byte) (isFree, ok bool) {
+// DecideRequestToEntity is what those get that no admin has decided on, or the
+// field that the request has to say and does not.
+func DecideRequestToEntity(body []byte) (_ entity.Decision, missing string) {
 	var v view.DecideRequest
-	if json.Unmarshal(body, &v) != nil || v.Free == nil {
-		return false, false
+	switch {
+	case json.Unmarshal(body, &v) != nil || v.Free == nil:
+		return entity.Decision{}, "free"
+	case *v.Free:
+		return entity.Decision{Free: true}, ""
+	case v.Selling == nil:
+		return entity.Decision{}, "selling"
 	}
-	return *v.Free, true
+	return entity.Decision{Selling: *v.Selling}, ""
 }
 
 // DecidedToView are the plans after a decision on so many organizations.
@@ -167,7 +172,7 @@ func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
 	out := view.PlansResponse{
-		Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, Reopened: p.Reopened, Waiting: p.Waiting, UnknownPrice: p.UnknownPrice,
+		Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, Reopened: p.Reopened, Waiting: p.Waiting, UnknownPrice: p.UnknownPrice, Canceled: p.Canceled,
 		FreeEndsAt: timeToModel(p.FreeEnds.EndsAt), FreeEnding: p.FreeEnds.Organizations, FreeEndsForAll: p.FreeEndsForAll,
 	}
 	for i, plan := range p.Plans {

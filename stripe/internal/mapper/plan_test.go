@@ -39,9 +39,20 @@ func TestPlan(t *testing.T) {
 }
 
 func TestDecideRequest(t *testing.T) {
-	for body, want := range map[string][2]bool{`{"free":true}`: {true, true}, `{"free":false}`: {false, true}, `{}`: {}, `{`: {}} {
-		if isFree, ok := DecideRequestToEntity([]byte(body)); [2]bool{isFree, ok} != want {
-			t.Errorf("%s: %v, %v", body, isFree, ok)
+	type said struct {
+		d       entity.Decision
+		missing string
+	}
+	for body, want := range map[string]said{
+		`{"free":true}`:                  {entity.Decision{Free: true}, ""},
+		`{"free":false,"selling":true}`:  {entity.Decision{Selling: true}, ""},
+		`{"free":false,"selling":false}`: {},
+		`{"free":false}`:                 {missing: "selling"},
+		`{}`:                             {missing: "free"},
+		`{`:                              {missing: "free"},
+	} {
+		if d, missing := DecideRequestToEntity([]byte(body)); (said{d, missing}) != want {
+			t.Errorf("%s: %+v, %q", body, d, missing)
 		}
 	}
 }

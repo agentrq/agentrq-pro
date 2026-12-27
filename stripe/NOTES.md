@@ -51,6 +51,18 @@
 - **Free that an admin ended is not a subscription that ended.** The two have
   a status each. After the first nothing is ever deleted, however long ago it
   was: do not add a number of days.
+- **What the admins of a cancelled organization were told is of one end**
+  (`canceled_ended_at`), and counts for that one alone (`DeletesAt`). Without
+  that, who subscribed and cancelled again while the server was away would lose
+  their data by the date of the first time.
+- **There is a date only once an email told it**, and never less than 14 days
+  after the first or 3 after the second (`stepCanceled`). A date that passed
+  while the add-on was off does not count: they are warned again.
+- **Nobody is told a date while `Params.Deletes` is off.** It is not a setting
+  yet: do not make it one before something deletes at that date, nor delete
+  anything that has none.
+- **Root's organization never gets a date** (`deletes`): root is never closed
+  out, so nothing would tell them on their screen.
 - **Whoever sees to the end of a Free plan claims its row first**
   (`free_notice_at`), and saves only while the claim is theirs: of two servers
   one writes the emails, and a date moved meanwhile is not written over.
@@ -250,6 +262,15 @@
   have ended in Stripe meanwhile. It counts only once they have no plan.
 - **An unpaid subscription of another account of Stripe's closes nobody**
   (`stuck`): it can neither be paid here nor another one be bought beside it.
+- **It also takes back the date of a deletion** (`SaveReopened`): they worked
+  on. After an admin's decision they are told anew, with the full time.
+- **An admin's answer names what the dialog said** (`Decision.Selling`,
+  `Plan.Warned`), checked where no plan can change. Of two admins, one gives no
+  plan while nothing is on sale, the other puts the first plan on sale: the
+  organizations would stop working, and neither read so.
+- **Nobody is told that a subscription ended while no plan is on sale**
+  (`stepCanceled`): everything works without one, and nobody could keep their
+  data by choosing one. The first plan on sale has them be told.
 - **`reopened` goes with the first plan that runs** (`apply`). Left on the row it
   would keep the organization open for good once that plan is over.
 - **`ReadClosed` runs after the commit** (`addon.AfterCommit`): inside a

@@ -92,9 +92,15 @@ describe('the Billing tab', () => {
     expect(went).toBe('https://stripe.example/pay')
   })
 
+  it('says when the data of a cancelled one is deleted', async () => {
+    await open({ ...none, status: 'ended', trialUsed: true, endedAt: at, deletesAt: '2027-02-10T12:00:00Z' })
+    expect(text('billing-deletes')[0]).toContain('Your data is deleted on February 10, 2027')
+    expect(text('billing-take')).toEqual(['Subscribe to Pro'])
+  })
+
   it('offers no second trial, and says what went wrong', async () => {
     await open({ ...none, status: 'ended', trialUsed: true, endedAt: at })
-    expect(text('billing-take')).toEqual(['Subscribe to Pro'])
+    expect([text('billing-take'), one('billing-deletes')]).toEqual([['Subscribe to Pro'], undefined])
     server['POST /checkout'] = says(409, 'This plan is not on sale any more.')
     server['POST /refresh'] = says(424)
     await click('billing-take')
@@ -155,6 +161,12 @@ describe('the Billing tab', () => {
     await open({ ...none, offers: [{ ...pro, seatYear: 0 }] })
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0)
     expect(text('billing-offer')[0]).not.toContain('a year')
+  })
+
+  it.each([['year', '$200'], ['month', '$20'], ['century', '$20']])('starts with the period of a link to it: %s', async (period, price) => {
+    at_(`/billing?period=${period}`)
+    await open(none)
+    expect(text('billing-offer')[0]).toContain(`${price}per person`)
   })
 
   it('leaves a period that nothing is sold in any more', async () => {
@@ -577,7 +589,7 @@ describe('the Billing tab', () => {
   })
 
   describe('the page of a closed account', () => {
-    const [{ path, component }] = addOn.pages
+    const [{ path, component, meta }] = addOn.pages
     const shut = { ...none, closed: true }
     const openPage = async (billing) => {
       server['GET '] = billing
@@ -593,7 +605,7 @@ describe('the Billing tab', () => {
     it('leaves the way to the data and out open', async () => {
       noteAccount({ message: 'It needs a plan.', pages: [path] })
       await openPage(shut)
-      expect(path).toBe('/billing')
+      expect([path, meta]).toEqual(['/billing', { resume: true }])
       expect([...one('billing-leave').querySelectorAll('router-link')].map((a) => a.getAttribute('to'))).toEqual(['/settings?tab=profile', '/settings?tab=danger'])
       expect(closedAccount.value).not.toBeNull()
     })

@@ -18,6 +18,8 @@ export default {
   adminPage: { label: 'Plans', icon: PLANS_ICON, component: () => import('./views/PlansAdminView.vue') },
   // The server's address of this tab, where Stripe's pages lead back to, is
   // made of the add-on's name and this id (billingPath).
-  pages: [{ path: '/billing', component: () => import('./views/BillingView.vue') }],
+  // The website links to the page: signed out, it is gone back to after the
+  // sign-in, with ?period=year or month.
+  pages: [{ path: '/billing', component: () => import('./views/BillingView.vue'), meta: { resume: true } }],
   accountSettingsTabs: [{ id: 'billing', label: 'Billing', icon: BILLING_ICON, after: 'profile', component: BillingPanel }],
 }

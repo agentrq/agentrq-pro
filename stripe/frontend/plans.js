@@ -133,11 +133,19 @@ export function keepsLess(form, kind, limits, plans) {
 /** A plan's prices in the list. */
 export const prices = (p) => [p.seatMonth && `${money(p.seatMonth)} a month`, p.seatYear && `${money(p.seatYear)} a year`].filter(Boolean).join(', ') || 'No price'
 
+const date = (at) => new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+
+/** Whose organization it is, since when it is cancelled, and what becomes of its data: { who, ended, data }. */
+export const canceledSays = (o, deletes) => ({
+  who: `${o.admins[0] ?? 'No email address'}${o.admins.length > 1 ? ` and ${o.admins.length - 1} more` : ''}`,
+  ended: `Ended on ${date(o.endedAt)}`,
+  data: o.deletesAt ? `Deleted on ${date(o.deletesAt)}` : deletes ? 'No date yet' : 'Its data stays',
+})
+
 /** When Free ends, as the list says it: the first date, and for how many unless it is for all. '' for no date. */
 export function freeEnds({ freeEndsAt, freeEnding, freeEndsForAll }) {
   if (!freeEndsAt) return ''
-  const date = new Date(freeEndsAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-  return `Ends on ${date}${freeEndsForAll ? '' : ` for ${plural(freeEnding, 'organization')}`}.`
+  return `Ends on ${date(freeEndsAt)}${freeEndsForAll ? '' : ` for ${plural(freeEnding, 'organization')}`}.`
 }
 
 /** Who pays which price once one of `item`, 'seat' or 'agent', is another; '' while none is or nobody pays one. */

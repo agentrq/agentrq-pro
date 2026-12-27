@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it } from 'vitest'
-import { changeSays, changeTo, changeable, features, headline, lines, mostExtra, mostNow, nextSays, notice, plusTax, subscribed, waitingOf } from '../billing'
+import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, plusTax, subscribed, waitingOf } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -25,15 +25,21 @@ describe('where an organization stands', () => {
     ['cancelled for a later day', { ...active, endsAt: later }, 'Pro plan', 'Cancelled. It works until February 10, 2027, and is paid by the month until then.'],
     ['cancelled, with a payment open', { ...active, status: 'pastDue', endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027. The open invoice is still to be paid.'],
     ['cancelled, and not paid', { ...active, status: 'unpaid', endsAt: at }, 'Pro plan', 'Cancelled. The open invoice is still to be paid.'],
-    ['ended', { status: 'ended', closed: true, plan: pro, endedAt: at }, 'No plan', 'Your Pro subscription ended on January 27, 2027. Choose a plan to go on working.'],
-    ['ended, and open', { status: 'ended', plan: pro, endedAt: at }, 'No plan', 'Your Pro subscription ended on January 27, 2027. Everything works without one for now.'],
-    ['ended, of a plan that is gone', { status: 'ended', plan: null, endedAt: at }, 'No plan', 'Your subscription ended on'],
+    ['ended', { status: 'ended', closed: true, plan: pro, endedAt: at }, 'Cancelled', 'Your Pro subscription ended on January 27, 2027. Choose a plan to go on working. Your data is still here.'],
+    ['ended, with a date', { status: 'ended', closed: true, plan: pro, endedAt: at, deletesAt: later }, 'Cancelled', /Choose a plan to go on working\.$/],
+    ['ended, of a plan that is gone', { status: 'ended', closed: true, plan: null, endedAt: at }, 'Cancelled', 'Your subscription ended on'],
+    ['ended, and open', { status: 'ended', plan: pro, endedAt: at }, 'Cancelled', 'Your Pro subscription ended on January 27, 2027. Everything works without one for now. Your data is still here.'],
     ['a plan that is gone', { ...active, plan: null }, 'Your plan', 'Active'],
     ['made in Stripe', { ...active, unknownPrice: true }, 'A subscription made in Stripe', 'Everything works as before.'],
   ])('%s', (_, b, title, says) => {
     const head = headline(b)
     expect(head.title).toBe(title)
     expect(head.says).toEqual(typeof says === 'string' ? expect.stringContaining(says) : expect.stringMatching(says))
+  })
+
+  it('says when the data is deleted, only where it is', () => {
+    expect(deletion({ status: 'ended', endedAt: at })).toBe('')
+    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted on February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*export it/)
   })
 
   it('says what is to be done about a payment, and nothing when it is well', () => {

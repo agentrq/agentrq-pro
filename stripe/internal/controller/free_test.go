@@ -86,6 +86,10 @@ func (b *broken) ListAdmins(ctx context.Context, id int64) ([]int64, error) {
 }
 
 func (b *broken) OrganizationName(ctx context.Context, id int64) (string, error) {
+	if telling := b.telling; telling != nil {
+		b.telling = nil
+		telling()
+	}
 	if err := b.fail("OrganizationName"); err != nil {
 		return "", err
 	}
@@ -101,7 +105,7 @@ func onFree(t *testing.T, ids ...int64) *world {
 	for _, id := range ids {
 		w.member(t, id, 10*id, 1)
 	}
-	_, err := w.Decide(ctx, true)
+	_, err := w.Decide(ctx, entity.Decision{Free: true})
 	must(t, err)
 	return w
 }
@@ -372,7 +376,7 @@ func TestFreeIsToldAtOnce(t *testing.T) {
 	lines := logged(t)
 	running, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); w.runFree(running) }()
+	go func() { defer close(done); w.runNotices(running) }()
 	hears := func() {
 		t.Helper()
 		select {
@@ -392,7 +396,7 @@ func TestFreeIsToldAtOnce(t *testing.T) {
 	w.repo.fails, w.Every = "ListFreeDue", time.Millisecond
 	running, stop = context.WithCancel(ctx)
 	done = make(chan struct{})
-	go func() { defer close(done); w.runFree(running) }()
+	go func() { defer close(done); w.runNotices(running) }()
 	time.Sleep(50 * time.Millisecond)
 	stop()
 	<-done
@@ -557,7 +561,7 @@ func TestFreeWithEmailTurnedOn(t *testing.T) {
 	run := func() {
 		running, stop := context.WithCancel(ctx)
 		stop()
-		w.runFree(running)
+		w.runNotices(running)
 	}
 	run()
 	if got := w.after(t, day); got != nil {

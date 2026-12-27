@@ -25,7 +25,8 @@ const (
 	// StatusUnpaid is a subscription that Stripe no longer collects for, and
 	// has not ended either.
 	StatusUnpaid
-	// StatusEnded is a subscription that Stripe said has ended.
+	// StatusEnded is a subscription that Stripe said has ended: the
+	// organization is canceled.
 	StatusEnded
 	// StatusFreeEnded is an organization whose Free plan an admin ended. It
 	// is no subscription that ended: its data is never deleted for it.
@@ -78,6 +79,8 @@ type Subscription struct {
 	// when the first went; zero for none.
 	FreeTold   Told
 	FreeToldAt time.Time
+	// Canceled is what becomes of its data once the subscription ended.
+	Canceled Canceled
 	// PayableUntil is until when the last checkout made can be paid: Stripe is
 	// asked again right after. Zero for none.
 	PayableUntil time.Time
@@ -215,6 +218,10 @@ const (
 	ErrNotSaved err = "Stripe did not answer. Nothing was saved; try again."
 	// ErrNoPlan is a plan that is not there.
 	ErrNoPlan err = "There is no such plan."
+	// ErrOtherwise is a decision whose consequence is no longer what the admin
+	// was told, and ErrStops a plan that stops more than they were told.
+	ErrOtherwise err = "Someone else changed what is on sale meanwhile, so this has another effect now. Nothing was changed."
+	ErrStops     err = "More organizations would stop working with this plan on sale than this page said. Reload to see how many. Nothing was saved."
 	// ErrChanged is a plan that somebody else saved since it was read.
 	ErrChanged err = "Changed by someone else: reload to see it. Nothing was saved."
 	// ErrInUse is a plan that cannot be deleted.

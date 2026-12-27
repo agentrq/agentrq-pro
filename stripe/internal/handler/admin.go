@@ -30,6 +30,7 @@ func Admin(p Params) func(fiber.Router) {
 		r.Get("/free", p.freePlan)
 		r.Put("/free", p.endFree)
 		r.Post("/free/find", p.findFree)
+		r.Get("/canceled", p.canceled)
 	}
 }
 
@@ -64,13 +65,16 @@ func (p Params) deletePlan(c fiber.Ctx) error {
 
 // decide gives those that no admin has decided on Free, or no plan.
 func (p Params) decide(c fiber.Ctx) error {
-	isFree, ok := mapper.DecideRequestToEntity(c.Body())
-	if !ok {
-		return refused(c, http.StatusBadRequest, "Say whether they get Free: true or false.", "free")
+	d, missing := mapper.DecideRequestToEntity(c.Body())
+	switch missing {
+	case "free":
+		return refused(c, http.StatusBadRequest, "Say whether they get Free: true or false.", missing)
+	case "selling":
+		return refused(c, http.StatusBadRequest, "Say whether a plan is on sale: true or false. With one they stop working.", missing)
 	}
 	decided := 0
 	return p.answerAs(c, func(ctx context.Context) (err error) {
-		decided, err = p.Controller.Decide(ctx, isFree)
+		decided, err = p.Controller.Decide(ctx, d)
 		return err
 	}, func(plans entity.Plans) any { return mapper.DecidedToView(plans, decided) })
 }
@@ -113,7 +117,7 @@ func failed(c fiber.Ctx, err error) error {
 		return refused(c, http.StatusBadRequest, wrong.Text, wrong.Field)
 	case errors.Is(err, entity.ErrNoPlan):
 		return refused(c, http.StatusNotFound, err.Error(), "")
-	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays):
+	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrOtherwise), errors.Is(err, entity.ErrStops), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays):
 		return refused(c, http.StatusConflict, err.Error(), "")
 	case errors.Is(err, entity.ErrRefused), errors.Is(err, entity.ErrNotSaved):
 		// Not a 502, whose page a proxy may put in the place of this answer.

@@ -24,6 +24,7 @@
           <button v-if="billing.pendingUntil" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
           <button v-else type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
+        <p v-if="deletes && !confirming" role="alert" data-test="billing-deletes" class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ deletes }}</p>
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
@@ -72,7 +73,7 @@
       </form>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :people="billing.people" :busy="busy" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :people="billing.people" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>{{ tax && `All prices${tax}. ` }}You pay on Stripe's page, which may show the price in your own currency. You can cancel at any time.</template>
       </PlanOffers>
@@ -91,7 +92,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, subscribed, time, trial, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, subscribed, time, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
@@ -129,6 +130,7 @@ const change = ref(null)
 
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
+const deletes = computed(() => deletion(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const tax = computed(() => plusTax(billing.value, payment.value))
 const canChange = computed(() => changeable(billing.value) && !!billing.value.plan && !stale.value?.unsure)
@@ -220,6 +222,8 @@ async function confirmed() {
   news.value = { says: 'Stripe has not confirmed your subscription yet. If you have paid, look here again in a few minutes. You need not pay again.' }
 }
 
+// By the month or by the year, as a link to this page says.
+const wanted = new URL(window.location.href).searchParams.get('period') ?? ''
 // What they come back from at Stripe: done, back or portal.
 let back = ''
 

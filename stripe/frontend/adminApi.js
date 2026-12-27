@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The plans, over the admins' API. Every answer is all of them as they are now:
-// { plans, undecided, reopened, waiting, unknownPrice }, or null once the admin session has ended.
+// { plans, undecided, reopened, waiting, unknownPrice, canceled }, or null once the admin session has ended.
 import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
 
 const NOT_SAVED = 'The server could not confirm the save. Go back to the plans to see what is stored.'
@@ -28,15 +28,25 @@ async function ask(path, method, body, fallback) {
 export const fetchPlans = () => ask('/plans', 'GET', null, 'Failed to load the plans')
 
 // A new plan is a draft. A save is refused, with 409, when somebody else saved
-// the plan since it was read, and names the `field` that is wrong, if one is.
+// the plan since it was read, or when more organizations stop working with it on
+// sale than `warned`, the number the admin was told, and names the `field` that is wrong, if one is.
 export const createPlan = (plan) => ask('/plans', 'POST', plan, NOT_SAVED)
 export const savePlan = (plan) => ask(`/plans/${plan.id}`, 'PUT', plan, NOT_SAVED)
 // It names the revision that was asked about: one saved since stays.
 export const deletePlan = (id, revision) => ask(`/plans/${id}?revision=${revision}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
 
 // Gives the organizations that no admin has decided on Free, or no plan. Its
-// answer has `decided` too: how many they were.
-export const decide = (free) => ask('/undecided', 'POST', { free }, 'The server could not confirm it. Reload to see what is stored.')
+// answer has `decided` too: how many they were. selling is whether the admin
+// was told that a plan is on sale, with which those without one stop working:
+// refused, with 409, when that is no longer so.
+export const decide = (free, selling) => ask('/undecided', 'POST', { free, selling }, 'The server could not confirm it. Reload to see what is stored.')
+
+// Whose subscription ended, those that are deleted first: { organizations: [{ id,
+// name, admins, endedAt, deletesAt }], count, deletes }. admins are the admins'
+// email addresses, count is all there are, and
+// deletes whether the data of any is deleted. deletesAt is null until an admin
+// of it was told by email.
+export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load the cancelled organizations')
 
 // Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
 // organizations, untold }], mail }. mail is whether the server sends email, and

@@ -97,7 +97,7 @@ func TestLimitedPlans(t *testing.T) {
 		if got, err := w.LimitedPlans(ctx); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("with one to decide on: %+v, %v", got, err)
 		}
-		if _, err := w.Decide(ctx, true); err != nil {
+		if _, err := w.Decide(ctx, entity.Decision{Free: true}); err != nil {
 			t.Error(err)
 		}
 		if got, err := w.LimitedPlans(ctx); err != nil || !reflect.DeepEqual(got, want) {
