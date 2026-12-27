@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -367,6 +368,15 @@ func TestWebhook(t *testing.T) {
 	if err := w.webhook(t, "cus_1"); !errors.Is(err, entity.ErrNoAnswer) || w.status(t, 1) != entity.StatusEnded {
 		t.Errorf("no answer: %v, now %d", err, w.status(t, 1))
 	}
+	w.stripe.Fail(0)
+	// What is not clear about one customer is no clearer when it is sent again.
+	w.customer(t, 2, "cus_gone", model.StatusActive)
+	w.customer(t, 3, "cus_new", model.StatusActive)
+	w.stripe.Hold("cus_new", sub("a status of tomorrow"))
+	must(t, w.webhook(t, "cus_gone"), w.webhook(t, "cus_new"))
+	if a, b := w.status(t, 2), w.status(t, 3); a != entity.StatusActive || b != entity.StatusActive {
+		t.Errorf("not clear: now %d and %d", a, b)
+	}
 	w.repo.fails = "GetByCustomer"
 	if err := w.webhook(t, "cus_1"); !errors.Is(err, down) {
 		t.Errorf("no database: %v", err)
@@ -448,8 +458,20 @@ func TestNotReadable(t *testing.T) {
 	}
 }
 
-// One that Stripe says nothing of holds up no other; two in a row, and Stripe
-// is taken to be away.
+// However many there are that Stripe says nothing clear of, the others are read
+// in the same round.
+func TestReadDueBehindMany(t *testing.T) {
+	w := start(t)
+	for id := int64(1); id <= 9; id++ {
+		w.customer(t, id, fmt.Sprint("cus_", id), model.StatusActive)
+	}
+	w.stripe.Hold("cus_9", sub("canceled"))
+	if err := w.readDue(ctx); err != nil || w.status(t, 9) != entity.StatusEnded || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("%v, now %d", err, w.status(t, 9))
+	}
+}
+
+// Two in a row, and Stripe is taken to be away.
 func TestReadDue(t *testing.T) {
 	w := start(t)
 	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2", 3: "cus_3", 4: "cus_4"} {

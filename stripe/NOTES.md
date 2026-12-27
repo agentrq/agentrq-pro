@@ -63,6 +63,11 @@
   has it can pay, or cancel.
 - **The portal cannot change people, agents or the plan**: Stripe knows none of
   their rules. A change of what it allows needs a new `portalVersion`.
+- **"Not clear" is not "away"** (`service.ErrAway`). One customer that Stripe
+  says nothing clear of must not end a round of readings, and its webhook is
+  answered with success: Stripe turns off an address that keeps failing.
+- **Only a trial of a plan here uses up the one trial**: the customer may have
+  tried another product of the same Stripe account.
 - **What an admin decided stands against a subscription that was over before**
   (`apply`): Stripe goes on naming the old one at every reading.
 - **A customer and a price are of one Stripe account**, sandbox or live

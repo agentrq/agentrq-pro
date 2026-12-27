@@ -96,12 +96,17 @@ func TestApply(t *testing.T) {
 
 	for _, status := range []entity.Status{entity.StatusTrial, entity.StatusActive, entity.StatusPastDue, entity.StatusUnpaid} {
 		// The trial was an earlier one's.
-		got, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true}), prices, at)
+		got, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true, Items: items}), prices, at)
 		if err != nil || got != (entity.Subscription{
 			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: status, PlanID: 2, PriceID: "seat", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
 		}) {
 			t.Errorf("%d: %+v, %v", status, got, err)
 		}
+	}
+
+	// Another product's takes the trial from nobody.
+	if got, err := apply(free, []entity.Bought{{ID: "sub_1", Status: entity.StatusTrial, Trial: true, Items: []entity.Paid{{PriceID: "else", Quantity: 1}}}}, prices, at); err != nil || got.TrialUsed {
+		t.Errorf("another product's trial: %+v, %v", got, err)
 	}
 
 	read, marked := free, free

@@ -139,9 +139,12 @@ func TestNoAnswer(t *testing.T) {
 	if err := s.EndCheckouts(ctx, "cus_2", ""); err != ErrGone {
 		t.Errorf("a customer Stripe does not know: %v", err)
 	}
-	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusInternalServerError} {
 		pretended.Fail(status)
 		check(http.StatusText(status), ctx, "cus_1")
+		if _, err := s.Subscriptions(ctx, "cus_1"); !errors.Is(err, ErrAway) {
+			t.Errorf("%d: %v", status, err)
+		}
 	}
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
