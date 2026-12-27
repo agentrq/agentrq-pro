@@ -165,7 +165,7 @@ variable "private_subnet_ids" {
 }
 
 variable "hosted_zone_id" {
-  description = "A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Null to point DNS at the load balancer yourself."
+  description = "A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Null to point DNS at the load balancer yourself (../README.md, \"After the first deploy\")."
   type        = string
   default     = null
 }
@@ -204,9 +204,9 @@ variable "db_multi_az" {
 }
 
 variable "db_connections_per_task" {
-  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS), in a release that reads it. No release does yet: each task opens up to 100. Each also holds 5 outside that pool. Keep (the number + 5) times twice task_count (an update runs both sets) some 20 under the database's max_connections, at most about 450 on db.t4g.medium."
+  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS). Each also holds 5 outside that pool. (The number + 5) times twice task_count (an update runs both sets), and 20 to spare, must fit the database's max_connections: about 80 on a db.t4g.micro, 180 on a small, 400 on a medium and 850 on a large. A plan refuses what does not fit a db.t3 or db.t4g class up to large. An older image ignores this and opens up to 100."
   type        = number
-  default     = 80
+  default     = 50
   nullable    = false
 
   validation {

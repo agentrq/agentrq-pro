@@ -18,6 +18,10 @@ locals {
   log_group    = "/agentrq/${var.name}"
   pro_licensed = var.pro_licence_edition != ""
   stops_first  = var.rollout == "stop-first"
+  # About what RDS allows on a db.t3 or db.t4g class up to large; a bigger or
+  # another class is not checked.
+  db_small_class     = try(regex("^db\\.t(?:3|4g)\\.(micro|small|medium|large)$", var.db_instance_class)[0], "")
+  db_max_connections = lookup({ micro = 80, small = 180, medium = 400, large = 850 }, local.db_small_class, 100000)
 }
 
 # ---- one key for everything at rest: the bucket, the database, the secrets
@@ -787,8 +791,9 @@ resource "aws_ecs_service" "this" {
   # zone returns. ECS refuses it with a maximum of 100%.
   availability_zone_rebalancing = local.stops_first ? "DISABLED" : "ENABLED"
   # A first start that moves accounts must not be killed, and turning Sign-in
-  # on is a stop-first apply.
-  health_check_grace_period_seconds = local.stops_first ? 360 : 180
+  # on is a stop-first apply. Without a hosted zone a task is ready only once
+  # somebody has pointed the names, and the proxy has its certificate.
+  health_check_grace_period_seconds = var.hosted_zone_id == null ? 1800 : (local.stops_first ? 360 : 180)
   enable_execute_command            = false
   propagate_tags                    = "SERVICE"
   tags                              = var.tags
@@ -814,6 +819,13 @@ resource "aws_ecs_service" "this" {
   }
 
   depends_on = [aws_lb_listener.this, aws_vpc_security_group_ingress_rule.task_from_tasks]
+
+  lifecycle {
+    precondition {
+      condition     = local.stops_first || (var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections
+      error_message = "task_count tasks with db_connections_per_task connections each do not fit this db_instance_class during an update. Take a larger class, or lower one of the two (../README.md, \"The database\")."
+    }
+  }
 }
 
 # ---- DNS, given a hosted zone

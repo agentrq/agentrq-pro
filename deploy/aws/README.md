@@ -83,7 +83,9 @@ update would let a new task start beside the old one.
    task's stop to the new one's first healthy check.
 3. Wait until the service is steady and `https://app.<domain>` answers.
 4. **Then set `Rollout=rolling`** (`rollout = "rolling"`), changing nothing
-   else. The other task starts beside the first, without an outage.
+   else. The other task starts beside the first, without an outage. On a class
+   below db.t4g.medium the defaults are refused: give `DbConnectionsPerTask`
+   too ([The database](#the-database)).
 
 If you deploy step 2 with `rolling` by mistake, the service goes down each
 time ECS tries a new task. Cancel the update (`aws cloudformation
@@ -180,8 +182,25 @@ Keep the state in an encrypted backend all the same.
 ## After the first deploy
 
 1. Wait for the service's tasks to be healthy: the first start runs
-   agentrq's migrations. The certificate is issued within a minute of DNS
-   pointing at the load balancer.
+   agentrq's migrations, and a task is ready only once it has the certificate.
+   With a hosted zone the stack makes the names itself, and there is nothing to
+   do.
+
+   **Without one, point `app.<domain>` and `mcp.<domain>` at the load balancer
+   while the stack is being made.** The load balancer exists long before the
+   tasks do, and this names it (the `LoadBalancerDNSName` output, or
+   `load_balancer_dns_name`, only once it is made):
+
+   ```sh
+   aws elbv2 describe-load-balancers --query 'LoadBalancers[].[LoadBalancerName,DNSName]' --output text
+   ```
+
+   Pointed in time, the first try for a certificate succeeds. After a failed
+   try the proxy waits 10 minutes, then 20, then 40, so pointing late costs
+   that wait. ECS leaves a task 30 minutes before it replaces it, and gives up
+   after two rounds, about an hour: CloudFormation then rolls the new stack
+   back (delete it and start again), and after `terraform apply` point the names
+   and force a new deployment.
 2. Open `https://app.<domain>/admin/login` and sign in with the root access
    token, which is in Secrets Manager (the `RootAccessTokenSecret` output,
    or `root_access_token_secret_arn`). Read it in the console rather than
@@ -266,7 +285,7 @@ would move the accounts in the same deploy as its new image.
 | Checks | every 10 s, out after 3 failures, back after 2 |
 | Deregistration delay | 60 s before a stopping task gets its signal, at least: in one trial it served for almost 2 minutes first |
 | Stop timeout | 70 s: the drain delay (5 s), agentrq-pro handing its accounts over (about 15 s), the proxy's shutdown (30 s at most) |
-| Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts |
+| Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts. Without a hosted zone 30 minutes, to point the names; a new image that never becomes ready then takes about an hour to be rolled back |
 | Deployment | minimum healthy 100%, maximum 200%, circuit breaker with rollback; `stop-first`: 0% and 100% |
 
 A task that dies leaves its accounts' requests held until the others drop it
@@ -282,23 +301,37 @@ a single point of failure however many tasks run. With it, a failover still
 takes a minute or two, and a database away for longer than about 25 s takes
 every task down: ECS starts them again once it is back.
 
-**Connections.** Each task opens up to 100, and a rolling update runs twice as
-many tasks. `DbConnectionsPerTask` (`db_connections_per_task`, 80) lowers that
-in a release that reads `AGENTRQ_POSTGRES_MAX_OPEN_CONNS`. **No release does
-yet**: until then count 100 for each task. Count:
+**Connections.** `DbConnectionsPerTask` (`db_connections_per_task`, 50) is
+the most each task opens (`AGENTRQ_POSTGRES_MAX_OPEN_CONNS`). Each task also
+holds 5 outside that pool, and a rolling update runs twice as many tasks, so
+this must hold:
 
-> (connections per task + those outside its pool) × task count × 2, and some 20
-> to spare, within the database's `max_connections`
+> (connections per task + 5) × task count × 2 + 20 to spare ≤ the database's
+> `max_connections`
 
-Outside the pool each task holds a few more, for what the tasks share: 5 in the
-release that reads the setting.
+The defaults, 2 tasks of 50, need at most 240 during an update, of about 400 on
+the default db.t4g.medium.
 
 RDS derives `max_connections` from the instance's memory
-(`LEAST({DBInstanceClassMemory/9531392}, 5000)`): at most about 110 on
-db.t4g.micro, 225 on db.t4g.small and 450 on db.t4g.medium, and less in
-practice: one db.t4g.micro gave 79. Ask yours with `SHOW max_connections`. Two
-tasks can need 400 during an update today, so keep db.t4g.medium or larger.
-Watch the `DatabaseConnections` metric.
+(`LEAST({DBInstanceClassMemory/9531392}, 5000)`), and its share of that memory
+is less than the class's: one db.t4g.micro gave 79. The templates count with
+80 on a `micro`, 180 on a `small`, 400 on a `medium` and 850 on a `large` of
+db.t3 and db.t4g, and refuse what does not fit (with `rolling`; `stop-first`
+runs one task). The most tasks:
+
+| Connections per task | micro | small | medium | large |
+|---|---|---|---|---|
+| 10 | 2 | 5 | 12 | 27 |
+| 20 | 1 | 3 | 7 | 16 |
+| 30 | - | 2 | 5 | 11 |
+| 50 | - | 1 | 3 | 7 |
+| 80 | - | - | 2 | 4 |
+| 100 | - | - | 1 | 3 |
+
+A larger or another class is not checked: ask it with `SHOW max_connections`,
+and count with the formula. An image from before agentrq-pro read the setting
+opens up to 100 per task, whatever the template says. Watch the
+`DatabaseConnections` metric.
 
 ## Run on a restored database
 
@@ -368,13 +401,129 @@ database_address = "<address>"
 
 **While `DatabaseAddress` is set, do not deploy an earlier template.** It has
 no such setting, and would put the tasks back on the stack's first database.
-Go back only to images with cluster mode.
+To go back that far, first [put this database into the deployment's
+own](#put-a-restored-database-into-the-deployments-own).
 
 The stack keeps its first database, which you still pay for and which is
 protected against deletion. It never changes or deletes the restored one: its
 backups, size and upgrades are yours to manage. If the snapshot is from before
 a change of the encryption key, give the key too, [as
 below](#restore-a-database-from-before-a-change-of-the-key).
+
+## Put a restored database into the deployment's own
+
+For a release from before cluster mode, whose template has no
+`DatabaseAddress`: one task copies the restored database into the deployment's
+own. Its address stays, so every template and module finds it, and
+CloudFormation and Terraform see no change. **It replaces everything in the
+deployment's own database.**
+
+**These commands have been run only against a stand-in for AWS, never on AWS.**
+They need `jq`.
+
+**1. Stop the service and keep what you are about to replace.** `db` is the
+deployment's own database, as in step 1 of [Run on a restored
+database](#run-on-a-restored-database). Terraform names the cluster and the
+service after the module's `name`; for CloudFormation:
+
+```sh
+of() { aws cloudformation describe-stack-resource --stack-name agentrq --logical-resource-id "$1" \
+  --query StackResourceDetail.PhysicalResourceId --output text; }
+cluster=$(of Cluster) service=$(of Service)
+```
+
+```sh
+cluster=agentrq service=agentrq # Terraform
+```
+
+Then, for both:
+
+```sh
+aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
+  aws ecs wait services-stable --cluster "$cluster" --services "$service"
+aws rds create-db-snapshot --db-instance-identifier "$db" --db-snapshot-identifier agentrq-before-copy &&
+  aws rds wait db-snapshot-available --db-snapshot-identifier agentrq-before-copy
+```
+
+**2. Restore the backup beside it**, as `agentrq-restored`: step 2 of [Run on a
+restored database](#run-on-a-restored-database). If the deployment already runs
+on a restored database, that one is the source: give its identifier for
+`agentrq-restored` below.
+
+**3. Copy it.** The task is made from the service's own, with PostgreSQL's
+tools in place of the server and the same password. It reads the whole database
+before it drops anything.
+
+```sh
+cat > copy.sh <<'EOF'
+set -e
+[ "$FROM" != "$TO" ]
+wget -qO /tmp/rds.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+export PGSSLMODE=verify-full PGSSLROOTCERT=/tmp/rds.pem
+pg_dump -h "$FROM" -U agentrq -d agentrq -Fc -f /tmp/db.dump
+dropdb -h "$TO" -U agentrq --maintenance-db=postgres --force --if-exists agentrq
+createdb -h "$TO" -U agentrq --maintenance-db=postgres agentrq
+pg_restore -h "$TO" -U agentrq -d agentrq --exit-on-error /tmp/db.dump
+echo copied
+EOF
+address() { aws rds describe-db-instances --db-instance-identifier "$1" \
+  --query 'DBInstances[0].Endpoint.Address' --output text; }
+major=$(aws rds describe-db-instances --db-instance-identifier "$db" \
+  --query 'DBInstances[0].EngineVersion' --output text) major=${major%%.*}
+def=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+  --query 'services[0].taskDefinition' --output text)
+net=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+  --query 'services[0].networkConfiguration' --output json)
+aws ecs describe-task-definition --task-definition "$def" --query taskDefinition |
+  jq --arg from "$(address agentrq-restored)" --arg to "$(address "$db")" \
+    --arg image "public.ecr.aws/docker/library/postgres:$major-alpine" --rawfile script copy.sh '
+    .containerDefinitions[0] as $server |
+    {family: "agentrq-copy-database", requiresCompatibilities, networkMode, runtimePlatform,
+     executionRoleArn, cpu: "1024", memory: "4096", ephemeralStorage: {sizeInGiB: 100},
+     containerDefinitions: [{
+       name: "copy", image: $image, essential: true, command: ["sh", "-c", $script],
+       environment: [{name: "FROM", value: $from}, {name: "TO", value: $to}],
+       secrets: [$server.secrets[] | select(.name == "AGENTRQ_POSTGRES_PASSWORD") | .name = "PGPASSWORD"],
+       logConfiguration: ($server.logConfiguration | .options["awslogs-stream-prefix"] = "copy")}]}
+    | with_entries(select(.value != null))' > copy.json
+copy=$(aws ecs register-task-definition --cli-input-json file://copy.json \
+  --query 'taskDefinition.taskDefinitionArn' --output text)
+task=$(aws ecs run-task --cluster "$cluster" --task-definition "$copy" --launch-type FARGATE \
+  --network-configuration "$net" --query 'tasks[0].taskArn' --output text)
+case $task in
+  arn:*)
+    until aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task"; do sleep 10; done
+    aws logs tail "$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' copy.json)" \
+      --since 3h --log-stream-names "copy/copy/${task##*/}"
+    aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+      --query 'tasks[0].containers[0].exitCode' --output text ;;
+  *) echo "no task was started" ;;
+esac
+```
+
+The log must end with `copied` and the exit code be 0. If not, the source is as
+it was: put right what the log says and run the task again. A database that
+does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
+
+**4. Go on**, with the service still at 0:
+
+- If the encryption key was changed after the backup was made, first do steps 3
+  to 5 of [Restore a database from before a change of the
+  key](#restore-a-database-from-before-a-change-of-the-key), on this release and
+  with no `DatabaseAddress`; then set the count to 0 again.
+- To go back a release, do steps 3 and 4 of the AWS list in [Going
+  back](../../docs/SIGN-IN-UPGRADE.md#going-back), and all four if the backup is
+  from after the upgrade to sign-in. If `DatabaseAddress` was set,
+  give step 3's revision the deployment's own address as
+  `AGENTRQ_POSTGRES_HOST`.
+- To stay on this release, deploy `DatabaseAddress=` (Terraform: remove
+  `database_address`) if it was set, and set the count back:
+  `aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 2`.
+
+**5. Tidy up** once the service is right: delete `agentrq-restored`, which you
+pay for until then, deregister the copy's task definition
+(`aws ecs deregister-task-definition --task-definition "$copy"`), and keep
+`agentrq-before-copy` for as long as you may want what was in it.
 
 ## Change the encryption key
 
@@ -711,8 +860,10 @@ aws secretsmanager list-secrets --output text --query \
 
 **2. Restore** the snapshot to a new instance, steps 1 and 2 of [Run on a
 restored database](#run-on-a-restored-database). Keep the image the deployment
-has: to go back a release as well, do that after step 5, as under [Going
-back](../../docs/SIGN-IN-UPGRADE.md#going-back). On its own key, the server
+has. To go back a release as well, do that after step 5: from before cluster
+mode, [put the database into the deployment's
+own](#put-a-restored-database-into-the-deployments-own) first, then follow
+[Going back](../../docs/SIGN-IN-UPGRADE.md#going-back). On its own key, the server
 does not start on such a database: the log says `cannot decrypt it with
 auth.secretsEncryptionKey`.
 

@@ -161,11 +161,36 @@ done
 for f in "$work/cfn-conns" "$work/tf-conns"; do
 	must "$f" 'Each also holds 5 outside that pool.' "the connections outside the pool"
 done
+
+# Both refuse a pool too large for a small class. A CloudFormation rule cannot
+# count, so it lists the TaskCounts: they must be the ones that fit Terraform's
+# numbers, for every pool size that is allowed.
+pools=$(sed -n 's/^ *AllowedValues: \[\(.*\)\]$/\1/p' "$work/cfn-conns" | tr -d ' ' | tr ',' ' ')
+[ -n "$pools" ] || { echo "parity: DbConnectionsPerTask has no AllowedValues" >&2; failed=1; }
+must "$tf" '(var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections' "Terraform's pool check"
+for class in micro:80 small:180 medium:400 large:850; do
+	size=${class%:*} limit=${class#*:}
+	name=Db$(printf %s "$size" | cut -c1 | tr a-z A-Z)$(printf %s "$size" | cut -c2-)HoldsTheTasks
+	must "$tf" "$size = $limit" "Terraform's $size"
+	must "$cfn" "!Contains [[db.t3.$size, db.t4g.$size], !Ref DbInstanceClass]" "CloudFormation's $size"
+	for c in $pools; do
+		n=$(((limit - 20) / ((c + 5) * 2)))
+		[ "$n" -eq 0 ] || printf '%s "%s"\n' "$c" "$(seq -s '", "' 1 "$n")"
+	done >"$work/rule-want"
+	awk -v name="  $name:" '$0 == name { f = 1; next } f && /^ {0,2}[^ ]/ { exit } f' "$cfn" |
+		sed -n -e 's/^ *- !Equals \[!Ref DbConnectionsPerTask, "\([0-9]*\)"\]$/\1/p' \
+			-e 's/^ *- !Contains \[\[\(.*\)\], !Ref TaskCount\]$/\1/p' |
+		paste -d ' ' - - >"$work/rule-has"
+	if ! diff -u "$work/rule-want" "$work/rule-has" >&2; then
+		echo "parity: $name lists other TaskCounts than fit (- needed, + has)" >&2
+		failed=1
+	fi
+done
 for line in 'DesiredCount: !If [StopsFirst, 1, !Ref TaskCount]' \
 	'MinimumHealthyPercent: !If [StopsFirst, 0, 100]' \
 	'MaximumPercent: !If [StopsFirst, 100, 200]' \
 	'AvailabilityZoneRebalancing: !If [StopsFirst, DISABLED, ENABLED]' \
-	'HealthCheckGracePeriodSeconds: !If [StopsFirst, 360, 180]' \
+	'HealthCheckGracePeriodSeconds: !If [HasZone, !If [StopsFirst, 360, 180], 1800]' \
 	'DeploymentCircuitBreaker: { Enable: true, Rollback: true }' \
 	'StopTimeout: 70' \
 	'HealthCheckPath: /readyz' \
@@ -178,7 +203,7 @@ for line in 'desired_count                      = local.stops_first ? 1 : var.ta
 	'deployment_minimum_healthy_percent = local.stops_first ? 0 : 100' \
 	'deployment_maximum_percent         = local.stops_first ? 100 : 200' \
 	'availability_zone_rebalancing = local.stops_first ? "DISABLED" : "ENABLED"' \
-	'health_check_grace_period_seconds = local.stops_first ? 360 : 180' \
+	'health_check_grace_period_seconds = var.hosted_zone_id == null ? 1800 : (local.stops_first ? 360 : 180)' \
 	'stopTimeout = 70' \
 	'path                = each.key == "https" ? "/readyz" : "/healthz"' \
 	'from_port                    = 9191'; do

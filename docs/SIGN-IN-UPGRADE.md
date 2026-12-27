@@ -468,10 +468,7 @@ the server has started, the `setup.sh` line above is not enough by itself.
 > **Warning: on AWS, deploying an older image can start the newer version**,
 > which moves the accounts of the restored database again.
 
-On AWS, set the desired count to 0 and restore the snapshot to a new instance
-([steps 1 and 2](../deploy/aws/README.md#run-on-a-restored-database)); deploy
-nothing yet. Then do steps 3 and 4 of the AWS list in [Going
-back](#going-back), with the new instance's address as
-`AGENTRQ_POSTGRES_HOST` in the revisions of step 3, and as `DatabaseAddress`
-(`database_address`) in step 4's deploy. That needs an image with cluster
-mode: an earlier template has no such setting. On SQLite, put the copy of `_storage` back.
+On AWS, [put the snapshot into the deployment's own
+database](../deploy/aws/README.md#put-a-restored-database-into-the-deployments-own),
+which stops the service first, then go on as its step 4 says. On SQLite, put
+the copy of `_storage` back.
