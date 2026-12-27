@@ -76,9 +76,8 @@ type Repository interface {
 	// CreateTriggeredIssue creates an event trigger's issue in its project's
 	// team, as CreateIssue does.
 	CreateTriggeredIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
-	// CheckTrigger refuses a trigger into a project its owner may not
-	// make issues in.
-	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	// TriggerProject is the project a trigger makes its issues in.
+	TriggerProject(ctx context.Context, projectID int64) (projectmodel.Project, error)
 	// DeleteTrigger deletes a trigger into a project, by its id.
 	DeleteTrigger(ctx context.Context, triggerID int64) error
 	// ListEventIssues is the issues an event's triggers created, in the
