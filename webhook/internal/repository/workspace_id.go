@@ -26,7 +26,8 @@ func (r *repository) WebhookWorkspaces(ctx context.Context) ([]int64, error) {
 	return ids, err
 }
 
-// MoveWorkspaceWebhooks is MoveWorkspaceID where no reset's hook ran.
+// MoveWorkspaceWebhooks is MoveWorkspaceID in the repository's own
+// connection: for the reset's hook, and where none ran.
 func (r *repository) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error {
 	return MoveWorkspaceID(r.conn(ctx), 0, oldID, newID)
 }

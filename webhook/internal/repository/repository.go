@@ -54,16 +54,12 @@ type repository struct {
 
 // New is a Repository on db, the server's database, in the transaction ctx
 // carries if any.
-func New(db func(ctx context.Context) *gorm.DB) *repository { return &repository{db: db} }
+func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db: db} }
 
-// Within is a Repository in tx, a transaction of the server's: for a hook the
-// server calls in it.
-func Within(tx *gorm.DB) Repository {
-	return New(func(context.Context) *gorm.DB { return tx })
+// In is a Repository in tx, a transaction of the server's, and the context it
+// runs in.
+func In(tx *gorm.DB) (context.Context, Repository) {
+	return tx.Statement.Context, New(func(context.Context) *gorm.DB { return tx })
 }
-
-// ContextOf is the context a transaction of the server's runs in, which a
-// hook goes on in: the root may not read a *gorm.DB itself.
-func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
