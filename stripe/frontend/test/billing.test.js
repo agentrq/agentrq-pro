@@ -1,0 +1,112 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+import { describe, expect, it } from 'vitest'
+import { changeSays, changeTo, changeable, headline, lines, mostExtra, mostNow, nextSays, notice, subscribed, waitingOf } from '../billing'
+
+const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
+const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
+const active = { status: 'active', plan: pro, period: 'month', seats: 1, people: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at }
+
+describe('where an organization stands', () => {
+  it.each([
+    ['no decision', { status: 'undecided' }, 'No plan needed yet', 'Everything works as before.'],
+    ['none', { status: 'none' }, 'No plan yet', 'Choose a plan to start working.'],
+    ['Free', { status: 'free', plan: { name: 'Free' } }, 'Free plan', 'You pay nothing for it.'],
+    ['Free that ends', { status: 'free', plan: { name: 'Free' }, freeEndsAt: at }, 'Free plan', 'It ends on January 27, 2027.'],
+    ['Free that ended', { status: 'freeEnded' }, 'No plan', 'Your free plan has ended.'],
+    ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d/],
+    ['active', active, 'Pro plan', 'Active, paid by the month.'],
+    ['past due', { ...active, status: 'pastDue', period: 'year' }, 'Pro plan', 'Paid by the year.'],
+    ['cancelled', { ...active, endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027'],
+    ['cancelled for a later day', { ...active, endsAt: later }, 'Pro plan', 'Cancelled. It works until February 10, 2027, and is paid by the month until then.'],
+    ['cancelled, with a payment open', { ...active, status: 'pastDue', endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027. The open invoice is still to be paid.'],
+    ['cancelled, and not paid', { ...active, status: 'unpaid', endsAt: at }, 'Pro plan', 'Cancelled. The open invoice is still to be paid.'],
+    ['ended', { status: 'ended', plan: pro, endedAt: at }, 'No plan', 'Your Pro subscription ended on January 27, 2027.'],
+    ['ended, of a plan that is gone', { status: 'ended', plan: null, endedAt: at }, 'No plan', 'Your subscription ended on'],
+    ['a plan that is gone', { ...active, plan: null }, 'Your plan', 'Active'],
+    ['made in Stripe', { ...active, unknownPrice: true }, 'A subscription made in Stripe', 'Everything works as before.'],
+  ])('%s', (_, b, title, says) => {
+    const head = headline(b)
+    expect(head.title).toBe(title)
+    expect(head.says).toEqual(typeof says === 'string' ? expect.stringContaining(says) : expect.stringMatching(says))
+  })
+
+  it('says what is to be done about a payment, and nothing when it is well', () => {
+    expect(notice(active)).toBe('')
+    expect(notice({ ...active, status: 'pastDue' })).toContain('Stripe tries it again')
+    expect(notice({ ...active, status: 'unpaid' })).toContain('stopped trying')
+    expect(notice({ ...active, pendingUntil: at })).toMatch(/waits for its payment.*January 27, 2027 at \d/)
+    expect(notice({ ...active, status: 'pastDue', unknownPrice: true })).toBe('')
+  })
+
+  it('is changed only while nothing waits, ends or is open', () => {
+    expect([active, { ...active, status: 'trial' }].map(changeable)).toEqual([true, true])
+    for (const no of [{ status: 'pastDue' }, { status: 'none' }, { unknownPrice: true }, { endsAt: at }, { next: {} }, { pendingUntil: at }, { changing: true }]) expect(changeable({ ...active, ...no })).toBe(false)
+    expect([active, { status: 'free' }].map(subscribed)).toEqual([true, false])
+  })
+})
+
+describe('what is paid', () => {
+  it('lists the next payment, the people and the agents', () => {
+    expect(lines(active, 2675)).toEqual([
+      { label: 'Next payment', value: '$26.75 on January 27, 2027', under: 'Tax included.' },
+      { label: 'People', value: '1 person for $20 a month' },
+      { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month' },
+    ])
+  })
+  it('counts for every person, and names the day alone while the amount is not known', () => {
+    expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, 0)).toEqual([
+      { label: 'First payment', value: 'On January 27, 2027', under: '' },
+      { label: 'People', value: '2 people for $40 a month' },
+      { label: 'Active agents', value: 'Up to 20', under: '20 included' },
+    ])
+  })
+  it('names no payment that does not come', () => {
+    expect(lines({ ...active, endsAt: later }, 0)[0].label).toBe('Next payment')
+    for (const none of [{ endsAt: at }, { status: 'unpaid' }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, 0).map((l) => l.label)).toEqual(['People', 'Active agents'])
+    for (const nothing of [{ status: 'free' }, { plan: null }, { unknownPrice: true }]) expect(lines({ ...active, ...nothing }, 0)).toEqual([])
+  })
+})
+
+describe('a change', () => {
+  it('says what is to come', () => {
+    expect(nextSays({ from: at, plan: pro, period: 'month', extraAgents: 1 })).toBe('From January 27, 2027 you have Pro, paid by the month, with 1 extra agent.')
+    expect(nextSays({ from: at, plan: pro, period: 'year', extraAgents: 0 })).toBe('From January 27, 2027 you have Pro, paid by the year.')
+    expect(nextSays({ from: at, plan: null })).toContain('set up in Stripe')
+  })
+  it('takes the extra agents along as far as they are sold', () => {
+    expect([mostExtra(pro, 'month', 2), mostExtra(pro, 'year', 2), mostExtra({ ...pro, agentsMost: 0 }, 'month', 1)]).toEqual([980, 0, 0])
+    expect(changeTo(active, pro, 'year')).toEqual({ planId: 2, period: 'year', extraAgents: 0 })
+    expect(changeTo(active, { ...pro, id: 3, agentsMost: 13 }, 'month')).toEqual({ planId: 3, period: 'month', extraAgents: 3 })
+    // It pays for everybody there is by now.
+    const grown = { ...active, people: 3, plan: { ...pro, agentsMost: 12 } }
+    expect(changeTo(grown, { ...pro, id: 3, agentsMost: 11 }, 'month').extraAgents).toBe(3)
+    expect([mostNow(grown), mostNow({ ...grown, people: 1 }), mostNow({ ...grown, seats: 4 })]).toEqual([6, 5, 8])
+  })
+  it('is taken back by what is shown of it', () => {
+    expect(waitingOf({ pendingUntil: at })).toEqual({ pendingUntil: at })
+    expect(waitingOf({ next: { from: at, plan: pro, period: 'year', seats: 2, extraAgents: 4 } })).toEqual({ from: at, planId: 2, period: 'year', seats: 2, extraAgents: 4 })
+  })
+  it('says what it costs, now and later', () => {
+    const more = { planId: 2, period: 'month', extraAgents: 7 }
+    expect(changeSays(active, more, { atOnce: true, due: 155, recurring: 2889, from: at })).toEqual([
+      'It counts at once, and you pay $1.55 now, tax included: the new price, less what is left of what you have paid.', 'From January 27, 2027 it is $28.89 a month, tax included.'])
+    expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, from: at })[0]).toBe('It counts at once, and you pay nothing now.')
+    expect(changeSays(active, { planId: 3, period: 'year', extraAgents: 5 }, { atOnce: false, due: 0, recurring: 20000, from: later })).toEqual([
+      'Until February 10, 2027 everything stays as it is. From then on you pay $200 a year, tax included. You can take it back until then.', 'It comes with your 5 extra agents.'])
+    expect(changeSays({ ...active, plan: null }, { ...more, extraAgents: 0 }, { atOnce: false, recurring: 1, from: at })).toHaveLength(2)
+  })
+  it('says which extra agents are lost, and for whom else it pays', () => {
+    const later1 = { atOnce: false, due: 0, recurring: 1, from: at, seats: 1 }
+    const says = (b, change, quote = later1) => changeSays({ ...active, ...b }, { planId: 2, period: 'month', extraAgents: 5, ...change }, quote).slice(1)
+    expect(says({}, { period: 'year', extraAgents: 0 })).toEqual(['Your 5 extra agents do not come along: none are sold with it.'])
+    expect(says({ extraAgents: 1 }, { planId: 3, extraAgents: 0 })).toEqual(['Your 1 extra agent does not come along: none are sold with it.'])
+    expect(says({}, { planId: 3, extraAgents: 3 })).toEqual(['Of your 5 extra agents only 3 can come along.'])
+    expect(says({}, { period: 'year' })).toEqual([])
+    expect(says({}, { extraAgents: 2 })).toEqual([])
+    expect(says({ extraAgents: 0 }, { planId: 3, extraAgents: 0 })).toEqual([])
+    expect(says({}, { extraAgents: 6 }, { ...later1, seats: 3 })).toEqual(['It is for 3 people, as many as you are now. You have paid for 1 so far.'])
+  })
+})

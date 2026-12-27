@@ -65,7 +65,9 @@
   (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
   two servers could each give out a page.
 - **`checkout_plan_id` stays until Stripe was read after the page was over**:
-  until then somebody may have paid that no row tells of. So its plan is not
+  until then somebody may have paid that no row tells of. Archiving does not
+  close an open page: tried in the sandbox, it was paid with its product, its
+  price or both archived, and the subscription ran. So its plan is not
   deleted, and a customer of another live account is not replaced.
 - **An unfinished subscription is ended by voiding its invoice, not by
   cancelling it**: Stripe refuses that once it is paid, and cancels one that
@@ -143,3 +145,18 @@
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
   for an add-on so far.
+- **After an unclear answer to a change the page does not offer it again**
+  (`ChangeDialog`): it may have been made, and paid. The person looks first.
+  Only a 4xx other than 424 says for certain that it was not made.
+- **The Billing page asks Stripe at each opening** where there is a customer:
+  people cancel and pay on Stripe's pages, and do not always come back by its
+  link. Until the webhook has an address the row alone is up to a day old.
+- **Whoever is leaving for Stripe can click nothing more**: a second checkout
+  ends the first, which is the page that is opening.
+- **The amount on the button is the server's quote**, and goes back with the
+  change. Never add one up in the page.
+- **What was unsure on the Billing page stays so until Stripe has answered**
+  (`fresh`), and `changing` says it in every other window: offered again too
+  early, a change could be made twice.
+- **A change is taken back by what was shown of it** (`waits`): an older page
+  would otherwise drop one that was planned since.

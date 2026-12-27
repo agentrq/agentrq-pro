@@ -36,15 +36,15 @@ func TestBilling(t *testing.T) {
 	pro := entity.Plan{ID: 2, Name: "Pro", Description: "For work.", TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000, State: entity.PlanOnSale}
 	const offer = `{"id":2,"name":"Pro","description":"For work.","trialDays":7,"agentsIncluded":10,"agentsMost":500,"seatMonth":2000,"seatYear":20000,"agentMonth":100,"agentYear":1000}`
 	for want, b := range map[string]entity.Billing{
-		`{"status":"undecided","plan":null,"seats":0,"extraAgents":0,"people":0,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"seatAmount":0,"agentAmount":0,"offers":[]}`: {},
+		`{"status":"undecided","plan":null,"seats":0,"extraAgents":0,"people":0,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"changing":false,"unknownPrice":false,"seatAmount":0,"agentAmount":0,"offers":[]}`: {},
 		`{"status":"trial","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
-			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","seatAmount":1500,"agentAmount":90,"next":{"from":"2026-12-27T00:00:00Z","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offer + `]}`: {
+			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"next":{"from":"2026-12-27T00:00:00Z","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offer + `]}`: {
 			Subscription: entity.Subscription{
-				Status: entity.StatusTrial, CustomerID: "cus_1", Seats: 2, ExtraAgents: 3, TrialUsed: true,
+				Status: entity.StatusTrial, CustomerID: "cus_1", Seats: 2, ExtraAgents: 3, TrialUsed: true, UnknownPrice: true,
 				Next:         entity.Next{From: at, PlanID: 2, Seats: 1, ExtraAgents: 4},
 				PendingUntil: at, PaidUntil: at, EndsAt: at.AddDate(0, 0, 1), EndedAt: at.AddDate(0, 0, 2), FreeEndsAt: at.AddDate(0, 0, 3),
 			},
-			Plan: pro, Period: entity.PeriodYear, People: 4, Offers: []entity.Plan{pro}, SeatAmount: 1500, AgentAmount: 90, NextPlan: pro, NextPeriod: entity.PeriodMonth,
+			Plan: pro, Period: entity.PeriodYear, People: 4, Offers: []entity.Plan{pro}, SeatAmount: 1500, AgentAmount: 90, NextPlan: pro, NextPeriod: entity.PeriodMonth, Changing: true,
 		},
 	} {
 		if got, err := json.Marshal(BillingToView(b)); err != nil || string(got) != want {
@@ -63,8 +63,8 @@ func TestAnUnknownChange(t *testing.T) {
 
 func TestChangeAndQuote(t *testing.T) {
 	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	q := entity.Quote{AtOnce: true, Due: 5, At: at, Recurring: 6, From: at, Revision: 4}
-	const shown = `{"atOnce":true,"due":5,"at":"2026-12-27T00:00:00Z","recurring":6,"from":"2026-12-27T00:00:00Z","revision":4}`
+	q := entity.Quote{AtOnce: true, Due: 5, At: at, Recurring: 6, From: at, Seats: 7, Revision: 4}
+	const shown = `{"atOnce":true,"due":5,"at":"2026-12-27T00:00:00Z","recurring":6,"from":"2026-12-27T00:00:00Z","seats":7,"revision":4}`
 	if got, err := json.Marshal(QuoteToView(q)); err != nil || string(got) != shown {
 		t.Errorf("%s, %v", got, err)
 	}
@@ -82,5 +82,20 @@ func TestCustomerToModel(t *testing.T) {
 	got := CustomerToModel(entity.Subscription{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: "cus_1", Readings: 4}, at)
 	if got.OrganizationID != 1 || got.StripeAccount != "acct_1" || *got.CustomerID != "cus_1" || got.Readings != 4 || got.NextSyncAt != 9 || !got.UpdatedAt.Equal(at) {
 		t.Errorf("%+v", got)
+	}
+}
+
+func TestWaiting(t *testing.T) {
+	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	for body, want := range map[string]entity.Waiting{
+		`{"pendingUntil":"2027-01-02T03:04:05Z"}`:                                              {PendingUntil: at},
+		`{"from":"2027-01-02T03:04:05Z","planId":2,"period":"year","seats":3,"extraAgents":4}`: {Period: entity.PeriodYear, Next: entity.Next{From: at, PlanID: 2, Seats: 3, ExtraAgents: 4}},
+	} {
+		if got, ok := WaitingRequestToEntity([]byte(body)); !ok || got != want {
+			t.Errorf("%s: %+v, %v", body, got, ok)
+		}
+	}
+	if _, ok := WaitingRequestToEntity([]byte("{")); ok {
+		t.Error("read what is no JSON")
 	}
 }

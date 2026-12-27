@@ -30,18 +30,19 @@ func TestSubscription(t *testing.T) {
 	ended, at, free, customer := time.Unix(5, 0), time.Unix(9, 0), time.Unix(7, 0), "cus_1"
 	row := model.Subscription{
 		OrganizationID: 1, UpdatedAt: at, StripeAccount: "acct_1", CustomerID: &customer, SubscriptionID: "sub_1", Status: model.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, Readings: 4,
+		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, ChangingUntil: 9, Readings: 4,
 	}
 	s := SubscriptionToEntity(row)
 	want := entity.Subscription{
 		OrganizationID: 1, StripeAccount: "acct_1", CustomerID: customer, SubscriptionID: "sub_1", Status: entity.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: ended, PaidUntil: free, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, PendingUntil: at, AgentPriceID: "price_a", Readings: 4,
+		TrialUsed: true, EndedAt: ended, PaidUntil: free, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, PendingUntil: at, AgentPriceID: "price_a", ChangingUntil: at, Readings: 4,
 	}
 	if s != want {
 		t.Errorf("read %+v", s)
 	}
-	// A reading writes neither the customer nor the end of Free.
-	row.StripeAccount, row.CustomerID, row.FreeEndsAt = "", nil, nil
+	// A reading writes neither the customer nor the end of Free, nor does it end
+	// a change that is being made.
+	row.StripeAccount, row.CustomerID, row.FreeEndsAt, row.ChangingUntil = "", nil, nil, 0
 	if got := ReadingToModel(s, time.Unix(20, 0)); !reflect.DeepEqual(got, row) {
 		t.Errorf("stored %+v", got)
 	}

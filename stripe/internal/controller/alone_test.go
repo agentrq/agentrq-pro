@@ -66,7 +66,7 @@ func TestTwoChangesAtOnce(t *testing.T) {
 			if _, err := w.Change(ctx, ada, pro(9), q); !errors.Is(err, entity.ErrChanging) {
 				t.Errorf("a second change: %v", err)
 			}
-			if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrChanging) {
+			if err := w.takesBack(ada); !errors.Is(err, entity.ErrChanging) {
 				t.Errorf("taken back meanwhile: %v", err)
 			}
 		}, func(w *world, at int, err error) {
@@ -98,12 +98,12 @@ func TestHoldBreaksOff(t *testing.T) {
 	w.make(t, pro(5))
 	w.make(t, pro(1))
 	w.repo.fails = "HoldChange"
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, down) || w.held().Next == nil {
+	if err := w.takesBack(ada); !errors.Is(err, down) || w.held().Next == nil {
 		t.Errorf("%v", err)
 	}
 	// What was done is done, also when the hold stays.
 	w.repo.fails = "EndHold"
-	if err := w.TakeBack(ctx, ada); err != nil || w.held().Next != nil || !strings.Contains(log.String(), "stays held") {
+	if err := w.takesBack(ada); err != nil || w.held().Next != nil || !strings.Contains(log.String(), "stays held") {
 		t.Errorf("%v", err)
 	}
 }
@@ -226,17 +226,26 @@ func TestTakenBackWithoutAnAnswer(t *testing.T) {
 	}
 	w := waiting()
 	w.stripe.Break(schedules, http.StatusInternalServerError, true)
-	if err := w.TakeBack(ctx, ada); err != nil || w.held().Next != nil {
+	if err := w.takesBack(ada); err != nil || w.held().Next != nil {
 		t.Errorf("done: %v", err)
 	}
 	w = waiting()
 	w.stripe.Break(schedules, http.StatusInternalServerError, false)
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrUnclear) || w.held().Next == nil {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrUnclear) || w.held().Next == nil {
 		t.Errorf("perhaps: %v", err)
 	}
+	// Whoever looks meanwhile is told, in any window.
+	changing := func(want bool) {
+		t.Helper()
+		if b, err := w.RefreshBilling(ctx, ada); err != nil || b.Changing != want {
+			t.Errorf("shown as changing: %v, %v", b.Changing, err)
+		}
+	}
+	changing(true)
 	w.runOut(t)
+	changing(false)
 	w.stripe.Break(schedules, http.StatusBadRequest, false)
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || errors.Is(err, entity.ErrUnclear) {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrNoAnswer) || errors.Is(err, entity.ErrUnclear) {
 		t.Errorf("refused: %v", err)
 	}
 	// It was made just before.
@@ -244,7 +253,7 @@ func TestTakenBackWithoutAnAnswer(t *testing.T) {
 	w.stripe.BeforeAnswer(func() {
 		w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.Next, s.Schedule, s.Marked = 1, nil, "", false })
 	})
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNothingWaits) {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrNothingWaits) {
 		t.Errorf("made instead: %v", err)
 	}
 }
