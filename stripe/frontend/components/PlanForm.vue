@@ -42,7 +42,7 @@
     <template #actions>
       <p v-if="failed" data-test="plan-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
       <WrongFields :fields="wrong" />
-      <button v-if="stale" type="button" data-test="plan-reload" :class="SECONDARY_BUTTON" @click="emit('reload')">Reload</button>
+      <button v-if="stale" type="button" data-test="plan-reload" :class="SECONDARY_BUTTON" @click="emit('reload', was.id)">Reload</button>
       <button type="button" data-test="plan-cancel" :disabled="busy" :class="CANCEL_BUTTON" @click="emit('close')">Cancel</button>
       <button type="submit" data-test="plan-save" :disabled="busy || !differs" :class="PRIMARY_BUTTON">{{ was.id ? 'Save' : 'Create draft' }}</button>
     </template>
@@ -78,8 +78,9 @@ const props = defineProps({
   // The Limits add-on's answer, null while it is off.
   limits: { type: Object, default: null },
 })
-// saving is whether a save runs: the page's own buttons wait too.
-const emit = defineEmits(['saved', 'saving', 'copy', 'close', 'reload', 'signedOut'])
+// saving is whether a save runs: the page's own buttons wait too. stored hands
+// on the plans as a save left them, also where the limits fail after it.
+const emit = defineEmits(['saved', 'stored', 'saving', 'copy', 'close', 'reload', 'signedOut'])
 
 const SEATS = [{ field: 'seatMonth', label: 'By the month', each: 'a month' }, { field: 'seatYear', label: 'By the year', each: 'a year' }]
 const AGENTS = [{ field: 'agentMonth', label: 'Extra agent, by the month', each: 'a month' }, { field: 'agentYear', label: 'Extra agent, by the year', each: 'a year' }]
@@ -201,19 +202,24 @@ async function save(meant = false) {
 }
 
 async function store(plan, changes) {
-  if (changed()) {
+  const sent = changed()
+  if (sent) {
     const answer = await (was.value.id ? savePlan(plan) : createPlan(plan))
     if (!answer) return signedOut()
     // A new one is known by its name, which no other has.
     was.value = answer.plans.find((p) => (plan.id ? p.id === plan.id : p.name === plan.name))
     wasForm.value = { ...toForm(was.value, props.limits), limits: wasForm.value.limits }
     Object.assign(form, { id: was.value.id, revision: was.value.revision, position: String(was.value.position || ''), state: was.value.state })
+    emit('stored', answer)
   }
   if (changes.length) {
     try {
       if (!await savePlanLimits(was.value.id, changes)) return signedOut()
     } catch (e) {
-      throw Object.assign(new Error(`The plan is saved, but not its limits. ${e.message}`), { status: e.status })
+      // The server's words for a refusal of its own; "nothing was saved" would
+      // not be true of the plan.
+      const why = e.status === 409 ? 'Someone else changed them: reload to see them.' : e.status < 500 ? e.message : 'The server could not confirm it. Reload to see what is stored.'
+      throw Object.assign(new Error(`${sent ? 'The plan is saved, but not its limits.' : 'Its limits were not saved.'} ${why}`), { status: e.status })
     }
   }
   if (left) addToast(`${plan.name} is saved.`, 'success')

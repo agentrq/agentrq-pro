@@ -416,13 +416,16 @@ func notSaved(err error) error {
 	return entity.ErrNotSaved
 }
 
-func (c *controller) DeletePlan(ctx context.Context, id int16) error {
+func (c *controller) DeletePlan(ctx context.Context, id int16, revision int64) error {
 	p, err := c.plan(ctx, id)
 	if err != nil {
 		return err
 	}
 	if p.Kind == entity.PlanGiven {
 		return entity.ErrFreeStays
+	}
+	if p.Revision != revision {
+		return entity.ErrChanged
 	}
 	p.State = entity.PlanDeleted
 	err = c.changePlans(ctx, func(r repository.Repository) error {

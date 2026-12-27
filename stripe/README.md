@@ -51,7 +51,7 @@ An admin makes the plans on the **Plans** page, and the add-on makes them in Str
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
 - **Lowering a limit asks first** when organizations are on the plan: how many they are, and how many of them have more. **Copy plan instead** makes a new draft with the new numbers, so that the old plan can go off sale and its customers keep what they have.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
-- **A plan can be deleted** as long as no organization has it, had it last, or has Stripe's page open to buy it, which is an hour at most. Take it off sale otherwise. Free cannot be deleted.
+- **A plan can be deleted** as long as no organization has it, had it last, or has Stripe's page open to buy it, which is an hour at most. Take it off sale otherwise. Free cannot be deleted. The request names the plan's revision (`DELETE …/plans/{id}?revision=N`), so a plan that another admin saved meanwhile stays.
 - **Products are in the tax category "Software as a service, business use"**, and tax comes on top of the prices, which are in US dollars.
 
 The page also says how many organizations pay a price that was made in Stripe and is none of these plans. Nothing is closed there.

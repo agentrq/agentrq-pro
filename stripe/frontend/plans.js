@@ -86,7 +86,8 @@ const comesTo = (limits, kind, value) => (value === DEFAULT ? systems(limits, ki
 /** What the system default of a kind is, for the field's help. */
 export const defaultSays = (limits, { key, unit }) => {
   const n = systems(limits, key)
-  return `The system default is ${number(n)}${unit && n < Infinity ? ` ${unit}` : ''}.`
+  // A unit is a plural, "days".
+  return `The system default is ${number(n)}${unit && n < Infinity ? ` ${n === 1 ? unit.replace(/s$/, '') : unit}` : ''}.`
 }
 
 /** What is less by now, but for what is deleted by its age: [{ key, label, value, from, to }]. */

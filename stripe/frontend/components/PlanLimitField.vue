@@ -28,11 +28,10 @@ const how = defineModel('how', { type: String, required: true })
 const number = defineModel('number', { type: String, required: true })
 const emit = defineEmits(['edited'])
 
-// The row's label goes to what is there: the number, or else the first choice.
-const options = computed(() => [
-  { value: 'default', label: 'Default', id: how.value === 'number' ? undefined : props.id },
-  { value: 'unlimited', label: 'Unlimited' }, { value: 'number', label: 'Number' },
-])
+// The row's label goes to what is there: the number, or else the choice that is
+// made, as a click on the label picks what it goes to.
+const options = computed(() => [['default', 'Default'], ['unlimited', 'Unlimited'], ['number', 'Number']]
+  .map(([value, label]) => ({ value, label, id: value === how.value && value !== 'number' ? props.id : undefined })))
 
 async function pick(value) {
   how.value = value

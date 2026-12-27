@@ -39,7 +39,7 @@ function serve(url, init) {
   if (path.startsWith('/limits/plans/')) return json(limits)
   if (method === 'POST' && path === '/stripe/plans') server.plans = [...server.plans, { ...body, id: 9, revision: 1, position: 2 }]
   if (method === 'PUT') server.plans = server.plans.map((p) => (p.id === body.id ? { ...body, revision: p.revision + 1, missing: false } : p))
-  if (method === 'DELETE') server.plans = server.plans.filter((p) => path !== `/stripe/plans/${p.id}`)
+  if (method === 'DELETE') server.plans = server.plans.filter((p) => path !== `/stripe/plans/${p.id}?revision=${p.revision}`)
   if (path === '/stripe/undecided') {
     const decided = server.undecided
     server.undecided = 0
@@ -379,6 +379,98 @@ describe('a plan', () => {
   })
 })
 
+describe('when something goes another way', () => {
+  it('keeps a limit as it is when its name is clicked', async () => {
+    limits.plans[0].limits = [{ kind: 'machines', value: 'unlimited' }]
+    await open('?plan=2')
+    for (const name of ['machines', 'data']) document.querySelector(`label[for="plan-limit-${name}"]`).click()
+    await settled()
+    expect([field('limit-machines').value, field('limit-data').value, one('plan-save').disabled]).toEqual(['unlimited', 'default', true])
+  })
+
+  it('says of limits alone that they were not saved, and why', async () => {
+    await open('?plan=2')
+    await type('limit-machines', '20')
+    for (const [answer, says] of [
+      [refusal(400, 'Not so.'), 'Its limits were not saved. Not so.'],
+      [refusal(409, 'Changed by someone else: reload to see it. Nothing was saved.'), 'Its limits were not saved. Someone else changed them: reload to see them.'],
+      [refusal(500, 'internal server error'), 'Its limits were not saved. The server could not confirm it. Reload to see what is stored.'],
+      [lost, 'Its limits were not saved. The server could not confirm it. Reload to see what is stored.'],
+    ]) {
+      over['PUT /limits/plans/2'] = answer
+      await save()
+      expect(text('plan-failed')).toBe(says)
+    }
+  })
+
+  it('shows the plan that was saved around the form, though its limits were not', async () => {
+    await open('?plan=2')
+    await type('name', 'Team')
+    await type('limit-machines', '20')
+    over['PUT /limits/plans/2'] = refusal(400, 'Not so.')
+    await save()
+    expect([page.querySelector('h1').textContent, field('limit-machines').value]).toEqual(['Plans/Team', '20'])
+    await click('plan-copy')
+    expect(field('name').value).toBe('Team copy')
+  })
+
+  it('reads a new plan by its own address once it is stored', async () => {
+    await open('?plan=new')
+    await type('name', 'Team')
+    await pick('Machines', 'Unlimited')
+    over['PUT /limits/plans/9'] = refusal(409, 'Changed by someone else.')
+    await save()
+    await click('plan-reload')
+    expect([at(), field('name').value]).toEqual(['/admin/stripe?plan=9', 'Team'])
+  })
+
+  it('stays on the new plan when it was never stored and is read again', async () => {
+    await open('?plan=new')
+    await type('name', 'Team')
+    over['POST /stripe/plans'] = refusal(409, 'Somebody added a plan at the same moment.')
+    await save()
+    await click('plan-reload')
+    expect([at(), field('name').value, sent('GET /stripe/plans').length]).toEqual(['/admin/stripe?plan=new', '', 2])
+  })
+
+  it('says what became of a question that was closed before its answer', async () => {
+    server.plans = [FREE, { ...PRO, organizations: 0 }]
+    await open('?plan=2')
+    let answered
+    over['DELETE /stripe/plans/2?revision=4'] = () => new Promise((r) => { answered = r })
+    await click('plan-delete')
+    await press('Delete plan')
+    await press('Cancel')
+    answered(json({ error: { message: 'internal server error' } }, 500))
+    await settled()
+    expect([toasts.value[0].message, toasts.value[0].type]).toEqual(['The server could not confirm that the plan is deleted.', 'error'])
+  })
+
+  it('closes a question about a plan that is left', async () => {
+    server.plans = [FREE, { ...PRO, organizations: 0 }]
+    await open('?plan=2')
+    await click('plan-delete')
+    await router.push('/admin/stripe')
+    await settled()
+    expect(button('Delete plan')).toBeUndefined()
+  })
+
+  it('counts nobody as "at least none"', async () => {
+    impact = { organizations: 0, over: {}, all: false }
+    await open('?plan=2')
+    await type('limit-machines', '5')
+    await save()
+    expect(text('plan-lower')).toContain('The organizations on Pro could not all be counted. It counts for every one of them at once.')
+    expect(text('plan-lower')).not.toContain('At least 0')
+  })
+
+  it('says one day where the system keeps for one', async () => {
+    limits.defaults = [{ kind: 'data', value: '1' }]
+    await open('?plan=2')
+    expect(text('plan-form')).toContain('The system default is 1 day.')
+  })
+})
+
 describe('lower limits of a plan that organizations have', () => {
   const lower = async () => {
     await open('?plan=2')
@@ -492,7 +584,7 @@ describe('the buttons of a plan', () => {
     expect(page.textContent).toContain('On sale. Nobody is on it.')
     await click('plan-delete')
     await press('Cancel')
-    over['DELETE /stripe/plans/2'] = refusal(409, 'Somebody has had this plan.')
+    over['DELETE /stripe/plans/2?revision=4'] = refusal(409, 'Somebody has had this plan.')
     await click('plan-delete')
     await press('Delete plan')
     expect(document.body.textContent).toContain('Somebody has had this plan.')

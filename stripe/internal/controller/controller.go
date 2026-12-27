@@ -101,11 +101,12 @@ type (
 		// plan, and has Stripe make the product and the prices of one on sale:
 		// a new price is for new customers, who bought keeps theirs.
 		// Where Stripe does not do its part, nothing is saved. DeletePlan
-		// deletes one that no organization has or had last. WrongError says
+		// deletes one that no organization has or had last, as it was at
+		// revision: ErrChanged for one saved since. WrongError says
 		// which field cannot be saved so.
 		CreatePlan(ctx context.Context, p entity.Plan) error
 		SavePlan(ctx context.Context, p entity.Plan) error
-		DeletePlan(ctx context.Context, id int16) error
+		DeletePlan(ctx context.Context, id int16, revision int64) error
 		// Start makes the first plans where there are none yet. Then, until ctx
 		// ends, it reads every subscription once a day, and ends what the
 		// organizations that are gone bought. Stop waits for the step in

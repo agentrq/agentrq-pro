@@ -32,7 +32,7 @@
         <div v-else-if="!answer"><button type="button" data-test="plans-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button></div>
 
         <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits"
-          @saved="saved" @saving="saving = $event" @copy="copy" @close="open()" @reload="load" @signed-out="signedOut" />
+          @saved="saved" @stored="answer = $event" @saving="saving = $event" @copy="copy" @close="open()" @reload="reload" @signed-out="signedOut" />
 
         <!-- The page itself does not scroll. -->
         <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
@@ -83,7 +83,7 @@
       </template>
     </ModalShell>
 
-    <DeleteModal :show="deleting" title="Delete this plan?" confirm-label="Delete plan" @close="deleting = false" @confirm="act(() => deletePlan(plan.id), () => ['Plan deleted.', 'success'])">
+    <DeleteModal :show="deleting" title="Delete this plan?" confirm-label="Delete plan" @close="deleting = false" @confirm="act(() => deletePlan(plan.id, plan.revision), () => ['Plan deleted.', 'success'])">
       <p><span class="text-black dark:text-white font-semibold break-words">{{ plan?.name }}</span> goes from this page, and its prices are archived in Stripe. This cannot be undone.</p>
       <p v-if="failed" role="alert" :class="ERROR">{{ failed }}</p>
     </DeleteModal>
@@ -112,7 +112,7 @@ const ROW = 'w-full py-3 min-h-11 text-left grid items-center gap-x-6 gap-y-0.5 
 
 const route = useRoute()
 const router = useRouter()
-const { addToast } = useToasts()
+const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
 // { plans, undecided, unknownPrice }, null until they are read.
 const answer = ref(null)
@@ -178,6 +178,12 @@ async function load() {
   }
 }
 
+// A new plan that is stored by now is read at its own address, not as a new one.
+async function reload(id) {
+  if (id) await router.replace({ query: { plan: id } })
+  load()
+}
+
 async function saved(p) {
   addToast(plan.value.id ? 'Plan saved. It counts from now on.' : 'Draft created.', 'success')
   copied.value = null
@@ -204,7 +210,9 @@ async function act(does, says) {
     answer.value = plans
     if (route.query.plan) open()
   } catch (e) {
-    failed.value = e.message
+    // A question that was closed cannot say it.
+    if (deciding.value || deleting.value) failed.value = e.message
+    else notifyError(e.message)
   } finally {
     busy.value = false
   }
@@ -213,6 +221,9 @@ async function act(does, says) {
 watch([deciding, deleting], () => { failed.value = '' })
 // The list is read at each visit of it, as a plan may have been saved in between.
 watch(() => route.query.plan, (id) => {
+  // What was asked was of the plan that is left.
+  deciding.value = ''
+  deleting.value = false
   if (id !== 'new') copied.value = null
   if (!id) load()
 }, { flush: 'post' })

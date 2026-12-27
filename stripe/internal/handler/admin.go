@@ -52,7 +52,11 @@ func (p Params) savePlan(c fiber.Ctx) error {
 }
 
 func (p Params) deletePlan(c fiber.Ctx) error {
-	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c)) })
+	revision, ok := mapper.RevisionToEntity(c.Query("revision"))
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Say which revision of the plan is to be deleted.", "")
+	}
+	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c), revision) })
 }
 
 // decide gives those that no admin has decided on Free, or no plan.

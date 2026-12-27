@@ -31,7 +31,8 @@ export const fetchPlans = () => ask('/plans', 'GET', null, 'Failed to load the p
 // the plan since it was read, and names the `field` that is wrong, if one is.
 export const createPlan = (plan) => ask('/plans', 'POST', plan, NOT_SAVED)
 export const savePlan = (plan) => ask(`/plans/${plan.id}`, 'PUT', plan, NOT_SAVED)
-export const deletePlan = (id) => ask(`/plans/${id}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
+// It names the revision that was asked about: one saved since stays.
+export const deletePlan = (id, revision) => ask(`/plans/${id}?revision=${revision}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
 
 // Gives the organizations that no admin has decided on Free, or no plan. Its
 // answer has `decided` too: how many they were.

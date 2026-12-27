@@ -109,3 +109,21 @@ func TestPlanToLimit(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestRevisionToEntity(t *testing.T) {
+	if n, ok := RevisionToEntity("4"); n != 4 || !ok {
+		t.Errorf("%d %v", n, ok)
+	}
+	for _, none := range []string{"", "x"} {
+		if _, ok := RevisionToEntity(none); ok {
+			t.Errorf("%q names one", none)
+		}
+	}
+}
+
+func TestDecidedToView(t *testing.T) {
+	got := DecidedToView(entity.Plans{Undecided: 1, UnknownPrice: 2}, 3)
+	if got.Undecided != 1 || got.UnknownPrice != 2 || got.Decided != 3 || len(got.Plans) != 0 {
+		t.Errorf("%+v", got)
+	}
+}
