@@ -71,7 +71,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **Less counts from the next payment on**, as it is paid for until then: a smaller plan, fewer agents, or by the month instead of by the year. Until then it can be taken back. One change can wait at a time.
 - **In a trial every change counts at once** and costs nothing.
 - **Who stays on a plan keeps their price**, also when they buy more agents.
-- **The card, the invoices and cancelling** are on Stripe's customer portal. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
+- **The card, the invoices and cancelling** are on Stripe's customer portal. Another card is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
 - **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.

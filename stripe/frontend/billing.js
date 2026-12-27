@@ -61,6 +61,9 @@ export function headline(b) {
   return { title: 'No plan yet', says: 'Choose a plan to start working. Your account and your data stay as they are until then.' }
 }
 
+/** How another card is charged: Stripe goes on with the plan's own, also when a new one is "Default" in its wallet. */
+export const ANOTHER_CARD = "To pay with another card, open your plan on Stripe's page, choose Change payment method, and save. A card that is only added to the wallet there is not charged."
+
 /** What needs doing about a payment, '' for nothing. */
 export function notice(b) {
   // What is kept of the payments is of the subscription before.

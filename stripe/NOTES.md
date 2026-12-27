@@ -172,3 +172,7 @@
   without the question.
 - **A number of agents per person is never compared with the system default**
   (`lowered`): that is for the whole organization, so the server's count tells.
+- **A new card in the portal's wallet is not charged, although it says
+  "Default" there**: the subscription has its own, which a checkout sets. With
+  Managed Payments the API may not change it, only the customer, at the plan in
+  the portal. So the page says how (`ANOTHER_CARD`).
