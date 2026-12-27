@@ -185,9 +185,19 @@ func TestAgents(t *testing.T) {
 		set(t, db, 1, model.SystemDefault, "agents", 2)
 		must(t, startAgent(db, 20, ada), startAgent(db, 21, ada))
 		before := count(t, db, "sessions")
-		if err := startAgent(db, 22, ada); !refused(err) || count(t, db, "sessions") != before {
+		// The sentence names both ways out: an agent on a machine that does not
+		// answer cannot be stopped, and removing the machine frees its place.
+		const why = "Your organization has reached its limit of active agents (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
+		if err := startAgent(db, 22, ada); !refused(err) || err.Error() != why || count(t, db, "sessions") != before {
 			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
 		}
+		// With no place at all, removing a machine would help nobody, and its
+		// running agent would be out of reach.
+		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 0).Error)
+		if err := startAgent(db, 22, ada); !refused(err) || strings.Contains(err.Error(), "machine") || !strings.Contains(err.Error(), "limit of active agents (0).") {
+			t.Errorf("a limit of zero: %v", err)
+		}
+		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 2).Error)
 		if err := startAgent(db, 23, bob); !refused(err) {
 			t.Errorf("Bob, who has two: %v", err)
 		}
