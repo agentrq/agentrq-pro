@@ -11,6 +11,7 @@ const BILLING_ICON = 'M3 10h18M7 15h2M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2
 
 export default {
   name: 'stripe',
+  pages: [{ path: '/plan', name: 'no-plan', component: () => import('./views/NoPlanView.vue'), meta: { public: true } }],
   adminPage: {
     label: 'Plans',
     // Two sheets, one on the other.

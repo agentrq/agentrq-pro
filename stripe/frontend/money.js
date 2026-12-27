@@ -7,3 +7,11 @@ export const money = (cents) => (cents / 100).toLocaleString('en-US', { style: '
 
 /** One thing or many: plural(1, 'person', 'people') is "1 person". */
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+/** What a year costs less than twelve months, as "2 months off"; '' for nothing. */
+export function yearOff({ seatMonth, seatYear }) {
+  const less = seatMonth && seatYear ? seatMonth * 12 - seatYear : 0
+  if (less <= 0) return ''
+  const months = Math.floor(less / seatMonth)
+  return months ? `${plural(months, 'month')} off` : `${money(less)} off`
+}

@@ -5,8 +5,8 @@
 -->
 
 <!-- Billing, a tab of the account's settings: the organization's plan with what
-     it costs, and the plans it can subscribe to. Paying, the card and the
-     invoices are on Stripe's own pages. -->
+     it costs, and the plans it can take. Paying, the card and the invoices are
+     on Stripe's own pages. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
     <LoadingState v-if="!billing" class="py-20" />
@@ -17,10 +17,14 @@
           <p class="flex-1 text-xs/5 text-red-700 dark:text-red-300">{{ billing.notice }}</p>
           <button type="button" :class="SECONDARY_BUTTON" class="shrink-0">Update the card</button>
         </div>
+        <div v-else-if="billing.news" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
+          <svg v-if="billing.plan" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ billing.news }}</p>
+        </div>
 
         <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div class="min-w-0">
-            <h2 id="billing-plan" class="text-base/7 font-semibold text-ink">{{ billing.plan ? `${billing.plan.name} plan` : 'No plan yet' }}</h2>
+            <h2 id="billing-plan" class="text-base/7 font-semibold text-ink">{{ billing.plan ? `${billing.plan.name} plan` : billing.waiting ? 'Almost there' : 'No plan yet' }}</h2>
             <p class="text-sm/6 text-quiet text-pretty">{{ billing.says }}</p>
           </div>
           <button v-if="billing.paid" type="button" :class="SECONDARY_BUTTON" class="shrink-0">Card and invoices</button>
@@ -29,7 +33,7 @@
         <dl v-if="billing.lines" class="border-t border-line">
           <div v-for="l in billing.lines" :key="l.label" class="py-3 border-b border-line grid gap-x-6 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
             <dt class="text-sm/6 text-quiet">{{ l.label }}</dt>
-            <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}</dd>
+            <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}<span v-if="l.under" class="block text-xs/5 text-quiet">{{ l.under }}</span></dd>
           </div>
         </dl>
       </section>
@@ -37,7 +41,7 @@
       <section v-if="billing.paid" aria-labelledby="billing-agents" class="space-y-3">
         <div>
           <h2 id="billing-agents" class="text-sm/6 font-bold text-ink">Extra agents</h2>
-          <p class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentPrice) }} {{ every }}. More count at once, and you pay for the rest of this period. Fewer count from the next payment on.</p>
+          <p class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentPrice) }} {{ billing.period === 'year' ? 'a year' : 'a month' }}. More count at once, and you pay for the rest of this period. Fewer count from the next payment on.</p>
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <NumberField id="billing-extra" v-model="extra" aria-label="Extra agents" unit="agents" />
@@ -45,65 +49,42 @@
         </div>
       </section>
 
-      <section v-if="billing.offers?.length" aria-labelledby="billing-offers" class="space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-3">
-          <h2 id="billing-offers" class="text-sm/6 font-bold text-ink">{{ billing.plan ? 'Change to' : 'Choose a plan' }}</h2>
-          <SegmentedControl v-model="period" :options="PERIODS" aria-labelledby="billing-offers" />
-        </div>
-        <ul class="border-t border-line">
-          <li v-for="o in billing.offers" :key="o.id" data-test="billing-offer" class="py-5 border-b border-line grid gap-x-8 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <div class="min-w-0">
-              <h3 class="text-base/7 font-semibold text-ink">{{ o.name }}</h3>
-              <p class="text-sm/6 text-quiet text-pretty">{{ o.description }}</p>
-              <ul class="mt-3 space-y-1.5">
-                <li v-for="f in features(o)" :key="f" class="flex gap-2 text-sm/6 text-ink">
-                  <svg class="w-4 h-6 shrink-0 text-quiet" fill="none" viewBox="0 0 16 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12.5l3.5 3.5L13 8.5" /></svg>
-                  {{ f }}
-                </li>
-              </ul>
-            </div>
-            <div class="sm:w-56 sm:text-right flex flex-col gap-3 sm:items-end">
-              <p>
-                <span class="text-2xl/8 font-black text-ink tabular-nums">{{ money(price(o)) }}</span>
-                <span class="block text-xs/5 text-quiet">for each person {{ period === 'year' ? 'a year' : 'a month' }}</span>
-                <span class="block text-xs/5 text-quiet">{{ saved(o) }}</span>
-              </p>
-              <button type="button" :class="PRIMARY_BUTTON" class="w-full sm:w-auto">{{ billing.trialUsed || !o.trialDays ? `Subscribe to ${o.name}` : `Try it for ${o.trialDays} days` }}</button>
-            </div>
-          </li>
-        </ul>
-        <p class="text-xs/5 text-quiet text-pretty">You pay on Stripe's page, which shows any tax before you confirm. You can cancel at any time.</p>
-      </section>
+      <PlanOffers v-if="billing.offers?.length" :title="billing.plan ? 'Change to' : 'Choose a plan'" :offers="billing.offers" :label="label"
+        :current="billing.paid ? { id: billing.plan.id, period: billing.period } : null" @take="(o) => billing.paid && (to = o)">
+        <template v-if="billing.paid">You see what it costs before anything changes.</template>
+        <template v-else>You pay on Stripe's page, which shows any tax before you confirm. You can cancel at any time.</template>
+      </PlanOffers>
     </template>
+
+    <ModalShell v-if="to" show wide :title="`Change to ${to.name}?`" @close="to = null">
+      <div data-test="billing-change" class="space-y-3 text-sm/6 text-quiet text-pretty">
+        <p v-for="line in to.change" :key="line">{{ line }}</p>
+      </div>
+      <template #footer>
+        <button type="button" :class="CANCEL_BUTTON" @click="to = null">Cancel</button>
+        <button type="button" :class="PRIMARY_BUTTON">{{ to.confirm }}</button>
+      </template>
+    </ModalShell>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
+import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue'
 import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
-import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling } from '../api'
-import { money, plural } from '../money'
+import { money } from '../money'
+import { takeLabel } from '../offer'
+import PlanOffers from './PlanOffers.vue'
 
-const PERIODS = [{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]
 const billing = ref(null)
-const period = ref('month')
 const extra = ref('')
+// The plan that a change to is asked about.
+const to = ref(null)
 
-const every = computed(() => (billing.value.period === 'year' ? 'a year' : 'a month'))
-const price = (o) => (period.value === 'year' ? o.seatYear : o.seatMonth)
-const saved = (o) => {
-  const less = o.seatMonth * 12 - o.seatYear
-  if (less <= 0) return ''
-  return period.value === 'year' ? `${money(less)} less than by the month` : `or ${money(o.seatYear)} a year`
-}
-const features = (o) => [
-  `${plural(o.agentsIncluded, 'active agent')} for each person`,
-  `More agents for ${money(period.value === 'year' ? o.agentYear : o.agentMonth)} ${period.value === 'year' ? 'a year' : 'a month'} each`,
-  ...o.limits,
-]
+const label = (o) => (billing.value.paid ? (o.id === billing.value.plan.id ? 'Pay by the year' : `Change to ${o.name}`) : takeLabel(o, billing.value.trialUsed))
 
 onMounted(async () => {
   billing.value = await fetchBilling()
