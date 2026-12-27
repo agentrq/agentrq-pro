@@ -110,12 +110,15 @@ export const deletesFrom = (from, days) => `${from}, every finished task that no
 /** When a new number of days begins to delete: after a day. */
 export const fromTomorrow = () => `From ${new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} on`
 
-/** After how many days those that get Free lose finished tasks which they keep now, 0 for none. */
-export function freeKeeps(limits, plans) {
+/**
+ * After how many days those that get Free lose finished tasks which they keep
+ * now, 0 for none. keepsAll is whether any keeps everything, as without a plan.
+ */
+export function freeKeeps(limits, plans, keepsAll) {
   const free = plans.find((p) => p.state === 'given'), kind = limits?.kinds.find((k) => k.deletes)
   if (!free || !kind) return 0
   const days = comesTo(limits, kind.key, own(limits, free.id, kind.key)?.value ?? DEFAULT)
-  return days < systems(limits, kind.key) ? days : 0
+  return days < (keepsAll ? Infinity : systems(limits, kind.key)) ? days : 0
 }
 
 /** What it says where a plan that is paid for keeps something for less time than Free, '' otherwise. */

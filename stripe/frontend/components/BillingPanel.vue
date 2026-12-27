@@ -27,6 +27,7 @@
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
+          <router-link v-if="news.begun" to="/" data-test="billing-begin" class="shrink-0 text-xs/5 font-semibold underline text-ink">Open your workspaces</router-link>
         </div>
 
         <div v-if="stale || billing.changing" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
@@ -87,6 +88,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplat
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
+import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
 import { by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, subscribed, time, trial, waitingOf } from '../billing'
@@ -99,13 +101,17 @@ import PlanOffers from './PlanOffers.vue'
 const EVERY = 2000
 const TIMES = 15
 
+// What the page shows, whenever it is read anew.
+const emit = defineEmits(['shown'])
+
 // Shallow, so that it is the very answer that show compares with.
 const billing = shallowRef(null)
 const loading = ref(true)
 const failed = ref(null)
 // What Stripe says of the next payment, null until then.
 const payment = shallowRef(null)
-// { says, good }, of what the person has just done.
+// { says, good, begun }, of what the person has just done. begun is a new
+// subscription, with which a closed account is open again.
 const news = ref(null)
 const said = useTemplateRef('said')
 const error = ref('')
@@ -144,6 +150,9 @@ onUnmounted(() => {
 
 function show(b) {
   billing.value = b
+  emit('shown', b)
+  // Open again: the app stops saying that it is closed, and loads the rest.
+  if (!b.closed) noteAccount(null)
   extra.value = String(b.extraAgents)
   wrong.value = ''
   payment.value = null
@@ -202,7 +211,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${time(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${time(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })

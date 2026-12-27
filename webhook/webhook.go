@@ -176,7 +176,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Settings:   webhookctrl.Settings{AllowPrivateNetworks: cfg.AllowPrivateNetworks},
 	})
 	return addon.Parts{
-		Routes: handler.Routes(ctrl, h.UserID),
+		Routes: handler.Routes(ctrl, h.AccountID),
 		// The supervisor's only: a workspace's agent never manages where
 		// its events go.
 		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},

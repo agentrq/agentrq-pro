@@ -331,7 +331,11 @@ type world struct {
 	unreachable   map[int64]bool
 	// homeless have no address.
 	homeless map[int64]bool
-	at       time.Time
+	// opened is how often the server was asked to read who is closed, and
+	// notOpened its answer.
+	opened    int
+	notOpened error
+	at        time.Time
 }
 
 func start(t *testing.T) *world {
@@ -358,8 +362,9 @@ func start(t *testing.T) *world {
 			}
 			return values, w.limits
 		},
-		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
-		MailOn:       func() bool { return !w.noMail },
+		ActiveAgents:  func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
+		ClosedChanged: func(context.Context) error { w.opened++; return w.notOpened },
+		MailOn:        func() bool { return !w.noMail },
 		Email: func(_ context.Context, userID int64, subject, body string) error {
 			if w.unreachable[userID] {
 				return down

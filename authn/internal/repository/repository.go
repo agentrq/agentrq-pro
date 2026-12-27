@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // batch is how many rows one INSERT writes.
@@ -149,13 +150,17 @@ func (r *repository) SnapshotTransaction(ctx context.Context, steps func(Reposit
 }
 
 func (r *repository) transaction(ctx context.Context, steps func(Repository) error, options ...*sql.TxOptions) error {
+	// What another add-on does after a change waits for the commit.
+	ctx, done := addon.WithAfterCommit(ctx)
 	db := r.conn(ctx)
 	if r.joins {
 		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
 		return steps(&repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: r.Accounts}, joins: r.joins})
 	}, options...)
+	done(err)
+	return err
 }
 
 // onNewOrganization is OnNewOrganization's.
@@ -266,7 +271,8 @@ func (r *repository) CreateOrganizations(ctx context.Context, os []model.Organiz
 
 func (r *repository) TellNew(ctx context.Context, id int64) error {
 	if made := onNewOrganization.Load(); made != nil && *made != nil {
-		return (*made)(r.conn(ctx), id)
+		// In the context of the transaction, which knows what is to follow it.
+		return (*made)(r.DB(ctx), id)
 	}
 	return nil
 }

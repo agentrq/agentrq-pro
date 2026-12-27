@@ -26,11 +26,14 @@ type OrganizationParams struct {
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
 
+// OrganizationRead is the name of the route that reads it.
+const OrganizationRead = "organization:read"
+
 // OrganizationRoutes registers the routes of a signed-in person's
 // organization. None takes an organization's id: each answers the person's
 // own.
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
-	return func(r fiber.Router) { r.Get("/organization", p.get).Name("organization:read") }
+	return func(r fiber.Router) { r.Get("/organization", p.get).Name(OrganizationRead) }
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {

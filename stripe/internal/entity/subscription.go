@@ -93,6 +93,9 @@ type Subscription struct {
 	// Readings counts what was saved: one that began before the last is
 	// told by it.
 	Readings int64
+	// Reopened is one without a plan that could work while the add-on was off.
+	// It goes on until an admin decides on it.
+	Reopened bool
 }
 
 // Unfinished is a subscription that begins once the invoice InvoiceID is paid;

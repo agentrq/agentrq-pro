@@ -89,7 +89,9 @@ func testHost(db *gorm.DB, c addon.Config) (addon.Host, *heard) {
 		Origin:          "https://agentrq.example",
 		// covered, which every test's cover is, takes this key.
 		LicenseEdition: "commercial", LicenseKey: "good", LicenseNames: []string{"agentrq.example"},
-		UserID: func(c fiber.Ctx) string { return c.Get("X-User") },
+		// The two ids differ, so that a route that asks for the wrong one finds nothing.
+		PersonID:  func(fiber.Ctx) string { return "person" },
+		AccountID: func(c fiber.Ctx) string { return c.Get("X-User") },
 		Request: func(fiber.Ctx) (context.Context, context.CancelFunc) {
 			return context.WithCancel(context.Background())
 		},

@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
 
@@ -46,6 +47,10 @@ func HoldOrganization(tx *gorm.DB, account int64) (bool, error) {
 // makes for accounts that were there already do not run it. One add-on's
 // alone, and to be set at each start: a start begins with none.
 func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOrganization(f) }
+
+// OrganizationRead is the name of the route that the Organization tab of the
+// settings reads, for an add-on that keeps the settings open.
+const OrganizationRead = handler.OrganizationRead
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }

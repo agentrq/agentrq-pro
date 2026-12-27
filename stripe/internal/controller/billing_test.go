@@ -32,6 +32,15 @@ func selling(t *testing.T) *world {
 	return w
 }
 
+// personal has each person be an admin of the organization of their id, which is
+// their own.
+func (w *world) personal(t *testing.T, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", id, now, id, id).Error)
+	}
+}
+
 func (w *world) member(t *testing.T, organization, user, role int64) {
 	t.Helper()
 	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", organization*100+user, now, organization, user, role).Error)

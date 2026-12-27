@@ -92,6 +92,9 @@ describe('a change', () => {
   it('to Free deletes what the system kept for longer', () => {
     const keeps = (free, system, plans = [PRO, FREE]) => freeKeeps({ kinds: KINDS, defaults: system ? [{ kind: 'data', value: system }] : [], plans: [{ id: 1, limits: free ? [{ kind: 'data', value: free }] : [] }] }, plans)
     expect([keeps('30'), keeps('30', '31'), keeps('30', '30'), keeps('unlimited', '30'), keeps('', '30'), keeps('30', '', [PRO])]).toEqual([30, 30, 0, 0, 0, 0])
+    // Those that had no plan keep everything now, whatever the system's limit.
+    const all = (free, system) => freeKeeps({ kinds: KINDS, defaults: [{ kind: 'data', value: system }], plans: [{ id: 1, limits: free ? [{ kind: 'data', value: free }] : [] }] }, [FREE], true)
+    expect([all('', '30'), all('30', '30'), all('60', '30'), all('unlimited', '30'), all('', 'unlimited')]).toEqual([30, 30, 60, 0, 0])
     expect([freeKeeps(null, [FREE]), freeKeeps({ ...limits, kinds: KINDS.slice(0, 2) }, [FREE])]).toEqual([0, 0])
   })
 

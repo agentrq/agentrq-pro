@@ -43,7 +43,7 @@ func newMemory(accounts ...int64) *memory {
 
 // personal gives the account a Personal organization of the id 1000 more.
 func (m *memory) personal(userID int64) {
-	m.organizations[userID+1000] = model.Organization{ID: userID + 1000}
+	m.organizations[userID+1000] = model.Organization{ID: userID + 1000, Plan: model.PlanFree}
 	m.members[userID] = model.Member{ID: userID, OrganizationID: userID + 1000, UserID: userID, Role: model.RoleAdmin}
 }
 
@@ -429,6 +429,18 @@ func TestLicensed(t *testing.T) {
 	_, err := Licensed(license.Choice{Keys: []string{"bad"}, Now: time.Now(), Cover: cover})
 	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") {
 		t.Errorf("%v", err)
+	}
+}
+
+// The plan is told only while no other add-on has the plans.
+func TestPlanOfAnOrganization(t *testing.T) {
+	m := newMemory()
+	m.personal(7)
+	for has, want := range map[bool]entity.Plan{false: entity.PlanFree, true: entity.PlanUnknown} {
+		org, err := NewOrganizations(OrganizationsParams{Repository: m, People: fakePeople{}, HasPlans: func() bool { return has }}).Of(context.Background(), 7)
+		if err != nil || org.Plan != want {
+			t.Errorf("with plans %v: %v, %v", has, org.Plan, err)
+		}
 	}
 }
 

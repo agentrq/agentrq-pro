@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
+import { closedAccount, noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
@@ -575,6 +576,45 @@ describe('the Billing tab', () => {
     })
   })
 
+  describe('the page of a closed account', () => {
+    const [{ path, component }] = addOn.pages
+    const shut = { ...none, closed: true }
+    const openPage = async (billing) => {
+      server['GET '] = billing
+      page = document.createElement('div')
+      document.body.append(page)
+      app = createApp((await component()).default)
+      app.mount(page)
+      await settled()
+    }
+    beforeEach(() => { closedAccount.value = null })
+    afterEach(() => { closedAccount.value = null })
+
+    it('leaves the way to the data and out open', async () => {
+      noteAccount({ message: 'It needs a plan.', pages: [path] })
+      await openPage(shut)
+      expect(path).toBe('/billing')
+      expect([...one('billing-leave').querySelectorAll('router-link')].map((a) => a.getAttribute('to'))).toEqual(['/settings?tab=profile', '/settings?tab=danger'])
+      expect(closedAccount.value).not.toBeNull()
+    })
+
+    it('says nothing of that to who can work', async () => {
+      await openPage(active)
+      expect(one('billing-page')).toBeDefined()
+      expect(one('billing-leave')).toBeUndefined()
+    })
+
+    it('opens the app again once there is a plan', async () => {
+      noteAccount({ message: 'It needs a plan.', pages: [path] })
+      at_('/billing?checkout=done')
+      server['POST /refresh'] = { ...active, closed: false }
+      await openPage(shut)
+      expect(one('billing-begin')).toBeDefined()
+      expect(one('billing-leave')).toBeUndefined()
+      expect(closedAccount.value).toBeNull()
+    })
+  })
+
   describe('back from Stripe', () => {
     it('waits for a subscription that was just paid for', async () => {
       at_('/settings?tab=addon-stripe-billing&checkout=done')
@@ -585,7 +625,8 @@ describe('the Billing tab', () => {
       expect(text('billing-news')[0]).toContain('confirming your subscription')
       expect(one('billing-offer')).toBeUndefined()
       await vi.advanceTimersByTimeAsync(5000)
-      expect(text('billing-news')).toEqual([expect.stringMatching(/^Your trial has begun. You can cancel until January 27, 2027 at \d+:\d\d.* without paying\.$/)])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Your trial has begun. You can cancel until January 27, 2027 at \d+:\d\d.* without paying\.\s*Open your workspaces$/)])
+      expect(one('billing-begin').getAttribute('to')).toBe('/')
       expect(calls('POST /refresh')).toHaveLength(3)
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
     })
@@ -594,7 +635,7 @@ describe('the Billing tab', () => {
       at_('/settings?checkout=done')
       server['POST /refresh'] = active
       await open()
-      expect(text('billing-news')).toEqual(['Thank you. Your subscription has begun.'])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\.\s*Open your workspaces$/)])
     })
 
     it('does not wait for ever, nor for somebody who left', async () => {
@@ -664,7 +705,7 @@ describe('the Billing tab', () => {
       server['POST /refresh'] = active
       await open()
       await click('billing-retry')
-      expect(text('billing-news')).toEqual(['Thank you. Your subscription has begun.'])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\.\s*Open your workspaces$/)])
     })
   })
 

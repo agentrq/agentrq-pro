@@ -320,6 +320,32 @@ func TestCustomerAndPeople(t *testing.T) {
 				t.Errorf("people in %d: %d, %v", id, n, err)
 			}
 		}
+
+		// Only who has a Personal organization there, and not at a price that is
+		// not known here.
+		for id, of := range map[int64]int64{11: 1, 13: 2} {
+			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", id, now, of, id).Error)
+		}
+		must(t, db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusEnded}).Error)
+		listed := func(want []int64, statuses ...model.Status) {
+			t.Helper()
+			if ids, err := r.ListAccounts(ctx, statuses, ""); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("accounts at %v: %v, %v, want %v", statuses, ids, err, want)
+			}
+		}
+		listed([]int64{11, 13}, model.StatusNone, model.StatusEnded)
+		listed([]int64{13}, model.StatusEnded)
+		// An unpaid one of the account that is asked about, and no other.
+		for account, want := range map[string][]int64{"acct_1": {13}, "acct_2": nil} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, stripe_account = 'acct_1' WHERE organization_id = 2", model.StatusUnpaid).Error)
+			if ids, err := r.ListAccounts(ctx, []model.Status{model.StatusUnpaid}, account); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("unpaid in %s: %v, %v", account, ids, err)
+			}
+		}
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ? WHERE organization_id = 2", model.StatusEnded).Error)
+		listed(nil, model.StatusFree)
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", true).Error)
+		listed([]int64{11}, model.StatusNone, model.StatusEnded)
 	})
 }
 

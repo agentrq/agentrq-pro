@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const errDown err = "database unavailable"
@@ -344,6 +345,27 @@ func TestTellNew(t *testing.T) {
 		if err := create(); !errors.Is(err, errDown) || there() != 0 {
 			t.Errorf("refused: %v, %d there", err, there())
 		}
+		// What is to follow the commit follows it, and nothing follows none.
+		after := 0
+		follow := func(refuse error) {
+			OnNewOrganization(func(tx *gorm.DB, _ int64) error {
+				addon.AfterCommit(tx, func(context.Context) {
+					if after++; there() != 1 {
+						t.Error("before the organization is there")
+					}
+				})
+				return refuse
+			})
+		}
+		follow(errDown)
+		if err := create(); !errors.Is(err, errDown) || after != 0 {
+			t.Errorf("refused: %v, and followed %d times", err, after)
+		}
+		follow(nil)
+		if err := create(); err != nil || after != 1 {
+			t.Errorf("made: %v, and followed %d times", err, after)
+		}
+		s.must(s.db.Exec("DELETE FROM addon_authn_organizations").Error)
 		OnNewOrganization(func(tx *gorm.DB, id int64) error {
 			var n int64
 			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 || id != p.Organization.ID {

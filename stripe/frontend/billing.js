@@ -56,6 +56,8 @@ export function headline(b) {
     if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}.` }
     return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
   }
+  // Not closed: no plan is on sale, or no admin has decided on them.
+  const says = b.closed ? '' : 'Everything works without one for now.'
   switch (b.status) {
     case 'undecided':
       return { title: 'No plan needed yet', says: 'Everything works as before.' }
@@ -65,11 +67,11 @@ export function headline(b) {
         says: b.freeEndsAt ? `It ends on ${day(b.freeEndsAt)}. Choose a plan before then to go on working. Your data stays.` : 'You pay nothing for it.',
       }
     case 'freeEnded':
-      return { title: 'No plan', says: 'Your free plan has ended. Choose a plan to go on working. Your data is still here.' }
+      return { title: 'No plan', says: `Your free plan has ended. ${says || 'Choose a plan to go on working.'} Your data stays, however long you take.` }
     case 'ended':
-      return { title: 'No plan', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. Choose a plan to go on working.` }
+      return { title: 'No plan', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}` }
   }
-  return { title: 'No plan yet', says: 'Choose a plan to start working. Your account and your data stay as they are until then.' }
+  return { title: 'No plan yet', says: says || 'Choose a plan to start working. Nothing runs until then, and nothing is deleted.' }
 }
 
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */

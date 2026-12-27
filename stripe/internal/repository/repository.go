@@ -90,6 +90,25 @@ type (
 		// belongs to, 0 for none.
 		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
+		// ListAccounts are the accounts whose Personal organization stands at
+		// one of statuses, of those that CountClosed counts.
+		// An unpaid one counts only in the account of Stripe's named.
+		ListAccounts(ctx context.Context, statuses []model.Status, account string) ([]int64, error)
+		// CountClosed is how many organizations stand at one of statuses, without
+		// those that pay a price not known here and those an admin has yet to
+		// decide on. SaveReopened leaves them all to an admin.
+		CountClosed(ctx context.Context, statuses []model.Status) (int64, error)
+		SaveReopened(ctx context.Context, statuses []model.Status, now time.Time) error
+		// CountReopened is how many of them are left at one of statuses.
+		// SaveDecided gives them all
+		// what free says, nil for no more than they have, and is how many.
+		CountReopened(ctx context.Context, statuses []model.Status) (int64, error)
+		SaveDecided(ctx context.Context, statuses []model.Status, free *model.Subscription, now time.Time) (int64, error)
+		// SaveSeen writes in the plan's row that the add-on runs now.
+		// SaveSeenAgain does so if it last ran before a time, and is whether it
+		// did: false where it never ran.
+		SaveSeen(ctx context.Context, plan int16, now time.Time) error
+		SaveSeenAgain(ctx context.Context, plan int16, now, before time.Time) (bool, error)
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
 		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
@@ -306,7 +325,7 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
-			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "pending_until": s.PendingUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }
@@ -333,6 +352,12 @@ func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
 	return n, err
+}
+
+func (r *repository) ListAccounts(ctx context.Context, statuses []model.Status, account string) (ids []int64, err error) {
+	at := closed(r.conn(ctx), statuses).Where("status <> ? OR stripe_account = ?", model.StatusUnpaid, account).Select("organization_id")
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id IN (?)", at).Order("m.user_id").Pluck("m.user_id", &ids).Error
+	return ids, err
 }
 
 func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {

@@ -38,11 +38,16 @@ type (
 
 	// PlansResponse is every plan, how many organizations no admin has decided
 	// on, and how many pay a price that was made in Stripe, of no plan here.
+	// Reopened are those of the undecided that worked without a plan while the
+	// add-on was off, and Waiting those that stop working with the first plan
+	// on sale.
 	// FreeEndsAt is the first date on which Free ends, for FreeEnding of them
 	// or for all.
 	PlansResponse struct {
 		Plans          []Plan     `json:"plans"`
 		Undecided      int64      `json:"undecided"`
+		Reopened       int64      `json:"reopened"`
+		Waiting        int64      `json:"waiting"`
 		UnknownPrice   int64      `json:"unknownPrice"`
 		FreeEndsAt     *time.Time `json:"freeEndsAt,omitempty"`
 		FreeEnding     int64      `json:"freeEnding,omitempty"`

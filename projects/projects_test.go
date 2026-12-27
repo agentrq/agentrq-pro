@@ -376,13 +376,15 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 		Origin:          "https://agentrq.example.com",
 		LicenseNames:    []string{"agentrq.example.com"},
-		UserID:          func(c fiber.Ctx) string { return c.Get("X-Test-User") },
-		Users:           peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
-		Caller:          func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
-		Count:           func(context.Context, addon.Count) {},
-		Live:            func(_ int64, e addon.LiveEvent) { live = append(live, e) },
-		Listening:       func(int64) bool { return true },
-		AnyListening:    func() bool { return true },
+		// The two ids differ, so that a route that asks for the wrong one finds nothing.
+		PersonID:     func(fiber.Ctx) string { return "person" },
+		AccountID:    func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Users:        peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
+		Caller:       func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:        func(context.Context, addon.Count) {},
+		Live:         func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:    func(int64) bool { return true },
+		AnyListening: func() bool { return true },
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {
 			ch := make(chan addon.Event)
 			go func() { <-ctx.Done(); close(ch) }()

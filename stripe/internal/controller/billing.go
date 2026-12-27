@@ -55,9 +55,15 @@ func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
 }
 
 func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
+	root := who.OrganizationID == 0 // who is never closed
 	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
+	return c.billing(ctx, who, root)
+}
+
+// billing is Billing for who, an admin of the organization.
+func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (entity.Billing, error) {
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return entity.Billing{}, nil // no admin has decided yet
@@ -86,6 +92,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 			out.Offers = append(out.Offers, p)
 		}
 	}
+	out.Closed = !root && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(out.Offers), out.Status) && !c.stuck(out.Subscription)
 	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
@@ -115,13 +122,19 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 }
 
 func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
+	root := who.OrganizationID == 0
 	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
 	if _, err := c.Refresh(ctx, who.OrganizationID); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return entity.Billing{}, err
 	}
-	return c.Billing(ctx, who)
+	out, err := c.billing(ctx, who, root)
+	if err == nil && !out.Closed && c.saysClosed(who.UserID) {
+		// Another server opened it, and this one has not heard.
+		c.ReadClosed(ctx)
+	}
+	return out, err
 }
 
 // people are how many an organization pays for at least.

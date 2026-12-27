@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq/backend/audit"
 )
@@ -46,10 +47,15 @@ func AccountDeleted(ctx context.Context, r repository.Repository) error {
 	return r.Delete(ctx, gone)
 }
 
-// Undecided counts the organizations with no row. Only an admin's answer gives
-// them one.
-func (c *controller) Undecided(ctx context.Context) (int64, error) {
-	return c.Repository.CountOrganizationsWithoutRow(ctx)
+// Undecided counts the organizations with no row, which only an admin's answer
+// gives them, and those that worked without a plan while the add-on was off.
+func (c *controller) Undecided(ctx context.Context) (all, reopened int64, err error) {
+	n, err := c.Repository.CountOrganizationsWithoutRow(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	reopened, err = c.Repository.CountReopened(ctx, mapper.StatusesToModel(planless...))
+	return n + reopened, reopened, err
 }
 
 func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
@@ -59,6 +65,15 @@ func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
 	}
 	decided := 0
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		var free *model.Subscription
+		if isFree {
+			free = &mapper.NewToModel([]int64{0}, status, plan, c.Now())[0]
+		}
+		reopened, err := r.SaveDecided(ctx, mapper.StatusesToModel(planless...), free, c.Now())
+		if err != nil {
+			return err
+		}
+		decided = int(reopened)
 		for last := int64(0); ; {
 			ids, err := r.ListOrganizationsWithoutRow(ctx, last, page)
 			if err != nil || len(ids) == 0 {
@@ -77,6 +92,7 @@ func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
 	}
 	if decided > 0 {
 		audit.SuccessFromContext(ctx, AuditDecide).Bool("free", isFree).Int("organizations", decided).Msg("the organizations that were there before got their plan")
+		c.ReadClosed(ctx)
 	}
 	return decided, nil
 }

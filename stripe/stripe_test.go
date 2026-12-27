@@ -5,12 +5,14 @@
 package stripe
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +50,7 @@ func start(t *testing.T, config map[string]string, on bool, key string) *servert
 		// environment.
 		t.Setenv(accountEnv, stripetest.Account)
 		t.Setenv(keyEnv, key)
+		t.Setenv(webhookSecretEnv, stripetest.Secret)
 		return AddOn.Build(h)
 	}
 	config = maps.Clone(config)
@@ -79,7 +82,8 @@ func statuses(t *testing.T, s *servertest.Server) map[int64]model.Status {
 func comes(t *testing.T, s *servertest.Server, id int64, name string) {
 	t.Helper()
 	s.AddUser(id, name)
-	if status, body := s.Call(id, "GET", "/organization", ""); status != 200 {
+	// What its plan is only this add-on knows, on the Billing page.
+	if status, body := s.Call(id, "GET", "/organization", ""); status != 200 || strings.Contains(body, `"plan":"free"`) == limit.HasPlans() {
 		t.Fatalf("%s: %d %s", name, status, body)
 	}
 }
@@ -161,6 +165,15 @@ type toStripe struct {
 	others http.RoundTripper
 }
 
+// letOut lets requests to pretend out until t ends. The test's server has to
+// run: its first start in a process puts its own guard in place.
+func letOut(t *testing.T, pretend *stripetest.Stripe) {
+	t.Helper()
+	others := http.DefaultTransport
+	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
+	t.Cleanup(func() { http.DefaultTransport = others })
+}
+
 func (r toStripe) RoundTrip(rq *http.Request) (*http.Response, error) {
 	if rq.URL.Host == r.host {
 		return new(http.Transport).RoundTrip(rq)
@@ -173,9 +186,7 @@ func (r toStripe) RoundTrip(rq *http.Request) (*http.Response, error) {
 func TestPlansOfAnAdmin(t *testing.T) {
 	pretend := stripetest.New(t)
 	stripeURL = pretend.URL
-	others := http.DefaultTransport
-	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
-	t.Cleanup(func() { stripeURL, http.DefaultTransport = "", others })
+	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Prices())
 		read := func(s *servertest.Server) map[string]any {
@@ -188,6 +199,7 @@ func TestPlansOfAnAdmin(t *testing.T) {
 			return got.Plans[1]
 		}
 		s := start(t, config, true, stripetest.Key)
+		letOut(t, pretend)
 		s.AddUser(ada, "Ada")
 		if status, body := s.Call(ada, "GET", "/addons/stripe/plans", ""); status == 200 {
 			t.Errorf("who is no admin reads them: %s", body)
@@ -227,12 +239,11 @@ func TestPlansOfAnAdmin(t *testing.T) {
 func TestSubscribing(t *testing.T) {
 	pretend := stripetest.New(t)
 	stripeURL = pretend.URL
-	others := http.DefaultTransport
-	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
-	t.Cleanup(func() { stripeURL, http.DefaultTransport = "", others })
+	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Checkouts())
 		s := start(t, config, true, stripetest.Key)
+		letOut(t, pretend)
 		comes(t, s, ada, "Ada")
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
 		call := func(method, path, body string) (int, map[string]any) {
@@ -280,6 +291,70 @@ func TestSubscribing(t *testing.T) {
 				t.Fatal("she still pays")
 			}
 		}
+	})
+}
+
+// Who comes while a plan is on sale can do nothing but choose one, from their
+// first request on, and works as soon as they have one.
+func TestWhoHasNoPlanIsClosed(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		had := len(pretend.Checkouts())
+		s := start(t, config, true, stripetest.Key)
+		letOut(t, pretend)
+		stands := func(id int64, want int) {
+			t.Helper()
+			status, body := s.Call(id, "GET", "/workspaces", "")
+			if status != want || want == 403 && !strings.Contains(body, `"account_closed"`) {
+				t.Errorf("%d: %d %s, want %d", id, status, body, want)
+			}
+		}
+		// Nobody is while there is nothing to buy.
+		comes(t, s, ada, "Ada")
+		stands(ada, 200)
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		s.AddUser(bob, "Bob")
+		s.Call(bob, "GET", "/organization", "")
+		stands(bob, 403)
+		for _, path := range []string{"/billing", "/billing/payment", "/auth/user", "/organization"} {
+			if status, body := s.Call(bob, "GET", path, ""); status != 200 {
+				t.Errorf("%s: %d %s", path, status, body)
+			}
+		}
+		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+		pretend.Pay(pretend.Checkouts()[had].ID)
+		if status, body := s.Call(bob, "POST", "/billing/refresh", ""); status != 200 || !strings.Contains(body, `"closed":false`) {
+			t.Fatalf("%d %s", status, body)
+		}
+		stands(bob, 200)
+
+		// Who closes the page after paying is let in by Stripe's webhook.
+		s.AddUser(eve, "Eve")
+		s.Call(eve, "GET", "/organization", "")
+		stands(eve, 403)
+		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+		page := pretend.Checkouts()[had+1]
+		pretend.Pay(page.ID)
+		tells := func(signature string, body []byte, want int) {
+			t.Helper()
+			rq := httptest.NewRequest("POST", "http://localhost/api/v1/public/addons/stripe/webhook", bytes.NewReader(body))
+			rq.Header.Set("Stripe-Signature", signature)
+			w := httptest.NewRecorder()
+			if s.ServeHTTP(w, rq); w.Code != want {
+				t.Errorf("the webhook was answered %d %s, want %d", w.Code, w.Body, want)
+			}
+		}
+		body, signature := stripetest.Changed(page.Customer)
+		tells("t=1,v1=00", body, 400)
+		stands(eve, 403)
+		tells(signature, body, 204)
+		stands(eve, 200)
 	})
 }
 

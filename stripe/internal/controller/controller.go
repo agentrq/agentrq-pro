@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -59,6 +60,8 @@ type (
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
 		Every, Pause time.Duration
+		// ClosedChanged has every server read ClosedAccounts at once.
+		ClosedChanged func(ctx context.Context) error
 		// Deleted says that an account was deleted just now, and may be nil.
 		Deleted <-chan struct{}
 		// Grace is how long a server that stops waits for a reading.
@@ -96,9 +99,17 @@ type (
 		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
 		// NextPayment is what is paid at PaidUntil; 0 for nothing.
 		NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error)
+		// ClosedAccounts are the accounts that cannot work until their
+		// organization has a plan, by what was last read from Stripe: Stripe
+		// itself is not asked, so that its silence closes nobody.
+		ClosedAccounts(ctx context.Context) ([]int64, error)
+		// ReadClosed has the servers read them now, after one more or one less.
+		// They do so by themselves too, a little later.
+		ReadClosed(ctx context.Context)
 		// Undecided is how many organizations no admin has decided on: they
-		// were there before the add-on was turned on.
-		Undecided(ctx context.Context) (int64, error)
+		// were there before the add-on was turned on. reopened of them had no
+		// plan, and worked while it was off.
+		Undecided(ctx context.Context) (all, reopened int64, err error)
 		// Decide gives each of those the Free plan, or no plan, and is how
 		// many. It is all of them or, with an error, none.
 		Decide(ctx context.Context, isFree bool) (int, error)
@@ -141,6 +152,8 @@ type (
 		// tried is the last organization that endGone could not end: it goes
 		// on after it.
 		tried int64
+		// said are the closed accounts that this server was told last.
+		said atomic.Pointer[[]int64]
 	}
 )
 
@@ -241,6 +254,9 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			if is.Status != was.Status {
 				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
 			}
+			if stops(was) && !stops(is) {
+				c.ReadClosed(ctx)
+			}
 			is.Readings++
 			return is, b, nil
 		}
@@ -260,10 +276,13 @@ func (c *controller) Start(ctx context.Context) error {
 	if err := c.firstPlans(ctx); err != nil {
 		return err
 	}
-	if n, err := c.Undecided(ctx); err != nil {
+	if err := c.reopen(ctx); err != nil {
+		return err
+	}
+	if n, _, err := c.Undecided(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
 	} else if n > 0 {
-		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] no admin has decided on these organizations yet: they stay open until one does, on the Plans page")
 	}
 	if err := c.warnOfMissing(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] whether the plans on sale can be bought is not known")
@@ -360,9 +379,14 @@ func wait(ctx context.Context, c <-chan time.Time) bool {
 // says nothing clear of waits for an hour and holds up no other, however many
 // there are; once two in a row fail as Stripe is away, the others wait too.
 func (c *controller) readDue(ctx context.Context) error {
-	failed := 0
+	failed, start := 0, c.Now()
 	for {
-		rows, err := c.Repository.ListDue(ctx, c.Service.Account(), c.Now(), page)
+		// Each time, as a round can take long.
+		if err := c.Repository.SaveSeen(ctx, entity.PlanFree, c.Now()); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] that the add-on runs could not be written down; it is tried again")
+		}
+		// Those that are due again by then are of the next round: this one ends.
+		rows, err := c.Repository.ListDue(ctx, c.Service.Account(), start, page)
 		if err != nil || len(rows) == 0 {
 			return err
 		}

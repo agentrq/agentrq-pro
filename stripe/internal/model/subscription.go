@@ -122,6 +122,9 @@ type Subscription struct {
 	ChangingUntil int64 `gorm:"not null"`
 	// Readings goes up with each save.
 	Readings int64 `gorm:"not null"`
+	// Reopened is one without a plan that could work while the add-on was off:
+	// it goes on until an admin decides on it.
+	Reopened bool `gorm:"not null;default:false"`
 }
 
 // TableName is the subscriptions' table.

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The plans, over the admins' API. Every answer is all of them as they are now:
-// { plans, undecided, unknownPrice }, or null once the admin session has ended.
+// { plans, undecided, reopened, waiting, unknownPrice }, or null once the admin session has ended.
 import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
 
 const NOT_SAVED = 'The server could not confirm the save. Go back to the plans to see what is stored.'

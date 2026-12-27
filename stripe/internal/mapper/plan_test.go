@@ -48,8 +48,8 @@ func TestDecideRequest(t *testing.T) {
 
 func TestPlanRequest(t *testing.T) {
 	ends := time.Unix(9, 0)
-	seen := PlansToView(entity.Plans{Undecided: 8, UnknownPrice: 3, FreeEnds: entity.FreeEnding{EndsAt: ends, Organizations: 4}, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
-	if seen.Undecided != 8 || seen.UnknownPrice != 3 || !seen.FreeEndsAt.Equal(ends) || seen.FreeEnding != 4 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
+	seen := PlansToView(entity.Plans{Undecided: 8, Reopened: 5, Waiting: 6, UnknownPrice: 3, FreeEnds: entity.FreeEnding{EndsAt: ends, Organizations: 4}, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
+	if seen.Undecided != 8 || seen.Reopened != 5 || seen.Waiting != 6 || seen.UnknownPrice != 3 || !seen.FreeEndsAt.Equal(ends) || seen.FreeEnding != 4 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
 		t.Errorf("shown as %+v", seen)
 	}
 	// What was read can be sent back. The path says which plan it is, and the
