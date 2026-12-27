@@ -52,8 +52,8 @@ func (f *fake) Change(_ context.Context, who entity.Buyer, ch entity.Change, q e
 	return "https://invoice.example/1", f.err
 }
 
-func (f *fake) TakeBack(_ context.Context, who entity.Buyer) error {
-	f.body = fmt.Sprintf("take back for %d of %d", who.UserID, who.OrganizationID)
+func (f *fake) TakeBack(_ context.Context, who entity.Buyer, shown entity.Waiting) error {
+	f.body = fmt.Sprintf("take back %d with %d by %d from %d, or until %d, for %d of %d", shown.Next.PlanID, shown.Next.ExtraAgents, shown.Period, max(shown.Next.From.Unix(), 0), max(shown.PendingUntil.Unix(), 0), who.UserID, who.OrganizationID)
 	return f.err
 }
 
@@ -92,8 +92,9 @@ func TestBilling(t *testing.T) {
 		{"POST", "/billing/change", `{"planId":3}`, entity.ErrAmount, 409, "change to 3 with 0 at 0 for 7 of 1", "The plan or its price changed meanwhile"},
 		{"POST", "/billing/change", `{"planId":3}`, fmt.Errorf("%w: away", entity.ErrUnclear), 424, "change to 3 with 0 at 0 for 7 of 1", "may have been made"},
 		{"POST", "/billing/change", "{", nil, 400, "", "not valid JSON"},
-		{"DELETE", "/billing/change", "", nil, 200, "take back for 7 of 1", `{}`},
-		{"DELETE", "/billing/change", "", entity.ErrNoSubscription, 409, "take back for 7 of 1", "no subscription"},
+		{"POST", "/billing/change/undo", `{"planId":3,"period":"month","seats":1,"extraAgents":4,"from":"2023-11-14T22:13:20Z"}`, nil, 200, "take back 3 with 4 by 1 from 1700000000, or until 0, for 7 of 1", `{}`},
+		{"POST", "/billing/change/undo", `{"pendingUntil":"2023-11-14T22:13:20Z"}`, entity.ErrNotShown, 409, "take back 0 with 0 by 0 from 0, or until 1700000000, for 7 of 1", "Another change is waiting"},
+		{"POST", "/billing/change/undo", "", nil, 400, "", "not valid JSON"},
 		{"POST", "/billing/refresh", "", errors.New("the database's address"), 500, "refresh for 7 of 1", `"message":"internal server error"`},
 	} {
 		f := &fake{err: tc.err}

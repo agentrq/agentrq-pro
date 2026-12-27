@@ -44,7 +44,7 @@
 import { computed, ref } from 'vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { by, each } from '../billing'
+import { by, each, mostExtra } from '../billing'
 import { agentPrice, money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
@@ -84,7 +84,7 @@ const shown = computed(() => takes(period.value))
 // The price of the other period, or what the year saves.
 const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)
 const features = (o) => {
-  const agent = agentPrice(o, period.value)
-  return [`${plural(o.agentsIncluded, 'active agent')} per person`, ...(agent ? [`More agents for ${money(agent)} ${each(period.value)} each`] : [])]
+  const sells = mostExtra(o, period.value, 1)
+  return [`${plural(o.agentsIncluded, 'active agent')} per person`, ...(sells ? [`More agents for ${money(agentPrice(o, period.value))} ${each(period.value)} each`] : [])]
 }
 </script>

@@ -41,7 +41,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
 		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People,
-		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", UnknownPrice: b.UnknownPrice,
+		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
 	}
@@ -86,6 +86,19 @@ func ChangeRequestToEntity(body []byte) (entity.Change, entity.Quote, bool) {
 	}
 	return entity.Change{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, ExtraAgents: v.ExtraAgents},
 		entity.Quote{AtOnce: v.Quote.AtOnce, Due: v.Quote.Due, At: v.Quote.At, Recurring: v.Quote.Recurring, From: v.Quote.From, Seats: v.Quote.Seats, Revision: v.Quote.Revision}, true
+}
+
+// WaitingRequestToEntity is the body of a request to take a change back, and
+// false for one that is no JSON.
+func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
+	var v view.Waiting
+	if json.Unmarshal(body, &v) != nil {
+		return entity.Waiting{}, false
+	}
+	return entity.Waiting{
+		PendingUntil: v.PendingUntil, Period: keyOf(periodNames, v.Period),
+		Next: entity.Next{From: v.From, PlanID: v.PlanID, Seats: v.Seats, ExtraAgents: v.ExtraAgents},
+	}, true
 }
 
 // QuoteToView is what a change costs, as shown.

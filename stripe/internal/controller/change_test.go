@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
@@ -44,13 +45,30 @@ func (w *world) hold(t *testing.T, do func(s *stripetest.Subscription)) {
 // it no other change is begun, as Stripe may still be at work.
 func (w *world) runOut(t *testing.T) {
 	t.Helper()
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrChanging) {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrChanging) {
 		t.Errorf("after an unclear answer: %v", err)
 	}
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET changing_until = 0").Error)
 }
 
 func (w *world) held() stripetest.Subscription { return w.stripe.Held(w.stripe.Customers()[0].ID)[0] }
+
+// shownWaiting is the change that waits, as the page shows it.
+func (w *world) shownWaiting() entity.Waiting {
+	var row model.Subscription
+	w.db.Take(&row, 1)
+	s := mapper.SubscriptionToEntity(row)
+	if !s.PendingUntil.IsZero() {
+		return entity.Waiting{PendingUntil: s.PendingUntil.Local()}
+	}
+	var price model.Price
+	w.db.Limit(1).Find(&price, "id = ?", s.Next.PriceID)
+	s.Next.PriceID, s.Next.From = "", s.Next.From.Local()
+	return entity.Waiting{Next: s.Next, Period: mapper.PriceToEntity(price).Period}
+}
+
+// takesBack has who take back what the page shows.
+func (w *world) takesBack(who entity.Buyer) error { return w.TakeBack(ctx, who, w.shownWaiting()) }
 
 // make asks what ch costs, and has it made.
 func (w *world) make(t *testing.T, ch entity.Change) (entity.Quote, entity.Billing) {
@@ -144,8 +162,8 @@ func TestLessLater(t *testing.T) {
 		if at := min(was.PaidUntil+60, now.Add(nightly).Unix()); row.NextSyncAt != at {
 			t.Errorf("%s: read again at %d, want %d", name, row.NextSyncAt, at)
 		}
-		must(t, w.TakeBack(ctx, ada))
-		if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNothingWaits) {
+		must(t, w.takesBack(ada))
+		if err := w.takesBack(ada); !errors.Is(err, entity.ErrNothingWaits) {
 			t.Errorf("%s: taken back twice: %v", name, err)
 		}
 		if b, err := w.Billing(ctx, ada); err != nil || b.Next != (entity.Next{}) || w.held().Schedule != "" {
@@ -212,7 +230,7 @@ func TestChangesThatCannotBeMade(t *testing.T) {
 	_, quoted := w.Quote(ctx, member, pro(1))
 	_, changed := w.Change(ctx, member, pro(1), entity.Quote{At: now})
 	_, next := w.NextPayment(ctx, member)
-	for _, err := range []error{quoted, changed, next, w.TakeBack(ctx, member)} {
+	for _, err := range []error{quoted, changed, next, w.takesBack(member)} {
 		if !errors.Is(err, entity.ErrNotAdmin) {
 			t.Errorf("by a member: %v", err)
 		}
@@ -233,7 +251,7 @@ func TestChangesThatCannotBeMade(t *testing.T) {
 	if _, err := w.Quote(ctx, undecided, pro(1)); !errors.Is(err, entity.ErrNoSubscription) {
 		t.Errorf("undecided: %v", err)
 	}
-	if err := w.TakeBack(ctx, undecided); !errors.Is(err, entity.ErrNoSubscription) {
+	if err := w.takesBack(undecided); !errors.Is(err, entity.ErrNoSubscription) {
 		t.Errorf("undecided: %v", err)
 	}
 }
@@ -302,11 +320,11 @@ func TestADeclinedCard(t *testing.T) {
 		t.Errorf("another change: %v", err)
 	}
 	w.stripe.Break("/v1/invoices/", http.StatusInternalServerError, false)
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrNoAnswer) {
 		t.Errorf("not dropped: %v", err)
 	}
 	w.runOut(t)
-	must(t, w.TakeBack(ctx, ada))
+	must(t, w.takesBack(ada))
 	w.stripe.Decline(false)
 	if _, b := w.make(t, pro(1)); b.ExtraAgents != 1 || !b.PendingUntil.IsZero() {
 		t.Errorf("%+v", b)
@@ -387,11 +405,11 @@ func TestChangeBreaksOff(t *testing.T) {
 				t.Errorf("%+v", b)
 			}
 			w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
-			if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || w.held().Next == nil {
+			if err := w.takesBack(ada); !errors.Is(err, entity.ErrNoAnswer) || w.held().Next == nil {
 				t.Errorf("%v", err)
 			}
 			w.runOut(t)
-			must(t, w.TakeBack(ctx, ada))
+			must(t, w.takesBack(ada))
 		},
 	} {
 		t.Log(name)
@@ -418,7 +436,7 @@ func TestChangeBreaksOff(t *testing.T) {
 		t.Errorf("%v after %d answers", err, asked)
 	}
 	w.repo.fails = "SaveReading"
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, down) {
+	if err := w.takesBack(ada); !errors.Is(err, down) {
 		t.Errorf("%v", err)
 	}
 }
@@ -521,7 +539,7 @@ func TestTakenBackTooLate(t *testing.T) {
 	w.make(t, pro(5))
 	w.make(t, pro(1))
 	w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.Next = 1, nil })
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNothingWaits) {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrNothingWaits) {
 		t.Errorf("%v", err)
 	}
 }
@@ -560,7 +578,7 @@ func TestAScheduleOfOthers(t *testing.T) {
 	w.hold(t, func(s *stripetest.Subscription) {
 		s.Ends, s.Next = "", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
 	})
-	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNotOurs) || w.held().Next == nil {
+	if err := w.takesBack(ada); !errors.Is(err, entity.ErrNotOurs) || w.held().Next == nil {
 		t.Errorf("%v, %+v", err, w.held())
 	}
 	w.hold(t, func(s *stripetest.Subscription) { s.Ends, s.Next = "renew", nil })
@@ -577,7 +595,7 @@ func TestTakenBackUnread(t *testing.T) {
 	w.make(t, pro(1))
 	w.repo.fails, w.repo.spares = "SaveReading", new(int)
 	*w.repo.spares = 1
-	if err := w.TakeBack(ctx, ada); err != nil || w.held().Next != nil || !strings.Contains(log.String(), "taken back and could not be read yet") {
+	if err := w.takesBack(ada); err != nil || w.held().Next != nil || !strings.Contains(log.String(), "taken back and could not be read yet") {
 		t.Errorf("%v, %+v", err, w.held())
 	}
 }
@@ -602,7 +620,7 @@ func TestDeletedPlans(t *testing.T) {
 	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
 		t.Errorf("they are about to have it: %v", err)
 	}
-	must(t, w.TakeBack(ctx, ada), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOnSale }),
+	must(t, w.takesBack(ada), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOnSale }),
 		w.db.Exec("UPDATE addon_stripe_plans SET state = ? WHERE id = ?", model.PlanDeleted, studio).Error,
 		w.db.Exec("DELETE FROM addon_stripe_prices WHERE plan_id = ? AND item = ?", studio, model.ItemAgent).Error)
 	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 2}); !errors.Is(err, entity.ErrNotOffered) {
@@ -661,6 +679,36 @@ func TestALostAnswer(t *testing.T) {
 	}
 }
 
+// Taken back is what was shown, and not what somebody planned since.
+func TestAnotherChangeWaits(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	w.make(t, pro(1))
+	is := w.shownWaiting()
+	for name, other := range map[string]func(*entity.Waiting){
+		"nothing":       func(s *entity.Waiting) { *s = entity.Waiting{} },
+		"a payment":     func(s *entity.Waiting) { *s = entity.Waiting{PendingUntil: now} },
+		"another day":   func(s *entity.Waiting) { s.Next.From = s.Next.From.Add(time.Hour) },
+		"other agents":  func(s *entity.Waiting) { s.Next.ExtraAgents = 3 },
+		"more people":   func(s *entity.Waiting) { s.Next.Seats++ },
+		"another plan":  func(s *entity.Waiting) { s.Next.PlanID = 9 },
+		"by the period": func(s *entity.Waiting) { s.Period = entity.PeriodYear },
+	} {
+		shown := is
+		other(&shown)
+		if err := w.TakeBack(ctx, ada, shown); !errors.Is(err, entity.ErrNotShown) || w.held().Next == nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	reading := 1
+	w.repo.fails, w.repo.spares = "ListPrices", &reading
+	if err := w.TakeBack(ctx, ada, is); !errors.Is(err, down) || w.held().Next == nil {
+		t.Errorf("without the prices: %v", err)
+	}
+	w.repo.fails = ""
+	must(t, w.TakeBack(ctx, ada, is))
+}
+
 func TestNextPayment(t *testing.T) {
 	w := subscribed(t, entity.PeriodMonth)
 	if _, err := w.RefreshBilling(ctx, ada); err != nil {
@@ -678,6 +726,9 @@ func TestNextPayment(t *testing.T) {
 	want(2100, "with a change that waits")
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET ends_at = ?", now).Error)
 	want(0, "cancelled")
+	// Cancelled for a later day, as only Stripe's dashboard can: it is paid until then.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET ends_at = ?", now.AddDate(0, 6, 0)).Error)
+	want(2100, "cancelled for later")
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET ends_at = NULL, stripe_account = 'acct_old'").Error)
 	want(0, "in another account")
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusFree).Error)
@@ -715,7 +766,7 @@ func TestRootChanges(t *testing.T) {
 	if _, err := w.NextPayment(ctx, root); err != nil {
 		t.Error(err)
 	}
-	must(t, w.TakeBack(ctx, root))
+	must(t, w.takesBack(root))
 	if b, err := w.Billing(ctx, root); err != nil || !b.Next.From.IsZero() {
 		t.Errorf("%+v, %v", b, err)
 	}

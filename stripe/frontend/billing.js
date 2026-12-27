@@ -8,7 +8,7 @@ import { agentPrice, money, plural, seatPrice } from './money'
 
 const DAY = { year: 'numeric', month: 'long', day: 'numeric' }
 export const day = (at) => new Date(at).toLocaleDateString('en-US', DAY)
-const time = (at) => new Date(at).toLocaleString('en-US', withClock({ ...DAY, hour: 'numeric', minute: '2-digit' }))
+export const time = (at) => new Date(at).toLocaleString('en-US', withClock({ ...DAY, hour: 'numeric', minute: '2-digit' }))
 
 const BY = { month: 'by the month', year: 'by the year' }
 const EACH = { month: 'a month', year: 'a year' }
@@ -18,8 +18,18 @@ export const each = (period) => EACH[period]
 /** Whether the plan is one that is paid for, or tried first. */
 export const subscribed = (b) => ['trial', 'active', 'pastDue', 'unpaid'].includes(b.status)
 
-/** Whether it can be changed here now; `notice` or `next` says why not. */
-export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil
+// Cancelled for a day after the next payment, as only Stripe's dashboard can:
+// it is paid until then.
+const paysOn = (b) => !!b.endsAt && !!b.paidUntil && new Date(b.endsAt) > new Date(b.paidUntil)
+
+/** Whether a payment comes when the paid period is over. */
+export const paysNext = (b) => subscribed(b) && !b.unknownPrice && b.status !== 'unpaid' && !!b.paidUntil && (!b.endsAt || paysOn(b))
+
+// As many as a change pays for: everybody there is by now.
+const everybody = (b) => Math.max(b.seats, b.people)
+
+/** Whether it can be changed here now; `notice`, `next` or `changing` says why not. */
+export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil && !b.changing
 
 /** For how many days nothing is paid: one trial for all time. */
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
@@ -40,9 +50,10 @@ export function headline(b) {
       const until = `Cancelled. It works until ${day(b.endsAt)}`
       if (b.status === 'unpaid') return { title, says: 'Cancelled. The open invoice is still to be paid.' }
       if (b.status === 'pastDue') return { title, says: `${until}. The open invoice is still to be paid.` }
+      if (paysOn(b)) return { title, says: `${until}, and is paid ${by(b.period)} until then.` }
       return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Card and invoices.` }
     }
-    if (b.status === 'trial') return { title, says: `Trial until ${day(b.paidUntil)}.` }
+    if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}.` }
     return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
   }
   switch (b.status) {
@@ -77,7 +88,7 @@ const paid = (n, one, many, amount, period) => `${plural(n, one, many)} for ${mo
 export function lines(b, payment) {
   if (!subscribed(b) || !b.plan || b.unknownPrice) return []
   const out = []
-  if (!b.endsAt && b.status !== 'unpaid' && b.paidUntil) {
+  if (paysNext(b)) {
     out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${money(payment)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: payment ? 'Tax included.' : '' })
   }
   out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period) })
@@ -92,11 +103,17 @@ export function nextSays({ from, plan, period, extraAgents }) {
   return `From ${day(from)} you have ${plan.name}, paid ${by(period)}${extraAgents ? `, with ${plural(extraAgents, 'extra agent')}` : ''}.`
 }
 
+/** What says which change is shown, to take back that one. */
+export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, planId: b.next.plan.id, period: b.next.period, seats: b.next.seats, extraAgents: b.next.extraAgents })
+
 /** The most extra agents with a plan in a period. */
 export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats : 0)
 
 /** The change to another plan or period: the extra agents come along as far as it sells them. */
-export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, b.seats)) })
+export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, everybody(b))) })
+
+/** The most they can have now. Who has more than the plan allows by now keeps them. */
+export const mostNow = (b) => Math.max(mostExtra(b.plan, b.period, everybody(b)), b.extraAgents)
 
 // A change pays for everybody there is by then.
 const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])

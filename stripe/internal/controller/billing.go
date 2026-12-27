@@ -66,6 +66,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		return entity.Billing{}, err
 	}
 	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row)}
+	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}

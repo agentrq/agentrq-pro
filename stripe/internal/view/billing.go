@@ -40,6 +40,9 @@ type Billing struct {
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
 	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
+	// Changing is whether a change is being made, or may be: until it is over
+	// there is no other.
+	Changing bool `json:"changing"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here.
 	UnknownPrice bool    `json:"unknownPrice"`
 	SeatAmount   int64   `json:"seatAmount"`
@@ -80,6 +83,17 @@ type Change struct {
 	Seats       int64  `json:"seats"`
 	ExtraAgents int64  `json:"extraAgents"`
 	Quote       Quote  `json:"quote"`
+}
+
+// Waiting is the request to take back the change that was shown: PendingUntil
+// of one that waits for its payment, and all else of one that is to come.
+type Waiting struct {
+	PendingUntil time.Time `json:"pendingUntil"`
+	From         time.Time `json:"from"`
+	PlanID       int16     `json:"planId"`
+	Period       string    `json:"period"`
+	Seats        int64     `json:"seats"`
+	ExtraAgents  int64     `json:"extraAgents"`
 }
 
 // Quote is what a change costs, with the tax, in cents of a US dollar.
