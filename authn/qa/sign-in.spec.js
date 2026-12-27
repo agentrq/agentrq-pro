@@ -160,6 +160,7 @@ test.describe('sign-in', () => {
     await field('tokenUrl').fill('http://acme.example/token')
     await saveAs('A wrong address')
     await expect(page.getByTestId('field-error')).toContainText('must be an https URL')
+    await expect(page.getByTestId('wrong-fields')).toContainText('Token URL')
 
     await field('tokenUrl').fill(`${provider.url}/token`)
     await field('name').fill('Acme SSO')

@@ -229,6 +229,8 @@ func (s *site) people() map[addon.ObjectType]int64 {
 		"workspace_id": ids[addon.ObjectWorkspace], "kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error,
 		// What the walk's paths name inside an object is "1".
 		s.DB().Table("event_triggers").Create(map[string]any{"id": 1, "user_id": ada, "event_id": ids[addon.ObjectEvent],
+			"workspace_id": ids[addon.ObjectWorkspace], "title": "t", "created_at": time.Now(), "updated_at": time.Now()}).Error,
+		s.DB().Table("workflow_steps").Create(map[string]any{"id": 1, "user_id": ada, "workflow_id": ids[addon.ObjectWorkflow], "event_id": ids[addon.ObjectEvent],
 			"workspace_id": ids[addon.ObjectWorkspace], "title": "t", "created_at": time.Now(), "updated_at": time.Now()}).Error)
 	return ids
 }

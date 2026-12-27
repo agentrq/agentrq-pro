@@ -179,3 +179,14 @@ type TeamManagementActivity struct {
 	Details           string    `gorm:"type:text;not null"`
 	CreatedAt         time.Time `gorm:"index:idx_team_management_activities_team_id_created_at,priority:2"`
 }
+
+// SharedTexts is what a workspace shared into a team workspace holds that
+// can be copied into it: its texts, its owner and whether its share keeps
+// each text for its own agent. No table of its own.
+type SharedTexts struct {
+	Description          string
+	SelfLearningLoopNote string
+	UserID               int64
+	OwnMission           bool
+	OwnSelfLearningNote  bool
+}

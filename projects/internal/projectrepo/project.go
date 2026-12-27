@@ -359,59 +359,52 @@ func versionConflict(q *gorm.DB, of string) error {
 	return &coredb.TeamVersionConflict{Current: versions[0], Of: of}
 }
 
-// UpdateProject sets a project's columns from ch.Version, as a member, and
-// returns it. A status that makes it active again is counted against the
-// team's active cap (maxActive, 0 is none) under the team's lock, taken
-// first. One taken out of the archive needs a place in the user's
-// organization, or an *addon.Refusal is the answer. A lead must be in the
-// team, read under the same lock, so a removal cannot land between the check
-// and the write.
-func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
-	var out ProjectRow
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		status, setsStatus := columns["status"].(projectmodel.ProjectStatus)
-		reopens := setsStatus && activeProject(status)
-		lead, setsLead := columns["lead_user_id"].(int64)
-		if reopens || setsLead && lead != 0 {
-			if err := teams.LockTeam(tx, ch.TeamID); err != nil {
-				return err
-			}
-		}
-		if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
-			return err
-		}
-		cur, err := coredb.First[projectmodel.Project](tx.Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID))
-		if err != nil {
-			return err
-		}
-		if reopens && !activeProject(cur.Status) {
-			if err := checkActiveCap(tx, ch.TeamID, maxActive); err != nil {
-				return err
-			}
-		}
-		if err := checkLead(tx, ch.TeamID, lead); err != nil {
-			return err
-		}
-		set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
-		for k, v := range columns {
-			set[k] = v
-		}
-		res := tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Updates(set)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return versionConflict(tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
-		}
-		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
-			if err := takePlace(tx, ch.UserID, ch.TeamID); err != nil {
-				return err
-			}
-		}
-		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", ch.ProjectID))
-		return err
-	})
-	return out, err
+// LockTeam holds the team until the transaction ends, so what is read of it
+// is changed one change at a time.
+func (r *repository) LockTeam(ctx context.Context, teamID int64) error {
+	return teams.LockTeam(r.conn(ctx), teamID)
+}
+
+// GetTeamProject is the team's project; ErrNotFound when it has no such
+// project.
+func (r *repository) GetTeamProject(ctx context.Context, teamID, projectID int64) (projectmodel.Project, error) {
+	return coredb.First[projectmodel.Project](r.conn(ctx).Where("id = ? AND team_id = ?", projectID, teamID))
+}
+
+// CountProjects counts the team's projects, and those in statuses when
+// statuses are given.
+func (r *repository) CountProjects(ctx context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error) {
+	return countProjects(r.conn(ctx), teamID, statuses)
+}
+
+// WriteProject sets the columns of ch's project from ch.Version; a
+// *coredb.TeamVersionConflict when it has another version by now.
+func (r *repository) WriteProject(ctx context.Context, ch ProjectChange, columns map[string]any) error {
+	db := r.conn(ctx)
+	set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
+	for k, v := range columns {
+		set[k] = v
+	}
+	res := db.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Updates(set)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return versionConflict(db.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
+	}
+	return nil
+}
+
+// GetProjectRow is a project as it is listed, whoever asks; ErrNotFound when
+// there is none.
+func (r *repository) GetProjectRow(ctx context.Context, projectID int64) (ProjectRow, error) {
+	return coredb.First[ProjectRow](projectRows(r.conn(ctx)).Where("addon_projects_projects.id = ?", projectID))
+}
+
+// TakeProjectPlace takes a place in account's organization for a project of
+// the team's, or an *addon.Refusal is the answer.
+func (r *repository) TakeProjectPlace(ctx context.Context, account, teamID int64) error {
+	return takePlace(r.conn(ctx), account, teamID)
 }
 
 // clearTaskIssues takes the locked tasks off their issues, which are going.
@@ -527,33 +520,29 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 
 // ── Milestones ───────────────────────────────────────────────────────────────
 
-// CreateProjectMilestone adds a milestone to a team's project as a member,
-// last, unless the project has max of them (0 is no cap), counted under
-// the project's lock.
-func (r *repository) CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := teams.Member(tx, m.TeamID, userID); err != nil {
-			return err
-		}
-		if err := lockProject(tx, m.TeamID, m.ProjectID); err != nil {
-			return err
-		}
-		if max > 0 {
-			var n int64
-			if err := tx.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID).Count(&n).Error; err != nil {
-				return err
-			}
-			if n >= max {
-				return &ProjectCapReached{Cap: CapProjectMilestones, Limit: max}
-			}
-		}
-		var err error
-		if m.SortOrder, err = nextSortOrder(tx.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID)); err != nil {
-			return err
-		}
-		m.Version = 1
-		return tx.Create(&m).Error
-	})
+// LockProject holds the team's project until the transaction ends, so what is
+// counted on it is counted one change at a time. ErrNotFound when the team has
+// no such project.
+func (r *repository) LockProject(ctx context.Context, teamID, projectID int64) error {
+	return lockProject(r.conn(ctx), teamID, projectID)
+}
+
+// CountProjectMilestones is how many milestones the project has.
+func (r *repository) CountProjectMilestones(ctx context.Context, projectID int64) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", projectID).Count(&n).Error
+	return n, err
+}
+
+// AddProjectMilestone stores m as its project's last milestone.
+func (r *repository) AddProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone) (projectmodel.ProjectMilestone, error) {
+	db := r.conn(ctx)
+	var err error
+	if m.SortOrder, err = nextSortOrder(db.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID)); err != nil {
+		return m, err
+	}
+	m.Version = 1
+	err = db.Create(&m).Error
 	return m, err
 }
 
@@ -672,61 +661,40 @@ func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share 
 	return d.Title, shared, nil
 }
 
-// AddProjectLink adds a link to a team's project as its adder, a member,
-// last, unless the project has it (ErrProjectLinkExists) or max links (0 is
-// no cap), counted under the project's lock. A Pano doc is linked only if it
-// has not expired at now, and is the adder's own or shared with the team,
-// read under the team's lock and the doc's, so an unshare or a delete cannot
-// leave the link behind. The adder's own doc is shared with the team in the
-// same change, recorded with shareAct; shared reports a share made.
-func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if l.Kind == projectmodel.LinkKindPano {
-			title, made, err := linkPanoDoc(tx, l.TeamID, l.UserID, l.TargetID, now, share, shareAct)
-			if err != nil {
-				return err
-			}
-			if l.Title == "" {
-				l.Title = title
-			}
-			shared = made
-		} else if _, err := teams.Member(tx, l.TeamID, l.UserID); err != nil {
-			return err
-		}
-		if err := lockProject(tx, l.TeamID, l.ProjectID); err != nil {
-			return err
-		}
-		// One the project has is that, not a cap reached.
-		var n int64
-		if err := tx.Model(&projectmodel.ProjectLink{}).Where("project_id = ? AND key_hash = ?", l.ProjectID, l.KeyHash).Count(&n).Error; err != nil {
-			return err
-		}
-		if n > 0 {
-			return ErrProjectLinkExists
-		}
-		if max > 0 {
-			if err := tx.Model(&projectmodel.ProjectLink{}).Where("project_id = ?", l.ProjectID).Count(&n).Error; err != nil {
-				return err
-			}
-			if n >= max {
-				return &ProjectCapReached{Cap: CapProjectLinks, Limit: max}
-			}
-		}
-		var err error
-		if l.SortOrder, err = nextSortOrder(tx.Model(&projectmodel.ProjectLink{}).Where("project_id = ?", l.ProjectID)); err != nil {
-			return err
-		}
-		if err := tx.Create(&l).Error; err != nil {
-			return err
-		}
-		out, err = coredb.First[ProjectLinkRow](projectLinkRows(tx, now).Where("addon_projects_project_links.id = ?", l.ID))
-		out.titled()
-		return err
-	})
-	if err != nil {
-		return ProjectLinkRow{}, false, err
+// LinkPanoDoc readies a member's link to a Pano doc in the team, as
+// linkPanoDoc does; shared reports a share made.
+func (r *repository) LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error) {
+	return linkPanoDoc(r.conn(ctx), teamID, userID, docID, now, share, shareAct)
+}
+
+// ProjectHasLink reports whether the project has the link with this key.
+func (r *repository) ProjectHasLink(ctx context.Context, projectID, keyHash int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.ProjectLink{}).Where("project_id = ? AND key_hash = ?", projectID, keyHash).Count(&n).Error
+	return n > 0, err
+}
+
+// CountProjectLinks is how many links the project has.
+func (r *repository) CountProjectLinks(ctx context.Context, projectID int64) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.ProjectLink{}).Where("project_id = ?", projectID).Count(&n).Error
+	return n, err
+}
+
+// AddProjectLink stores l as its project's last link and reads it back as it
+// is listed at now.
+func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error) {
+	db := r.conn(ctx)
+	var err error
+	if l.SortOrder, err = nextSortOrder(db.Model(&projectmodel.ProjectLink{}).Where("project_id = ?", l.ProjectID)); err != nil {
+		return ProjectLinkRow{}, err
 	}
-	return out, shared, nil
+	if err := db.Create(&l).Error; err != nil {
+		return ProjectLinkRow{}, err
+	}
+	out, err := coredb.First[ProjectLinkRow](projectLinkRows(db, now).Where("addon_projects_project_links.id = ?", l.ID))
+	out.titled()
+	return out, err
 }
 
 // ListProjectLinks is a project's links, in their order, without docs gone
