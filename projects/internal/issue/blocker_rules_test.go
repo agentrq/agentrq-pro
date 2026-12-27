@@ -14,6 +14,8 @@ import (
 
 	"github.com/golang/mock/gomock"
 
+	"github.com/agentrq/agentrq/backend/addon"
+
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
@@ -28,6 +30,7 @@ type blockerStore struct {
 	count  int64
 	path   []int64 // by which the blocker waits on the issue
 	gone   bool    // the edge to delete
+	edge   projectmodel.IssueBlocker
 	asked  []string
 	events []projectmodel.IssueActivity
 }
@@ -58,7 +61,8 @@ func (s *blockerStore) IssueBlockerPath(_ context.Context, from, to int64) ([]in
 	return s.path, s.step("path")
 }
 
-func (s *blockerStore) CreateIssueBlocker(context.Context, projectmodel.IssueBlocker) error {
+func (s *blockerStore) CreateIssueBlocker(_ context.Context, b projectmodel.IssueBlocker) error {
+	s.edge = b
 	return s.step("create")
 }
 
@@ -124,12 +128,13 @@ func TestAnEdgeIsChangedUnderItsLocks(t *testing.T) {
 			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
 		ctrl := &controller{repo: r, caps: caps(), caller: caller}
 		ctrl.caps.MaxBlockersPerIssue = c.cap
-		ch := projectrepo.IssueChange{TeamID: 1, UserID: 7, IssueID: 5, At: t0}
+		ch := projectrepo.IssueChange{TeamID: 1, UserID: 7, ByWorkspaceID: 9, IssueID: 5, At: t0}
+		ctx := context.WithValue(context.Background(), callerKey{}, addon.Caller{AgentID: 79})
 		var err error
 		if c.remove {
-			err = ctrl.removeBlocker(context.Background(), ch, c.blocker)
+			err = ctrl.removeBlocker(ctx, ch, c.blocker)
 		} else {
-			err = ctrl.addBlocker(context.Background(), ch, c.blocker)
+			err = ctrl.addBlocker(ctx, ch, c.blocker)
 		}
 
 		var full *projectrepo.ProjectCapReached
@@ -164,9 +169,19 @@ func TestAnEdgeIsChangedUnderItsLocks(t *testing.T) {
 		if !slices.Equal(tx.asked, asked) {
 			t.Errorf("%s: asked about %q, want %q", name, tx.asked, asked)
 		}
-		if a, b := tx.events[0], tx.events[1]; a.IssueID != 5 || [2]int64{a.FromValue, a.ToValue} != mine ||
-			b.IssueID != 3 || [2]int64{b.FromValue, b.ToValue} != theirs || a.ActorUserID != 7 || b.ActorUserID != 7 {
-			t.Errorf("%s: history %+v", name, tx.events)
+		if want := (projectmodel.IssueBlocker{IssueID: 5, BlockerID: 3, TeamID: 1, CreatedByUserID: 7, CreatedByWorkspaceID: 9, CreatedAt: t0}); !c.remove && tx.edge != want {
+			t.Errorf("%s: stored %+v", name, tx.edge)
+		}
+		actions := [2]projectmodel.IssueAction{projectmodel.IssueActionBlockedByAdded, projectmodel.IssueActionBlocksAdded}
+		if c.remove {
+			actions = [2]projectmodel.IssueAction{projectmodel.IssueActionBlockedByRemoved, projectmodel.IssueActionBlocksRemoved}
+		}
+		want := []projectmodel.IssueActivity{
+			{TeamID: 1, IssueID: 5, ActorUserID: 7, ByWorkspaceID: 9, AgentID: 79, Action: actions[0], FromValue: mine[0], ToValue: mine[1], CreatedAt: t0},
+			{TeamID: 1, IssueID: 3, ActorUserID: 7, ByWorkspaceID: 9, AgentID: 79, Action: actions[1], FromValue: theirs[0], ToValue: theirs[1], CreatedAt: t0},
+		}
+		if !slices.Equal(tx.events, want) {
+			t.Errorf("%s: history %+v, want %+v", name, tx.events, want)
 		}
 	}
 }

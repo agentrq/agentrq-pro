@@ -19,8 +19,8 @@ import (
 )
 
 // An issue can wait on ("is blocked by") other issues of its team, and the
-// edges never close a loop: the repository refuses one that would, naming
-// the chain already there. A blocker is open while it is not completed or
+// edges never close a loop: the controller refuses one that would, naming
+// the chain already there, which the repository walks. A blocker is open while it is not completed or
 // rejected; the waiting issue's own status never changes by itself.
 
 // blockerEntities are edge rows as their members see them, open ones
