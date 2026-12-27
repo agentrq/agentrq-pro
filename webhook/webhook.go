@@ -9,12 +9,9 @@ package webhook
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
@@ -23,11 +20,10 @@ import (
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 	"github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
 
@@ -55,7 +51,7 @@ var AddOn = addon.AddOn{
 		{Model: &model.Webhook{}, Column: "secret"},
 		{Model: &model.Webhook{}, Column: "prev_secret"},
 	}},
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: repository.MoveAccountID, WorkspaceIDReset: repository.MoveWorkspaceID},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -68,10 +64,18 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
-// accountDeleted deletes a deleted account's webhooks, on or off: their
-// endpoints, secrets and logs are the person's.
+// The server calls these in a transaction of its own.
+
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
-	return repository.DeleteAccountWebhooks(tx, userID)
+	return webhookctrl.AccountDeleted(repository.ContextOf(tx), repository.Within(tx), userID)
+}
+
+func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
+	return webhookctrl.AccountIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
+}
+
+func workspaceIDReset(tx *gorm.DB, _, oldID, newID int64) error {
+	return webhookctrl.WorkspaceIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
 }
 
 // config is the add-on's block.
@@ -88,73 +92,15 @@ var (
 	cover        = license.Cover
 )
 
-// check refuses a block an admin may not save: one whose license key is
-// set and is not genuine, or not for this add-on. AgentRQ runs it at every
-// start too, so a key that has merely ended passes: it must not stop the
-// server, and the start logs it. Which server the key is for is checked at
-// the start, where the server's host is known.
+// check refuses a block an admin may not save: one whose license key may not
+// be (license.CheckSaved). Which server the key is for is checked at the
+// start, where the server's host is known.
 func check(c addon.Config) error {
 	var cfg config
 	if err := c.Populate(block, &cfg); err != nil {
 		return err
 	}
-	if strings.TrimSpace(cfg.LicenseKey) == "" {
-		return nil
-	}
-	_, err := checkLicense(cfg.LicenseKey, now())
-	if errors.Is(err, license.ErrNotCurrent) {
-		return nil
-	}
-	return err
-}
-
-// licensed is nil when the server's license covers the add-on, and logs the
-// license; otherwise it is addon.ErrNotLicensed, with the reason, and the
-// server starts without the add-on. Its own key is tried first, then the
-// server's.
-func licensed(h addon.Host, own string) error {
-	names := h.LicenseNames
-	var errs []error
-	for _, key := range keysFor(own, h.LicenseKey) {
-		l, err := cover(h.LicenseEdition, key, names, now())
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
-			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).Str("public_key", license.PublicKey()).
-				Msg("[webhook] the license key has ended: renew it, or the add-on is off at the first start after its grace")
-			return nil
-		}
-		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type).Str("public_key", license.PublicKey())
-		if !l.ExpiresAt.IsZero() {
-			ev = ev.Time("until", l.ExpiresAt)
-		}
-		ev.Msg("[webhook] licensed")
-		return nil
-	}
-	if len(errs) == 0 {
-		errs = append(errs, license.ErrNoKey)
-	}
-	err := errors.Join(errs...)
-	if errors.Is(err, license.ErrNotThisServer) {
-		zlog.Warn().Err(err).Strs("accepted", names).
-			Msg("[webhook] off: the license key names another server; a key must name one of the names this server's own license accepts")
-	}
-	return fmt.Errorf("webhook: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
-}
-
-// keysFor are the keys an add-on tries, its own and then the server's, each
-// once: one key from Contextual, Inc. may license the server and its
-// add-ons together.
-func keysFor(own, server string) []string {
-	var keys []string
-	for _, k := range []string{strings.TrimSpace(own), strings.TrimSpace(server)} {
-		if k != "" && !slices.Contains(keys, k) {
-			keys = append(keys, k)
-		}
-	}
-	return keys
+	return license.CheckSaved(cfg.LicenseKey, now(), checkLicense)
 }
 
 // openQueue opens the deliveries' queue, on disk under the add-on's folder.

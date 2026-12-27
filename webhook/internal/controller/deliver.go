@@ -101,9 +101,6 @@ type job struct {
 	due      time.Time
 }
 
-// errTooLarge is a message over maxPayload, which is never queued.
-var errTooLarge = errors.New("the message is larger than a delivery may be")
-
 // encode is a job as its queue and its held file keep it.
 func (j job) encode() ([]byte, error) {
 	if len(j.payload) > maxPayload {

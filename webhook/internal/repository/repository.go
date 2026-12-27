@@ -7,24 +7,63 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
-// ErrNotFound is a webhook or delivery that is not there.
-var ErrNotFound = entity.ErrNotFound
-
-// ErrConflict is a change to a webhook changed since it was read.
-var ErrConflict = entity.ErrConflict
+// Repository reads and writes the webhooks and their logs.
+type Repository interface {
+	CreateWebhook(ctx context.Context, w model.Webhook) error
+	CountWebhooks(ctx context.Context, workspaceID int64) (int64, error)
+	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
+	GetWebhookByID(ctx context.Context, id int64) (model.Webhook, error)
+	ListWebhooks(ctx context.Context, workspaceID int64) ([]model.Webhook, error)
+	// UpdateWebhook and RotateWebhookSecret change a webhook only as it was
+	// read, and return ErrConflict otherwise.
+	UpdateWebhook(ctx context.Context, id, workspaceID int64, ch model.WebhookChange) error
+	RotateWebhookSecret(ctx context.Context, id, workspaceID int64, from, to string, until, at time.Time) error
+	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
+	// RecordWebhookAttempt notes an attempt's outcome on its webhook, and
+	// reports whether a failure turned it off: once, however many
+	// instances fail it at the same time.
+	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
+	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
+	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error
+	WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error)
+	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
+	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
+	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
+	DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error
+	// WebhookWorkspaces lists the workspaces that have a webhook.
+	WebhookWorkspaces(ctx context.Context) ([]int64, error)
+	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error
+	// SaveAccountID moves an account's webhooks, and the account in the
+	// messages waiting, to its new id.
+	SaveAccountID(ctx context.Context, oldID, newID int64) error
+	// DeleteAccountWebhooks deletes an account's webhooks, with their logs.
+	DeleteAccountWebhooks(ctx context.Context, userID int64) error
+}
 
 // repository works on the server's database, in the transaction ctx carries.
 type repository struct {
 	db func(ctx context.Context) *gorm.DB
 }
 
-// New returns the repository on db.
+// New is a Repository on db, the server's database, in the transaction ctx
+// carries if any.
 func New(db func(ctx context.Context) *gorm.DB) *repository { return &repository{db: db} }
+
+// Within is a Repository in tx, a transaction of the server's: for a hook the
+// server calls in it.
+func Within(tx *gorm.DB) Repository {
+	return New(func(context.Context) *gorm.DB { return tx })
+}
+
+// ContextOf is the context a transaction of the server's runs in, which a
+// hook goes on in: the root may not read a *gorm.DB itself.
+func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }

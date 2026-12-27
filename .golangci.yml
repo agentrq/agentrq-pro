@@ -12,7 +12,9 @@
 # The server's own API (github.com/agentrq/agentrq/backend/addon) is allowed
 # in a repository: its hooks and its accounts are called in the server's
 # transaction, with the server's types. depguard sees direct imports alone.
+#   mapper      turns one layer's types into another's, and calls none
 # What is older than these rules and breaks one is named where it is let off.
+# internal/layers fails for a package of an add-on that no rule names.
 version: "2"
 
 linters:
@@ -42,6 +44,7 @@ linters:
             - "**/webhook/internal/entity/**"
             - "**/webhook/internal/view/**"
             - "**/webhook/internal/model/**"
+            - "**/webhook/internal/audits/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro
@@ -57,7 +60,6 @@ linters:
             - "**/projects/internal/license/**"
             - "**/teams/internal/license/**"
             - "**/webhook/internal/license/**"
-            - "**/webhook/internal/slots/**"
             - "**/internal/people/people.go"
             - "!$test"
           deny:
@@ -75,6 +77,7 @@ linters:
             - "**/projects/internal/projectapi/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
+            - "**/webhook/internal/webhookmcp/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro/authn/internal/repository
@@ -141,6 +144,34 @@ linters:
               desc: "SQL belongs in a repository"
             - pkg: database/sql
               desc: "SQL belongs in a repository"
+        mappers:
+          files:
+            - "**/authn/internal/mapper/**"
+            - "**/authz/internal/mapper/**"
+            - "**/limits/internal/mapper/**"
+            - "**/webhook/internal/mapper/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: gorm.io
+              desc: "SQL belongs in a repository"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
         older-controllers:
           # Those of Teams and Projects. Older than these rules: some take a
           # *gorm.DB, to write in another's transaction.
@@ -165,8 +196,6 @@ linters:
             - pkg: database/sql
               desc: "SQL belongs in a repository"
         repositories:
-          # webhook's takes its error values from its entities, which is older
-          # than these rules.
           files:
             - "**/authn/internal/repository/**"
             - "**/authz/internal/repository/**"
@@ -232,6 +261,8 @@ linters:
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/entity
+              desc: "a repository works on models"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a repository never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/mapper
@@ -241,13 +272,13 @@ linters:
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         roots:
-          # authn, authz and limits alone: Teams' api.go queries, and Teams, Projects
-          # and Webhooks choose their license key at the top, older than these
-          # rules.
+          # Not Teams, whose api.go queries, or Projects: both still choose their
+          # license key at the top, older than these rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
             - "**/limits/*.go"
+            - "**/webhook/*.go"
             - "!$test"
           deny:
             - pkg: database/sql
@@ -268,6 +299,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz|limits)/[^/]+\.go$
+        path-except: ^(authn|authz|limits|webhook)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go

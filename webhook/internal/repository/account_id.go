@@ -6,6 +6,7 @@ package repository
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 
 	"github.com/mustafaturan/monoflake"
@@ -25,6 +26,11 @@ const waitingBatch = 50
 // again changes nothing.
 func MoveAccountID(tx *gorm.DB, oldID, newID int64) error {
 	return accountid.Move(tx, oldID, newID, accountid.Columns(model.Models()...), moveWaiting)
+}
+
+// SaveAccountID is MoveAccountID in the repository's own connection.
+func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) error {
+	return MoveAccountID(r.conn(ctx), oldID, newID)
 }
 
 // moveWaiting moves the account in the deliveries' messages: one whose last

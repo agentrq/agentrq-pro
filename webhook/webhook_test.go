@@ -20,7 +20,7 @@ import (
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
@@ -436,19 +436,6 @@ func TestStopKeepsToItsDeadline(t *testing.T) {
 	q = &closer{}
 	if err := stop(context.Background(), w, q); err != nil || !q.closed || *w.handed != 1 {
 		t.Errorf("stop = %v, closed %v, handed over %d times", err, q.closed, *w.handed)
-	}
-}
-
-func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
-	for _, c := range []struct{ own, server, want string }{
-		{"", " server ", "server"},
-		{" mine ", "server", "mine,server"},
-		{"same", " same ", "same"},
-		{" ", "", ""},
-	} {
-		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
-			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
-		}
 	}
 }
 
