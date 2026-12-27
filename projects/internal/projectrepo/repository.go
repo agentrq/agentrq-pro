@@ -46,7 +46,10 @@ type Repository interface {
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
 	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
+	LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error)
+	ProjectHasLink(ctx context.Context, projectID, keyHash int64) (bool, error)
+	CountProjectLinks(ctx context.Context, projectID int64) (int64, error)
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
 	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
