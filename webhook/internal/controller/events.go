@@ -7,8 +7,9 @@ package controller
 import (
 	"strings"
 
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq/backend/addon"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 )
 
 // TestEventType is the event Test sends, which no operation does.

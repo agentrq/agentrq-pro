@@ -17,11 +17,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // tiers are the delays before each attempt, as Standard Webhooks suggests,
@@ -352,7 +354,7 @@ func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 // held, when its next attempt could not be queued.
 func (c *controller) attempt(ctx context.Context, j job) bool {
 	ctx = context.WithoutCancel(ctx)
-	w, err := c.repo.GetWebhookByID(ctx, j.webhookID)
+	w, err := c.stored(c.repo.GetWebhookByID(ctx, j.webhookID))
 	if isNotFound(err) {
 		// Deleted, with its log, unless this was logged just behind that.
 		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
@@ -434,7 +436,7 @@ type result struct {
 }
 
 // send POSTs a message, signed, to a webhook.
-func (c *controller) send(ctx context.Context, w model.Webhook, m message, at time.Time, timeout time.Duration) result {
+func (c *controller) send(ctx context.Context, w entity.StoredWebhook, m message, at time.Time, timeout time.Duration) result {
 	secrets, err := c.secrets(w)
 	if err != nil {
 		return result{err: "the signing secret could not be read"}
@@ -557,6 +559,6 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 }
 
 // count is the add-on's telemetry: an action on a webhook.
-func (c *controller) count(ctx context.Context, action string, w model.Webhook, actor string) {
+func (c *controller) count(ctx context.Context, action string, w entity.StoredWebhook, actor string) {
 	c.host.Count(ctx, addon.Count{Action: action, UserID: w.UserID, WorkspaceID: w.WorkspaceID, Actor: actor})
 }

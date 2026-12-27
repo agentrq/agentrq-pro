@@ -89,6 +89,14 @@ func (f *fakeWebhooks) Test(_ context.Context, userID, workspaceID, id int64) (e
 	return entity.WebhookDelivery{ID: dlv, MessageID: "msg_1", EventType: "webhook.tested", CreatedAt: created}, f.err
 }
 
+// DeliveryPageLimit answers as the controller does.
+func (f *fakeWebhooks) DeliveryPageLimit(asked *int) (int, bool) {
+	if asked == nil {
+		return entity.DefaultDeliveryPage, true
+	}
+	return *asked, *asked >= 1 && *asked <= entity.MaxDeliveryPage
+}
+
 func (f *fakeWebhooks) ListDeliveries(_ context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error) {
 	f.record("deliveries", userID, workspaceID, id)
 	f.before, f.limit = beforeID, limit

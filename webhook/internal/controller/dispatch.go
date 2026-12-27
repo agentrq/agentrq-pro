@@ -6,7 +6,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"sync"
 	"time"
@@ -14,6 +13,8 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 )
 
 const (
@@ -177,9 +178,7 @@ func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEnt
 		if !w.Enabled {
 			continue
 		}
-		var list []string
-		_ = json.Unmarshal([]byte(w.Events), &list) // written by apply, a JSON list
-		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(list)})
+		e.hooks = append(e.hooks, hookEntry{id: w.ID, sub: newSubscription(mapper.FromWebhookModelToEntity(w).Events)})
 	}
 	return e, nil
 }
