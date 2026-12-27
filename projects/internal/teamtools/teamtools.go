@@ -5,8 +5,9 @@
 // Package teamtools is what the supervisor's and the workspace's project and
 // issue tools share: the fields of their payloads, which each server's
 // payload embeds, how a payload becomes the request the project and issue
-// controllers take, and the refusals both make. The rules, caps and limits
-// are the controllers'; only the way a call names them is here.
+// controllers take, and how their refusals are told to an agent. The rules,
+// caps and limits are the controllers'; only the way a call names them is
+// here.
 package teamtools
 
 import (
@@ -18,7 +19,6 @@ import (
 	projectmapper "github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/mustafaturan/monoflake"
 )
 
 // Payload fields, embedded by each server's payloads in the order they list
@@ -141,8 +141,6 @@ var (
 	ErrIssueIDs = errors.New("projectId, milestoneId, parentId and assigneeUserId are ids, or empty to clear one")
 	// ErrIssueFilter is a search filter that does not parse.
 	ErrIssueFilter = errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none, blocked true or false")
-	// ErrArchivedIssues is a search of an archived project's issues.
-	ErrArchivedIssues = errors.New("search never lists the issues of an archived project: get one by its id or identifier")
 )
 
 // Fields is the create's fields; nil when the lead is not an id.
@@ -175,7 +173,7 @@ func (m MilestoneEdit) Fields() projectentity.MilestoneFields {
 // MilestoneRef is the milestone of the project ref names.
 func (m MilestoneEdit) MilestoneRef(ref projectentity.ProjectRef) (projectentity.ProjectRef, error) {
 	var err error
-	ref.ID, err = PartID("milestoneId", m.MilestoneID)
+	ref.ID, err = projectmapper.FromToolIDToID("milestoneId", m.MilestoneID)
 	ref.Version = m.Version
 	return ref, err
 }
@@ -214,25 +212,6 @@ func IssueChanges(e IssueEdit, projectID *string, p IssuePlanEdit, sortOrder *fl
 		AssigneeUserID: p.AssigneeUserID, DueDate: p.DueDate, SortOrder: sortOrder})
 }
 
-// IssueRef reads an issue's id or identifier (ENG-42); nil when it is
-// neither.
-func IssueRef(issue string, userID int64) (*projectentity.IssueRef, error) {
-	ref := projectmapper.FromPathToIssueRefEntity(issue, userID, 0, true)
-	if ref == nil {
-		return nil, fmt.Errorf("issueId %q is neither an issue's id nor an identifier like ENG-42", issue)
-	}
-	return ref, nil
-}
-
-// PartID reads the id of a project's or an issue's part, field naming it.
-func PartID(field, id string) (int64, error) {
-	n := monoflake.IDFromBase62(id).Int64()
-	if n <= 0 {
-		return 0, fmt.Errorf("%s %q is not an id", field, id)
-	}
-	return n, nil
-}
-
 // LimitText is a page size as a query gives it: empty for the default.
 func LimitText(n int) string {
 	if n == 0 {
@@ -248,15 +227,6 @@ func BoolQuery(b *bool) string {
 		return ""
 	}
 	return strconv.FormatBool(*b)
-}
-
-// Searchable refuses a search of an archived project's issues, which the
-// repository lists when a search names the project.
-func Searchable(p projectentity.Project) error {
-	if p.Status == projectentity.ProjectStatusArchived {
-		return ErrArchivedIssues
-	}
-	return nil
 }
 
 // Err is a refusal as an agent is told it: a stale write names the version

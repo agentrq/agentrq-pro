@@ -248,3 +248,19 @@ func Models() []any {
 	return []any{&Project{}, &ProjectMilestone{}, &ProjectLink{}, &ProjectWorkspace{}, &Issue{}, &IssueActivity{},
 		&IssueLink{}, &IssueBlocker{}, &IssueTask{}, &TeamKey{}}
 }
+
+// TeamRow is a team the user is in, with its issue key, "" while unset. No
+// table of its own.
+type TeamRow struct {
+	ID       int64
+	Name     string
+	IssueKey string
+}
+
+// ShareRow is a team a workspace is shared with, and whether its tasks are
+// held back from it. No table of its own.
+type ShareRow struct {
+	TeamID    int64
+	TeamName  string
+	HideTasks bool
+}

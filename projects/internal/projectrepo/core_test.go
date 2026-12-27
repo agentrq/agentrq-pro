@@ -63,7 +63,7 @@ func TestCoreReadsOfTheTeams(t *testing.T) {
 			t.Fatal(err)
 		}
 		teams, err := r.ListUserTeams(ctx, pjAlice)
-		if err != nil || len(teams) != 2 || teams[0] != (TeamRow{ID: 1, Name: "core", IssueKey: "ENG"}) || teams[1] != (TeamRow{ID: 2, Name: "ops", IssueKey: "OPS"}) {
+		if err != nil || len(teams) != 2 || teams[0] != (projectmodel.TeamRow{ID: 1, Name: "core", IssueKey: "ENG"}) || teams[1] != (projectmodel.TeamRow{ID: 2, Name: "ops", IssueKey: "OPS"}) {
 			t.Errorf("Alice's teams: %+v, %v", teams, err)
 		}
 		if err := db.Create(&teammodel.Team{ID: 3, Name: "a-team", Version: 1}).Error; err != nil {
@@ -72,14 +72,14 @@ func TestCoreReadsOfTheTeams(t *testing.T) {
 		if err := db.Create(&teammodel.TeamMember{ID: 31, TeamID: 3, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if teams, err := r.ListUserTeams(ctx, pjAlice); err != nil || len(teams) != 3 || teams[0] != (TeamRow{ID: 3, Name: "a-team"}) {
+		if teams, err := r.ListUserTeams(ctx, pjAlice); err != nil || len(teams) != 3 || teams[0] != (projectmodel.TeamRow{ID: 3, Name: "a-team"}) {
 			t.Errorf("a team with no key: %+v, %v", teams, err)
 		}
 		if err := db.Create(&teammodel.WorkspaceShare{ID: 31, TeamID: 3, WorkspaceID: pjHidden, UserID: pjAlice}).Error; err != nil {
 			t.Fatal(err)
 		}
 		shares, err := r.ListWorkspaceShares(ctx, pjAlice, pjHidden)
-		if err != nil || len(shares) != 2 || shares[0] != (ShareRow{TeamID: 3, TeamName: "a-team"}) || shares[1] != (ShareRow{TeamID: 1, TeamName: "core", HideTasks: true}) {
+		if err != nil || len(shares) != 2 || shares[0] != (projectmodel.ShareRow{TeamID: 3, TeamName: "a-team"}) || shares[1] != (projectmodel.ShareRow{TeamID: 1, TeamName: "core", HideTasks: true}) {
 			t.Errorf("the hidden workspace's shares: %+v, %v", shares, err)
 		}
 		if shares, err := r.ListWorkspaceShares(ctx, pjBob, pjHidden); err != nil || len(shares) != 0 {

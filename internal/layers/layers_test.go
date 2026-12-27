@@ -26,7 +26,7 @@ const root = "../.."
 // notYet are the packages that no rule names so far. Teams and Projects are
 // older than the rules; the list only ever gets shorter.
 var notYet = []string{
-	"projects/internal/projectmcp", "projects/internal/workspacetools", "teams/teamlive", "teams/teamparts",
+	"teams/teamlive", "teams/teamparts",
 }
 
 // pattern is a file pattern of a rule as a regular expression: "**" is any
