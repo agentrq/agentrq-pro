@@ -72,16 +72,10 @@ func SaveAllRequestToEntity(body []byte) ([]entity.Change, bool) {
 	return out, true
 }
 
-// ChangeToModel is a change as the repository makes it, l being its row when
-// it has none.
-func ChangeToModel(c entity.Change, l model.Limit) model.Change {
+// ChangeToModel is the row a change stores, l being what it has of its own.
+func ChangeToModel(c entity.Change, l model.Limit) model.Limit {
 	l.Kind, l.Value = c.Kind, ValueToModel(c.Value)
-	out := model.Change{Limit: l}
-	if c.Was != nil {
-		was := ValueToModel(*c.Was)
-		out.Was = &was
-	}
-	return out
+	return l
 }
 
 // ValueToModel is how v is stored.
