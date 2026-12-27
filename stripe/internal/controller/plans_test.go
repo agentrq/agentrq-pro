@@ -6,6 +6,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -145,6 +146,55 @@ func TestSavePlanAgain(t *testing.T) {
 					t.Errorf("%s, done %v: %v at %v", path, done, w.stripe.Products(), got)
 				}
 			}
+		}
+	}
+}
+
+// The server is killed after each request in turn, once Stripe did what it was
+// asked and before the answer came. The next server finds what was made, and
+// makes neither a product nor a price a second time.
+func TestSavePlanByAKilledServer(t *testing.T) {
+	for killed := 1; ; killed++ {
+		w := planned(t)
+		running, kill := context.WithCancel(ctx)
+		answers := 0
+		var count func()
+		count = func() {
+			if answers++; answers == killed {
+				kill()
+				return
+			}
+			w.stripe.BeforeAnswer(count)
+		}
+		w.stripe.BeforeAnswer(count)
+		p := w.get(t, entity.PlanPro).Plan
+		onSale(&p)
+		err := w.SavePlan(running, p)
+		kill()
+		if err == nil {
+			// Killed after the last: every one was tried.
+			if answers < 2+2*4 {
+				t.Errorf("only %d requests were tried", answers)
+			}
+			return
+		}
+		products, prices := w.stripe.Products(), w.stripe.Prices()
+		w.stripe.BeforeAnswer(nil)
+		// Another server, that knows only what is in the database.
+		next := New(w.Params).(*controller)
+		must(t, next.SavePlan(ctx, p))
+		for id := range products {
+			if _, there := w.stripe.Products()[id]; !there || len(w.stripe.Products()) != 2 {
+				t.Errorf("killed after request %d, with %v: then %v", killed, products, w.stripe.Products())
+			}
+		}
+		made := w.stripe.Prices()
+		if len(w.stripe.Products()) != 2 || len(made) != 4 || !slices.Equal(made[:len(prices)], prices) {
+			t.Errorf("killed after request %d, with %v: then %v", killed, prices, made)
+		}
+		var stored int64
+		if must(t, w.db.Model(&model.Price{}).Where("id LIKE 'price_%' AND amount > 0").Count(&stored).Error); stored != 4 {
+			t.Errorf("killed after request %d: %d prices are known here", killed, stored)
 		}
 	}
 }
