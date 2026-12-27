@@ -138,15 +138,16 @@ test.describe('sign-in', () => {
     const open = async () => {
       await page.goto(`${server.url}/admin/config`)
       await page.locator('#config-tab-authn').click()
+      // A provider's entry starts closed.
+      await page.getByTestId('config-list-item').getByTestId('settings-entry-toggle').click()
     }
     const field = (name) => page.getByTestId(`config-authn.oauth2Providers.0.${name}`)
     const saveAs = async (reason) => {
-      await page.getByTestId('config-save').click()
       await page.getByTestId('config-reason').fill(reason)
-      await page.getByTestId('config-reason-confirm').click()
+      await page.getByTestId('config-save').click()
     }
     await open()
-    await expect(page.getByTestId('config-block-help')).toContainText('While this is off, only the root access token signs in.')
+    await expect(page.getByTestId('panel-help')).toContainText('While this is off, only the root access token signs in.')
     await expect(page.getByTestId('config-authn.enabled'), 'held on by the variable').toBeDisabled()
     await expect(page.getByTestId('config-callback-url').locator('code')).toHaveText([
       `${server.url}${API}/auth/github/callback`, `${server.url}${API}/auth/google/callback`, `${server.url}${API}/auth/oauth2/acme/callback`,
@@ -158,7 +159,8 @@ test.describe('sign-in', () => {
     // One nobody could sign in with is refused, naming the setting.
     await field('tokenUrl').fill('http://acme.example/token')
     await saveAs('A wrong address')
-    await expect(page.getByTestId('config-error')).toContainText('Token URL: it must be an https URL')
+    await expect(page.getByTestId('field-error')).toContainText('It must be an https URL')
+    await expect(page.getByTestId('wrong-fields')).toContainText('Token URL')
 
     await field('tokenUrl').fill(`${provider.url}/token`)
     await field('name').fill('Acme SSO')

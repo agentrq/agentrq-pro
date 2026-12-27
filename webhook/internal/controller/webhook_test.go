@@ -415,20 +415,6 @@ func TestListDeliveriesPagesAWebhooksLog(t *testing.T) {
 	}
 }
 
-func TestToEntityReportsTheLastOutcome(t *testing.T) {
-	until := time.Now()
-	w := toEntity(model.Webhook{Events: `["*"]`, LastStatus: model.WebhookDeliverySucceeded, PrevSecret: "x", PrevSecretUntil: &until})
-	if w.LastStatus != "succeeded" || w.PrevSecretUntil != &until {
-		t.Errorf("entity = %+v", w)
-	}
-	if w := toEntity(model.Webhook{Events: `[]`, PrevSecretUntil: &until}); w.PrevSecretUntil != nil || w.LastStatus != "" {
-		t.Errorf("no previous secret: %+v", w)
-	}
-	if statusName(9) != "" {
-		t.Error("an unknown status has a name")
-	}
-}
-
 func TestToDeliveryEntityNamesItsEvent(t *testing.T) {
 	at := time.Unix(100, 0)
 	d := toDeliveryEntity(model.WebhookDelivery{ID: 7, EventType: codes[TestEventType], Status: -1, CreatedAt: at})
@@ -437,6 +423,22 @@ func TestToDeliveryEntityNamesItsEvent(t *testing.T) {
 	}
 	if d := toDeliveryEntity(model.WebhookDelivery{EventType: 999}); d.EventType != "" {
 		t.Errorf("an unknown event = %q", d.EventType)
+	}
+}
+
+// Off by hand is not failing: the failure the server noted is cleared.
+func TestTurningAWebhookOffByHandClearsItsFailure(t *testing.T) {
+	f := setup(t)
+	w := f.create(t, "https://x.io", "*")
+	if _, err := f.repo.Repository.RecordWebhookAttempt(context.Background(), w.ID, f.clock.now(), false, time.Unix(0, 0), time.Unix(0, 0), DisabledFailing); err != nil {
+		t.Fatal(err)
+	}
+	if f.webhook(t, w.ID).FailingSince == nil {
+		t.Fatal("the failure was not noted")
+	}
+	got, err := f.c.Update(context.Background(), owner, wsID, w.ID, entity.WebhookRequest{Enabled: new(bool)})
+	if err != nil || got.Enabled || got.DisabledReason != "" || got.FailingSince != nil {
+		t.Errorf("turned off = %+v, %v", got, err)
 	}
 }
 

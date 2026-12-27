@@ -8,9 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-
-	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -108,17 +105,13 @@ func (s *supervisorTools) projectActions() []addon.ToolAction {
 // projectRef is the project a call names, in the team it works in.
 func (s *supervisorTools) projectRef(ctx context.Context, userID int64, teamID, projectID string) (projectentity.ProjectRef, error) {
 	ref := projectentity.ProjectRef{UserID: userID}
-	if projectID != "" {
-		if ref.ProjectID = monoflake.IDFromBase62(projectID).Int64(); ref.ProjectID <= 0 {
-			return ref, fmt.Errorf("projectId %q is not an id", projectID)
-		}
-	}
 	var err error
+	if ref.ProjectID, err = projectmapper.FromNamedToolIDToID("projectId", projectID); err != nil {
+		return ref, err
+	}
 	ref.TeamID, err = s.teamID(ctx, userID, teamID)
 	return ref, err
 }
-
-var errArchivedSearch = errors.New("search never lists archived projects: get one by its id")
 
 func (s *supervisorTools) searchProjects(ctx context.Context, call addon.ToolCall, args SearchProjectsParams) (string, error) {
 	ref, err := s.projectRef(ctx, call.UserID, args.TeamID, "")
@@ -131,10 +124,7 @@ func (s *supervisorTools) searchProjects(ctx context.Context, call addon.ToolCal
 	if rq == nil {
 		return "", errors.New("status names a status no project has, or cursor is not one a search answered")
 	}
-	if slices.Contains(rq.Statuses, projectentity.ProjectStatusArchived) {
-		return "", errArchivedSearch
-	}
-	page, err := s.projects.SearchProjects(ctx, *rq)
+	page, err := s.account.SearchProjects(ctx, *rq)
 	return answer(projectmapper.FromProjectPageEntityToHTTPResponse(page), err)
 }
 
@@ -156,12 +146,9 @@ func (s *supervisorTools) createProject(ctx context.Context, call addon.ToolCall
 	if f == nil {
 		return "", teamtools.ErrLeadID
 	}
-	d, err := s.projects.CreateProject(ctx, projectentity.CreateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
+	d, err := s.account.CreateProject(ctx, projectentity.CreateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
 		Fields: *f, IssueKey: args.IssueKey})
-	if err != nil {
-		return "", teamtools.Err(s.keyHint(ctx, ref.UserID, ref.TeamID, err))
-	}
-	return string(projectmapper.FromProjectDetailEntityToHTTPResponse(d)), nil
+	return answer(projectmapper.FromProjectDetailEntityToHTTPResponse(d), err)
 }
 
 func (s *supervisorTools) updateProject(ctx context.Context, call addon.ToolCall, args UpdateProjectParams) (string, error) {
@@ -217,7 +204,7 @@ func (s *supervisorTools) removeProjectLink(ctx context.Context, call addon.Tool
 	if err != nil {
 		return "", err
 	}
-	if ref.ID, err = teamtools.PartID("linkId", args.LinkID); err != nil {
+	if ref.ID, err = projectmapper.FromToolIDToID("linkId", args.LinkID); err != nil {
 		return "", err
 	}
 	if err := s.projects.RemoveLink(ctx, ref); err != nil {
