@@ -16,8 +16,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
-  `workspace.deleted` would reach nobody. A deleted account's go at once, on
-  or off: its data is sent nowhere any more.
+  `workspace.deleted` would reach nobody; the sweep waits for a day without a
+  delivery and for every one still to be sent, 3 days at most. A deleted
+  account's go at once, on or off: its data is sent nowhere any more.
 - **The message waits in its delivery's row, never in the queue's files.**
   A file on an instance's disk cannot be deleted with its webhook: fq takes
   out no single job, and a hook has no disk while the add-on is off. The
@@ -82,8 +83,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   is read again, ever less often (5s, then 5m, then 30m) and logged once, for
   as long as the reads fail. Counted, a
   database that was away dropped deliveries never made. The delivery is read
-  before its webhook, so the retries end with its row; one that ends so
-  after failed reads is logged, as it was never sent.
+  before its webhook, so the retries end with its row (a job that carries its
+  message asks whether the row is there); one that ends so after failed reads
+  is logged, as never sent or not retried.
 - **An event that arrives while the database cannot be read is logged and
   dropped**: only a queued delivery is retried.
 - **An event code is stored, so it is never renumbered or reused.** A new

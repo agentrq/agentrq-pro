@@ -194,6 +194,13 @@ func (r *repo) DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Ti
 	return r.Repository.DeleteWebhookDeliveriesBefore(ctx, before)
 }
 
+func (r *repo) HasWebhookDelivery(ctx context.Context, id int64) (bool, error) {
+	if err := r.err("HasWebhookDelivery"); err != nil {
+		return false, err
+	}
+	return r.Repository.HasWebhookDelivery(ctx, id)
+}
+
 func (r *repo) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error) {
 	if err := r.err("QuietWorkspaces"); err != nil {
 		return nil, err
