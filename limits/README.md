@@ -76,7 +76,7 @@ The [Stripe add-on](../stripe/README.md) gives organizations plans, and each pla
 - **An organization that has no plan any more keeps its data**, and so does one whose subscription is at a price that is not known here.
 - **While the Stripe add-on is off, no finished task is deleted at all**, once an organization has come to it: only it knows who is on which plan. The page says so. When it is on again after a day or longer, the numbers of days wait a day, as if set anew.
 
-The Limits page shows what each plan says beside the system default. A plan's limits are set over the API:
+The Limits page shows what each plan says beside the system default. They are set on the Stripe add-on's **Plans** page, which uses this API:
 
 | Request | What it does |
 |---|---|

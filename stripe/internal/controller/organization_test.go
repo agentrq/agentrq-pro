@@ -6,6 +6,7 @@ package controller
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -76,11 +77,19 @@ func TestDecide(t *testing.T) {
 		t.Errorf("decided on %d: %v", made.Load(), rows)
 	}
 	w.organizations(t, 9002)
+	lines := logged(t)
 	if n, err := w.Decide(ctx, false); err != nil || n != 1 || w.rows(t)[9002] != hasNone || w.rows(t)[1] != isFree {
 		t.Errorf("no plan for %d, %v", n, err)
 	}
 	if n, err := w.Undecided(ctx); err != nil || n != 0 {
 		t.Errorf("then undecided: %d, %v", n, err)
+	}
+	// With nobody left to decide on nothing was done, and nothing is said.
+	if n, err := w.Decide(ctx, true); err != nil || n != 0 {
+		t.Errorf("nobody: %d, %v", n, err)
+	}
+	if said := lines.String(); strings.Count(said, string(AuditDecide)) != 1 || !strings.Contains(said, `"free":false,"organizations":1`) {
+		t.Errorf("logged %s", said)
 	}
 }
 

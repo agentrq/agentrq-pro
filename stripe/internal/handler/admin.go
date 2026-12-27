@@ -26,6 +26,7 @@ func Admin(p Params) func(fiber.Router) {
 		r.Post("/plans", p.createPlan)
 		r.Put("/plans/:id", p.savePlan)
 		r.Delete("/plans/:id", p.deletePlan)
+		r.Post("/undecided", p.decide)
 	}
 }
 
@@ -51,7 +52,24 @@ func (p Params) savePlan(c fiber.Ctx) error {
 }
 
 func (p Params) deletePlan(c fiber.Ctx) error {
-	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c)) })
+	revision, ok := mapper.RevisionToEntity(c.Query("revision"))
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Say which revision of the plan is to be deleted.", "")
+	}
+	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c), revision) })
+}
+
+// decide gives those that no admin has decided on Free, or no plan.
+func (p Params) decide(c fiber.Ctx) error {
+	isFree, ok := mapper.DecideRequestToEntity(c.Body())
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Say whether they get Free: true or false.", "free")
+	}
+	decided := 0
+	return p.answerAs(c, func(ctx context.Context) (err error) {
+		decided, err = p.Controller.Decide(ctx, isFree)
+		return err
+	}, func(plans entity.Plans) any { return mapper.DecidedToView(plans, decided) })
 }
 
 // planID is the plan in the path; one that is no number is PlanNone, which is
@@ -66,6 +84,11 @@ func planID(c fiber.Ctx) int16 {
 
 // answer does what is asked, and answers the plans.
 func (p Params) answer(c fiber.Ctx, do func(ctx context.Context) error) error {
+	return p.answerAs(c, do, func(plans entity.Plans) any { return mapper.PlansToView(plans) })
+}
+
+// answerAs is answer with the plans as toView has them.
+func (p Params) answerAs(c fiber.Ctx, do func(ctx context.Context) error, toView func(entity.Plans) any) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
 	if err := do(ctx); err != nil {
@@ -75,7 +98,7 @@ func (p Params) answer(c fiber.Ctx, do func(ctx context.Context) error) error {
 	if err != nil {
 		return failed(c, err)
 	}
-	return c.JSON(mapper.PlansToView(plans))
+	return c.JSON(toView(plans))
 }
 
 // failed answers why it could not be done: the admin's doing, Stripe's, or an

@@ -28,6 +28,9 @@ const (
 	AuditPlanCreate audit.Action = "admin.plan.create"
 	AuditPlanSave   audit.Action = "admin.plan.save"
 	AuditPlanDelete audit.Action = "admin.plan.delete"
+	// AuditDecide is the one of what the organizations get that were there
+	// before the add-on was turned on.
+	AuditDecide audit.Action = "admin.plan.decide"
 )
 
 const (
@@ -55,7 +58,11 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Undecided: undecided}, mapper.PlanCountsToEntity(counts)
+	unknown, err := c.Repository.CountOfUnknownPrice(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
+	out, on := entity.Plans{Undecided: undecided, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)
 		if p.State == entity.PlanDeleted {
@@ -409,13 +416,16 @@ func notSaved(err error) error {
 	return entity.ErrNotSaved
 }
 
-func (c *controller) DeletePlan(ctx context.Context, id int16) error {
+func (c *controller) DeletePlan(ctx context.Context, id int16, revision int64) error {
 	p, err := c.plan(ctx, id)
 	if err != nil {
 		return err
 	}
 	if p.Kind == entity.PlanGiven {
 		return entity.ErrFreeStays
+	}
+	if p.Revision != revision {
+		return entity.ErrChanged
 	}
 	p.State = entity.PlanDeleted
 	err = c.changePlans(ctx, func(r repository.Repository) error {

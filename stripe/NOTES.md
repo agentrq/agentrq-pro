@@ -167,3 +167,17 @@
   ends the first, which is the page that is opening.
 - **The amount on the button is the server's quote**, and goes back with the
   change. Never add one up in the page.
+- **On the Plans page the plan is saved first, and its limits after it**: Stripe
+  may refuse the plan. When only the limits fail, the page says so, and the next
+  save makes no second plan.
+- **A form is compared with the stored plan read back as a form** (`stored`):
+  the two differ where a number is empty, and Save would be on at once.
+- **What a save sends is taken before its first request**, and the fields are
+  disabled meanwhile (`save`): a limit typed while Stripe thinks would be stored
+  without the question.
+- **A number of agents per person is never compared with the system default**
+  (`lowered`): that is for the whole organization, so the server's count tells.
+- **A new card in the portal's wallet is not charged, although it says
+  "Default" there**: the subscription has its own, which a checkout sets. With
+  Managed Payments the API may not change it, only the customer, at the plan in
+  the portal. So the page says how (`ANOTHER_CARD`).
