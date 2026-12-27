@@ -9,11 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // disabled stores a webhook turned off, with its log, for notifyDisabled.
-func (f fixture) disabled(t *testing.T, ds ...model.WebhookDelivery) model.Webhook {
+func (f fixture) disabled(t *testing.T, ds ...model.WebhookDelivery) entity.StoredWebhook {
 	t.Helper()
 	w := model.Webhook{ID: 9, WorkspaceID: wsID, UserID: owner, URL: "https://hooks.example.com/in", Events: `["*"]`, Secret: "s", DisabledReason: DisabledFailing}
 	if err := f.repo.Repository.CreateWebhook(context.Background(), w); err != nil {
@@ -24,7 +26,7 @@ func (f fixture) disabled(t *testing.T, ds ...model.WebhookDelivery) model.Webho
 			t.Fatal(err)
 		}
 	}
-	return w
+	return mapper.FromWebhookModelToStoredEntity(w)
 }
 
 // The email gives what the attempt that turned the webhook off was

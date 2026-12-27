@@ -74,10 +74,14 @@ const (
 // RotateWebhookSecret write those, so a change cannot undo either.
 type WebhookChange struct {
 	URL, Description, Events *string
-	// Enabled turns the webhook on or off, and clears its failure. It
-	// applies only while the webhook is still the other way.
-	Enabled   *bool
-	UpdatedAt time.Time
+	// Enabled turns the webhook on or off. It applies only while the webhook
+	// is still the other way.
+	Enabled *bool
+	// The next two go with Enabled, and are ignored without it: the reason
+	// is written when set, and the failure clock cleared when asked.
+	DisabledReason    *string
+	ClearFailingSince bool
+	UpdatedAt         time.Time
 }
 
 // Models are the add-on's tables.

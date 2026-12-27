@@ -17,14 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/glebarez/sqlite"
 	"github.com/mustafaturan/fq"
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 )
 
 const (
@@ -151,11 +152,11 @@ func (r *repo) DeleteWebhook(ctx context.Context, id, ws int64) error {
 	return r.Repository.DeleteWebhook(ctx, id, ws)
 }
 
-func (r *repo) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, before, stale time.Time) (bool, error) {
+func (r *repo) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, before, stale time.Time, reason string) (bool, error) {
 	if err := r.err("RecordWebhookAttempt"); err != nil {
 		return false, err
 	}
-	return r.Repository.RecordWebhookAttempt(ctx, id, at, ok, before, stale)
+	return r.Repository.RecordWebhookAttempt(ctx, id, at, ok, before, stale, reason)
 }
 
 func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error {
@@ -191,6 +192,13 @@ func (r *repo) DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Ti
 		return err
 	}
 	return r.Repository.DeleteWebhookDeliveriesBefore(ctx, before)
+}
+
+func (r *repo) HasWebhookDelivery(ctx context.Context, id int64) (bool, error) {
+	if err := r.err("HasWebhookDelivery"); err != nil {
+		return false, err
+	}
+	return r.Repository.HasWebhookDelivery(ctx, id)
 }
 
 func (r *repo) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error) {

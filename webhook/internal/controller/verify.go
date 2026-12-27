@@ -15,7 +15,6 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 const (
@@ -124,7 +123,7 @@ func (h *hourly) sweep(now time.Time) {
 // with the event's challenge, as the body or as {"challenge": "..."}. An
 // endpoint that answers 2xx to anything cannot, so a webhook cannot be
 // pointed at someone else's.
-func (c *controller) verify(ctx context.Context, userID int64, w model.Webhook) error {
+func (c *controller) verify(ctx context.Context, userID int64, w entity.StoredWebhook) error {
 	if !c.limiter.AllowWebhookVerification(userID) || !c.checks.allow(w.WorkspaceID, c.now()) {
 		return &entity.WebhookError{Message: "too many endpoint checks; try again in a minute", Throttled: true}
 	}

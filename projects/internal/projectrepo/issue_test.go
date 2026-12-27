@@ -43,7 +43,7 @@ func newIssueRig(t *testing.T, db *gorm.DB, r testRepo) issueRig {
 	t.Helper()
 	projectSeed(t, db, "ENG")
 	p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
-	if _, err := r.AddProjectWorkspace(context.Background(), projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
+	if _, err := storeWorkspace(context.Background(), r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
 		t.Fatal(err)
 	}
 	return issueRig{db: db, r: r, p: p}
@@ -1584,7 +1584,7 @@ func TestIssueHistoryNamesTheAgent(t *testing.T) {
 		}
 		l := urlLink("https://github.com/o/r/pull/1")
 		l.TeamID, l.IssueID = 1, iss.ID
-		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+		row, _, err := addIssueLink(context.Background(), g.r, l, 0, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}

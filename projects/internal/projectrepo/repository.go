@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -22,30 +23,48 @@ import (
 
 // Repository is the projects' and issues' store.
 type Repository interface {
+	// Transaction runs steps in one transaction, on a repository of it.
+	Transaction(ctx context.Context, steps func(Repository) error) error
 	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	TaskIssue(ctx context.Context, taskID int64) (int64, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
 	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
-	ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error)
-	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error)
-	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (ProjectRow, bool, error)
-	CreateProjectWithWorkspace(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, bool, error)
+	ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error)
+	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectmodel.ShareRow, error)
+	ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error)
+	ReadIssueKey(ctx context.Context, teamID int64) (string, error)
+	AddProject(ctx context.Context, p projectmodel.Project) error
+	GetOwnWorkspace(ctx context.Context, workspaceID, userID int64) (coremodel.Workspace, error)
+	LockOwnWorkspace(ctx context.Context, workspaceID, userID int64) error
+	WorkspaceSharedWithTasks(ctx context.Context, teamID, workspaceID, userID int64) (bool, error)
+	GetProjectWorkspace(ctx context.Context, projectID, workspaceID int64) (ProjectWorkspaceRow, error)
+	CountProjectWorkspaces(ctx context.Context, projectID int64) (int64, error)
+	CreateProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace) error
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
 	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
-	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
+	LockTeam(ctx context.Context, teamID int64) error
+	GetTeamProject(ctx context.Context, teamID, projectID int64) (projectmodel.Project, error)
+	CountProjects(ctx context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error)
+	WriteProject(ctx context.Context, ch ProjectChange, columns map[string]any) error
+	GetProjectRow(ctx context.Context, projectID int64) (ProjectRow, error)
+	TakeProjectPlace(ctx context.Context, account, teamID int64) error
 	DeleteProject(ctx context.Context, ch ProjectChange) error
-	CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error)
+	LockProject(ctx context.Context, teamID, projectID int64) error
+	CountProjectMilestones(ctx context.Context, projectID int64) (int64, error)
+	AddProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone) (projectmodel.ProjectMilestone, error)
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
 	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
+	LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error)
+	ProjectHasLink(ctx context.Context, projectID, keyHash int64) (bool, error)
+	CountProjectLinks(ctx context.Context, projectID int64) (int64, error)
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
-	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
@@ -67,7 +86,13 @@ type Repository interface {
 	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]projectmodel.Issue, error)
 	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
 	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
-	AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
+	LockIssue(ctx context.Context, issueID int64) (projectmodel.Issue, error)
+	GetIssueLinkByKey(ctx context.Context, issueID, keyHash int64) (projectmodel.IssueLink, error)
+	RestoreIssueLink(ctx context.Context, l projectmodel.IssueLink) error
+	CountIssueLinks(ctx context.Context, issueID int64) (int64, error)
+	CreateIssueLink(ctx context.Context, l projectmodel.IssueLink) (projectmodel.IssueLink, error)
+	LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error
+	GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (IssueLinkRow, error)
 	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error
@@ -76,9 +101,8 @@ type Repository interface {
 	// CreateTriggeredIssue creates an event trigger's issue in its project's
 	// team, as CreateIssue does.
 	CreateTriggeredIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
-	// CheckTrigger refuses a trigger into a project its owner may not
-	// make issues in.
-	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	// TriggerProject is the project a trigger makes its issues in.
+	TriggerProject(ctx context.Context, projectID int64) (projectmodel.Project, error)
 	// DeleteTrigger deletes a trigger into a project, by its id.
 	DeleteTrigger(ctx context.Context, triggerID int64) error
 	// ListEventIssues is the issues an event's triggers created, in the
@@ -99,4 +123,10 @@ func New(db func(ctx context.Context) *gorm.DB, caller func(ctx context.Context)
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
 	return r.db(ctx).WithContext(ctx)
+}
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		return steps(&repository{db: func(context.Context) *gorm.DB { return tx }, caller: r.caller})
+	})
 }

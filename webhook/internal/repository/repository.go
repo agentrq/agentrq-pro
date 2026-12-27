@@ -27,14 +27,15 @@ type Repository interface {
 	RotateWebhookSecret(ctx context.Context, id, workspaceID int64, from, to string, until, at time.Time) error
 	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
 	// RecordWebhookAttempt notes an attempt's outcome on its webhook, and
-	// reports whether a failure turned it off: once, however many
-	// instances fail it at the same time.
-	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
+	// reports whether a failure turned it off, for offReason: once, however
+	// many instances fail it at the same time.
+	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time, offReason string) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
 	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error
 	WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error)
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
+	HasWebhookDelivery(ctx context.Context, id int64) (bool, error)
 	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
 	DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error
 	// WebhookWorkspaces lists the workspaces that have a webhook.

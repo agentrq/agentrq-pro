@@ -13,6 +13,7 @@ import (
 	reflect "reflect"
 	time "time"
 
+	coremodel "github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	projectmodel "github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	projectrepo "github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	teammodel "github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -42,35 +43,18 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
-// AddProjectLink mocks base method.
-func (m *MockRepository) AddProjectLink(arg0 context.Context, arg1 projectmodel.ProjectLink, arg2 int64, arg3 teammodel.PanoDocShare, arg4 teammodel.TeamManagementActivity, arg5 time.Time) (projectrepo.ProjectLinkRow, bool, error) {
+// AddProject mocks base method.
+func (m *MockRepository) AddProject(arg0 context.Context, arg1 projectmodel.Project) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AddProjectLink", arg0, arg1, arg2, arg3, arg4, arg5)
-	ret0, _ := ret[0].(projectrepo.ProjectLinkRow)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "AddProject", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// AddProjectLink indicates an expected call of AddProjectLink.
-func (mr *MockRepositoryMockRecorder) AddProjectLink(arg0, arg1, arg2, arg3, arg4, arg5 interface{}) *gomock.Call {
+// AddProject indicates an expected call of AddProject.
+func (mr *MockRepositoryMockRecorder) AddProject(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddProjectLink", reflect.TypeOf((*MockRepository)(nil).AddProjectLink), arg0, arg1, arg2, arg3, arg4, arg5)
-}
-
-// AddProjectWorkspace mocks base method.
-func (m *MockRepository) AddProjectWorkspace(arg0 context.Context, arg1 projectmodel.ProjectWorkspace, arg2 int64) (projectrepo.ProjectWorkspaceRow, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AddProjectWorkspace", arg0, arg1, arg2)
-	ret0, _ := ret[0].(projectrepo.ProjectWorkspaceRow)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// AddProjectWorkspace indicates an expected call of AddProjectWorkspace.
-func (mr *MockRepositoryMockRecorder) AddProjectWorkspace(arg0, arg1, arg2 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddProjectWorkspace", reflect.TypeOf((*MockRepository)(nil).AddProjectWorkspace), arg0, arg1, arg2)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddProject", reflect.TypeOf((*MockRepository)(nil).AddProject), arg0, arg1)
 }
 
 // CanReadTasksInTeam mocks base method.
@@ -86,6 +70,51 @@ func (m *MockRepository) CanReadTasksInTeam(arg0 context.Context, arg1, arg2, ar
 func (mr *MockRepositoryMockRecorder) CanReadTasksInTeam(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CanReadTasksInTeam", reflect.TypeOf((*MockRepository)(nil).CanReadTasksInTeam), arg0, arg1, arg2, arg3)
+}
+
+// ClaimIssueKey mocks base method.
+func (m *MockRepository) ClaimIssueKey(arg0 context.Context, arg1 int64, arg2 string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimIssueKey", arg0, arg1, arg2)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimIssueKey indicates an expected call of ClaimIssueKey.
+func (mr *MockRepositoryMockRecorder) ClaimIssueKey(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimIssueKey", reflect.TypeOf((*MockRepository)(nil).ClaimIssueKey), arg0, arg1, arg2)
+}
+
+// CountProjectWorkspaces mocks base method.
+func (m *MockRepository) CountProjectWorkspaces(arg0 context.Context, arg1 int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountProjectWorkspaces", arg0, arg1)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountProjectWorkspaces indicates an expected call of CountProjectWorkspaces.
+func (mr *MockRepositoryMockRecorder) CountProjectWorkspaces(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountProjectWorkspaces", reflect.TypeOf((*MockRepository)(nil).CountProjectWorkspaces), arg0, arg1)
+}
+
+// CountProjects mocks base method.
+func (m *MockRepository) CountProjects(arg0 context.Context, arg1 int64, arg2 []projectmodel.ProjectStatus) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountProjects", arg0, arg1, arg2)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountProjects indicates an expected call of CountProjects.
+func (mr *MockRepositoryMockRecorder) CountProjects(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountProjects", reflect.TypeOf((*MockRepository)(nil).CountProjects), arg0, arg1, arg2)
 }
 
 // CountTeamProjects mocks base method.
@@ -104,51 +133,18 @@ func (mr *MockRepositoryMockRecorder) CountTeamProjects(arg0, arg1 interface{}) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountTeamProjects", reflect.TypeOf((*MockRepository)(nil).CountTeamProjects), arg0, arg1)
 }
 
-// CreateProject mocks base method.
-func (m *MockRepository) CreateProject(arg0 context.Context, arg1 projectmodel.Project, arg2 string, arg3, arg4 int64) (projectrepo.ProjectRow, bool, error) {
+// CreateProjectWorkspace mocks base method.
+func (m *MockRepository) CreateProjectWorkspace(arg0 context.Context, arg1 projectmodel.ProjectWorkspace) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateProject", arg0, arg1, arg2, arg3, arg4)
-	ret0, _ := ret[0].(projectrepo.ProjectRow)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "CreateProjectWorkspace", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// CreateProject indicates an expected call of CreateProject.
-func (mr *MockRepositoryMockRecorder) CreateProject(arg0, arg1, arg2, arg3, arg4 interface{}) *gomock.Call {
+// CreateProjectWorkspace indicates an expected call of CreateProjectWorkspace.
+func (mr *MockRepositoryMockRecorder) CreateProjectWorkspace(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProject", reflect.TypeOf((*MockRepository)(nil).CreateProject), arg0, arg1, arg2, arg3, arg4)
-}
-
-// CreateProjectMilestone mocks base method.
-func (m *MockRepository) CreateProjectMilestone(arg0 context.Context, arg1 projectmodel.ProjectMilestone, arg2, arg3 int64) (projectmodel.ProjectMilestone, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateProjectMilestone", arg0, arg1, arg2, arg3)
-	ret0, _ := ret[0].(projectmodel.ProjectMilestone)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateProjectMilestone indicates an expected call of CreateProjectMilestone.
-func (mr *MockRepositoryMockRecorder) CreateProjectMilestone(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProjectMilestone", reflect.TypeOf((*MockRepository)(nil).CreateProjectMilestone), arg0, arg1, arg2, arg3)
-}
-
-// CreateProjectWithWorkspace mocks base method.
-func (m *MockRepository) CreateProjectWithWorkspace(arg0 context.Context, arg1 projectmodel.Project, arg2 string, arg3, arg4 int64, arg5 projectmodel.ProjectWorkspace, arg6 int64) (projectrepo.ProjectRow, bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateProjectWithWorkspace", arg0, arg1, arg2, arg3, arg4, arg5, arg6)
-	ret0, _ := ret[0].(projectrepo.ProjectRow)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// CreateProjectWithWorkspace indicates an expected call of CreateProjectWithWorkspace.
-func (mr *MockRepositoryMockRecorder) CreateProjectWithWorkspace(arg0, arg1, arg2, arg3, arg4, arg5, arg6 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProjectWithWorkspace", reflect.TypeOf((*MockRepository)(nil).CreateProjectWithWorkspace), arg0, arg1, arg2, arg3, arg4, arg5, arg6)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProjectWorkspace", reflect.TypeOf((*MockRepository)(nil).CreateProjectWorkspace), arg0, arg1)
 }
 
 // DeleteProject mocks base method.
@@ -194,6 +190,21 @@ func (mr *MockRepositoryMockRecorder) GetIssueKey(arg0, arg1, arg2 interface{}) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIssueKey", reflect.TypeOf((*MockRepository)(nil).GetIssueKey), arg0, arg1, arg2)
 }
 
+// GetOwnWorkspace mocks base method.
+func (m *MockRepository) GetOwnWorkspace(arg0 context.Context, arg1, arg2 int64) (coremodel.Workspace, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetOwnWorkspace", arg0, arg1, arg2)
+	ret0, _ := ret[0].(coremodel.Workspace)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetOwnWorkspace indicates an expected call of GetOwnWorkspace.
+func (mr *MockRepositoryMockRecorder) GetOwnWorkspace(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOwnWorkspace", reflect.TypeOf((*MockRepository)(nil).GetOwnWorkspace), arg0, arg1, arg2)
+}
+
 // GetProject mocks base method.
 func (m *MockRepository) GetProject(arg0 context.Context, arg1, arg2, arg3 int64) (projectrepo.ProjectRow, error) {
 	m.ctrl.T.Helper()
@@ -209,6 +220,36 @@ func (mr *MockRepositoryMockRecorder) GetProject(arg0, arg1, arg2, arg3 interfac
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProject", reflect.TypeOf((*MockRepository)(nil).GetProject), arg0, arg1, arg2, arg3)
 }
 
+// GetProjectRow mocks base method.
+func (m *MockRepository) GetProjectRow(arg0 context.Context, arg1 int64) (projectrepo.ProjectRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProjectRow", arg0, arg1)
+	ret0, _ := ret[0].(projectrepo.ProjectRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProjectRow indicates an expected call of GetProjectRow.
+func (mr *MockRepositoryMockRecorder) GetProjectRow(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProjectRow", reflect.TypeOf((*MockRepository)(nil).GetProjectRow), arg0, arg1)
+}
+
+// GetProjectWorkspace mocks base method.
+func (m *MockRepository) GetProjectWorkspace(arg0 context.Context, arg1, arg2 int64) (projectrepo.ProjectWorkspaceRow, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProjectWorkspace", arg0, arg1, arg2)
+	ret0, _ := ret[0].(projectrepo.ProjectWorkspaceRow)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProjectWorkspace indicates an expected call of GetProjectWorkspace.
+func (mr *MockRepositoryMockRecorder) GetProjectWorkspace(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProjectWorkspace", reflect.TypeOf((*MockRepository)(nil).GetProjectWorkspace), arg0, arg1, arg2)
+}
+
 // GetTeamMember mocks base method.
 func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (teammodel.TeamMember, error) {
 	m.ctrl.T.Helper()
@@ -222,6 +263,21 @@ func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (
 func (mr *MockRepositoryMockRecorder) GetTeamMember(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTeamMember", reflect.TypeOf((*MockRepository)(nil).GetTeamMember), arg0, arg1, arg2)
+}
+
+// GetTeamProject mocks base method.
+func (m *MockRepository) GetTeamProject(arg0 context.Context, arg1, arg2 int64) (projectmodel.Project, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTeamProject", arg0, arg1, arg2)
+	ret0, _ := ret[0].(projectmodel.Project)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetTeamProject indicates an expected call of GetTeamProject.
+func (mr *MockRepositoryMockRecorder) GetTeamProject(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTeamProject", reflect.TypeOf((*MockRepository)(nil).GetTeamProject), arg0, arg1, arg2)
 }
 
 // ListProjectLinks mocks base method.
@@ -284,6 +340,34 @@ func (mr *MockRepositoryMockRecorder) ListWorkspaceProjects(arg0, arg1, arg2 int
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWorkspaceProjects", reflect.TypeOf((*MockRepository)(nil).ListWorkspaceProjects), arg0, arg1, arg2)
 }
 
+// LockOwnWorkspace mocks base method.
+func (m *MockRepository) LockOwnWorkspace(arg0 context.Context, arg1, arg2 int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockOwnWorkspace", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// LockOwnWorkspace indicates an expected call of LockOwnWorkspace.
+func (mr *MockRepositoryMockRecorder) LockOwnWorkspace(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockOwnWorkspace", reflect.TypeOf((*MockRepository)(nil).LockOwnWorkspace), arg0, arg1, arg2)
+}
+
+// LockTeam mocks base method.
+func (m *MockRepository) LockTeam(arg0 context.Context, arg1 int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockTeam", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// LockTeam indicates an expected call of LockTeam.
+func (mr *MockRepositoryMockRecorder) LockTeam(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockTeam", reflect.TypeOf((*MockRepository)(nil).LockTeam), arg0, arg1)
+}
+
 // MilestoneIssueCounts mocks base method.
 func (m *MockRepository) MilestoneIssueCounts(arg0 context.Context, arg1 int64) ([]projectrepo.MilestoneIssueCount, error) {
 	m.ctrl.T.Helper()
@@ -327,6 +411,21 @@ func (m *MockRepository) ProjectWorkers(arg0 context.Context, arg1 []int64) ([]p
 func (mr *MockRepositoryMockRecorder) ProjectWorkers(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProjectWorkers", reflect.TypeOf((*MockRepository)(nil).ProjectWorkers), arg0, arg1)
+}
+
+// ReadIssueKey mocks base method.
+func (m *MockRepository) ReadIssueKey(arg0 context.Context, arg1 int64) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadIssueKey", arg0, arg1)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReadIssueKey indicates an expected call of ReadIssueKey.
+func (mr *MockRepositoryMockRecorder) ReadIssueKey(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadIssueKey", reflect.TypeOf((*MockRepository)(nil).ReadIssueKey), arg0, arg1)
 }
 
 // RemoveProjectLink mocks base method.
@@ -387,19 +486,32 @@ func (mr *MockRepositoryMockRecorder) SetIssueKey(arg0, arg1, arg2, arg3 interfa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetIssueKey", reflect.TypeOf((*MockRepository)(nil).SetIssueKey), arg0, arg1, arg2, arg3)
 }
 
-// UpdateProject mocks base method.
-func (m *MockRepository) UpdateProject(arg0 context.Context, arg1 projectrepo.ProjectChange, arg2 map[string]interface{}, arg3 int64) (projectrepo.ProjectRow, error) {
+// TakeProjectPlace mocks base method.
+func (m *MockRepository) TakeProjectPlace(arg0 context.Context, arg1, arg2 int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateProject", arg0, arg1, arg2, arg3)
-	ret0, _ := ret[0].(projectrepo.ProjectRow)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
+	ret := m.ctrl.Call(m, "TakeProjectPlace", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// UpdateProject indicates an expected call of UpdateProject.
-func (mr *MockRepositoryMockRecorder) UpdateProject(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
+// TakeProjectPlace indicates an expected call of TakeProjectPlace.
+func (mr *MockRepositoryMockRecorder) TakeProjectPlace(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateProject", reflect.TypeOf((*MockRepository)(nil).UpdateProject), arg0, arg1, arg2, arg3)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeProjectPlace", reflect.TypeOf((*MockRepository)(nil).TakeProjectPlace), arg0, arg1, arg2)
+}
+
+// Transaction mocks base method.
+func (m *MockRepository) Transaction(arg0 context.Context, arg1 func(projectrepo.Repository) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Transaction", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Transaction indicates an expected call of Transaction.
+func (mr *MockRepositoryMockRecorder) Transaction(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Transaction", reflect.TypeOf((*MockRepository)(nil).Transaction), arg0, arg1)
 }
 
 // UpdateProjectMilestone mocks base method.
@@ -415,4 +527,33 @@ func (m *MockRepository) UpdateProjectMilestone(arg0 context.Context, arg1 proje
 func (mr *MockRepositoryMockRecorder) UpdateProjectMilestone(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateProjectMilestone", reflect.TypeOf((*MockRepository)(nil).UpdateProjectMilestone), arg0, arg1, arg2)
+}
+
+// WorkspaceSharedWithTasks mocks base method.
+func (m *MockRepository) WorkspaceSharedWithTasks(arg0 context.Context, arg1, arg2, arg3 int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WorkspaceSharedWithTasks", arg0, arg1, arg2, arg3)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// WorkspaceSharedWithTasks indicates an expected call of WorkspaceSharedWithTasks.
+func (mr *MockRepositoryMockRecorder) WorkspaceSharedWithTasks(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WorkspaceSharedWithTasks", reflect.TypeOf((*MockRepository)(nil).WorkspaceSharedWithTasks), arg0, arg1, arg2, arg3)
+}
+
+// WriteProject mocks base method.
+func (m *MockRepository) WriteProject(arg0 context.Context, arg1 projectrepo.ProjectChange, arg2 map[string]interface{}) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WriteProject", arg0, arg1, arg2)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// WriteProject indicates an expected call of WriteProject.
+func (mr *MockRepositoryMockRecorder) WriteProject(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteProject", reflect.TypeOf((*MockRepository)(nil).WriteProject), arg0, arg1, arg2)
 }

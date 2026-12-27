@@ -15,7 +15,6 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
-	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -234,80 +233,55 @@ func (r *repository) CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (teamI
 	return teamID, added, nil
 }
 
-// AddIssueLink adds a link to a team's issue as a member, l.AddedByUserID,
-// unless the issue shows it already (ErrIssueLinkExists). A link removed
-// before is shown again, as theirs; a new one counts toward max (0 is no
-// cap), under the issue's lock. A Pano doc is linked as on a project: their
-// own is shared with the team in the same change (shareAct; shared reports
-// a share made), anyone else's must be shared already. A history row
-// records it.
-func (r *repository) AddIssueLink(ctx context.Context, l projectmodel.IssueLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out IssueLinkRow, shared bool, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if l.Kind == projectmodel.LinkKindPano {
-			title, made, err := linkPanoDoc(tx, l.TeamID, l.AddedByUserID, l.TargetID, now, share, shareAct)
-			if err != nil {
-				return err
-			}
-			if l.Title == "" {
-				l.Title = title
-			}
-			shared = made
-		} else if _, err := teams.Member(tx, l.TeamID, l.AddedByUserID); err != nil {
-			return err
-		}
-		iss, err := lockIssue(tx, l.IssueID)
-		if err != nil {
-			return err
-		}
-		if iss.TeamID != l.TeamID {
-			return coredb.ErrNotFound
-		}
-		old, err := coredb.First[projectmodel.IssueLink](tx.Where("issue_id = ? AND key_hash = ?", l.IssueID, l.KeyHash))
-		switch {
-		case err == nil && old.RemovedAt == nil:
-			return ErrIssueLinkExists
-		case err == nil:
-			l.ID = old.ID
-			back := map[string]any{
-				"removed_at": (*time.Time)(nil), "source": projectmodel.IssueLinkSourceManual, "added_by_user_id": l.AddedByUserID,
-				"by_workspace_id": l.ByWorkspaceID, "agent_id": l.AgentID, "from_task_id": int64(0),
-			}
-			// The title given now, as for a new link.
-			if l.Title != "" {
-				back["title"] = l.Title
-			}
-			if err := tx.Model(&projectmodel.IssueLink{}).Where("id = ?", old.ID).Updates(back).Error; err != nil {
-				return err
-			}
-		case !errors.Is(err, coredb.ErrNotFound):
-			return err
-		default:
-			if max > 0 {
-				var n int64
-				if err := tx.Model(&projectmodel.IssueLink{}).Where("issue_id = ?", l.IssueID).Count(&n).Error; err != nil {
-					return err
-				}
-				if n >= max {
-					return &ProjectCapReached{Cap: CapIssueLinks, Limit: max}
-				}
-			}
-			l.Source, l.CreatedAt = projectmodel.IssueLinkSourceManual, now
-			if err := tx.Create(&l).Error; err != nil {
-				return err
-			}
-		}
-		who := issueActor{UserID: l.AddedByUserID, WorkspaceID: l.ByWorkspaceID, AgentID: l.AgentID, At: now}
-		if err := writeIssueActivity(tx, iss, who, projectmodel.IssueActionLinkAdded, 0, l.ID); err != nil {
-			return err
-		}
-		out, err = coredb.First[IssueLinkRow](issueLinkRows(tx, now).Where("addon_projects_issue_links.id = ?", l.ID))
-		out.titled()
-		return err
-	})
-	if err != nil {
-		return IssueLinkRow{}, false, err
+// LockIssue holds the issue until the transaction ends and returns it.
+func (r *repository) LockIssue(ctx context.Context, issueID int64) (projectmodel.Issue, error) {
+	return lockIssue(r.conn(ctx), issueID)
+}
+
+// GetIssueLinkByKey is the issue's link with this key, removed or not;
+// ErrNotFound when it never had it.
+func (r *repository) GetIssueLinkByKey(ctx context.Context, issueID, keyHash int64) (projectmodel.IssueLink, error) {
+	return coredb.First[projectmodel.IssueLink](r.conn(ctx).Where("issue_id = ? AND key_hash = ?", issueID, keyHash))
+}
+
+// RestoreIssueLink shows a removed link again, as l's adder added it; its
+// title is l's when l has one.
+func (r *repository) RestoreIssueLink(ctx context.Context, l projectmodel.IssueLink) error {
+	back := map[string]any{
+		"removed_at": (*time.Time)(nil), "source": l.Source, "added_by_user_id": l.AddedByUserID,
+		"by_workspace_id": l.ByWorkspaceID, "agent_id": l.AgentID, "from_task_id": int64(0),
 	}
-	return out, shared, nil
+	// The title given now, as for a new link.
+	if l.Title != "" {
+		back["title"] = l.Title
+	}
+	return r.conn(ctx).Model(&projectmodel.IssueLink{}).Where("id = ?", l.ID).Updates(back).Error
+}
+
+// CountIssueLinks is how many links the issue has had, removed ones too.
+func (r *repository) CountIssueLinks(ctx context.Context, issueID int64) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.IssueLink{}).Where("issue_id = ?", issueID).Count(&n).Error
+	return n, err
+}
+
+// CreateIssueLink stores a new link.
+func (r *repository) CreateIssueLink(ctx context.Context, l projectmodel.IssueLink) (projectmodel.IssueLink, error) {
+	err := r.conn(ctx).Create(&l).Error
+	return l, err
+}
+
+// LogIssueLinkAdded writes in the issue's history that l was added at at.
+func (r *repository) LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error {
+	who := issueActor{UserID: l.AddedByUserID, WorkspaceID: l.ByWorkspaceID, AgentID: l.AgentID, At: at}
+	return writeIssueActivity(r.conn(ctx), iss, who, projectmodel.IssueActionLinkAdded, 0, l.ID)
+}
+
+// GetIssueLinkRow is a link as it is listed at now.
+func (r *repository) GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (IssueLinkRow, error) {
+	out, err := coredb.First[IssueLinkRow](issueLinkRows(r.conn(ctx), now).Where("addon_projects_issue_links.id = ?", linkID))
+	out.titled()
+	return out, err
 }
 
 // RemoveIssueLink hides a link of a team's issue, as a member: its row

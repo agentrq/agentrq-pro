@@ -5,6 +5,7 @@
 package projectmapper
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -75,5 +76,12 @@ func TestProjectRowsMapToEntities(t *testing.T) {
 	w := FromProjectWorkspaceModelToEntity(projectmodel.ProjectWorkspace{ProjectID: 1, WorkspaceID: 5, UserID: 2}, "backend", 50, "Backend", "Bob", "b")
 	if w.Name != "backend" || w.TeamWorkspaceID != 50 || w.SharedName != "Backend" || w.Owner.UserID != 2 || w.Owner.Name != "Bob" {
 		t.Errorf("a workspace: %+v", w)
+	}
+}
+
+func TestTheProjectATriggerIsCheckedAgainst(t *testing.T) {
+	got := FromTriggerProjectModelToEntity(projectmodel.Project{ID: 1, TeamID: 2, Status: projectmodel.ProjectStatusArchived, Name: "not read"})
+	if !reflect.DeepEqual(got, projectentity.Project{ID: 1, TeamID: 2, Status: projectentity.ProjectStatusArchived}) {
+		t.Errorf("project = %+v", got)
 	}
 }
