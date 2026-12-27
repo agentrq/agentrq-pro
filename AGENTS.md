@@ -48,6 +48,12 @@ change that add-on**.
   `r.Get("/notes", list).Name("note:list")`. The server does not start with a
   route that has none.
 
+## Goroutines
+
+The server recovers no goroutine of an add-on's, so a panic in one ends it.
+New background work defers `internal/recovered.Log`, around each item so the
+next still runs; most older goroutines have none yet.
+
 ## Tests
 
 ```sh

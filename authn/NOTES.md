@@ -43,6 +43,14 @@
   alone.** Off, it has no `users` table and makes nobody a second account. The
   README and the admin page say so.
 
+## Layers
+
+- **Every decision is the controller's; the repository is storage.** A step
+  there reads or writes one thing, and `Transaction` gives the controller the
+  same steps. For the server's hooks, `repository.Within` takes them on the
+  server's transaction: opened without `Within`, a nested one is a savepoint
+  the server's never had.
+
 ## Accounts
 
 - **A table is dropped only when nothing of the operator's uses it.** Postgres

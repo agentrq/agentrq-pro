@@ -90,3 +90,13 @@ func OrganizationToView(o entity.Organization) view.OrganizationResponse {
 	}
 	return view.OrganizationResponse{Organization: out}
 }
+
+// PersonalsToModel maps Personal organizations to the rows of each, in turn.
+func PersonalsToModel(personals []entity.Organization) ([]model.Organization, []model.Member) {
+	organizations, members := make([]model.Organization, len(personals)), make([]model.Member, len(personals))
+	for i, p := range personals {
+		row := PersonalToModel(p)
+		organizations[i], members[i] = row.Organization, row.Member
+	}
+	return organizations, members
+}

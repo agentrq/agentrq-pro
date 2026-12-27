@@ -23,7 +23,6 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
-	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -247,7 +246,7 @@ func TestAStartStopsOnPeopleInBothTables(t *testing.T) {
 	s.AddUser(7, "Ada")
 	s.makeUsers()
 	must(t, s.DB().Exec("INSERT INTO users (id, email) VALUES (8, 'ada@example.com')").Error)
-	if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, repository.ErrBothTables) || !strings.HasSuffix(err.Error(), "[8]") {
+	if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, controller.ErrBothTables) || !strings.HasSuffix(err.Error(), "[8]") {
 		t.Errorf("%v", err)
 	}
 }
@@ -307,7 +306,7 @@ func TestTheRestoreCommand(t *testing.T) {
 			// And one that can't says why, and ends nothing.
 			must(t, s.DB().Exec("INSERT INTO addon_authn_users (id, email) VALUES (9, 'x')").Error)
 			exit = func(int) { t.Error("the process ended") }
-			if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, repository.ErrBothTables) {
+			if _, err := AddOn.Build(s.Host("authn")); !errors.Is(err, controller.ErrBothTables) {
 				t.Errorf("with people in both: %v", err)
 			}
 		})
