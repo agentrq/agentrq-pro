@@ -39,31 +39,21 @@ func SharePanoDoc(tx *gorm.DB, s teammodel.PanoDocShare, act teammodel.TeamManag
 }
 
 // Members selects every team's members: team_id and user_id.
-func Members(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&teammodel.TeamMember{}).Select("team_id, user_id")
-}
+func Members(tx *gorm.DB) *gorm.DB { return teamrepo.SelectMembers(tx) }
 
 // Teams selects every team: id and name.
-func Teams(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&teammodel.Team{}).Select("id, name")
-}
+func Teams(tx *gorm.DB) *gorm.DB { return teamrepo.SelectTeams(tx) }
 
 // WorkspaceShares selects every workspace shared with a team, as its owner
 // shared it (a fork is never shared: it follows its parent): team_id,
 // workspace_id, user_id (the owner), hide_tasks (its tasks held back from
 // the team) and team_workspace_id (the team workspace it shows in).
-func WorkspaceShares(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&teammodel.WorkspaceShare{}).Select("team_id, workspace_id, user_id, hide_tasks, team_workspace_id")
-}
+func WorkspaceShares(tx *gorm.DB) *gorm.DB { return teamrepo.SelectWorkspaceShares(tx) }
 
 // TeamWorkspaces selects every team workspace: id, team_id, name, and
 // name_key, which orders them as the team lists them.
-func TeamWorkspaces(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&teammodel.TeamWorkspace{}).Select("id, team_id, name, name_key")
-}
+func TeamWorkspaces(tx *gorm.DB) *gorm.DB { return teamrepo.SelectTeamWorkspaces(tx) }
 
 // PanoDocShares selects every Pano doc shared with a team: team_id, doc_id
 // and user_id (its owner).
-func PanoDocShares(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&teammodel.PanoDocShare{}).Select("team_id, doc_id, user_id")
-}
+func PanoDocShares(tx *gorm.DB) *gorm.DB { return teamrepo.SelectPanoDocShares(tx) }
