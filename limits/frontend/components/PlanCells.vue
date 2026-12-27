@@ -10,7 +10,7 @@
 <template>
   <dl class="grid gap-x-4 gap-y-2 grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] @min-[64rem]/settings:grid-cols-[repeat(var(--plans),minmax(0,9rem))]" :style="{ '--plans': plans.length }">
     <div v-for="p in plans" :key="p.id" data-test="plan-limit" class="min-w-0">
-      <dt class="text-xs/5 text-quiet truncate @min-[64rem]/settings:sr-only" :title="p.name">{{ p.name }}</dt>
+      <dt class="text-xs/5 text-quiet break-words @min-[64rem]/settings:sr-only">{{ p.name }}</dt>
       <dd class="text-sm/6 tabular-nums break-words" :class="own(p) ? 'text-ink' : 'text-quiet'">{{ says(p) }}</dd>
     </div>
   </dl>

@@ -39,7 +39,7 @@
               <div class="grid gap-x-8 grid-cols-[14rem_minmax(0,1fr)]">
                 <span>System default</span>
                 <div class="grid gap-x-4 grid-cols-[repeat(var(--plans),minmax(0,9rem))]" :style="{ '--plans': plans.length }">
-                  <span v-for="p in plans" :key="p.id" class="truncate" :title="p.name">{{ p.name }}</span>
+                  <span v-for="p in plans" :key="p.id" class="break-words min-w-0">{{ p.name }}</span>
                 </div>
               </div>
             </div>
