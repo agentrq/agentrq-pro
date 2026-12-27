@@ -99,11 +99,11 @@ func (b *broken) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
 	return row, err
 }
 
-func (b *broken) CountOfUnknownPrice(ctx context.Context, statuses []model.Status) (int64, error) {
+func (b *broken) CountOfUnknownPrice(ctx context.Context) (int64, error) {
 	if err := b.fail("CountOfUnknownPrice"); err != nil {
 		return 0, err
 	}
-	return b.Repository.CountOfUnknownPrice(ctx, statuses)
+	return b.Repository.CountOfUnknownPrice(ctx)
 }
 
 func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {

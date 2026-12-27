@@ -63,7 +63,7 @@ func TestAdmin(t *testing.T) {
 		{"PUT", "/plans/two", `{"state":"sold"}`, nil, 200, "save 0  unknown at 0", listed},
 		{"PUT", "/plans/2", "{", nil, 400, "", `{"error":{"message":"The request is not valid JSON.","code":400}}`},
 		{"DELETE", "/plans/2", "", nil, 200, "delete 2", listed},
-		{"POST", "/undecided", `{"free":false}`, nil, 200, "free false", listed},
+		{"POST", "/undecided", `{"free":false}`, nil, 200, "free false", strings.TrimSuffix(listed, "}") + `,"decided":4}`},
 		{"POST", "/undecided", `{"free":true}`, entity.ErrNoPlan, 404, "free true", `"code":404`},
 		{"POST", "/undecided", "{}", nil, 400, "", `"field":"free"`},
 		{"PUT", "/plans/2", pro, entity.WrongError{Field: "name", Text: "No."}, 400, "save 2 Pro on sale at 3", `{"error":{"message":"No.","code":400},"field":"name"}`},

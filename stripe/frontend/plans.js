@@ -4,6 +4,7 @@
 
 // The admins' page of the plans, without its drawing: a plan as its form has
 // it, with every number as the text that is typed, and back.
+import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
 import { money, plural } from './money'
 
 export const STATES = { given: 'Given by an admin', draft: 'Draft', onSale: 'On sale', offSale: 'Not on sale' }
@@ -20,6 +21,7 @@ const MOST = 1000000
 /** The limits a plan can have of its own: how many agents it has is said by the plan. */
 export const kindsOf = (limits) => (limits?.kinds ?? []).filter((k) => k.key !== 'agents')
 
+const number = (n) => (n === Infinity ? 'unlimited' : n.toLocaleString('en-US'))
 const text = (n) => (n ? String(n) : '')
 const own = (limits, id, kind) => limits.plans?.find((p) => p.id === id)?.limits.find((l) => l.kind === kind)
 
@@ -84,16 +86,35 @@ const comesTo = (limits, kind, value) => (value === DEFAULT ? systems(limits, ki
 /** What the system default of a kind is, for the field's help. */
 export const defaultSays = (limits, { key, unit }) => {
   const n = systems(limits, key)
-  return `The system default is ${n === Infinity ? 'unlimited' : `${n.toLocaleString('en-US')}${unit ? ` ${unit}` : ''}`}.`
+  return `The system default is ${number(n)}${unit && n < Infinity ? ` ${unit}` : ''}.`
 }
 
 /** What is less by now, but for what is deleted by its age: [{ key, label, value, from, to }]. */
 export function lowered(form, was, plan, before, limits) {
-  const out = limitChanges(form, was, kindsOf(limits).filter((k) => !k.deletes)).map((c) => ({ key: c.kind, value: c.value, from: comesTo(limits, c.kind, c.was), to: comesTo(limits, c.kind, c.value) }))
-  const agents = (n) => n || systems(limits, 'agents')
-  out.unshift({ key: 'agents', value: String(plan.agentsIncluded), from: agents(before.agentsIncluded), to: agents(plan.agentsIncluded) })
-  const label = (key) => (key === 'agents' && plan.agentsIncluded ? 'Active agents per person' : limits.kinds.find((k) => k.key === key)?.label ?? key)
-  return out.filter((l) => l.to < l.from).map((l) => ({ ...l, label: label(l.key) }))
+  const out = limitChanges(form, was, kindsOf(limits).filter((k) => !k.deletes))
+    .map((c) => ({ key: c.kind, value: c.value, label: limits.kinds.find((k) => k.key === c.kind).label, from: comesTo(limits, c.kind, c.was), to: comesTo(limits, c.kind, c.value) }))
+    .filter((l) => l.to < l.from).map((l) => ({ ...l, from: number(l.from), to: number(l.to) }))
+  const old = before.agentsIncluded, now = plan.agentsIncluded, system = systems(limits, 'agents')
+  // The system default is for the whole organization, however many people it
+  // has: with enough of them it is less than any number per person.
+  if (old && now ? now < old : old ? system < Infinity : now && now < system) {
+    const each = (n) => (n ? `${number(n)} per person` : number(system) + (system < Infinity ? ' per organization' : ''))
+    out.unshift({ key: 'agents', value: String(now), label: 'Active agents', from: each(old), to: each(now) })
+  }
+  return out
+}
+
+/** What a dialog says of finished tasks that go after `days`. */
+export const deletesFrom = (from, days) => `${from}, every finished task that nobody touched for ${days === 1 ? 'a day' : `${number(days)} days`} is deleted, with its messages and files`
+/** When a new number of days begins to delete: after a day. */
+export const fromTomorrow = () => `From ${new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))} on`
+
+/** After how many days those that get Free lose finished tasks which they keep now, 0 for none. */
+export function freeKeeps(limits, plans) {
+  const free = plans.find((p) => p.state === 'given'), kind = limits?.kinds.find((k) => k.deletes)
+  if (!free || !kind) return 0
+  const days = comesTo(limits, kind.key, own(limits, free.id, kind.key)?.value ?? DEFAULT)
+  return days < systems(limits, kind.key) ? days : 0
 }
 
 /** What it says where a plan that is paid for keeps something for less time than Free, '' otherwise. */

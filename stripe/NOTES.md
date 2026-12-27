@@ -167,3 +167,8 @@
   save makes no second plan.
 - **A form is compared with the stored plan read back as a form** (`stored`):
   the two differ where a number is empty, and Save would be on at once.
+- **What a save sends is taken before its first request**, and the fields are
+  disabled meanwhile (`save`): a limit typed while Stripe thinks would be stored
+  without the question.
+- **A number of agents per person is never compared with the system default**
+  (`lowered`): that is for the whole organization, so the server's count tells.

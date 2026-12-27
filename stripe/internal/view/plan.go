@@ -42,6 +42,13 @@ type (
 		UnknownPrice int64  `json:"unknownPrice"`
 	}
 
+	// DecideResponse is the plans after a decision, and how many organizations
+	// it was made on: none where another admin's came first.
+	DecideResponse struct {
+		PlansResponse
+		Decided int `json:"decided"`
+	}
+
 	// DecideRequest is what those that no admin has decided on get: Free, or
 	// no plan. It has to say which.
 	DecideRequest struct {

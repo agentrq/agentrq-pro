@@ -148,6 +148,11 @@ func DecideRequestToEntity(body []byte) (isFree, ok bool) {
 	return *v.Free, true
 }
 
+// DecidedToView are the plans after a decision on so many organizations.
+func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
+	return view.DecideResponse{PlansResponse: PlansToView(p), Decided: decided}
+}
+
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
 	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, UnknownPrice: p.UnknownPrice}

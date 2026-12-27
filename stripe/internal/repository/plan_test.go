@@ -63,7 +63,7 @@ func TestPlans(t *testing.T) {
 		if err != nil || !slices.Equal(counts, []model.PlanCount{{Organizations: 1}, {PlanID: 2, Organizations: 2}}) {
 			t.Errorf("counted %v: %v", counts, err)
 		}
-		if n, err := r.CountOfUnknownPrice(ctx, []model.Status{model.StatusActive, model.StatusTrial}); err != nil || n != 1 {
+		if n, err := r.CountOfUnknownPrice(ctx); err != nil || n != 2 {
 			t.Errorf("%d at a price that is not known: %v", n, err)
 		}
 		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 4 {

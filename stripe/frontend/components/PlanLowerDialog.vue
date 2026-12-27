@@ -13,13 +13,13 @@
       <template v-if="less.length">
         <ul class="border-y border-line divide-y divide-line">
           <li v-for="l in less" :key="l.key" class="py-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 text-ink">
-            <span class="break-words">{{ l.label }}: {{ number(l.from) }} to {{ number(l.to) }}</span>
-            <span class="text-quiet tabular-nums">{{ over[l.key] ? `${number(over[l.key])} ${over[l.key] === 1 ? 'has' : 'have'} more` : 'None has more' }}</span>
+            <span class="break-words">{{ l.label }}: {{ l.from }} to {{ l.to }}</span>
+            <span class="text-quiet tabular-nums">{{ more(over[l.key]) }}</span>
           </li>
         </ul>
         <p>Nothing is stopped or removed. Whoever has more can add nothing there until they are under the new number.</p>
       </template>
-      <p v-for="d in deletes" :key="d.key" data-test="plan-deletes">{{ d.plansAway ? 'Once deleting goes on' : `From ${when} on` }}, every finished task that nobody touched for {{ d.days === 1 ? 'a day' : `${number(d.days)} days` }} is deleted, with its messages and files{{ d.tasks ? `: ${d.all ? 'about' : 'more than'} ${plural(d.tasks, 'task')} now` : '' }}. {{ d.tasks || !d.all ? '' : 'None is that old now. ' }}A deleted task cannot be brought back.</p>
+      <p v-for="d in deletes" :key="d.key" data-test="plan-deletes">{{ deletesFrom(d.plansAway ? 'Once deleting goes on' : when, d.days) }}{{ d.tasks ? `: ${d.all ? 'about' : 'more than'} ${plural(d.tasks, 'task')} now` : '' }}. {{ d.tasks || d.plansAway ? '' : d.all ? 'None is that old now. ' : 'How many they are now could not be counted. ' }}A deleted task cannot be brought back.</p>
       <p v-if="copies">To let {{ organizations === 1 ? 'it' : 'them' }} keep what {{ organizations === 1 ? 'it has' : 'they have' }}, copy the plan with the new numbers, and take this one off sale.</p>
     </div>
     <template #footer>
@@ -33,11 +33,11 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue'
-import { withClock } from '../../../agentrq/frontend/src/composables/useTimeFormat'
 import { CANCEL_BUTTON, DANGER_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { plural } from '../money'
+import { deletesFrom, fromTomorrow } from '../plans'
 
-defineProps({
+const props = defineProps({
   name: { type: String, required: true },
   // How many are on it, and how many of them have more than each new number, by
   // its key; all is whether they were all counted.
@@ -53,9 +53,12 @@ defineProps({
 })
 const emit = defineEmits(['close', 'copy', 'confirm'])
 
-const number = (n) => (n === Infinity ? 'unlimited' : n.toLocaleString('en-US'))
-// A number of days waits for a day before it deletes anything.
-const when = new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
+/** How many have more, of those that were counted. */
+function more(n) {
+  if (!n) return props.all ? 'None has more' : 'Not all counted'
+  return `${props.all ? '' : 'At least '}${n.toLocaleString('en-US')} ${n === 1 ? 'has' : 'have'} more`
+}
+const when = fromTomorrow()
 
 const body = ref(null)
 onMounted(() => body.value.focus())

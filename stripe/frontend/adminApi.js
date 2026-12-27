@@ -11,7 +11,9 @@ const NOT_SAVED = 'The server could not confirm the save. Go back to the plans t
 async function ask(path, method, body, fallback) {
   const res = await fetch(`${ADMIN_BASE_URL}/addons/stripe${path}`, {
     method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  }).catch(() => {
+  }).catch((e) => {
+    // A page's read waits for a server that is away, which it knows by this.
+    if (method === 'GET') throw e
     // The browser's own words for a lost connection say nothing of the plan.
     throw new Error(fallback)
   })
@@ -31,5 +33,6 @@ export const createPlan = (plan) => ask('/plans', 'POST', plan, NOT_SAVED)
 export const savePlan = (plan) => ask(`/plans/${plan.id}`, 'PUT', plan, NOT_SAVED)
 export const deletePlan = (id) => ask(`/plans/${id}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
 
-// Gives the organizations that no admin has decided on Free, or no plan.
+// Gives the organizations that no admin has decided on Free, or no plan. Its
+// answer has `decided` too: how many they were.
 export const decide = (free) => ask('/undecided', 'POST', { free }, 'The server could not confirm it. Reload to see what is stored.')

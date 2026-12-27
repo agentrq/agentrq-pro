@@ -5,7 +5,7 @@
 /** The admins' plans without their page: a form from a plan and back, and what a change means. */
 
 import { describe, expect, it } from 'vitest'
-import { copyOf, defaultSays, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
+import { copyOf, defaultSays, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
 
 const KINDS = [
   { key: 'agents', label: 'Active agents', least: 0, deletes: false },
@@ -72,13 +72,27 @@ describe('a change', () => {
   })
 
   it('names what is less, but not what is deleted by its age', () => {
-    const less = (over, included = 10, own = limits) => lowered(formOf(over), was, { agentsIncluded: included }, PRO, own).map((l) => `${l.key} ${l.label} ${l.from}>${l.to} ${l.value}`)
+    const less = (over, included = 10, before = PRO, own = limits) => lowered(formOf(over), was, { agentsIncluded: included }, before, own).map((l) => `${l.key} ${l.label}: ${l.from} to ${l.to} (${l.value})`)
     expect(less({})).toEqual([])
-    expect(less({ limits: { machines: number('2'), data: number('1') } }, 4)).toEqual(['agents Active agents per person 10>4 4', 'machines Machines 3>2 2'])
-    // The system has no number of machines, and one of agents.
-    expect(less({ limits: { machines: { how: 'default', number: '' }, data: was.limits.data } }, 0)).toEqual(['agents Active agents 10>5 0'])
-    expect(less({}, 4, { ...limits, kinds: kinds })).toEqual(['agents Active agents per person 10>4 4'])
-    expect(lowered(was, was, { agentsIncluded: 0 }, PRO, { ...limits, kinds: KINDS.slice(1) })[0].label).toBe('agents')
+    expect(less({}, 11)).toEqual([])
+    expect(less({ limits: { machines: number('2'), data: number('1') } }, 4)).toEqual(['agents Active agents: 10 per person to 4 per person (4)', 'machines Machines: 3 to 2 (2)'])
+    expect(less({ limits: { machines: number('4'), data: was.limits.data } })).toEqual([])
+  })
+
+  it('takes the agents of the system for less than any number per person, as they are for all people together', () => {
+    const less = (from, to, system) => lowered(was, was, { agentsIncluded: to }, { ...PRO, agentsIncluded: from }, { ...limits, defaults: system ? [{ kind: 'agents', value: system }] : [] }).map((l) => `${l.from} to ${l.to} (${l.value})`)
+    expect(less(10, 0, '50')).toEqual(['10 per person to 50 per organization (0)'])
+    expect(less(10, 0)).toEqual([])
+    expect(less(0, 10, '50')).toEqual(['50 per organization to 10 per person (10)'])
+    expect(less(0, 10)).toEqual(['unlimited to 10 per person (10)'])
+    expect(less(0, 50, '50')).toEqual([])
+    expect(less(0, 0, '50')).toEqual([])
+  })
+
+  it('to Free deletes what the system kept for longer', () => {
+    const keeps = (free, system, plans = [PRO, FREE]) => freeKeeps({ kinds: KINDS, defaults: system ? [{ kind: 'data', value: system }] : [], plans: [{ id: 1, limits: free ? [{ kind: 'data', value: free }] : [] }] }, plans)
+    expect([keeps('30'), keeps('30', '31'), keeps('30', '30'), keeps('unlimited', '30'), keeps('', '30'), keeps('30', '', [PRO])]).toEqual([30, 30, 0, 0, 0, 0])
+    expect([freeKeeps(null, [FREE]), freeKeeps({ ...limits, kinds: KINDS.slice(0, 2) }, [FREE])]).toEqual([0, 0])
   })
 
   it('says who keeps the old price, once there is a new one', () => {

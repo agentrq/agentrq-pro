@@ -40,7 +40,11 @@ function serve(url, init) {
   if (method === 'POST' && path === '/stripe/plans') server.plans = [...server.plans, { ...body, id: 9, revision: 1, position: 2 }]
   if (method === 'PUT') server.plans = server.plans.map((p) => (p.id === body.id ? { ...body, revision: p.revision + 1, missing: false } : p))
   if (method === 'DELETE') server.plans = server.plans.filter((p) => path !== `/stripe/plans/${p.id}`)
-  if (path === '/stripe/undecided') server.undecided = 0
+  if (path === '/stripe/undecided') {
+    const decided = server.undecided
+    server.undecided = 0
+    return json({ ...server, decided })
+  }
   return json(server)
 }
 
@@ -153,6 +157,26 @@ describe('the list', () => {
     expect([one('plans-undecided'), toasts.value[0].message]).toEqual([undefined, '2 organizations given Free.'])
   })
 
+  it('says it when Free deletes what is kept now', async () => {
+    server.undecided = 2
+    limits.plans.push({ id: 1, limits: [{ kind: 'data', value: '30' }] })
+    await open()
+    await click('plans-free')
+    expect(text('plans-free-deletes')).toMatch(/^From .+ on, every finished task that nobody touched for 30 days is deleted, .+ A deleted task cannot be brought back\.$/)
+    await press('Cancel')
+    await click('plans-none')
+    expect(one('plans-free-deletes')).toBeUndefined()
+  })
+
+  it('says it when another admin was faster', async () => {
+    server.undecided = 2
+    await open()
+    server.undecided = 0
+    await click('plans-free')
+    await click('plans-decide-confirm')
+    expect([toasts.value[0].message, toasts.value[0].type]).toEqual(['Another admin has decided already. Nothing was changed.', 'info'])
+  })
+
   it('gives no plan as well', async () => {
     server.undecided = 1
     await open()
@@ -175,8 +199,8 @@ describe('the list', () => {
     expect([one('plans-error'), all('plan-row').length]).toEqual([undefined, 2])
   })
 
-  it('waits for a server that is away', async () => {
-    over['GET /stripe/plans'] = () => json({ error: { message: 'internal server error' } }, 503)
+  it.each([['answers so', () => json({ error: { message: 'internal server error' } }, 503)], ['is not there', lost]])('waits for a server that %s', async (_, away) => {
+    over['GET /stripe/plans'] = away
     await open()
     expect(page.textContent).toContain('The server is not available right now')
     over = {}
@@ -309,6 +333,43 @@ describe('a plan', () => {
     expect(field('name').value).toBe('Theirs')
   })
 
+  it('waits while it is saved, and saves what was typed before', async () => {
+    await open('?plan=2')
+    await type('name', 'Mine')
+    let answered
+    over['PUT /stripe/plans/2'] = () => new Promise((r) => { answered = r })
+    await save()
+    expect(field('limit-machines').matches(':disabled')).toBe(true)
+    expect(['plans-back', 'plan-copy', 'plan-cancel', 'plan-save'].map((b) => one(b).disabled)).toEqual([true, true, true, true])
+    await type('limit-machines', '99')
+    server.plans = [FREE, { ...PRO, name: 'Mine' }]
+    answered(json(server))
+    await settled()
+    expect(sent('PUT').map(([c]) => c)).toEqual(['PUT /stripe/plans/2'])
+    expect(one('plans-back').disabled).toBe(false)
+  })
+
+  it('says what became of a save when the page was left', async () => {
+    const leaves = async (answer) => {
+      await open('?plan=2')
+      await type('name', 'Mine')
+      await type('limit-machines', '5')
+      let answered
+      over['GET /limits/plans/2/impact?machines=5'] = () => new Promise((r) => { answered = r })
+      await save()
+      await router.push('/admin/stripe')
+      await settled()
+      answered(json(answer))
+      await settled()
+      app.unmount()
+      return toasts.value.pop().message
+    }
+    expect(await leaves(impact)).toBe('Mine: Nothing was saved, as the page was left before you confirmed the lower limits.')
+    expect(sent('PUT')).toEqual([])
+    expect(await leaves({ organizations: 0, over: {}, all: true })).toBe('Mine is saved.')
+    await open()
+  })
+
   it('is saved once, however often the button is pressed', async () => {
     await open('?plan=2')
     await type('name', 'Mine')
@@ -330,7 +391,7 @@ describe('lower limits of a plan that organizations have', () => {
     await lower()
     expect(sent('GET /limits/plans')).toEqual([['GET /limits/plans/2/impact?agents=4&machines=5']])
     expect(text('plan-lower')).toContain('3 organizations are on Pro, and it counts for them at once.')
-    expect([...one('plan-lower').querySelectorAll('li')].map((l) => [...l.children].map((c) => c.textContent))).toEqual([['Active agents per person: 10 to 4', 'None has more'], ['Machines: 10 to 5', '1 has more']])
+    expect([...one('plan-lower').querySelectorAll('li')].map((l) => [...l.children].map((c) => c.textContent))).toEqual([['Active agents: 10 per person to 4 per person', 'None has more'], ['Machines: 10 to 5', '1 has more']])
     expect(text('plan-lower')).toContain('Nothing is stopped or removed.')
     expect(one('plan-deletes')).toBeUndefined()
     await press('Cancel')
@@ -369,17 +430,34 @@ describe('lower limits of a plan that organizations have', () => {
     expect(await deletes('Number', '30', { shorter: true, tasks: 4, all: true })).toMatch(/^From .+ on, every finished task that nobody touched for 30 days is deleted, with its messages and files: about 4 tasks now\. A deleted/)
     expect(await deletes('Number', '30', { shorter: true, tasks: 1000, all: false })).toContain(': more than 1,000 tasks now.')
     expect(await deletes('Number', '30', { shorter: true, tasks: 0, all: true })).toContain('files. None is that old now. A deleted')
+    expect(await deletes('Number', '30', { shorter: true, tasks: 0, all: false })).toContain('files. How many they are now could not be counted. A deleted')
     expect(await deletes('Default', '', { shorter: true, tasks: 0, all: false, plansAway: true })).toMatch(/^Once deleting goes on, every finished task that nobody touched for a day is deleted, with its messages and files\. A deleted/)
     await deletes('Number', '30', { shorter: true, tasks: 1, all: true })
     await type('limit-machines', '5')
     await save()
     expect(text('plan-lower')).toContain('At least 1 organization is on Pro, and it counts for it at once.')
-    expect(text('plan-lower')).toContain('1,200 have more')
+    expect(text('plan-lower')).toContain('At least 1,200 have more')
     expect(one('plan-lower-confirm').textContent).toBe('Save and delete')
     await press('Cancel')
     await type('limit-machines', '10')
     await deletes('Number', '2000', { shorter: false, tasks: 0, all: false })
     expect(sent('PUT').map(([c]) => c)).toEqual(['PUT /limits/plans/2'])
+  })
+
+  it('are not said to concern nobody while not all are counted', async () => {
+    impact = { organizations: 3, over: {}, all: false }
+    await lower()
+    expect(text('plan-lower')).toContain('Not all counted')
+  })
+
+  it('are asked about when somebody came to the plan since the page was opened, and else not', async () => {
+    server.plans = [FREE, { ...PRO, organizations: 0 }]
+    await lower()
+    expect(one('plan-lower')).toBeDefined()
+    app.unmount()
+    impact = { organizations: 0, over: {}, all: true }
+    await lower()
+    expect([one('plan-lower'), sent('PUT').length]).toEqual([undefined, 2])
   })
 
   it('on Free offer no copy, and name a system without a number', async () => {

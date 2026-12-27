@@ -9,33 +9,36 @@
      limits, which are the Limits add-on's. -->
 <template>
   <SettingsPanel ref="panel" tabindex="-1" data-test="plan-form" title="Plan" :help="help" @submit="save()">
-    <SettingsCategory :title="sold ? 'Name and sale' : 'Name'">
-      <SettingRow id="plan-name" label="Name" :error="errors.name"><template #default="f"><input :id="f.id" v-model="form.name" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-sm" @input="edited('name')" /></template></SettingRow>
-      <SettingRow id="plan-description" label="Description" help="Shown under the name on the Billing page." :error="errors.description"><template #default="f"><input :id="f.id" v-model="form.description" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-xl" @input="edited('description')" /></template></SettingRow>
-      <SettingRow v-if="sold && was.id" id="plan-state" label="Sale" :help="SALE_HELP" :error="errors.state">
-        <template #default><SegmentedControl v-model="form.state" :options="sales" aria-label="Sale" @update:model-value="edited('state')" /></template>
-      </SettingRow>
-      <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
-      <SettingRow v-if="was.id" id="plan-position" label="Place" help="Plans with a lower number come first." :error="errors.position"><template #default="f"><NumberField :id="f.id" v-model="form.position" placeholder="First" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('position')" /></template></SettingRow>
-    </SettingsCategory>
-    <SettingsCategory v-if="sold" title="Price per person" :help="`Without tax.${priced ? ` ${priced}` : ''}`">
-      <SettingRow v-for="p in SEATS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
-    </SettingsCategory>
-    <SettingsCategory title="Active agents">
-      <SettingRow id="plan-agentsIncluded" label="Included" help="Per person. Empty is the system default from the Limits page." :error="errors.agentsIncluded"><template #default="f"><NumberField :id="f.id" v-model="form.agentsIncluded" unit="agents" placeholder="Default" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsIncluded')" /></template></SettingRow>
-      <template v-if="sold">
-        <SettingRow v-for="p in AGENTS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
-        <SettingRow id="plan-agentsMost" label="Most" help="Per person, with the extra ones." :error="errors.agentsMost"><template #default="f"><NumberField :id="f.id" v-model="form.agentsMost" unit="agents" placeholder="Included" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsMost')" /></template></SettingRow>
-      </template>
-    </SettingsCategory>
-    <SettingsCategory title="Limits" :help="limits ? 'They count for every organization on this plan as soon as you save.' : 'The Limits add-on is off, so nothing is limited, whatever a plan says. Turn it on to give this plan limits.'">
-      <SettingRow v-for="k in kinds" :id="`plan-limit-${k.key}`" :key="k.key" data-test="plan-limit-row" :label="k.label" :help="`${k.help} ${defaultSays(limits, k)}`" :error="errors[`limit-${k.key}`]">
-        <template #default="f">
-          <PlanLimitField :id="f.id" v-model:how="form.limits[k.key].how" v-model:number="form.limits[k.key].number" :limit="k" :invalid="f.invalid" :described-by="f.describedBy" @edited="edited(`limit-${k.key}`)" />
-          <p v-if="keepsLess(form, k, limits, plans)" data-test="plan-keeps-less" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ keepsLess(form, k, limits, plans) }}</p>
+    <!-- What is typed while it is saved would be neither saved nor asked about. -->
+    <fieldset :disabled="busy" class="contents">
+      <SettingsCategory :title="sold ? 'Name and sale' : 'Name'">
+        <SettingRow id="plan-name" label="Name" :error="errors.name"><template #default="f"><input :id="f.id" v-model="form.name" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-sm" @input="edited('name')" /></template></SettingRow>
+        <SettingRow id="plan-description" label="Description" help="Shown under the name on the Billing page." :error="errors.description"><template #default="f"><input :id="f.id" v-model="form.description" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-xl" @input="edited('description')" /></template></SettingRow>
+        <SettingRow v-if="sold && was.id" id="plan-state" label="Sale" :help="SALE_HELP" :error="errors.state">
+          <template #default><SegmentedControl v-model="form.state" :options="sales" aria-label="Sale" @update:model-value="edited('state')" /></template>
+        </SettingRow>
+        <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
+        <SettingRow v-if="was.id" id="plan-position" label="Place" help="Plans with a lower number come first." :error="errors.position"><template #default="f"><NumberField :id="f.id" v-model="form.position" placeholder="First" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('position')" /></template></SettingRow>
+      </SettingsCategory>
+      <SettingsCategory v-if="sold" title="Price per person" :help="`Without tax.${priced ? ` ${priced}` : ''}`">
+        <SettingRow v-for="p in SEATS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
+      </SettingsCategory>
+      <SettingsCategory title="Active agents">
+        <SettingRow id="plan-agentsIncluded" label="Included" help="Per person. Empty is the system default from the Limits page." :error="errors.agentsIncluded"><template #default="f"><NumberField :id="f.id" v-model="form.agentsIncluded" unit="agents" placeholder="Default" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsIncluded')" /></template></SettingRow>
+        <template v-if="sold">
+          <SettingRow v-for="p in AGENTS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
+          <SettingRow id="plan-agentsMost" label="Most" help="Per person, with the extra ones." :error="errors.agentsMost"><template #default="f"><NumberField :id="f.id" v-model="form.agentsMost" unit="agents" placeholder="Included" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsMost')" /></template></SettingRow>
         </template>
-      </SettingRow>
-    </SettingsCategory>
+      </SettingsCategory>
+      <SettingsCategory title="Limits" :help="limits ? 'They count for every organization on this plan as soon as you save.' : 'The Limits add-on is off, so nothing is limited, whatever a plan says. Turn it on to give this plan limits.'">
+        <SettingRow v-for="k in kinds" :id="`plan-limit-${k.key}`" :key="k.key" data-test="plan-limit-row" :label="k.label" :help="`${k.help} ${defaultSays(limits, k)}`" :error="errors[`limit-${k.key}`]">
+          <template #default="f">
+            <PlanLimitField :id="f.id" v-model:how="form.limits[k.key].how" v-model:number="form.limits[k.key].number" :limit="k" :invalid="f.invalid" :described-by="f.describedBy" @edited="edited(`limit-${k.key}`)" />
+            <p v-if="keepsLess(form, k, limits, plans)" data-test="plan-keeps-less" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ keepsLess(form, k, limits, plans) }}</p>
+          </template>
+        </SettingRow>
+      </SettingsCategory>
+    </fieldset>
     <template #actions>
       <p v-if="failed" data-test="plan-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
       <WrongFields :fields="wrong" />
@@ -48,13 +51,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import SettingRow from '../../../agentrq/frontend/src/components/SettingRow.vue'
 import SettingsCategory from '../../../agentrq/frontend/src/components/SettingsCategory.vue'
 import SettingsPanel from '../../../agentrq/frontend/src/components/SettingsPanel.vue'
 import WrongFields from '../../../agentrq/frontend/src/components/WrongFields.vue'
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ACTIONS_MESSAGE } from '../../../agentrq/frontend/src/utils/adminRegions'
 import { CANCEL_BUTTON, ERROR, fieldClass, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToField } from '../../../agentrq/frontend/src/utils/forms'
@@ -74,7 +78,8 @@ const props = defineProps({
   // The Limits add-on's answer, null while it is off.
   limits: { type: Object, default: null },
 })
-const emit = defineEmits(['saved', 'copy', 'close', 'reload', 'signedOut'])
+// saving is whether a save runs: the page's own buttons wait too.
+const emit = defineEmits(['saved', 'saving', 'copy', 'close', 'reload', 'signedOut'])
 
 const SEATS = [{ field: 'seatMonth', label: 'By the month', each: 'a month' }, { field: 'seatYear', label: 'By the year', each: 'a year' }]
 const AGENTS = [{ field: 'agentMonth', label: 'Extra agent, by the month', each: 'a month' }, { field: 'agentYear', label: 'Extra agent, by the year', each: 'a year' }]
@@ -86,10 +91,13 @@ const kinds = kindsOf(props.limits)
 const was = ref(props.plan)
 const wasForm = ref(toForm(props.plan, props.limits))
 const form = reactive(props.start ?? toForm(props.plan, props.limits))
+const { addToast, notifyError } = useToasts()
+// Not a model: one is as it was until the page is drawn, and a second press would save again.
+const busy = ref(false)
+watch(busy, (is) => emit('saving', is), { flush: 'sync' })
 const errors = ref({})
 const failed = ref('')
 const stale = ref(false)
-const busy = ref(false)
 // What the dialog says while a lower number is asked about.
 const asking = ref(null)
 const panel = ref(null)
@@ -117,10 +125,15 @@ function edited(field) {
   delete errors.value[field]
 }
 
-async function keep() {
-  asking.value = null
+/** What had the focus was disabled, or is gone. */
+async function focusPanel() {
   await nextTick()
   panel.value.$el.focus({ preventScroll: true })
+}
+
+function keep() {
+  asking.value = null
+  return focusPanel()
 }
 
 async function refuse(at) {
@@ -129,28 +142,31 @@ async function refuse(at) {
   goToField(fieldId(Object.keys(at)[0]))
 }
 
-/** What has to be asked before plan is saved: null for nothing. */
-async function question(plan) {
-  if (!was.value.organizations || !props.limits) return null
+/** What has to be asked before plan and changes are saved: null for nothing.
+ *  Whether anybody is on the plan is asked too, as somebody may have come to it
+ *  since the page was opened. */
+async function question(plan, changes) {
+  if (!was.value.id || !props.limits) return null
   const less = lowered(form, wasForm.value, plan, was.value, props.limits)
-  const shorter = limitChanges(form, wasForm.value, kinds.filter((k) => k.deletes)).filter((c) => c.value !== 'unlimited')
+  const days = changes.filter((c) => c.value !== 'unlimited' && kinds.find((k) => k.key === c.kind).deletes)
+  if (!less.length && !days.length) return null
+  const impact = await planImpact(was.value.id, Object.fromEntries(less.map((l) => [l.key, l.value])))
+  if (!impact) return signedOut()
+  if (!impact.organizations && impact.all) return null
   const deletes = []
-  for (const { kind, value } of shorter) {
+  for (const { kind, value } of days) {
     const answer = await previewPlan(was.value.id, kind, value)
     if (!answer) return signedOut()
     const system = props.limits.defaults.find((d) => d.kind === kind)?.value
     if (answer.shorter) deletes.push({ ...answer, key: kind, days: Number(value === '__DEFAULT__' ? system : value) })
   }
-  if (!less.length && !deletes.length) return null
-  const impact = await planImpact(was.value.id, Object.fromEntries(less.map((l) => [l.key, l.value])))
-  if (!impact) return signedOut()
-  return { less, deletes, ...impact }
+  return less.length || deletes.length ? { less, deletes, ...impact } : null
 }
 
-const GONE = Symbol('gone')
+const ENDED = Symbol('ended')
 function signedOut() {
   emit('signedOut')
-  return GONE
+  return ENDED
 }
 
 async function save(meant = false) {
@@ -160,28 +176,31 @@ async function save(meant = false) {
   stale.value = false
   asking.value = null
   if (Object.keys(bad).length) return refuse(bad)
+  const changes = limitChanges(form, wasForm.value, kinds)
   errors.value = {}
   busy.value = true
   try {
-    const ask = meant ? null : await question(plan).catch(() => {
+    const ask = meant ? null : await question(plan, changes).catch(() => {
       throw new Error('Nothing was saved: whom it concerns could not be counted. Try again.')
     })
-    if (ask === GONE) return
-    if (ask) {
-      asking.value = ask
-      return
-    }
-    await store(plan)
+    if (ask === ENDED) return
+    if (ask && left) throw new Error('Nothing was saved, as the page was left before you confirmed the lower limits.')
+    if (ask) asking.value = ask
+    else await store(plan, changes)
   } catch (e) {
+    if (left) return notifyError(`${plan.name}: ${e.message}`)
+    // Before a field can take the focus.
+    busy.value = false
     if (e.field && LABELS[e.field]) return refuse({ [e.field]: e.message })
     failed.value = e.message
     stale.value = e.status === 409
+    await focusPanel()
   } finally {
     busy.value = false
   }
 }
 
-async function store(plan) {
+async function store(plan, changes) {
   if (changed()) {
     const answer = await (was.value.id ? savePlan(plan) : createPlan(plan))
     if (!answer) return signedOut()
@@ -190,7 +209,6 @@ async function store(plan) {
     wasForm.value = { ...toForm(was.value, props.limits), limits: wasForm.value.limits }
     Object.assign(form, { id: was.value.id, revision: was.value.revision, position: String(was.value.position || ''), state: was.value.state })
   }
-  const changes = limitChanges(form, wasForm.value, kinds)
   if (changes.length) {
     try {
       if (!await savePlanLimits(was.value.id, changes)) return signedOut()
@@ -198,6 +216,14 @@ async function store(plan) {
       throw Object.assign(new Error(`The plan is saved, but not its limits. ${e.message}`), { status: e.status })
     }
   }
-  emit('saved', was.value)
+  if (left) addToast(`${plan.name} is saved.`, 'success')
+  else emit('saved', was.value)
 }
+
+// Once the page is left, only a toast can say what became of a save.
+let left = false
+onBeforeUnmount(() => {
+  left = true
+  busy.value = false
+})
 </script>

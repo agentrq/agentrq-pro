@@ -58,7 +58,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	unknown, err := c.Repository.CountOfUnknownPrice(ctx, mapper.StatusesToModel(onPlan...))
+	unknown, err := c.Repository.CountOfUnknownPrice(ctx)
 	if err != nil {
 		return entity.Plans{}, err
 	}

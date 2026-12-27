@@ -13,14 +13,14 @@
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div class="min-w-0 flex-1 basis-60">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 break-words leading-tight">
-            <template v-if="plan"><button type="button" data-test="plans-back" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
+            <template v-if="plan"><button type="button" data-test="plans-back" :disabled="saving" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
           </h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ about }}</p>
         </div>
         <PageActionButton v-if="answer && !plan" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
         <div v-else-if="plan?.id && plan.state !== 'given'" class="flex gap-2 shrink-0">
-          <button v-if="!plan.organizations" type="button" data-test="plan-delete" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
-          <button type="button" data-test="plan-copy" :class="COMPACT_SECONDARY_BUTTON" @click="copy(toForm(plan, limits))">Copy plan</button>
+          <button v-if="!plan.organizations" type="button" data-test="plan-delete" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
+          <button type="button" data-test="plan-copy" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="copy(toForm(plan, limits))">Copy plan</button>
         </div>
       </div>
 
@@ -32,9 +32,10 @@
         <div v-else-if="!answer"><button type="button" data-test="plans-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button></div>
 
         <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits"
-          @saved="saved" @copy="copy" @close="open()" @reload="load" @signed-out="signedOut" />
+          @saved="saved" @saving="saving = $event" @copy="copy" @close="open()" @reload="load" @signed-out="signedOut" />
 
-        <template v-else>
+        <!-- The page itself does not scroll. -->
+        <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
           <section v-if="answer.undecided" data-test="plans-undecided" :class="BOX" class="p-4 sm:px-8 flex flex-col sm:flex-row sm:items-center gap-4">
             <div class="flex-1 min-w-0">
               <h2 class="text-sm/6 font-bold text-ink">{{ plural(answer.undecided, 'organization') }} without a decision</h2>
@@ -63,23 +64,26 @@
             </ul>
           </section>
           <p v-if="answer.unknownPrice" data-test="plans-unknown" class="text-xs/5 text-quiet text-pretty">{{ plural(answer.unknownPrice, 'organization') }} {{ answer.unknownPrice === 1 ? 'pays' : 'pay' }} a price that was set up in Stripe and is none of these plans. Everything goes on working there, and only Stripe can change it.</p>
-        </template>
+        </div>
       </div>
     </div>
 
-    <ModalShell :show="!!deciding" wide :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? 'Free' : 'no plan'}?`" @close="deciding = ''">
+    <ModalShell :show="!!deciding" wide :danger="deciding === 'free' && !!freeDays" :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? 'Free' : 'no plan'}?`" @close="deciding = ''">
       <div data-test="plans-decide">
-        <p v-if="deciding === 'free'">They go on working, with the limits of Free. What is over a limit stays, but nothing new can be added there.</p>
+        <template v-if="deciding === 'free'">
+          <p>They go on working, with the limits of Free. What is over a limit stays, but nothing new can be added there.</p>
+          <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: Free keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
+        </template>
         <p v-else>They have no plan until they subscribe. Nothing is stopped or deleted.</p>
         <p v-if="failed" role="alert" :class="ERROR" class="mt-3">{{ failed }}</p>
       </div>
       <template #footer>
         <button type="button" :class="CANCEL_BUTTON" @click="deciding = ''">Cancel</button>
-        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="PRIMARY_BUTTON" @click="act(() => decide(deciding === 'free'), `${plural(answer.undecided, 'organization')} given ${deciding === 'free' ? 'Free' : 'no plan'}.`)">{{ deciding === 'free' ? 'Give Free' : 'Give no plan' }}</button>
+        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="deciding === 'free' && freeDays ? DANGER_BUTTON : PRIMARY_BUTTON" @click="give">{{ deciding === 'free' ? 'Give Free' : 'Give no plan' }}</button>
       </template>
     </ModalShell>
 
-    <DeleteModal :show="deleting" title="Delete this plan?" confirm-label="Delete plan" @close="deleting = false" @confirm="act(() => deletePlan(plan.id), 'Plan deleted.')">
+    <DeleteModal :show="deleting" title="Delete this plan?" confirm-label="Delete plan" @close="deleting = false" @confirm="act(() => deletePlan(plan.id), () => ['Plan deleted.', 'success'])">
       <p><span class="text-black dark:text-white font-semibold break-words">{{ plan?.name }}</span> goes from this page, and its prices are archived in Stripe. This cannot be undone.</p>
       <p v-if="failed" role="alert" :class="ERROR">{{ failed }}</p>
     </DeleteModal>
@@ -96,12 +100,12 @@ import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue'
 import PageActionButton from '../../../agentrq/frontend/src/components/PageActionButton.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
-import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, DANGER_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchDefaults } from '../../../limits/frontend/api'
 import { decide, deletePlan, fetchPlans } from '../adminApi'
 import PlanForm from '../components/PlanForm.vue'
 import { plural } from '../money'
-import { copyOf, NEW, prices, STATES, toForm } from '../plans'
+import { copyOf, deletesFrom, freeKeeps, fromTomorrow, NEW, prices, STATES, toForm } from '../plans'
 
 const BOX = 'bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm'
 const ROW = 'w-full py-3 min-h-11 text-left grid items-center gap-x-6 gap-y-0.5 grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_7rem_12rem_9rem] outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 rounded-sm'
@@ -124,6 +128,8 @@ const deciding = ref('')
 const deleting = ref(false)
 const failed = ref('')
 const busy = ref(false)
+// While the form saves its plan.
+const saving = ref(false)
 
 const plan = computed(() => {
   if (!answer.value || !route.query.plan) return null
@@ -136,6 +142,9 @@ const about = computed(() => {
   if (!p.id) return 'It is stored once you create it.'
   return `${STATES[p.state]}. ${p.organizations ? `${plural(p.organizations, 'organization')} on it` : 'Nobody is on it'}.`
 })
+
+// After how many days those that get Free lose tasks, 0 for no change.
+const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans))
 
 const signedOut = () => router.replace('/admin/login')
 const open = (id) => router.push({ query: id ? { plan: id } : {} })
@@ -176,6 +185,12 @@ async function saved(p) {
   load()
 }
 
+function give() {
+  const free = deciding.value === 'free'
+  // Another admin may have decided meanwhile: that stands.
+  return act(() => decide(free), ({ decided }) => (decided ? [`${plural(decided, 'organization')} given ${free ? 'Free' : 'no plan'}.`, 'success'] : ['Another admin has decided already. Nothing was changed.', 'info']))
+}
+
 /** Does what a dialog asked, and shows the plans as they are after it. */
 async function act(does, says) {
   failed.value = ''
@@ -183,7 +198,7 @@ async function act(does, says) {
   try {
     const plans = await does()
     if (!plans) return signedOut()
-    addToast(says, 'success')
+    addToast(...says(plans))
     deciding.value = ''
     deleting.value = false
     answer.value = plans
