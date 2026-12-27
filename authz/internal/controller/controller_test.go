@@ -27,22 +27,24 @@ var (
 	down = errors.New("down")
 )
 
-// fake answers IsMember with member and memberErr, and IsOwners with owners
-// and ownersErr.
+// fake answers the questions Check asks: GetMembership with member and
+// memberErr, CountOwned with owners and ownersErr, and the steps of giving an
+// owner's objects relations with ownerErr, created and createErr.
 type fake struct {
+	repository.Repository // what Check never asks for
+
 	member    bool
 	memberErr error
 	owners    bool
 	ownersErr error
 	created   int64
-	relateErr error
-	counts    model.Counts
-	countErr  error
+	ownerErr  error
+	createErr error
 	asked     []string
 	any       bool // another object, too
 }
 
-func (f *fake) IsMember(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "member")
 	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
@@ -50,23 +52,36 @@ func (f *fake) IsMember(_ context.Context, userID int64, t model.ObjectType, id 
 	return f.member, f.memberErr
 }
 
-func (f *fake) IsOwners(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+func (f *fake) CountOwned(_ context.Context, userID int64, t model.ObjectType, id int64) (int64, error) {
 	f.asked = append(f.asked, "owners")
 	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
-		return false, errors.New("asked about another")
+		return 0, errors.New("asked about another")
 	}
-	return f.owners, f.ownersErr
+	if f.owners {
+		return 1, f.ownersErr
+	}
+	return 0, f.ownersErr
 }
 
-func (f *fake) RelateOwners(_ context.Context, t model.ObjectType, id int64) (int64, error) {
+func (f *fake) GetOwner(_ context.Context, t model.ObjectType, id int64) (int64, error) {
 	f.asked = append(f.asked, "relate")
 	if t != model.ObjectPano || id != 100 && !f.any {
 		return 0, errors.New("asked about another")
 	}
-	return f.created, f.relateErr
+	return 8, f.ownerErr
 }
 
-func (f *fake) CatchUp(context.Context) (model.Counts, error) { return f.counts, f.countErr }
+func (f *fake) CreateRelation(context.Context, model.ObjectType, int64, int) (int64, error) {
+	return f.created, f.createErr
+}
+
+func (f *fake) CreateRelationsOfOwner(context.Context, model.ObjectType, int64, int) (int64, error) {
+	return 0, nil
+}
+
+func (f *fake) DeleteStrayRelationsOfOwner(context.Context, model.ObjectType, int64) (int64, error) {
+	return 0, nil
+}
 
 func logged(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -78,7 +93,7 @@ func logged(t *testing.T) *bytes.Buffer {
 }
 
 func TestCheck(t *testing.T) {
-	none := repository.ErrNoRelation
+	none := repository.ErrNotFound
 	once, all := []string{"member"}, []string{"member", "relate", "owners"}
 	for name, c := range map[string]struct {
 		fake   fake
@@ -94,9 +109,9 @@ func TestCheck(t *testing.T) {
 		"no relation, the owner":    {fake{memberErr: none, owners: true, created: 3}, true, nil, all, 1, 1},
 		"no relation, another":      {fake{memberErr: none, created: 3}, false, nil, all, 1, 1},
 		"another request was first": {fake{memberErr: none, owners: true}, true, nil, all, 0, 0},
-		"no object":                 {fake{memberErr: none, relateErr: repository.ErrNoObject}, true, nil, all[:2], 0, 0},
-		"not written, the owner":    {fake{memberErr: none, owners: true, relateErr: down}, true, nil, all, 0, 1},
-		"not written, another":      {fake{memberErr: none, relateErr: down}, false, nil, all, 0, 1},
+		"no object":                 {fake{memberErr: none, ownerErr: repository.ErrNotFound}, true, nil, all[:2], 0, 0},
+		"not written, the owner":    {fake{memberErr: none, owners: true, createErr: down}, true, nil, all, 0, 1},
+		"not written, another":      {fake{memberErr: none, createErr: down}, false, nil, all, 0, 1},
 		"the owner not read":        {fake{memberErr: none, ownersErr: down}, false, down, all, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -129,7 +144,7 @@ func TestCheckTriesOnceInAWhile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			log := logged(t)
 			now := time.Now()
-			f := &fake{memberErr: repository.ErrNoRelation, owners: true, relateErr: c.err, created: c.created}
+			f := &fake{memberErr: repository.ErrNotFound, owners: true, createErr: c.err, created: c.created}
 			ctl := New(Params{Repository: f, Now: func() time.Time { return now }, Count: func(context.Context, addon.Count) {}})
 			r := entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}
 			for _, after := range []time.Duration{0, time.Second, retryAfter - 2*time.Second, time.Second} {
@@ -156,13 +171,13 @@ func TestCheckTriesOnceInAWhile(t *testing.T) {
 // is over.
 type slow struct{ fake }
 
-func (s *slow) RelateOwners(ctx context.Context, _ model.ObjectType, _ int64) (int64, error) {
+func (s *slow) CreateRelation(ctx context.Context, _ model.ObjectType, _ int64, _ int) (int64, error) {
 	<-ctx.Done()
 	return 0, ctx.Err()
 }
 
-func (s *slow) IsOwners(ctx context.Context, _ int64, _ model.ObjectType, _ int64) (bool, error) {
-	return true, ctx.Err()
+func (s *slow) CountOwned(ctx context.Context, _ int64, _ model.ObjectType, _ int64) (int64, error) {
+	return 1, ctx.Err()
 }
 
 // The owner is answered in time while nothing can be written.
@@ -173,7 +188,7 @@ func TestCheckOnALockedDatabase(t *testing.T) {
 	t.Cleanup(func() { relateFor = was })
 	asked, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ctl := New(Params{Repository: &slow{fake{memberErr: repository.ErrNoRelation}}, Now: time.Now})
+	ctl := New(Params{Repository: &slow{fake{memberErr: repository.ErrNotFound}}, Now: time.Now})
 	if ok, err := ctl.Check(asked, entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}); !ok || err != nil {
 		t.Errorf("%v, %v", ok, err)
 	}
@@ -197,32 +212,65 @@ func TestCheckOfAnUnknownType(t *testing.T) {
 	}
 }
 
+// started is a server's objects and relations as a start finds them: related
+// objects with their relation, unrelated ones without, and stray relations
+// whose object is gone.
+func started(related, unrelated, stray int) *memory {
+	m := newMemory()
+	m.orgs[7], m.fills = 70, 1
+	id := int64(100)
+	for range related {
+		m.owners[key{model.ObjectWorkspace, id}], m.relations[key{model.ObjectWorkspace, id}] = 7, 70
+		id++
+	}
+	for range unrelated {
+		m.owners[key{model.ObjectWorkspace, id}] = 7
+		id++
+	}
+	for range stray {
+		m.relations[key{model.ObjectPano, id}] = 70
+		id++
+	}
+	return m
+}
+
 // A mismatch, or a failure, stops the first start alone: a later one says so in
 // one line, with the counts and what to do, and goes on.
 func TestCatchUp(t *testing.T) {
-	good := model.Counts{Objects: 5, Related: 5, Created: 2, Deleted: 1}
-	short := model.Counts{Objects: 5, Related: 4, Created: 2, Deleted: 1}
-	firstShort := short
-	firstShort.First = true
+	// One of five that the database drops: it is left without.
+	short := func(first bool) *memory {
+		m := started(2, 3, 1)
+		m.dropped = func(k key) bool { return k.id == 104 }
+		if first {
+			m.fills = 0
+		}
+		return m
+	}
+	failing := func(method string) *memory {
+		m := started(1, 0, 0)
+		m.fail[method] = down
+		return m
+	}
 	over, cancel := context.WithCancel(ctx)
 	cancel()
 	for name, c := range map[string]struct {
 		ctx   context.Context
-		fake  fake
+		repo  *memory
 		stops error
+		cause error
 		log   []string
 	}{
-		"all have one":            {ctx, fake{counts: good}, nil, []string{`"level":"info"`, `"objects":5,"relations":5,"created":2,"deleted":1`}},
-		"the first":               {ctx, fake{counts: firstShort, countErr: repository.ErrCounts}, ErrCatchUp, nil},
-		"a later one":             {ctx, fake{counts: short, countErr: repository.ErrCounts}, nil, []string{`"level":"error"`, `"objects":5,"relations":4,"created":2,"deleted":1`, "look for a trigger", "the server goes on"}},
-		"a later one, not run":    {ctx, fake{countErr: down}, nil, []string{`"level":"error"`, `"error":"down"`}},
-		"not known whether first": {ctx, fake{countErr: repository.ErrFillUnread}, repository.ErrFillUnread, nil},
-		"the server is told stop": {over, fake{countErr: down}, context.Canceled, nil},
+		"all have one":            {ctx, started(3, 2, 1), nil, nil, []string{`"level":"info"`, `"objects":5,"relations":5,"created":2,"deleted":1`}},
+		"the first":               {ctx, short(true), ErrCatchUp, ErrCounts, nil},
+		"a later one":             {ctx, short(false), nil, nil, []string{`"level":"error"`, `"objects":5,"relations":4,"created":2,"deleted":1`, "look for a trigger", "the server goes on"}},
+		"a later one, not run":    {ctx, failing("CountObjects"), nil, nil, []string{`"level":"error"`, `"error":"down"`}},
+		"not known whether first": {ctx, failing("CountFills"), ErrFillUnread, down, nil},
+		"the server is told stop": {over, failing("CountObjects"), context.Canceled, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			log := logged(t)
-			err := New(Params{Repository: &c.fake}).CatchUp(c.ctx)
-			if !errors.Is(err, c.stops) || c.stops == ErrCatchUp && !errors.Is(err, c.fake.countErr) {
+			err := New(Params{Repository: c.repo}).CatchUp(c.ctx)
+			if !errors.Is(err, c.stops) || c.cause != nil && !errors.Is(err, c.cause) {
 				t.Errorf("err = %v", err)
 			}
 			if c.stops == ErrCatchUp && !strings.Contains(err.Error(), "turn the add-on off") {

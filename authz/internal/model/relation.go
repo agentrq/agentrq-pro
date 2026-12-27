@@ -45,12 +45,10 @@ type Fill struct {
 	CreatedAt time.Time `gorm:"not null"`
 }
 
-// Counts are the objects a CatchUp of the repository's compared, those with a
-// relation, and the relations it Created and Deleted.
+// Counts are the objects of a type whose owner has a Personal organization,
+// and those of them with a relation that counts.
 type Counts struct {
-	Objects, Related, Created, Deleted int64
-	// First is whether no CatchUp was ever completed before this one.
-	First bool
+	Objects, Related int64
 }
 
 // TableName is the fill's table.
