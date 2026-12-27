@@ -37,7 +37,7 @@ type (
 		// Ready runs once the first start is done: from then on an
 		// organization that comes has no plan.
 		Ready func()
-		Now        func() time.Time
+		Now   func() time.Time
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
