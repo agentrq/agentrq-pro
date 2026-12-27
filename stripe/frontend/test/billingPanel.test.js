@@ -29,7 +29,7 @@ describe('the Billing tab', () => {
   beforeEach(() => {
     asked = []
     went = ''
-    server = { 'GET ': none, 'GET /payment': { amount: 2675 }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'DELETE /change': {} }
+    server = { 'GET ': none, 'GET /payment': { amount: 2675 }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'POST /change/undo': {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
       const key = `${init.method} ${url.replace('/api/v1/billing', '')}`
       asked.push(init.body ? [key, JSON.parse(init.body)] : [key])
@@ -147,6 +147,10 @@ describe('the Billing tab', () => {
     expect(text('billing-offer')[0]).toContain('$200')
     expect(text('billing-offer')[0]).not.toMatch(/off|More agents/)
     app.unmount()
+    // No more than what it brings is sold.
+    await open({ ...none, offers: [{ ...pro, agentsMost: 10 }] })
+    expect(text('billing-offer')[0]).not.toContain('More agents')
+    app.unmount()
     await open({ ...none, offers: [{ ...pro, seatYear: 0 }] })
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0)
     expect(text('billing-offer')[0]).not.toContain('a year')
@@ -261,13 +265,13 @@ describe('the Billing tab', () => {
       expect(one('billing-offer')).toBeUndefined()
       server['GET '] = active
       await click('billing-take-back')
-      expect(calls('DELETE /change')).toHaveLength(1)
+      expect(calls('POST /change/undo')).toEqual([['POST /change/undo', { from: at, planId: 2, period: 'month', seats: 1, extraAgents: 1 }]])
       expect(text('billing-news')).toEqual(['Taken back. Everything stays as it is.'])
       expect(one('billing-next')).toBeUndefined()
     })
 
     it('shows what they have when there is nothing to take back any more', async () => {
-      server['DELETE /change'] = says(409, 'No change is waiting any more.')
+      server['POST /change/undo'] = says(409, 'No change is waiting any more.')
       await open({ ...active, next: planned })
       server['POST /refresh'] = { ...active, extraAgents: 1 }
       await click('billing-take-back')
@@ -441,7 +445,60 @@ describe('the Billing tab', () => {
       await open({ ...active, pendingUntil: at })
       expect(text('billing-notice')[0]).toContain('waits for its payment')
       await click('billing-take-back')
-      expect(calls('DELETE /change')).toHaveLength(1)
+      expect(calls('POST /change/undo')).toEqual([['POST /change/undo', { pendingUntil: at }]])
+    })
+
+    it('may have been taken back when no clear answer comes, and is looked at again', async () => {
+      server['POST /change/undo'] = new TypeError('Failed to fetch')
+      await open({ ...active, next: planned })
+      server['POST /refresh'] = says(424)
+      await click('billing-take-back')
+      expect(text('billing-error')[0]).toContain('may have been taken back, or not')
+      expect(text('billing-stale')[0]).toContain('may have been taken back, or not')
+      server['POST /change/undo'] = says(500, 'internal server error')
+      server['POST /refresh'] = active
+      await click('billing-take-back')
+      expect(text('billing-error')[0]).toContain('may have been taken back, or not')
+      expect(one('billing-next')).toBeUndefined()
+      expect(one('billing-offer')).toBeTruthy()
+    })
+
+    it('is not offered while another is being made, in any window', async () => {
+      await open({ ...active, changing: true, next: planned })
+      expect(text('billing-stale')[0]).toContain('A change is still being made.')
+      expect([one('billing-offer'), document.getElementById('billing-extra'), one('billing-take-back').disabled]).toEqual([undefined, null, true])
+      server['GET '] = active
+      await click('billing-look')
+      expect(one('billing-stale')).toBeUndefined()
+      expect(one('billing-offer')).toBeTruthy()
+    })
+
+    it('stays unsure until Stripe has answered, also for who went to its page meanwhile', async () => {
+      server['POST /change'] = new TypeError('Failed to fetch')
+      await open(active)
+      await type('7')
+      await save()
+      server['POST /refresh'] = says(424)
+      await click('billing-change-confirm')
+      await click('billing-change-cancel')
+      await click('billing-portal')
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      await settled()
+      expect(text('billing-stale')[0]).toContain('may have been made, and paid')
+      expect(one('billing-offer')).toBeUndefined()
+    })
+
+    it('is not overwritten by an older answer of Stripe', async () => {
+      const older = [], real = fetch.getMockImplementation()
+      fetch.mockImplementation((url, init) => (url.endsWith('/refresh') && older.length < 1 ? new Promise((resolve) => { older.push(() => resolve({ ok: true, status: 200, json: async () => active })) }) : real(url, init)))
+      await open(active)
+      await type('7')
+      await save()
+      server['POST /refresh'] = { ...active, extraAgents: 7 }
+      await click('billing-change-confirm')
+      older[0]()
+      await settled()
+      expect(document.getElementById('billing-extra').value).toBe('7')
     })
   })
 
@@ -458,6 +515,23 @@ describe('the Billing tab', () => {
       await settled()
       expect(one('billing-take').disabled).toBe(false)
       expect(calls('POST /refresh')).toHaveLength(1)
+    })
+
+    it('is seen to again when the window is, as in the desktop app, which stays', async () => {
+      await open(active)
+      window.dispatchEvent(new Event('focus'))
+      await settled()
+      expect(calls('POST /refresh')).toHaveLength(1)
+      await click('billing-portal')
+      expect(one('billing-portal').disabled).toBe(true)
+      server['POST /refresh'] = { ...active, endsAt: at }
+      window.dispatchEvent(new Event('focus'))
+      await settled()
+      expect(one('billing-portal').disabled).toBe(false)
+      expect(page.textContent).toContain('Cancelled. It works until')
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      await settled()
+      expect(calls('POST /refresh')).toHaveLength(2)
     })
 
     it('takes nobody away who went elsewhere meanwhile', async () => {
@@ -480,7 +554,7 @@ describe('the Billing tab', () => {
       expect(text('billing-news')[0]).toContain('confirming your subscription')
       expect(one('billing-offer')).toBeUndefined()
       await vi.advanceTimersByTimeAsync(5000)
-      expect(text('billing-news')).toEqual(['Your trial has begun. You can cancel until January 27, 2027 without paying.'])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Your trial has begun. You can cancel until January 27, 2027 at \d+:\d\d.* without paying\.$/)])
       expect(calls('POST /refresh')).toHaveLength(3)
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
     })
@@ -517,7 +591,16 @@ describe('the Billing tab', () => {
       expect(text('billing-news')).toEqual(['Nothing was charged.'])
       expect(Element.prototype.scrollIntoView.mock.contexts).toEqual([one('billing-news')])
       app.unmount()
+      // Paid in another window meanwhile, or nobody knows.
+      for (const now of [active, says(424)]) {
+        at_('/settings?checkout=back')
+        server['POST /refresh'] = now
+        await open({ ...none, hasCustomer: true })
+        expect(one('billing-news')).toBeUndefined()
+        app.unmount()
+      }
       at_('/settings?checkout=back')
+      server['POST /refresh'] = undefined
       await open(active)
       expect(one('billing-news')).toBeUndefined()
       app.unmount()

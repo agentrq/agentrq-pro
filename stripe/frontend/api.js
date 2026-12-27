@@ -20,8 +20,13 @@ async function ask(path, method, body, fallback) {
 const FAILED = 'That did not work. Try again.'
 const UNSURE = 'No clear answer came. The change may have been made, and paid: look at your plan before you try again.'
 
-// Whether the server refused, which is the one clear answer to a change that
-// was not made.
+const UNDONE = 'No clear answer came. The change may have been taken back, or not: look at your plan.'
+
+// The browser's own words for a lost connection say nothing of what is done.
+const settle = (path, body, unsure) => ask(path, 'POST', body, unsure).catch((e) => { throw e.status ? e : new Error(unsure) })
+
+// Whether the server refused, which is the one clear answer to something
+// that was not done.
 export const refused = (e) => e.status >= 400 && e.status < 500 && e.status !== 424
 
 export const fetchBilling = () => ask('', 'GET', null, 'Your plan could not be loaded.')
@@ -42,11 +47,8 @@ export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then(
 // What a change { planId, period, extraAgents } costs, and the change itself at
 // that price: { payUrl } is Stripe's page where the payment did not go through.
 export const quoteChange = (change) => ask('/quote', 'POST', change, FAILED)
-export const makeChange = (change, quote) => ask('/change', 'POST', { ...change, quote }, UNSURE).catch((e) => {
-  // The browser's own words for a lost connection say nothing of it.
-  throw e.status ? e : new Error(UNSURE)
-})
+export const makeChange = (change, quote) => settle('/change', { ...change, quote }, UNSURE)
 
-// Has a change that is still to come, or that waits for its payment, not be
-// made.
-export const takeBack = () => ask('/change', 'DELETE', null, FAILED)
+// Has the change that is shown (waitingOf), which is still to come or waits for
+// its payment, not be made. Another one by then is left alone.
+export const takeBack = (shown) => settle('/change/undo', shown, UNDONE)

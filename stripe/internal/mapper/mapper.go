@@ -40,6 +40,14 @@ func StatusToEntity(s model.Status) entity.Status {
 	return entity.StatusUnknown
 }
 
+// unixToEntity is a time stored in seconds, 0 for none.
+func unixToEntity(s int64) time.Time {
+	if s == 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0)
+}
+
 func timeToEntity(t *time.Time) time.Time {
 	if t == nil {
 		return time.Time{}
@@ -62,7 +70,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
-		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, PendingUntil: timeToEntity(m.PendingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID
