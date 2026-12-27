@@ -28,6 +28,31 @@ type (
 		// CreatePlan stores p, unless its id is taken, and is whether it did.
 		// Another transaction that is adding it is waited for.
 		CreatePlan(ctx context.Context, p model.Plan) (bool, error)
+		// LastPlanID is the highest id a plan has or had; 0 for none.
+		LastPlanID(ctx context.Context) (int16, error)
+		// ListPlans are all of them in their order, also the deleted.
+		ListPlans(ctx context.Context) ([]model.Plan, error)
+		// GetPlan is the plan id; ErrNotFound for none.
+		GetPlan(ctx context.Context, id int16) (model.Plan, error)
+		// HoldPlan keeps other transactions that hold the plan id waiting until
+		// this one ends.
+		HoldPlan(ctx context.Context, id int16) error
+		// SavePlan writes what an admin can change of p, if nobody saved the
+		// plan since p was read, and is whether it did.
+		SavePlan(ctx context.Context, p model.Plan) (bool, error)
+		// ListPlanCounts are how many organizations stand at one of statuses,
+		// by plan. CountOfPlan is how many have the plan id at any.
+		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
+		CountOfPlan(ctx context.Context, id int16) (int64, error)
+
+		// CreateProducts stores those of rows whose plan and item have none in
+		// their account, and ListProducts are a plan's in account.
+		CreateProducts(ctx context.Context, rows []model.Product) error
+		ListProducts(ctx context.Context, account string, planID int16) ([]model.Product, error)
+		// SavePrice stores p, or when it was offered last if it is there.
+		// ListPricesOfPlan are a plan's in account, those offered last first.
+		SavePrice(ctx context.Context, p model.Price) error
+		ListPricesOfPlan(ctx context.Context, account string, planID int16) ([]model.Price, error)
 		// ListPrices are the stored ones of ids.
 		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
 
@@ -91,6 +116,70 @@ func (r *repository) Transaction(ctx context.Context, steps func(Repository) err
 func (r *repository) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
 	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
 	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) LastPlanID(ctx context.Context) (id int16, err error) {
+	err = r.conn(ctx).Model(&model.Plan{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) ListPlans(ctx context.Context) (out []model.Plan, err error) {
+	err = r.conn(ctx).Order("position, id").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
+	var rows []model.Plan
+	err := r.conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Plan{}, err
+	}
+	return rows[0], nil
+}
+
+func (r *repository) HoldPlan(ctx context.Context, id int16) error {
+	// A write that changes nothing, as SQLite has no lock to ask for.
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", id).UpdateColumn("position", gorm.Expr("position")).Error
+}
+
+func (r *repository) SavePlan(ctx context.Context, p model.Plan) (bool, error) {
+	res := r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND revision = ?", p.ID, p.Revision).UpdateColumns(map[string]any{
+		"updated_at": p.UpdatedAt, "name": p.Name, "description": p.Description, "state": p.State, "position": p.Position, "trial_days": p.TrialDays,
+		"agents_included": p.AgentsIncluded, "agents_most": p.AgentsMost,
+		"seat_month": p.SeatMonth, "seat_year": p.SeatYear, "agent_month": p.AgentMonth, "agent_year": p.AgentYear, "revision": p.Revision + 1,
+	})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status) (out []model.PlanCount, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Select("plan_id, COUNT(1) AS organizations").Where("status IN ?", statuses).Group("plan_id").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ?", id).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CreateProducts(ctx context.Context, rows []model.Product) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+}
+
+func (r *repository) ListProducts(ctx context.Context, account string, planID int16) (out []model.Product, err error) {
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("item").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) SavePrice(ctx context.Context, p model.Price) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"offered_at"})}).Create(&p).Error
+}
+
+func (r *repository) ListPricesOfPlan(ctx context.Context, account string, planID int16) (out []model.Price, err error) {
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("offered_at DESC, id").Find(&out).Error
+	return out, err
 }
 
 func (r *repository) ListPrices(ctx context.Context, ids []string) (out []model.Price, err error) {

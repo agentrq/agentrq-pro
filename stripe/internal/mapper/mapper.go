@@ -107,13 +107,11 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	return out
 }
 
-var items = map[model.Item]entity.Item{model.ItemSeat: entity.ItemSeat, model.ItemAgent: entity.ItemAgent}
-
 // PricesToEntity are stored prices, by Stripe's id.
 func PricesToEntity(prices []model.Price) map[string]entity.Price {
 	out := make(map[string]entity.Price, len(prices))
 	for _, p := range prices {
-		out[p.ID] = entity.Price{ID: p.ID, PlanID: p.PlanID, Item: items[p.Item]}
+		out[p.ID] = PriceToEntity(p)
 	}
 	return out
 }
@@ -126,18 +124,4 @@ func NewToModel(ids []int64, status entity.Status, plan int16, at time.Time) []m
 		out[i] = model.Subscription{OrganizationID: id, CreatedAt: at, UpdatedAt: at, Status: StatusToModel(status), PlanID: plan}
 	}
 	return out
-}
-
-var (
-	planKinds  = map[entity.PlanKind]model.PlanKind{entity.PlanGiven: model.PlanGiven, entity.PlanSold: model.PlanSold}
-	planStates = map[entity.PlanState]model.PlanState{entity.PlanDraft: model.PlanDraft, entity.PlanOnSale: model.PlanOnSale, entity.PlanOffSale: model.PlanOffSale}
-)
-
-// PlanToModel is a new plan, made at the time at.
-func PlanToModel(p entity.Plan, at time.Time) model.Plan {
-	return model.Plan{
-		ID: p.ID, CreatedAt: at, UpdatedAt: at, Name: p.Name, Description: p.Description, Kind: planKinds[p.Kind], State: planStates[p.State],
-		Position: p.Position, TrialDays: p.TrialDays, AgentsIncluded: p.AgentsIncluded, AgentsMost: p.AgentsMost,
-		SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear,
-	}
 }

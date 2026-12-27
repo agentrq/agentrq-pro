@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** So far it reads subscriptions. Nobody can subscribe yet, no organization is closed, and Stripe's webhooks have no address on the server.
+**It is not finished.** So far it reads subscriptions and keeps the plans, over the admins' API and without a page. Nobody can subscribe yet, no organization is closed, and Stripe's webhooks have no address on the server.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 
@@ -15,7 +15,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    | Variable | What it is |
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
-   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs to read Subscriptions, and to write Products and Prices. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
@@ -34,8 +34,25 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
+## Plans
+
+An admin makes the plans here, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again.
+
+| State | Who has it |
+|---|---|
+| Draft | Nobody. It is not in Stripe. |
+| On sale | Whoever subscribes. Saving it makes its product and its prices in Stripe. |
+| Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
+
+- **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
+- **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
+- **A plan can be deleted** as long as no organization has it, or had it last. Take it off sale otherwise. Free cannot be deleted.
+- **Products are in the tax category "Software as a service, business use"**, and tax comes on top of the prices, which are in US dollars.
+
+Every change is in the audit log, with what it was before.
+
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 
-**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are.
+**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
 
 Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.

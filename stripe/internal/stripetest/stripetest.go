@@ -11,10 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +45,17 @@ type (
 		Live, Foreign bool
 	}
 
+	// Product and Price are what it was asked to make.
+	Product struct {
+		Name, Description, Unit, TaxCode string
+		Archived                         bool
+	}
+	Price struct {
+		ID, Key, Product, Interval, Currency, Tax string
+		Amount                                    int64
+		Archived                                  bool
+	}
+
 	// Stripe is a pretend one.
 	Stripe struct {
 		// URL is its address.
@@ -53,12 +66,30 @@ type (
 		status int
 		asked  int
 		before func()
+
+		products map[string]Product
+		prices   []Price
+		breaks   []breaking
+		// said is what a POST with an idempotency key was answered.
+		said map[string]said
+	}
+
+	said struct {
+		status int
+		body   []byte
+	}
+
+	// breaking is a request that goes wrong, once.
+	breaking struct {
+		path   string
+		status int
+		done   bool
 	}
 )
 
 // New is a Stripe with nobody in it, until t ends.
 func New(t testing.TB) *Stripe {
-	s := &Stripe{held: map[string][]Subscription{}}
+	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -79,6 +110,39 @@ func (s *Stripe) Fail(status int) {
 	s.status = status
 }
 
+// Break has the next POST to a path that begins with path answered with status,
+// once: before anything is done, or with done after it was, as when only the
+// answer is lost.
+func (s *Stripe) Break(path string, status int, done bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.breaks = append(s.breaks, breaking{path, status, done})
+}
+
+// Products are those made, by id, and Prices those made, the first first.
+func (s *Stripe) Products() map[string]Product {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.products)
+}
+
+func (s *Stripe) Prices() []Price {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.prices)
+}
+
+// Edit has somebody change the price id, as in Stripe's dashboard.
+func (s *Stripe) Edit(id string, change func(*Price)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.prices {
+		if s.prices[i].ID == id {
+			change(&s.prices[i])
+		}
+	}
+}
+
 // BeforeAnswer runs f once, after the next answer is made up and before it is
 // sent: it is late then, and says what was so before f.
 func (s *Stripe) BeforeAnswer(f func()) {
@@ -94,7 +158,8 @@ func (s *Stripe) Asked() int {
 	return s.asked
 }
 
-// ServeHTTP answers the list of a customer's subscriptions.
+// ServeHTTP answers what the add-on asks: the list of a customer's
+// subscriptions, and to make products and prices.
 func (s *Stripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status, body := s.answer(r)
 	s.mu.Lock()
@@ -114,16 +179,32 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked++
-	wrong := func(status int, code string) (int, []byte) {
-		return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s"}}`, code, Key)
+	if s.status != 0 {
+		return wrong(s.status, "pretend_failure")
+	}
+	if r.Header.Get("Authorization") != "Bearer "+Key {
+		return wrong(http.StatusBadRequest, "not_pretended")
+	}
+	if r.Method == http.MethodPost {
+		// A key that comes again gets the first answer, an error too.
+		key := r.Header.Get("Idempotency-Key")
+		if was, again := s.said[key]; again {
+			return was.status, was.body
+		}
+		status, body := s.post(r)
+		if key != "" {
+			s.said[key] = said{status, body}
+		}
+		return status, body
+	}
+	if r.URL.Path == "/v1/prices" {
+		return s.pricesByKey(r.URL.Query().Get("lookup_keys[0]"))
+	}
+	if r.URL.Path != "/v1/subscriptions" || r.URL.Query().Get("status") != "all" {
+		return wrong(http.StatusBadRequest, "not_pretended")
 	}
 	subs, there := s.held[r.URL.Query().Get("customer")]
-	switch {
-	case s.status != 0:
-		return wrong(s.status, "pretend_failure")
-	case r.Header.Get("Authorization") != "Bearer "+Key, r.URL.Path != "/v1/subscriptions", r.URL.Query().Get("status") != "all":
-		return wrong(http.StatusBadRequest, "not_pretended")
-	case !there:
+	if !there {
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
 	if after := r.URL.Query().Get("starting_after"); after != "" {
@@ -140,6 +221,104 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": more})
 	return http.StatusOK, body
+}
+
+// post does a POST, unless it is to go wrong.
+func (s *Stripe) post(r *http.Request) (int, []byte) {
+	for i, b := range s.breaks {
+		if strings.HasPrefix(r.URL.Path, b.path) {
+			s.breaks = slices.Delete(s.breaks, i, i+1)
+			if b.done {
+				s.make(r)
+			}
+			return wrong(b.status, "pretend_failure")
+		}
+	}
+	return s.make(r)
+}
+
+func wrong(status int, code string) (int, []byte) {
+	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s"}}`, code, Key)
+}
+
+func (s *Stripe) pricesByKey(key string) (int, []byte) {
+	list := []map[string]any{}
+	for _, p := range s.prices {
+		if p.Key == key {
+			list = append(list, map[string]any{
+				"object": "price", "id": p.ID, "active": !p.Archived, "product": p.Product, "unit_amount": p.Amount, "currency": p.Currency, "tax_behavior": p.Tax,
+				"billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
+			})
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"object": "list", "data": list})
+	return http.StatusOK, body
+}
+
+// make does a POST: it adds or changes a product, or adds a price.
+func (s *Stripe) make(r *http.Request) (int, []byte) {
+	_ = r.ParseForm()
+	id, one := strings.CutPrefix(r.URL.Path, "/v1/products/")
+	product, there := s.products[id]
+	switch {
+	case one && !there:
+		return wrong(http.StatusNotFound, "resource_missing")
+	case one:
+		change(r, "name", &product.Name)
+		change(r, "description", &product.Description)
+		change(r, "unit_label", &product.Unit)
+		change(r, "tax_code", &product.TaxCode)
+		product.Archived = r.Form.Get("active") == "false"
+	case r.URL.Path == "/v1/products":
+		if id = r.Form.Get("id"); s.products[id].Name != "" {
+			return wrong(http.StatusBadRequest, "resource_already_exists")
+		}
+		if r.Form.Has("description") && r.Form.Get("description") == "" {
+			return wrong(http.StatusBadRequest, "parameter_invalid_empty")
+		}
+		product = Product{Name: r.Form.Get("name"), Description: r.Form.Get("description"), Unit: r.Form.Get("unit_label"), TaxCode: r.Form.Get("tax_code")}
+	case r.URL.Path == "/v1/prices":
+		return s.price(r)
+	case strings.HasPrefix(r.URL.Path, "/v1/prices/"):
+		return s.changePrice(strings.TrimPrefix(r.URL.Path, "/v1/prices/"), r.Form.Get("active") == "false")
+	default:
+		return wrong(http.StatusBadRequest, "not_pretended")
+	}
+	s.products[id] = product
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"product","id":%q}`, id)
+}
+
+func change(r *http.Request, field string, value *string) {
+	if r.Form.Has(field) {
+		*value = r.Form.Get(field)
+	}
+}
+
+func (s *Stripe) price(r *http.Request) (int, []byte) {
+	p := Price{
+		ID: fmt.Sprintf("price_%d", len(s.prices)+1), Key: r.Form.Get("lookup_key"), Product: r.Form.Get("product"),
+		Interval: r.Form.Get("recurring[interval]"), Currency: r.Form.Get("currency"), Tax: r.Form.Get("tax_behavior"),
+	}
+	p.Amount, _ = strconv.ParseInt(r.Form.Get("unit_amount"), 10, 64)
+	holds := slices.IndexFunc(s.prices, func(o Price) bool { return o.Key == p.Key })
+	moves := r.Form.Get("transfer_lookup_key") == "true"
+	if _, there := s.products[p.Product]; !there || holds >= 0 && !moves {
+		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	if holds >= 0 {
+		s.prices[holds].Key = ""
+	}
+	s.prices = append(s.prices, p)
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, p.ID)
+}
+
+func (s *Stripe) changePrice(id string, archived bool) (int, []byte) {
+	i := slices.IndexFunc(s.prices, func(p Price) bool { return p.ID == id })
+	if i < 0 {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	s.prices[i].Archived = archived
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, id)
 }
 
 func (s Subscription) json() map[string]any {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -135,6 +136,74 @@ func TestWhoHasARow(t *testing.T) {
 			s := start(t, config, true, stripetest.Key)
 			wants(s, map[int64]model.Status{ada: 0, eve: 0, dan: 0})
 		})
+	})
+}
+
+// toStripe lets requests to the pretend Stripe out, which the test's server
+// keeps from every host it does not know.
+type toStripe struct {
+	host   string
+	others http.RoundTripper
+}
+
+func (r toStripe) RoundTrip(rq *http.Request) (*http.Response, error) {
+	if rq.URL.Host == r.host {
+		return new(http.Transport).RoundTrip(rq)
+	}
+	return r.others.RoundTrip(rq)
+}
+
+// An admin puts Pro on sale: it is made in Stripe once, and stays so when the
+// server starts again.
+func TestPlansOfAnAdmin(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	others := http.DefaultTransport
+	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
+	t.Cleanup(func() { stripeURL, http.DefaultTransport = "", others })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		had := len(pretend.Prices())
+		read := func(s *servertest.Server) map[string]any {
+			t.Helper()
+			var got struct{ Plans []map[string]any }
+			status, body := s.CallAdmin("GET", "/addons/stripe/plans", "")
+			if must(t, json.Unmarshal([]byte(body), &got)); status != 200 || len(got.Plans) != 2 {
+				t.Fatalf("%d %s", status, body)
+			}
+			return got.Plans[1]
+		}
+		s := start(t, config, true, stripetest.Key)
+		s.AddUser(ada, "Ada")
+		if status, body := s.Call(ada, "GET", "/addons/stripe/plans", ""); status == 200 {
+			t.Errorf("who is no admin reads them: %s", body)
+		}
+		pro := read(s)
+		if pro["state"] != "draft" || pro["seatMonth"] != 2000.0 {
+			t.Errorf("the first Pro is %v", pro)
+		}
+		pro["state"] = "onSale"
+		body, err := json.Marshal(pro)
+		must(t, err)
+		if status, got := s.CallAdmin("PUT", "/addons/stripe/plans/2", string(body)); status != 200 {
+			t.Fatalf("%d %s", status, got)
+		}
+		// Read before the last save.
+		if status, got := s.CallAdmin("PUT", "/addons/stripe/plans/2", string(body)); status != 409 {
+			t.Errorf("an older one: %d %s", status, got)
+		}
+		s = start(t, config, true, stripetest.Key)
+		pro = read(s)
+		if pro["state"] != "onSale" {
+			t.Errorf("after a restart: %v", pro)
+		}
+		body, err = json.Marshal(pro)
+		must(t, err)
+		if status, got := s.CallAdmin("PUT", "/addons/stripe/plans/2", string(body)); status != 200 {
+			t.Errorf("%d %s", status, got)
+		}
+		if n := len(pretend.Prices()) - had; n != 4 {
+			t.Errorf("%d prices were made", n)
+		}
 	})
 }
 

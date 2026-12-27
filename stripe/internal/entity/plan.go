@@ -23,7 +23,25 @@ const (
 	PlanOnSale
 	// PlanOffSale is one that nobody new gets, and who has it keeps.
 	PlanOffSale
+	// PlanDeleted is one that an admin deleted. It stays, so that its id is
+	// never given to another and who bought it a moment before keeps it.
+	PlanDeleted
 )
+
+// String is s in words, for the log.
+func (s PlanState) String() string {
+	switch s {
+	case PlanDraft:
+		return "draft"
+	case PlanOnSale:
+		return "on sale"
+	case PlanOffSale:
+		return "not on sale"
+	case PlanDeleted:
+		return "deleted"
+	}
+	return "unknown"
+}
 
 const (
 	// PlanNone is no plan. The Limits add-on has the system's default there.
@@ -51,6 +69,39 @@ type Plan struct {
 	// What a person and an extra agent cost for a month and for a year, in
 	// cents of a US dollar; 0 for one that is not offered.
 	SeatMonth, SeatYear, AgentMonth, AgentYear int64
+	// Revision counts what was saved: a change is made to the one it was
+	// read at.
+	Revision int64
+}
+
+// Price is what item costs for period, in cents; 0 for not offered.
+func (p Plan) Price(item Item, period Period) int64 {
+	switch {
+	case item == ItemSeat && period == PeriodMonth:
+		return p.SeatMonth
+	case item == ItemSeat:
+		return p.SeatYear
+	case period == PeriodMonth:
+		return p.AgentMonth
+	}
+	return p.AgentYear
+}
+
+// Plans are what an admin sees of them.
+type Plans struct {
+	Plans []PlanInUse
+	// Undecided is how many organizations no admin has decided on.
+	Undecided int64
+}
+
+// PlanInUse is a plan with how many organizations are on it.
+type PlanInUse struct {
+	Plan
+	Organizations int64
+	// Missing is one on sale that cannot be bought: the account in Stripe that
+	// is asked now lacks a product or a price of it, as after a change of the
+	// account. Saving the plan makes them.
+	Missing bool
 }
 
 // Item is what a price is paid for.
@@ -61,10 +112,36 @@ const (
 	ItemAgent
 )
 
+// Period is how often a price is paid.
+type Period uint8
+
+const (
+	PeriodMonth Period = iota + 1
+	PeriodYear
+)
+
+// Product is what Stripe calls that which a price is for: a plan has one for
+// its people and one for its extra agents.
+type Product struct {
+	// ID is made here, not by Stripe, and stored before Stripe is asked: a
+	// save that broke off finds what it made.
+	ID     string
+	PlanID int16
+	Item   Item
+}
+
 // Price is a price that was made in Stripe for a plan.
 type Price struct {
 	// ID is Stripe's.
 	ID     string
 	PlanID int16
 	Item   Item
+	Period Period
+	// Amount is in cents.
+	Amount int64
 }
+
+// WrongError is a field of a plan that cannot be saved so.
+type WrongError struct{ Field, Text string }
+
+func (e WrongError) Error() string { return e.Text }

@@ -1,0 +1,56 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package view is the Stripe add-on's part of the API.
+package view
+
+type (
+	// Plan is a plan as an admin reads and writes it. Prices are in cents of
+	// a US dollar, 0 for one that is not offered.
+	Plan struct {
+		ID          int16  `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		// State is "draft", "onSale" or "offSale", and "given" for Free.
+		State     string `json:"state"`
+		Position  int    `json:"position"`
+		TrialDays int    `json:"trialDays"`
+		// AgentsIncluded are those each person brings, and AgentsMost how many
+		// each may have with the extra ones.
+		AgentsIncluded int64 `json:"agentsIncluded"`
+		AgentsMost     int64 `json:"agentsMost"`
+		SeatMonth      int64 `json:"seatMonth"`
+		SeatYear       int64 `json:"seatYear"`
+		AgentMonth     int64 `json:"agentMonth"`
+		AgentYear      int64 `json:"agentYear"`
+		// Revision is sent back with a change, so it is made to what was read.
+		Revision int64 `json:"revision"`
+		// Organizations is how many are on it. It is not read.
+		Organizations int64 `json:"organizations"`
+		// Missing is a plan on sale that has to be saved once more before it
+		// can be bought, as after a change of the Stripe account. It is not
+		// read.
+		Missing bool `json:"missing"`
+	}
+
+	// PlansResponse is every plan, and how many organizations no admin has
+	// decided on.
+	PlansResponse struct {
+		Plans     []Plan `json:"plans"`
+		Undecided int64  `json:"undecided"`
+	}
+
+	// Error is why a request was not done.
+	Error struct {
+		Message string `json:"message"`
+		Code    int    `json:"code"`
+	}
+
+	// ErrorResponse is the answer to one that was not done. Field is the
+	// plan's field that is wrong, if one is.
+	ErrorResponse struct {
+		Error Error  `json:"error"`
+		Field string `json:"field,omitempty"`
+	}
+)

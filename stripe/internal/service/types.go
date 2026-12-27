@@ -41,6 +41,24 @@ type Item struct {
 	Quantity int64
 }
 
+// Product is what prices are for.
+type Product struct {
+	// ID is chosen by who asks, so that a product is made once.
+	ID string
+	// Name and Description are on Stripe's pages and on the invoices.
+	Name, Description string
+	// Unit is what one of it is called there, as "agent".
+	Unit string
+}
+
+// Price is what one of a product costs, for a month or a year.
+type Price struct {
+	ProductID string
+	Yearly    bool
+	// Amount is in cents of a US dollar.
+	Amount int64
+}
+
 type err string
 
 func (e err) Error() string { return string(e) }
@@ -65,4 +83,6 @@ const (
 	ErrNoAccount err = "there is no id of the account"
 	// ErrNotAKey is a text that is no secret key of Stripe's.
 	ErrNotAKey err = "it is not a secret key"
+	// ErrRefused is a key that Stripe does not take, or not for this.
+	ErrRefused err = "Stripe refused the key"
 )

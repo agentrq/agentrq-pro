@@ -12,7 +12,7 @@ import (
 
 // No column names an account, so nothing here moves when root's id does.
 func TestEveryAccountColumnMoves(t *testing.T) {
-	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Price{}}, accountidtest.Columns{
+	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}}, accountidtest.Columns{
 		Others: map[string]string{
 			"addon_stripe_subscriptions.organization_id": "an organization",
 			"addon_stripe_subscriptions.stripe_account":  "Stripe's",
@@ -34,6 +34,10 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_plans.seat_year":               "a price",
 			"addon_stripe_plans.agent_month":             "a price",
 			"addon_stripe_plans.agent_year":              "a price",
+			"addon_stripe_plans.revision":                "a counter",
+			"addon_stripe_products.id":                   "a product's in Stripe",
+			"addon_stripe_products.stripe_account":       "Stripe's",
+			"addon_stripe_products.plan_id":              "a plan",
 			"addon_stripe_prices.id":                     "Stripe's",
 			"addon_stripe_prices.plan_id":                "a plan",
 			"addon_stripe_prices.amount":                 "a price",

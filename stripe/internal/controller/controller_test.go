@@ -6,6 +6,7 @@ package controller
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,18 +45,113 @@ func must(t testing.TB, errs ...error) {
 type broken struct {
 	repository.Repository
 	fails string
+	// spares is how many calls of it go well before.
+	spares *int
 	// overtaken is how many readings another one was saved before.
 	overtaken int
 	claimed   bool
 	// creates counts the calls of Create, whose first never fails.
 	creates int
+	// taken is a plan's id that somebody else took.
+	taken bool
+	// stale is a plan that somebody else saved since it was read.
+	stale bool
+	// moves has a plan be saved by somebody else after every look.
+	moves bool
+	looks int64
 }
 
 func (b *broken) fail(call string) error {
-	if b.fails == call {
-		return down
+	if b.fails != call {
+		return nil
 	}
-	return nil
+	if b.spares != nil && *b.spares > 0 {
+		*b.spares--
+		return nil
+	}
+	return down
+}
+
+func (b *broken) LastPlanID(ctx context.Context) (int16, error) {
+	if err := b.fail("LastPlanID"); err != nil {
+		return 0, err
+	}
+	return b.Repository.LastPlanID(ctx)
+}
+
+func (b *broken) ListPlans(ctx context.Context) ([]model.Plan, error) {
+	if err := b.fail("ListPlans"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPlans(ctx)
+}
+
+func (b *broken) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
+	if err := b.fail("GetPlan"); err != nil {
+		return model.Plan{}, err
+	}
+	row, err := b.Repository.GetPlan(ctx, id)
+	if b.moves {
+		row.Revision += b.looks
+		b.looks++
+	}
+	return row, err
+}
+
+func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {
+	if err := b.fail("ListPlanCounts"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPlanCounts(ctx, statuses)
+}
+
+func (b *broken) HoldPlan(ctx context.Context, id int16) error {
+	if err := b.fail("HoldPlan"); err != nil {
+		return err
+	}
+	return b.Repository.HoldPlan(ctx, id)
+}
+
+func (b *broken) SavePlan(ctx context.Context, p model.Plan) (bool, error) {
+	if b.stale {
+		return false, nil
+	}
+	return b.Repository.SavePlan(ctx, p)
+}
+
+func (b *broken) CountOfPlan(ctx context.Context, id int16) (int64, error) {
+	if err := b.fail("CountOfPlan"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountOfPlan(ctx, id)
+}
+
+func (b *broken) CreateProducts(ctx context.Context, rows []model.Product) error {
+	if err := b.fail("CreateProducts"); err != nil {
+		return err
+	}
+	return b.Repository.CreateProducts(ctx, rows)
+}
+
+func (b *broken) ListProducts(ctx context.Context, account string, id int16) ([]model.Product, error) {
+	if err := b.fail("ListProducts"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListProducts(ctx, account, id)
+}
+
+func (b *broken) SavePrice(ctx context.Context, p model.Price) error {
+	if err := b.fail("SavePrice"); err != nil {
+		return err
+	}
+	return b.Repository.SavePrice(ctx, p)
+}
+
+func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16) ([]model.Price, error) {
+	if err := b.fail("ListPricesOfPlan"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPricesOfPlan(ctx, account, id)
 }
 
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
@@ -69,6 +165,9 @@ func (b *broken) Transaction(ctx context.Context, steps func(repository.Reposito
 func (b *broken) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
 	if b.fails == "CreatePlan "+p.Name {
 		return false, down
+	}
+	if b.taken {
+		return false, nil
 	}
 	return b.Repository.CreatePlan(ctx, p)
 }
@@ -164,12 +263,12 @@ type world struct {
 
 func start(t *testing.T) *world {
 	t.Helper()
-	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Discard, TranslateError: true})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"), &gorm.Config{Logger: logger.Discard, TranslateError: true})
 	must(t, err)
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Price{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
@@ -177,7 +276,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
-		Repository: w.repo, Service: asked, Now: func() time.Time { return now },
+		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text,
 		Every: time.Hour, Grace: 5 * time.Second,
 	}).(*controller)
 	return w

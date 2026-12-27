@@ -19,7 +19,27 @@
   written at it in Stripe. A row there is never deleted while somebody may pay
   that price.
 - **A plan's id is never used again**: the Limits add-on keeps the plan's
-  limits under it, as a smallint, where 0 is no plan's.
+  limits under it, as a smallint, where 0 is no plan's. So a deleted plan's row
+  stays, as `PlanDeleted`.
+- **A product's id is ours, stored before Stripe is asked** (`products`), and a
+  price's lookup key is made of it, the period and the amount. That is what
+  makes a save that broke off safe to do again. Do not send an idempotency key
+  of ours instead: Stripe forgets it after a day, and until then repeats its
+  first answer, also when that was an error.
+- **Stripe is asked before the plan is saved, and outside a transaction**: a
+  plan on sale that is not in Stripe could not be bought, and SQLite would hold
+  up everybody while Stripe thinks. A save that then loses to another one has
+  Stripe hold the stored plan again (`putBack`).
+- **Every change of a plan holds Free's row** (`changePlans`): on Postgres two
+  admins could otherwise give two plans one name.
+- **A deleted plan is archived in Stripe after it is deleted here**, never
+  before: a plan that stays would be on sale here and off sale there.
+- **A price in the table is never changed**: a new amount is a new row, as who
+  bought at the old one is recognized by it. Of two for the same the one offered
+  last (`offered_at`) is sold.
+- **A save asks Stripe for every price of the plan, and compares it** (`fits`):
+  a lookup key can be moved to another price in the dashboard, and an archived
+  price keeps it. Do not trust the key, or our row, for what is charged.
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
@@ -44,7 +64,7 @@
   key does not know them says nothing of them.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
-  made (`plan.go`). The repository is storage with small steps, the service
+  made (`plan.go`), and what an admin may save (`plans.go`). The repository is storage with small steps, the service
   only asks Stripe, and the mapper only maps.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
