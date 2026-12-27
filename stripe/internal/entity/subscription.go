@@ -178,7 +178,7 @@ const (
 	// ErrNotTaken is a change that Stripe refused.
 	ErrNotTaken err = "Stripe did not accept this change. Nothing changed, and nothing was charged."
 	// ErrChanging is a change while another one is being made.
-	ErrChanging err = "This subscription is being changed right now. Look at it again in a minute."
+	ErrChanging err = "This subscription is still being changed. Look at it again in a few minutes."
 	// ErrEnding is a change of a subscription that was cancelled.
 	ErrEnding err = "The subscription is cancelled. Renew it first, under Card and invoices."
 	// ErrPlanned is a change while another waits.

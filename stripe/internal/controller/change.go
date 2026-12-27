@@ -242,7 +242,8 @@ func (c *controller) Quote(ctx context.Context, who entity.Buyer, ch entity.Chan
 
 // alone runs steps while nobody else changes the organization's subscription,
 // on any server: each change sends all that it is to have, by its own reading.
-func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) error) error {
+// After ErrUnclear the hold runs out by itself, as Stripe may still be at work.
+func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) error) (err error) {
 	now := c.Now()
 	until := now.Add(held)
 	is, err := c.Repository.HoldChange(ctx, organizationID, now, until)
@@ -256,6 +257,9 @@ func (c *controller) alone(ctx context.Context, organizationID int64, steps func
 		return entity.ErrChanging
 	}
 	defer func() {
+		if errors.Is(err, entity.ErrUnclear) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
 		defer cancel()
 		if err := c.Repository.EndHold(ctx, organizationID, until); err != nil {
