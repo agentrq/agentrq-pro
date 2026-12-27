@@ -244,7 +244,8 @@ Keep the state in an encrypted backend all the same.
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
-   **Sign-in** (called Authn before v0.9.0): tasks with it and without it must not run together. Deploy with
+   **Sign-in** (called Authn before v0.9.0): tasks with it and without it must
+   not run together. Deploy with
    `Rollout=stop-first`, turn it on on `/admin/config`, force a new deployment
    (`aws ecs update-service --cluster <cluster> --service <service>
    --force-new-deployment`; changing `Rollout` alone starts no new task), and
@@ -348,7 +349,8 @@ on its own, and everyone would get a new, empty account there. Update first
 with Sign-in off, wait until the service is steady, snapshot the database, then
 turn Sign-in on, as step 4 of [After the first deploy](#after-the-first-deploy)
 says. **Do that on a release from v0.5.0 to
-v0.6.1, before an image built on agentrq v0.31.0 or later** (there the page calls it Authn, as every release before v0.9.0 does): earlier ones have
+v0.6.1, before an image built on agentrq v0.31.0 or later** (there the page calls it Authn, as every release
+before v0.9.0 does): earlier ones have
 no Sign-in add-on, and from that one on only root can sign in while it is off.
 
 To go back to an older image after Sign-in is on, follow the order in the [upgrade
