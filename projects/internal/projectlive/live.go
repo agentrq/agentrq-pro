@@ -15,7 +15,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -25,7 +24,7 @@ const teamEventPrefix = "team."
 // Repo is what the publisher reads.
 type Repo interface {
 	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
-	ListUserTeams(ctx context.Context, userID int64) ([]projectrepo.TeamRow, error)
+	ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error)
 	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]projectmodel.Issue, error)
 	TaskIssue(ctx context.Context, taskID int64) (int64, error)
 }

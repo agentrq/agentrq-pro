@@ -42,22 +42,6 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
-// AddProjectLink mocks base method.
-func (m *MockRepository) AddProjectLink(arg0 context.Context, arg1 projectmodel.ProjectLink, arg2 int64, arg3 teammodel.PanoDocShare, arg4 teammodel.TeamManagementActivity, arg5 time.Time) (projectrepo.ProjectLinkRow, bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AddProjectLink", arg0, arg1, arg2, arg3, arg4, arg5)
-	ret0, _ := ret[0].(projectrepo.ProjectLinkRow)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// AddProjectLink indicates an expected call of AddProjectLink.
-func (mr *MockRepositoryMockRecorder) AddProjectLink(arg0, arg1, arg2, arg3, arg4, arg5 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddProjectLink", reflect.TypeOf((*MockRepository)(nil).AddProjectLink), arg0, arg1, arg2, arg3, arg4, arg5)
-}
-
 // AddProjectWorkspace mocks base method.
 func (m *MockRepository) AddProjectWorkspace(arg0 context.Context, arg1 projectmodel.ProjectWorkspace, arg2 int64) (projectrepo.ProjectWorkspaceRow, error) {
 	m.ctrl.T.Helper()
