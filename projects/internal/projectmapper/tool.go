@@ -42,6 +42,15 @@ func FromToolIssueToIssueRefEntity(issue string, userID int64) (*projectentity.I
 	return ref, nil
 }
 
+// FromToolStatusToProjectStatusEntity is the status a tool's call gives a
+// project, unknown when it gives none or one no project has.
+func FromToolStatusToProjectStatusEntity(status *string) projectentity.ProjectStatus {
+	if status == nil {
+		return projectentity.ProjectStatusUnknown
+	}
+	return projectentity.ParseProjectStatus(*status)
+}
+
 // FromToolCallToAgentCallEntity is who calls a workspace's tool.
 func FromToolCallToAgentCallEntity(c addon.ToolCall) projectentity.AgentCall {
 	return projectentity.AgentCall{UserID: c.UserID, WorkspaceID: c.WorkspaceID, ContentID: c.ContentID, TaskID: c.TaskID}

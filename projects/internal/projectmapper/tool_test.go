@@ -36,6 +36,10 @@ func TestToolIDs(t *testing.T) {
 }
 
 func TestToolRows(t *testing.T) {
+	word := "archived"
+	if FromToolStatusToProjectStatusEntity(&word) != projectentity.ProjectStatusArchived || FromToolStatusToProjectStatusEntity(nil) != projectentity.ProjectStatusUnknown {
+		t.Error("a status")
+	}
 	call := FromToolCallToAgentCallEntity(addon.ToolCall{UserID: 1, WorkspaceID: 2, ContentID: 3, TaskID: 4})
 	if call != (projectentity.AgentCall{UserID: 1, WorkspaceID: 2, ContentID: 3, TaskID: 4}) {
 		t.Errorf("call = %+v", call)

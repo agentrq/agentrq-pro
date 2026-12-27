@@ -133,8 +133,8 @@ func (w *Workspace) projectOf(ctx context.Context, call projectentity.AgentCall,
 
 // MayStatus refuses a status an agent may not give a project: archiving is
 // left to people.
-func (w *Workspace) MayStatus(status *string) error {
-	if status != nil && projectentity.ParseProjectStatus(*status) == projectentity.ProjectStatusArchived {
+func (w *Workspace) MayStatus(status projectentity.ProjectStatus) error {
+	if status == projectentity.ProjectStatusArchived {
 		return ErrArchiving
 	}
 	return nil

@@ -246,11 +246,10 @@ func TestWhatAWorkspaceReaches(t *testing.T) {
 	if got := w.Listed(ctx, call); len(got) != 1 || got[0].Project.ID != 5 {
 		t.Errorf("listed: %+v", got)
 	}
-	word, ongoing := "archived", "ongoing"
-	if err := w.MayStatus(&word); !errors.Is(err, ErrArchiving) {
+	if err := w.MayStatus(projectentity.ProjectStatusArchived); !errors.Is(err, ErrArchiving) {
 		t.Errorf("archiving: %v", err)
 	}
-	if w.MayStatus(&ongoing) != nil || w.MayStatus(nil) != nil {
+	if w.MayStatus(projectentity.ProjectStatusOngoing) != nil || w.MayStatus(projectentity.ProjectStatusUnknown) != nil {
 		t.Error("a status an agent may give is refused")
 	}
 	c.err = errDown

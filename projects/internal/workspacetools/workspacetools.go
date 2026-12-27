@@ -210,7 +210,7 @@ func (ps *workspaceTools) handleGetProject(ctx context.Context, call addon.ToolC
 }
 
 func (ps *workspaceTools) handleCreateProject(ctx context.Context, call addon.ToolCall, args WorkspaceCreateProjectParams) (string, error) {
-	if err := ps.teamParts.Workspace.MayStatus(args.Status); err != nil {
+	if err := ps.teamParts.Workspace.MayStatus(projectmapper.FromToolStatusToProjectStatusEntity(args.Status)); err != nil {
 		return answer(nil, err)
 	}
 	f := args.NewProject.Fields()
@@ -226,7 +226,7 @@ func (ps *workspaceTools) handleCreateProject(ctx context.Context, call addon.To
 }
 
 func (ps *workspaceTools) handleUpdateProject(ctx context.Context, call addon.ToolCall, args WorkspaceUpdateProjectParams) (string, error) {
-	if err := ps.teamParts.Workspace.MayStatus(args.Status); err != nil {
+	if err := ps.teamParts.Workspace.MayStatus(projectmapper.FromToolStatusToProjectStatusEntity(args.Status)); err != nil {
 		return answer(nil, err)
 	}
 	f := teamtools.ProjectChanges(args.ProjectEdit, args.Status, args.ProjectPlanEdit, nil)
