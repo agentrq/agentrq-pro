@@ -141,12 +141,11 @@ test.describe('sign-in', () => {
     }
     const field = (name) => page.getByTestId(`config-authn.oauth2Providers.0.${name}`)
     const saveAs = async (reason) => {
-      await page.getByTestId('config-save').click()
       await page.getByTestId('config-reason').fill(reason)
-      await page.getByTestId('config-reason-confirm').click()
+      await page.getByTestId('config-save').click()
     }
     await open()
-    await expect(page.getByTestId('config-block-help')).toContainText('While this is off, only the root access token signs in.')
+    await expect(page.getByTestId('panel-help')).toContainText('While this is off, only the root access token signs in.')
     await expect(page.getByTestId('config-authn.enabled'), 'held on by the variable').toBeDisabled()
     await expect(page.getByTestId('config-callback-url').locator('code')).toHaveText([
       `${server.url}${API}/auth/github/callback`, `${server.url}${API}/auth/google/callback`, `${server.url}${API}/auth/oauth2/acme/callback`,

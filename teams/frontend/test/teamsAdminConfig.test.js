@@ -56,7 +56,7 @@ describe('Teams on the server\'s config page', () => {
     ])
     el.querySelector('[data-test="config-tab-teams"]').click()
     await nextTick()
-    expect(el.querySelector('[data-test="config-block-help"]').textContent).toContain('Teams let accounts read')
+    expect(el.querySelector('[data-test="panel-help"]').textContent).toContain('Teams let accounts read')
     expect(el.querySelector('[data-test="config-teams.enabled"]')).not.toBeNull()
   })
 })
