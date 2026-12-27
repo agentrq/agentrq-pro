@@ -45,11 +45,13 @@ func TestAJobIsOnesAtATime(t *testing.T) {
 			return mine
 		}
 		// Many servers ask at once for a job nobody has done before.
-		must(t, r.CreateJob(ctx, "data", now))
 		var wg sync.WaitGroup
 		var got, winner atomic.Int64
 		for by := int64(1); by <= 8; by++ {
 			wg.Go(func() {
+				if err := r.CreateJob(ctx, "data", now); err != nil {
+					t.Error(err)
+				}
 				if mine, err := r.HoldDueJob(ctx, "data", by, now, now.Add(time.Minute)); err != nil {
 					t.Error(err)
 				} else if mine {
