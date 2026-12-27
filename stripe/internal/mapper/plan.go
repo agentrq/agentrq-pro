@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -136,6 +137,13 @@ func PlanRequestToEntity(body []byte) (entity.Plan, bool) {
 		AgentsIncluded: v.AgentsIncluded, AgentsMost: v.AgentsMost,
 		SeatMonth: v.SeatMonth, SeatYear: v.SeatYear, AgentMonth: v.AgentMonth, AgentYear: v.AgentYear, Revision: v.Revision,
 	}, true
+}
+
+// RevisionToEntity is the revision of a plan that a request names, and whether
+// it names one.
+func RevisionToEntity(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil
 }
 
 // DecideRequestToEntity is whether those that no admin has decided on get

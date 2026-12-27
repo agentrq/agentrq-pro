@@ -122,6 +122,8 @@ describe('the Limits page', () => {
     expect(one('limits-plans').querySelector('a').getAttribute('href')).toBe('/admin/stripe')
     expect(cells()).toEqual([['Free Default', 'Pro 1,000 per person'], ['Free 1', 'Pro Unlimited'], ['Free Default', 'Pro 2,000'], ['Free 30 days', 'Pro Default']])
     expect(all('plan-names').map((n) => n.textContent)).toEqual(Array(3).fill('System defaultFreePro'))
+    // A long name of a plan wraps: cut off, only a mouse could read it.
+    for (const name of page.querySelectorAll('[data-test=plan-names] span, [data-test=plan-limit] dt')) expect(name.classList.contains('truncate')).toBe(false)
     expect(all('limits-panel')[0].textContent).toContain('These hold for every organization without a plan, and wherever a plan says Default,')
     expect(page.querySelectorAll('input')).toHaveLength(4)
     await type('machines', '0')

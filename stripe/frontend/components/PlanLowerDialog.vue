@@ -9,7 +9,8 @@
 <template>
   <ModalShell show wide :danger="!!deletes.length" :title="`Lower the limits of ${name}?`" @close="emit('close')">
     <div ref="body" tabindex="-1" data-test="plan-lower" class="space-y-3 text-sm/6 text-quiet text-pretty outline-none">
-      <p>{{ all ? '' : 'At least ' }}{{ plural(organizations, 'organization') }} {{ organizations === 1 ? 'is' : 'are' }} on {{ name }}, and it counts for {{ organizations === 1 ? 'it' : 'them' }} at once.</p>
+      <p v-if="organizations">{{ all ? '' : 'At least ' }}{{ plural(organizations, 'organization') }} {{ organizations === 1 ? 'is' : 'are' }} on {{ name }}, and it counts for {{ organizations === 1 ? 'it' : 'them' }} at once.</p>
+      <p v-else>The organizations on {{ name }} could not all be counted. It counts for every one of them at once.</p>
       <template v-if="less.length">
         <ul class="border-y border-line divide-y divide-line">
           <li v-for="l in less" :key="l.key" class="py-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 text-ink">

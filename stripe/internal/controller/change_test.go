@@ -617,7 +617,7 @@ func TestDeletedPlans(t *testing.T) {
 	w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth})
 	w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth})
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
-	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+	if err := w.remove(entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
 		t.Errorf("they are about to have it: %v", err)
 	}
 	must(t, w.takesBack(ada), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOnSale }),

@@ -418,19 +418,19 @@ func TestACustomerStripeNeverHeardOf(t *testing.T) {
 func TestAPlanDeletedDuringACheckout(t *testing.T) {
 	w := selling(t)
 	w.buy(t, monthly)
-	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+	if err := w.remove(entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
 		t.Errorf("while it can be paid: %v", err)
 	}
 	w.Now = func() time.Time { return now.Add(open) }
 	if _, err := w.RefreshBilling(ctx, ada); err != nil {
 		t.Error(err)
 	}
-	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+	if err := w.remove(entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
 		t.Errorf("in its last second: %v", err)
 	}
 	w.Now = func() time.Time { return now.Add(open + time.Minute) }
 	must(t, w.readDue(ctx))
-	w.afterPage(2, func() { must(t, w.DeletePlan(ctx, entity.PlanPro)) })
+	w.afterPage(2, func() { must(t, w.remove(entity.PlanPro)) })
 	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrNotOffered) || url != "" {
 		t.Errorf("%q, %v", url, err)
 	}

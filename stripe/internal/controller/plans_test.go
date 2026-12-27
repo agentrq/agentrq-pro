@@ -52,6 +52,14 @@ func (w *world) get(t *testing.T, id int16) entity.PlanInUse {
 	return entity.PlanInUse{}
 }
 
+// remove deletes the plan id as it is stored now, read past the repository that
+// a test breaks.
+func (w *world) remove(id int16) error {
+	var row model.Plan
+	_ = w.db.Where("id = ?", id).Limit(1).Find(&row).Error
+	return w.DeletePlan(ctx, id, row.Revision)
+}
+
 // change saves the plan id with do done to it.
 func (w *world) change(t *testing.T, id int16, do func(p *entity.Plan)) error {
 	t.Helper()
@@ -325,18 +333,18 @@ func TestCreateAndDeletePlan(t *testing.T) {
 		t.Errorf("%d are on it, not the one that ended", n)
 	}
 	for id, want := range map[int16]error{3: entity.ErrInUse, entity.PlanFree: entity.ErrFreeStays, 9: entity.ErrNoPlan} {
-		if err := w.DeletePlan(ctx, id); err != want {
+		if err := w.remove(id); err != want {
 			t.Errorf("deleting %d: %v", id, err)
 		}
 	}
 	must(t, w.db.Where("1 = 1").Delete(&model.Subscription{}).Error)
-	must(t, w.DeletePlan(ctx, 3))
+	must(t, w.remove(3))
 	for id, p := range w.stripe.Products() {
 		if !p.Archived {
 			t.Errorf("%s can still be bought: %+v", id, p)
 		}
 	}
-	if err := w.DeletePlan(ctx, 3); err != entity.ErrNoPlan {
+	if err := w.remove(3); err != entity.ErrNoPlan {
 		t.Errorf("deleted twice: %v", err)
 	}
 	// Its name is free again, and its id is never.
@@ -347,12 +355,12 @@ func TestCreateAndDeletePlan(t *testing.T) {
 	// Stripe holds up no deletion: only this server sells the plan.
 	must(t, w.change(t, 4, func(p *entity.Plan) { onSale(p); p.SeatMonth = 100 }))
 	w.stripe.Fail(http.StatusBadGateway)
-	must(t, w.DeletePlan(ctx, 4))
+	must(t, w.remove(4))
 	if !strings.Contains(log.String(), "still active in Stripe") {
 		t.Error("nothing in the log of a deleted plan that is active in Stripe")
 	}
 	w.repo.fails = "ListProducts"
-	must(t, w.DeletePlan(ctx, 2))
+	must(t, w.remove(2))
 	if strings.Count(log.String(), "still active in Stripe") != 2 {
 		t.Error("nothing in the log of products that could not be read")
 	}
@@ -361,6 +369,22 @@ func TestCreateAndDeletePlan(t *testing.T) {
 			t.Errorf("no audit line of %s", action)
 		}
 	}
+}
+
+// Of two admins, one who saves and one who deletes what they read before, the
+// second is told and nothing is lost.
+func TestDeletingWhatWasSavedSince(t *testing.T) {
+	w := planned(t)
+	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Team"}))
+	read := w.get(t, 3).Revision
+	must(t, w.change(t, 3, func(p *entity.Plan) { p.Name = "Crew" }))
+	if err := w.DeletePlan(ctx, 3, read); err != entity.ErrChanged {
+		t.Errorf("deleted over another's change: %v", err)
+	}
+	if p := w.get(t, 3); p.Name != "Crew" {
+		t.Errorf("%+v", p)
+	}
+	must(t, w.DeletePlan(ctx, 3, w.get(t, 3).Revision))
 }
 
 // Somebody else saves, buys or adds in the moment before.
@@ -380,7 +404,7 @@ func TestPlanOvertaken(t *testing.T) {
 		t.Errorf("the name taken since: %v", err)
 	}
 	w.repo.stale = true
-	if err := w.DeletePlan(ctx, 2); err != entity.ErrChanged {
+	if err := w.remove(2); err != entity.ErrChanged {
 		t.Errorf("saved since it was to be deleted: %v", err)
 	}
 	w.repo.stale = false
@@ -419,7 +443,7 @@ func TestSavePlanPutsBack(t *testing.T) {
 	}
 	w.repo.fails = ""
 
-	w.stripe.BeforeAnswer(func() { must(t, w.DeletePlan(ctx, 2)) })
+	w.stripe.BeforeAnswer(func() { must(t, w.remove(2)) })
 	if err := w.change(t, 2, rename); err != entity.ErrChanged {
 		t.Errorf("deleted since: %v", err)
 	}
@@ -515,7 +539,7 @@ func TestPlanOfAnotherAccount(t *testing.T) {
 func TestPlansWithoutTheDatabase(t *testing.T) {
 	list := func(w *world) error { _, err := w.Plans(ctx); return err }
 	create := func(w *world) error { return w.CreatePlan(ctx, entity.Plan{Name: "Team"}) }
-	remove := func(w *world) error { return w.DeletePlan(ctx, 2) }
+	remove := func(w *world) error { return w.remove(2) }
 	save := func(w *world) error {
 		return w.SavePlan(ctx, entity.Plan{ID: 2, Name: "Pro", State: entity.PlanOnSale, SeatMonth: 1})
 	}
