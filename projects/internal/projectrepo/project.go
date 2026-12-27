@@ -527,34 +527,29 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 
 // ── Milestones ───────────────────────────────────────────────────────────────
 
-// CreateProjectMilestone adds a milestone to a team's project as a member,
-// last, unless the project has max of them (0 is no cap), counted under
-// the project's lock.
-func (r *repository) CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := teams.Member(tx, m.TeamID, userID); err != nil {
-			return err
-		}
-		if err := lockProject(tx, m.TeamID, m.ProjectID); err != nil {
-			return err
-		}
-		if max > 0 {
-			var n int64
-			if err := tx.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID).Count(&n).Error; err != nil {
-				return err
-			}
-			if n >= max {
-				return &ProjectCapReached{Cap: CapProjectMilestones, Limit: max}
-			}
-		}
-		var err error
-		if m.SortOrder, err = nextSortOrder(tx.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID)); err != nil {
-			return err
-		}
-		m.Version = 1
-		return tx.Create(&m).Error
-	})
-	return m, err
+// LockProject holds the team's project until the transaction ends, so what is
+// counted on it is counted one change at a time. ErrNotFound when the team has
+// no such project.
+func (r *repository) LockProject(ctx context.Context, teamID, projectID int64) error {
+	return lockProject(r.conn(ctx), teamID, projectID)
+}
+
+// CountProjectMilestones is how many milestones the project has.
+func (r *repository) CountProjectMilestones(ctx context.Context, projectID int64) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", projectID).Count(&n).Error
+	return n, err
+}
+
+// AddProjectMilestone stores m as its project's last milestone.
+func (r *repository) AddProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone) (projectmodel.ProjectMilestone, error) {
+	db := r.conn(ctx)
+	var err error
+	if m.SortOrder, err = nextSortOrder(db.Model(&projectmodel.ProjectMilestone{}).Where("project_id = ?", m.ProjectID)); err != nil {
+		return m, err
+	}
+	m.Version = 1
+	return m, db.Create(&m).Error
 }
 
 // ListProjectMilestones is a project's milestones, in their order.
