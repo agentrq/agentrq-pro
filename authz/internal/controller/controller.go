@@ -31,6 +31,15 @@ const (
 	// organization.
 	ErrCatchUp err = "the first start could not give every object its organization, so it changed nothing; " + advice + ", or turn the add-on off"
 
+	// ErrNoObject is an object that is not there, or is nobody's, as a
+	// built-in hook is.
+	ErrNoObject err = "no such object"
+	// ErrCounts is a RelateAll after which some object has no organization, or
+	// one its owner is not in.
+	ErrCounts err = "not every object has its organization"
+	// ErrFillUnread is a RelateAll that cannot know whether it is the first.
+	ErrFillUnread err = "read whether the objects were ever given their organizations"
+
 	advice = "look for a trigger, a rule or a constraint of your own on addon_authz_relations, then start the server again"
 )
 
@@ -94,8 +103,8 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	if stored == 0 {
 		return false, fmt.Errorf("%w: %q", repository.ErrObjectType, r.ObjectType)
 	}
-	member, err := c.Repository.IsMember(ctx, r.UserID, stored, r.ObjectID)
-	if !errors.Is(err, repository.ErrNoRelation) {
+	member, err := c.Repository.GetMembership(ctx, r.UserID, stored, r.ObjectID)
+	if !errors.Is(err, repository.ErrNotFound) {
 		return member, err
 	}
 	// Made by a release without the add-on that still runs, or by a sign-up,
@@ -107,7 +116,8 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 		}
 	}
 	// Not by the relation, which may not have been written.
-	return c.Repository.IsOwners(ctx, r.UserID, stored, r.ObjectID)
+	owned, err := c.Repository.CountOwned(ctx, r.UserID, stored, r.ObjectID)
+	return owned > 0, err
 }
 
 // relate gives the object of a request a relation, with the owner's others, and
@@ -115,8 +125,8 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 func (c *controller) relate(ctx context.Context, r entity.Request, stored model.ObjectType) bool {
 	short, cancel := context.WithTimeout(ctx, relateFor)
 	defer cancel()
-	created, err := c.Repository.RelateOwners(short, stored, r.ObjectID)
-	if errors.Is(err, repository.ErrNoObject) {
+	created, err := RelateOwners(short, c.Repository, stored, r.ObjectID)
+	if errors.Is(err, ErrNoObject) {
 		return false
 	}
 	if created == 0 || err != nil {
@@ -135,11 +145,11 @@ func (c *controller) relate(ctx context.Context, r entity.Request, stored model.
 }
 
 func (c *controller) CatchUp(ctx context.Context) error {
-	n, err := c.Repository.CatchUp(ctx)
+	n, err := RelateAll(ctx, c.Repository)
 	if err != nil && n.First {
 		return fmt.Errorf("%w: %w", ErrCatchUp, err)
 	}
-	if errors.Is(err, repository.ErrFillUnread) {
+	if errors.Is(err, ErrFillUnread) {
 		return err
 	}
 	if ctx.Err() != nil {

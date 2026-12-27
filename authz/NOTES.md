@@ -2,6 +2,10 @@
 
 > Read before changing the check, the table or the hooks.
 
+- **Every decision is the controller's; the repository is storage**, one read or
+  write a method, joined by its `Transaction`. What the server calls in a
+  transaction of its own gets the repository `Within` it (`hooks.go`). The
+  tests of what the add-on does with a database are at the top folder.
 - **`addon_authz_relations` names organizations, never accounts**, so nothing
   moves when an account's id does.
 - **The roles are not looked at.** `addon_authn_members` stores them; being a
@@ -19,9 +23,9 @@
 - **Only workspaces, Pano docs and accounts have a hook for their deletion.**
   A relation of another deleted object stays until the next start. It names an
   id that is never used again, so it gives nobody anything.
-- **An object without a relation is not refused.** `RelateOwners` relates all
+- **An object without a relation is not refused.** `RelateOwners` (the controller's) relates all
   its owner's at once, so a person of an older release costs one write, not
-  one a page. `IsOwners` then answers, whether the relation was written or not.
+  one a page. The owner's organization then answers, whether the relation was written or not.
   An object that got none is tried again once a minute, not by every request.
 - **A relation counts only while the object's owner is in its organization.**
   Any other is wrong today: the check takes it for none, and the request, or
@@ -35,7 +39,8 @@
 - **A later start commits batch by batch.** A request that meets an object
   without a relation waits for whoever writes the same row, so one transaction
   over 100,000 objects held people up for over a second.
-- **`kinds` holds every `addon.ObjectType`**; a test fails on one left out.
+- **`model.ObjectTypes` holds every `addon.ObjectType`**; a test fails on one
+  left out.
   Their numbers are stored: append, never renumber.
 - **`Host.Authorize` is the check for the other add-ons.** There is no second
   one here.
