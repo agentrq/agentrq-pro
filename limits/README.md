@@ -4,7 +4,7 @@ An admin sets how many agents, machines and other things an organization may hav
 
 Everyone is in the [organization](../authn/README.md#organizations) of their own, and a limit is the organization's, never a person's.
 
-Limits is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Limits Add-on".
+Limits is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Limits Add-on".
 
 ## Turning it on
 

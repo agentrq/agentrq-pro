@@ -123,3 +123,9 @@ func TestWithoutTheSignInAddOn(t *testing.T) {
 		t.Errorf("built: %v", err)
 	}
 }
+
+func TestALicenseIsAskedForAtItsOwnAddress(t *testing.T) {
+	if AddOn.LicenseEmail != "license@agentrq.com" {
+		t.Errorf("LicenseEmail = %q", AddOn.LicenseEmail)
+	}
+}

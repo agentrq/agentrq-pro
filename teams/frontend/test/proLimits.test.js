@@ -15,7 +15,7 @@ describe('the Pro link for a team limit', () => {
   it('writes a mail with no line of what the server said when it said nothing', () => {
     const url = new URL(proLimitsMailto());
     const body = url.searchParams.get('body');
-    expect(url.pathname).toBe('hi@agentrq.com');
+    expect(url.pathname).toBe('license@agentrq.com');
     expect(body).not.toContain('What the server said');
     expect(body).not.toMatch(/\n\n\n/);
     expect(body.split('\n')[0]).toBe('Hi AgentRQ team,');
