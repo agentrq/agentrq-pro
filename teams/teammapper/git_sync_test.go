@@ -34,9 +34,8 @@ func TestAGitSyncsRowEntityAndRecord(t *testing.T) {
 	}) {
 		t.Errorf("entity = %+v", got)
 	}
-	target := int64(9)
-	act := ToTeamGitSyncActivityModel(teammodel.TeamManagementActivity{ID: 5, CreatedAt: at, TargetWorkspaceID: &target}, 2, 1, "api", "", "", "")
-	if act.ID != 5 || act.TeamID != 2 || act.ActorUserID != 1 || act.Action != teammodel.TeamActivityTeamWorkspaceGitSync ||
+	act := ToTeamGitSyncActivityModel(5, at, 2, 1, "api", "", "", "")
+	if act.ID != 5 || !act.CreatedAt.Equal(at) || act.TeamID != 2 || act.ActorUserID != 1 || act.Action != teammodel.TeamActivityTeamWorkspaceGitSync ||
 		act.TargetWorkspaceID != nil || act.Details != `{"branch":"","name":"api","provider":"","repo":""}` {
 		t.Errorf("activity = %+v", act)
 	}

@@ -78,12 +78,20 @@ func TestTheGitSyncStore(t *testing.T) {
 		}); !errors.Is(err, boom) || teamVersion(db, 1) != 1 || countTeamRows(db, &teammodel.TeamWorkspaceGitSync{}, "1 = 1") != 0 {
 			t.Errorf("a failed transaction: %v, version %d", err, teamVersion(db, 1))
 		}
-		for _, repo := range []string{"acme/skills", "acme/other"} {
-			if err := r.SaveGitSync(ctx, teamSync(2, 1, tsBackend, tsAlice, repo)); err != nil {
-				t.Fatal(err)
-			}
+		// A second save replaces the first and forgets its push.
+		first := teamSync(2, 1, tsBackend, tsAlice, "acme/skills")
+		if err := r.SaveGitSync(ctx, first); err != nil {
+			t.Fatal(err)
 		}
-		if row, err := r.GetGitSync(ctx, tsBackend); err != nil || row == nil || row.Repo != "acme/other" {
+		first.Digest, first.LastCommit, first.LastError = "d0", "c0", "boom"
+		if err := r.RecordTeamWorkspaceGitSync(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SaveGitSync(ctx, teamSync(2, 1, tsBackend, tsAlice, "acme/other")); err != nil {
+			t.Fatal(err)
+		}
+		if row, err := r.GetGitSync(ctx, tsBackend); err != nil || row == nil || row.Repo != "acme/other" ||
+			row.Digest != "" || row.LastCommit != "" || row.LastError != "" {
 			t.Fatalf("saved twice: %+v (%v)", row, err)
 		}
 		if found, err := r.DeleteGitSync(ctx, tsBackend); err != nil || !found {
@@ -93,6 +101,9 @@ func TestTheGitSyncStore(t *testing.T) {
 		// is stored on its sync.
 		row := teamSync(3, 1, tsBackend, tsAlice, "acme/skills")
 		if err := r.SaveGitSync(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SaveGitSync(ctx, teamSync(4, 2, tsInfra, tsCarol, "ops/skills")); err != nil {
 			t.Fatal(err)
 		}
 		row.Digest, row.LastError = "d1", "boom"

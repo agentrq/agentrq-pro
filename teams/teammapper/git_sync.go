@@ -30,12 +30,13 @@ func FromTeamGitSyncModelToEntity(t teammodel.TeamWorkspaceGitSync) *teamentity.
 	}
 }
 
-// ToTeamGitSyncActivityModel is act as the record of a team workspace's git
-// sync set, or stopped when repo is empty, so the team sees who sends its
+// ToTeamGitSyncActivityModel is the record, under id, of a team workspace's
+// git sync set, or stopped when repo is empty, so the team sees who sends its
 // skills where.
-func ToTeamGitSyncActivityModel(act teammodel.TeamManagementActivity, teamID, userID int64, name, provider, repo, branch string) teammodel.TeamManagementActivity {
+func ToTeamGitSyncActivityModel(id int64, at time.Time, teamID, userID int64, name, provider, repo, branch string) teammodel.TeamManagementActivity {
 	details, _ := json.Marshal(map[string]string{"name": name, "provider": provider, "repo": repo, "branch": branch}) // strings only: it cannot fail
-	act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, teammodel.TeamActivityTeamWorkspaceGitSync, nil
-	act.Details = string(details)
-	return act
+	return teammodel.TeamManagementActivity{
+		ID: id, CreatedAt: at, TeamID: teamID, ActorUserID: userID,
+		Action: teammodel.TeamActivityTeamWorkspaceGitSync, Details: string(details),
+	}
 }

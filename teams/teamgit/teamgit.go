@@ -87,7 +87,7 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 	}
 	now := time.Now()
 	row := teammapper.FromSaveTeamGitSyncEntityToModel(req, c.p.NextID(), repo, branch, now)
-	act := teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: now}
+	actID := c.p.NextID()
 	var next int64
 	err = c.p.Store.Transaction(ctx, func(tx teamrepo.Repository) error {
 		var err error
@@ -101,7 +101,7 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 		if err := tx.SaveGitSync(ctx, row); err != nil {
 			return err
 		}
-		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(act, row.TeamID, row.UserID, tw.Name, row.Provider, row.Repo, row.Branch))
+		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(actID, now, row.TeamID, row.UserID, tw.Name, row.Provider, row.Repo, row.Branch))
 	})
 	if err != nil {
 		return nil, changeErr(err)
@@ -116,11 +116,11 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 }
 
 func (c *controller) DeleteTeamGitSync(ctx context.Context, req teamentity.TeamGitSyncRequest) (int64, error) {
-	act := teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: time.Now()}
+	actID, now := c.p.NextID(), time.Now()
 	var next int64
 	err := c.p.Store.Transaction(ctx, func(tx teamrepo.Repository) error {
 		var err error
-		if next, err = tx.ChangeTeam(ctx, req.TeamID, req.UserID, req.Version, act.CreatedAt); err != nil {
+		if next, err = tx.ChangeTeam(ctx, req.TeamID, req.UserID, req.Version, now); err != nil {
 			return err
 		}
 		tw, err := tx.GetTeamWorkspace(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID)
@@ -134,7 +134,7 @@ func (c *controller) DeleteTeamGitSync(ctx context.Context, req teamentity.TeamG
 		if !found {
 			return addon.ErrNotFound
 		}
-		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(act, req.TeamID, req.UserID, tw.Name, "", "", ""))
+		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(actID, now, req.TeamID, req.UserID, tw.Name, "", "", ""))
 	})
 	if err != nil {
 		return next, changeErr(err)
