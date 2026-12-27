@@ -842,14 +842,18 @@ if [ "$name" != docker ]; then
 fi
 echo "$*" >>"$FAKE/argv"
 current() { sed -n "s/^$1=//p" "$FAKE/env" | tail -n1; }
+# The two keys of a value: agentrq tells them by the length alone.
+one() { if [ "${#1}" = 65 ]; then echo "${1:0:32}"; else echo "$1"; fi; }
+two() { [ "${#1}" != 65 ] || echo "${1:33}"; }
 # The server as its container was made: it starts if it reads its database.
 starts() {
 	[ -e "$FAKE/env" ] && [ ! -e "$FAKE/broken" ] || return 1
-	local a b db
+	local a b db both
 	a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
 	[ -z "$a" ] || [ -z "$b" ] || [ "$a" = "$b" ] || return 1
 	for db in "$(cat "$FAKE/db")" "$(cat "$FAKE/settings2" 2>/dev/null || true)"; do
-		[ -z "$db" ] || [ "$db" = "${a:-$b}" ] || [ "$db" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] || return 1
+		both=${a:-$b}
+		[ -z "$db" ] || [ "$db" = "$(one "$both")" ] || [ "$db" = "$(two "$both")" ] || return 1
 	done
 }
 # counts KEY OTHER: what rekey --check says of the database with these two.
@@ -885,11 +889,19 @@ create)
 	: >"$FAKE/probe"
 	if [ -e "$FAKE/old-image" ]; then
 		echo older
+	elif [ -e "$FAKE/one-key-image" ]; then
+		echo one-key
 	else
 		echo newer
 	fi
 	;;
-cp) case $2 in older:*) echo 'an older agentrq' ;; *) echo 'AGENTRQ_SECRETS_ENCRYPTION_KEY rekey takes --check and --skip-unreadable alone' ;; esac ;;
+cp)
+	case $2 in
+	older:*) echo 'an older agentrq' ;;
+	one-key:*) echo 'AGENTRQ_SECRETS_ENCRYPTION_KEY rekey takes --check and --skip-unreadable alone' ;;
+	*) echo 'AGENTRQ_SECRETS_ENCRYPTION_KEY must be one key of exactly 32 bytes, or, while the key changes, two such keys with only a comma between them' ;;
+	esac
+	;;
 rm) /bin/rm -f "$FAKE/probe" ;;
 inspect) case $3 in *.Image*) echo sha256:running ;; *) cat "$FAKE/env" ;; esac ;;
 image) if [ -e "$FAKE/newer-pulled" ]; then echo sha256:newer; else echo sha256:running; fi ;;
@@ -906,8 +918,8 @@ compose)
 	ps) [ "${2:-}" != -q ] || [ ! -e "$FAKE/env" ] || echo fake-app ;;
 	run)
 		# A container of its own, made from pro.env as it is now.
-		[ "$*" = 'run --rm -T -e AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY --entrypoint /agentrq app rekey --check' ] || exit 9
-		counts "$(sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_KEY=//p' "$dir/pro.env")" "${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY-unset}"
+		[ "$*" = 'run --rm -T -e AGENTRQ_SECRETS_ENCRYPTION_KEY -e AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY= --entrypoint /agentrq app rekey --check' ] || exit 9
+		counts "$(one "$AGENTRQ_SECRETS_ENCRYPTION_KEY")" "$(two "$AGENTRQ_SECRETS_ENCRYPTION_KEY")"
 		;;
 	exec)
 		shift 3
@@ -917,15 +929,15 @@ compose)
 		[ "$1" != /agentrq-rp ] || exit 0
 		[ "$2" = rekey ] || exit 9
 		a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
-		key=${a:-$b} bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
+		key=$(one "${a:-$b}") other=$(two "${a:-$b}") bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
 		if [ "${3:-}" = --check ]; then
-			counts "$key" "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)"
+			counts "$key" "$other"
 		else
-			[ -n "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] && [ ! -e "$FAKE/rekey-fails" ] || exit 1
+			[ -n "$other" ] && [ ! -e "$FAKE/rekey-fails" ] || exit 1
 			[ "$bad" = 0 ] || [ "${3:-}" = --skip-unreadable ] || exit 1
 			if [ -e "$FAKE/hooks" ]; then
 				h=$(cat "$FAKE/hooks")
-				if [ "$h" = "$key" ] || [ "$h" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ]; then
+				if [ "$h" = "$key" ] || [ "$h" = "$other" ]; then
 					printf '%s\n' "$key" >"$FAKE/hooks"
 				else
 					[ "${3:-}" = --skip-unreadable ] || exit 1
@@ -960,9 +972,12 @@ ctl() {
 	# The braces take bash's own word about a killed command.
 	{ FAKE=$FAKE REKEY_WAIT=2 PATH=$F/bin:$PATH setsid -w "$D/ctl.sh" "$@" >>"$FAKE/log" 2>&1; } 2>/dev/null
 }
-# envfile FILE: its key, under any name, and the second one.
-file_key() { sed -n 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY\|WORKSPACE_TOKEN_KEY\)=//p' "$1" | sort -u; }
-file_other() { sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=//p' "$1"; }
+# envfile FILE: its key, under any name, and the one after the comma.
+file_keys() { sed -n 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY\|WORKSPACE_TOKEN_KEY\)=//p' "$1" | sort -u; }
+file_key() { file_keys "$1" | sed 's/^\(.\{32\}\),.\{32\}$/\1/'; }
+file_other() { file_keys "$1" | sed -n 's/^.\{32\},\(.\{32\}\)$/\1/p'; }
+# add_other FILE KEY: KEY after the comma, beside the one FILE has.
+add_other() { sed -i "s/^AGENTRQ_SECRETS_ENCRYPTION_KEY=.*/&,$2/" "$1"; }
 # readable: a server made from pro.env now, or from secrets.env by setup.sh,
 # has one key and reads the database.
 readable() {
@@ -1025,8 +1040,8 @@ interrupted() {
 	readable || { echo "unreadable after the stop"; return 1; }
 	# setup.sh run there keeps it readable: once for each way the two files
 	# can stand.
-	local here=$R sig
-	sig=$(cat "$D/pro.env" "$D/secrets.env" | sed -n "s/^\([A-Z_]*KEY\)=$first\$/\1 old/p; t; s/^\([A-Z_]*\(ENCRYPTION\|TOKEN\)[A-Z_]*KEY\)=.*/\1 new/p" | tr '\n' ,)
+	local here=$R sig f
+	sig=$(for f in "$D/pro.env" "$D/secrets.env"; do file_keys "$f"; done | sed "s/$first/old/g; s/[A-Za-z0-9]\{32\}/new/g" | tr '\n' ' ')
 	if ! grep -qxF "$sig" "$T/rekey-setups" 2>/dev/null; then
 		cp -a "$R" "$R.setup"
 		D=$here.setup/deploy
@@ -1087,7 +1102,7 @@ not_begun() { # not_begun NAME PATTERN [ARGS]
 }
 fresh old-image
 touch "$FAKE/old-image"
-not_begun "an image without it" "needs agentrq-pro v0.7.0 or later"
+not_begun "an image without it" "cannot change a key: it is older than this kit"
 check "rekey, an image without it: never asked to run it" hasnt "$FAKE/argv" 'exec'
 # Another image pulled, the server still on the one before: whatever it can do,
 # rekey asks nothing of it and moves it to no other.
@@ -1147,23 +1162,21 @@ done
 # shellcheck disable=SC2016 # expanded by the bash it is given to
 check "AWS guide: the log is shown when the wait gives up" bash -c 'aws() { case $1-$2 in ecs-run-task) echo arn:task/abc ;; ecs-wait) return 255 ;; logs-tail) echo THE-LOG ;; esac; }
 	. "$0"; out=$(rekey_task x); [ $? = 1 ] && grep -q THE-LOG <<<"$out"' "$T/rekey_task.sh"
-# Before the new key is made: the copy is of the key in use. A key_changes not
-# raised keeps an older copy, and the guide's step 4 would then change nothing.
-for f in digest same_key; do sed -n "/^$f() {\$/,/^}\$/p" "$HERE/aws/README.md"; done >"$T/same_key.sh"
-# aws_same KEY EARLIER [FAILS]: same_key with those in the two secrets.
-aws_same() {
-	# Names same_key does not use: bash shows a caller's locals to the stub.
-	bash -c 'aws() { [ "$4" != "$fails" ] || return 254; case $4 in key) echo "$in_key" ;; *) echo "$in_copy" ;; esac; }
-		. "$0"; in_key=$1 in_copy=$2 fails=${3:-none} key=key earlier=earlier; same_key' "$T/same_key.sh" "$@"
+# So does the other one when ECS went back to the tasks before: the next key
+# must not be set then.
+for f in primary redeploy; do sed -n "/^$f() {/,/}\$/p" "$HERE/aws/README.md"; done >"$T/redeploy.sh"
+# aws_redeploy NOW [FAILS]: the service runs deployment NOW after the wait.
+aws_redeploy() {
+	bash -c 'aws() { [ "$2" != "$fails" ] || return 1; case $2 in update-service) echo ecs-svc/2 ;; describe-services) echo "$now" ;; esac; }
+		. "$0"; now=$1 fails=${2:-none}; redeploy' "$T/redeploy.sh" "$@"
 }
-check "AWS guide: a copy of the key in use" aws_same one one
-for at in "one two" "one one key" "one one earlier"; do
+check "AWS guide: a deployment that ended well" test "$(aws_redeploy ecs-svc/2)" = deployed
+for at in "ecs-svc/1" "ecs-svc/2 update-service" "ecs-svc/2 wait" "ecs-svc/2 describe-services"; do
 	rc=0
 	# shellcheck disable=SC2086
-	aws_same $at || rc=$?
-	check "AWS guide: $at: not the key in use" test "$rc" != 0
+	aws_redeploy $at >/dev/null || rc=$?
+	check "AWS guide: $at: not deployed" test "$rc" != 0
 done
-check "AWS guide: step 3 asks for it" grep -q 'same_key && echo "the copy is of the key in use"' "$HERE/aws/README.md"
 # --skip-unreadable stays with a change that stopped.
 fresh skip-kept
 echo 2 >"$FAKE/unreadable"
@@ -1221,6 +1234,40 @@ for how in "no no" "yes yes"; do
 	out=$(stopped_by $how) || fail "no such image, not started ($how): it stopped"
 	check "no such image, not started ($how): says what it has to be" test -n "$(line_of 'say: docker could not look into the image img' "$out")"
 done
+fresh one-key-image
+touch "$FAKE/one-key-image"
+not_begun "an image that reads one key alone" "cannot change a key: it is older than this kit"
+# Commas in a key are part of it, before the change and during it.
+commas=,b,defghijklmnopqrstuvwxyz01234,
+fresh commas
+sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\)=.*/\1=$commas/" "$D/secrets.env" "$D/pro.env"
+cp "$D/pro.env" "$FAKE/env"
+echo "$commas" >"$FAKE/db"
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+next=$(sed -n 's/^NEW=//p' "$D/rekey.state")
+check "rekey, a key with commas: both keys, the new one first" bash -c "grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$next,$commas' '$D/pro.env' && grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$next,$commas' '$D/secrets.env'"
+"$SETUP" --render "$R" --yes </dev/null >"$R/setup.log" 2>&1 || fail "rekey, a key with commas: setup.sh failed: $(cat "$R/setup.log")"
+check "setup.sh during a change: both keys stay" bash -c "grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$next,$commas' '$D/pro.env' && grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$next,$commas' '$D/secrets.env'"
+check "setup.sh during a change: compose gives the app both" app_keys "$D" "$next,$commas"
+ctl rekey || fail "rekey, a key with commas: $(cat "$FAKE/log")"
+check "rekey, a key with commas: changed" changed "$commas"
+# A key in quotes is put after the comma without them.
+fresh quoted
+sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\)=.*/\1=\"$first\"/" "$D/secrets.env" "$D/pro.env"
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+check "rekey, a key in quotes: read during the change" readable
+ctl rekey || fail "rekey, a key in quotes: $(cat "$FAKE/log")"
+check "rekey, a key in quotes: changed" changed "$first"
+# An earlier kit's change under way: its second key has a line of its own.
+for f in secrets.env pro.env; do
+	fresh "earlier-change-$f"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_SECOND=$other" >>"$D/$f"
+	stops "a change begun by an earlier kit, in $f" "has a second encryption key.*Finish that first.*Nothing was changed" "$R"
+done
 fresh bad-option
 not_begun "an unknown option" "rekey takes --skip-unreadable" --force
 
@@ -1245,7 +1292,7 @@ done
 # Resumed on an image that cannot change a key, it says what to get.
 touch "$FAKE/old-image"
 if ctl rekey; then fail "rekey resumed on an older image: it did not refuse"; fi
-check "rekey resumed on an older image: refused" has "$FAKE/log" "go to agentrq-pro v0.7.0 or later"
+check "rekey resumed on an older image: refused" has "$FAKE/log" "cannot change a key: it is older than this kit"
 rm "$FAKE/old-image"
 echo garbage >"$D/rekey.state"
 if ctl rekey; then fail "rekey, a damaged state file: it did not refuse"; fi
@@ -1300,7 +1347,7 @@ check "setup.sh: and left as it was changed" bash -c "[ \"\$(sed -n 's/^AGENTRQ_
 # of its two: only secrets.env says which pro.env may give up.
 fresh half-import
 other_key "$D/secrets.env"
-echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$first" >>"$D/secrets.env"
+add_other "$D/secrets.env" "$first"
 printf 'JWT_SECRET=%s\nAGENTRQ_SECRETS_ENCRYPTION_KEY=%s\n' "$(kv "$D/secrets.env" JWT_SECRET)" abcdefabcdefabcdefabcdefabcdefab >"$R/import.env"
 if "$SETUP" --render "$R" --yes --import-secrets "$R/import.env" </dev/null >"$R/setup.log" 2>&1; then
 	fail "setup.sh: it took an imported key during a change"
@@ -1402,7 +1449,7 @@ check "promote during a change: made the leader" bash -c "grep -qx PROMOTED=yes 
 check "promote during a change: says to finish it" has "$FAKE/log" 'agentrq-rp-pro rekey finishes it'
 check "a standby promoted during a change: reads its database" readable
 ctl rekey --no-standby || fail "rekey on a promoted standby failed: $(cat "$FAKE/log")"
-check "a standby promoted during a change: rekey finishes it" bash -c "[ \"\$(cat '$FAKE/db')\" = '$next' ] && ! grep -q OTHER_KEY '$D/pro.env' '$D/secrets.env'"
+check "a standby promoted during a change: rekey finishes it" bash -c "[ \"\$(cat '$FAKE/db')\" = '$next' ] && ! grep -q '_KEY=.*,' '$D/pro.env' '$D/secrets.env'"
 # A standby an older kit set up, promoted and then changed: the key is the same
 # all the way.
 for kit in as_older_kit as_two_names_kit; do
@@ -1420,7 +1467,7 @@ done
 # A bundle after the change takes the old key off the standby.
 D=$ld FAKE=$lf
 bundle_to "$sb" || fail "rekey-standby: a bundle after the change failed"
-check "a bundle after the change: the old key gone from the standby" bash -c "! grep -q OTHER_KEY '$sb/deploy/pro.env' '$sb/deploy/secrets.env'"
+check "a bundle after the change: the old key gone from the standby" bash -c "! grep -q '_KEY=.*,' '$sb/deploy/pro.env' '$sb/deploy/secrets.env'"
 # A standby is changed from its leader.
 fresh on-standby "$T/standby-before"
 if ctl rekey; then fail "rekey on a standby: it did not refuse"; fi
@@ -1544,7 +1591,7 @@ check "rekey --restored, settings under two keys: nothing changed" test "$(file_
 
 # A key that is only beside the server's in its files is tried, and kept.
 fresh restored-second-line
-echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+add_other "$D/secrets.env" "$other"
 restore "$other"
 ctl rekey --restored || fail "rekey --restored with the key as the second one failed: $(cat "$FAKE/log")"
 check "rekey --restored, the key beside the server's: recovered" recovered "$first" "$other"
@@ -1607,8 +1654,8 @@ done
 # stuck on it.
 leftover_stopped() {
 	changed_once "leftover-$1"
-	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/pro.env"
-	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+	add_other "$D/pro.env" "$other"
+	add_other "$D/secrets.env" "$other"
 	restore "$first"
 	! KILL_AT=$1 ctl rekey --restored || return 2
 	[ "$(cat "$FAKE/steps" 2>/dev/null || echo 0)" -ge "$1" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
@@ -1679,7 +1726,7 @@ check "rekey --restored, two files with two keys: refused" has "$FAKE/log" "one 
 fresh restored-older-image
 touch "$FAKE/old-image"
 if ctl rekey --restored; then fail "rekey --restored on an older image: it did not refuse"; fi
-check "rekey --restored on an older image: refused" has "$FAKE/log" "v0.7.0 or later"
+check "rekey --restored on an older image: refused" has "$FAKE/log" "it is older than this kit"
 check "rekey --restored on an older image: never asked to run it" hasnt "$FAKE/argv" 'rekey --check'
 
 # ---- what it refuses

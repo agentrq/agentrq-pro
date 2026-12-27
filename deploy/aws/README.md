@@ -550,7 +550,7 @@ The stack keeps its first database, which you still pay for and which is
 protected against deletion. It never changes or deletes the restored one: its
 backups, size and upgrades are yours to manage. If the snapshot is from before
 a change of the encryption key, give the key too, [as
-below](#restore-a-database-from-before-a-change-of-the-key).
+below](#a-restored-database-from-before-a-change-of-the-key).
 
 ## Put a restored database into the deployment's own
 
@@ -651,11 +651,11 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
 
 **4. Go on**, with the service still at 0:
 
-- If the encryption key was changed after the backup was made, first do steps 3
-  to 5 of [Restore a database from before a change of the
-  key](#restore-a-database-from-before-a-change-of-the-key), on this release,
-  with `DatabaseAddress=` in place of the address in its step 3 (Terraform:
-  without `database_address`); then set the count to 0 again.
+- If the encryption key was changed after the backup was made, first do steps 2
+  to 5 of [A restored database from before a change of the
+  key](#a-restored-database-from-before-a-change-of-the-key), on this release,
+  with `DatabaseAddress=` in place of the address (Terraform: without
+  `database_address`); then set the count to 0 again.
 - To go back a release, do **all four** steps of the AWS list in [Going
   back](../../docs/SIGN-IN-UPGRADE.md#going-back), whatever the backup's date.
   A release with sign-in that has started on the copy, in the step above or
@@ -721,38 +721,42 @@ pay for until then, deregister the copy's task definition
 
 ## Change the encryption key
 
-The server reads with a second key while `rekey` encrypts everything again with
-the new one. The key of before is copied into a secret of its own first, and no
-step prints a key or passes one on a command line. There are two ways:
+You edit one secret, `EncryptionKeySecret` (Terraform: `encryption-key`). While
+the key changes it holds two keys with only a comma between them: the server
+writes with the first and reads with either, so no step stops the service.
 
-- **[Without stopping](#without-stopping-three-rollouts)**, three rolling
-  updates, in the order of agentrq's
-  [docs/ENCRYPTION_KEY.md](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md)
-  for several instances.
-- **[Straight to the new key](#straight-to-the-new-key)**, one stop of every
-  task, a minute or so without service.
+**Before you start:** the service runs this release or a later one and is
+steady, and you have an RDS snapshot. Until the last step, do not go back to an
+older image: it does not start with two keys.
 
-**Before you start**
+**Keep the old key** in a secret of its own, for as long as you keep a snapshot
+or backup from before the change: it opens with that key only, and Secrets
+Manager soon drops an earlier value of a secret.
 
-- The service runs **agentrq-pro v0.7.0 or later**, and is steady. An older
-  image does not know `rekey`: its task would start a second server on your
-  database instead.
-- The stack or module is this release's.
-- Take an RDS snapshot.
-- Until the last step, change nothing else in the stack or the module: no other
-  update, new image or tag. A stack update then could copy the new key over the
-  old one in the earlier key's secret.
+Make the new key with `openssl rand -hex 16`. Edit the secret in the Secrets
+Manager console (**Retrieve secret value**, **Edit**). Each key is 32 bytes, with
+no space or line break. `redeploy` and `rekey_task` are below.
 
-Both ways use these, in one shell. For CloudFormation:
+| | The secret | Then |
+|---|---|---|
+| 1 | `<old>,<new>` | `rekey_task '["rekey","--check"]'`: everything under **Current key**, 0 under **Neither key**. Then `redeploy` |
+| 2 | `<new>,<old>` | `redeploy && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'`: 0 under **Other key** and **Neither key** |
+| 3 | `<new>` | `redeploy` |
+
+**Go on to the next row only when the one before did what it says**: a task
+that starts with one key cannot read what the other wrote. If `redeploy` fails,
+ECS went back to the tasks before: read the service's events, put it right and
+run it again. `rekey` changes every value or none, so it can be run again too.
+To undo row 1, put `<old>` back and `redeploy`; from row 2 on, finish.
+
+`redeploy` is **Force new deployment** in the ECS console. In one shell, for
+CloudFormation:
 
 ```sh
 out() { aws cloudformation describe-stacks --stack-name agentrq \
   --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-names() {
-  cluster=$(out ClusterName) service=$(out ServiceName) group=$(out LogGroup)
-  subnets=$(out TaskSubnets) sg=$(out TaskSecurityGroupId) rekey=$(out RekeyTaskDefinition)
-  key=$(out EncryptionKeySecret) earlier=$(out EarlierKeySecret)
-}
+cluster=$(out ClusterName) service=$(out ServiceName) group=$(out LogGroup)
+subnets=$(out TaskSubnets) sg=$(out TaskSecurityGroupId) rekey=$(out RekeyTaskDefinition)
 ```
 
 For Terraform (it needs `jq`; pass the module's `key_change` output out of your
@@ -760,28 +764,23 @@ configuration, as [the example](terraform/example/main.tf) does):
 
 ```sh
 out() { terraform output -json key_change | jq -r ".$1"; }
-names() {
-  cluster=$(out cluster) service=$(out service) group=$(out log_group)
-  subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task)
-  key=$(out key_secret) earlier=$(out earlier_key_secret)
-}
+cluster=$(out cluster) service=$(out service) group=$(out log_group)
+subnets=$(out task_subnets) sg=$(out task_security_group) rekey=$(out rekey_task)
 ```
 
-Then, for both. `rekey_task` runs one task and shows what it said, and it fails
-when the task did, or when there was none; `$task` is the last one's name.
-`digest` reads a key and keeps only a digest of it; `same_key` fails unless the
-two secrets hold the same key, and `another_key` unless a new one waits.
-
-`runs` prints the task definitions the service runs, which is not always what
-was last deployed: after a failed rollout ECS goes back to the tasks before,
-and `steady` then succeeds all the same. So `reads_next`, `reads_two` and
-`writes_next` fail unless every deployment, every task not yet stopped **and
-the `rekey` task** have what they name: the new key to read with, as after
-rollout 1; any second key; the new key to write with, as after rollout 2. Run
-`names` after every deploy, as it reads which `rekey` task there now is.
+Then, for both. `redeploy` fails when ECS went back to the tasks before, and
+`rekey_task` when its task did, or when there was none:
 
 ```sh
-steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
+primary() { aws ecs describe-services --cluster "$cluster" --services "$service" \
+  --query "services[0].deployments[?status=='PRIMARY'].id" --output text; }
+redeploy() {
+  local id
+  id=$(aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment \
+    --query "service.deployments[?status=='PRIMARY'].id" --output text) && [ -n "$id" ] &&
+  aws ecs wait services-stable --cluster "$cluster" --services "$service" &&
+  [ "$(primary)" = "$id" ] && echo "deployed"
+}
 rekey_task() {
   local code=
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$rekey" --launch-type FARGATE \
@@ -795,353 +794,26 @@ rekey_task() {
   echo "exit code: ${code:-none}"
   [ "$code" = 0 ]
 }
-digest() {
-  local v
-  v=$(aws secretsmanager get-secret-value --secret-id "$1" --version-stage "${2:-AWSCURRENT}" \
-    --query SecretString --output text) && printf %s "$v" | sha256sum
-}
-same_key() {
-  local now was
-  now=$(digest "$key") && was=$(digest "$earlier") && [ "$now" = "$was" ]
-}
-another_key() {
-  local now next
-  now=$(digest "$key") && next=$(digest "$key" NEXT) && [ "$now" != "$next" ]
-}
-runs() {
-  local ids
-  ids=$(for s in RUNNING STOPPED; do
-    aws ecs list-tasks --cluster "$cluster" --desired-status "$s" \
-      --query 'taskArns[]' --output text || exit 1
-  done) || return 1
-  aws ecs describe-services --cluster "$cluster" --services "$service" \
-    --query 'services[0].deployments[].taskDefinition' --output text || return 1
-  [ -z "$ids" ] || echo $ids | xargs -n 100 aws ecs describe-tasks --cluster "$cluster" --output text \
-    --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn" --tasks
-}
-all_give() {
-  local defs d
-  defs=$(runs) && [ -n "$defs" ] && [ -n "$rekey" ] || return 1
-  for d in $(echo "$defs") "$rekey"; do
-    aws ecs describe-task-definition --task-definition "$d" --output text \
-      --query "taskDefinition.containerDefinitions[0].secrets[?name=='$1'].valueFrom" |
-      grep -q "$2" || { echo "still in use, without it: $d" >&2; return 1; }
-  done
-}
-reads_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY '::NEXT:$'; }
-reads_two() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY .; }
-writes_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_KEY '::NEXT:$'; }
 ```
 
 If a `rekey_task` log has no end and the exit code is `none`, the task may
 still be running: wait with `aws ecs wait tasks-stopped --cluster "$cluster"
---tasks "$task"` before you start another. A log that shows a server starting
-means the image is older than v0.7.0: stop it with `aws ecs stop-task`.
-
-### Without stopping: three rollouts
-
-The new key waits in the key's secret under the label `NEXT`. The first rollout
-gives every task the new key to read with, the second makes it the key they
-write with, and only then is everything encrypted again.
-
-**1. Put the new key beside the old one**, which stays in use. Find the secret,
-for CloudFormation:
-
-```sh
-key=$(aws cloudformation describe-stack-resource --stack-name agentrq \
-  --logical-resource-id EncryptionKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
-```
-
-For Terraform (`agentrq` there is the module's `name`):
-
-```sh
-key=$(aws secretsmanager list-secrets --output text \
-  --query "SecretList[?starts_with(Name, 'agentrq/') && ends_with(Description, 's encryption key.')].ARN")
-```
-
-Then, for both. A key is waiting only when the secret's newest version is the
-one labelled `NEXT` and is not in use; a `NEXT` left from an earlier change is
-an old key, and is replaced:
-
-```sh
-version_of() { aws secretsmanager list-secret-version-ids --secret-id "$key" \
-  --query "Versions[?contains(VersionStages, '$1')].VersionId" --output text; }
-newest=$(aws secretsmanager list-secret-version-ids --secret-id "$key" \
-  --query 'sort_by(Versions, &CreatedDate)[-1].VersionStages' --output text)
-case $newest in
-  *AWSCURRENT*) LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
-    aws secretsmanager put-secret-value --secret-id "$key" \
-      --secret-string file:///dev/stdin --version-stages NEXT ;;
-  *NEXT*) echo "a new key is waiting already" ;;
-  *) echo "could not read the secret's versions" ;;
-esac
-```
-
-**Never put another one once rollout 2 has started**: a task started after that
-would write with it. So if step 5 has already moved the label, deploy
-`KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`) before you
-run this again.
-
-**2. Rollout 1: read with the new key.**
-
-With CloudFormation, the other parameters staying as they are:
-
-```sh
-aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
-  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
-  --parameter-overrides KeyChange=new
-```
-
-```hcl
-# Terraform, in the module block: then terraform apply
-key_changes  = 1 # one more than last time
-key_changing = true
-key_rollout  = "new"
-```
-
-Then check, before any task writes with the new key:
-
-```sh
-names && steady && reads_next && rekey_task '["rekey","--check"]' &&
-  same_key && another_key &&
-  echo "the copy is of the key in use, and the new key is another"
-```
-
-Everything must be under **Current key** and 0 under **Neither key**. **If it
-does not say the last line, stop here** and deploy `KeyChange=no` (Terraform:
-remove `key_changing` and `key_rollout`).
-
-**3. Rollout 2: write with the new key.** `KeyChange=swap` (`key_rollout =
-"swap"`), deploy, then `steady`. Tasks of rollout 1 and of this one read both
-keys, so they run side by side.
-
-**4. Encrypt everything again, once.** Run `names` again first: rollout 2
-replaced the `rekey` task definition. `writes_next` fails unless the `rekey`
-task and every task the service runs write with the new key: one left from
-rollout 1 would go on writing with the old one, which step 5 takes away. If it
-fails, rollout 2 did not take: read the service's events, fix the cause and
-deploy it again, the whole module or stack.
-
-```sh
-names && steady && writes_next && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
-```
-
-Both must end with exit code 0, and the second with 0 under **Other key**.
-`rekey` changes every value or none: if it fails or is stopped, run it again.
-
-**5. Rollout 3: the new key alone.** Only when step 4 did, make the new key the
-secret's current one, then deploy `KeyChange=no` (Terraform: remove
-`key_changing` and `key_rollout`; leave `key_changes` as it is):
-
-```sh
-names && steady && writes_next && {
-  next=$(version_of NEXT) current=$(version_of AWSCURRENT)
-  [ -n "$next" ] && { [ "$next" = "$current" ] ||
-    aws secretsmanager update-secret-version-stage --secret-id "$key" \
-      --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"; }
-} && echo "the new key is the current one"
-```
-
-Deploy `KeyChange=no` only when it has said so.
-
-In this order only: tasks that start with the old key after step 4 cannot read
-the database, and ECS rolls the update back.
-
-**Stopped on the way?** Through rollout 1, `KeyChange=no` undoes everything.
-From rollout 2 on the tasks write with the new key: finish. To undo instead,
-before step 5, deploy `KeyChange=new` (`key_rollout = "new"`), then run
-`names && steady && reads_next && rekey_task '["rekey"]' && rekey_task
-'["rekey","--check"]'` (which then encrypts with the old key). `reads_next`
-fails while a task, or `rekey`, still has the new key to write with. Then deploy
-`KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`).
-
-### Straight to the new key
-
-This stops every task once. Do not mix it with the steps above.
-
-**1. Begin.** The copy is made, the server gets both keys (the same value, for
-now) and a `rekey` task definition is added. Wait until the service is steady.
-
-With CloudFormation, the other parameters staying as they are:
-
-```sh
-aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
-  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
-  --parameter-overrides KeyChange=yes
-```
-
-```hcl
-# Terraform, in the module block: then terraform apply
-key_changes  = 1 # one more than last time
-key_changing = true
-```
-
-Pass the module's `key_change` output out of your configuration (as
-[the example](terraform/example/main.tf) does).
-
-**2. Name what you have:** `names`.
-
-**3. Check, before the new key is made.**
-
-```sh
-steady && reads_two && rekey_task '["rekey","--check"]' &&
-  same_key && echo "the copy is of the key in use"
-```
-
-It must end with exit code 0, everything under **Current key** and 0 under
-**Neither key**, and then say `the copy is of the key in use`. If values are
-under **Neither key**, find out why first: they cannot be read now. If values
-are under **Other key**, a change stopped before: finish it from step 5.
-
-**If it does not say so, and nothing is under Other key, stop here.** The copy
-is of an earlier key (`key_changes` was not raised, or step 7 of the last
-change was not done), and step 4 would change nothing while seeming to. Deploy
-`KeyChange=no` (Terraform: raise `key_changes` by one, and apply), and begin
-again at step 1.
-
-**4. Make the new key**, once. The first command fails unless the copy is
-there. The token is made from the copy's name, so running this again cannot
-put a third key over the second.
-
-```sh
-aws secretsmanager describe-secret --secret-id "$earlier" >/dev/null &&
-LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
-  aws secretsmanager put-secret-value --secret-id "$key" \
-    --secret-string file:///dev/stdin \
-    --client-request-token "$(printf %s "$earlier" | sha256sum | cut -c1-64)"
-```
-
-On a second run it says the version exists already: the new key is in, go on.
-
-**5. Stop every task, then start them again**, so that all write with the new
-key and read with both. A rolling restart would not do: a task still running
-could not read what a new one wrote. This is a minute or so without service.
-Set `count` to your `TaskCount`:
-
-```sh
-count=2
-old=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
-  --query 'taskArns[]' --output text)
-aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
-  { [ -z "$old" ] || aws ecs wait tasks-stopped --cluster "$cluster" --tasks $(echo "$old"); } &&
-  aws ecs update-service --cluster "$cluster" --service "$service" \
-    --desired-count "$count" --force-new-deployment >/dev/null && steady
-```
-
-**6. Encrypt everything again, and check.**
-
-```sh
-rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
-```
-
-Both must end with exit code 0, and the second with 0 under **Other key**.
-`rekey` changes every value or none: if it fails or is stopped, run it again.
-**Go on only when both did**: step 7 takes the old key away from the server.
-
-**7. End.** `KeyChange=no` (`key_changing = false`; leave `key_changes` as it
-is), and deploy. The server has the new key alone.
-
-The earlier key's secret stays: a backup or snapshot from before the change
-opens only with it ([how](#restore-a-database-from-before-a-change-of-the-key)),
-and RDS keeps 35 days of them. Delete it only when you have no such backup
-left. To go back to an older image after the change, nothing
-more is needed: it reads with the new key. Do not go back in the middle of one.
-
-**Stopped on the way?** After any step the server reads everything it stored:
-go on from the step that did not finish. Through step 3 nothing has changed but
-the copy, so `KeyChange=no` undoes it. After step 4, finish: the data is under
-the old key until step 6, and only the server with both reads it.
-
-## Restore a database from before a change of the key
-
-**This has not been run on AWS.** The templates are linted and validated, and
-`rekey` is the same as above.
-
-A snapshot from before a change holds a database under the earlier key, which
-the stack kept in a secret of its own. Name that secret, and the server reads
-with it too, while its own key stays where it is. No secret is written.
-
-**1. Find the secret**: the first one made after the snapshot was taken. With
-none made since, the server's key opens the snapshot, and there is nothing to
-do. A snapshot taken while a change was under way may need the last one made
-before it, or hold values under both: then steps 3 to 5 are done twice, first
-with the secret that opens `_app_configurations`, then with the other.
-
-```sh
-aws rds describe-db-snapshots --db-snapshot-identifier <snapshot> \
-  --query 'DBSnapshots[0].SnapshotCreateTime' --output text
-```
-
-```sh
-aws secretsmanager list-secrets --output text --query \
-  "SecretList[?starts_with(Description || '', 'agentrq-rp-pro agentrq:')].[CreatedDate, ARN]"
-```
-
-That is for a CloudFormation stack named `agentrq`. Terraform's are named
-`<name>/earlier-key-<number>-…`, one number for each change:
-
-```sh
-aws secretsmanager list-secrets --output text --query \
-  "SecretList[?starts_with(Name, '<name>/earlier-key-')].[CreatedDate, Name]"
-```
-
-**2. Restore** the snapshot to a new instance, steps 1 and 2 of [Run on a
-restored database](#run-on-a-restored-database). Keep the image the deployment
-has. To go back a release as well, do that after step 5: from before cluster
-mode, [put the database into the deployment's
-own](#put-a-restored-database-into-the-deployments-own), and go back as its step
-4 says, the accounts included: this release has started on the database, so they
-may have moved. On its own key, the server
-does not start on such a database: the log says `cannot decrypt it with
-auth.secretsEncryptionKey`.
-
-**3. Give the deployment the restored database and its key**, and wait until
-the service is steady.
-
-```sh
-aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
-  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
-  --parameter-overrides Rollout=stop-first DatabaseAddress=<address> \
-    KeyChange=no RestoredKeySecretArn=<its ARN>
-```
-
-```hcl
-# Terraform, in the module block: then terraform apply
-rollout          = "stop-first"
-database_address = "<address>"
-restored_key     = 1 # the <number> in its name
-```
-
-With the wrong secret, the new task does not start either, and nothing is
-changed in the database. CloudFormation may then stop at
-`UPDATE_ROLLBACK_FAILED`, as the task before cannot start on this database
-either: run `aws cloudformation continue-update-rollback --stack-name agentrq
---resources-to-skip Service`, then deploy with the right one.
-
-**4. Encrypt everything again.** Name what you have as in step 2 of [Change the
-encryption key](#change-the-encryption-key) (`earlier` stays empty on
-CloudFormation), then:
-
-```sh
-steady && rekey_task '["rekey","--check"]'
-```
-
-It must show 0 under **Neither key**. If it does not, the secret is another
-change's: go back to step 1. Go on all the same only when none of those values
-is in `_app_configurations`, and either the other secret of step 1 is for them,
-or they could not be read before the snapshot either: then give `rekey`
-`"--skip-unreadable"` too. Then:
-
-```sh
-rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
-```
-
-The second must show 0 under **Other key**.
-
-**5. End.** Only when it does: deploy `RestoredKeySecretArn= Rollout=rolling`
-(Terraform: `restored_key = 0`, `rollout = "rolling"`). The server has its own
-key alone. The earlier key's secret
-stays, as the snapshot still needs it.
+--tasks "$task"` before you start another.
+
+### A restored database from before a change of the key
+
+It opens with the key of its time, `<earlier>`: the server does not start on it,
+and its log says `cannot decrypt it with auth.secretsEncryptionKey`. The server
+keeps its own key, `<current>`:
+
+1. Restore it, steps 1 and 2 of [Run on a restored
+   database](#run-on-a-restored-database).
+2. Set the secret to `<current>,<earlier>`.
+3. Do the other steps there, which give the deployment the database's address.
+4. **Set the shell's variables above now, or again**: the `rekey` task has a new
+   definition, and the one before reaches the other database. Then run row 2's
+   `rekey` and `rekey --check`.
+5. Set the secret to `<current>`, and `redeploy`.
 
 ## For an audit
 
@@ -1163,8 +835,7 @@ stays, as the snapshot still needs it.
 
 ## Limits
 
-- A `stop-first` update, a key change that goes straight to the new key and a
-  database failover are each a time without service.
+- A `stop-first` update and a database failover are each a time without service.
 - A Network Load Balancer cannot carry AWS WAF. Put CloudFront or Global
   Accelerator in front of it if you need one; that is outside this template.
 - The database password does not rotate by itself: agentrq-pro reads it at
