@@ -53,39 +53,49 @@ func (s *store) mine(userID, teamID, teamWorkspaceID int64) error {
 	return nil
 }
 
-func (s *store) GetTeamWorkspaceGitSync(_ context.Context, userID, teamID, teamWorkspaceID int64) (*teammodel.TeamWorkspaceGitSync, error) {
-	if err := s.mine(userID, teamID, teamWorkspaceID); err != nil {
-		return nil, err
+// Transaction keeps what fn wrote only when it does not fail.
+func (s *store) Transaction(_ context.Context, fn func(teamrepo.Repository) error) error {
+	row, version, acts := s.row, s.version, s.acts
+	err := fn(s)
+	if err != nil {
+		s.row, s.version, s.acts = row, version, acts
 	}
-	return s.row, nil
+	return err
 }
 
-func (s *store) change(userID, teamID, teamWorkspaceID, version int64, act teammodel.TeamManagementActivity) (int64, error) {
-	if err := s.mine(userID, teamID, teamWorkspaceID); err != nil {
+func (s *store) GetTeamWorkspace(_ context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error) {
+	return teammodel.TeamWorkspace{ID: teamWorkspaceID, TeamID: teamID, Name: "backend"}, s.mine(userID, teamID, teamWorkspaceID)
+}
+
+func (s *store) GetGitSync(context.Context, int64) (*teammodel.TeamWorkspaceGitSync, error) {
+	return s.row, s.err
+}
+
+func (s *store) ChangeTeam(_ context.Context, teamID, userID, version int64, _ time.Time) (int64, error) {
+	if err := s.mine(userID, teamID, teamWorkspace); err != nil {
 		return 0, err
 	}
 	if version != s.version {
 		return s.version, &teamrepo.TeamVersionConflict{Current: s.version}
 	}
-	s.acts = append(s.acts, act)
 	s.version++
 	return s.version, nil
 }
 
-func (s *store) SaveTeamWorkspaceGitSync(_ context.Context, row teammodel.TeamWorkspaceGitSync, version int64, act teammodel.TeamManagementActivity) (int64, error) {
-	next, err := s.change(row.UserID, row.TeamID, row.TeamWorkspaceID, version, act)
-	if err == nil {
-		s.row = &row
-	}
-	return next, err
+func (s *store) SaveGitSync(_ context.Context, row teammodel.TeamWorkspaceGitSync) error {
+	s.row = &row
+	return nil
 }
 
-func (s *store) DeleteTeamWorkspaceGitSync(_ context.Context, userID, teamID, teamWorkspaceID, version int64, act teammodel.TeamManagementActivity) (int64, error) {
-	next, err := s.change(userID, teamID, teamWorkspaceID, version, act)
-	if err == nil {
-		s.row = nil
-	}
-	return next, err
+func (s *store) DeleteGitSync(context.Context, int64) (bool, error) {
+	found := s.row != nil
+	s.row = nil
+	return found, nil
+}
+
+func (s *store) Record(_ context.Context, act teammodel.TeamManagementActivity) error {
+	s.acts = append(s.acts, act)
+	return nil
 }
 
 // host is the addon.Host functions the controller is given, recording what
