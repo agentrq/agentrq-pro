@@ -43,7 +43,7 @@ export const openPortal = () => ask('/portal', 'POST', null, FAILED).then((page)
 
 // What is paid next, { amount, taxed }: in cents without the tax, and whether
 // tax comes on top. null for nothing.
-export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then((payment) => (payment.amount ? payment : null))
+export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then((payment) => (payment.amount || payment.taxed ? payment : null))
 
 // What a change { planId, period, extraAgents } costs, and the change itself at
 // that price: { payUrl } is Stripe's page where the payment did not go through.

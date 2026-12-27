@@ -72,6 +72,9 @@ export function headline(b) {
   return { title: 'No plan yet', says: 'Choose a plan to start working. Your account and your data stay as they are until then.' }
 }
 
+/** Whether a change is paid for at once. After a credit it may be the tax alone. */
+export const costsNow = (quote) => Boolean(quote.due || quote.dueTaxed)
+
 /** Whether tax comes on top of a price, as words after it: what Stripe says of the next payment, or that it may. */
 export function plusTax(b, payment) {
   if (payment) return payment.taxed ? ' + tax' : ''
@@ -183,6 +186,6 @@ export function changeSays(b, change, quote) {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
   const agents = [...peopleSay(b, quote), ...agentsSay(b, change)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
-  const now = quote.due ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
+  const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]
 }

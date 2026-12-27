@@ -159,6 +159,8 @@ describe('a change', () => {
     expect(changeSays(active, more, { atOnce: true, due: 155, dueTaxed: true, recurring: 2700, recurringTaxed: true, from: at })).toEqual([
       'It counts at once, and you pay $1.55 + tax now: the new price, less what is left of what you have paid.', 'From January 27, 2027 it is $27.00 a month + tax.'])
     expect(changeSays(active, more, { atOnce: true, due: 155, dueTaxed: false, recurring: 2700, recurringTaxed: false, from: at }).join()).not.toContain('tax')
+    // A credit left nothing but some of the tax.
+    expect(changeSays(active, more, { atOnce: true, due: 0, dueTaxed: true, recurring: 2700, from: at })[0]).toContain('you pay $0.00 + tax now')
     expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, from: at })[0]).toBe('It counts at once, and you pay nothing now.')
     expect(changeSays(active, { planId: 3, period: 'year', extraAgents: 5 }, { atOnce: false, due: 0, recurring: 20000, from: later })).toEqual([
       'Until February 10, 2027 everything stays as it is. From then on you pay $200.00 a year. You can take it back until then.', 'It comes with your 5 extra agents.'])

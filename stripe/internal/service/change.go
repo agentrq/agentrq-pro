@@ -87,7 +87,7 @@ func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amoun
 }
 
 // withoutTax is cents, an amount of invoice, without the tax that Stripe added.
-// What is no more than the tax, as a credit paid the rest, is told as it is.
+// With a credit that paid all but some of the tax, nothing but tax is left.
 func withoutTax(invoice *stripe.Invoice, cents int64) Amount {
 	tax := int64(0)
 	for _, t := range invoice.TotalTaxes {
@@ -95,10 +95,7 @@ func withoutTax(invoice *stripe.Invoice, cents int64) Amount {
 			tax += t.Amount
 		}
 	}
-	if tax <= 0 || cents <= tax {
-		return Amount{Cents: cents}
-	}
-	return Amount{Cents: cents - tax, Taxed: true}
+	return Amount{Cents: max(cents-tax, 0), Taxed: tax > 0 && cents > 0}
 }
 
 func (s *service) ChangeNow(ctx context.Context, c Change) (string, error) {

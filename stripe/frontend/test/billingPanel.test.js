@@ -187,6 +187,10 @@ describe('the Billing tab', () => {
     server['GET /payment'] = { amount: 0, taxed: false }
     await open(active)
     expect(text('billing-line')[0]).toBe('Next paymentOn January 27, 2027')
+    app.unmount()
+    server['GET /payment'] = { amount: 0, taxed: true }
+    await open(active)
+    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'People1 person for $20 a month + tax'])
   })
 
   it('does not write an amount beside a plan it is not of', async () => {
@@ -278,7 +282,7 @@ describe('the Billing tab', () => {
     })
 
     it('plans one for less, and takes it back', async () => {
-      server['POST /quote'] = { ...quote, atOnce: false, due: 0 }
+      server['POST /quote'] = { ...quote, atOnce: false, due: 0, dueTaxed: false }
       await open(active)
       await type('0')
       server['GET '] = { ...active, next: planned }

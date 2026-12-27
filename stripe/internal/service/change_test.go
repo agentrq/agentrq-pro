@@ -100,8 +100,8 @@ func TestChangeNow(t *testing.T) {
 	if err != nil || again != nil || due != plain(1000) || recurring != plain(6000) {
 		t.Errorf("with credit due %v, then %v: %v, %v", due, recurring, err, again)
 	}
-	// Tax is told of, and not how much it is. What a credit left of the tax
-	// alone is what is paid.
+	// Tax is told of, and not how much it is, also where a credit left nothing
+	// else. A credit that pays everything pays the tax too.
 	pretend.Tax(300)
 	recurring, again = s.Recurring(ctx, c)
 	due, err = s.Due(ctx, c)
@@ -109,8 +109,12 @@ func TestChangeNow(t *testing.T) {
 		t.Errorf("with tax due %v, then %v: %v, %v", due, recurring, err, again)
 	}
 	pretend.Credit(2100)
-	if due, err = s.Due(ctx, c); err != nil || due != plain(200) {
+	if due, err = s.Due(ctx, c); err != nil || due != (Amount{Taxed: true}) {
 		t.Errorf("with more credit due %v, %v", due, err)
+	}
+	pretend.Credit(2300)
+	if due, err = s.Due(ctx, c); err != nil || due != plain(0) {
+		t.Errorf("with credit for all of it due %v, %v", due, err)
 	}
 }
 
