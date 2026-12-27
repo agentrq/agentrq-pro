@@ -4,7 +4,8 @@
 
 // Package columnstest opens the databases of the add-ons' tests so that no
 // statement an add-on makes may answer * (see package columns). Every test
-// opens its database here; a check in package columns holds them to it.
+// that opens a database opens it here; a check in package columns holds them
+// to it. A test that starts the whole server does not: AgentRQ opens that one.
 package columnstest
 
 import (
@@ -19,11 +20,11 @@ import (
 var (
 	// quoted is a string literal, whose text is no part of the statement.
 	quoted    = regexp.MustCompile(`'(?:[^']|'')*'`)
-	everyKind = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?\*|\breturning\s+\*|\.\*`)
+	everyKind = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+)?\*|\breturning\s+\*|\.\*|,\s*\*\s*(?:,|\bfrom\b|$)`)
 )
 
 // Starred is whether a statement answers every column of a table: SELECT *,
-// RETURNING * or table.*. count(*) does not.
+// RETURNING *, table.* or a * among named columns. count(*) does not.
 func Starred(sql string) bool {
 	return everyKind.MatchString(quoted.ReplaceAllString(sql, "''"))
 }

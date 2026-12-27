@@ -71,9 +71,11 @@ func starred(fset *token.FileSet, f *ast.File) []string {
 			}
 		case *ast.CallExpr:
 			s, ok := x.Fun.(*ast.SelectorExpr)
-			if ok && (s.Sel.Name == "Select" || s.Sel.Name == "Distinct") && len(x.Args) > 0 {
-				if text, ok := textOf(x.Args[0]); ok && bareStar.MatchString(text) {
-					report(x.Args[0], text)
+			if ok && (s.Sel.Name == "Select" || s.Sel.Name == "Distinct") {
+				for _, a := range x.Args {
+					if text, ok := textOf(a); ok && bareStar.MatchString(text) {
+						report(a, text)
+					}
 				}
 			}
 		case *ast.BinaryExpr, *ast.BasicLit:
@@ -184,6 +186,9 @@ func probe(db *gorm.DB, table string) {
 	db.Where("name LIKE '%.*%'")
 	db.Clauses(clause.Returning{Columns: named})
 	db.Select("SELECT id FROM things WHERE a = " + table)
+	db.Select("id", "*")
+	db.Raw("SELECT id, * FROM things")
+	db.Raw("DELETE FROM things RETURNING id, *")
 }
 `
 	fset := token.NewFileSet()
@@ -198,7 +203,7 @@ func probe(db *gorm.DB, table string) {
 	}
 	slices.Sort(lines)
 	lines = slices.Compact(lines)
-	want := []string{"10", "11", "12", "13", "15", "16", "17", "5", "8", "9"}
+	want := []string{"10", "11", "12", "13", "15", "16", "17", "23", "24", "25", "5", "8", "9"}
 	if !slices.Equal(lines, want) {
 		t.Errorf("reported lines %v, want %v", lines, want)
 	}
