@@ -72,6 +72,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if len(dates) > 0 {
 		out.FreeEnds, out.FreeEndsForAll = dates[0], dates[0].Organizations == all
 	}
+	on[entity.PlanFree] = all // of the same moment as the date
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)
 		if p.State == entity.PlanDeleted {
@@ -388,9 +389,10 @@ func (c *controller) prices(ctx context.Context, p entity.Plan, products map[ent
 	return nil
 }
 
-// wanted are the prices that p is sold at, without their ids.
+// wanted are the prices that p is sold at, without their ids. Those of the
+// agents come first: a price for a person that is stored promises them.
 func wanted(p entity.Plan) (out []entity.Price) {
-	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
+	for _, item := range []entity.Item{entity.ItemAgent, entity.ItemSeat} {
 		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
 			if price := priceOf(p, item, period); price.Amount > 0 {
 				out = append(out, price)

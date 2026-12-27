@@ -82,7 +82,8 @@
   row stays until `endGone` was there, so the row alone does not tell.
 - **A plan is sold for what the page showed alone** (`ErrAmount`): the order
   says for how many people, the price of one, the price of an extra agent, which
-  they keep, and the days of the trial.
+  they keep, and the days of the trial. A change of plan or period names that
+  price before it is confirmed.
 - **Of two pages made in the same second the greater id is the newer one**
   (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
   two servers could each give out a page.
@@ -226,7 +227,11 @@
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.
 - **A change is taken back by what was shown of it** (`waits`): an older page
-  would otherwise drop one that was planned since.
+  would otherwise drop one that was planned since. The id of the price tells the
+  plan, the period and what extra agents cost.
+- **The prices of the agents are stored before those of a person** (`wanted`):
+  whoever has a price for a person can buy agents at the one that it names, also
+  if making them broke off and the plan is off sale by then.
 - **The webhook's secret goes into the file and nowhere else** (`SetUp`): not on
   the screen, into a log or an error. The place for it is made before the
   webhook, as Stripe tells a secret only once.

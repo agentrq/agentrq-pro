@@ -14,7 +14,7 @@ const at = '2027-01-27T12:00:00Z'
 const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
-const planned = { from: at, plan: pro, period: 'month', seats: 1, extraAgents: 1 }
+const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
 
 const [tab] = addOn.accountSettingsTabs
 const settled = async () => { for (let i = 0; i < 4; i += 1) { await new Promise((r) => { setTimeout(r, 0) }); await nextTick() } }
@@ -296,7 +296,7 @@ describe('the Billing tab', () => {
       expect(one('billing-offer')).toBeUndefined()
       server['GET '] = active
       await click('billing-take-back')
-      expect(calls('POST /change/undo')).toEqual([['POST /change/undo', { from: at, planId: 2, period: 'month', seats: 1, extraAgents: 1 }]])
+      expect(calls('POST /change/undo')).toEqual([['POST /change/undo', { from: at, priceId: 'price_2', seats: 1, extraAgents: 1 }]])
       expect(text('billing-news')).toEqual(['Taken back. Everything stays as it is.'])
       expect(one('billing-next')).toBeUndefined()
     })

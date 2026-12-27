@@ -64,6 +64,26 @@ func TestAnOrderNamesTheAgentsPrice(t *testing.T) {
 	must(t, err)
 }
 
+// Whoever has a price for a person can buy extra agents at the one that came
+// with it, also when making them broke off and the plan is off sale by then.
+func TestAPersonIsNotSoldBeforeTheAgents(t *testing.T) {
+	for made := range 4 {
+		w := selling(t)
+		// As after a change of the account in Stripe.
+		must(t, w.db.Exec("DELETE FROM addon_stripe_prices").Error)
+		w.repo.fails, w.repo.spares = "SavePrice", &made
+		if _, err := w.Checkout(ctx, ada, w.shown(t, monthly)); !errors.Is(err, down) {
+			t.Fatalf("it did not break off: %v", err)
+		}
+		w.repo.fails, w.repo.spares = "", nil
+		w.pay(t, w.buy(t, monthly))
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
+		if _, b := w.make(t, pro(1)); b.ExtraAgents != 1 || b.AgentAmount != 100 {
+			t.Errorf("after %d prices: %+v", made, b)
+		}
+	}
+}
+
 func (w *world) buy(t *testing.T, o entity.Order) stripetest.Checkout {
 	t.Helper()
 	url, err := w.Checkout(ctx, ada, w.shown(t, o))

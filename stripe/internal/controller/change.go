@@ -46,8 +46,9 @@ type move struct {
 	atOnce bool
 	// turns is whether it goes on by another period than now.
 	turns bool
-	// revision is of the plan it is to have.
-	revision int64
+	// agentAmount is what an extra agent costs with it, and revision is of the
+	// plan it is to have.
+	agentAmount, revision int64
 	// since is when the period that is paid for now began.
 	since time.Time
 }
@@ -112,8 +113,12 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 	if seat == s.PriceID && ch.Seats == s.Seats && ch.ExtraAgents == s.ExtraAgents {
 		return m, entity.ErrSame
 	}
+	agentAmount := is.Price(entity.ItemAgent, ch.Period)
+	if gets == endless {
+		agentAmount = 0
+	}
 	return move{
-		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, revision: is.Revision,
+		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, agentAmount: agentAmount, revision: is.Revision,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
 		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s, had, gets),
@@ -253,7 +258,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 // quote is what m costs, reckoned at the time at.
 func (c *controller) quote(ctx context.Context, m move, at time.Time) (entity.Quote, error) {
 	// Stripe reckons in seconds.
-	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, Revision: m.revision}
+	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, AgentAmount: m.agentAmount, Revision: m.revision}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
@@ -349,7 +354,7 @@ func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err != nil {
 		return "", false, err
 	}
-	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || !is.From.Equal(q.From) || is.Revision != q.Revision {
+	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || is.AgentAmount != q.AgentAmount || !is.From.Equal(q.From) || is.Revision != q.Revision {
 		return "", false, entity.ErrAmount
 	}
 	// Nobody is charged for an account that was deleted meanwhile.
@@ -443,7 +448,7 @@ func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entit
 	case !b.Ours:
 		return false, entity.ErrNotOurs
 	}
-	if err := c.waits(ctx, s, shown); err != nil {
+	if err := waits(s, shown); err != nil {
 		return false, err
 	}
 	if s.PendingUntil.IsZero() {
@@ -472,15 +477,11 @@ func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entit
 }
 
 // waits refuses a change that was shown and is not the one that s waits for.
-func (c *controller) waits(ctx context.Context, s entity.Subscription, shown entity.Waiting) error {
+func waits(s entity.Subscription, shown entity.Waiting) error {
 	is := entity.Waiting{PendingUntil: s.PendingUntil}
 	if is.PendingUntil.IsZero() {
-		rows, err := c.Repository.ListPrices(ctx, []string{s.Next.PriceID})
-		if err != nil {
-			return err
-		}
-		is.Next, is.Period = s.Next, mapper.PricesToEntity(rows)[s.Next.PriceID].Period
-		is.Next.PriceID = ""
+		is.Next = s.Next
+		is.Next.PlanID = entity.PlanNone
 	}
 	if !is.PendingUntil.Equal(shown.PendingUntil) || !is.Next.From.Equal(shown.Next.From) {
 		return entity.ErrNotShown

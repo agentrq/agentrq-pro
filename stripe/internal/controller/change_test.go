@@ -67,10 +67,8 @@ func (w *world) shownWaiting() entity.Waiting {
 	if !s.PendingUntil.IsZero() {
 		return entity.Waiting{PendingUntil: s.PendingUntil.Local()}
 	}
-	var price model.Price
-	w.db.Limit(1).Find(&price, "id = ?", s.Next.PriceID)
-	s.Next.PriceID, s.Next.From = "", s.Next.From.Local()
-	return entity.Waiting{Next: s.Next, Period: mapper.PriceToEntity(price).Period}
+	s.Next.PlanID, s.Next.From = entity.PlanNone, s.Next.From.Local()
+	return entity.Waiting{Next: s.Next}
 }
 
 // takesBack has who take back what the page shows.
@@ -224,10 +222,8 @@ func TestAnOldPriceComesLater(t *testing.T) {
 	w.make(t, pro(0))
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth, p.AgentMonth = 2500, 200 }))
 	next := w.shownWaiting().Next
-	var price model.Price
-	must(t, w.db.Take(&price, "id = (?)", w.db.Model(&model.Subscription{}).Select("next_price_id").Where("organization_id = 1")).Error)
-	w.hold(t, func(s *stripetest.Subscription) { s.Price, s.Schedule = price.ID, "" })
-	if _, b := w.make(t, pro(2)); next.PlanID != entity.PlanPro || b.SeatAmount != 2000 || b.AgentAmount != 100 || b.Period != entity.PeriodMonth {
+	w.hold(t, func(s *stripetest.Subscription) { s.Price, s.Schedule = next.PriceID, "" })
+	if _, b := w.make(t, pro(2)); b.SeatAmount != 2000 || b.AgentAmount != 100 || b.Period != entity.PeriodMonth {
 		t.Errorf("%+v, after %+v", b, next)
 	}
 }
@@ -799,8 +795,7 @@ func TestAnotherChangeWaits(t *testing.T) {
 		"another day":   func(s *entity.Waiting) { s.Next.From = s.Next.From.Add(time.Hour) },
 		"other agents":  func(s *entity.Waiting) { s.Next.ExtraAgents = 3 },
 		"more people":   func(s *entity.Waiting) { s.Next.Seats++ },
-		"another plan":  func(s *entity.Waiting) { s.Next.PlanID = 9 },
-		"by the period": func(s *entity.Waiting) { s.Period = entity.PeriodYear },
+		"another price": func(s *entity.Waiting) { s.Next.PriceID = "price_9" },
 	} {
 		shown := is
 		other(&shown)
@@ -808,13 +803,41 @@ func TestAnotherChangeWaits(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	reading := 1
-	w.repo.fails, w.repo.spares = "ListPrices", &reading
-	if err := w.TakeBack(ctx, ada, is); !errors.Is(err, down) || w.held().Next == nil {
-		t.Errorf("without the prices: %v", err)
-	}
-	w.repo.fails = ""
 	must(t, w.TakeBack(ctx, ada, is))
+}
+
+// The same change again, once extra agents cost something else with it, is
+// another one: an older page does not take it back.
+func TestTheSameChangeAtAnotherPrice(t *testing.T) {
+	w := subscribed(t, entity.PeriodYear)
+	w.make(t, pro(0))
+	is := w.shownWaiting()
+	must(t, w.TakeBack(ctx, ada, is), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 900 }))
+	w.make(t, pro(0))
+	if err := w.TakeBack(ctx, ada, is); !errors.Is(err, entity.ErrNotShown) || w.held().Next == nil {
+		t.Errorf("%v, %+v", err, w.held().Next)
+	}
+	must(t, w.takesBack(ada))
+}
+
+// Who goes to another plan keeps the price that its extra agents have then, so
+// it is told, also to who takes none along.
+func TestTheAgentsPriceOfAnotherPlan(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	to := entity.Change{PlanID: studio, Period: entity.PeriodMonth}
+	early, err := w.Quote(ctx, ada, to)
+	must(t, err, w.change(t, studio, func(p *entity.Plan) { p.AgentMonth = 900 }))
+	q, err := w.Quote(ctx, ada, to)
+	if err != nil || early.AgentAmount != 100 || q.AgentAmount != 900 || q.Due != early.Due || q.Recurring != early.Recurring {
+		t.Errorf("%+v, then %+v: %v", early, q, err)
+	}
+	early.Revision = q.Revision
+	if _, err := w.Change(ctx, ada, to, early); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("as it was before: %v", err)
+	}
+	if _, b := w.make(t, to); b.AgentAmount != 900 {
+		t.Errorf("then it is %d", b.AgentAmount)
+	}
 }
 
 func TestNextPayment(t *testing.T) {

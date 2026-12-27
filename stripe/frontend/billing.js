@@ -157,7 +157,7 @@ export function nextSays({ from, plan, period, extraAgents }) {
 }
 
 /** What says which change is shown, to take back that one. */
-export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, planId: b.next.plan.id, period: b.next.period, seats: b.next.seats, extraAgents: b.next.extraAgents })
+export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, priceId: b.next.priceId, seats: b.next.seats, extraAgents: b.next.extraAgents })
 
 /** The most extra agents with a plan in a period: none where they allow nothing more. */
 export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? room(plan, seats) : 0)
@@ -168,6 +168,10 @@ export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAg
 
 /** The most they can have now, at the price that is theirs. Who has more than the plan allows by now keeps them. */
 export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, everybody(b)) : 0, b.extraAgents)
+
+// What extra agents cost with another plan or period: they keep that price, also who buys none yet.
+const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) =>
+  agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
 
 // A change pays for everybody there is by then.
 const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])
@@ -184,7 +188,7 @@ function agentsSay(b, { planId, period, extraAgents }) {
 /** What a quoted change does, one sentence each. */
 export function changeSays(b, change, quote) {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
-  const agents = [...peopleSay(b, quote), ...agentsSay(b, change)]
+  const agents = [...peopleSay(b, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]

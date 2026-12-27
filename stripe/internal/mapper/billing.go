@@ -55,7 +55,7 @@ func BillingToView(b entity.Billing) view.Billing {
 		out.Plan = &plan
 	}
 	if out.SeatAmount, out.AgentAmount, out.AddsTax = b.SeatAmount, b.AgentAmount, b.AddsTax; !b.Next.From.IsZero() {
-		out.Next = &view.Next{From: b.Next.From, Period: periodNames[b.NextPeriod], Seats: b.Next.Seats, ExtraAgents: b.Next.ExtraAgents}
+		out.Next = &view.Next{From: b.Next.From, PriceID: b.Next.PriceID, Period: periodNames[b.NextPeriod], Seats: b.Next.Seats, ExtraAgents: b.Next.ExtraAgents}
 		if b.NextPlan.ID != entity.PlanNone {
 			plan := offerToView(b.NextPlan, b.Allowed)
 			out.Next.Plan = &plan
@@ -98,7 +98,7 @@ func ChangeRequestToEntity(body []byte) (entity.Change, entity.Quote, bool) {
 	return entity.Change{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, ExtraAgents: v.ExtraAgents},
 		entity.Quote{
 			AtOnce: v.Quote.AtOnce, Due: entity.Amount{Cents: v.Quote.Due, Taxed: v.Quote.DueTaxed, Total: v.Quote.DueTotal}, At: v.Quote.At,
-			Recurring: entity.Amount{Cents: v.Quote.Recurring, Taxed: v.Quote.RecurringTaxed, Total: v.Quote.RecurringTotal}, From: v.Quote.From, Seats: v.Quote.Seats, Revision: v.Quote.Revision,
+			Recurring: entity.Amount{Cents: v.Quote.Recurring, Taxed: v.Quote.RecurringTaxed, Total: v.Quote.RecurringTotal}, From: v.Quote.From, Seats: v.Quote.Seats, AgentAmount: v.Quote.AgentAmount, Revision: v.Quote.Revision,
 		}, true
 }
 
@@ -110,8 +110,8 @@ func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
 		return entity.Waiting{}, false
 	}
 	return entity.Waiting{
-		PendingUntil: v.PendingUntil, Period: keyOf(periodNames, v.Period),
-		Next: entity.Next{From: v.From, PlanID: v.PlanID, Seats: v.Seats, ExtraAgents: v.ExtraAgents},
+		PendingUntil: v.PendingUntil,
+		Next:         entity.Next{From: v.From, PriceID: v.PriceID, Seats: v.Seats, ExtraAgents: v.ExtraAgents},
 	}, true
 }
 
@@ -119,7 +119,7 @@ func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
 func QuoteToView(q entity.Quote) view.Quote {
 	return view.Quote{
 		AtOnce: q.AtOnce, Due: q.Due.Cents, DueTaxed: q.Due.Taxed, DueTotal: q.Due.Total, At: q.At,
-		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, Revision: q.Revision,
+		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, AgentAmount: q.AgentAmount, Revision: q.Revision,
 	}
 }
 

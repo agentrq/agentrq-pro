@@ -152,7 +152,15 @@ describe('a change', () => {
   })
   it('is taken back by what is shown of it', () => {
     expect(waitingOf({ pendingUntil: at })).toEqual({ pendingUntil: at })
-    expect(waitingOf({ next: { from: at, plan: pro, period: 'year', seats: 2, extraAgents: 4 } })).toEqual({ from: at, planId: 2, period: 'year', seats: 2, extraAgents: 4 })
+    expect(waitingOf({ next: { from: at, priceId: 'price_2', plan: pro, period: 'year', seats: 2, extraAgents: 4 } })).toEqual({ from: at, priceId: 'price_2', seats: 2, extraAgents: 4 })
+  })
+  it('says what extra agents cost with another plan or period, also to who takes none along', () => {
+    const says = (b, change, more) => changeSays({ ...active, extraAgents: 0, ...b }, { extraAgents: 0, ...change }, { atOnce: true, due: 0, recurring: 6000, from: at, agentAmount: 900, ...more }).slice(2)
+    expect(says({}, { planId: 3, period: 'month' }, { recurringTaxed: true })).toEqual(['An extra agent is $9 a month + tax then.'])
+    expect(says({ plan: null }, { planId: 2, period: 'year' })).toEqual(['An extra agent is $9 a year then.'])
+    expect(says({}, { planId: 2, period: 'year' })).toEqual(['An extra agent is $9 a year then.'])
+    // The page says it beside the number, or the plan sells none.
+    expect([says({}, { planId: 2, period: 'month' }), says({}, { planId: 3, period: 'month' }, { agentAmount: 0 })]).toEqual([[], []])
   })
   it('says what it costs, now and later', () => {
     const more = { planId: 2, period: 'month', extraAgents: 7 }
