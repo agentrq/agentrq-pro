@@ -130,6 +130,9 @@ lock() {
 # in rekey.state before anything uses it, the old one in old-keys.env for the
 # backups, and no key is ever on a command line.
 OTHER=AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY
+# What an earlier kit's files call the key. Read, and taken out by the next
+# write.
+FORMER=(WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
 STATE=$DIR/rekey.state
 OLD_KEYS=$DIR/old-keys.env
 
@@ -239,17 +242,19 @@ count_keys() {
 
 # image: the one compose makes containers of.
 image() { kv "$DIR/.env" RP_PRO_IMAGE; }
-# has_rekey IMAGE: it can change a key. An older one takes any argument as
-# none, and starts a second server: so it is never asked to.
-has_rekey() {
+# in_image IMAGE TEXT: TEXT is in IMAGE's agentrq. That is read, never run: an
+# older one takes any argument as none, and starts a second server.
+in_image() {
 	local id rc=0 probe=${COMPOSE_PROJECT_NAME:-agentrq}-rekey-probe
 	# One that a run stopped here left behind: never started, only read.
 	docker rm "$probe" >/dev/null 2>&1 || true
 	id=$(docker create --name "$probe" "$1" </dev/null) || die "docker cannot make a container of $1"
-	docker cp "$id:/agentrq" - | grep -ac -- skip-unreadable >/dev/null || rc=$?
+	docker cp "$id:/agentrq" - | grep -ac -- "$2" >/dev/null || rc=$?
 	docker rm "$id" >/dev/null
 	return "$rc"
 }
+# has_rekey IMAGE: it can change a key.
+has_rekey() { in_image "$1" skip-unreadable; }
 
 # on_image: the running server is on the image that a restart would take, so
 # that a change of key is never an upgrade as well.
@@ -419,8 +424,8 @@ restored() {
 # and counted.
 change() {
 	local again="Both keys are set, so it reads everything it stored: fix that, and run agentrq-rp-pro rekey again"
-	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" WORKSPACE_TOKEN_KEY="$new" "$OTHER=$old" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY
-	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY="$new" "$OTHER=$old" WORKSPACE_TOKEN_KEY
+	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$old" "${FORMER[@]}"
+	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$old" "${FORMER[@]}"
 	say "restarting the server with both keys"
 	restart "$new" "$old" "$again"
 	say "encrypting what is stored with the new key"
@@ -521,8 +526,8 @@ rekey() {
 	known
 
 	# Every value is under the new key: the old one comes off the server.
-	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY="$new" WORKSPACE_TOKEN_KEY "$OTHER"
-	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" WORKSPACE_TOKEN_KEY="$new" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "$OTHER"
+	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}" "$OTHER"
+	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}" "$OTHER"
 	say "restarting the server with the new key alone"
 	restart "$new" "" "Everything it stored is encrypted with the new key, which it has: fix what the log says, and run agentrq-rp-pro rekey again"
 	# A restore stopped the server, and its certificate's renewer with it. The
@@ -587,6 +592,11 @@ rekey) rekey "$@" ;;
 can-rekey)
 	has_rekey "$(image)" || die "$(image) cannot change a key: it is older than agentrq-pro v0.7.0"
 	;;
+# For setup.sh: IMAGE takes its key from the name setup.sh writes; 3 when not.
+reads-key)
+	[ $# = 1 ] || die "reads-key takes an image"
+	in_image "$1" AGENTRQ_SECRETS_ENCRYPTION_KEY || exit 3
+	;;
 db-roles)
 	[ "$(role)" = leader ] || die "db-roles is the leader's"
 	db_roles
@@ -605,7 +615,7 @@ follower-bundle)
 	# both keys, the new one as its own.
 	if [ -e "$STATE" ] && [ "$(kv "$STATE" STAGE)" = made ]; then
 		new=$(kv "$STATE" NEW)
-		edit "$tmp/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" WORKSPACE_TOKEN_KEY="$new" "$OTHER=$(kv "$STATE" OLD)" AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY
+		edit "$tmp/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$(kv "$STATE" OLD)" "${FORMER[@]}"
 	fi
 	[ ! -s "$DIR/licence.key" ] || cp "$DIR/licence.key" "$tmp/"
 	[ ! -s "$DIR/acme-ca.pem" ] || cp "$DIR/acme-ca.pem" "$tmp/"

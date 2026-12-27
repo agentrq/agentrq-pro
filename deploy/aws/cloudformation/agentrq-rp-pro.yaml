@@ -419,10 +419,10 @@ Resources:
   # Exactly 32 bytes: agentrq encrypts its settings with it.
   # The encryption key. Never rename it or touch GenerateSecretString: either
   # makes a new key, and a server that exists cannot read its database with it.
-  WorkspaceTokenKeySecret:
+  EncryptionKeySecret:
     Type: AWS::SecretsManager::Secret
     Properties:
-      Description: agentrq-pro's workspace token key.
+      Description: agentrq-pro's encryption key.
       KmsKeyId: !Ref Key
       GenerateSecretString: { PasswordLength: 32, ExcludePunctuation: true }
 
@@ -439,7 +439,7 @@ Resources:
     Properties:
       Description: !Sub "agentrq-rp-pro ${AWS::StackName}: an earlier encryption key, for the backups made before it was changed."
       KmsKeyId: !Ref Key
-      SecretString: !Sub "{{resolve:secretsmanager:${WorkspaceTokenKeySecret}:SecretString}}"
+      SecretString: !Sub "{{resolve:secretsmanager:${EncryptionKeySecret}:SecretString}}"
 
   RootAccessTokenSecret:
     Type: AWS::SecretsManager::Secret
@@ -626,7 +626,7 @@ Resources:
                   - !If [HasProLicense, !Ref ProLicenseSecret, !Ref RpLicenseSecret]
                   - !Ref DbPasswordSecret
                   - !Ref JwtSecret
-                  - !Ref WorkspaceTokenKeySecret
+                  - !Ref EncryptionKeySecret
                   - !If [KeyChanging, !Ref EarlierKeySecret, !Ref RpLicenseSecret]
                   - !If [Restoring, !Ref RestoredKeySecretArn, !Ref RpLicenseSecret]
                   - !Ref RootAccessTokenSecret
@@ -757,15 +757,13 @@ Resources:
               - !Ref AWS::NoValue
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
             - { Name: AGENTRQ_AUTH_JWT_SECRET, ValueFrom: !Ref JwtSecret }
-            # The settings' encryption key, under its name and, for agentrq-pro
-            # v0.4.4 and older, its old one: one secret, so one value.
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
-            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            # The settings' encryption key.
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${EncryptionKeySecret}::NEXT:", !Ref EncryptionKeySecret] }
             # Only read with: the new key before it is written with, or what
             # the change has not reached yet.
             - !If
               - KeyComing
-              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Sub "${WorkspaceTokenKeySecret}::NEXT:" }
+              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Sub "${EncryptionKeySecret}::NEXT:" }
               - !If
                 - KeyChanging
                 - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
@@ -816,8 +814,8 @@ Resources:
             - { Name: AGENTRQ_POSTGRES_MAX_OPEN_CONNS, Value: !Ref DbConnectionsPerTask }
           Secrets:
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyComing, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${EncryptionKeySecret}::NEXT:", !Ref EncryptionKeySecret] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyComing, !Sub "${EncryptionKeySecret}::NEXT:", !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]] }
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -1002,7 +1000,7 @@ Outputs:
     Value: !Ref TaskSecurityGroup
   EncryptionKeySecret:
     Condition: TwoKeys
-    Value: !Ref WorkspaceTokenKeySecret
+    Value: !Ref EncryptionKeySecret
   EarlierKeySecret:
     Condition: KeyChanging
     Value: !Ref EarlierKeySecret

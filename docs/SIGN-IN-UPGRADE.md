@@ -117,9 +117,7 @@ cannot be read. **Do not change it during this upgrade**, and never edit it by
 hand: once you are on v0.7.0 or later it can be changed with the
 [deploy kit](../deploy/README.md#change-the-encryption-key), the
 [AWS templates](../deploy/aws/README.md#change-the-encryption-key) or
-[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). A server
-set up earlier may have it under its old name: `WORKSPACE_TOKEN_KEY` in the
-deploy kit's `secrets.env`, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
+[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md).
 
 ```sh
 # The deploy kit, with the database on this server (with a standby: on the leader)
@@ -354,12 +352,6 @@ Add the network and other flags you run the server with.
 
 Then take `AGENTRQ_AUTHN_ENABLED=true` out of `.env` and run the older image
 as before.
-
-**v0.4.4 and older read the encryption key under its old name only.** If your
-`.env` has it as `AGENTRQ_SECRETS_ENCRYPTION_KEY`, add
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` with the same value before you start one, or
-it cannot read the stored settings. The deploy kit and the AWS templates give
-both names.
 
 **AWS**:
 
