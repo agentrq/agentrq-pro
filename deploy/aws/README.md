@@ -280,9 +280,10 @@ yet**: until then count 100 for each task. Count:
 
 RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`): at most about 110 on
-db.t4g.micro, 225 on db.t4g.small and 450 on db.t4g.medium, a little less in
-practice. Two tasks can need 400 during an update today, so keep db.t4g.medium
-or larger. Watch the `DatabaseConnections` metric.
+db.t4g.micro, 225 on db.t4g.small and 450 on db.t4g.medium, and less in
+practice: one db.t4g.micro gave 79. Ask yours with `SHOW max_connections`. Two
+tasks can need 400 during an update today, so keep db.t4g.medium or larger.
+Watch the `DatabaseConnections` metric.
 
 ## Run on a restored database
 
