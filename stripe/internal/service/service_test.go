@@ -133,7 +133,12 @@ func TestNoAnswer(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	check("a customer Stripe does not know", ctx, "cus_2")
+	if got, err := s.Subscriptions(ctx, "cus_2"); got != nil || err != ErrGone {
+		t.Errorf("a customer Stripe does not know: %+v, %v", got, err)
+	}
+	if err := s.EndCheckouts(ctx, "cus_2", ""); err != ErrGone {
+		t.Errorf("a customer Stripe does not know: %v", err)
+	}
 	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
 		pretended.Fail(status)
 		check(http.StatusText(status), ctx, "cus_1")

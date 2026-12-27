@@ -73,7 +73,9 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	}
 	has, known := whatFor(b.Items, prices)
 	if !known {
-		s.UnknownPrice = true
+		// One that is over keeps nobody from buying a plan. It is no clear end
+		// of the one they have either.
+		s.UnknownPrice = !b.Over || runs(s.Status)
 		return s, nil
 	}
 	if byAdmin := s.Status == entity.StatusFree || s.Status == entity.StatusFreeEnded; byAdmin && b.ID == s.SubscriptionID && !runs(b.Status) {

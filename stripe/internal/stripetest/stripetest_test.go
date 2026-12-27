@@ -128,6 +128,7 @@ func TestProductsAndPrices(t *testing.T) {
 
 func TestCheckouts(t *testing.T) {
 	s := New(t)
+	s.Hold("cus_2") // with nothing
 	send := func(method, path, form string) (int, string) {
 		t.Helper()
 		rq, _ := http.NewRequest(method, s.URL+path, strings.NewReader(form))
@@ -156,6 +157,7 @@ func TestCheckouts(t *testing.T) {
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `[{"id":"cs_1"`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 400, "not_open"},
 		{"POST", "/v1/billing_portal/configurations", "metadata[agentrq_portal]=1", 200, "bpc_1"},

@@ -53,6 +53,12 @@
   ended and the subscriptions read again (`Checkout`). In another order two tabs
   can buy two subscriptions, or somebody pays for an account just deleted.
   Whatever fails before that needs no undoing: nobody knows the address.
+  That the person is still an admin is asked last of all: a deleted account's
+  row stays until `endGone` was there, so the row alone does not tell.
+- **`endGone` goes on after the last one that failed**: beginning anew each
+  time, two that always fail would keep all others paying.
+- **No reading is moved past the end of a page that can be paid**
+  (`payable_until`): who pays there and closes the tab is known by it alone.
 - **Never write the address of a checkout or of the portal to the log**: whoever
   has it can pay, or cancel.
 - **The portal cannot change people, agents or the plan**: Stripe knows none of

@@ -53,7 +53,9 @@ type Subscription struct {
 	EndsAt    *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
-	SyncedAt   *time.Time
+	// PayableUntil is until when the last checkout made can be paid.
+	PayableUntil *time.Time
+	SyncedAt     *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.
 	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`

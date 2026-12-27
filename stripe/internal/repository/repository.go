@@ -60,7 +60,8 @@ type (
 		// ListOrganizationsWithoutRow the ids of the next of them after an id, up to most.
 		CountOrganizationsWithoutRow(ctx context.Context) (int64, error)
 		ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error)
-		// ListWithoutOrganization are the rows whose organization is gone.
+		// ListWithoutOrganization are the rows whose organization is gone, by its
+		// id.
 		ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error)
 		// Create stores those of rows whose organization has none, and is how
 		// many. Delete deletes the rows of the organizations ids.
@@ -213,7 +214,7 @@ func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.S
 	db := r.conn(ctx)
 	err = db.Where("NOT EXISTS (?)",
 		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
-		Find(&out).Error
+		Order("organization_id").Find(&out).Error
 	return out, err
 }
 
@@ -252,7 +253,7 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
-			"synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }

@@ -411,6 +411,9 @@ func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 
 // openCheckouts are at most two at once, whatever was asked for.
 func (s *Stripe) openCheckouts(customer, after string) (int, []byte) {
+	if _, there := s.held[customer]; !there {
+		return wrong(http.StatusBadRequest, "resource_missing")
+	}
 	list, more, seen := []map[string]any{}, false, after == ""
 	for _, c := range slices.Backward(s.checkouts) {
 		if c.Customer != customer || c.Status != "open" {

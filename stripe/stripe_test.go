@@ -249,6 +249,16 @@ func TestSubscribing(t *testing.T) {
 		if status, page := call("POST", "/billing/portal", ""); status != 200 || page["url"] == "" {
 			t.Errorf("%d %v", status, page)
 		}
+		// Long before the next round, which is every five minutes.
+		if status, answer := s.Call(ada, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status >= 300 {
+			t.Fatalf("%d %s", status, answer)
+		}
+		customer := made[0].Customer
+		for until := time.Now().Add(20 * time.Second); pretend.Held(customer)[0].Status != "canceled"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatal("she still pays")
+			}
+		}
 	})
 }
 

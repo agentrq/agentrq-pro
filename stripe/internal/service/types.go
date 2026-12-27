@@ -107,4 +107,6 @@ const (
 	ErrNotAKey err = "it is not a secret key"
 	// ErrRefused is a key that Stripe does not take, or not for this.
 	ErrRefused err = "Stripe refused the key"
+	// ErrGone is a customer that Stripe does not know: nothing of it runs.
+	ErrGone err = "Stripe knows no such customer"
 )

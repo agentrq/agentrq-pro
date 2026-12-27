@@ -134,6 +134,9 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 	params.Limit = stripe.Int64(page)
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if is(err, stripe.ErrorCodeResourceMissing) {
+			return nil, ErrGone
+		}
 		if err != nil {
 			return nil, noAnswer(err)
 		}

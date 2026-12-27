@@ -43,6 +43,8 @@ type (
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
 		Every, Pause time.Duration
+		// Deleted says that an account was deleted just now, and may be nil.
+		Deleted <-chan struct{}
 		// Grace is how long a server that stops waits for a reading.
 		Grace time.Duration
 	}
@@ -94,6 +96,9 @@ type (
 	controller struct {
 		Params
 		done chan struct{}
+		// tried is the last organization that endGone could not end: it goes
+		// on after it.
+		tried int64
 	}
 )
 
@@ -121,11 +126,12 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
-	return c.refresh(ctx, organizationID, nightly)
+	return c.refresh(ctx, organizationID, time.Time{})
 }
 
-// refresh is Refresh, and has the next reading be after next.
-func (c *controller) refresh(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, error) {
+// refresh is Refresh, after a checkout was made that can be paid until payable,
+// or, with a zero one, as any other time.
+func (c *controller) refresh(ctx context.Context, organizationID int64, payable time.Time) (entity.Subscription, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -147,12 +153,15 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, next tim
 		if err != nil {
 			return was, err
 		}
+		if payable.After(was.PayableUntil) {
+			was.PayableUntil = payable
+		}
 		now := c.Now()
 		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
 		if err != nil {
 			return was, err
 		}
-		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(next)))
+		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, nextReading(is, now)))
 		if err != nil {
 			return was, err
 		}
@@ -223,10 +232,38 @@ func (c *controller) run(ctx context.Context) {
 		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
-		if !wait(ctx, t.C) {
+		if !c.rest(ctx, t.C) {
 			return
 		}
 	}
+}
+
+// rest waits for tick, and is false once ctx ends. What a deleted account
+// bought is ended meanwhile, at once.
+func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick:
+			return true
+		case <-c.Deleted:
+			if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
+				zlog.Warn().Err(err).Msg("[stripe] what a deleted account bought could not be cancelled yet; it is tried again")
+			}
+		}
+	}
+}
+
+// nextReading is when Stripe is asked again after a reading at the time at: a
+// day later, or right after the checkout that is open can no longer be paid,
+// for who pays there and does not come back.
+func nextReading(s entity.Subscription, at time.Time) time.Time {
+	next := at.Add(nightly)
+	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
+		return after
+	}
+	return next
 }
 
 func wait(ctx context.Context, c <-chan time.Time) bool {
