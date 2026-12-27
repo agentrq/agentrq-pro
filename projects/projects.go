@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 	"github.com/agentrq/agentrq-pro/projects/internal/ratelimit"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq-pro/projects/internal/workspacetools"
 	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -113,7 +114,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg), Users: h.Users})
 	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), Users: h.Users, NextID: h.NextID,
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
-	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Shares: repo}
+	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.UserID),
@@ -121,7 +122,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),
 		WorkspaceGet:           workspacetools.Get(ws),
-		SupervisorTools:        projectmcp.Tools(projectmcp.Parts{Projects: projects, Issues: issues, Teams: repo}),
+		SupervisorTools:        projectmcp.Tools(projectmcp.Parts{Projects: projects, Issues: issues, Account: reach.NewAccount(projects, issues, repo)}),
 		SupervisorInstructions: projectmcp.Instructions,
 		Triggers:               triggerTarget(repo, issues),
 	}, nil
