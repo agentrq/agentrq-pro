@@ -311,7 +311,14 @@ server never comes up.
 Stop every instance and back up the database first. The run ends with exit
 status 0; on any other, nothing has changed, and the log says why. Then:
 
-**The deploy kit** (with the older version's image tag):
+**The deploy kit** (with the older version's image tag). From the kit's folder,
+before anything is stopped:
+
+```sh
+sudo ./ctl.sh reads-key docker.io/agentrq/agentrq-rp-pro:<older version> && echo "it can be started"
+```
+
+Go on only when it says `it can be started`: `setup.sh` refuses any other. Then:
 
 ```sh
 sudo sh -ec '
@@ -418,8 +425,9 @@ After going back and then forward again, start root's agent again on the
 
 This loses everything done since the backup, and dropping the database cannot
 be undone: use a backup whose command ended without an error. For the deploy
-kit, paste this as one command. It reads the whole backup first, and stops at
-the first error:
+kit, to go back a release too, first see that its image [can be
+started](#going-back). Then paste this as one command. It reads the whole backup
+first, and stops at the first error:
 
 ```sh
 sudo sh -ec '

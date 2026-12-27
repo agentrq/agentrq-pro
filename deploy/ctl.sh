@@ -592,10 +592,14 @@ rekey) rekey "$@" ;;
 can-rekey)
 	has_rekey "$(image)" || die "$(image) cannot change a key: it is older than agentrq-pro v0.7.0"
 	;;
-# For setup.sh: IMAGE takes its key from the name setup.sh writes; 3 when not.
+# For setup.sh, and before going back to an older IMAGE: it takes its key from
+# the name setup.sh writes; 3 when not.
 reads-key)
 	[ $# = 1 ] || die "reads-key takes an image"
-	in_image "$1" AGENTRQ_SECRETS_ENCRYPTION_KEY || exit 3
+	in_image "$1" AGENTRQ_SECRETS_ENCRYPTION_KEY || {
+		say "the image $1 does not have agentrq-pro v0.4.5 or later: it would start without this server's encryption key, and could not read what is stored"
+		exit 3
+	}
 	;;
 db-roles)
 	[ "$(role)" = leader ] || die "db-roles is the leader's"

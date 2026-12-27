@@ -57,8 +57,8 @@ if ! grep -q '^ *encryption-key *= .* env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }$'
 	echo "parity: $tf must give the task the key from encryption-key" >&2
 	failed=1
 fi
-# And that secret as every stack out there has it: another name, generator or
-# version makes a new key, which cannot read the database.
+# And that secret's definition: another name, generator or version makes a new
+# key, which cannot read the database.
 if [ "$(grep -m1 -A5 '^  EncryptionKeySecret:$' "$cfn")" != "  EncryptionKeySecret:
     Type: AWS::SecretsManager::Secret
     Properties:

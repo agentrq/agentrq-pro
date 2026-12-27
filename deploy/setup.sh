@@ -1155,7 +1155,7 @@ image_reads_key() {
 	"$HERE/ctl.sh" reads-key "$IMAGE" || rc=$?
 	case $rc in
 	0) ;;
-	3) die "the image $IMAGE does not have agentrq-pro v0.4.5 or later: it would start without this server's encryption key, and could not read what is stored. Run setup.sh again with a newer one (--image). $1" ;;
+	3) die "run setup.sh again with a newer image than that (--image). $1" ;;
 	*)
 		[ "$START" = no ] || [ "$STANDBY" = yes ] ||
 			die "docker could not look into the image $IMAGE (above): check its name, and that it can be pulled. $1"
@@ -1165,8 +1165,10 @@ image_reads_key() {
 }
 # Before a file is written: the server here goes on with those it has. Where
 # Docker does not run yet, only before the start.
+looked=
 if [ -z "$RENDER" ] && [ -e "$DIR/pro.env" ] && docker info >/dev/null 2>&1; then
 	image_reads_key "Nothing was changed"
+	looked=yes
 fi
 
 # ---- writing
@@ -1192,6 +1194,10 @@ lock
 # Another look, for what holds no lock: an older kit's scripts, or an editor.
 [ "$(keys_now)" = "$seen" ] ||
 	die "$SECRETS or $DIR/pro.env changed while this ran, by another run or by hand. Neither was written: run setup.sh again"
+# Until the image was looked into, the unit does not start it at boot either.
+if [ -z "$RENDER" ] && [ -z "$looked" ]; then
+	systemctl disable agentrq-rp-pro.service >/dev/null 2>&1 || true
+fi
 
 # A key that is no longer wanted here, as on a standby given another bundle, is
 # kept in old-keys.env: its database may still need it.
@@ -1538,7 +1544,7 @@ Environment=TMPDIR=$CONTAINERD_TMP
 EOF
 	ln -sfn "$DIR/ctl.sh" /usr/local/sbin/agentrq-rp-pro
 	systemctl daemon-reload
-	systemctl enable agentrq-rp-pro-volume.service agentrq-rp-pro.service >/dev/null 2>&1
+	systemctl enable agentrq-rp-pro-volume.service >/dev/null 2>&1
 }
 
 # tmp_in_memory: containerd and its shims, those that run, have their folder for
@@ -1601,6 +1607,7 @@ docker_state
 operator
 firewall
 image_reads_key "Nothing was started"
+systemctl enable agentrq-rp-pro.service >/dev/null 2>&1
 if [ "$START" = no ]; then
 	say "not started (--no-start): agentrq-rp-pro up starts it"
 	standby_code
