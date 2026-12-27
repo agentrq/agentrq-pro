@@ -187,7 +187,7 @@ func TestAgents(t *testing.T) {
 		before := count(t, db, "sessions")
 		// The sentence names both ways out: an agent on a machine that does not
 		// answer cannot be stopped, and removing the machine frees its place.
-		const why = "Your organization has reached its limit of active agents (2). Stop one first, remove a machine that does not answer, or ask the admin of this server for more."
+		const why = "Your organization has reached its limit of active agents (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
 		if err := startAgent(db, 22, ada); !refused(err) || err.Error() != why || count(t, db, "sessions") != before {
 			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
 		}
