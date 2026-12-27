@@ -5,7 +5,6 @@
 package authz_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,8 +18,6 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -33,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
@@ -908,10 +906,7 @@ func TestHooks(t *testing.T) {
 // deleting what is theirs: it is logged, and the next start repairs it.
 func TestHooksAreRefused(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		var out bytes.Buffer
-		was := zlog.Logger
-		zlog.Logger = zerolog.New(&out)
-		t.Cleanup(func() { zlog.Logger = was })
+		log := logtest.Of(t, "odd")
 
 		create := func(k kind, id int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {
@@ -957,8 +952,9 @@ func TestHooksAreRefused(t *testing.T) {
 				t.Errorf("hook %d took the person's own change with it", i)
 			}
 		}
-		if got, want := strings.Count(out.String(), "odd"), len(kinds)+4; got != want {
-			t.Errorf("%d refusals logged, want %d: %s", got, want, out.String())
+		out := log.Next()
+		if got, want := strings.Count(out, "odd"), len(kinds)+4; got != want {
+			t.Errorf("%d refusals logged, want %d: %s", got, want, out)
 		}
 
 		// A request that is over is no refusal: its change is not kept.
