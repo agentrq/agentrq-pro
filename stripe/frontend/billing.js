@@ -30,7 +30,12 @@ export function headline(b) {
   }
   if (subscribed(b)) {
     const title = `${planName(b)} plan`
-    if (b.endsAt) return { title, says: `Cancelled. It works until ${day(b.endsAt)}, and nothing more is charged. To keep it, renew it under Card and invoices.` }
+    if (b.endsAt) {
+      const until = `Cancelled. It works until ${day(b.endsAt)}`
+      if (b.status === 'unpaid') return { title, says: 'Cancelled. The open invoice is still to be paid.' }
+      if (b.status === 'pastDue') return { title, says: `${until}. The open invoice is still to be paid.` }
+      return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Card and invoices.` }
+    }
     if (b.status === 'trial') return { title, says: `Trial until ${day(b.paidUntil)}.` }
     return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
   }
@@ -52,6 +57,8 @@ export function headline(b) {
 
 /** What needs doing about a payment, '' for nothing. */
 export function notice(b) {
+  // What is kept of the payments is of the subscription before.
+  if (b.unknownPrice) return ''
   if (b.pendingUntil) return `Your change waits for its payment. Pay the open invoice under Card and invoices until ${time(b.pendingUntil)}, or take the change back.`
   if (b.status === 'pastDue') return 'The last payment did not go through. Stripe tries it again, and everything works until then. Check your card.'
   if (b.status === 'unpaid') return 'The last payment did not go through, and Stripe has stopped trying. Update your card and pay the open invoice to go on working.'
@@ -85,10 +92,22 @@ export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? Ma
 /** The change to another plan or period: the extra agents come along as far as it sells them. */
 export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, b.seats)) })
 
+// A change pays for everybody there is by then.
+const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])
+
+// What becomes of the extra agents with another plan or period.
+function agentsSay(b, { planId, period, extraAgents }) {
+  const other = planId !== b.plan?.id
+  if (!b.extraAgents || (!other && period === b.period)) return []
+  if (!extraAgents) return [`Your ${plural(b.extraAgents, 'extra agent')} ${b.extraAgents === 1 ? 'does' : 'do'} not come along: none are sold with it.`]
+  if (extraAgents < b.extraAgents) return [`Of your ${plural(b.extraAgents, 'extra agent')} only ${extraAgents.toLocaleString('en-US')} can come along.`]
+  return other ? [`It comes with your ${plural(extraAgents, 'extra agent')}.`] : []
+}
+
 /** What a quoted change does, one sentence each. */
 export function changeSays(b, change, quote) {
   const rate = `${money(quote.recurring)} ${each(change.period)}, tax included`
-  const agents = change.planId !== b.plan?.id && change.extraAgents ? [`It comes with your ${plural(change.extraAgents, 'extra agent')}.`] : []
+  const agents = [...peopleSay(b, quote), ...agentsSay(b, change)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = quote.due ? `It counts at once, and you pay ${money(quote.due)} now, tax included: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]

@@ -234,7 +234,7 @@ func TestTheAmountShown(t *testing.T) {
 	q, err := w.Quote(ctx, ada, pro(5))
 	must(t, err)
 	for name, do := range map[string]func(q *entity.Quote){
-		"another amount": func(q *entity.Quote) { q.Due-- }, "another next one": func(q *entity.Quote) { q.Recurring++ },
+		"another amount": func(q *entity.Quote) { q.Due-- }, "another next one": func(q *entity.Quote) { q.Recurring++ }, "fewer people": func(q *entity.Quote) { q.Seats-- },
 		"later": func(q *entity.Quote) { q.AtOnce = false }, "too old": func(q *entity.Quote) { q.At = now.Add(-31 * time.Minute) },
 		"of tomorrow": func(q *entity.Quote) { q.At = now.Add(time.Minute) }, "never shown": func(q *entity.Quote) { *q = entity.Quote{} },
 	} {

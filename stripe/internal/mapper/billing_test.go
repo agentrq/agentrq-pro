@@ -63,8 +63,8 @@ func TestAnUnknownChange(t *testing.T) {
 
 func TestChangeAndQuote(t *testing.T) {
 	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	q := entity.Quote{AtOnce: true, Due: 5, At: at, Recurring: 6, From: at}
-	const shown = `{"atOnce":true,"due":5,"at":"2026-12-27T00:00:00Z","recurring":6,"from":"2026-12-27T00:00:00Z"}`
+	q := entity.Quote{AtOnce: true, Due: 5, At: at, Recurring: 6, From: at, Seats: 7}
+	const shown = `{"atOnce":true,"due":5,"at":"2026-12-27T00:00:00Z","recurring":6,"from":"2026-12-27T00:00:00Z","seats":7}`
 	if got, err := json.Marshal(QuoteToView(q)); err != nil || string(got) != shown {
 		t.Errorf("%s, %v", got, err)
 	}

@@ -13,7 +13,7 @@ const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, s
 const at = '2027-01-27T12:00:00Z'
 const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
-const quote = { atOnce: true, due: 155, at, recurring: 2700, from: at }
+const quote = { atOnce: true, due: 155, at, recurring: 2700, from: at, seats: 1 }
 const planned = { from: at, plan: pro, period: 'month', seats: 1, extraAgents: 1 }
 
 const [tab] = addOn.accountSettingsTabs
@@ -21,18 +21,19 @@ const settled = async () => { for (let i = 0; i < 4; i += 1) { await new Promise
 const says = (status, message) => ({ status, body: message ? { error: { message } } : {} })
 
 describe('the Billing tab', () => {
-  let app, page, server, asked, went
+  let app, page, server, asked, went, kept
   const place = window.location
 
-  // server answers "METHOD /path" with a body, { status, body }, or the next of a list.
+  // server answers "METHOD /path" with a body, { status, body }, or the next of a
+  // list. Asked at Stripe it is as the server has it, unless a test says else.
   beforeEach(() => {
     asked = []
     went = ''
-    server = { 'GET ': none, 'GET /payment': { amount: 2675 }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'DELETE /change': {}, 'POST /refresh': active }
+    server = { 'GET ': none, 'GET /payment': { amount: 2675 }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'DELETE /change': {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
       const key = `${init.method} ${url.replace('/api/v1/billing', '')}`
       asked.push(init.body ? [key, JSON.parse(init.body)] : [key])
-      let a = server[key]
+      let a = server[key] ?? (key === 'POST /refresh' ? server['GET '] : undefined)
       if (Array.isArray(a)) a = a.length > 1 ? a.shift() : a[0]
       if (a instanceof Error) throw a
       const { status, body } = a.body ? a : { status: 200, body: a }
@@ -45,7 +46,8 @@ describe('the Billing tab', () => {
   // jsdom goes nowhere: what is asked for is written down.
   function at_(path) {
     vi.stubGlobal('location', Object.assign(new URL(path, place.origin), { assign: (url) => { went = url } }))
-    vi.spyOn(window.history, 'replaceState').mockImplementation((_, __, url) => { window.location.search = new URL(url).search })
+    kept = null
+    vi.spyOn(window.history, 'replaceState').mockImplementation((state, _, url) => { kept = state; window.location.search = new URL(url).search })
   }
   afterEach(() => {
     app?.unmount()
@@ -140,6 +142,18 @@ describe('the Billing tab', () => {
     expect(text('billing-offer')[0]).not.toContain('a year')
   })
 
+  it('leaves a period that nothing is sold in any more', async () => {
+    await open({ ...active, offers: [{ ...pro, seatYear: 0 }] })
+    expect(text('billing-only')[0]).toContain('sold by the month')
+    app.unmount()
+    await open(none)
+    await yearly()
+    server['POST /checkout'] = says(409, 'This plan is not on sale any more.')
+    server['POST /refresh'] = { ...none, offers: [{ ...pro, seatYear: 0 }] }
+    await click('billing-take')
+    expect(text('billing-offer')[0]).toContain('$20')
+  })
+
   it('shows what is paid, and leads to the card and the invoices', async () => {
     await open(active)
     expect(text('billing-line')).toEqual(['Next payment$26.75 on January 27, 2027Tax included.', 'People1 person for $20 a month', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month'])
@@ -177,6 +191,7 @@ describe('the Billing tab', () => {
   })
 
   it('asks Stripe before anybody pays what is paid by now', async () => {
+    server['POST /refresh'] = active
     await open({ ...active, status: 'pastDue' })
     expect(one('billing-notice')).toBeUndefined()
     app.unmount()
@@ -186,8 +201,7 @@ describe('the Billing tab', () => {
   })
 
   it('asks for no amount where nothing is paid next', async () => {
-    server['POST /refresh'] = { ...active, status: 'unpaid' }
-    for (const b of [none, { ...active, endsAt: at }, { ...active, status: 'unpaid' }]) {
+    for (const b of [none, { ...active, endsAt: at }, { ...active, status: 'unpaid' }, { ...active, unknownPrice: true }]) {
       await open(b)
       app.unmount()
     }
@@ -244,8 +258,8 @@ describe('the Billing tab', () => {
 
     it('shows what they have when there is nothing to take back any more', async () => {
       server['DELETE /change'] = says(409, 'No change is waiting any more.')
-      server['POST /refresh'] = { ...active, extraAgents: 1 }
       await open({ ...active, next: planned })
+      server['POST /refresh'] = { ...active, extraAgents: 1 }
       await click('billing-take-back')
       expect(text('billing-error')).toEqual(['No change is waiting any more.'])
       expect(one('billing-next')).toBeUndefined()
@@ -275,7 +289,7 @@ describe('the Billing tab', () => {
       expect(calls('POST /quote')[0][1]).toEqual({ planId: 3, period: 'month', extraAgents: 0 })
       await click('billing-change-cancel')
       expect(one('billing-change')).toBeUndefined()
-      expect(calls('POST /refresh')).toEqual([])
+      expect(calls('POST /refresh')).toHaveLength(1)
       await yearly()
       expect(text('billing-take')).toEqual(['Pay by the year', 'Change to Studio'])
       await click('billing-take')
@@ -323,7 +337,74 @@ describe('the Billing tab', () => {
       expect(text('billing-change-error')).toEqual(['The change may have been made.'])
       expect(one('billing-change-confirm')).toBeUndefined()
       await click('billing-change-cancel')
-      expect(calls('POST /refresh')).toHaveLength(1)
+      expect(calls('POST /refresh')).toHaveLength(2)
+    })
+
+    it('is not offered again before it is clear whether it was made', async () => {
+      server['POST /change'] = new TypeError('Failed to fetch')
+      await open(active)
+      await type('7')
+      await save()
+      server['POST /refresh'] = says(424, 'Stripe did not answer. Nothing changed; try again.')
+      await click('billing-change-confirm')
+      expect(text('billing-change-error')[0]).toContain('may have been made, and paid')
+      await click('billing-change-cancel')
+      expect(text('billing-stale')[0]).toContain('may have been made, and paid')
+      expect(one('billing-error')).toBeUndefined()
+      expect(one('billing-offer')).toBeUndefined()
+      expect(document.getElementById('billing-extra')).toBeNull()
+      await click('billing-look')
+      expect(one('billing-stale')).toBeTruthy()
+      server['POST /refresh'] = { ...active, extraAgents: 7 }
+      await click('billing-look')
+      expect(one('billing-stale')).toBeUndefined()
+      expect(document.getElementById('billing-extra').value).toBe('7')
+    })
+
+    it('that was refused leaves the page as it is', async () => {
+      server['POST /change'] = says(403, 'Only an admin can do this.')
+      await open(active)
+      await type('7')
+      await save()
+      server['POST /refresh'] = says(424)
+      await click('billing-change-confirm')
+      await click('billing-change-cancel')
+      expect(text('billing-stale')[0]).toContain('may not be the newest')
+      expect(one('billing-offer')).toBeTruthy()
+    })
+
+    it('that was made is told so, though it cannot be shown yet', async () => {
+      await open(active)
+      await type('7')
+      await save()
+      server['POST /refresh'] = says(424)
+      await click('billing-change-confirm')
+      expect(text('billing-news')).toEqual(['Your plan is changed.'])
+      expect(text('billing-stale')[0]).toContain('may not show here yet')
+      expect(one('billing-offer')).toBeUndefined()
+    })
+
+    it('reads the plan again though the new price could not be asked for', async () => {
+      server['POST /quote'] = [quote, says(424, 'Stripe did not answer.')]
+      server['POST /change'] = says(409, 'The last payment did not go through.')
+      await open(active)
+      await type('7')
+      await save()
+      await click('billing-change-confirm')
+      server['POST /refresh'] = { ...active, status: 'pastDue' }
+      await click('billing-change-cancel')
+      expect(one('billing-notice')).toBeTruthy()
+    })
+
+    it('keeps what is typed while Stripe is asked', async () => {
+      let answer
+      const real = fetch.getMockImplementation()
+      fetch.mockImplementation((url, init) => (url.endsWith('/refresh') ? new Promise((resolve) => { answer = () => resolve(real(url, init)) }) : real(url, init)))
+      await open(active)
+      await type('8')
+      answer()
+      await settled()
+      expect(document.getElementById('billing-extra').value).toBe('8')
     })
 
     it('cannot be left while it is made', async () => {
@@ -354,6 +435,31 @@ describe('the Billing tab', () => {
     })
   })
 
+  describe('on the way to Stripe', () => {
+    it('takes no second click, which would end the page that opens', async () => {
+      await open()
+      await click('billing-take')
+      await click('billing-take')
+      expect(calls('POST /checkout')).toHaveLength(1)
+      // Back in the page as the browser kept it.
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }))
+      expect(one('billing-take').disabled).toBe(true)
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      await settled()
+      expect(one('billing-take').disabled).toBe(false)
+      expect(calls('POST /refresh')).toHaveLength(1)
+    })
+
+    it('takes nobody away who went elsewhere meanwhile', async () => {
+      await open()
+      one('billing-take').click()
+      app.unmount()
+      await settled()
+      expect(calls('POST /checkout')).toHaveLength(1)
+      expect(went).toBe('')
+    })
+  })
+
   describe('back from Stripe', () => {
     it('waits for a subscription that was just paid for', async () => {
       at_('/settings?tab=addon-stripe-billing&checkout=done')
@@ -371,6 +477,7 @@ describe('the Billing tab', () => {
 
     it('thanks for one without a trial', async () => {
       at_('/settings?checkout=done')
+      server['POST /refresh'] = active
       await open()
       expect(text('billing-news')).toEqual(['Thank you. Your subscription has begun.'])
     })
@@ -413,12 +520,32 @@ describe('the Billing tab', () => {
       server['POST /refresh'] = says(424)
       await open(active)
       expect(page.textContent).toContain('Active, paid by the month.')
+      expect(text('billing-stale')[0]).toContain('may not be the newest')
+      expect(text('billing-take')).toEqual(['Change to Studio'])
+      server['POST /refresh'] = { ...active, endsAt: at }
+      await click('billing-look')
+      expect(one('billing-stale')).toBeUndefined()
+      expect(page.textContent).toContain('Cancelled. It works until')
+    })
+
+    it('is not said again when they go back in the browser', async () => {
+      at_('/settings?tab=addon-stripe-billing&checkout=back')
+      await open()
+      expect(kept.current).toBe('/settings?tab=addon-stripe-billing')
+    })
+
+    it('still asks for what was paid when the page came only at the second try', async () => {
+      at_('/settings?checkout=done')
+      server['GET '] = [says(500), none]
+      server['POST /refresh'] = active
+      await open()
+      await click('billing-retry')
+      expect(text('billing-news')).toEqual(['Thank you. Your subscription has begun.'])
     })
   })
 
   describe('that cannot be read', () => {
     it('tries again when asked to', async () => {
-      at_('/settings?checkout=done')
       await open({ status: 500, body: 'none' })
       expect(text('billing-failed')[0]).toContain('could not be loaded')
       server['GET '] = none

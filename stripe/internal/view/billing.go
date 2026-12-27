@@ -84,6 +84,7 @@ type Quote struct {
 	At        time.Time `json:"at"`
 	Recurring int64     `json:"recurring"`
 	From      time.Time `json:"from"`
+	Seats     int64     `json:"seats"`
 }
 
 // Changed is a change that was made, or that waits for a payment on Stripe's

@@ -18,6 +18,11 @@ async function ask(path, method, body, fallback) {
 }
 
 const FAILED = 'That did not work. Try again.'
+const UNSURE = 'No clear answer came. The change may have been made, and paid: look at your plan before you try again.'
+
+// Whether the server refused, which is the one clear answer to a change that
+// was not made.
+export const refused = (e) => e.status >= 400 && e.status < 500 && e.status !== 424
 
 export const fetchBilling = () => ask('', 'GET', null, 'Your plan could not be loaded.')
 
@@ -36,7 +41,10 @@ export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then(
 // What a change { planId, period, extraAgents } costs, and the change itself at
 // that price: { payUrl } is Stripe's page where the payment did not go through.
 export const quoteChange = (change) => ask('/quote', 'POST', change, FAILED)
-export const makeChange = (change, quote) => ask('/change', 'POST', { ...change, quote }, FAILED)
+export const makeChange = (change, quote) => ask('/change', 'POST', { ...change, quote }, UNSURE).catch((e) => {
+  // The browser's own words for a lost connection say nothing of it.
+  throw e.status ? e : new Error(UNSURE)
+})
 
 // Has a change that is still to come, or that waits for its payment, not be
 // made.

@@ -206,7 +206,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 // quote is what m costs, reckoned at the time at.
 func (c *controller) quote(ctx context.Context, m move, at time.Time) (q entity.Quote, err error) {
 	// Stripe reckons in seconds.
-	q = entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil}
+	q = entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
@@ -251,7 +251,7 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err != nil {
 		return "", err
 	}
-	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || !is.From.Equal(q.From) {
+	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || !is.From.Equal(q.From) {
 		return "", entity.ErrAmount
 	}
 	m.to.At = is.At

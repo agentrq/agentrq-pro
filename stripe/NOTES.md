@@ -117,5 +117,11 @@
   for an add-on so far.
 - **After an unclear answer to a change the page does not offer it again**
   (`ChangeDialog`): it may have been made, and paid. The person looks first.
+  Only a 4xx other than 424 says for certain that it was not made.
+- **The Billing page asks Stripe at each opening** where there is a customer:
+  people cancel and pay on Stripe's pages, and do not always come back by its
+  link. Until the webhook has an address the row alone is up to a day old.
+- **Whoever is leaving for Stripe can click nothing more**: a second checkout
+  ends the first, which is the page that is opening.
 - **The amount on the button is the server's quote**, and goes back with the
   change. Never add one up in the page.

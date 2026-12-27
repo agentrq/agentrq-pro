@@ -66,8 +66,16 @@ const periods = computed(() => {
   const same = off.size === 1 ? [...off][0] : ''
   return Object.keys(NAMES).filter((p) => sold(p).length).map((p) => ({ value: p, label: p === 'year' && same ? `${NAMES[p]}, ${same}` : NAMES[p] }))
 })
-// The first with something to take.
-const period = ref(takes('month').length ? 'month' : 'year')
+// What the person picked, while it is still sold; else the first with something
+// to take, or the only one there is.
+const picked = ref('')
+const period = computed({
+  get: () => {
+    const all = periods.value.map((p) => p.value)
+    return all.includes(picked.value) ? picked.value : (all.find((p) => takes(p).length) ?? all[0])
+  },
+  set: (p) => { picked.value = p },
+})
 const shown = computed(() => takes(period.value))
 
 // The price of the other period, or what the year saves.

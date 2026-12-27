@@ -73,4 +73,6 @@ type Quote struct {
 	// Recurring is what each payment is from From on.
 	Recurring int64
 	From      time.Time
+	// Seats are the people it pays for: everybody there is by now.
+	Seats int64
 }

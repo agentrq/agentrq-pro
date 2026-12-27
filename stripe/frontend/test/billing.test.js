@@ -20,6 +20,8 @@ describe('where an organization stands', () => {
     ['active', active, 'Pro plan', 'Active, paid by the month.'],
     ['past due', { ...active, status: 'pastDue', period: 'year' }, 'Pro plan', 'Paid by the year.'],
     ['cancelled', { ...active, endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027'],
+    ['cancelled, with a payment open', { ...active, status: 'pastDue', endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027. The open invoice is still to be paid.'],
+    ['cancelled, and not paid', { ...active, status: 'unpaid', endsAt: at }, 'Pro plan', 'Cancelled. The open invoice is still to be paid.'],
     ['ended', { status: 'ended', plan: pro, endedAt: at }, 'No plan', 'Your Pro subscription ended on January 27, 2027.'],
     ['ended, of a plan that is gone', { status: 'ended', plan: null, endedAt: at }, 'No plan', 'Your subscription ended on'],
     ['a plan that is gone', { ...active, plan: null }, 'Your plan', 'Active'],
@@ -35,6 +37,7 @@ describe('where an organization stands', () => {
     expect(notice({ ...active, status: 'pastDue' })).toContain('Stripe tries it again')
     expect(notice({ ...active, status: 'unpaid' })).toContain('stopped trying')
     expect(notice({ ...active, pendingUntil: at })).toMatch(/waits for its payment.*January 27, 2027 at \d/)
+    expect(notice({ ...active, status: 'pastDue', unknownPrice: true })).toBe('')
   })
 
   it('is changed only while nothing waits, ends or is open', () => {
@@ -83,6 +86,17 @@ describe('a change', () => {
     expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, from: at })[0]).toBe('It counts at once, and you pay nothing now.')
     expect(changeSays(active, { planId: 3, period: 'year', extraAgents: 5 }, { atOnce: false, due: 0, recurring: 20000, from: later })).toEqual([
       'Until February 10, 2027 everything stays as it is. From then on you pay $200 a year, tax included. You can take it back until then.', 'It comes with your 5 extra agents.'])
-    expect(changeSays({ ...active, plan: null }, { ...more, extraAgents: 0 }, { atOnce: false, recurring: 1, from: at })).toHaveLength(1)
+    expect(changeSays({ ...active, plan: null }, { ...more, extraAgents: 0 }, { atOnce: false, recurring: 1, from: at })).toHaveLength(2)
+  })
+  it('says which extra agents are lost, and for whom else it pays', () => {
+    const later1 = { atOnce: false, due: 0, recurring: 1, from: at, seats: 1 }
+    const says = (b, change, quote = later1) => changeSays({ ...active, ...b }, { planId: 2, period: 'month', extraAgents: 5, ...change }, quote).slice(1)
+    expect(says({}, { period: 'year', extraAgents: 0 })).toEqual(['Your 5 extra agents do not come along: none are sold with it.'])
+    expect(says({ extraAgents: 1 }, { planId: 3, extraAgents: 0 })).toEqual(['Your 1 extra agent does not come along: none are sold with it.'])
+    expect(says({}, { planId: 3, extraAgents: 3 })).toEqual(['Of your 5 extra agents only 3 can come along.'])
+    expect(says({}, { period: 'year' })).toEqual([])
+    expect(says({}, { extraAgents: 2 })).toEqual([])
+    expect(says({ extraAgents: 0 }, { planId: 3, extraAgents: 0 })).toEqual([])
+    expect(says({}, { extraAgents: 6 }, { ...later1, seats: 3 })).toEqual(['It is for 3 people, as many as you are now. You have paid for 1 so far.'])
   })
 })

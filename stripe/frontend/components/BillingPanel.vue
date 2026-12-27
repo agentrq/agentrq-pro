@@ -13,7 +13,7 @@
 
     <div v-else-if="!billing" data-test="billing-failed" role="alert">
       <p :class="failed.status === 403 ? 'text-sm/6 text-quiet' : ERROR">{{ failed.message }}</p>
-      <button v-if="failed.status !== 403" type="button" data-test="billing-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="load(fetchBilling)">Try again</button>
+      <button v-if="failed.status !== 403" type="button" data-test="billing-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="start">Try again</button>
     </div>
 
     <template v-else>
@@ -27,6 +27,11 @@
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
+        </div>
+
+        <div v-if="stale" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ stale.says }}</p>
+          <button type="button" data-test="billing-look" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
         </div>
 
         <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
@@ -59,7 +64,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <NumberField id="billing-extra" v-model="extra" unit="agents" :invalid="!!wrong" :described-by="wrong ? 'billing-extra-help billing-extra-error' : 'billing-extra-help'" />
-          <button type="submit" data-test="billing-extra-save" :class="PRIMARY_BUTTON" :disabled="extra.trim() === String(billing.extraAgents)">Change</button>
+          <button type="submit" data-test="billing-extra-save" :class="PRIMARY_BUTTON" :disabled="busy || extra.trim() === String(billing.extraAgents)">Change</button>
         </div>
         <p v-if="wrong" id="billing-extra-error" role="alert" data-test="billing-extra-error" :class="ERROR">{{ wrong }}</p>
       </form>
@@ -102,7 +107,11 @@ const payment = ref(0)
 const news = ref(null)
 const said = useTemplateRef('said')
 const error = ref('')
-// While something of theirs is on its way to the server.
+// { says, unsure }: Stripe could not be asked, so what is shown may be old. While
+// it is unsure whether a change was made, none is offered.
+const stale = ref(null)
+// While something of theirs is on its way to the server, or they are on theirs
+// to Stripe.
 const busy = ref(false)
 const confirming = ref(false)
 const extra = ref('')
@@ -113,7 +122,7 @@ const change = ref(null)
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
-const canChange = computed(() => changeable(billing.value) && !!billing.value.plan)
+const canChange = computed(() => changeable(billing.value) && !!billing.value.plan && !stale.value?.unsure)
 // Who has more than the plan allows by now keeps them.
 const most = computed(() => Math.max(mostExtra(billing.value.plan, billing.value.period, billing.value.seats), billing.value.extraAgents))
 const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || o.seatYear))
@@ -125,28 +134,43 @@ function label(o, period) {
 
 const { read, waiting } = useServerWait()
 let left = false
-onUnmounted(() => { left = true })
+onUnmounted(() => {
+  left = true
+  window.removeEventListener('pageshow', returned)
+})
 
 function show(b) {
   billing.value = b
   extra.value = String(b.extraAgents)
   wrong.value = ''
   payment.value = 0
-  if (!subscribed(b) || b.endsAt || b.status === 'unpaid') return
+}
+
+// The payment is asked for at Stripe: once for what stays on the page.
+function price() {
+  const b = billing.value
+  if (!subscribed(b) || b.unknownPrice || b.endsAt || b.status === 'unpaid') return
   // The page does without it: the day alone is shown then.
   fetchNextPayment().then((amount) => { if (billing.value === b) payment.value = amount }, () => {})
 }
 
-async function load(from) {
-  loading.value = true
-  failed.value = null
+// Shows what Stripe has. Where it cannot be asked the page says so.
+async function fresh(says, unsure = false) {
   try {
-    show(await read(from))
-  } catch (e) {
-    failed.value = e
+    const b = await refreshBilling()
+    // What they are typing stays.
+    const typed = extra.value
+    const touched = typed !== String(billing.value.extraAgents)
+    show(b)
+    if (touched && !busy.value) extra.value = typed
+    stale.value = null
+  } catch {
+    stale.value = { says, unsure }
   }
-  loading.value = false
+  price()
 }
+const OLD = 'Stripe could not be asked just now, so this may not be the newest.'
+const lookAgain = () => act(() => fresh(stale.value.says, stale.value.unsure))
 
 // The first thing said to somebody who comes back. On a phone it would be below
 // all the tabs.
@@ -164,6 +188,7 @@ async function confirmed() {
     const b = await refreshBilling().catch(() => null)
     if (b && subscribed(b)) {
       show(b)
+      price()
       confirming.value = false
       news.value = { good: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${day(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
       return
@@ -174,44 +199,77 @@ async function confirmed() {
   news.value = { says: 'Stripe has not confirmed your subscription yet. If you have paid, look here again in a few minutes. You need not pay again.' }
 }
 
-onMounted(async () => {
-  const here = new URL(window.location.href)
-  const back = here.searchParams.get('checkout')
-  if (back) {
-    // Said once: not again when the page is loaded anew.
-    here.searchParams.delete('checkout')
-    window.history.replaceState(window.history.state, '', here)
+// What they come back from at Stripe: done, back or portal.
+let back = ''
+
+async function start() {
+  loading.value = true
+  failed.value = null
+  try {
+    show(await read(fetchBilling))
+  } catch (e) {
+    failed.value = e
   }
-  await load(fetchBilling)
+  loading.value = false
   if (!billing.value) return
   if (back === 'done') return confirmed()
-  if (back === 'back' && billing.value.canSubscribe) return greet('Nothing was charged.')
-  // What they did or paid at Stripe may not be here yet: nobody is told to pay
-  // what is paid.
-  if (back === 'portal' || notice(billing.value)) await refreshBilling().then(show, () => {})
+  if (back === 'back' && billing.value.canSubscribe) greet('Nothing was charged.')
+  // Whatever they did or paid at Stripe may not be here yet, however they came
+  // back: nobody is told to pay what is paid.
+  if (billing.value.hasCustomer) await fresh(OLD)
+}
+
+// The browser shows the page as it was left when somebody goes back to it.
+function returned(e) {
+  if (!e.persisted || !busy.value) return
+  busy.value = false
+  fresh(OLD)
+}
+
+onMounted(() => {
+  window.addEventListener('pageshow', returned)
+  const here = new URL(window.location.href)
+  back = here.searchParams.get('checkout')
+  if (back) {
+    // Said once: not again when the page is loaded anew. The router keeps the
+    // address in its state too, and would put it back.
+    here.searchParams.delete('checkout')
+    window.history.replaceState({ ...window.history.state, current: here.pathname + here.search + here.hash }, '', here)
+  }
+  return start()
 })
 
-// What the person does: once at a time, and with what went wrong.
+// What the person does: once at a time, and with what went wrong. Whoever is on
+// the way to Stripe can do nothing more here: another page to pay on would end
+// the one that opens.
 async function act(does) {
   if (busy.value) return
   busy.value = true
   error.value = ''
   news.value = null
   try {
-    await does()
+    if (await does() === GONE) return
   } catch (e) {
     error.value = e.message
     // Something is another way than it is shown here.
-    if (e.status === 409) await refreshBilling().then(show, () => {})
+    if (e.status === 409) await fresh(OLD)
   }
   busy.value = false
 }
 
-const leave = (open) => act(async () => window.location.assign(await open()))
+const GONE = Symbol('gone')
+// Not for somebody who went elsewhere in the app meanwhile.
+function go(url) {
+  if (left) return
+  window.location.assign(url)
+  return GONE
+}
+const leave = (open) => act(async () => go(await open()))
+const NOT_YET = 'Stripe could not be asked again, so it may not show here yet.'
 const undo = () => act(async () => {
   await takeBack()
-  show(await fetchBilling())
   news.value = { good: true, says: 'Taken back. Everything stays as it is.' }
+  await fresh(NOT_YET, true)
 })
 
 function take(offer, period) {
@@ -226,17 +284,19 @@ function askAgents() {
   change.value = { title: n ? `Change to ${plural(n, 'extra agent')}?` : 'Go on without extra agents?', to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: n } }
 }
 
-function closeChange(old) {
+function closeChange(seen) {
   change.value = null
-  if (old) act(async () => show(await refreshBilling()))
+  if (seen === 'old') act(() => fresh(OLD))
+  if (seen === 'unsure') act(() => fresh('Stripe could not be asked yet. Your change may have been made, and paid. You can change something again once this is clear.', true))
 }
 
-function changed({ payUrl }) {
+function changed({ payUrl, atOnce }) {
   change.value = null
   act(async () => {
-    if (payUrl) return window.location.assign(payUrl)
-    show(await fetchBilling())
-    news.value = { good: true, says: billing.value.next ? 'Your change is planned.' : 'Your plan is changed.' }
+    if (payUrl) return go(payUrl)
+    // It is made, whatever the next answer is.
+    news.value = { good: true, says: atOnce ? 'Your plan is changed.' : 'Your change is planned.' }
+    await fresh(NOT_YET, true)
   })
 }
 </script>

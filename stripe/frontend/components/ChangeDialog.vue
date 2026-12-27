@@ -25,7 +25,7 @@
 import { onMounted, ref } from 'vue'
 import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { makeChange, quoteChange } from '../api'
+import { makeChange, quoteChange, refused } from '../api'
 import { changeSays } from '../billing'
 import { money } from '../money'
 
@@ -35,17 +35,18 @@ const props = defineProps({
   // { planId, period, extraAgents }
   change: { type: Object, required: true },
 })
-// changed says { payUrl }, and close whether what is shown may be old by now.
+// changed says { payUrl, atOnce }. close says whether the page may be 'old' by
+// now, or it is 'unsure' whether the change was made; '' for neither.
 const emit = defineEmits(['changed', 'close'])
 
 const quote = ref(null)
 const asking = ref(false)
 const saving = ref(false)
 const error = ref('')
-let old = false
+let seen = ''
 
 function close() {
-  if (!saving.value) emit('close', old)
+  if (!saving.value) emit('close', seen)
 }
 
 async function ask() {
@@ -55,7 +56,7 @@ async function ask() {
     quote.value = await quoteChange(props.change)
   } catch (e) {
     error.value = e.message
-    old = e.status === 409
+    if (e.status === 409) seen ||= 'old'
   }
   asking.value = false
 }
@@ -64,16 +65,20 @@ async function confirm() {
   saving.value = true
   error.value = ''
   try {
-    emit('changed', await makeChange(props.change, quote.value))
+    const { payUrl } = await makeChange(props.change, quote.value)
+    emit('changed', { payUrl, atOnce: quote.value.atOnce })
     return
   } catch (e) {
     saving.value = false
     error.value = e.message
     // Something is another way than it was shown: look at it again.
-    if (e.status === 409) return ask()
+    if (e.status === 409) {
+      seen ||= 'old'
+      return ask()
+    }
     // It may have been made: asked again as it is, it could be paid twice.
     quote.value = null
-    old = true
+    seen = refused(e) ? 'old' : 'unsure'
   }
 }
 
