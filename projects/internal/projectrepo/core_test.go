@@ -149,20 +149,6 @@ func TestCoreStoreIssueTaskInTheTasksTransaction(t *testing.T) {
 	})
 }
 
-// A trigger into a project is checked as AgentRQ saves it: its owner in
-// the project's team, the project open; its read failing is the answer.
-func TestCoreCheckTriggerFailure(t *testing.T) {
-	forEachIssueDB(t, func(t *testing.T, g issueRig) {
-		if g.db.Dialector.Name() != "sqlite" {
-			t.Skip("one dialect proves the error paths")
-		}
-		failTeamStatement(t, g.db, "query", "addon_teams_members", 0)
-		if err := g.r.CheckTrigger(context.Background(), pjAlice, g.p.ID); !errors.Is(err, errTeamDB) {
-			t.Errorf("a failing membership read: %v", err)
-		}
-	})
-}
-
 // Each hook takes part in AgentRQ's change, and tells the team's open pages
 // only once it commits.
 func TestCoreHooksTellAfterCommit(t *testing.T) {

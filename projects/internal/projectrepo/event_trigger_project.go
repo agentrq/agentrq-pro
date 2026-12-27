@@ -12,7 +12,6 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/teams"
 )
 
 // Event triggers into a team's project: AgentRQ keeps them, as rows of its
@@ -27,23 +26,10 @@ import (
 //   - Archiving keeps them, as it keeps the project's other parts; firing
 //     skips an archived project.
 
-// CheckTrigger refuses a trigger into a project unless its owner is in the
-// project's team (ErrNotFound) and the project is not archived
-// (ErrProjectArchived). AgentRQ saves it after, in a change of its own: one
-// whose project goes meanwhile is deleted when it fires.
-func (r *repository) CheckTrigger(ctx context.Context, userID, projectID int64) error {
-	db := r.conn(ctx)
-	p, err := coredb.First[projectmodel.Project](db.Select("id, team_id, status").Where("id = ?", projectID))
-	if err != nil {
-		return err
-	}
-	if _, err := teams.Member(db, p.TeamID, userID); err != nil {
-		return err
-	}
-	if p.Status == projectmodel.ProjectStatusArchived {
-		return ErrProjectArchived
-	}
-	return nil
+// TriggerProject is the project a trigger makes its issues in, read for the
+// check of one AgentRQ is about to save: its id, team and status.
+func (r *repository) TriggerProject(ctx context.Context, projectID int64) (projectmodel.Project, error) {
+	return coredb.First[projectmodel.Project](r.conn(ctx).Select("id, team_id, status").Where("id = ?", projectID))
 }
 
 // projectTriggers selects the triggers into the projects, a slice or a
