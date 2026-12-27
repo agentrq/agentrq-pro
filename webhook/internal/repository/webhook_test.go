@@ -363,6 +363,17 @@ func TestDeleteWebhookDeliveriesBefore(t *testing.T) {
 	}
 }
 
+func TestHasWebhookDelivery(t *testing.T) {
+	_, r := webhookRepo(t)
+	ctx := context.Background()
+	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, time.Now())})
+	for id, want := range map[int64]bool{1: true, 2: false} {
+		if got, err := r.HasWebhookDelivery(ctx, id); err != nil || got != want {
+			t.Errorf("delivery %d = %v, %v, want %v", id, got, err, want)
+		}
+	}
+}
+
 func TestQuietWorkspaces(t *testing.T) {
 	_, r := webhookRepo(t)
 	ctx := context.Background()
@@ -371,11 +382,14 @@ func TestQuietWorkspaces(t *testing.T) {
 		t.Fatalf("with no webhooks = %v, %v", got, err)
 	}
 	now := time.Now()
-	for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30)} {
+	for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30), testWebhook(5, 40)} {
 		_ = r.CreateWebhook(ctx, w)
 	}
+	waiting := testDelivery(3, 5, 0, now.Add(-25*time.Hour)) // old, still to be sent: 40 is busy
+	waiting.Payload = []byte("{}")
 	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		testDelivery(1, 1, 500, now),                    // still being retried: 10 is busy
+		waiting,
+		testDelivery(1, 1, 500, now), // still being retried: 10 is busy
 		testDelivery(2, 3, 200, now.Add(-25*time.Hour)), // past its retries: 20 is quiet
 	})
 	got, err := r.QuietWorkspaces(ctx, quiet)
