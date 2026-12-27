@@ -4,7 +4,10 @@
 
 package entity
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestCanSubscribe(t *testing.T) {
 	can := map[Status]bool{StatusNone: true, StatusFree: true, StatusFreeEnded: true, StatusEnded: true}
@@ -25,5 +28,14 @@ func TestTrial(t *testing.T) {
 	}
 	if n := (Subscription{TrialUsed: true}).Trial(p); n != 0 {
 		t.Errorf("the second: %d days", n)
+	}
+}
+
+func TestPaysAgain(t *testing.T) {
+	paid := time.Unix(1_800_000_000, 0)
+	for ends, want := range map[time.Time]bool{{}: true, paid: false, paid.Add(-time.Hour): false, paid.Add(time.Hour): true} {
+		if got := (Subscription{PaidUntil: paid, EndsAt: ends}).PaysAgain(); got != want {
+			t.Errorf("paid until %v, ending %v: %v", paid, ends, got)
+		}
 	}
 }
