@@ -36,7 +36,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if json.Unmarshal(body, &v) != nil {
 		return entity.Order{}, false
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, TrialDays: v.TrialDays}, true
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
@@ -97,8 +97,8 @@ func ChangeRequestToEntity(body []byte) (entity.Change, entity.Quote, bool) {
 	}
 	return entity.Change{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, ExtraAgents: v.ExtraAgents},
 		entity.Quote{
-			AtOnce: v.Quote.AtOnce, Due: entity.Amount{Cents: v.Quote.Due, Taxed: v.Quote.DueTaxed}, At: v.Quote.At,
-			Recurring: entity.Amount{Cents: v.Quote.Recurring, Taxed: v.Quote.RecurringTaxed}, From: v.Quote.From, Seats: v.Quote.Seats, Revision: v.Quote.Revision,
+			AtOnce: v.Quote.AtOnce, Due: entity.Amount{Cents: v.Quote.Due, Taxed: v.Quote.DueTaxed, Total: v.Quote.DueTotal}, At: v.Quote.At,
+			Recurring: entity.Amount{Cents: v.Quote.Recurring, Taxed: v.Quote.RecurringTaxed, Total: v.Quote.RecurringTotal}, From: v.Quote.From, Seats: v.Quote.Seats, Revision: v.Quote.Revision,
 		}, true
 }
 
@@ -118,8 +118,8 @@ func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
 // QuoteToView is what a change costs, as shown.
 func QuoteToView(q entity.Quote) view.Quote {
 	return view.Quote{
-		AtOnce: q.AtOnce, Due: q.Due.Cents, DueTaxed: q.Due.Taxed, At: q.At, Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed,
-		From: q.From, Seats: q.Seats, Revision: q.Revision,
+		AtOnce: q.AtOnce, Due: q.Due.Cents, DueTaxed: q.Due.Taxed, DueTotal: q.Due.Total, At: q.At,
+		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, Revision: q.Revision,
 	}
 }
 

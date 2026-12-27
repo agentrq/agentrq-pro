@@ -112,7 +112,7 @@ describe('the list', () => {
     server.plans = [{ ...FREE, organizations: 5 }, PRO]
     await open()
     expect(one('plan-ends')).toBeUndefined()
-    Object.assign(server, { freeEndsAt: '2027-02-10T12:00:00Z', freeEnding: 2 })
+    Object.assign(server, { freeEndsAt: '2027-02-10T12:00:00Z', freeEnding: 2, freeEndsForAll: false })
     app.unmount()
     page.remove()
     await open()

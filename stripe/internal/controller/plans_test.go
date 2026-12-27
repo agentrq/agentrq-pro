@@ -539,9 +539,11 @@ func TestPlanOfAnotherAccount(t *testing.T) {
 // The list says the first date on which Free ends.
 func TestPlansSayWhenFreeEnds(t *testing.T) {
 	w := planned(t)
+	forAll := false
 	ends := func() entity.FreeEnding {
 		plans, err := w.Plans(ctx)
 		must(t, err)
+		forAll = plans.FreeEndsForAll
 		return plans.FreeEnds
 	}
 	free := func(id int64, at *time.Time) model.Subscription {
@@ -553,8 +555,17 @@ func TestPlansSayWhenFreeEnds(t *testing.T) {
 	}
 	first, later := now.AddDate(0, 0, 10), now.AddDate(0, 0, 20)
 	must(t, w.db.Create(&[]model.Subscription{free(2, &later), free(3, &first), free(4, &first)}).Error)
-	if got := ends(); !got.EndsAt.Equal(first) || got.Organizations != 2 {
-		t.Errorf("it says %+v", got)
+	if got := ends(); !got.EndsAt.Equal(first) || got.Organizations != 2 || forAll {
+		t.Errorf("it says %+v, for all: %v", got, forAll)
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET free_ends_at = ?", first).Error)
+	if got := ends(); got.Organizations != 4 || !forAll {
+		t.Errorf("it says %+v, for all: %v", got, forAll)
+	}
+	// One more gets Free while the page is read: the date is not of all.
+	w.Repository = &broken{Repository: w.Repository, between: func() { must(t, w.db.Create(&[]model.Subscription{free(5, nil)}).Error) }}
+	if got := ends(); got.Organizations != 4 || forAll {
+		t.Errorf("with one more meanwhile it says %+v, for all: %v", got, forAll)
 	}
 }
 

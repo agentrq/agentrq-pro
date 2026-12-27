@@ -885,11 +885,12 @@ func (s Subscription) json() map[string]any {
 
 // Payer is how somebody pays, as Stripe tells it with a subscription, in a
 // webhook or with a refusal. Nothing of it may be kept or shown by the add-on.
+// Its values are such that no time or id can hold one by chance.
 const Payer = `{"id":"pm_payer","object":"payment_method","type":"card","billing_details":{"name":"Zebulon Payer","address":{"postal_code":"ZC-7731"}},` +
-	`"card":{"brand":"brand_of_payer","last4":"9137","exp_month":11,"exp_year":2093,"fingerprint":"print_of_payer"}}`
+	`"card":{"brand":"brand_of_payer","last4":"last_of_payer","exp_month":11,"exp_year":7731093209347,"fingerprint":"print_of_payer"}}`
 
 // OfPayer is what is told by nothing else than Payer.
-var OfPayer = []string{"pm_payer", "Zebulon", "ZC-7731", "brand_of_payer", "9137", "2093", "print_of_payer"}
+var OfPayer = []string{"pm_payer", "Zebulon", "ZC-7731", "brand_of_payer", "last_of_payer", "7731093209347", "print_of_payer"}
 
 // Event is a webhook about object, as JSON, with its signature.
 func Event(object string, live bool) (body []byte, signature string) {

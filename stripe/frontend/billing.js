@@ -35,7 +35,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period) => ({ planId: offer.id, period, seats: b.people, seatAmount: seatPrice(offer, period), trialDays: trial(b, offer) })
+export const orderOf = (b, offer, period) => ({ planId: offer.id, period, seats: b.people, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer) })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 

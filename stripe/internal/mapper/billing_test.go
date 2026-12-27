@@ -19,9 +19,9 @@ func TestIdentityAndOrder(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	for body, want := range map[string]entity.Order{
-		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"trialDays":7}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, TrialDays: 7},
-		`{"planId":2,"period":"month"}`:                                           {PlanID: 2, Period: entity.PeriodMonth},
-		`{"planId":2,"period":"week"}`:                                            {PlanID: 2},
+		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7},
+		`{"planId":2,"period":"month"}`: {PlanID: 2, Period: entity.PeriodMonth},
+		`{"planId":2,"period":"week"}`:  {PlanID: 2},
 	} {
 		if got, ok := OrderRequestToEntity([]byte(body)); !ok || got != want {
 			t.Errorf("%s: %+v, %v", body, got, ok)
@@ -65,8 +65,8 @@ func TestAnUnknownChange(t *testing.T) {
 
 func TestChangeAndQuote(t *testing.T) {
 	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	q := entity.Quote{AtOnce: true, Due: entity.Amount{Cents: 5, Taxed: true}, At: at, Recurring: entity.Amount{Cents: 6}, From: at, Seats: 7, Revision: 4}
-	const shown = `{"atOnce":true,"due":5,"dueTaxed":true,"at":"2026-12-27T00:00:00Z","recurring":6,"recurringTaxed":false,"from":"2026-12-27T00:00:00Z","seats":7,"revision":4}`
+	q := entity.Quote{AtOnce: true, Due: entity.Amount{Cents: 5, Taxed: true, Total: 6}, At: at, Recurring: entity.Amount{Cents: 6, Total: 7}, From: at, Seats: 7, Revision: 4}
+	const shown = `{"atOnce":true,"due":5,"dueTaxed":true,"dueTotal":6,"at":"2026-12-27T00:00:00Z","recurring":6,"recurringTaxed":false,"recurringTotal":7,"from":"2026-12-27T00:00:00Z","seats":7,"revision":4}`
 	if got, err := json.Marshal(QuoteToView(q)); err != nil || string(got) != shown {
 		t.Errorf("%s, %v", got, err)
 	}

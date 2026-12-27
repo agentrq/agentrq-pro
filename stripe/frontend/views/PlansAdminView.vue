@@ -56,7 +56,7 @@
                   <span class="min-w-0">
                     <span class="block text-sm/6 font-semibold text-ink break-words">{{ p.name }}</span>
                     <span v-if="p.description" class="block text-xs/5 text-quiet break-words">{{ p.description }}</span>
-                    <span v-if="p.state === 'given' && answer.freeEndsAt" data-test="plan-ends" class="block text-xs/5 text-ink break-words">{{ freeEnds(answer, p) }}</span>
+                    <span v-if="p.state === 'given' && answer.freeEndsAt" data-test="plan-ends" class="block text-xs/5 text-ink break-words">{{ freeEnds(answer) }}</span>
                     <span v-if="p.missing" data-test="plan-missing" class="block text-xs/5 text-ink break-words">Nobody can buy it: its prices are not in this Stripe account yet. Open it and save it.</span>
                   </span>
                   <span class="text-xs/5 text-quiet text-right md:text-left">{{ STATES[p.state] }}</span>
@@ -118,7 +118,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, undecided, unknownPrice, freeEndsAt, freeEnding }, null until they are read.
+// { plans, undecided, unknownPrice, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)

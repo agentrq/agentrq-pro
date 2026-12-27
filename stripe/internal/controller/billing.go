@@ -153,7 +153,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		return "", err
 	}
 	trial := s.Trial(p)
-	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.TrialDays != trial {
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
 		return "", entity.ErrAmount
 	}
 	account := c.Service.Account()

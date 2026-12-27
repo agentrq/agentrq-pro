@@ -18,9 +18,11 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
-// plain is an amount that no tax is added to, and taxed one with it.
-func plain(cents int64) entity.Amount { return entity.Amount{Cents: cents} }
-func taxed(cents int64) entity.Amount { return entity.Amount{Cents: cents, Taxed: true} }
+// plain is an amount that no tax is added to, and taxed one with a tax of 7.
+func plain(cents int64) entity.Amount { return entity.Amount{Cents: cents, Total: cents} }
+func taxed(cents int64) entity.Amount {
+	return entity.Amount{Cents: cents, Taxed: true, Total: cents + 7}
+}
 
 // studio is a bigger plan than Pro.
 const studio int16 = 3
@@ -345,7 +347,7 @@ func TestTheAmountShown(t *testing.T) {
 	q, err := w.Quote(ctx, ada, pro(5))
 	must(t, err)
 	for name, do := range map[string]func(q *entity.Quote){
-		"another amount": func(q *entity.Quote) { q.Due.Cents-- }, "another next one": func(q *entity.Quote) { q.Recurring.Cents++ }, "tax that came": func(q *entity.Quote) { q.Due.Taxed = !q.Due.Taxed }, "fewer people": func(q *entity.Quote) { q.Seats-- },
+		"another amount": func(q *entity.Quote) { q.Due.Cents-- }, "another next one": func(q *entity.Quote) { q.Recurring.Cents++ }, "tax that came": func(q *entity.Quote) { q.Due.Taxed = !q.Due.Taxed }, "another tax": func(q *entity.Quote) { q.Due.Total++ }, "another tax later": func(q *entity.Quote) { q.Recurring.Total++ }, "fewer people": func(q *entity.Quote) { q.Seats-- },
 		"later": func(q *entity.Quote) { q.AtOnce = false }, "too old": func(q *entity.Quote) { q.At = now.Add(-31 * time.Minute) },
 		"of tomorrow": func(q *entity.Quote) { q.At = now.Add(time.Minute) }, "never shown": func(q *entity.Quote) { *q = entity.Quote{} },
 	} {
@@ -358,6 +360,27 @@ func TestTheAmountShown(t *testing.T) {
 	w.stripe.Tax(3)
 	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrAmount) {
 		t.Errorf("the tax came: %v", err)
+	}
+	// What the page shows is the same twice, "$0.00 + tax", and what is charged
+	// is not: 4 cents, then 104.
+	w.stripe.Tax(300)
+	w.stripe.Credit(796)
+	covered, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.stripe.Credit(696)
+	if again, err := w.Quote(ctx, ada, pro(5)); err != nil || again.Due.Cents != 0 || !again.Due.Taxed || covered.Due.Cents != 0 || !covered.Due.Taxed {
+		t.Fatalf("shown %+v, then %+v: %v", covered.Due, again.Due, err)
+	}
+	if _, err := w.Change(ctx, ada, pro(5), covered); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("less credit: %v", err)
+	}
+	// The same for the tax alone.
+	w.stripe.Credit(0)
+	taxedOnce, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.stripe.Tax(400)
+	if _, err := w.Change(ctx, ada, pro(5), taxedOnce); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("more tax: %v", err)
 	}
 	if w.held().Agents != 0 {
 		t.Fatal("something was changed")

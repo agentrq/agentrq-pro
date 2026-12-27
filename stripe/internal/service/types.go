@@ -82,6 +82,9 @@ type Product struct {
 type Amount struct {
 	Cents int64
 	Taxed bool
+	// Total is what is charged, with the tax: to tell one amount from another,
+	// never to be shown.
+	Total int64
 }
 
 // Price is what one of a product costs, for a month or a year.

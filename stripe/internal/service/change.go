@@ -96,7 +96,7 @@ func withoutTax(invoice *stripe.Invoice, cents int64) Amount {
 		}
 	}
 	tax = max(tax, 0) // Less than none is some given back.
-	return Amount{Cents: max(cents-tax, 0), Taxed: tax > 0 && cents > 0}
+	return Amount{Cents: max(cents-tax, 0), Taxed: tax > 0 && cents > 0, Total: cents}
 }
 
 func (s *service) ChangeNow(ctx context.Context, c Change) (string, error) {

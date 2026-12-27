@@ -96,7 +96,7 @@ describe('a change', () => {
   })
 
   it('say when Free ends', () => {
-    const says = (freeEnding, freeEndsAt = '2027-02-10T12:00:00Z') => freeEnds({ freeEndsAt, freeEnding }, { ...FREE, organizations: 3 })
+    const says = (freeEnding, freeEndsAt = '2027-02-10T12:00:00Z') => freeEnds({ freeEndsAt, freeEnding, freeEndsForAll: freeEnding === 3 })
     expect([says(3), says(2), says(1), says(undefined, null)]).toEqual(['Ends on Feb 10, 2027.', 'Ends on Feb 10, 2027 for 2 organizations.', 'Ends on Feb 10, 2027 for 1 organization.', ''])
   })
 

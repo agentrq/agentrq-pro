@@ -131,10 +131,10 @@ export function keepsLess(form, kind, limits, plans) {
 export const prices = (p) => [p.seatMonth && `${money(p.seatMonth)} a month`, p.seatYear && `${money(p.seatYear)} a year`].filter(Boolean).join(', ') || 'No price'
 
 /** When Free ends, as the list says it: the first date, and for how many unless it is for all. '' for no date. */
-export function freeEnds({ freeEndsAt, freeEnding }, free) {
+export function freeEnds({ freeEndsAt, freeEnding, freeEndsForAll }) {
   if (!freeEndsAt) return ''
   const date = new Date(freeEndsAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-  return `Ends on ${date}${freeEnding < free.organizations ? ` for ${plural(freeEnding, 'organization')}` : ''}.`
+  return `Ends on ${date}${freeEndsForAll ? '' : ` for ${plural(freeEnding, 'organization')}`}.`
 }
 
 /** Who pays which price once one of `item`, 'seat' or 'agent', is another; '' while none is or nobody pays one. */

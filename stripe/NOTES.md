@@ -1,6 +1,7 @@
 # Stripe: notes for maintainers
 
 > Read before changing the table, a reading or the webhook.
+> The add-on was never released: there is no older page, server or row to care for.
 
 - **No row means that no admin has decided, and is never closed.** Do not write
   rows for organizations that are there already, at a start or anywhere else
@@ -80,7 +81,8 @@
   That the person is still an admin is asked last of all: a deleted account's
   row stays until `endGone` was there, so the row alone does not tell.
 - **A plan is sold for what the page showed alone** (`ErrAmount`): the order
-  says for how many people, the price of one and the days of the trial.
+  says for how many people, the price of one, the price of an extra agent, which
+  they keep, and the days of the trial.
 - **Of two pages made in the same second the greater id is the newer one**
   (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
   two servers could each give out a page.
@@ -218,6 +220,8 @@
   tax may be another one by the day it is paid. Whether there is one is Stripe's
   to say, of its preview: a subscription keeps its seller when the setting
   changes, so the setting counts only where Stripe was not asked yet.
+- **`Amount.Total` is compared and never shown**: with a credit, "$0.00 + tax"
+  can be 1 dollar when it is shown and 3 when it is charged.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.

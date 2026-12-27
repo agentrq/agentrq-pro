@@ -21,7 +21,10 @@ type Order struct {
 	// organization. SeatAmount is what they were shown for each of them, in
 	// cents, and TrialDays for how long they were told that nothing is paid.
 	Seats, SeatAmount int64
-	TrialDays         int
+	// AgentAmount is what they were shown for an extra agent, which they can buy
+	// at that price from then on.
+	AgentAmount int64
+	TrialDays   int
 }
 
 // Billing is what an organization has and can buy.
@@ -107,6 +110,9 @@ type Change struct {
 type Amount struct {
 	Cents int64
 	Taxed bool
+	// Total is what is charged, with the tax: to tell one amount from another,
+	// never to be shown.
+	Total int64
 }
 
 // Quote is what a change costs, as Stripe reckons it.

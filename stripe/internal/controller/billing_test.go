@@ -19,7 +19,7 @@ import (
 
 var (
 	ada     = entity.Buyer{OrganizationID: 1, UserID: 7, Email: "ada@example.com"}
-	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, TrialDays: 7}
+	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7}
 )
 
 // selling has Ada's organization, with no plan yet, and Pro on sale.
@@ -44,11 +44,24 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 	must(t, err)
 	for _, p := range b.Offers {
 		if p.ID == o.PlanID {
-			o.SeatAmount, o.TrialDays = p.Price(entity.ItemSeat, o.Period), b.Trial(p)
+			o.SeatAmount, o.AgentAmount, o.TrialDays = p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
 	o.Seats = max(o.Seats, b.People)
 	return o
+}
+
+// The price of a person holds what extra agents will cost them later, so an
+// order from an old page is refused also where only that is another.
+func TestAnOrderNamesTheAgentsPrice(t *testing.T) {
+	w := selling(t)
+	o := w.shown(t, monthly)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 900 }))
+	if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("from the old page: %v", err)
+	}
+	_, err := w.Checkout(ctx, ada, w.shown(t, monthly))
+	must(t, err)
 }
 
 func (w *world) buy(t *testing.T, o entity.Order) stripetest.Checkout {
@@ -155,7 +168,7 @@ func TestAnotherAmount(t *testing.T) {
 	two := w.shown(t, monthly)
 	for name, change := range map[string]func(*entity.Order){
 		"for one of two": func(o *entity.Order) { o.Seats = 1 }, "for nobody": func(o *entity.Order) { o.Seats = 0 }, "for less than nobody": func(o *entity.Order) { o.Seats = -5 },
-		"another price": func(o *entity.Order) { o.SeatAmount-- }, "a longer trial": func(o *entity.Order) { o.TrialDays++ }, "no amount": func(o *entity.Order) { o.SeatAmount = 0 },
+		"another price": func(o *entity.Order) { o.SeatAmount-- }, "a longer trial": func(o *entity.Order) { o.TrialDays++ }, "no amount": func(o *entity.Order) { o.SeatAmount = 0 }, "other agents": func(o *entity.Order) { o.AgentAmount++ },
 	} {
 		o := two
 		if change(&o); o == two {

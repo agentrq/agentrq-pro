@@ -110,6 +110,9 @@ type Plans struct {
 	// FreeEnds is the first date on which the Free plan of organizations ends;
 	// zero for none.
 	FreeEnds FreeEnding
+	// FreeEndsForAll is whether that is the date of all that have it, as both
+	// were counted at once.
+	FreeEndsForAll bool
 }
 
 // PlanInUse is a plan with how many organizations are on it.

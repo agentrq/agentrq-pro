@@ -13,7 +13,7 @@ const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, s
 const at = '2027-01-27T12:00:00Z'
 const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
-const quote = { atOnce: true, due: 155, dueTaxed: true, at, recurring: 2700, recurringTaxed: true, from: at, seats: 1 }
+const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, plan: pro, period: 'month', seats: 1, extraAgents: 1 }
 
 const [tab] = addOn.accountSettingsTabs
@@ -87,7 +87,7 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, trialDays: 7 }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7 }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -113,7 +113,7 @@ describe('the Billing tab', () => {
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, trialDays: 0 })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0 })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
@@ -261,6 +261,7 @@ describe('the Billing tab', () => {
       await save()
       expect(text('billing-change')[0]).toContain('you pay $1.55 + tax now')
       expect(text('billing-change-confirm')).toEqual(['Change and pay $1.55 + tax'])
+      expect(document.body.textContent).not.toMatch(/1\.69|29\.36/) // no total with the tax
       await click('billing-change-confirm')
       expect(calls('POST /change')).toEqual([['POST /change', { planId: 2, period: 'month', extraAgents: 7, quote }]])
       expect(one('billing-change')).toBeUndefined()

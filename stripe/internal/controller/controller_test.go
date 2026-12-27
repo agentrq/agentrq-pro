@@ -63,6 +63,8 @@ type broken struct {
 	// moves has a plan be saved by somebody else after every look.
 	moves bool
 	looks int64
+	// between is what somebody else does right after the plans were counted.
+	between func()
 }
 
 func (b *broken) fail(call string) error {
@@ -112,6 +114,9 @@ func (b *broken) CountOfUnknownPrice(ctx context.Context) (int64, error) {
 func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {
 	if err := b.fail("ListPlanCounts"); err != nil {
 		return nil, err
+	}
+	if b.between != nil {
+		defer b.between()
 	}
 	return b.Repository.ListPlanCounts(ctx, statuses)
 }

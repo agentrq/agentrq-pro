@@ -68,8 +68,9 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	}
 	out, on := entity.Plans{Undecided: undecided, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
-	if _, dates := mapper.FreeEndingsToEntity(ends); len(dates) > 0 {
-		out.FreeEnds = dates[0]
+	all, dates := mapper.FreeEndingsToEntity(ends)
+	if len(dates) > 0 {
+		out.FreeEnds, out.FreeEndsForAll = dates[0], dates[0].Organizations == all
 	}
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)

@@ -29,7 +29,7 @@ func one(t *testing.T, s Service) Subscription {
 }
 
 // plain is an amount that no tax is added to.
-func plain(cents int64) Amount { return Amount{Cents: cents} }
+func plain(cents int64) Amount { return Amount{Cents: cents, Total: cents} }
 
 func TestChangeNow(t *testing.T) {
 	ctx := context.Background()
@@ -105,11 +105,11 @@ func TestChangeNow(t *testing.T) {
 	pretend.Tax(300)
 	recurring, again = s.Recurring(ctx, c)
 	due, err = s.Due(ctx, c)
-	if err != nil || again != nil || due != (Amount{Cents: 1000, Taxed: true}) || recurring != (Amount{Cents: 6000, Taxed: true}) {
+	if err != nil || again != nil || due != (Amount{Cents: 1000, Taxed: true, Total: 1300}) || recurring != (Amount{Cents: 6000, Taxed: true, Total: 6300}) {
 		t.Errorf("with tax due %v, then %v: %v, %v", due, recurring, err, again)
 	}
 	pretend.Credit(2100)
-	if due, err = s.Due(ctx, c); err != nil || due != (Amount{Taxed: true}) {
+	if due, err = s.Due(ctx, c); err != nil || due != (Amount{Taxed: true, Total: 200}) {
 		t.Errorf("with more credit due %v, %v", due, err)
 	}
 	pretend.Credit(2300)
@@ -122,6 +122,10 @@ func TestChangeNow(t *testing.T) {
 	recurring, again = s.Recurring(ctx, c)
 	if again != nil || recurring != plain(5700) {
 		t.Errorf("with tax given back %v, %v", recurring, again)
+	}
+	pretend.Credit(5000)
+	if due, err = s.Due(ctx, c); err != nil || due != plain(0) {
+		t.Errorf("with tax given back, and nothing to pay, due %v, %v", due, err)
 	}
 }
 
