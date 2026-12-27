@@ -62,7 +62,15 @@ describe('what a plan allows', () => {
     ])
     expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agents', value: 'No limit', under: '5 extra agents for $5 a month' }])
     expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } }, { activeAgents: 7, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '7 active', under: 'There is no limit.' }])
-    expect(says({ agentsIncluded: 0 })).toEqual([])
+  })
+  it('says nothing of a plan that does not count while it is not paid', () => {
+    const b = { ...active, status: 'unpaid', activeAgents: 1, plan: { ...pro, limits: { agents: '3', data: '30' } } }
+    // After the people, as no payment comes by itself.
+    expect(lines(b, 0).slice(1)).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+  })
+  it('keeps the extra agents that are paid for in sight while nothing is limited', () => {
+    expect(says({ agentsIncluded: 0 })).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+    expect(says({ agentsIncluded: 0 }, { extraAgents: 0 })).toEqual([])
   })
   it('shows Free without a payment', () => {
     expect(lines({ status: 'free', plan: { name: 'Free', agentsIncluded: 2, limits: { data: '1' } }, seats: 1, extraAgents: 0, activeAgents: 1 }, 0)).toEqual([
@@ -93,7 +101,8 @@ describe('what is paid', () => {
     ])
   })
   it('names no payment that does not come', () => {
-    for (const none of [{ endsAt: at }, { status: 'unpaid' }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, 0).map((l) => l.label)).toEqual(['People', 'Active agents'])
+    for (const none of [{ endsAt: at }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, 0).map((l) => l.label)).toEqual(['People', 'Active agents'])
+    expect(lines({ ...active, status: 'unpaid' }, 0).map((l) => l.label)).toEqual(['People', 'Extra agents'])
     for (const nothing of [{ status: 'none' }, { plan: null }, { unknownPrice: true }]) expect(lines({ ...active, ...nothing }, 0)).toEqual([])
   })
 })

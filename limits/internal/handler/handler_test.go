@@ -109,6 +109,9 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/plans/2/impact?agents=3", "", nil, 200, `{"organizations":2,"over":{},"all":true}`, "impact 2 of map[agents:3]"},
 		{"GET", "/plans/2/impact", "", map[string]error{"impact": down}, 500, failed, "impact 2 of map[]"},
 		{"GET", "/plans/0/impact", "", nil, 404, noPlan, ""},
+		// A path that names no plan is not the system default's.
+		{"GET", "/plans/x/data/preview?value=1", "", nil, 404, noPlan, ""},
+		{"GET", "/plans/0/data/preview?value=1", "", nil, 404, noPlan, ""},
 		{"GET", "/plans/2/data/preview?value=3", "", nil, 200, `{"shorter":true,"tasks":3,"all":true}`, "preview data of plan 2"},
 	} {
 		f := &fake{errs: c.errs}
