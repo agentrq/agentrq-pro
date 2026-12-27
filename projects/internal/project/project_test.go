@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1013,7 +1014,10 @@ type capStore struct {
 	lead  error // what reading a second member answers
 	fail  string
 	calls []string
+	asked []string // what the rules of a change were asked about
 }
+
+func (s *capStore) about(what ...any) { s.asked = append(s.asked, fmt.Sprint(what...)) }
 
 func (s *capStore) step(name string) error {
 	s.calls = append(s.calls, name)
@@ -1023,7 +1027,8 @@ func (s *capStore) step(name string) error {
 	return nil
 }
 
-func (s *capStore) GetTeamMember(context.Context, int64, int64) (teammodel.TeamMember, error) {
+func (s *capStore) GetTeamMember(_ context.Context, teamID, userID int64) (teammodel.TeamMember, error) {
+	s.about("member ", teamID, " ", userID)
 	err := s.step("member")
 	if s.lead != nil && strings.Count(strings.Join(s.calls, " "), "member") > 1 {
 		err = s.lead
@@ -1159,7 +1164,8 @@ func (s *capStore) GetTeamProject(context.Context, int64, int64) (projectmodel.P
 	return projectmodel.Project{Status: s.cur}, s.step("project")
 }
 
-func (s *capStore) CountProjects(context.Context, int64, []projectmodel.ProjectStatus) (int64, error) {
+func (s *capStore) CountProjects(_ context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error) {
+	s.about("count ", teamID, " ", statuses)
 	return s.has, s.step("count")
 }
 
@@ -1167,7 +1173,10 @@ func (s *capStore) WriteProject(context.Context, projectrepo.ProjectChange, map[
 	return s.step("write")
 }
 
-func (s *capStore) TakeProjectPlace(context.Context, int64, int64) error { return s.step("place") }
+func (s *capStore) TakeProjectPlace(_ context.Context, account, teamID int64) error {
+	s.about("place ", account, " ", teamID)
+	return s.step("place")
+}
 
 func (s *capStore) GetProjectRow(context.Context, int64) (projectrepo.ProjectRow, error) {
 	return projectrepo.ProjectRow{}, s.step("read")
@@ -1240,6 +1249,33 @@ func TestALeadOutsideTheTeamIsRefused(t *testing.T) {
 		_, err := ctrl.writeProject(context.Background(), projectrepo.ProjectChange{TeamID: 1, UserID: 7}, map[string]any{"lead_user_id": int64(8)})
 		if !errors.Is(err, want) || strings.Join(tx.calls, " ") != "team member project member" {
 			t.Errorf("%v: %v after %q", in, err, tx.calls)
+		}
+	}
+}
+
+// The cap counts the team's active projects only, the lead is looked for in
+// the project's team, and the place is the user's, for that team.
+func TestAProjectChangeAsksAboutItsOwnTeam(t *testing.T) {
+	for name, c := range map[string]struct {
+		set   map[string]any
+		cur   projectmodel.ProjectStatus
+		asked []string
+	}{
+		"reopened": {set: map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": int64(8)}, cur: projectmodel.ProjectStatusCompleted,
+			asked: []string{"member 1 7", fmt.Sprint("count ", 1, " ", projectmodel.ActiveProjectStatuses), "member 1 8"}},
+		"unarchived": {set: map[string]any{"status": projectmodel.ProjectStatusCompleted}, cur: projectmodel.ProjectStatusArchived,
+			asked: []string{"member 1 7", "place 7 1"}},
+	} {
+		tx := &capStore{cur: c.cur}
+		r := NewMockRepository(gomock.NewController(t))
+		r.EXPECT().Transaction(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, steps func(projectrepo.Repository) error) error { return steps(tx) })
+		ctrl := &controller{repo: r, caps: Caps{MaxActiveProjectsPerTeam: 3}}
+		if _, err := ctrl.writeProject(context.Background(), projectrepo.ProjectChange{TeamID: 1, UserID: 7, ProjectID: 5}, c.set); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(tx.asked, c.asked) {
+			t.Errorf("%s: asked about %q, want %q", name, tx.asked, c.asked)
 		}
 	}
 }
