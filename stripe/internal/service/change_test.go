@@ -116,6 +116,13 @@ func TestChangeNow(t *testing.T) {
 	if due, err = s.Due(ctx, c); err != nil || due != plain(0) {
 		t.Errorf("with credit for all of it due %v, %v", due, err)
 	}
+	// Tax that is given back is not one that is added: what is paid is told.
+	pretend.Credit(0)
+	pretend.Tax(-300)
+	recurring, again = s.Recurring(ctx, c)
+	if again != nil || recurring != plain(5700) {
+		t.Errorf("with tax given back %v, %v", recurring, again)
+	}
 }
 
 func TestChangeLater(t *testing.T) {
