@@ -43,7 +43,7 @@ func newIssueRig(t *testing.T, db *gorm.DB, r testRepo) issueRig {
 	t.Helper()
 	projectSeed(t, db, "ENG")
 	p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
-	if _, err := r.AddProjectWorkspace(context.Background(), projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
+	if _, err := storeWorkspace(context.Background(), r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
 		t.Fatal(err)
 	}
 	return issueRig{db: db, r: r, p: p}

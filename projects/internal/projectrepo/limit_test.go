@@ -37,7 +37,7 @@ func TestAProjectTakesAPlace(t *testing.T) {
 			return errors.As(err, &no)
 		}
 		create := func(user int64, status projectmodel.ProjectStatus) (ProjectRow, error) {
-			p, _, err := r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: status, CreatedByUserID: user, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, 0)
+			p, _, err := storeProject(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: status, CreatedByUserID: user, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, 0)
 			return p, err
 		}
 		set := func(p ProjectRow, status projectmodel.ProjectStatus) (ProjectRow, error) {
@@ -103,7 +103,7 @@ func TestAProjectWithItsWorkspaceTakesItsPlaceLast(t *testing.T) {
 		})
 		t.Cleanup(func() { limit.Keep(nil) })
 		create := func() error {
-			_, _, err := r.CreateProjectWithWorkspace(ctx, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, 0,
+			_, _, err := storeProjectWithWorkspace(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, 0,
 				projectmodel.ProjectWorkspace{ID: testIDs(), WorkspaceID: pjBackend, CreatedAt: teamT0}, 0)
 			return err
 		}

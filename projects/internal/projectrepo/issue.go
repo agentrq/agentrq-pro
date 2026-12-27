@@ -1041,18 +1041,15 @@ func (t IssueTaskRow) ShownIn() string {
 // project's: the share with its tasks visible, then the project's cap (max,
 // 0 for none).
 func mapProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int64) error {
-	var n int64
-	if err := fromShares(tx).
-		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
-		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
-			pw.TeamID, pw.WorkspaceID, pw.UserID, false).
-		Count(&n).Error; err != nil {
+	shared, err := sharedWithTasks(tx, pw.TeamID, pw.WorkspaceID, pw.UserID)
+	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if !shared {
 		return ErrWorkspaceTasksHidden
 	}
 	if max > 0 {
+		var n int64
 		if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("project_id = ?", pw.ProjectID).Count(&n).Error; err != nil {
 			return err
 		}

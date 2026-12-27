@@ -33,6 +33,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -97,8 +98,15 @@ type Repository interface {
 	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
-	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (projectrepo.ProjectRow, bool, error)
-	CreateProjectWithWorkspace(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (projectrepo.ProjectRow, bool, error)
+	ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error)
+	ReadIssueKey(ctx context.Context, teamID int64) (string, error)
+	AddProject(ctx context.Context, p projectmodel.Project) error
+	GetOwnWorkspace(ctx context.Context, workspaceID, userID int64) (coremodel.Workspace, error)
+	LockOwnWorkspace(ctx context.Context, workspaceID, userID int64) error
+	WorkspaceSharedWithTasks(ctx context.Context, teamID, workspaceID, userID int64) (bool, error)
+	GetProjectWorkspace(ctx context.Context, projectID, workspaceID int64) (projectrepo.ProjectWorkspaceRow, error)
+	CountProjectWorkspaces(ctx context.Context, projectID int64) (int64, error)
+	CreateProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace) error
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]projectrepo.WorkspaceProjectRow, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (projectrepo.ProjectRow, error)
@@ -117,7 +125,6 @@ type Repository interface {
 	DeleteProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange) error
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]projectrepo.ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch projectrepo.ProjectChange) error
-	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (projectrepo.ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]projectrepo.ProjectWorkspaceRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch projectrepo.ProjectChange) error
 	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]projectrepo.ProjectIssueCount, error)
@@ -591,16 +598,11 @@ func (c *controller) CreateProject(ctx context.Context, req projectentity.Create
 		CreatedByUserID: req.UserID, CreatedByWorkspaceID: c.caller(ctx).WorkspaceID, CreatedAt: now, UpdatedAt: now,
 	}
 	applyProjectColumns(&p, set)
-	var row projectrepo.ProjectRow
-	var keySet bool
+	var pw *projectmodel.ProjectWorkspace
 	if req.WorkspaceID != 0 {
-		pw := projectmodel.ProjectWorkspace{ID: c.nextID(), WorkspaceID: req.WorkspaceID, CreatedAt: now}
-		row, keySet, err = c.repo.CreateProjectWithWorkspace(ctx, p, req.IssueKey,
-			int64(c.caps.MaxProjectsPerTeam), int64(c.caps.MaxActiveProjectsPerTeam), pw, int64(c.caps.MaxWorkspacesPerProject))
-	} else {
-		row, keySet, err = c.repo.CreateProject(ctx, p, req.IssueKey,
-			int64(c.caps.MaxProjectsPerTeam), int64(c.caps.MaxActiveProjectsPerTeam))
+		pw = &projectmodel.ProjectWorkspace{ID: c.nextID(), WorkspaceID: req.WorkspaceID, CreatedAt: now}
 	}
+	row, keySet, err := c.createProject(ctx, p, req.IssueKey, pw)
 	if err != nil {
 		return projectentity.ProjectDetail{}, fromRepo(err)
 	}
@@ -618,6 +620,151 @@ func (c *controller) CreateProject(ctx context.Context, req projectentity.Create
 		c.emit(ctx, projectevent.ActionProjectWorkspaceAdd, req.UserID, req.TeamID, p.ID, w.WorkspaceID)
 	}
 	return out, nil
+}
+
+// createProject creates a project as its creator, a member, under the team's
+// lock, so two creations cannot both pass the caps: the team's projects and
+// its active ones. With issueKey, the team's key is set in the same change
+// when it has none, and keySet says so; without, a team with no key refuses
+// it. pw's workspace, when there is one, is put on the project in the same
+// transaction, so a workspace that may not work on it refuses the project
+// too. One not made archived needs a place in the creator's organization,
+// asked for last of all.
+func (c *controller) createProject(ctx context.Context, p projectmodel.Project, issueKey string, pw *projectmodel.ProjectWorkspace) (out projectrepo.ProjectRow, keySet bool, err error) {
+	err = c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		if err := tx.LockTeam(ctx, p.TeamID); err != nil {
+			return err
+		}
+		if _, err := tx.GetTeamMember(ctx, p.TeamID, p.CreatedByUserID); err != nil {
+			return err
+		}
+		if issueKey != "" {
+			var err error
+			if keySet, err = tx.ClaimIssueKey(ctx, p.TeamID, issueKey); err != nil {
+				return err
+			}
+		} else if key, err := tx.ReadIssueKey(ctx, p.TeamID); err != nil || key == "" {
+			if err == nil {
+				err = projectrepo.ErrNoIssueKey
+			}
+			return err
+		}
+		n, err := tx.CountProjects(ctx, p.TeamID, nil)
+		if err != nil {
+			return err
+		}
+		if max := int64(c.caps.MaxProjectsPerTeam); max > 0 && n >= max {
+			return &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjects, Limit: max}
+		}
+		if slices.Contains(projectmodel.ActiveProjectStatuses, p.Status) {
+			if err := c.roomForActive(ctx, tx, p.TeamID); err != nil {
+				return err
+			}
+		}
+		if err := leadInTeam(ctx, tx, p.TeamID, p.LeadUserID); err != nil {
+			return err
+		}
+		if err := tx.AddProject(ctx, p); err != nil {
+			return err
+		}
+		if pw != nil {
+			w := *pw
+			w.TeamID, w.ProjectID, w.UserID = p.TeamID, p.ID, p.CreatedByUserID
+			if _, err := c.putWorkspace(ctx, tx, w); err != nil {
+				return err
+			}
+		}
+		if p.Status != projectmodel.ProjectStatusArchived {
+			if err := tx.TakeProjectPlace(ctx, p.CreatedByUserID, p.TeamID); err != nil {
+				return err
+			}
+		}
+		out, err = tx.GetProjectRow(ctx, p.ID)
+		return err
+	})
+	return out, keySet, err
+}
+
+// roomForActive refuses one more active project when the team is at its cap
+// of them (0 is none). The team's row is held.
+func (c *controller) roomForActive(ctx context.Context, tx projectrepo.Repository, teamID int64) error {
+	max := int64(c.caps.MaxActiveProjectsPerTeam)
+	if max <= 0 {
+		return nil
+	}
+	n, err := tx.CountProjects(ctx, teamID, projectmodel.ActiveProjectStatuses)
+	if err != nil {
+		return err
+	}
+	if n >= max {
+		return &projectrepo.ProjectCapReached{Cap: projectrepo.CapActiveProjects, Limit: max}
+	}
+	return nil
+}
+
+// leadInTeam refuses a lead who is not in the team; 0 is no lead.
+func leadInTeam(ctx context.Context, tx projectrepo.Repository, teamID, leadID int64) error {
+	if leadID == 0 {
+		return nil
+	}
+	_, err := tx.GetTeamMember(ctx, teamID, leadID)
+	if errors.Is(err, coredb.ErrNotFound) {
+		return projectrepo.ErrLeadNotMember
+	}
+	return err
+}
+
+// putWorkspace puts one of its owner's workspaces to work on a team's
+// project, the parent for a fork, unless the project is at its cap of them
+// (0 is none). The workspace must be the owner's, not archived, and shared
+// with the team with its tasks visible, read under the team's lock and the
+// workspace's, so a share ending, or the workspace archived or deleted,
+// meanwhile cannot leave the row behind; then the project's lock for the
+// cap. Adding it again changes nothing.
+func (c *controller) putWorkspace(ctx context.Context, tx projectrepo.Repository, pw projectmodel.ProjectWorkspace) (out projectrepo.ProjectWorkspaceRow, err error) {
+	if err := tx.LockTeam(ctx, pw.TeamID); err != nil {
+		return out, err
+	}
+	if _, err := tx.GetTeamMember(ctx, pw.TeamID, pw.UserID); err != nil {
+		return out, err
+	}
+	ws, err := tx.GetOwnWorkspace(ctx, pw.WorkspaceID, pw.UserID)
+	if err != nil {
+		return out, err
+	}
+	if ws.ForkOfID != 0 {
+		pw.WorkspaceID = ws.ForkOfID
+	}
+	if err := tx.LockOwnWorkspace(ctx, pw.WorkspaceID, pw.UserID); err != nil {
+		return out, err
+	}
+	shared, err := tx.WorkspaceSharedWithTasks(ctx, pw.TeamID, pw.WorkspaceID, pw.UserID)
+	if err != nil {
+		return out, err
+	}
+	if !shared {
+		return out, projectrepo.ErrWorkspaceTasksHidden
+	}
+	if err := tx.LockProject(ctx, pw.TeamID, pw.ProjectID); err != nil {
+		return out, err
+	}
+	if out, err = tx.GetProjectWorkspace(ctx, pw.ProjectID, pw.WorkspaceID); !errors.Is(err, coredb.ErrNotFound) {
+		// Already on it, or a failed read.
+		return out, err
+	}
+	if max := int64(c.caps.MaxWorkspacesPerProject); max > 0 {
+		n, err := tx.CountProjectWorkspaces(ctx, pw.ProjectID)
+		if err != nil {
+			return out, err
+		}
+		if n >= max {
+			return out, &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectWorkspaces, Limit: max}
+		}
+	}
+	if err := tx.CreateProjectWorkspace(ctx, pw); err != nil {
+		return out, err
+	}
+	return tx.GetProjectWorkspace(ctx, pw.ProjectID, pw.WorkspaceID)
 }
 
 // applyProjectColumns writes checked columns into a new project.
@@ -704,22 +851,13 @@ func (c *controller) writeProject(ctx context.Context, ch projectrepo.ProjectCha
 		if err != nil {
 			return err
 		}
-		if max := int64(c.caps.MaxActiveProjectsPerTeam); max > 0 && reopens && !slices.Contains(projectmodel.ActiveProjectStatuses, cur.Status) {
-			n, err := tx.CountProjects(ctx, ch.TeamID, projectmodel.ActiveProjectStatuses)
-			if err != nil {
+		if reopens && !slices.Contains(projectmodel.ActiveProjectStatuses, cur.Status) {
+			if err := c.roomForActive(ctx, tx, ch.TeamID); err != nil {
 				return err
-			}
-			if n >= max {
-				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapActiveProjects, Limit: max}
 			}
 		}
-		if lead != 0 {
-			if _, err := tx.GetTeamMember(ctx, ch.TeamID, lead); err != nil {
-				if errors.Is(err, coredb.ErrNotFound) {
-					return projectrepo.ErrLeadNotMember
-				}
-				return err
-			}
+		if err := leadInTeam(ctx, tx, ch.TeamID, lead); err != nil {
+			return err
 		}
 		if err := tx.WriteProject(ctx, ch, columns); err != nil {
 			return err
@@ -1000,9 +1138,9 @@ func (c *controller) RemoveLink(ctx context.Context, ref projectentity.ProjectRe
 
 func (c *controller) AddWorkspace(ctx context.Context, ref projectentity.ProjectRef) (projectentity.ProjectWorkspace, error) {
 	id := c.nextID()
-	row, err := c.repo.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{
+	row, err := c.addWorkspace(ctx, projectmodel.ProjectWorkspace{
 		ID: id, TeamID: ref.TeamID, ProjectID: ref.ProjectID, WorkspaceID: ref.ID, UserID: ref.UserID, CreatedAt: c.now(),
-	}, int64(c.caps.MaxWorkspacesPerProject))
+	})
 	if err != nil {
 		return projectentity.ProjectWorkspace{}, fromRepo(err)
 	}
@@ -1013,6 +1151,15 @@ func (c *controller) AddWorkspace(ctx context.Context, ref projectentity.Project
 	// The workspace is added: without a name rather than as one that failed.
 	_ = c.users.Name(ctx, []people.Person{{ID: row.UserID, Name: &row.OwnerName, Picture: &row.OwnerPicture}})
 	return projectmapper.FromProjectWorkspaceModelToEntity(row.ProjectWorkspace, row.Name, row.TeamWorkspaceID, row.SharedName, row.OwnerName, row.OwnerPicture), nil
+}
+
+// addWorkspace is putWorkspace in a transaction of its own.
+func (c *controller) addWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace) (out projectrepo.ProjectWorkspaceRow, err error) {
+	err = c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
+		out, err = c.putWorkspace(ctx, tx, pw)
+		return err
+	})
+	return out, err
 }
 
 func (c *controller) RemoveWorkspace(ctx context.Context, ref projectentity.ProjectRef) error {

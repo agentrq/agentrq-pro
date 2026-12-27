@@ -50,6 +50,16 @@ func setIssueKey(tx *gorm.DB, teamID int64, key string) (bool, error) {
 	return false, err
 }
 
+// ClaimIssueKey gives the team key unless it has one, as setIssueKey does.
+func (r *repository) ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error) {
+	return setIssueKey(r.conn(ctx), teamID, key)
+}
+
+// ReadIssueKey is the team's issue key, "" while it has none, whoever asks.
+func (r *repository) ReadIssueKey(ctx context.Context, teamID int64) (string, error) {
+	return issueKeyOf(r.conn(ctx), teamID)
+}
+
 // GetIssueKey is the team's issue key, "" while it has none, for a member;
 // ErrNotFound for anyone else.
 func (r *repository) GetIssueKey(ctx context.Context, userID, teamID int64) (string, error) {

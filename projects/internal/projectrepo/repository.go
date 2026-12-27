@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -31,8 +32,15 @@ type Repository interface {
 	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
 	ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error)
 	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error)
-	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (ProjectRow, bool, error)
-	CreateProjectWithWorkspace(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, bool, error)
+	ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error)
+	ReadIssueKey(ctx context.Context, teamID int64) (string, error)
+	AddProject(ctx context.Context, p projectmodel.Project) error
+	GetOwnWorkspace(ctx context.Context, workspaceID, userID int64) (coremodel.Workspace, error)
+	LockOwnWorkspace(ctx context.Context, workspaceID, userID int64) error
+	WorkspaceSharedWithTasks(ctx context.Context, teamID, workspaceID, userID int64) (bool, error)
+	GetProjectWorkspace(ctx context.Context, projectID, workspaceID int64) (ProjectWorkspaceRow, error)
+	CountProjectWorkspaces(ctx context.Context, projectID int64) (int64, error)
+	CreateProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace) error
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
@@ -57,7 +65,6 @@ type Repository interface {
 	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
-	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
