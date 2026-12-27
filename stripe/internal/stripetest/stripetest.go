@@ -126,6 +126,9 @@ type (
 		sameSecond bool
 		account    string          // the id of the key's
 		deleted    map[string]bool // the customers that were
+
+		endpoints     []Endpoint
+		endpointsMade int
 	}
 
 	said struct {
@@ -353,6 +356,9 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	if r.URL.Path == accountPath {
 		return http.StatusOK, fmt.Appendf(nil, `{"object":"account","id":%q}`, s.account)
 	}
+	if r.URL.Path == endpointsPath {
+		return s.listEndpoints()
+	}
 	if r.URL.Path == "/v1/prices" {
 		return s.pricesByKey(r.URL.Query().Get("lookup_keys[0]"))
 	}
@@ -445,6 +451,9 @@ func (s *Stripe) pricesByKey(key string) (int, []byte) {
 // make does a POST or DELETE.
 func (s *Stripe) make(r *http.Request) (int, []byte) {
 	_ = r.ParseForm()
+	if id, is := strings.CutPrefix(r.URL.Path, endpointsPath); is {
+		return s.endpoint(r, id)
+	}
 	if id, is := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); is && r.Method == http.MethodDelete {
 		return s.cancel(id)
 	}

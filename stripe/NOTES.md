@@ -210,3 +210,9 @@
   early, a change could be made twice.
 - **A change is taken back by what was shown of it** (`waits`): an older page
   would otherwise drop one that was planned since.
+- **The webhook's secret goes into the file and nowhere else** (`SetUp`): not on
+  the screen, into a log or an error. The place for it is made before the
+  webhook, as Stripe tells a secret only once.
+- **A replaced webhook stays until the script is run again**: the server knows
+  one secret, the old one's, until it is restarted, and refuses the new one's
+  events so long.
