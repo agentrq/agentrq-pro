@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq-pro/internal/columns"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -74,7 +75,10 @@ func teamSkillsIn(db *gorm.DB, workspaceID int64) *gorm.DB {
 		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = addon_teams_skills.id AND choice.workspace_id = sh.workspace_id")
 }
 
-const teamSkillColumns = "addon_teams_skills.*, tw.team_id, tw.name AS team_workspace_name"
+// teamSkillColumns selects a skill with its team and team workspace.
+func teamSkillColumns(db *gorm.DB) string {
+	return columns.Of(db, &Skill{}, "addon_teams_skills") + ", tw.team_id, tw.name AS team_workspace_name"
+}
 
 // memberSkillOn is opted_in for a member's read, always true: a literal
 // rather than a bound true, which Postgres cannot type in a select list.
@@ -93,7 +97,7 @@ func teamSkillsOfMember(db *gorm.DB, userID, teamID int64) *gorm.DB {
 // agent sees them. q, given, keeps those whose name or description holds it.
 func (r *Repo) ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q string, onlyOn bool) ([]SkillRow, error) {
 	query := teamSkillsIn(r.conn(ctx), workspaceID).
-		Select(teamSkillColumns+", "+teamSkillOn+" AS opted_in", false, false)
+		Select(teamSkillColumns(r.conn(ctx))+", "+teamSkillOn+" AS opted_in", false, false)
 	if onlyOn {
 		query = query.Where(teamSkillOn, false, false)
 	}
@@ -111,7 +115,7 @@ func (r *Repo) ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q
 // workspaces that both have one, the older team workspace's.
 func (r *Repo) GetWorkspaceTeamSkill(ctx context.Context, workspaceID int64, name string) (SkillRow, error) {
 	return first[SkillRow](teamSkillsIn(r.conn(ctx), workspaceID).
-		Select(teamSkillColumns+", "+teamSkillOn+" AS opted_in", false, false).
+		Select(teamSkillColumns(r.conn(ctx))+", "+teamSkillOn+" AS opted_in", false, false).
 		Where("addon_teams_skills.name = ?", name).
 		Order("tw.id ASC"))
 }
@@ -141,7 +145,7 @@ func (r *Repo) ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, team
 	}
 	rows := []SkillRow{}
 	err := teamSkillsOfMember(r.conn(ctx), userID, teamID).
-		Select(teamSkillColumns+", "+memberSkillOn).
+		Select(teamSkillColumns(r.conn(ctx))+", "+memberSkillOn).
 		Where("addon_teams_skills.team_workspace_id = ?", teamWorkspaceID).
 		Order("addon_teams_skills.name ASC").
 		Scan(&rows).Error
@@ -151,7 +155,7 @@ func (r *Repo) ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, team
 // GetTeamSkill is one of the team's skills, by id, for a member.
 func (r *Repo) GetTeamSkill(ctx context.Context, userID, teamID, skillID int64) (SkillRow, error) {
 	return first[SkillRow](teamSkillsOfMember(r.conn(ctx), userID, teamID).
-		Select(teamSkillColumns+", "+memberSkillOn).
+		Select(teamSkillColumns(r.conn(ctx))+", "+memberSkillOn).
 		Where("addon_teams_skills.id = ?", skillID))
 }
 
@@ -174,7 +178,7 @@ func reachTeamWorkspace(tx *gorm.DB, a SkillAccess, teamWorkspaceID int64) (team
 		OwnerID                 int64
 	}
 	err := tx.Table("addon_teams_workspace_shares AS sh").
-		Select("tw.*, w.user_id AS owner_id").
+		Select(columns.Of(tx, &teammodel.TeamWorkspace{}, "tw")+", w.user_id AS owner_id").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
 		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
 		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").

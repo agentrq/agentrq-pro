@@ -29,7 +29,7 @@ var keyBlocks = []string{"teams", "projects", "webhooks"}
 func licensed(h addon.Host) (ended bool, err error) {
 	ended, err = license.Choose(license.Choice{Edition: h.LicenseEdition, Keys: keys(h), Names: h.LicenseNames, Now: now(), Cover: cover})
 	if err != nil {
-		return false, fmt.Errorf("authn: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
+		return false, fmt.Errorf("authn: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
 	}
 	return ended, nil
 }

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
@@ -436,7 +437,7 @@ type fixture struct {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
+	db, err := columnstest.Open(sqlite.Open("file::memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

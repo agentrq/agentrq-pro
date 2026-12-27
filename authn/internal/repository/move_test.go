@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -793,7 +794,7 @@ func TestAKilledMoveLeavesEverything(t *testing.T) {
 		if !strings.HasPrefix(dsn, "file:") {
 			d = postgres.Open(dsn)
 		}
-		db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
+		db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 		if err != nil {
 			t.Fatal(err)
 		}

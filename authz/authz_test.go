@@ -599,3 +599,9 @@ func TestWithoutTheSignInAddOn(t *testing.T) {
 		})
 	}
 }
+
+func TestALicenseIsAskedForAtItsOwnAddress(t *testing.T) {
+	if AddOn.LicenseEmail != "license@agentrq.com" {
+		t.Errorf("LicenseEmail = %q", AddOn.LicenseEmail)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -62,7 +63,7 @@ func OnEachDatabase(t *testing.T, run func(t *testing.T, config map[string]strin
 // test, and answers its DSN.
 func newPostgres(t testing.TB, dsn string) string {
 	t.Helper()
-	admin, err := gorm.Open(openPostgres(dsn), &gorm.Config{Logger: logger.Discard})
+	admin, err := columnstest.Open(openPostgres(dsn), &gorm.Config{Logger: logger.Discard})
 	must(t, err)
 	name := fmt.Sprintf("accountid_%d", time.Now().UnixNano())
 	must(t, admin.Exec("CREATE DATABASE "+name).Error)

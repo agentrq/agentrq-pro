@@ -766,6 +766,15 @@ describe('NewProjectModal', () => {
     expect(emitted.created).toEqual([]);
   });
 
+  it('a conflict that is not about the key is said in the server\'s words', async () => {
+    api.createProject.mockRejectedValueOnce(failure(409, 'Please try again.'));
+    await mount(NewProjectModal, props());
+    await setValue('project-name', 'Sync');
+    await submit('form');
+    expect(text(input('project-create-error'))).toBe('Please try again.');
+    expect(input('team-key-setup')).not.toBeNull();
+  });
+
   it('a key lost to a teammate says so even when the key cannot be read again', async () => {
     api.createProject.mockRejectedValueOnce(failure(409, 'taken'));
     await mount(NewProjectModal, props());

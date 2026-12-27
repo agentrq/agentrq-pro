@@ -8,12 +8,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -513,6 +516,73 @@ func TestIssueCleanUps(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Tasks that expire leave their issue as people left it, whichever goes
+// first; only its current task is another, or none.
+func TestExpiredTasksLeaveTheirIssueAsItIs(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Settled", nil)
+		first := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		g.status(t, ctx, first.ID, "completed", 1)
+		second := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		g.status(t, ctx, second.ID, "rejected", 2)
+		// Then settled by hand.
+		done := teamT0.Add(time.Hour)
+		if err := g.db.Model(&projectmodel.Issue{}).Where("id = ?", iss.ID).Updates(map[string]any{"status": projectmodel.IssueStatusCompleted, "completed_at": done, "updated_at": done}).Error; err != nil {
+			t.Fatal(err)
+		}
+		want, history := g.now(t, iss.ID), g.history(iss.ID)
+		g.r.told.take()
+		for _, step := range []struct{ expires, current, version int64 }{{second.ID, first.ID, 1}, {first.ID, 0, 2}} {
+			if err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, step.expires, pjAlice); err != nil {
+				t.Fatal(err)
+			}
+			got := g.now(t, iss.ID)
+			expected := want
+			expected.TaskID, expected.Version = step.current, want.Version+step.version
+			if !reflect.DeepEqual(got, expected) {
+				t.Errorf("the issue is %+v, want %+v", got, expected)
+			}
+			if h := g.history(iss.ID); !slices.Equal(h, history) {
+				t.Errorf("the history says %q, want %q", h, history)
+			}
+			if ids, _ := g.r.told.take(); !slices.Equal(ids, []int64{iss.ID}) {
+				t.Errorf("told of %v", ids)
+			}
+		}
+		// One that is not the current task changes nothing.
+		other := g.issue(t, g.p.ID, "Other", nil)
+		old := g.mustWorkOn(t, ctx, other.ID, pjBackend, pjAlice)
+		g.status(t, ctx, old.ID, "rejected", 3)
+		g.mustWorkOn(t, ctx, other.ID, pjBackend, pjAlice)
+		want = g.now(t, other.ID)
+		g.r.told.take()
+		if err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, old.ID, pjAlice); err != nil {
+			t.Fatal(err)
+		}
+		if got := g.now(t, other.ID); !reflect.DeepEqual(got, want) {
+			t.Errorf("the issue is %+v, want %+v", got, want)
+		}
+		// Its open page lists the task, though.
+		if ids, _ := g.r.told.take(); !slices.Equal(ids, []int64{other.ID}) {
+			t.Errorf("told of %v", ids)
+		}
+		// The issue cannot be written: its task stays, on it.
+		failed := errors.New("not written")
+		if err := g.db.Callback().Update().Before("gorm:update").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(failed) }); err != nil {
+			t.Fatal(err)
+		}
+		err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, want.TaskID, pjAlice)
+		_ = g.db.Callback().Update().Remove("test:fail")
+		if got := g.now(t, other.ID); !errors.Is(err, failed) || !reflect.DeepEqual(got, want) || g.taskIssue(want.TaskID) != other.ID {
+			t.Errorf("%v, the issue is %+v, its task on %d", err, got, g.taskIssue(want.TaskID))
+		}
+		if err := leaveExpired(g.db.Table("nothing"), want); err == nil {
+			t.Error("worked out without its tasks")
+		}
+	})
 }
 
 // The clean-ups tell of the issues they touched once their change

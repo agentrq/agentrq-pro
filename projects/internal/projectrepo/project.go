@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -120,7 +121,7 @@ func lockProject(tx *gorm.DB, teamID, projectID int64) error {
 
 // projectRows selects projects.
 func projectRows(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&projectmodel.Project{}).Select("addon_projects_projects.*")
+	return tx.Model(&projectmodel.Project{}).Select(columns.Of(tx, &projectmodel.Project{}, "addon_projects_projects"))
 }
 
 // countProjects counts the team's projects, and those in statuses when
@@ -207,11 +208,15 @@ func nextSortOrder(q *gorm.DB) (float64, error) {
 // (maxActive), each 0 for none. With issueKey, the team's key is set in the
 // same change when it has none, and keySet says so (false when it has that
 // key already, which changes nothing; ErrIssueKeySet for another); without,
-// a team with no key refuses it (ErrNoIssueKey).
+// a team with no key refuses it (ErrNoIssueKey). An *addon.Refusal when the
+// creator's organization has no place for one more.
 func (r *repository) CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (out ProjectRow, keySet bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if keySet, err = createProject(tx, p, issueKey, maxProjects, maxActive); err != nil {
+			return err
+		}
+		if err := placeForNew(tx, p); err != nil {
 			return err
 		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", p.ID))
@@ -234,6 +239,9 @@ func (r *repository) CreateProjectWithWorkspace(ctx context.Context, p projectmo
 		}
 		pw.TeamID, pw.ProjectID, pw.UserID = p.TeamID, p.ID, p.CreatedByUserID
 		if _, err := addProjectWorkspace(tx, pw, maxWorkspaces); err != nil {
+			return err
+		}
+		if err := placeForNew(tx, p); err != nil {
 			return err
 		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", p.ID))
@@ -283,6 +291,15 @@ func createProject(tx *gorm.DB, p projectmodel.Project, issueKey string, maxProj
 	}
 	p.Version = 1
 	return keySet, tx.Create(&p).Error
+}
+
+// placeForNew asks for a place for the project tx has just made, last of all:
+// one made archived takes none.
+func placeForNew(tx *gorm.DB, p projectmodel.Project) error {
+	if p.Status == projectmodel.ProjectStatusArchived {
+		return nil
+	}
+	return takePlace(tx, p.CreatedByUserID, p.TeamID)
 }
 
 // GetProject is a team's project, for a member; ErrNotFound when the user
@@ -345,8 +362,10 @@ func versionConflict(q *gorm.DB, of string) error {
 // UpdateProject sets a project's columns from ch.Version, as a member, and
 // returns it. A status that makes it active again is counted against the
 // team's active cap (maxActive, 0 is none) under the team's lock, taken
-// first. A lead must be in the team, read under the same lock, so a removal
-// cannot land between the check and the write.
+// first. One taken out of the archive needs a place in the user's
+// organization, or an *addon.Refusal is the answer. A lead must be in the
+// team, read under the same lock, so a removal cannot land between the check
+// and the write.
 func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
 	var out ProjectRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -383,6 +402,11 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 		}
 		if res.RowsAffected == 0 {
 			return versionConflict(tx.Model(&projectmodel.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
+		}
+		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
+			if err := takePlace(tx, ch.UserID, ch.TeamID); err != nil {
+				return err
+			}
 		}
 		out, err = coredb.First[ProjectRow](projectRows(tx).Where("addon_projects_projects.id = ?", ch.ProjectID))
 		return err
@@ -741,7 +765,7 @@ func (r *repository) RemoveProjectLink(ctx context.Context, ch ProjectChange) er
 // their team workspace and owner.
 func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectWorkspace{}).
-		Select("addon_projects_project_workspaces.*, workspaces.name, workspace_shares.team_workspace_id, "+
+		Select(columns.Of(tx, &projectmodel.ProjectWorkspace{}, "addon_projects_project_workspaces")+", workspaces.name, workspace_shares.team_workspace_id, "+
 			"COALESCE(team_workspaces.name, '') AS shared_name").
 		Joins("JOIN workspaces ON workspaces.id = addon_projects_project_workspaces.workspace_id").
 		Joins("JOIN (?) AS workspace_shares ON workspace_shares.team_id = addon_projects_project_workspaces.team_id AND workspace_shares.workspace_id = addon_projects_project_workspaces.workspace_id",
@@ -837,7 +861,7 @@ func (r *repository) ListWorkspaceProjects(ctx context.Context, workspaceID, use
 		Select("CASE WHEN fork_of_id <> 0 THEN fork_of_id ELSE id END").
 		Where("id = ? AND user_id = ?", workspaceID, userID)
 	err := r.conn(ctx).Model(&projectmodel.Project{}).
-		Select("addon_projects_projects.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key").
+		Select(columns.Of(r.conn(ctx), &projectmodel.Project{}, "addon_projects_projects")+", COALESCE(addon_projects_team_keys.issue_key, '') AS team_key").
 		Joins("JOIN addon_projects_project_workspaces ON addon_projects_project_workspaces.project_id = addon_projects_projects.id").
 		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = addon_projects_projects.team_id").
 		Where("addon_projects_project_workspaces.workspace_id IN (?) AND addon_projects_project_workspaces.user_id = ?", on, userID).
