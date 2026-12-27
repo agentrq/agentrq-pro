@@ -199,6 +199,15 @@ describe('LinkGroups', () => {
     expect($('[data-test=links-pano]')).not.toBeNull();
   });
 
+  it('never names a task by its id: one the reader may not read is a private task', async () => {
+    const task = (id, title) => ({ id, kind: 'url', url: `${window.location.origin}/workspaces/w1/tasks/${id}`, title });
+    const { $$ } = mount({ links: [task('0oFuC1zQOjS', '0oFuC1zQOjS'), task('0oG4RSNH5vu', ''), task('0oG4RSNH5vw', 'Fix login')], removable: true });
+    await settle();
+    expect($$('[data-test=links-task] [data-test=link-label]').map((l) => l.textContent)).toEqual(['Private task', 'Private task', 'Fix login']);
+    expect($$('[data-test=link-target]').map((l) => l.getAttribute('title'))).toEqual(['Private task', 'Private task', 'Fix login']);
+    expect($$('[data-test=link-remove]')[0].getAttribute('aria-label')).toBe('Remove Private task');
+  });
+
   it('names the task a link was found in beside it, and who found it there in the tooltip', async () => {
     const ada = { userId: 'u1', name: 'Ada' };
     const { $$ } = mount({

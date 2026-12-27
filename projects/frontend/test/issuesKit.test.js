@@ -189,6 +189,10 @@ describe('the history', () => {
     [{ action: 'linkRemoved', linkTitle: 'Spec', linkUrl: 'https://x.test/s' }, 'removed the link Spec'],
     [{ action: 'linkRemoved', linkUrl: 'https://x.test/s' }, 'removed the link https://x.test/s'],
     [{ action: 'linkRemoved' }, 'removed the link'],
+    [{ action: 'linkAdded', linkKind: 'task', linkTitle: 'Fix login', linkUrl: 'https://x.test/workspaces/w1/tasks/t9' }, 'linked Fix login'],
+    [{ action: 'linkAdded', linkKind: 'task', linkTitle: 't9', linkUrl: 'https://x.test/workspaces/w1/tasks/t9/?a=1#m' }, 'linked a private task'],
+    [{ action: 'linkAdded', linkKind: 'task', linkTitle: 'Fix login' }, 'linked Fix login'],
+    [{ action: 'linkRemoved', linkKind: 'task', linkUrl: 'https://x.test/workspaces/w1/tasks/t9' }, 'removed the link to a private task'],
     [{ action: 'somethingNew' }, 'edited it'],
   ])('says %j as "%s"', (activity, words) => {
     expect(historyPhrase(activity)).toBe(words);

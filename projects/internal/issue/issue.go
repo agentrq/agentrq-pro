@@ -42,6 +42,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -94,12 +95,12 @@ type Repository interface {
 	SearchIssues(ctx context.Context, f projectrepo.IssueFilter) ([]projectrepo.IssueRow, error)
 	CountSubIssues(ctx context.Context, parentIDs []int64) ([]projectrepo.SubIssueCount, error)
 	ListIssueTasks(ctx context.Context, issueID int64) ([]projectrepo.IssueTaskRow, error)
-	ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]projectrepo.IssueActivityRow, error)
+	ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]projectrepo.IssueActivityRow, error)
 	UpdateIssue(ctx context.Context, ch projectrepo.IssueChange, u projectrepo.IssueUpdate, maxIssues int64) (projectrepo.IssueRow, error)
 	DeleteIssue(ctx context.Context, ch projectrepo.IssueChange) error
 	UnlinkIssueTask(ctx context.Context, ch projectrepo.IssueChange, taskID int64) error
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (projectrepo.TeamWorkspaceRow, error)
-	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]projectrepo.IssueLinkRow, error)
+	ListIssueLinks(ctx context.Context, issueID, readerID int64, now time.Time) ([]projectrepo.IssueLinkRow, error)
 	Transaction(ctx context.Context, steps func(projectrepo.Repository) error) error
 	LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error)
 	LockIssue(ctx context.Context, issueID int64) (projectmodel.Issue, error)
@@ -108,7 +109,7 @@ type Repository interface {
 	CountIssueLinks(ctx context.Context, issueID int64) (int64, error)
 	CreateIssueLink(ctx context.Context, l projectmodel.IssueLink) (projectmodel.IssueLink, error)
 	LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error
-	GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (projectrepo.IssueLinkRow, error)
+	GetIssueLinkRow(ctx context.Context, linkID, readerID int64, now time.Time) (projectrepo.IssueLinkRow, error)
 	RemoveIssueLink(ctx context.Context, ch projectrepo.IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch projectrepo.IssueChange, blockerID int64) error
@@ -542,7 +543,7 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Iss
 	if err != nil {
 		return projectentity.IssueDetail{}, err
 	}
-	links, err := c.repo.ListIssueLinks(ctx, r.ID, c.now())
+	links, err := c.repo.ListIssueLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx).WorkspaceID), c.now())
 	if err != nil {
 		return projectentity.IssueDetail{}, err
 	}
@@ -778,7 +779,7 @@ func (c *controller) ListHistory(ctx context.Context, ref projectentity.IssueRef
 		return projectentity.IssueActivityPage{}, err
 	}
 	limit := pageLimit(ref.Limit)
-	rows, err := c.repo.ListIssueActivities(ctx, r.ID, limit+1, ref.Cursor)
+	rows, err := c.repo.ListIssueActivities(ctx, r.ID, reach.LinkReader(ref.UserID, c.caller(ctx).WorkspaceID), limit+1, ref.Cursor)
 	if err != nil {
 		return projectentity.IssueActivityPage{}, err
 	}
@@ -969,7 +970,7 @@ func (c *controller) addLink(ctx context.Context, l projectmodel.IssueLink, shar
 		if err := tx.LogIssueLinkAdded(ctx, iss, l, now); err != nil {
 			return err
 		}
-		out, err = tx.GetIssueLinkRow(ctx, l.ID, now)
+		out, err = tx.GetIssueLinkRow(ctx, l.ID, reach.LinkReader(l.AddedByUserID, l.ByWorkspaceID), now)
 		return err
 	})
 	return out, err

@@ -401,3 +401,15 @@ func (w *Workspace) IssueProject(ctx context.Context, call projectentity.AgentCa
 	}
 	return none, fmt.Errorf("this workspace works on %d projects: send projectId, one of %s", len(in), in.names())
 }
+
+// LinkReader is who the titles of an issue's or a project's linked tasks are
+// read for, when userID, or the agent of their workspace workspaceID, asks:
+// the user, who reads their own tasks besides the team's, or 0, the team
+// alone, for the agent. An agent is not handed the titles of its owner's
+// other workspaces.
+func LinkReader(userID, workspaceID int64) int64 {
+	if workspaceID != 0 {
+		return 0
+	}
+	return userID
+}

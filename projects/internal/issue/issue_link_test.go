@@ -129,6 +129,43 @@ func TestIssueLinksAtEveryOwnOrigin(t *testing.T) {
 	}
 }
 
+// A linked task in a workspace the team may not read is named to its owner,
+// not to a teammate, nor to an agent of one of the owner's workspaces.
+func TestIssueTaskLinkIsNamedToItsOwner(t *testing.T) {
+	const unshared = 7700
+	f := newFixture(t)
+	iss := f.create(t, "Links", nil).Issue
+	ref := ref(iss.ID)
+	if err := f.db.Create(&coremodel.Workspace{ID: unshared, UserID: alice, Name: "unshared"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&coremodel.Task{ID: 78, UserID: alice, WorkspaceID: unshared, Title: "Fix login", Status: "ongoing", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := monoflake.ID(78).String()
+	link, err := f.c.AddLink(f.ctx, linkReq(iss.ID, origin+"/workspaces/"+monoflake.ID(unshared).String()+"/tasks/"+id))
+	if err != nil || link.Title != "Fix login" {
+		t.Errorf("added: %q, %v", link.Title, err)
+	}
+	agent := withCaller(f.ctx, addon.Caller{Origin: "mcp", WorkspaceID: backend})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		user int64
+		want string
+	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}} {
+		at := ref
+		at.UserID = tc.user
+		d, err := f.c.GetIssue(tc.ctx, at)
+		if err != nil || len(d.Links) != 1 || d.Links[0].Title != tc.want {
+			t.Errorf("%s: %+v, %v; want %q", name, d.Links, err, tc.want)
+		}
+		h, err := f.c.ListHistory(tc.ctx, at)
+		if last := len(h.Activities) - 1; err != nil || last < 0 || h.Activities[last].LinkTitle != tc.want {
+			t.Errorf("%s: history %+v, %v; want %q", name, h.Activities, err, tc.want)
+		}
+	}
+}
+
 func TestIssueLinkRequestsAreChecked(t *testing.T) {
 	f := newFixture(t)
 	iss := f.create(t, "Checked", nil).Issue
@@ -179,7 +216,7 @@ func TestIssueLinkRepositoryFailures(t *testing.T) {
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil).AnyTimes()
 			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, nil)
 			m.EXPECT().ListIssueTasks(any, any).Return(nil, nil)
-			m.EXPECT().ListIssueLinks(any, any, any).Return(nil, errDB)
+			m.EXPECT().ListIssueLinks(any, any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, ref(5)); return err }},
 		"add, the issue": {func(m *MockRepository) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(projectrepo.IssueRow{}, errDB)

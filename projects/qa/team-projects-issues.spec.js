@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { test, expect } from '../../agentrq/qa/lib/fixtures.js'
-import { agentSession, createWorkspace, nextResponse, unique } from '../../agentrq/qa/lib/app.js'
+import { agentSession, createTask, createWorkspace, nextResponse, unique } from '../../agentrq/qa/lib/app.js'
 import { signInAs } from '../../agentrq/qa/lib/users.js'
 
 // A team's issues, walked by two members: Ada files an issue and a
@@ -223,6 +223,21 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   await expect(specRow.getByTestId('link-by')).toHaveAttribute('title', 'Added by Ada')
   await links.scrollIntoViewIfNeeded()
   await sectionShots(ada, links, 'issue-links')
+
+  // A task in a workspace Ada shares with no team: she reads its title, Bea
+  // that it is private, and neither its id, in the links and in the history.
+  const own = await createTask(ada, (await createWorkspace(ada, unique('notes'))).id, 'Draft the announcement')
+  const base = new URL(sent.link).origin
+  await ok(await ada.request.post(`${API}/teams/${team.id}/issues/${issue.id}/links`, { data: { url: `${base}/workspaces/${own.workspaceId}/tasks/${own.id}` } }), 'linking her task')
+  const beaIssue = await beaContext.newPage()
+  await beaIssue.goto(`/teams/${team.id}/issues/PLT-1`)
+  await ada.reload()
+  for (const [page, name, said] of [[ada, 'Draft the announcement', 'linked Draft the announcement'], [beaIssue, 'Private task', 'linked a private task']]) {
+    await expect(page.getByTestId('links-task').getByTestId('link-label')).toHaveText(name)
+    await expect(page.getByTestId('history-row').filter({ hasText: said })).toHaveCount(1)
+    await expect(page.getByTestId('issue-links')).not.toContainText(own.id)
+  }
+  await beaIssue.close()
 
   // Removed, the pull request stays removed when the agent names it again.
   await prRow.hover()

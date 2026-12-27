@@ -62,8 +62,8 @@ type Repository interface {
 	LinkPanoDoc(ctx context.Context, teamID, userID, docID int64, now time.Time, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity) (title string, shared bool, err error)
 	ProjectHasLink(ctx context.Context, projectID, keyHash int64) (bool, error)
 	CountProjectLinks(ctx context.Context, projectID int64) (int64, error)
-	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error)
-	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
+	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, readerID int64, now time.Time) (ProjectLinkRow, error)
+	ListProjectLinks(ctx context.Context, projectID, readerID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
@@ -77,14 +77,14 @@ type Repository interface {
 	SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error)
 	CountSubIssues(ctx context.Context, parentIDs []int64) ([]SubIssueCount, error)
 	ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error)
-	ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error)
+	ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]IssueActivityRow, error)
 	UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error)
 	DeleteIssue(ctx context.Context, ch IssueChange) error
 	// StoreIssueTask puts t, a task AgentRQ is creating in tx, on an issue.
 	StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Task, w IssueWork) (IssueWorkResult, error)
 	UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error
 	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]projectmodel.Issue, error)
-	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
+	ListIssueLinks(ctx context.Context, issueID, readerID int64, now time.Time) ([]IssueLinkRow, error)
 	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
 	LockIssue(ctx context.Context, issueID int64) (projectmodel.Issue, error)
 	GetIssueLinkByKey(ctx context.Context, issueID, keyHash int64) (projectmodel.IssueLink, error)
@@ -92,7 +92,7 @@ type Repository interface {
 	CountIssueLinks(ctx context.Context, issueID int64) (int64, error)
 	CreateIssueLink(ctx context.Context, l projectmodel.IssueLink) (projectmodel.IssueLink, error)
 	LogIssueLinkAdded(ctx context.Context, iss projectmodel.Issue, l projectmodel.IssueLink, at time.Time) error
-	GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (IssueLinkRow, error)
+	GetIssueLinkRow(ctx context.Context, linkID, readerID int64, now time.Time) (IssueLinkRow, error)
 	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
 	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
 	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error

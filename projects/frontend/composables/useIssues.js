@@ -92,6 +92,11 @@ export function openTaskNote(identifier, tasks = []) {
   return `${identifier} already has an open task in ${open.owner?.name || 'someone'}'s ${open.workspace?.name || 'workspace'}`;
 }
 
+// A task link the server gave no title still has its id for one, the end of
+// its URL: the reader may not read the task.
+const isUntitledTask = (a) => a.linkKind === 'task'
+  && (!a.linkTitle || (a.linkUrl || '').split(/[?#]/)[0].replace(/\/$/, '').endsWith(`/${a.linkTitle}`));
+
 /** What a history row says after who did it ("moved it to Ongoing"). */
 export function historyPhrase(a) {
   switch (a.action) {
@@ -104,8 +109,10 @@ export function historyPhrase(a) {
     case 'parentChanged': return a.to ? `made it a sub-issue of ${a.to}` : 'made it a top-level issue';
     case 'taskLinked': return `started a task on it in ${a.workspace || 'a workspace'}`;
     case 'taskUnlinked': return `unlinked its task in ${a.workspace || 'a workspace'}`;
-    case 'linkAdded': return `linked ${a.linkTitle || a.linkUrl || a.to || 'a link'}`;
-    case 'linkRemoved': return `removed the link ${a.linkTitle || a.linkUrl || a.to || ''}`.trimEnd();
+    case 'linkAdded': if (isUntitledTask(a)) return 'linked a private task';
+      return `linked ${a.linkTitle || a.linkUrl || a.to || 'a link'}`;
+    case 'linkRemoved': if (isUntitledTask(a)) return 'removed the link to a private task';
+      return `removed the link ${a.linkTitle || a.linkUrl || a.to || ''}`.trimEnd();
     case 'blockedByAdded': return `marked it blocked by ${a.to || 'another issue'}`;
     case 'blockedByRemoved': return `marked it no longer blocked by ${a.from || a.to || 'another issue'}`;
     case 'blocksAdded': return `marked it as blocking ${a.to || 'another issue'}`;

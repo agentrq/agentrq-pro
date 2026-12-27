@@ -90,6 +90,10 @@ them, which a member's task works on.
   `linkclass` mirrors `classifyLink` in AgentRQ's
   `frontend/src/composables/useTaskLinks.js`; both are tested against
   `linkclass/testdata/classify.json`, so change both together.
+- **A linked task's title is for whoever may read the task**: its owner, or a
+  team that may read its workspace's tasks (`reach.LinkReader`). An agent
+  reads as the team, never as its owner. Anyone else gets the stored id, which
+  the page shows as "Private task".
 - **Blockers never close a loop**, checked under the team's key row after
   both issues' rows, with a recursive CTE.
 - **Tools call the controllers REST calls**, so every rule and cap holds;

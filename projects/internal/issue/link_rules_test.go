@@ -87,7 +87,7 @@ func (s *linkStore) LogIssueLinkAdded(context.Context, projectmodel.Issue, proje
 	return s.step("log")
 }
 
-func (s *linkStore) GetIssueLinkRow(context.Context, int64, time.Time) (projectrepo.IssueLinkRow, error) {
+func (s *linkStore) GetIssueLinkRow(context.Context, int64, int64, time.Time) (projectrepo.IssueLinkRow, error) {
 	return projectrepo.IssueLinkRow{IssueLink: s.written}, s.step("read")
 }
 

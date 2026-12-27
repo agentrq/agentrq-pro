@@ -632,7 +632,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return([]projectmodel.ProjectMilestone{{ID: 1}}, nil)
 			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, nil)
-			r.EXPECT().ListProjectLinks(any, any, any).Return(nil, errDB)
+			r.EXPECT().ListProjectLinks(any, any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its workspaces": {func(r *MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
@@ -640,7 +640,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, nil)
 			r.EXPECT().MilestoneIssueCounts(any, any).Return(nil, nil)
-			r.EXPECT().ListProjectLinks(any, any, any).Return([]projectrepo.ProjectLinkRow{{}}, nil)
+			r.EXPECT().ListProjectLinks(any, any, any, any).Return([]projectrepo.ProjectLinkRow{{}}, nil)
 			r.EXPECT().ListProjectWorkspaces(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its milestones' issues counted": {func(r *MockRepository) {
@@ -806,6 +806,39 @@ func TestProjectTaskLinkShowsItsTitle(t *testing.T) {
 		l, err := f.c.AddLink(f.ctx, projectentity.AddProjectLinkRequest{Ref: ref, URL: url})
 		if err != nil || l.Title != want {
 			t.Errorf("%s: %q, %v; want %q", url, l.Title, err, want)
+		}
+	}
+}
+
+// A linked task in a workspace the team may not read is named to its owner,
+// not to a teammate, nor to an agent of one of the owner's workspaces.
+func TestProjectTaskLinkIsNamedToItsOwner(t *testing.T) {
+	const unshared = 7700
+	f := newFixture(t)
+	p := f.create(t, "P", "ongoing").Project
+	ref := projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}
+	if err := f.db.Create(&coremodel.Workspace{ID: unshared, UserID: alice, Name: "unshared"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&coremodel.Task{ID: 78, UserID: alice, WorkspaceID: unshared, Title: "Fix login", Status: "ongoing", CreatedAt: t0, UpdatedAt: t0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := monoflake.ID(78).String()
+	link, err := f.c.AddLink(f.ctx, projectentity.AddProjectLinkRequest{Ref: ref, URL: origin + "/workspaces/" + monoflake.ID(unshared).String() + "/tasks/" + id})
+	if err != nil || link.Title != "Fix login" {
+		t.Errorf("added: %q, %v", link.Title, err)
+	}
+	agent := withCaller(f.ctx, addon.Caller{Origin: "mcp", WorkspaceID: backend})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		user int64
+		want string
+	}{"its owner": {f.ctx, alice, "Fix login"}, "a teammate": {f.ctx, bob, id}, "an agent": {agent, alice, id}} {
+		at := ref
+		at.UserID = tc.user
+		d, err := f.c.GetProject(tc.ctx, at)
+		if err != nil || len(d.Links) != 1 || d.Links[0].Title != tc.want {
+			t.Errorf("%s: %+v, %v; want %q", name, d.Links, err, tc.want)
 		}
 	}
 }
@@ -1102,7 +1135,7 @@ func (s *capStore) CountProjectLinks(context.Context, int64) (int64, error) {
 	return s.has, s.step("count")
 }
 
-func (s *capStore) AddProjectLink(_ context.Context, l projectmodel.ProjectLink, _ time.Time) (projectrepo.ProjectLinkRow, error) {
+func (s *capStore) AddProjectLink(_ context.Context, l projectmodel.ProjectLink, _ int64, _ time.Time) (projectrepo.ProjectLinkRow, error) {
 	return projectrepo.ProjectLinkRow{ProjectLink: l}, s.step("add")
 }
 

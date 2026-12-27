@@ -400,3 +400,12 @@ func TestAWorkspacesIssue(t *testing.T) {
 		t.Errorf("all archived: %v", err)
 	}
 }
+
+func TestLinkReaderIsThePersonNeverTheAgent(t *testing.T) {
+	if got := LinkReader(7, 0); got != 7 {
+		t.Errorf("a person: %d, want 7", got)
+	}
+	if got := LinkReader(7, 100); got != 0 {
+		t.Errorf("an agent: %d, want 0", got)
+	}
+}
