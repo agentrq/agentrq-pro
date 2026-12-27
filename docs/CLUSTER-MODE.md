@@ -162,6 +162,41 @@ A port alone that cannot be completed also stops start-up, with a message
 that names the setting and why, such as Postgres being reached over
 loopback. Give that setting a full `host:port`.
 
+## Upgrading with it on
+
+**Upgrade the cluster proxy first**, then the instances; its release notes say
+when that matters.
+
+Some first starts must have no older instance beside them: the first with
+[Sign-in](../authn/README.md#before-the-upgrade) on, and an older server's
+first on a release that moves root's account to id 1.
+Back up the database, stop every instance, start one, wait until its log says
+`[cluster] in the list in force`, then start the others.
+
+### On AWS ECS with CloudFormation
+
+For a service that several instances run in, do it in this order, each step an
+update of its own:
+
+1. Set the desired count to 0. Wait until no task runs, then take the RDS
+   snapshot.
+2. Change the image, with `AGENTRQ_AUTHN_ENABLED=true` if Sign-in comes with
+   it, and turn off the deployment circuit breaker's rollback. Keep the count
+   at 0 in the template too: CloudFormation sends it with every update.
+3. Set the count to 1, and wait for the log line.
+4. Set the count you run, and turn the circuit breaker's rollback back on.
+
+- **Don't change the image and raise the count from 0 in one update.** ECS
+  can then start a task of the previous task definition first, beside the new
+  one.
+- **CloudFormation rolls a failed update back too**, whatever the circuit
+  breaker does, and `--disable-rollback` doesn't work for a new task
+  definition. With the count 0 as the last update that finished, a rollback of
+  step 2 ends with no task running. Don't let one go back to the older image
+  once the new one has started: it finds no accounts.
+- **A service with no load balancer and no container health check** counts a
+  task as healthy once it runs, not once it serves. Go by the log line.
+
 ## Upgrading with it off
 
 Nothing changes. Cluster mode is off by default, and an upgrade does not
