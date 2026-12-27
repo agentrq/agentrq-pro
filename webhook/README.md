@@ -4,7 +4,7 @@ A webhook sends a workspace's events to a URL of yours as they happen: a task cr
 
 Webhooks go **out**. To have an outside service start something in AgentRQ, use [hooks](https://github.com/agentrq/agentrq/blob/main/docs/HOOKS.md) instead.
 
-Webhooks are an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Webhooks Add-on".
+Webhooks are an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Webhooks Add-on".
 
 ## Turning webhooks on
 

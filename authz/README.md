@@ -4,7 +4,7 @@ Every request of a signed-in person at the address of an object is checked again
 
 Everyone is in the [organization](../authn/README.md#organizations) of their own, and what they make belongs to it, so **nothing changes for anyone today**. It is the base for organizations that more than one person is in.
 
-Authorization is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Authorization Add-on".
+Authorization is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Authorization Add-on".
 
 ## Turning it on
 
