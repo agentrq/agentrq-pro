@@ -31,12 +31,25 @@
         </div>
 
         <SettingsPanel v-else ref="panel" tabindex="-1" data-test="limits-panel" title="System defaults"
-          help="These hold for every organization, from the moment you save. An empty field is no limit." @submit="save()">
+          :help="help" @submit="save()">
           <SettingsCategory v-for="c in categories" :key="c.title" data-test="limit-category" :title="c.title" :help="c.help">
+            <!-- For the eye: each cell has its plan's name for a screen reader. -->
+            <div v-if="plans.length" aria-hidden="true" data-test="plan-names" class="hidden @min-[64rem]/settings:grid gap-x-10 grid-cols-[minmax(0,18rem)_minmax(0,1fr)] text-xs/5 text-quiet">
+              <span />
+              <div class="grid gap-x-8 grid-cols-[14rem_minmax(0,1fr)]">
+                <span>System default</span>
+                <div class="grid gap-x-4 grid-cols-[repeat(var(--plans),minmax(0,9rem))]" :style="{ '--plans': plans.length }">
+                  <span v-for="p in plans" :key="p.id" class="truncate" :title="p.name">{{ p.name }}</span>
+                </div>
+              </div>
+            </div>
             <SettingRow v-for="row in c.rows" :id="`limit-${row.key}`" :key="row.key" data-test="limit-row" :label="row.label" :help="row.help" :error="row.error">
               <template #default="f">
-                <NumberField :id="f.id" v-model="row.value" :data-test="f.id" :unit="row.unit" placeholder="Unlimited" :disabled="busy" :invalid="f.invalid"
-                  :described-by="row.from ? `${f.describedBy} ${f.id}-from` : f.describedBy" @input="edited(row)" @change="check(row)" />
+                <div :class="plans.length ? 'grid gap-x-8 gap-y-3 items-center @min-[64rem]/settings:grid-cols-[14rem_minmax(0,1fr)]' : ''">
+                  <NumberField :id="f.id" v-model="row.value" :data-test="f.id" :unit="row.unit" placeholder="Unlimited" :disabled="busy" :invalid="f.invalid"
+                    :described-by="row.from ? `${f.describedBy} ${f.id}-from` : f.describedBy" @input="edited(row)" @change="check(row)" />
+                  <PlanCells v-if="plans.length" :plans="plans" :limit="row" />
+                </div>
                 <p v-if="row.from" :id="`${f.id}-from`" :data-test="`${f.id}-from`" class="mt-1.5 text-xs/5 text-quiet">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
               </template>
               <template #after>
@@ -58,7 +71,7 @@
         <DeleteModal :show="!!none.length" title="Allow none?" confirm-label="Allow none" @close="keepLimits" @confirm="save(true)">
           <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636A9 9 0 105.636 18.364 9 9 0 0018.364 5.636zm0 0L5.636 18.364" /></svg></template>
           <p ref="question" tabindex="-1" data-test="limits-none" class="outline-none">
-            With 0, every new one is refused, for every organization: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
+            With 0, every new one is refused, for every organization{{ plans.length ? ' whose plan has no number of its own' : '' }}: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
           </p>
         </DeleteModal>
 
@@ -94,6 +107,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ACTIONS_MESSAGE } from '../../../agentrq/frontend/src/utils/adminRegions'
 import { CANCEL_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchDefaults, previewDefault, saveDefaults } from '../api'
+import PlanCells from '../components/PlanCells.vue'
 
 const UNLIMITED = 'unlimited'
 const MOST = 1000000
@@ -108,6 +122,9 @@ const { addToast, notifyError } = useToasts()
 // are read. `stored` is each field as the server has it.
 const rows = ref(null)
 const stored = ref({})
+// The plans organizations can have, with their own limits; none without an
+// add-on that has plans.
+const plans = ref([])
 const error = ref('')
 const loading = ref(true)
 const busy = ref(false)
@@ -136,11 +153,14 @@ const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'sh
 const howMany = ({ tasks, all }) => `${!all ? 'more than ' : tasks ? 'about ' : ''}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
 const signedOut = () => router.replace('/admin/login')
 
-function show({ defaults, kinds }) {
+const help = computed(() => `These hold for every organization${plans.value.length ? ' without a plan, and wherever a plan says Default' : ''}, from the moment you save. An empty field is no limit.`)
+
+function show({ defaults, kinds, plans: all = [] }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
   const from = new Map(defaults.map((d) => [d.kind, d.deletesFrom]))
   rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '', stale: false }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
+  plans.value = all
   unsure.value = false
   failed.value = ''
 }

@@ -5,6 +5,7 @@
 package limits_test
 
 import (
+	"context"
 	"database/sql"
 	"maps"
 	"slices"
@@ -18,15 +19,21 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/controller"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
 
-// The system's rows alone are read, changed and removed: a plan's, which a
-// later release writes, stays as it is.
+// system are the system defaults.
+func system(ctx context.Context, r repository.Repository) ([]model.Limit, error) {
+	rows, err := r.ListLimits(ctx)
+	return slices.DeleteFunc(rows, func(l model.Limit) bool { return l.Plan != model.SystemDefault }), err
+}
+
+// The system's rows alone are changed and removed: a plan's stays as it is.
 func TestDefaults(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
 		set(t, db, 1, 2, "agents", model.Default)
-		if rows, err := r.ListDefaults(ctx); err != nil || len(rows) != 0 {
+		if rows, err := system(ctx, r); err != nil || len(rows) != 0 {
 			t.Errorf("with none set: %+v, %v", rows, err)
 		}
 		made := time.Now().Add(-time.Hour).Truncate(time.Second)
@@ -41,7 +48,7 @@ func TestDefaults(t *testing.T) {
 		did([]entity.Outcome{over(model.Unlimited), over(model.Unlimited)}, change(2, made, "machines", 4), change(3, made, "agents", 3, model.Unlimited))
 		later := made.Add(time.Minute)
 		did([]entity.Outcome{over(3)}, change(4, later, "agents", 5, 3))
-		rows, err := r.ListDefaults(ctx)
+		rows, err := system(ctx, r)
 		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
 		}
@@ -50,7 +57,7 @@ func TestDefaults(t *testing.T) {
 		again := later.Add(time.Minute)
 		did([]entity.Outcome{{}}, change(8, again, "agents", 5, 5))
 		did([]entity.Outcome{{}}, change(8, again, "agents", 5))
-		if rows, err := r.ListDefaults(ctx); err != nil || !rows[0].UpdatedAt.Equal(later) {
+		if rows, err := system(ctx, r); err != nil || !rows[0].UpdatedAt.Equal(later) {
 			t.Errorf("saved again as it was: %+v, %v", rows, err)
 		}
 		did([]entity.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
@@ -119,7 +126,7 @@ func TestTwoSavesAtOnce(t *testing.T) {
 						slices.Reverse(changes)
 					}
 					var err error
-					if _, stale[i], err = controller.SaveDefaults(ctx, repo(db), changes); err != nil {
+					if _, stale[i], err = controller.SaveLimits(ctx, repo(db), changes); err != nil {
 						t.Error(err)
 					}
 				}()
@@ -153,7 +160,7 @@ func TestSaveOnASnapshot(t *testing.T) {
 			)
 			_ = db.Transaction(func(tx *gorm.DB) error {
 				must(t, tx.Exec("SELECT * FROM addon_limits_limits").Error, db.Exec("UPDATE addon_limits_limits SET value = 2").Error)
-				_, stale, err = controller.SaveDefaults(ctx, repo(tx), []controller.Change{change(2, time.Now(), "agents", 3, was...)})
+				_, stale, err = controller.SaveLimits(ctx, repo(tx), []controller.Change{change(2, time.Now(), "agents", 3, was...)})
 				return err
 			}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 			if was != nil && (err != nil || !slices.Equal(stale, []string{"agents"})) || was == nil && (err == nil || stale != nil) {
@@ -167,7 +174,7 @@ func TestSaveOnASnapshot(t *testing.T) {
 func TestSaveWithoutATable(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, db.Migrator().DropTable(&model.Limit{}))
-		done, stale, err := controller.SaveDefaults(ctx, repo(db), []controller.Change{change(1, time.Now(), "agents", 1, model.Unlimited)})
+		done, stale, err := controller.SaveLimits(ctx, repo(db), []controller.Change{change(1, time.Now(), "agents", 1, model.Unlimited)})
 		if done != nil || stale != nil || err == nil {
 			t.Errorf("saved without a table: %v, %v, %v", done, stale, err)
 		}
@@ -188,7 +195,7 @@ func TestSaveAtOnce(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				done, _, err := controller.SaveDefaults(ctx, repo(db), []controller.Change{change(20+i, time.Now(), "agents", i+1)})
+				done, _, err := controller.SaveLimits(ctx, repo(db), []controller.Change{change(20+i, time.Now(), "agents", i+1)})
 				if err != nil {
 					t.Error(err)
 					return

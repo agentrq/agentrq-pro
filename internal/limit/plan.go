@@ -1,0 +1,111 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package limit
+
+import (
+	"context"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// Agents is the key of the kind that a plan itself says the number of: so many
+// for each person. The others are the Limits add-on's, under the plan's id.
+const Agents = "agents"
+
+type (
+	// Plan is the plan an organization has. The zero Plan is none: the system
+	// defaults count.
+	Plan struct {
+		ID int16
+		// Agents are those each of People has with it, 0 for as many as the
+		// system default says, and Extra those bought on top.
+		Agents, People, Extra int64
+		// Since is from when on the organization has it.
+		Since time.Time
+		// KeepsData is an organization whose data is not deleted for its age,
+		// as nobody can work in it, or it is not known what it bought.
+		KeepsData bool
+	}
+
+	// NamedPlan is a plan there is.
+	NamedPlan struct {
+		ID   int16
+		Name string
+		// Agents are for each person, 0 for a plan that says no number.
+		Agents int64
+	}
+
+	// Plans is what an add-on with plans knows of them.
+	Plans struct {
+		// Of is the plan of the organization that what account makes belongs
+		// to, as tx sees it.
+		Of func(tx *gorm.DB, account int64) (Plan, error)
+		// All are the plans there are, in their order.
+		All func(ctx context.Context) ([]NamedPlan, error)
+	}
+
+	// Values are what a plan allows of each kind, by its key: -1 for no limit.
+	// The zero plan is the system defaults.
+	Values func(ctx context.Context, plan int16) (map[string]int64, error)
+)
+
+var (
+	plans  atomic.Pointer[Plans]
+	values atomic.Pointer[Values]
+)
+
+// HavePlans has p be asked for plans; with nil there are none. An add-on that
+// has them calls it at each start, with nil when it does not run.
+func HavePlans(p *Plans) { plans.Store(p) }
+
+// HasPlans is whether an add-on with plans runs.
+func HasPlans() bool { return plans.Load() != nil }
+
+// PlanOf is the plan that account's organization has.
+func PlanOf(tx *gorm.DB, account int64) (Plan, error) {
+	if p := plans.Load(); p != nil {
+		return p.Of(tx, account)
+	}
+	return Plan{}, nil
+}
+
+// AllPlans are the plans there are.
+func AllPlans(ctx context.Context) ([]NamedPlan, error) {
+	if p := plans.Load(); p != nil {
+		return p.All(ctx)
+	}
+	return nil, nil
+}
+
+// HaveValues has v be asked what a plan allows; with nil nothing is limited.
+func HaveValues(v Values) {
+	if v == nil {
+		values.Store(nil)
+		return
+	}
+	values.Store(&v)
+}
+
+// ValuesOf is what plan allows, nil while nothing is limited.
+func ValuesOf(ctx context.Context, plan int16) (map[string]int64, error) {
+	if v := values.Load(); v != nil {
+		return (*v)(ctx, plan)
+	}
+	return nil, nil
+}
+
+// Count is how many of the kind with that key account's organization has, or
+// -1 where no add-on here counts them.
+func Count(tx *gorm.DB, key string, account int64) (int64, error) {
+	all := Kinds()
+	i := slices.IndexFunc(all, func(k Kind) bool { return k.Key == key && k.Count != nil })
+	if i < 0 {
+		return -1, nil
+	}
+	return all[i].Count(tx, account)
+}

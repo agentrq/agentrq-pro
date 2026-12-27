@@ -155,7 +155,7 @@ func change(id int64, at time.Time, kind string, value int64, was ...int64) cont
 // saved makes the changes, and says what each did and which were refused.
 func saved(t testing.TB, db *gorm.DB, changes ...controller.Change) ([]entity.Outcome, []string) {
 	t.Helper()
-	done, stale, err := controller.SaveDefaults(ctx, repo(db), changes)
+	done, stale, err := controller.SaveLimits(ctx, repo(db), changes)
 	must(t, err)
 	return done, stale
 }
@@ -165,7 +165,7 @@ func ptr[T any](v T) *T { return &v }
 // values are the system defaults that are set.
 func values(t testing.TB, db *gorm.DB) map[string]int64 {
 	t.Helper()
-	rows, err := repo(db).ListDefaults(ctx)
+	rows, err := system(ctx, repo(db))
 	must(t, err)
 	out := map[string]int64{}
 	for _, r := range rows {
@@ -458,6 +458,18 @@ func TestARefusalSaysHowManyHaveToGo(t *testing.T) {
 			if err := enrol(db, 9, ada); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("with 4 of %d: %v, want %q", places, err, want)
 			}
+		}
+	})
+}
+
+// A plan that cannot be read is no refusal: what was made is undone, and the
+// person can try again.
+func TestAPlanThatIsNotKnown(t *testing.T) {
+	t.Cleanup(func() { limit.HavePlans(nil) })
+	limit.HavePlans(&limit.Plans{Of: func(*gorm.DB, int64) (limit.Plan, error) { return limit.Plan{}, down }})
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if err := enrol(db, 1, ada); !errors.Is(err, down) || refused(err) || count(t, db, "machines") != 0 {
+			t.Errorf("enrolled: %v", err)
 		}
 	})
 }

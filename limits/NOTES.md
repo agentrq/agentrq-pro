@@ -32,8 +32,19 @@
   organization is over its limit once that machine is back.
 - **The limits are read from the table each time**, never kept in memory: an
   admin's change counts at once on every instance.
-- **Only rows with `plan` 0 are read and written here.** A later release may
-  write others: they must stay as they are, and limit nothing here.
+- **`plan` 0 is the system default, any other the id of a plan** of the add-on
+  that has them, asked for through `internal/limit` (`HavePlans`). Rows of a
+  plan that is not known stay as they are, and limit nothing.
+- **A plan's number of agents is never a row here**: it is what people pay for,
+  and has one place, the plan (`ErrPlansAgents`).
+- **A plan's limit that is set back to the default keeps its row**, as `-2`:
+  its `updated_at` has the number of days wait a day, also for the default.
+- **Whose number of days cannot be told loses nothing.** With rows of plans and
+  nobody to ask who has which, no task is deleted at all, and never one of an
+  organization that `KeepsData`. Do not fall back to the system default there:
+  it may be shorter than what somebody pays for.
+- **An organization that comes to a plan has its number of days from then on**
+  (`Plan.Since`), so it too waits a day.
 - **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
   any other is a later release's, and is taken for unlimited.
 - **One Save is one request and one transaction**, each change with the value

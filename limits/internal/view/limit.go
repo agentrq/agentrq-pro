@@ -47,10 +47,37 @@ type (
 		Value       string    `json:"value"`
 	}
 
-	// DefaultsResponse is the system defaults that are set, and every kind.
+	// DefaultsResponse is the system defaults that are set, and every kind,
+	// with the plans if there are any.
 	DefaultsResponse struct {
 		Defaults []Limit `json:"defaults"`
 		Kinds    []Kind  `json:"kinds"`
+		Plans    []Plan  `json:"plans,omitempty"`
+	}
+
+	// Plan is a plan and its own limits: of any other kind it follows the
+	// system default.
+	Plan struct {
+		ID   int16  `json:"id"`
+		Name string `json:"name"`
+		// AgentsIncluded are for each person, 0 for the system default.
+		AgentsIncluded int64   `json:"agentsIncluded"`
+		Limits         []Limit `json:"limits"`
+	}
+
+	// PlanLimitsResponse is one plan's own limits, and the kinds it can have.
+	PlanLimitsResponse struct {
+		Limits []Limit `json:"limits"`
+		Kinds  []Kind  `json:"kinds"`
+	}
+
+	// ImpactResponse is how many organizations are on a plan, and how many of
+	// them have more than the numbers asked about, by kind, or more of both
+	// unless All were counted.
+	ImpactResponse struct {
+		Organizations int64            `json:"organizations"`
+		Over          map[string]int64 `json:"over"`
+		All           bool             `json:"all"`
 	}
 
 	// SaveDefaultRequest sets the system default for a kind.
@@ -58,7 +85,8 @@ type (
 		Value string `json:"value"`
 	}
 
-	// Change is one system default to set: a number or "unlimited", over Was,
+	// Change is one limit to set: a number, "unlimited", or "__DEFAULT__" for a
+	// plan that follows the system default, over Was,
 	// the value it had when it was read.
 	Change struct {
 		Kind  string `json:"kind"`
@@ -66,7 +94,8 @@ type (
 		Was   string `json:"was"`
 	}
 
-	// SaveDefaultsRequest sets several system defaults, all of them or none.
+	// SaveDefaultsRequest sets several system defaults, or limits of a plan, all
+	// of them or none.
 	SaveDefaultsRequest struct {
 		Changes []Change `json:"changes"`
 	}

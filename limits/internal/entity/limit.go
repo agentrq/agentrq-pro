@@ -47,7 +47,7 @@ type Preview struct {
 	All     bool
 }
 
-// Limit is the system default for a kind.
+// Limit is the system default for a kind, or a plan's own limit.
 type Limit struct {
 	Kind  Kind
 	Value Value
@@ -55,7 +55,8 @@ type Limit struct {
 	DeletesFrom time.Time
 }
 
-// Change is a system default to set, Unlimited to remove it.
+// Change is a limit to set. Unlimited removes a system default, and Default has
+// a plan follow the system's.
 type Change struct {
 	Kind  string
 	Value Value
@@ -70,8 +71,28 @@ type Outcome struct {
 	Written bool
 }
 
-// Limits are the system defaults that are set, and every kind there is.
+// Limits are the system defaults that are set, or a plan's own limits, and every
+// kind there is. With the system's come the Plans there are.
 type Limits struct {
 	Set   []Limit
 	Kinds []Kind
+	Plans []Plan
+}
+
+// Plan is a plan, and its own limits. Agents are for each person, 0 for a plan
+// that says no number.
+type Plan struct {
+	ID     int16
+	Name   string
+	Agents int64
+	Set    []Limit
+}
+
+// Impact is what numbers mean for a plan: how many Organizations are on it, and
+// how many of them have more than allowed then, by kind. All is whether
+// everybody was counted.
+type Impact struct {
+	Organizations int64
+	Over          map[string]int64
+	All           bool
 }

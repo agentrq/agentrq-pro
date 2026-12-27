@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -13,8 +14,8 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
 
-// fake stands in for the repository, without a database: the system defaults
-// in memory, and what was done with them.
+// fake stands in for the repository, without a database: the limits in
+// memory, and what was done with them.
 type fake struct {
 	rows []model.Limit
 	// written are the rows stored or changed, deleted the kinds removed and
@@ -27,13 +28,13 @@ type fake struct {
 	// taken is a kind another admin stores just before this one, with that
 	// value.
 	taken map[string]int64
-	// err fails every list of the defaults, and fail the step of that name.
+	// err fails every list of the limits, and fail the step of that name.
 	err  error
 	fail map[string]error
 }
 
-func (f *fake) row(kind string) int {
-	return slices.IndexFunc(f.rows, func(r model.Limit) bool { return r.Kind == kind })
+func (f *fake) row(plan int16, kind string) int {
+	return slices.IndexFunc(f.rows, func(r model.Limit) bool { return r.Plan == plan && r.Kind == kind })
 }
 
 func (f *fake) Transaction(_ context.Context, steps func(repository.Repository) error) error {
@@ -45,31 +46,28 @@ func (f *fake) Transaction(_ context.Context, steps func(repository.Repository) 
 	return err
 }
 
-func (f *fake) ListDefaults(context.Context) ([]model.Limit, error) { return f.rows, f.err }
+func (f *fake) ListLimits(context.Context) ([]model.Limit, error) { return slices.Clone(f.rows), f.err }
 
-func (f *fake) GetDefault(_ context.Context, kind string) (model.Limit, error) {
-	if err := f.fail["get"]; err != nil {
+func (f *fake) ListLimitsOf(_ context.Context, kind string, plans []int16) ([]model.Limit, error) {
+	return slices.DeleteFunc(slices.Clone(f.rows), func(r model.Limit) bool { return r.Kind != kind || !slices.Contains(plans, r.Plan) }), f.fail["get"]
+}
+
+func (f *fake) HoldLimit(_ context.Context, plan int16, kind string) (model.Limit, error) {
+	f.held = append(f.held, kind)
+	if err := cmp.Or(f.fail["hold"], f.fail["get"]); err != nil {
 		return model.Limit{}, err
 	}
-	i := f.row(kind)
+	i := f.row(plan, kind)
 	if i < 0 {
 		return model.Limit{}, repository.ErrNotFound
 	}
 	return f.rows[i], nil
 }
 
-func (f *fake) HoldDefault(ctx context.Context, kind string) (model.Limit, error) {
-	f.held = append(f.held, kind)
-	if err := f.fail["hold"]; err != nil {
-		return model.Limit{}, err
-	}
-	return f.GetDefault(ctx, kind)
-}
-
-func (f *fake) CreateDefault(_ context.Context, l model.Limit) (bool, error) {
+func (f *fake) CreateLimit(_ context.Context, l model.Limit) (bool, error) {
 	if v, ok := f.taken[l.Kind]; ok {
 		delete(f.taken, l.Kind)
-		f.rows = append(f.rows, model.Limit{Kind: l.Kind, Value: v})
+		f.rows = append(f.rows, model.Limit{Plan: l.Plan, Kind: l.Kind, Value: v})
 		return false, nil
 	}
 	if err := f.fail["create"]; err != nil {
@@ -79,22 +77,24 @@ func (f *fake) CreateDefault(_ context.Context, l model.Limit) (bool, error) {
 	return true, nil
 }
 
-func (f *fake) SaveDefault(_ context.Context, l model.Limit) error {
-	f.rows[f.row(l.Kind)].Value, f.written = l.Value, append(f.written, l)
+func (f *fake) SaveLimit(_ context.Context, l model.Limit) error {
+	row := &f.rows[f.row(l.Plan, l.Kind)]
+	row.Value, row.UpdatedAt, f.written = l.Value, l.UpdatedAt, append(f.written, l)
 	return f.fail["save"]
 }
 
-func (f *fake) SaveDefaultTime(_ context.Context, kind string, least int64, at time.Time) (bool, error) {
-	i := f.row(kind)
-	if i < 0 || f.rows[i].Value < least {
-		return false, f.fail["time"]
+func (f *fake) SaveLimitTimes(_ context.Context, kind string, least int64, at time.Time) (moved bool, _ error) {
+	for i := range f.rows {
+		if f.rows[i].Kind == kind && f.rows[i].Value >= least {
+			f.rows[i].UpdatedAt, moved = at, true
+		}
 	}
-	f.rows[i].UpdatedAt = at
-	return true, f.fail["time"]
+	return moved, f.fail["time"]
 }
 
-func (f *fake) DeleteDefault(_ context.Context, kind string) error {
-	f.rows, f.deleted = slices.Delete(f.rows, f.row(kind), f.row(kind)+1), append(f.deleted, kind)
+func (f *fake) DeleteLimit(_ context.Context, plan int16, kind string) error {
+	i := f.row(plan, kind)
+	f.rows, f.deleted = slices.Delete(f.rows, i, i+1), append(f.deleted, kind)
 	return f.fail["delete"]
 }
 
@@ -114,7 +114,9 @@ func (f *fake) CountMachines(_ context.Context, account int64) (int64, error) {
 	return 2 * account, nil
 }
 
-func (f *fake) ListAccounts(context.Context, int64, int) ([]int64, error) { return nil, nil }
+func (f *fake) ListAccounts(_ context.Context, after int64, _ int) ([]int64, error) {
+	return slices.DeleteFunc(slices.Clone(f.organizations), func(id int64) bool { return id <= after }), f.fail["accounts"]
+}
 
 func (f *fake) CreateJob(context.Context, string, time.Time) error { return f.fail["job"] }
 
