@@ -1,0 +1,72 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package entity is what the Stripe add-on works on.
+package entity
+
+import "time"
+
+// Status is where an organization stands.
+type Status uint8
+
+const (
+	// StatusUnknown is an organization nobody has decided on: it came while
+	// the add-on was off. It is never closed.
+	StatusUnknown Status = iota
+	// StatusNone has bought nothing yet.
+	StatusNone
+	// StatusFree was there when the add-on was turned on first.
+	StatusFree
+	StatusTrial
+	StatusActive
+	// StatusPastDue is a payment that failed and that Stripe tries again.
+	StatusPastDue
+	// StatusUnpaid is a subscription that Stripe no longer collects for, and
+	// has not ended either.
+	StatusUnpaid
+	// StatusEnded is a subscription that Stripe said has ended.
+	StatusEnded
+)
+
+// Closed is whether the organization may only subscribe, export and leave. It
+// is never true for one that nobody decided on.
+func (s Status) Closed() bool {
+	return s == StatusNone || s == StatusUnpaid || s == StatusEnded
+}
+
+// Subscription is what an organization bought, as last read from Stripe.
+type Subscription struct {
+	OrganizationID int64
+	// CustomerID and SubscriptionID are Stripe's; empty before a checkout.
+	CustomerID     string
+	SubscriptionID string
+	Status         Status
+	// Seats are the people paid for, and ExtraAgents the agents on top.
+	Seats       int64
+	ExtraAgents int64
+	// TrialUsed is whether the organization had its one trial.
+	TrialUsed bool
+	// EndedAt is when Stripe ended the subscription; zero while it runs.
+	EndedAt time.Time
+	// SyncedAt is when Stripe was last asked; zero for never.
+	SyncedAt time.Time
+	// Readings counts what was saved: one that began before the last is
+	// told by it.
+	Readings int64
+}
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	// ErrNotFound is an organization with no row, or a customer of nobody's.
+	ErrNotFound err = "not found"
+	// ErrForged is a webhook that Stripe did not sign, or not for this server.
+	ErrForged err = "not a webhook from Stripe"
+	// ErrNoAnswer is Stripe not answering, or not clearly: nothing changes.
+	ErrNoAnswer err = "no clear answer from Stripe"
+	// ErrBusy is a subscription that others keep saving.
+	ErrBusy err = "the subscription is being read by others"
+)

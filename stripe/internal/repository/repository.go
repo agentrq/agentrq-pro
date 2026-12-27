@@ -1,0 +1,171 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package repository reads and writes the Stripe add-on's tables.
+package repository
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+)
+
+// page is how many organizations are written at once.
+const page = 500
+
+type (
+	// Repository reads and writes what the organizations bought.
+	Repository interface {
+		// FirstStart makes every organization there is Free, once for the
+		// database: only the first of all servers and starts does, all of
+		// it or nothing. first is whether this was it.
+		FirstStart(ctx context.Context, now time.Time) (free int, first bool, err error)
+		// Undecided is how many organizations have no row: they came while
+		// the add-on was off.
+		Undecided(ctx context.Context) (int64, error)
+		// Decide gives each of those a row with status, and is how many.
+		Decide(ctx context.Context, status model.Status, now time.Time) (int, error)
+
+		// ByOrganization and ByCustomer are a row; ErrNotFound for none.
+		ByOrganization(ctx context.Context, id int64) (model.Subscription, error)
+		ByCustomer(ctx context.Context, customerID string) (model.Subscription, error)
+		// SaveReading writes what was read from Stripe, if nobody saved
+		// anything since s was read, and is whether it did.
+		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
+		// Due are the rows Stripe is to be asked about again, up to most,
+		// those that wait longest first.
+		Due(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		// Claim gives a due row to whoever asks first, until next.
+		Claim(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
+	}
+
+	repository struct {
+		db func(ctx context.Context) *gorm.DB
+	}
+)
+
+// New is a Repository on db, the server's database, in the transaction ctx
+// carries if any.
+func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db} }
+
+func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
+
+func (r *repository) FirstStart(ctx context.Context, now time.Time) (free int, first bool, err error) {
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// A second server waits here until the first has written every row.
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Start{ID: 1, CreatedAt: now})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		first = true
+		free, err = decide(tx, model.StatusFree, now)
+		return err
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return free, first, nil
+}
+
+// undecided selects the organizations with no row.
+func undecided(db *gorm.DB) *gorm.DB {
+	return db.Table("(?) AS o", authn.Organizations(db)).
+		Where("NOT EXISTS (?)", db.Model(&model.Subscription{}).Select("1").Where("addon_stripe_subscriptions.organization_id = o.id"))
+}
+
+func (r *repository) Undecided(ctx context.Context) (n int64, _ error) {
+	return n, undecided(r.conn(ctx)).Count(&n).Error
+}
+
+func (r *repository) Decide(ctx context.Context, status model.Status, now time.Time) (n int, err error) {
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		n, err = decide(tx, status, now)
+		return err
+	})
+	return n, err
+}
+
+func decide(tx *gorm.DB, status model.Status, now time.Time) (int, error) {
+	n := 0
+	for last := int64(0); ; {
+		var ids []int64
+		if err := undecided(tx).Where("o.id > ?", last).Order("o.id").Limit(page).Pluck("o.id", &ids).Error; err != nil || len(ids) == 0 {
+			return n, err
+		}
+		rows := make([]model.Subscription, len(ids))
+		for i, id := range ids {
+			rows[i] = model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, Status: status}
+		}
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+		if res.Error != nil {
+			return n, res.Error
+		}
+		n, last = n+int(res.RowsAffected), ids[len(ids)-1]
+	}
+}
+
+// Made gives an organization made just now, in tx, the status none: it may
+// subscribe, and nothing else.
+func Made(tx *gorm.DB, id int64) error {
+	now := time.Now()
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, Status: model.StatusNone}).Error
+}
+
+// AccountDeleted deletes the rows of organizations that are gone, whether the
+// add-on is on or not. One with a customer stays: their subscription has to be
+// cancelled first, or Stripe goes on charging.
+func AccountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+	return tx.Where("customer_id IS NULL AND NOT EXISTS (?)",
+		tx.Table("(?) AS o", authn.Organizations(tx)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
+		Delete(&model.Subscription{}).Error
+}
+
+func (r *repository) one(ctx context.Context, where string, value any) (model.Subscription, error) {
+	var rows []model.Subscription
+	err := r.conn(ctx).Where(where, value).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Subscription{}, err
+	}
+	return rows[0], nil
+}
+
+func (r *repository) ByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	return r.one(ctx, "organization_id = ?", id)
+}
+
+func (r *repository) ByCustomer(ctx context.Context, customerID string) (model.Subscription, error) {
+	return r.one(ctx, "customer_id = ?", customerID)
+}
+
+func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "status": s.Status, "seats": s.Seats,
+			"extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt, "synced_at": s.SyncedAt,
+			"next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) Due(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
+	var out []model.Subscription
+	err := r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL", now.Unix()).
+		Order("next_sync_at, organization_id").Limit(most).Find(&out).Error
+	return out, err
+}
+
+func (r *repository) Claim(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND next_sync_at = ?", s.OrganizationID, s.NextSyncAt).
+		UpdateColumn("next_sync_at", next.Unix())
+	return res.RowsAffected == 1, res.Error
+}
