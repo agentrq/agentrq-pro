@@ -13,7 +13,8 @@ describe('the authorization add-on', () => {
 
   it('says what the block and its switch do, and what it needs', () => {
     expect(Object.keys(addOn.adminConfig.help)).toEqual(['authz', 'authz.enabled'])
-    expect(addOn.adminConfig.help.authz).toContain('needs the Sign-in add-on on')
-    expect(addOn.adminConfig.help['authz.enabled']).toContain('AGENTRQ_AUTHZ_ENABLED')
+    const enabled = addOn.adminConfig.help['authz.enabled']
+    expect(enabled.help).toContain('needs the Sign-in add-on on')
+    expect(enabled.more).toContain('AGENTRQ_AUTHZ_ENABLED')
   })
 })

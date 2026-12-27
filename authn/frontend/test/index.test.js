@@ -42,9 +42,12 @@ describe('the sign-in add-on', () => {
     for (const route of ['/google/callback', '/github/callback', '/callback']) expect(handler).toContain(route)
   })
 
-  it('warns who can sign in without a license, and once it is off', () => {
-    expect(addOn.adminConfig.help.authn).toContain('only the root access token can sign in while this is on')
-    expect(addOn.adminConfig.help.authn).toContain('only the root access token signs in')
+  it('warns before the first start, and says who can sign in without a license and once it is off', () => {
+    const { help, more } = addOn.adminConfig.help['authn.enabled']
+    // In sight, not behind More.
+    expect(help).toContain('Back up the database')
+    expect(more).toContain('While it is off, or on without a valid license key, only the root access token signs in.')
+    expect(more).toContain('AGENTRQ_AUTHN_ENABLED')
   })
 
   // The login page shows nothing for a code it does not know. noAccountInRegion
