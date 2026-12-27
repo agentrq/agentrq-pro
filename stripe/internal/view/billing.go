@@ -6,11 +6,15 @@ package view
 
 import "time"
 
-// Order is the request for a checkout. Period is "month" or "year".
+// Order is the request for a checkout. Period is "month" or "year". SeatAmount,
+// in cents of a US dollar for a person, and TrialDays are as they were shown:
+// nothing is sold for anything else.
 type Order struct {
-	PlanID int16  `json:"planId"`
-	Period string `json:"period"`
-	Seats  int64  `json:"seats"`
+	PlanID     int16  `json:"planId"`
+	Period     string `json:"period"`
+	Seats      int64  `json:"seats"`
+	SeatAmount int64  `json:"seatAmount"`
+	TrialDays  int    `json:"trialDays"`
 }
 
 // Page is the address of a page of Stripe's.
@@ -27,6 +31,7 @@ type Billing struct {
 	Period       string     `json:"period,omitempty"`
 	Seats        int64      `json:"seats"`
 	ExtraAgents  int64      `json:"extraAgents"`
+	People       int64      `json:"people"`
 	TrialUsed    bool       `json:"trialUsed"`
 	CanSubscribe bool       `json:"canSubscribe"`
 	HasCustomer  bool       `json:"hasCustomer"`
@@ -90,6 +95,7 @@ type Quote struct {
 	Recurring int64     `json:"recurring"`
 	From      time.Time `json:"from"`
 	Seats     int64     `json:"seats"`
+	Revision  int64     `json:"revision"`
 }
 
 // Changed is a change that was made, or that waits for a payment on Stripe's

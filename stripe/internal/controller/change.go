@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq/backend/audit"
 )
@@ -26,6 +27,10 @@ const (
 
 	// stands is how long a quote can be taken.
 	stands = 30 * time.Minute
+
+	// held is how long a change has the subscription to itself, also if its
+	// server dies, and spare what is left of that when it gives up.
+	held, spare = 3 * time.Minute, 30 * time.Second
 )
 
 // move is a change worked out: what the subscription is and becomes.
@@ -39,6 +44,8 @@ type move struct {
 	atOnce bool
 	// turns is whether it goes on by another period than now.
 	turns bool
+	// revision is of the plan it is to have.
+	revision int64
 	// since is when the period that is paid for now began.
 	since time.Time
 }
@@ -95,11 +102,11 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		return m, entity.ErrSame
 	}
 	return move{
-		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom,
+		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, revision: is.Revision,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
 		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s),
-		to: service.Change{SubscriptionID: b.ID, Items: mapper.PaidToService(items(b.Items, prices,
+		to: service.Change{SubscriptionID: b.ID, From: s.PaidUntil, Items: mapper.PaidToService(items(b.Items, prices,
 			entity.Paid{PriceID: seat, Quantity: ch.Seats}, entity.Paid{PriceID: agent, Quantity: ch.ExtraAgents}))},
 	}, nil
 }
@@ -107,7 +114,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 // changeable is the organization's subscription, as Stripe has it now, if it
 // can be changed.
 func (c *controller) changeable(ctx context.Context, organizationID int64) (entity.Subscription, entity.Bought, error) {
-	s, b, err := c.refresh(ctx, organizationID, time.Time{})
+	s, b, err := c.refresh(ctx, organizationID, checkout{})
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		err = entity.ErrNoSubscription
@@ -206,7 +213,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 // quote is what m costs, reckoned at the time at.
 func (c *controller) quote(ctx context.Context, m move, at time.Time) (q entity.Quote, err error) {
 	// Stripe reckons in seconds.
-	q = entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats}
+	q = entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, Revision: m.revision}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
@@ -233,12 +240,50 @@ func (c *controller) Quote(ctx context.Context, who entity.Buyer, ch entity.Chan
 	return c.quote(ctx, m, c.Now())
 }
 
+// alone runs steps while nobody else changes the organization's subscription,
+// on any server: each change sends all that it is to have, by its own reading.
+func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) error) error {
+	now := c.Now()
+	until := now.Add(held)
+	is, err := c.Repository.HoldChange(ctx, organizationID, now, until)
+	if err != nil {
+		return err
+	}
+	if !is {
+		if _, err := c.Repository.GetByOrganization(ctx, organizationID); errors.Is(err, repository.ErrNotFound) {
+			return entity.ErrNoSubscription
+		}
+		return entity.ErrChanging
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
+		defer cancel()
+		if err := c.Repository.EndHold(ctx, organizationID, until); err != nil {
+			zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] a subscription stays held for a few minutes: it cannot be changed until then")
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, held-spare)
+	defer cancel()
+	return steps(ctx)
+}
+
 // Change charges what q says or nothing: Stripe reckons the change again at the
 // same moment, and any other answer is asked about again.
-func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (string, error) {
+func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error) {
 	if age := c.Now().Sub(q.At); age < -time.Second || age > stands {
 		return "", entity.ErrAmount
 	}
+	if err := c.admin(ctx, &who); err != nil {
+		return "", err
+	}
+	err := c.alone(ctx, who.OrganizationID, func(ctx context.Context) (err error) {
+		payURL, err = c.change(ctx, who, ch, q)
+		return err
+	})
+	return payURL, err
+}
+
+func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (string, error) {
 	m, err := c.work(ctx, &who, ch)
 	if err != nil {
 		return "", err
@@ -251,8 +296,12 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err != nil {
 		return "", err
 	}
-	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || !is.From.Equal(q.From) {
+	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || !is.From.Equal(q.From) || is.Revision != q.Revision {
 		return "", entity.ErrAmount
+	}
+	// Nobody is charged for an account that was deleted meanwhile.
+	if err := c.admin(ctx, &who); err != nil {
+		return "", err
 	}
 	m.to.At = is.At
 	payURL := ""
@@ -263,16 +312,9 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	}
 	now, unread := c.Refresh(ctx, who.OrganizationID)
 	if err != nil {
-		err = noAnswer(err)
-		switch {
-		case unread != nil:
-			return "", fmt.Errorf("%w: %w", entity.ErrUnclear, err)
-		case !now.PendingUntil.IsZero():
-			return "", entity.ErrPayFirst
-		case !m.made(now):
+		if err = m.why(err, now, unread); err != nil {
 			return "", err
 		}
-		// It was made, and only the answer was lost.
 	} else if unread != nil {
 		// It is done in Stripe: the webhook or the night brings it.
 		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was made and could not be read yet")
@@ -282,9 +324,38 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	return payURL, nil
 }
 
+// why is what the person is told of Stripe's err for m, after a reading that
+// says now, or unread; nil if m was made and only the answer was lost. That
+// nothing was charged is said for a clear refusal alone.
+func (m move) why(err error, now entity.Subscription, unread error) error {
+	switch {
+	case errors.Is(err, service.ErrMoved):
+		return entity.ErrAmount
+	case errors.Is(err, service.ErrEnds):
+		return entity.ErrEnding
+	}
+	unsure, refused := errors.Is(err, service.ErrUnsure), errors.Is(err, service.ErrNoAnswer) && !errors.Is(err, service.ErrAway)
+	err = noAnswer(err)
+	switch {
+	case unread != nil:
+		return fmt.Errorf("%w: %w", entity.ErrUnclear, err)
+	case !now.PendingUntil.IsZero():
+		return entity.ErrPayFirst
+	case m.made(now):
+		return nil
+	case unsure:
+		return fmt.Errorf("%w: %w", entity.ErrUnclear, err)
+	case !now.EndsAt.IsZero():
+		return entity.ErrEnding // cancelled since it was read
+	case refused:
+		return fmt.Errorf("%w: %w", entity.ErrNotTaken, err)
+	}
+	return err
+}
+
 // made is whether s shows that m was made.
 func (m move) made(s entity.Subscription) bool {
-	is := entity.Next{PlanID: s.PlanID, PriceID: s.PriceID, Seats: s.Seats, ExtraAgents: s.ExtraAgents}
+	is := has(s)
 	if !m.atOnce {
 		is = s.Next
 		is.From = time.Time{}
@@ -292,14 +363,21 @@ func (m move) made(s entity.Subscription) bool {
 	return is == m.is
 }
 
+// has is what s is now, as Next has it.
+func has(s entity.Subscription) entity.Next {
+	return entity.Next{PlanID: s.PlanID, PriceID: s.PriceID, Seats: s.Seats, ExtraAgents: s.ExtraAgents}
+}
+
 func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
 	if err := c.admin(ctx, &who); err != nil {
 		return err
 	}
-	s, b, err := c.refresh(ctx, who.OrganizationID, time.Time{})
+	return c.alone(ctx, who.OrganizationID, func(ctx context.Context) error { return c.takeBack(ctx, who) })
+}
+
+func (c *controller) takeBack(ctx context.Context, who entity.Buyer) error {
+	s, b, err := c.refresh(ctx, who.OrganizationID, checkout{})
 	switch {
-	case errors.Is(err, entity.ErrNotFound):
-		return entity.ErrNoSubscription
 	case err != nil:
 		return err
 	case !s.PendingUntil.IsZero():
@@ -312,13 +390,23 @@ func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
 	default:
 		err = c.Service.TakeBack(ctx, b.ScheduleID)
 	}
+	now, unread := c.Refresh(ctx, who.OrganizationID)
 	if err != nil {
-		return noAnswer(err)
+		unsure := errors.Is(err, service.ErrUnsure)
+		err = noAnswer(err)
+		switch waits := !now.PendingUntil.IsZero() || !now.Next.From.IsZero(); {
+		case unread != nil, waits && unsure:
+			return fmt.Errorf("%w: %w", entity.ErrUnclear, err)
+		case waits:
+			return err
+		case has(now) != has(s):
+			return entity.ErrNothingWaits // it was made instead
+		}
+		// It was taken back, and only the answer was lost.
+	} else if unread != nil {
+		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was taken back and could not be read yet")
 	}
 	audit.SuccessFromContext(ctx, AuditTakeBack).Int64("organization_id", who.OrganizationID).Msg("a change of a subscription was taken back")
-	if _, err := c.Refresh(ctx, who.OrganizationID); err != nil {
-		zlog.Warn().Err(err).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was taken back and could not be read yet")
-	}
 	return nil
 }
 

@@ -232,7 +232,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, b)
 		}
 		// Its prices are not in Stripe yet: they are made now.
-		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month"}`)
+		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"trialDays":7}`)
 		if status != 200 || !strings.HasPrefix(page["url"].(string), "https://checkout.example/") {
 			t.Fatalf("%d %v", status, page)
 		}

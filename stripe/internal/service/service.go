@@ -70,7 +70,7 @@ type (
 		// EndCheckouts has nobody pay on the customer's pages any more that
 		// were made before the page before, or on any with "". One that is
 		// paid already is in Subscriptions from then on. It is ErrReplaced if
-		// before cannot be paid any more itself.
+		// before is not the newest, or cannot be paid any more itself.
 		EndCheckouts(ctx context.Context, customerID, before string) error
 		// Due is what a change costs now, in cents and with the tax: not to be
 		// asked in a trial, where Stripe names the first payment. Recurring is
@@ -83,8 +83,10 @@ type (
 		// pay or confirm it on, which makes the change after all.
 		ChangeNow(ctx context.Context, c Change) (payURL string, _ error)
 		// ChangeLater makes a change once the paid period is over, for a
-		// subscription without a schedule. TakeBack has the changes to come not
-		// be made, and Drop the one that waits for a payment.
+		// subscription without a schedule. It is ErrMoved if that is not at
+		// c.From, and ErrEnds if the subscription ends then. TakeBack has the changes to come not
+		// be made, and Drop the one, or the subscription, that waits for the payment of
+		// an invoice: it does nothing to one that is paid.
 		ChangeLater(ctx context.Context, c Change, yearly bool) error
 		TakeBack(ctx context.Context, scheduleID string) error
 		Drop(ctx context.Context, invoiceID string) error
@@ -106,6 +108,8 @@ type (
 		owned   atomic.Bool // the key is of it
 	}
 )
+
+const sandbox = " sandbox"
 
 // CheckKey is whether key may be used: a sandbox's, or a live one if allowed.
 func CheckKey(key string, allowLive bool) (live bool, _ error) {
@@ -131,7 +135,7 @@ func New(p Params) (Service, error) {
 	if !strings.HasPrefix(p.Account, "acct_") {
 		return nil, ErrNoAccount
 	}
-	account := p.Account + " sandbox"
+	account := p.Account + sandbox
 	if live {
 		account = p.Account + " live"
 	}
@@ -150,6 +154,9 @@ func New(p Params) (Service, error) {
 		account: account, secret: p.WebhookSecret, live: live, id: p.Account,
 	}, nil
 }
+
+// Sandbox is whether account, as Account names it, is one where nobody pays.
+func Sandbox(account string) bool { return strings.HasSuffix(account, sandbox) }
 
 func (s *service) Account() string { return s.account }
 
@@ -221,6 +228,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt),
 	}
+	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
+		out.InvoiceID = sub.LatestInvoice.ID
+	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
 			paid := Item{ID: item.ID, Quantity: item.Quantity}
@@ -281,12 +291,16 @@ func noAnswer(err error) error {
 		case code == http.StatusUnauthorized, code == http.StatusForbidden, code == http.StatusTooManyRequests, code >= http.StatusInternalServerError:
 			why = ErrAway
 		}
-		return fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+		err := fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+		if said.HTTPStatusCode >= http.StatusInternalServerError || said.HTTPStatusCode == http.StatusConflict {
+			err = fmt.Errorf("%w, %w", err, ErrUnsure)
+		}
+		return err
 	}
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("%w: %w", ErrAway, context.Canceled)
+		return fmt.Errorf("%w: %w, %w", ErrAway, context.Canceled, ErrUnsure)
 	}
-	return fmt.Errorf("%w: no connection", ErrAway)
+	return fmt.Errorf("%w: no connection, %w", ErrAway, ErrUnsure)
 }
 
 func (s *service) Customer(body []byte, signature string) (string, error) {

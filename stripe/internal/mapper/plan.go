@@ -114,9 +114,9 @@ func PriceToService(p entity.Price, productID string) service.Price {
 	return service.Price{ProductID: productID, Yearly: p.Period == entity.PeriodYear, Amount: p.Amount}
 }
 
-// PriceToModel is a new price in account, made at the time at.
+// PriceToModel is a price in account that a plan is saved with at the time at.
 func PriceToModel(p entity.Price, account string, at time.Time) model.Price {
-	return model.Price{ID: p.ID, StripeAccount: account, CreatedAt: at, PlanID: p.PlanID, Item: items[p.Item], Period: periods[p.Period], Amount: p.Amount}
+	return model.Price{ID: p.ID, StripeAccount: account, CreatedAt: at, OfferedAt: at, PlanID: p.PlanID, Item: items[p.Item], Period: periods[p.Period], Amount: p.Amount}
 }
 
 // PriceToEntity is a stored price.

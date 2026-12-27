@@ -70,7 +70,7 @@
       </form>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :busy="busy" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :people="billing.people" :busy="busy" @take="take">
         <template v-if="canChange">Prices are without tax. You see what it costs before anything changes.</template>
         <template v-else>Prices are without tax. You pay on Stripe's page, which adds any tax before you confirm and may show the price in your own currency. You can cancel at any time.</template>
       </PlanOffers>
@@ -88,7 +88,7 @@ import NumberField from '../../../agentrq/frontend/src/components/NumberField.vu
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, takeBack } from '../api'
-import { by, changeTo, changeable, day, each, headline, lines, mostExtra, nextSays, notice, subscribed } from '../billing'
+import { by, changeable, changeTo, day, each, headline, lines, mostExtra, nextSays, notice, orderOf, subscribed, trial } from '../billing'
 import { money, plural } from '../money'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
@@ -129,7 +129,7 @@ const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || 
 
 function label(o, period) {
   if (canChange.value) return o.id === billing.value.plan.id ? `Pay ${by(period)}` : `Change to ${o.name}`
-  return billing.value.trialUsed || !o.trialDays ? `Subscribe to ${o.name}` : `Try it for ${plural(o.trialDays, 'day')}`
+  return trial(billing.value, o) ? `Try it for ${plural(o.trialDays, 'day')}` : `Subscribe to ${o.name}`
 }
 
 const { read, waiting } = useServerWait()
@@ -273,7 +273,7 @@ const undo = () => act(async () => {
 })
 
 function take(offer, period) {
-  if (!canChange.value) return leave(() => openCheckout(offer.id, period))
+  if (!canChange.value) return leave(() => openCheckout(orderOf(billing.value, offer, period)))
   change.value = { title: offer.id === billing.value.plan.id ? `Pay for ${offer.name} ${by(period)}?` : `Change to ${offer.name}?`, to: changeTo(billing.value, offer, period) }
 }
 

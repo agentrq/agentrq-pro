@@ -56,8 +56,8 @@ func TestProduct(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := s.SaveProduct(ctx, Product{ID: "agentrq_2", Name: "Pro", Description: "New."}); err != nil {
-		t.Errorf("made at once: %v", err)
+	if err := s.SaveProduct(ctx, Product{ID: "agentrq_2", Name: "Pro", Description: "New."}); err != nil || pretend.Products()["agentrq_2"].Description != "New." {
+		t.Errorf("made at once: %v, %+v", err, pretend.Products()["agentrq_2"])
 	}
 	pretend.Fail(http.StatusForbidden)
 	for _, err := range []error{s.SaveProduct(ctx, p), s.ArchiveProduct(ctx, p.ID)} {
@@ -99,5 +99,48 @@ func TestPrice(t *testing.T) {
 	pretend.Fail(http.StatusUnauthorized)
 	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000}); !errors.Is(err, ErrRefused) || id != "" {
 		t.Errorf("refused: %q, %v", id, err)
+	}
+}
+
+// Whatever somebody did to a price in Stripe, what is sold is what the plan
+// says.
+func TestPriceChangedInStripe(t *testing.T) {
+	ctx := context.Background()
+	pro := Price{ProductID: "agentrq_1", Amount: 2000}
+	for name, tc := range map[string]struct {
+		change func(*stripetest.Price)
+		// same is whether the price goes on, and else another is made.
+		same bool
+	}{
+		"nothing":                      {func(*stripetest.Price) {}, true},
+		"archived":                     {func(p *stripetest.Price) { p.Archived = true }, true},
+		"another amount":               {func(p *stripetest.Price) { p.Amount = 3000 }, false},
+		"another currency":             {func(p *stripetest.Price) { p.Currency = "eur" }, false},
+		"another period":               {func(p *stripetest.Price) { p.Interval = "year" }, false},
+		"another product":              {func(p *stripetest.Price) { p.Product = "agentrq_2" }, false},
+		"with the tax":                 {func(p *stripetest.Price) { p.Tax = "inclusive" }, false},
+		"archived, and another amount": {func(p *stripetest.Price) { p.Archived, p.Amount = true, 1 }, false},
+	} {
+		pretend, s := selling(t)
+		if err := s.SaveProduct(ctx, Product{ID: "agentrq_1", Name: "Pro"}); err != nil {
+			t.Fatal(err)
+		}
+		first, err := s.Price(ctx, pro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pretend.Edit(first, tc.change)
+		id, err := s.Price(ctx, pro)
+		if err != nil || (id == first) != tc.same {
+			t.Errorf("%s: %q after %q, %v", name, id, first, err)
+		}
+		for _, p := range pretend.Prices() {
+			if want := (stripetest.Price{ID: id, Key: "agentrq_1_month_2000", Product: "agentrq_1", Interval: "month", Currency: "usd", Tax: "exclusive", Amount: 2000}); p.ID == id && p != want {
+				t.Errorf("%s: sold at %+v", name, p)
+			}
+		}
+		if again, err := s.Price(ctx, pro); err != nil || again != id {
+			t.Errorf("%s: asked again it is %q, %v", name, again, err)
+		}
 	}
 }

@@ -17,3 +17,13 @@ func TestCanSubscribe(t *testing.T) {
 		}
 	}
 }
+
+func TestTrial(t *testing.T) {
+	p := Plan{TrialDays: 7}
+	if n := (Subscription{}).Trial(p); n != 7 {
+		t.Errorf("the first: %d days", n)
+	}
+	if n := (Subscription{TrialUsed: true}).Trial(p); n != 0 {
+		t.Errorf("the second: %d days", n)
+	}
+}

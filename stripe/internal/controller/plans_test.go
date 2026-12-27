@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -428,6 +429,52 @@ func TestSavePlanPutsBack(t *testing.T) {
 	}
 }
 
+// A save that Stripe did a part of is taken back there.
+func TestSavePlanHalfDone(t *testing.T) {
+	log := logged(t)
+	w := planned(t)
+	must(t, w.change(t, 2, onSale))
+	w.stripe.Break("/v1/prices", http.StatusInternalServerError, false)
+	if err := w.change(t, 2, func(p *entity.Plan) { p.Name, p.SeatMonth = "Business", 2500 }); !errors.Is(err, entity.ErrNotSaved) {
+		t.Fatal(err)
+	}
+	for id, p := range w.stripe.Products() {
+		if !strings.HasPrefix(p.Name, "Pro") {
+			t.Errorf("%s is %q in Stripe", id, p.Name)
+		}
+	}
+	// Stripe is away for the taking back too: saving again puts it right.
+	w.stripe.BeforeAnswer(func() { w.stripe.Fail(http.StatusInternalServerError) })
+	if err := w.change(t, 2, func(p *entity.Plan) { p.Name = "Business" }); !errors.Is(err, entity.ErrNotSaved) || !strings.Contains(log.String(), "another name in Stripe") {
+		t.Errorf("%v, with the log %s", err, log)
+	}
+	w.stripe.Fail(0)
+	log.Reset()
+	// One that others save again and again is given up, and the log says so.
+	w.repo.moves = true
+	w.stripe.Break("/v1/prices", http.StatusInternalServerError, false)
+	if err := w.change(t, 2, func(p *entity.Plan) { p.SeatMonth = 2500 }); !errors.Is(err, entity.ErrNotSaved) || !strings.Contains(log.String(), "another name in Stripe") {
+		t.Errorf("%v, with the log %s", err, log)
+	}
+}
+
+// What somebody changed in Stripe is put right by a save, and of two prices for
+// the same the one offered last comes first.
+func TestSavePlanRepairsAPrice(t *testing.T) {
+	w := planned(t)
+	must(t, w.change(t, 2, onSale))
+	first := w.stripe.Prices()[0]
+	w.stripe.Edit(first.ID, func(p *stripetest.Price) { p.Amount = 1 })
+	w.Now = func() time.Time { return now.Add(time.Minute) }
+	must(t, w.change(t, 2, func(*entity.Plan) {}))
+	made := w.stripe.Prices()
+	last := made[len(made)-1]
+	rows, err := w.repo.ListPricesOfPlan(ctx, w.Service.Account(), 2)
+	if err != nil || len(made) != 5 || last.Amount != 2000 || len(rows) != 5 || rows[len(rows)-1].ID != first.ID {
+		t.Errorf("%+v, stored %+v, %v", made, rows, err)
+	}
+}
+
 // A draft stays out of Stripe, also after it could not be put on sale.
 func TestDraftAfterARefusal(t *testing.T) {
 	w := planned(t)
@@ -483,7 +530,7 @@ func TestPlansWithoutTheDatabase(t *testing.T) {
 		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list},
 		{"ListPlans", 0, create}, {"LastPlanID", 0, create}, {"CreatePlan Team", 0, create},
 		{"GetPlan", 0, save}, {"ListPlans", 0, save}, {"ListPlans", 1, save}, {"CreateProducts", 0, save}, {"ListProducts", 0, save},
-		{"ListPricesOfPlan", 0, save}, {"CreatePrice", 0, save},
+		{"SavePrice", 0, save},
 		{"GetPlan", 0, remove}, {"CountOfPlan", 0, remove},
 	} {
 		w := planned(t)

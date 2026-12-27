@@ -41,8 +41,8 @@ type (
 		// plan since p was read, and is whether it did.
 		SavePlan(ctx context.Context, p model.Plan) (bool, error)
 		// ListPlanCounts are how many organizations stand at one of statuses,
-		// by plan. CountOfPlan is how many have the plan id at any,
-		// or are about to.
+		// by plan. CountOfPlan is how many have the plan id at any, are about
+		// to, or have a checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
 
@@ -50,9 +50,9 @@ type (
 		// their account, and ListProducts are a plan's in account.
 		CreateProducts(ctx context.Context, rows []model.Product) error
 		ListProducts(ctx context.Context, account string, planID int16) ([]model.Product, error)
-		// CreatePrice stores p, unless it is there, and ListPricesOfPlan are a
-		// plan's in account.
-		CreatePrice(ctx context.Context, p model.Price) error
+		// SavePrice stores p, or when it was offered last if it is there.
+		// ListPricesOfPlan are a plan's in account, those offered last first.
+		SavePrice(ctx context.Context, p model.Price) error
 		ListPricesOfPlan(ctx context.Context, account string, planID int16) ([]model.Price, error)
 		// ListPrices are the stored ones of ids.
 		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
@@ -94,6 +94,10 @@ type (
 		// SaveNextSync moves the next reading of s to next, if nobody moved it
 		// since s was read, and is whether it did.
 		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
+		// HoldChange holds the organization's row for a change until a time, and
+		// is whether nobody else holds it at now. EndHold ends that hold.
+		HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error)
+		EndHold(ctx context.Context, organizationID int64, until time.Time) error
 	}
 
 	repository struct {
@@ -172,7 +176,7 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 }
 
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
-	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ?", id, id).Count(&n).Error
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ? OR checkout_plan_id = ?", id, id, id).Count(&n).Error
 	return n, err
 }
 
@@ -185,12 +189,12 @@ func (r *repository) ListProducts(ctx context.Context, account string, planID in
 	return out, err
 }
 
-func (r *repository) CreatePrice(ctx context.Context, p model.Price) error {
-	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p).Error
+func (r *repository) SavePrice(ctx context.Context, p model.Price) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"offered_at"})}).Create(&p).Error
 }
 
 func (r *repository) ListPricesOfPlan(ctx context.Context, account string, planID int16) (out []model.Price, err error) {
-	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("created_at, id").Find(&out).Error
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("offered_at DESC, id").Find(&out).Error
 	return out, err
 }
 
@@ -258,7 +262,7 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
-			"payable_until": s.PayableUntil, "pending_until": s.PendingUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "pending_until": s.PendingUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }
@@ -296,6 +300,17 @@ func (r *repository) ListDue(ctx context.Context, account string, now time.Time,
 	err = r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL AND stripe_account = ?", now.Unix(), account).
 		Order("next_sync_at, organization_id").Limit(most).Find(&out).Error
 	return out, err
+}
+
+func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until <= ?", organizationID, now.Unix()).
+		UpdateColumn("changing_until", until.Unix())
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) EndHold(ctx context.Context, organizationID int64, until time.Time) error {
+	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until = ?", organizationID, until.Unix()).
+		UpdateColumn("changing_until", 0).Error
 }
 
 func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
