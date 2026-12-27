@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -22,7 +23,8 @@ const webhookPath = "/api/v1/public/addons/stripe/webhook"
 // SetUp has Stripe send its webhooks to the server at p.Address, and keeps the
 // secret that they are signed with. Done again it makes nothing twice: Stripe
 // tells a secret once, so an endpoint whose secret is lost is replaced, and
-// only if that is asked for.
+// only if that is asked for. The one before stays, as the server still knows
+// its secret alone. It goes when this is done again with the new one's place.
 func SetUp(ctx context.Context, s service.Service, p entity.SetUp) (entity.WasSetUp, error) {
 	address, err := webhookAddress(p.Address)
 	if err != nil {
@@ -34,16 +36,7 @@ func SetUp(ctx context.Context, s service.Service, p entity.SetUp) (entity.WasSe
 		return out, askedStripe(err)
 	}
 	if len(there) > 0 && !p.Replace {
-		if !p.Secret.There() {
-			return out, entity.ErrSecretTold
-		}
-		// As a release that needs another event has it.
-		for _, e := range there {
-			if err := s.SaveEndpoint(ctx, e.ID); err != nil {
-				return out, askedStripe(err)
-			}
-		}
-		return out, nil
+		return tidyUp(ctx, s, p.Secret.Of(), there, out)
 	}
 	// Before anything is made whose secret then has no place.
 	if err := p.Secret.Reserve(); err != nil {
@@ -53,16 +46,30 @@ func SetUp(ctx context.Context, s service.Service, p entity.SetUp) (entity.WasSe
 	if err != nil {
 		return out, errors.Join(askedStripe(err), p.Secret.Drop())
 	}
-	if err := p.Secret.Keep(secret); err != nil {
+	if err := p.Secret.Keep(made.ID, secret); err != nil {
 		return out, errors.Join(err, s.DeleteEndpoint(context.WithoutCancel(ctx), made.ID), p.Secret.Drop())
 	}
-	out.Made = true
-	// The old ones last, so that no webhook is lost in between.
+	out.Made, out.Old = true, len(there)
+	return out, nil
+}
+
+// tidyUp has the endpoint kept send what this release needs, and deletes the
+// others of there: the server knows one secret, so theirs only fail.
+func tidyUp(ctx context.Context, s service.Service, kept string, there []service.Endpoint, out entity.WasSetUp) (entity.WasSetUp, error) {
+	if !slices.ContainsFunc(there, func(e service.Endpoint) bool { return e.ID == kept }) {
+		return out, entity.ErrSecretTold
+	}
+	if err := s.SaveEndpoint(ctx, kept); err != nil {
+		return out, askedStripe(err)
+	}
 	for _, e := range there {
-		if err := s.DeleteEndpoint(ctx, e.ID); err != nil {
-			return out, fmt.Errorf("%w: %w", entity.ErrOldEndpoint, askedStripe(err))
+		if e.ID == kept {
+			continue
 		}
-		out.Replaced++
+		if err := s.DeleteEndpoint(ctx, e.ID); err != nil {
+			return out, fmt.Errorf("%w: %w", entity.ErrOldEndpoint, err)
+		}
+		out.Removed++
 	}
 	return out, nil
 }
@@ -74,11 +81,18 @@ func webhookAddress(address string) (string, error) {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return "", entity.ErrAddress
 	}
-	ip := net.ParseIP(u.Hostname())
-	if u.Hostname() == "localhost" || ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified()) {
+	// Written in one way: another is another webhook to Stripe.
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	if host == "localhost" || ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified()) {
 		return "", entity.ErrAddress
 	}
-	return "https://" + u.Host + webhookPath, nil
+	if port := u.Port(); port != "" && port != "443" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return "https://" + host + webhookPath, nil
 }
 
 // askedStripe is err as whoever sets it up reads it, with what Stripe said.

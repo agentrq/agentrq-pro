@@ -19,6 +19,7 @@ func TestRun(t *testing.T) {
 		"-server https://app.example":                "-secret-file",
 		"-server https://app.example -secret-file f": "AGENTRQ_STRIPE_ACCOUNT_SECRET",
 		"-replace -nothing":                          "not defined",
+		"-secret-file f -replace false":              `"false" is none of the options`,
 	} {
 		var out bytes.Buffer
 		if err := run(t.Context(), strings.Fields(args), &out); err == nil || !strings.Contains(err.Error(), want) || out.Len() != 0 {

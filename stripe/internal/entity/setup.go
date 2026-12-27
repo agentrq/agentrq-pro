@@ -9,18 +9,19 @@ type SetUp struct {
 	// Address is the server's, "https://agentrq.example.com".
 	Address string
 	Secret  SecretPlace
-	// Replace makes a new webhook in place of one that is there.
+	// Replace makes a new webhook beside the one that is there, which goes
+	// when this is done again.
 	Replace bool
 }
 
 // SecretPlace is where the secret of the webhooks is kept.
 type SecretPlace interface {
-	// There is whether something is kept there.
-	There() bool
+	// Of is the webhook whose secret is kept there, by Stripe's id; "" for none.
+	Of() string
 	// Reserve makes the place, and refuses one that is taken. Keep writes the
-	// secret into it, and Drop has it be gone again.
+	// secret of the webhook id into it, and Drop has it be gone again.
 	Reserve() error
-	Keep(secret string) error
+	Keep(id, secret string) error
 	Drop() error
 }
 
@@ -28,18 +29,19 @@ type SecretPlace interface {
 type WasSetUp struct {
 	// Address is where Stripe sends the webhooks.
 	Address string
-	// Made is whether a webhook was made, and Replaced how many went for it.
-	Made     bool
-	Replaced int
+	// Made is whether a webhook was made, Old how many others are there beside
+	// it, and Removed how many of such are gone now.
+	Made         bool
+	Old, Removed int
 }
 
 const (
 	// ErrAddress is none that Stripe can send to.
 	ErrAddress err = "the server's address has to be like https://agentrq.example.com, with nothing after it, and reachable from the internet"
 	// ErrSecretTold is a webhook whose secret is not kept where it was said.
-	ErrSecretTold err = "Stripe has a webhook for this server already, and tells its secret only once. Name the file that has it, or run this again with -replace to make a new webhook with a new secret"
+	ErrSecretTold err = "Stripe has a webhook for this server already, and tells its secret only once. Name the file that this wrote its secret into, or make a new webhook with -replace and a new file"
 	// ErrPlaceTaken is a file that is there already.
 	ErrPlaceTaken err = "the file for the secret is there already, and is not overwritten: name another, or move it away"
-	// ErrOldEndpoint is one that stays beside the new one.
-	ErrOldEndpoint err = "the new webhook is made and its secret is in the file, but the old one could not be deleted: delete it in Stripe, under Developers, Webhooks"
+	// ErrOldEndpoint is one that stays although it was replaced.
+	ErrOldEndpoint err = "the old webhook could not be deleted; run this again, or delete it in Stripe"
 )

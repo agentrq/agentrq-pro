@@ -28,11 +28,11 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 **Stripe tells the server what changes** with webhooks. A script makes the webhook in a sandbox, with the first two variables set, and writes its signing secret into a file that only you can read. It never shows the secret:
 
 ```bash
-go run ./scripts/stripe-setup -server https://agentrq.example.com -secret-file stripe-webhook.env
+go run ./scripts/stripe-setup -server https://agentrq.example.com -secret-file ~/stripe-webhook.env
 ```
 
-- **The file has the line for the server's environment**, `AGENTRQ_STRIPE_WEBHOOK_SECRET=...`. Keep it out of your repository.
-- **Run it again** and it makes nothing twice. Stripe tells a secret only once: if you lost it, add `-replace` and name another file. That makes a new webhook and deletes the old one.
+- **The file has the line for the server's environment**, `AGENTRQ_STRIPE_WEBHOOK_SECRET=...`. Keep the file out of any repository.
+- **Run it again** and it makes nothing twice. Stripe tells a secret only once: if you lost it, add `-replace` and name another file. That makes a new webhook with a new secret, and the old one stays, so that the server misses nothing. Give the server the new secret, restart it, and run the script again without `-replace`: it removes the old one.
 - **The server's address** has to be reachable from the internet over https. Without one there are no webhooks, and what is changed in Stripe itself is seen once a day.
 - A restricted key also needs write access to Webhook Endpoints for this. A live key is refused: set up a live account's webhook in Stripe.
 

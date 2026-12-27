@@ -18,11 +18,11 @@ const hook = "https://app.example/api/v1/public/addons/stripe/webhook"
 
 // place is where a test keeps the secret; refuses names what fails.
 type place struct {
-	secret, refuses string
-	taken           bool
+	of, secret, refuses string
+	taken               bool
 }
 
-func (p *place) There() bool { return p.secret != "" }
+func (p *place) Of() string { return p.of }
 
 func (p *place) Reserve() error {
 	if p.taken {
@@ -32,11 +32,11 @@ func (p *place) Reserve() error {
 	return nil
 }
 
-func (p *place) Keep(secret string) error {
+func (p *place) Keep(id, secret string) error {
 	if p.refuses == "keep" {
 		return down
 	}
-	p.secret = secret
+	p.of, p.secret = id, secret
 	return nil
 }
 
@@ -81,8 +81,27 @@ func TestSetUp(t *testing.T) {
 	if did, err := setUp(entity.SetUp{Secret: kept, Replace: true}); !errors.Is(err, entity.ErrPlaceTaken) || did.Made || len(ids(stripe)) != 2 {
 		t.Errorf("over the old secret: %+v, %v", did, err)
 	}
-	if did, err := setUp(entity.SetUp{Secret: lost, Replace: true}); err != nil || !did.Made || did.Replaced != 1 || lost.secret != "whsec_2" || !slices.Equal(ids(stripe), []string{"we_other", "we_2"}) {
+	// The server knows the old secret until it is restarted: both stay.
+	if did, err := setUp(entity.SetUp{Secret: lost, Replace: true}); err != nil || did != (entity.WasSetUp{Address: hook, Made: true, Old: 1}) || lost.secret != "whsec_2" || !slices.Equal(ids(stripe), []string{"we_other", "we_1", "we_2"}) {
 		t.Errorf("replaced: %+v, %v, with %v", did, err, ids(stripe))
+	}
+	if did, err := setUp(entity.SetUp{Secret: lost}); err != nil || did != (entity.WasSetUp{Address: hook, Removed: 1}) || !slices.Equal(ids(stripe), []string{"we_other", "we_2"}) {
+		t.Errorf("tidied up: %+v, %v, with %v", did, err, ids(stripe))
+	}
+	// The place of the one that is gone is of none that is there.
+	if _, err := setUp(entity.SetUp{Secret: kept}); !errors.Is(err, entity.ErrSecretTold) || len(ids(stripe)) != 2 {
+		t.Errorf("the old secret: %v", err)
+	}
+	// The same server written in another way is the same.
+	for _, address := range []string{"https://App.Example:443", "https://app.example:", "https://APP.example/"} {
+		if did, err := setUp(entity.SetUp{Address: address, Secret: lost}); err != nil || did.Made || did.Address != hook {
+			t.Errorf("%s: %+v, %v", address, did, err)
+		}
+	}
+	for address, want := range map[string]string{"https://app.example:8443": "https://app.example:8443", "https://[2001:db8::1]": "https://[2001:db8::1]", "https://[2001:db8::1]:8443": "https://[2001:db8::1]:8443"} {
+		if did, err := setUp(entity.SetUp{Address: address, Secret: &place{}}); err != nil || did.Address != want+webhookPath {
+			t.Errorf("%s: %+v, %v", address, did, err)
+		}
 	}
 }
 
@@ -110,9 +129,16 @@ func TestSetUpFails(t *testing.T) {
 	if _, err := setUp(entity.SetUp{Secret: kept}); !errors.Is(err, service.ErrNoAnswer) {
 		t.Errorf("not saved: %v", err)
 	}
-	stripe.Break(path+"/we_2", 400, false)
-	if did, err := setUp(entity.SetUp{Secret: &place{}, Replace: true}); !errors.Is(err, entity.ErrOldEndpoint) || !did.Made || len(ids(stripe)) != 2 {
+	next := &place{}
+	if _, err := setUp(entity.SetUp{Secret: next, Replace: true}); err != nil {
+		t.Fatal(err)
+	}
+	stripe.Break(path+"/"+kept.of, 400, false)
+	if did, err := setUp(entity.SetUp{Secret: next}); !errors.Is(err, entity.ErrOldEndpoint) || did.Removed != 0 || len(ids(stripe)) != 2 {
 		t.Errorf("the old one stays: %+v, %v", did, err)
+	}
+	if did, err := setUp(entity.SetUp{Secret: next}); err != nil || did.Removed != 1 {
+		t.Errorf("and goes the next time: %+v, %v", did, err)
 	}
 	stripe.Fail(400)
 	if _, err := setUp(entity.SetUp{Secret: kept}); !errors.Is(err, service.ErrNoAnswer) {

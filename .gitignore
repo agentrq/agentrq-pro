@@ -5,3 +5,4 @@ cover.out
 agentrq-server
 qa/test-results/
 playwright-report/
+stripe-webhook.env

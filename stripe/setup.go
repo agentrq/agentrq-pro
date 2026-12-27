@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -19,8 +20,8 @@ import (
 
 // SetUp has a sandbox send its webhooks to the server at address, and writes the
 // secret that they are signed with into file, for who runs it alone to read. It
-// tells out what it did, and never the secret. replace makes a new webhook in
-// place of one that is there. The account and its key are the environment's; a
+// tells out what it did, and never the secret. replace makes a new webhook
+// beside one that is there, which goes when it is run again. The account and its key are the environment's; a
 // live key is refused.
 func SetUp(ctx context.Context, out io.Writer, address, file string, replace bool) error {
 	if file == "" {
@@ -31,23 +32,37 @@ func SetUp(ctx context.Context, out io.Writer, address, file string, replace boo
 		return fmt.Errorf("the account in %s and its key in %s cannot be used: %w", accountEnv, keyEnv, err)
 	}
 	did, err := controller.SetUp(ctx, asked, entity.SetUp{Address: address, Secret: secretFile(file), Replace: replace})
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case !did.Made:
-		_, err = fmt.Fprintf(out, "Stripe sends its webhooks to %s already. Nothing was made. If %s has the secret of another webhook, run this again with -replace and another file.\n", did.Address, file)
-	default:
-		_, err = fmt.Fprintf(out, "Stripe sends its webhooks to %s from now on.\nTheir secret is in %s, as %s. Put it into the server's environment and restart the server.\n", did.Address, file, webhookSecretEnv)
 	}
+	says := fmt.Sprintf("Stripe sends its webhooks to %s already, and their secret is in %s. Nothing was made.\n", did.Address, file)
+	if did.Made {
+		says = fmt.Sprintf("Stripe sends its webhooks to %s from now on.\nTheir secret is in %s, as %s. Put it into the server's environment and restart the server.\n", did.Address, file, webhookSecretEnv)
+	}
+	if did.Old > 0 {
+		says += "The old webhook stays until then, so that the server misses nothing. After the restart, run this again with the same file and without -replace: it removes the old one.\n"
+	}
+	if did.Removed > 0 {
+		says += "The old webhook is removed.\n"
+	}
+	_, err = io.WriteString(out, says)
 	return err
 }
 
-// secretFile is a file with the secret, as a line of an environment file.
+// secretFile is a file with the secret, as a line of an environment file. A
+// comment before it says which webhook it is of.
 type secretFile string
 
-func (f secretFile) There() bool {
-	is, err := os.Stat(string(f))
-	return err == nil && is.Size() > 0
+const secretOf = "# The secret of Stripe's webhook "
+
+func (f secretFile) Of() string {
+	held, err := os.ReadFile(string(f))
+	first, _, _ := strings.Cut(string(held), "\n")
+	id, is := strings.CutPrefix(first, secretOf)
+	if err != nil || !is {
+		return ""
+	}
+	return id
 }
 
 func (f secretFile) Reserve() error {
@@ -61,8 +76,8 @@ func (f secretFile) Reserve() error {
 	return file.Close()
 }
 
-func (f secretFile) Keep(secret string) error {
-	return os.WriteFile(string(f), []byte(webhookSecretEnv+"="+secret+"\n"), 0o600)
+func (f secretFile) Keep(id, secret string) error {
+	return os.WriteFile(string(f), []byte(secretOf+id+"\n"+webhookSecretEnv+"="+secret+"\n"), 0o600)
 }
 
 func (f secretFile) Drop() error { return os.Remove(string(f)) }

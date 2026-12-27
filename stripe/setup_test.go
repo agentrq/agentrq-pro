@@ -38,11 +38,23 @@ func TestSetUp(t *testing.T) {
 	}
 	held, err := os.ReadFile(file)
 	is, _ := os.Stat(file)
-	if err != nil || string(held) != "AGENTRQ_STRIPE_WEBHOOK_SECRET=whsec_1\n" || is.Mode().Perm() != 0o600 {
+	if err != nil || string(held) != "# The secret of Stripe's webhook we_1\nAGENTRQ_STRIPE_WEBHOOK_SECRET=whsec_1\n" || is.Mode().Perm() != 0o600 {
 		t.Errorf("the file has %q, %v, %v", held, is.Mode(), err)
 	}
 	if said, err := run(file, false); err != nil || !strings.Contains(said, "Nothing was made") {
 		t.Errorf("again: %s, %v", said, err)
+	}
+	if said, err := run(file+"1", true); err != nil || !strings.Contains(said, "The old webhook stays until then") {
+		t.Errorf("replaced: %s, %v", said, err)
+	}
+	if said, err := run(file+"1", false); err != nil || !strings.Contains(said, "The old webhook is removed.") {
+		t.Errorf("after the restart: %s, %v", said, err)
+	}
+	must(t, os.WriteFile(file+"3", []byte("AGENTRQ_STRIPE_WEBHOOK_SECRET=whsec_mine\n"), 0o600))
+	for _, other := range []string{file + "3", file + "4"} {
+		if _, err := run(other, false); !errors.Is(err, entity.ErrSecretTold) {
+			t.Errorf("%s: %v", other, err)
+		}
 	}
 	if _, err := run(file, true); !errors.Is(err, entity.ErrPlaceTaken) {
 		t.Errorf("over the old one: %v", err)
