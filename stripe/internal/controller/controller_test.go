@@ -309,6 +309,8 @@ func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next ti
 
 type world struct {
 	*controller
+	// agents are how many each plan allows an organization; -1 for no limit.
+	agents map[int16]int64
 	db     *gorm.DB
 	stripe *stripetest.Stripe
 	repo   *broken
@@ -334,7 +336,11 @@ func start(t *testing.T) *world {
 		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
 		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {
-			return map[string]int64{"data": int64(plan) * 100, "machines": -1}, w.limits
+			values := map[string]int64{"data": int64(plan) * 100, "machines": -1}
+			if n, set := w.agents[plan]; set {
+				values["agents"] = n
+			}
+			return values, w.limits
 		},
 		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
 	}).(*controller)

@@ -95,14 +95,16 @@ export function keptFor(plan) {
   return days && (days === Infinity ? 'with no time limit' : `for ${plural(days, 'day')}`)
 }
 
+// Whether a plan has as many agents as they want. One that says no number has
+// the server's, however many people there are.
+const endless = (plan) => !plan.agentsIncluded && [undefined, Infinity].includes(allowed(plan, 'agents'))
+
 /** What a plan gives, one line each. */
 export function features(plan, period) {
   const sells = mostExtra(plan, period, 1), kept = keptFor(plan)
-  // One that says no number has the server's, however many people there are.
   const most = allowed(plan, 'agents')
-  const endless = !plan.agentsIncluded && most === Infinity
-  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : endless ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
-  return [agents, sells && !endless && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
+  return [agents, sells && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
 }
 
 /** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
@@ -151,8 +153,8 @@ export function nextSays({ from, plan, period, extraAgents }) {
 /** What says which change is shown, to take back that one. */
 export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, planId: b.next.plan.id, period: b.next.period, seats: b.next.seats, extraAgents: b.next.extraAgents })
 
-/** The most extra agents with a plan in a period. */
-export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats : 0)
+/** The most extra agents with a plan in a period: none where they allow nothing more. */
+export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) && !endless(plan) ? Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats : 0)
 
 /** The change to another plan or period: the extra agents come along as far as it sells them. */
 export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, everybody(b))) })

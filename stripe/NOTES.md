@@ -152,6 +152,13 @@
   or a plan that runs and was not read for two days. The row may say a plan that
   keeps data for less long than the one paid for, and a deleted task stays
   deleted.
+- **What was to come counts as come at its time** (`cameSince`): a subscription
+  that was cancelled deletes nothing from its end on, read or not.
+- **A change that was made and not read keeps its hold** (`alone`), and each
+  reading during a hold plans one right after it. Ended early, the old plan's
+  number of days would go on deleting.
+- **Two plans are compared by what they allow the organization** (`agents`), not
+  by the number on the plan: 0 there is the system default, and may be no limit.
 - **`plan_since` is set when a subscription begins to give a plan, not only when
   the plan is another**: who comes back to a plan with fewer days than their
   data is old has a day to see it. A price that is known again counts as a

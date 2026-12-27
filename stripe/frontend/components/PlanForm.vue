@@ -158,8 +158,9 @@ async function question(plan, changes) {
   for (const { kind, value } of days) {
     const answer = await previewPlan(was.value.id, kind, value)
     if (!answer) return signedOut()
-    const system = props.limits.defaults.find((d) => d.kind === kind)?.value
-    if (answer.shorter) deletes.push({ ...answer, key: kind, days: Number(value === '__DEFAULT__' ? system : value) })
+    // With the days it counted: the system default may be another than this
+    // page has read.
+    if (answer.shorter) deletes.push({ ...answer, key: kind })
   }
   return less.length || deletes.length ? { less, deletes, ...impact } : null
 }

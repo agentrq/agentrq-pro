@@ -99,7 +99,7 @@ func TestPlansToView(t *testing.T) {
 }
 
 func TestPreviewToView(t *testing.T) {
-	if got := PreviewToView(entity.Preview{Shorter: true, Tasks: 3, All: true}); got != (view.PreviewResponse{Shorter: true, Tasks: 3, All: true}) {
+	if got := PreviewToView(entity.Preview{Shorter: true, Days: 30, Tasks: 3, All: true}); got != (view.PreviewResponse{Shorter: true, Days: 30, Tasks: 3, All: true}) {
 		t.Errorf("answered %+v", got)
 	}
 }

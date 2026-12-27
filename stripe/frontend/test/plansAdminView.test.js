@@ -54,7 +54,7 @@ beforeEach(() => {
   calls = []
   over = {}
   impact = { organizations: 3, over: { machines: 1 }, all: true }
-  preview = { shorter: true, tasks: 4, all: true }
+  preview = { shorter: true, days: 5, tasks: 4, all: true }
   toasts.value = []
   Element.prototype.scrollIntoView = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (url, init) => serve(url, init)))
@@ -166,6 +166,32 @@ describe('the list', () => {
     await press('Cancel')
     await click('plans-none')
     expect(one('plans-free-deletes')).toBeUndefined()
+  })
+
+  it('says what Free deletes by the limits of now', async () => {
+    server.undecided = 2
+    await open()
+    // Another admin changed them since the page was opened.
+    limits = { ...limits, plans: [{ id: 1, limits: [{ kind: 'data', value: '20' }] }] }
+    await click('plans-free')
+    expect(text('plans-free-deletes')).toContain('nobody touched for 20 days is deleted')
+    await press('Cancel')
+    // The Limits add-on was turned off.
+    limits = null
+    await click('plans-free')
+    expect([text('plans-decide').includes('with the limits of Free'), one('plans-free-deletes')]).toEqual([true, undefined])
+    await press('Cancel')
+    over['GET /limits/defaults'] = lost
+    await click('plans-free')
+    expect([one('plans-decide'), toasts.value[0].message]).toEqual([undefined, 'Nothing was changed: what Free deletes could not be read. Try again.'])
+    // They went on to a plan before it was read.
+    let answer
+    over['GET /limits/defaults'] = () => new Promise((resolve) => { answer = () => resolve(json({ kinds: KINDS, defaults: [], plans: [] })) })
+    one('plans-free').click()
+    await router.push('/admin/stripe?plan=2')
+    answer()
+    await settled()
+    expect(one('plans-decide')).toBeUndefined()
   })
 
   it('says it when another admin was faster', async () => {
@@ -519,12 +545,14 @@ describe('lower limits of a plan that organizations have', () => {
       if (one('plan-lower')) await press('Cancel')
       return says
     }
-    expect(await deletes('Number', '30', { shorter: true, tasks: 4, all: true })).toMatch(/^From .+ on, every finished task that nobody touched for 30 days is deleted, with its messages and files: about 4 tasks now\. A deleted/)
-    expect(await deletes('Number', '30', { shorter: true, tasks: 1000, all: false })).toContain(': more than 1,000 tasks now.')
-    expect(await deletes('Number', '30', { shorter: true, tasks: 0, all: true })).toContain('files. None is that old now. A deleted')
-    expect(await deletes('Number', '30', { shorter: true, tasks: 0, all: false })).toContain('files. How many they are now could not be counted. A deleted')
-    expect(await deletes('Default', '', { shorter: true, tasks: 0, all: false, plansAway: true })).toMatch(/^Once deleting goes on, every finished task that nobody touched for a day is deleted, with its messages and files\. A deleted/)
-    await deletes('Number', '30', { shorter: true, tasks: 1, all: true })
+    expect(await deletes('Number', '30', { shorter: true, days: 30, tasks: 4, all: true })).toMatch(/^From .+ on, every finished task that nobody touched for 30 days is deleted, with its messages and files: about 4 tasks now\. A deleted/)
+    expect(await deletes('Number', '30', { shorter: true, days: 30, tasks: 1000, all: false })).toContain(': more than 1,000 tasks now.')
+    expect(await deletes('Number', '30', { shorter: true, days: 30, tasks: 0, all: true })).toContain('files. None is that old now. A deleted')
+    expect(await deletes('Number', '30', { shorter: true, days: 30, tasks: 0, all: false })).toContain('files. How many they are now could not be counted. A deleted')
+    expect(await deletes('Default', '', { shorter: true, days: 1, tasks: 0, all: false, plansAway: true })).toMatch(/^Once deleting goes on, every finished task that nobody touched for a day is deleted, with its messages and files\. A deleted/)
+    // The system default is another by now than the page has read.
+    expect(await deletes('Default', '', { shorter: true, days: 20, tasks: 0, all: true })).toContain('nobody touched for 20 days is deleted')
+    await deletes('Number', '30', { shorter: true, days: 30, tasks: 1, all: true })
     await type('limit-machines', '5')
     await save()
     expect(text('plan-lower')).toContain('At least 1 organization is on Pro, and it counts for it at once.')
@@ -602,6 +630,7 @@ it('goes to the sign-in once the session has ended, whatever it was doing', asyn
     ['GET /stripe/plans', () => open()],
     ['GET /limits/defaults', () => open()],
     ['POST /stripe/undecided', async () => { await open(); await click('plans-free'); await click('plans-decide-confirm') }],
+    ['GET /limits/defaults ', async () => { await open(); over['GET /limits/defaults'] = ended; await click('plans-free') }],
     ['POST /stripe/plans', async () => { await open('?plan=new'); await save() }],
     ['PUT /stripe/plans/2', async () => { await changed('name', 'x'); await save() }],
     ['PUT /limits/plans/2', async () => { await changed('limit-machines', '20'); await save() }],

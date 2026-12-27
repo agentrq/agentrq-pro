@@ -21,12 +21,19 @@ const unheard = 2 * nightly
 
 // unsure is whether what s says may be behind what is paid, at the time now:
 // somebody may have paid on a page of Stripe's, a change may have been made
-// that nobody could read, or Stripe could not be read for days. What is stored
-// may keep data for less long than what they have.
+// that nobody could read, what was to come has come, or Stripe could not be read
+// for days. What is stored may keep data for less long than what they have.
 func unsure(s entity.Subscription, now time.Time) bool {
 	// Once a plan runs there is no other page to pay on.
 	return s.CheckoutPlanID != entity.PlanNone && !runs(s.Status) || !s.PendingUntil.IsZero() ||
-		s.ChangingUntil.After(s.SyncedAt) || runs(s.Status) && now.Sub(s.SyncedAt) > unheard
+		s.ChangingUntil.After(s.SyncedAt) || runs(s.Status) && now.Sub(s.SyncedAt) > unheard || cameSince(s, now)
+}
+
+// cameSince is whether s, which runs, was to end or to become another by now,
+// and Stripe was not read since, or did not have it so yet.
+func cameSince(s entity.Subscription, now time.Time) bool {
+	came := func(at time.Time) bool { return !at.IsZero() && !at.After(now) }
+	return runs(s.Status) && (came(s.EndsAt) || came(s.Next.From))
 }
 
 // PlanOf is the plan that the limits of account's organization are of, as r

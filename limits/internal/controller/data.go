@@ -367,8 +367,10 @@ func (d *Data) Preview(ctx context.Context, plan int16, kind string, v entity.Va
 	if now, due := set.days(limit.Plan{ID: plan}, d.Now()); days == 0 || due && days >= now {
 		return entity.Preview{}, nil
 	}
-	if away, err := d.PlansAway(ctx); err != nil || away {
-		return entity.Preview{Shorter: away, PlansAway: away}, err
+	if away, err := d.PlansAway(ctx); err != nil {
+		return entity.Preview{}, err
+	} else if away {
+		return entity.Preview{Shorter: true, Days: days, PlansAway: true}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.Patience)
 	defer cancel()
@@ -386,5 +388,5 @@ func (d *Data) Preview(ctx context.Context, plan int16, kind string, v entity.Va
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		all, err = false, nil
 	}
-	return entity.Preview{Shorter: true, Tasks: n, All: all}, err
+	return entity.Preview{Shorter: true, Days: days, Tasks: n, All: all}, err
 }

@@ -34,9 +34,12 @@ type (
 	PreviewResponse struct {
 		// Shorter is whether it is less than the time kept now: only then
 		// anything is counted, and deleted.
-		Shorter bool  `json:"shorter"`
-		Tasks   int64 `json:"tasks"`
-		All     bool  `json:"all"`
+		Shorter bool `json:"shorter"`
+		// Days is the time that was counted with: the system default as it is
+		// now, for a plan that follows it.
+		Days  int64 `json:"days,omitempty"`
+		Tasks int64 `json:"tasks"`
+		All   bool  `json:"all"`
 		// PlansAway is as in DefaultsResponse: nothing was counted.
 		PlansAway bool `json:"plansAway,omitempty"`
 	}

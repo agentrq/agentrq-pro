@@ -124,6 +124,15 @@ describe('a change', () => {
     expect(changeTo(grown, { ...pro, id: 3, agentsMost: 11 }, 'month').extraAgents).toBe(3)
     expect([mostNow(grown), mostNow({ ...grown, people: 1 }), mostNow({ ...grown, seats: 4 })]).toEqual([6, 5, 8])
   })
+  it('takes no extra agents to a plan without a limit, and sells none there', () => {
+    for (const limits of [{ agents: 'unlimited' }, undefined]) {
+      const free = { ...pro, id: 3, agentsIncluded: 0, limits }
+      expect([mostExtra(free, 'month', 2), changeTo(active, free, 'month').extraAgents]).toEqual([0, 0])
+      // Who has some can give them up.
+      expect([mostNow({ ...active, plan: free }), mostNow({ ...active, plan: free, extraAgents: 0 })]).toEqual([5, 0])
+    }
+    expect(mostExtra({ ...pro, agentsIncluded: 0, limits: { agents: '3' } }, 'month', 1)).toBe(500)
+  })
   it('is taken back by what is shown of it', () => {
     expect(waitingOf({ pendingUntil: at })).toEqual({ pendingUntil: at })
     expect(waitingOf({ next: { from: at, plan: pro, period: 'year', seats: 2, extraAgents: 4 } })).toEqual({ from: at, planId: 2, period: 'year', seats: 2, extraAgents: 4 })

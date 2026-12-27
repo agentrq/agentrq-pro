@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
@@ -87,7 +89,15 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 			return m, err
 		}
 	}
-	if err := checkAgents(is, ch, keeps); err != nil {
+	had, err := c.agents(ctx, was, s.Seats, s.ExtraAgents)
+	if err != nil {
+		return m, err
+	}
+	gets, err := c.agents(ctx, is, ch.Seats, ch.ExtraAgents)
+	if err != nil {
+		return m, err
+	}
+	if err := checkAgents(is, ch, keeps, gets == endless); err != nil {
 		return m, err
 	}
 	if ch.ExtraAgents > 0 && agent == "" {
@@ -105,7 +115,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, revision: is.Revision,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
-		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s),
+		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s, had, gets),
 		to: service.Change{SubscriptionID: b.ID, From: s.PaidUntil, Items: mapper.PaidToService(items(b.Items, prices,
 			entity.Paid{PriceID: seat, Quantity: ch.Seats}, entity.Paid{PriceID: agent, Quantity: ch.ExtraAgents}))},
 	}, nil
@@ -151,13 +161,39 @@ func (c *controller) leftOver(b entity.Bought) bool {
 	return b.Ours && b.NextFrom.IsZero() && c.Now().Sub(b.ScheduleMade) > soon
 }
 
+// endless is as many agents as they want.
+const endless = math.MaxInt64
+
+// agents is how many p allows for people, with extra ones on top. A plan that
+// says no number has the system default, which is the organization's, however
+// many people it has.
+func (c *controller) agents(ctx context.Context, p entity.Plan, people, extra int64) (int64, error) {
+	if p.AgentsIncluded > 0 {
+		return p.AgentsIncluded*people + extra, nil
+	}
+	values, err := c.Allowed(ctx, p.ID)
+	if err != nil {
+		return 0, err
+	}
+	if n, limited := values[limit.Agents]; limited && n >= 0 {
+		return n + extra, nil
+	}
+	return endless, nil
+}
+
 // checkAgents is whether p can be had with as many extra agents as ch asks for.
-// Who has more than p allows by now, keeps, may keep them or give some up.
-func checkAgents(p entity.Plan, ch entity.Change, keeps int64) error {
+// Who has more than p sells by now, keeps, may keep them or give some up. None
+// are sold with one that has noLimit.
+func checkAgents(p entity.Plan, ch entity.Change, keeps int64, noLimit bool) error {
 	most := max((p.AgentsMost-p.AgentsIncluded)*ch.Seats, keeps, 0)
+	if noLimit {
+		most = keeps
+	}
 	switch {
 	case ch.ExtraAgents < 0:
 		return entity.WrongError{Field: "extraAgents", Text: "Enter 0 or more."}
+	case ch.ExtraAgents > most && noLimit:
+		return entity.WrongError{Field: "extraAgents", Text: p.Name + " has no limit of agents, so there are no extra ones to buy."}
 	case ch.ExtraAgents > most:
 		return entity.WrongError{Field: "extraAgents", Text: fmt.Sprintf("At most %d extra agents can be bought.", most)}
 	}
@@ -166,11 +202,14 @@ func checkAgents(p entity.Plan, ch entity.Change, keeps int64) error {
 
 // less is whether an organization, which pays the price paid for a person, has
 // less after ch than it paid for: it keeps that until the paid period is over.
-func less(was, is entity.Plan, paid entity.Price, ch entity.Change, s entity.Subscription) bool {
+// had and gets are the agents that it is allowed before and after.
+func less(was, is entity.Plan, paid entity.Price, ch entity.Change, s entity.Subscription, had, gets int64) bool {
 	return ch.Seats < s.Seats ||
 		paid.Period == entity.PeriodYear && ch.Period == entity.PeriodMonth ||
 		is.ID != was.ID && smaller(was, is, paid) ||
-		is.AgentsIncluded*ch.Seats+ch.ExtraAgents < was.AgentsIncluded*s.Seats+s.ExtraAgents
+		gets < had ||
+		// Paid for all the same, though they allow nothing more.
+		is.ID == was.ID && had == endless && ch.ExtraAgents < s.ExtraAgents
 }
 
 // smaller is whether the plan is costs less for a person than what was is paid
@@ -243,7 +282,9 @@ func (c *controller) Quote(ctx context.Context, who entity.Buyer, ch entity.Chan
 // alone runs steps while nobody else changes the organization's subscription,
 // on any server: each change sends all that it is to have, by its own reading.
 // After ErrUnclear the hold runs out by itself, as Stripe may still be at work.
-func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) error) (err error) {
+// So it does when steps say that what they did is unread: until a reading after
+// it, what is stored counts as not known for sure.
+func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) (unread bool, _ error)) (err error) {
 	now := c.Now()
 	until := now.Add(held)
 	is, err := c.Repository.HoldChange(ctx, organizationID, now, until)
@@ -256,8 +297,9 @@ func (c *controller) alone(ctx context.Context, organizationID int64, steps func
 		}
 		return entity.ErrChanging
 	}
+	unread := false
 	defer func() {
-		if errors.Is(err, entity.ErrUnclear) {
+		if unread || errors.Is(err, entity.ErrUnclear) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
@@ -268,7 +310,8 @@ func (c *controller) alone(ctx context.Context, organizationID int64, steps func
 	}()
 	ctx, cancel := context.WithTimeout(ctx, held-spare)
 	defer cancel()
-	return steps(ctx)
+	unread, err = steps(ctx)
+	return err
 }
 
 // Change charges what q says or nothing: Stripe reckons the change again at the
@@ -280,35 +323,35 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	err := c.alone(ctx, who.OrganizationID, func(ctx context.Context) (err error) {
-		payURL, err = c.change(ctx, who, ch, q)
-		return err
+	err := c.alone(ctx, who.OrganizationID, func(ctx context.Context) (unread bool, err error) {
+		payURL, unread, err = c.change(ctx, who, ch, q)
+		return unread, err
 	})
 	return payURL, err
 }
 
-func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (string, error) {
+// change is Change, and whether what it did is not read yet.
+func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, notRead bool, _ error) {
 	m, err := c.work(ctx, &who, ch)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if q.At.Before(m.since) {
 		// Paid anew since: Stripe reckons nothing at a time before that.
-		return "", entity.ErrAmount
+		return "", false, entity.ErrAmount
 	}
 	is, err := c.quote(ctx, m, q.At)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || is.Seats != q.Seats || !is.From.Equal(q.From) || is.Revision != q.Revision {
-		return "", entity.ErrAmount
+		return "", false, entity.ErrAmount
 	}
 	// Nobody is charged for an account that was deleted meanwhile.
 	if err := c.admin(ctx, &who); err != nil {
-		return "", err
+		return "", false, err
 	}
 	m.to.At = is.At
-	payURL := ""
 	if m.atOnce {
 		payURL, err = c.Service.ChangeNow(ctx, m.to)
 	} else {
@@ -317,15 +360,16 @@ func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	now, unread := c.Refresh(ctx, who.OrganizationID)
 	if err != nil {
 		if err = m.why(err, now, unread); err != nil {
-			return "", err
+			return "", false, err
 		}
 	} else if unread != nil {
-		// It is done in Stripe: the webhook or the night brings it.
+		// It is done in Stripe: the webhook brings it, or the reading once the
+		// hold is over.
 		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was made and could not be read yet")
 	}
 	audit.SuccessFromContext(ctx, AuditChange).Int64("organization_id", who.OrganizationID).Int16("plan", ch.PlanID).Int64("extra_agents", ch.ExtraAgents).
 		Bool("at_once", m.atOnce).Bool("waits_for_payment", payURL != "").Msg("a subscription was changed")
-	return payURL, nil
+	return payURL, unread != nil, nil
 }
 
 // why is what the person is told of Stripe's err for m, after a reading that
@@ -378,23 +422,24 @@ func (c *controller) TakeBack(ctx context.Context, who entity.Buyer, shown entit
 	if err := c.admin(ctx, &who); err != nil {
 		return err
 	}
-	return c.alone(ctx, who.OrganizationID, func(ctx context.Context) error { return c.takeBack(ctx, who, shown) })
+	return c.alone(ctx, who.OrganizationID, func(ctx context.Context) (bool, error) { return c.takeBack(ctx, who, shown) })
 }
 
-func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error {
+// takeBack is TakeBack, and whether what it did is not read yet.
+func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) (notRead bool, _ error) {
 	s, b, err := c.refresh(ctx, who.OrganizationID, checkout{})
 	switch {
 	case err != nil:
-		return err
+		return false, err
 	case !s.PendingUntil.IsZero():
 	case s.Next.From.IsZero():
 		// Never told as taken back: it may have been made meanwhile.
-		return entity.ErrNothingWaits
+		return false, entity.ErrNothingWaits
 	case !b.Ours:
-		return entity.ErrNotOurs
+		return false, entity.ErrNotOurs
 	}
 	if err := c.waits(ctx, s, shown); err != nil {
-		return err
+		return false, err
 	}
 	if s.PendingUntil.IsZero() {
 		err = c.Service.TakeBack(ctx, b.ScheduleID)
@@ -407,18 +452,18 @@ func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entit
 		err = noAnswer(err)
 		switch waits := !now.PendingUntil.IsZero() || !now.Next.From.IsZero(); {
 		case unread != nil, waits && unsure:
-			return fmt.Errorf("%w: %w", entity.ErrUnclear, err)
+			return false, fmt.Errorf("%w: %w", entity.ErrUnclear, err)
 		case waits:
-			return err
+			return false, err
 		case has(now) != has(s):
-			return entity.ErrNothingWaits // it was made instead
+			return false, entity.ErrNothingWaits // it was made instead
 		}
 		// It was taken back, and only the answer was lost.
 	} else if unread != nil {
 		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was taken back and could not be read yet")
 	}
 	audit.SuccessFromContext(ctx, AuditTakeBack).Int64("organization_id", who.OrganizationID).Msg("a change of a subscription was taken back")
-	return nil
+	return unread != nil, nil
 }
 
 // waits refuses a change that was shown and is not the one that s waits for.

@@ -155,7 +155,7 @@ func TestPlansOnTheServer(t *testing.T) {
 			}
 		}
 		admin("GET", "/plans/2/impact?machines=1&agents=3", "", `{"organizations":1,"over":{"machines":1},"all":true}`)
-		admin("GET", "/plans/2/data/preview?value=30", "", `{"shorter":true,"tasks":0,"all":true}`)
+		admin("GET", "/plans/2/data/preview?value=30", "", `{"shorter":true,"days":30,"tasks":0,"all":true}`)
 		if got, err := limit.ValuesOf(t.Context(), 2); err != nil || got["machines"] != 2 || got["data"] != 90 || got["agents"] != -1 {
 			t.Errorf("it allows %v, %v", got, err)
 		}

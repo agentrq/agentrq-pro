@@ -157,5 +157,5 @@ func ImpactToView(i entity.Impact) view.ImpactResponse { return view.ImpactRespo
 
 // PreviewToView is the answer that says what a number of days would delete.
 func PreviewToView(p entity.Preview) view.PreviewResponse {
-	return view.PreviewResponse{Shorter: p.Shorter, Tasks: p.Tasks, All: p.All, PlansAway: p.PlansAway}
+	return view.PreviewResponse{Shorter: p.Shorter, Days: p.Days, Tasks: p.Tasks, All: p.All, PlansAway: p.PlansAway}
 }

@@ -42,8 +42,8 @@
               <p class="text-xs/5 text-quiet text-pretty">{{ answer.undecided === 1 ? 'It was' : 'They were' }} here before plans were turned on. Everything works for {{ answer.undecided === 1 ? 'it' : 'them' }} until you decide.</p>
             </div>
             <div class="grid sm:flex gap-2 shrink-0">
-              <button type="button" data-test="plans-none" :class="SECONDARY_BUTTON" @click="deciding = 'none'">Give no plan</button>
-              <button type="button" data-test="plans-free" :class="SECONDARY_BUTTON" @click="deciding = 'free'">Give Free</button>
+              <button type="button" data-test="plans-none" :disabled="busy" :class="SECONDARY_BUTTON" @click="deciding = 'none'">Give no plan</button>
+              <button type="button" data-test="plans-free" :disabled="busy" :class="SECONDARY_BUTTON" @click="askFree">Give Free</button>
             </div>
           </section>
 
@@ -155,17 +155,19 @@ function copy(form) {
   open('new')
 }
 
+/** The Limits add-on's answer. Off, it has none: a plan has no limits then. */
+const fetchLimits = () => fetchDefaults().catch((e) => {
+  if (e.status !== 404) throw e
+  return { off: true }
+})
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
     const plans = await read(() => fetchPlans())
     if (!plans) return signedOut()
-    // Off, it answers nothing: a plan has no limits then.
-    const own = await read(() => fetchDefaults().catch((e) => {
-      if (e.status !== 404) throw e
-      return { off: true }
-    }))
+    const own = await read(fetchLimits)
     if (!own) return signedOut()
     limits.value = own.off ? null : own
     answer.value = plans
@@ -189,6 +191,22 @@ async function saved(p) {
   copied.value = null
   await router.replace({ query: { plan: p.id } })
   load()
+}
+
+/** Asks whether those without a decision get Free. What it deletes is said by the limits of now: another admin may have changed them. */
+async function askFree() {
+  busy.value = true
+  try {
+    const own = await fetchLimits()
+    if (!own) return signedOut()
+    limits.value = own.off ? null : own
+    // Not where they went on to a plan meanwhile.
+    if (!route.query.plan) deciding.value = 'free'
+  } catch {
+    notifyError('Nothing was changed: what Free deletes could not be read. Try again.')
+  } finally {
+    busy.value = false
+  }
 }
 
 function give() {

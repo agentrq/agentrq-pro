@@ -302,20 +302,19 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 }
 
 // nextReading is when Stripe is asked again after a reading at the time at: a
-// day later, or right after the checkout that is open can no longer be paid,
-// for who pays there and does not come back. So it is while a change waits for
-// its payment.
+// day later, or right after what changes by itself: an end, a planned change, a
+// checkout that can no longer be paid, for who pays there and does not come
+// back, and a change being made, for one that cannot be read when it is. While a
+// change waits for its payment, or what was to come is late, it is asked soon.
 func nextReading(s entity.Subscription, at time.Time) time.Time {
 	next := at.Add(nightly)
-	if s.PendingUntil.After(at) {
+	if s.PendingUntil.After(at) || cameSince(s, at) {
 		next = at.Add(soon)
 	}
-	// A planned change comes by itself.
-	if made := s.Next.From.Add(time.Minute); made.After(at) && made.Before(next) {
-		next = made
-	}
-	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
-		return after
+	for _, comes := range []time.Time{s.Next.From, s.EndsAt, s.PayableUntil, s.ChangingUntil} {
+		if after := comes.Add(time.Minute); after.After(at) && after.Before(next) {
+			next = after
+		}
 	}
 	return next
 }

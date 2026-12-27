@@ -43,8 +43,10 @@ type Kind struct {
 // counted. While the plans are away nothing goes, and nothing is counted.
 type Preview struct {
 	Shorter bool
-	Tasks   int64
-	All     bool
+	// Days is the number of days itself: a plan may follow the system default.
+	Days  int64
+	Tasks int64
+	All   bool
 	// PlansAway is as in Limits.
 	PlansAway bool
 }

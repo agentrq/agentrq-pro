@@ -28,7 +28,7 @@ const put = (changes) => ({ method: 'PUT', headers: { 'Content-Type': 'applicati
 
 export const fetchDefaults = () => ask('/defaults', undefined, 'Failed to load the limits')
 
-// What a number of days would delete now: { shorter, tasks, all }. Nothing
+// What a number of days would delete now: { shorter, days, tasks, all }. Nothing
 // unless it is shorter than the time now, else that many finished tasks, or
 // more unless all were counted. It changes nothing.
 export const previewDefault = (kind, value) => ask(`/defaults/${kind}/preview?value=${value}`, undefined, UNCOUNTED)

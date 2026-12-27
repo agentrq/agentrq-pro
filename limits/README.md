@@ -63,7 +63,7 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 | `PUT /admin/v1/addons/limits/defaults` with `{"changes": [{"kind": "machines", "value": "3", "was": "unlimited"}]}` | Sets several, all or none. Answers 409 where a limit is no longer what `was` says, and names those in `kinds`. The page saves this way. |
 | `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one, whatever it is now. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
-| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. With `plansAway` nothing was counted, as nothing is deleted now (see below). |
+| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `days` is the time it counted with. `all` is false when there are more than it could count in 5 seconds. With `plansAway` nothing was counted, as nothing is deleted now (see below). |
 
 ## With plans
 

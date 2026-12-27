@@ -404,9 +404,9 @@ func TestPreview(t *testing.T) {
 		want  entity.Preview
 		err   error
 	}{
-		{"data", 90, now, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil}, {"data", 90, model.Unlimited, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
-		{"data", entity.MaxValue, 0, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
-		{"data", 90, now, errSlow, entity.Preview{Shorter: true, Tasks: 3}, nil}, {"data", 90, now, down, entity.Preview{Shorter: true, Tasks: 3}, down},
+		{"data", 90, now, nil, entity.Preview{Shorter: true, Days: 90, Tasks: 4, All: true}, nil}, {"data", 90, model.Unlimited, nil, entity.Preview{Shorter: true, Days: 90, Tasks: 4, All: true}, nil},
+		{"data", entity.MaxValue, 0, nil, entity.Preview{Shorter: true, Days: int64(entity.MaxValue), Tasks: 4, All: true}, nil},
+		{"data", 90, now, errSlow, entity.Preview{Shorter: true, Days: 90, Tasks: 3}, nil}, {"data", 90, now, down, entity.Preview{Shorter: true, Days: 90, Tasks: 3}, down},
 		{"data", now, now, down, entity.Preview{}, nil}, {"data", 366, now, down, entity.Preview{}, nil}, {"data", entity.Unlimited, now, nil, entity.Preview{}, nil},
 		{"data", 0, now, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, now, nil, entity.Preview{}, ErrValue}, {"agents", 3, now, nil, entity.Preview{}, ErrNoKind}, {"data", entity.Default, now, nil, entity.Preview{}, ErrDefault},
 	} {
@@ -425,7 +425,7 @@ func TestPreview(t *testing.T) {
 	// it is counted too, longer or not.
 	o := newOld()
 	o.rows = []model.Limit{{Kind: "data", Value: 3, UpdatedAt: at.Add(time.Second - day)}}
-	if got, err := o.data().Preview(ctx, 0, "data", 30); err != nil || got != (entity.Preview{Shorter: true, Tasks: 4, All: true}) {
+	if got, err := o.data().Preview(ctx, 0, "data", 30); err != nil || got != (entity.Preview{Shorter: true, Days: 30, Tasks: 4, All: true}) {
 		t.Errorf("30 days instead of a slip: %+v, %v", got, err)
 	}
 	o = newOld()
@@ -489,7 +489,7 @@ func TestPlansThatNobodyKnows(t *testing.T) {
 				t.Errorf("away: %v, left %v, due %s", err, o.tasks, o.next)
 			}
 		}
-		if got, err := d.Preview(ctx, 0, "data", 3); err != nil || got != (entity.Preview{Shorter: true, PlansAway: true}) {
+		if got, err := d.Preview(ctx, 0, "data", 3); err != nil || got != (entity.Preview{Shorter: true, Days: 3, PlansAway: true}) {
 			t.Errorf("a shorter time: %+v, %v", got, err)
 		}
 		if got, err := d.Preview(ctx, 0, "data", 60); err != nil || got != (entity.Preview{}) {
@@ -558,7 +558,8 @@ func TestPreviewOfAPlan(t *testing.T) {
 	} {
 		o := newOld()
 		o.rows, o.plans = limitsOf(c.days), c.plans
-		want := entity.Preview{Shorter: true, Tasks: c.want, All: true}
+		// Each is 30 days, typed or the system default.
+		want := entity.Preview{Shorter: true, Days: 30, Tasks: c.want, All: true}
 		if c.want < 0 {
 			want = entity.Preview{}
 		}
