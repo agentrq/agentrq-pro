@@ -22,7 +22,7 @@
   limits under it, as a smallint, where 0 is no plan's. So a deleted plan's row
   stays, as `PlanDeleted`.
 - **A product's id is ours, stored before Stripe is asked** (`products`), and a
-  price's lookup key is made of it, the period and the amount. That is what
+  price's lookup key is made of it, the period and the amounts. That is what
   makes a save that broke off safe to do again. Do not send an idempotency key
   of ours instead: Stripe forgets it after a day, and until then repeats its
   first answer, also when that was an error.
@@ -37,6 +37,10 @@
 - **A price in the table is never changed**: a new amount is a new row, as who
   bought at the old one is recognized by it. Of two for the same the one offered
   last (`offered_at`) is sold.
+- **A person's price says what an extra agent cost with it** (`AgentAmount`),
+  so another price of the agents makes another price for people too. That is how
+  who subscribed before gets the first extra agent at their old price
+  (`BoughtAt`), however the plan came to them: later, or after a payment.
 - **A save asks Stripe for every price of the plan, and compares it** (`fits`):
   a lookup key can be moved to another price in the dashboard, and an archived
   price keeps it. Do not trust the key, or our row, for what is charged.

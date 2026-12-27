@@ -108,6 +108,17 @@ const at = () => router.currentRoute.value.fullPath
 const errorAt = (name) => field(name).getAttribute('aria-invalid')
 
 describe('the list', () => {
+  it('says when Free ends', async () => {
+    server.plans = [{ ...FREE, organizations: 5 }, PRO]
+    await open()
+    expect(one('plan-ends')).toBeUndefined()
+    Object.assign(server, { freeEndsAt: '2027-02-10T12:00:00Z', freeEnding: 2 })
+    app.unmount()
+    page.remove()
+    await open()
+    expect([text('plan-ends'), text('plans-list').match(/Ends on/g).length]).toEqual(['Ends on Feb 10, 2027 for 2 organizations.', 1])
+  })
+
   it('has every plan with its state, prices and organizations', async () => {
     server.plans = [FREE, PRO, { ...PRO, id: 3, name: 'Old', description: '', state: 'offSale', organizations: 1, missing: true }]
     await open()

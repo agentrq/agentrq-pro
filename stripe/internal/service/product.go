@@ -63,6 +63,9 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 	// what it said first, for a day, also when that was an error of its own.
 	// The library makes one for each call, for its own retries.
 	key := fmt.Sprintf("%s_%s_%d", p.ProductID, interval, p.Amount)
+	if p.AgentAmount > 0 {
+		key += fmt.Sprintf("_%d", p.AgentAmount)
+	}
 	held, err := s.priceByKey(ctx, key)
 	if err != nil {
 		return "", err

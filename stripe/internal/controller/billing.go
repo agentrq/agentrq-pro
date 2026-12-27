@@ -93,7 +93,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	prices := mapper.PricesToEntity(rows)
 	out.Period, out.SeatAmount, out.NextPeriod = prices[out.PriceID].Period, prices[out.PriceID].Amount, prices[out.Next.PriceID].Period
 	if out.AgentAmount = prices[out.AgentPriceID].Amount; out.AgentAmount == 0 {
-		out.AgentAmount = out.Plan.Price(entity.ItemAgent, out.Period)
+		out.AgentAmount = out.Plan.BoughtAt(prices[out.PriceID]).Price(entity.ItemAgent, out.Period)
 	}
 	out.Allowed = map[int16]map[string]int64{}
 	for _, p := range append([]entity.Plan{out.Plan, out.NextPlan}, out.Offers...) {
@@ -281,7 +281,7 @@ func (c *controller) madePrice(ctx context.Context, p entity.Plan, item entity.I
 	// The one that was offered last comes first.
 	for _, row := range rows {
 		price := mapper.PriceToEntity(row)
-		if price.Item == item && price.Period == period && price.Amount == p.Price(item, period) {
+		if price.ID = ""; price == priceOf(p, item, period) {
 			return row.ID, nil
 		}
 	}

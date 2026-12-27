@@ -81,8 +81,9 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 	}
 	ch.Seats = max(ch.Seats, people)
 
-	// Who stays on a plan goes on at the price they have, on sale or not.
-	is, seat, agent, keeps := was, s.PriceID, s.AgentPriceID, s.ExtraAgents
+	// Who stays on a plan goes on at the price they have, on sale or not, also
+	// for the first extra agent.
+	is, seat, agent, keeps := was.BoughtAt(prices[s.PriceID]), s.PriceID, s.AgentPriceID, s.ExtraAgents
 	if stays := ch.PlanID == s.PlanID && ch.Period == period; !stays {
 		agent, keeps = "", 0
 		if is, seat, err = c.offer(ctx, entity.Order{PlanID: ch.PlanID, Period: ch.Period}); err != nil {

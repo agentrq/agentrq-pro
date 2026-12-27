@@ -83,6 +83,9 @@ type Price struct {
 	Yearly    bool
 	// Amount is in cents of a US dollar.
 	Amount int64
+	// AgentAmount is what an extra agent costs who buys at this price; 0 for
+	// none. It makes this another price, and nobody pays it.
+	AgentAmount int64
 }
 
 // Customer is an organization, as Stripe is told of it.

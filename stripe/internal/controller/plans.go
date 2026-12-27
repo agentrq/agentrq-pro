@@ -62,7 +62,15 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
+	ends, err := c.Repository.ListFreeEndings(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
 	out, on := entity.Plans{Undecided: undecided, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
+	// The first date comes first.
+	if _, dates := mapper.FreeEndingsToEntity(ends); len(dates) > 0 {
+		out.FreeEnds = dates[0]
+	}
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)
 		if p.State == entity.PlanDeleted {
@@ -383,12 +391,21 @@ func (c *controller) prices(ctx context.Context, p entity.Plan, products map[ent
 func wanted(p entity.Plan) (out []entity.Price) {
 	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
 		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
-			if amount := p.Price(item, period); amount > 0 {
-				out = append(out, entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: amount})
+			if price := priceOf(p, item, period); price.Amount > 0 {
+				out = append(out, price)
 			}
 		}
 	}
 	return out
+}
+
+// priceOf is what item costs for period with p now, without its id.
+func priceOf(p entity.Plan, item entity.Item, period entity.Period) entity.Price {
+	price := entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: p.Price(item, period)}
+	if item == entity.ItemSeat {
+		price.AgentAmount = p.Price(entity.ItemAgent, period)
+	}
+	return price
 }
 
 // unmade are the prices of p that were never made in the account in Stripe.

@@ -154,13 +154,14 @@ export function nextSays({ from, plan, period, extraAgents }) {
 export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, planId: b.next.plan.id, period: b.next.period, seats: b.next.seats, extraAgents: b.next.extraAgents })
 
 /** The most extra agents with a plan in a period: none where they allow nothing more. */
-export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) && !endless(plan) ? Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats : 0)
+export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? room(plan, seats) : 0)
+const room = (plan, seats) => (endless(plan) ? 0 : Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats)
 
 /** The change to another plan or period: the extra agents come along as far as it sells them. */
 export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, everybody(b))) })
 
-/** The most they can have now. Who has more than the plan allows by now keeps them. */
-export const mostNow = (b) => Math.max(mostExtra(b.plan, b.period, everybody(b)), b.extraAgents)
+/** The most they can have now, at the price that is theirs. Who has more than the plan allows by now keeps them. */
+export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, everybody(b)) : 0, b.extraAgents)
 
 // A change pays for everybody there is by then.
 const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])

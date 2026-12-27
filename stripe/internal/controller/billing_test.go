@@ -185,7 +185,7 @@ func TestAnotherAmount(t *testing.T) {
 	}
 	// So it is with two that cost the same.
 	must(t, w.db.Exec("UPDATE addon_stripe_prices SET offered_at = ? WHERE amount = 2000 AND item = ? AND period = ?", now.Add(-time.Hour), model.ItemSeat, model.PeriodMonth).Error,
-		w.db.Create(&model.Price{ID: "price_moved", StripeAccount: w.Service.Account(), PlanID: entity.PlanPro, Item: model.ItemSeat, Period: model.PeriodMonth, Amount: 2000, OfferedAt: now}).Error)
+		w.db.Create(&model.Price{ID: "price_moved", StripeAccount: w.Service.Account(), PlanID: entity.PlanPro, Item: model.ItemSeat, Period: model.PeriodMonth, Amount: 2000, AgentAmount: 100, OfferedAt: now}).Error)
 	for range 5 {
 		if c := w.buy(t, monthly); c.Price != "price_moved" {
 			t.Errorf("sold at %s", c.Price)

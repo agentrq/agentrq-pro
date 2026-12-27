@@ -123,6 +123,9 @@ describe('a change', () => {
     const grown = { ...active, people: 3, plan: { ...pro, agentsMost: 12 } }
     expect(changeTo(grown, { ...pro, id: 3, agentsMost: 11 }, 'month').extraAgents).toBe(3)
     expect([mostNow(grown), mostNow({ ...grown, people: 1 }), mostNow({ ...grown, seats: 4 })]).toEqual([6, 5, 8])
+    // At the price that is theirs, also where the plan sells none any more.
+    const older = { ...grown, extraAgents: 0, plan: { ...grown.plan, agentMonth: 0 } }
+    expect([mostNow(older), mostNow({ ...older, agentAmount: 0 })]).toEqual([6, 0])
   })
   it('takes no extra agents to a plan without a limit, and sells none there', () => {
     for (const limits of [{ agents: 'unlimited' }, undefined]) {

@@ -20,10 +20,10 @@
         <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
         <SettingRow v-if="was.id" id="plan-position" label="Place" help="Plans with a lower number come first." :error="errors.position"><template #default="f"><NumberField :id="f.id" v-model="form.position" placeholder="First" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('position')" /></template></SettingRow>
       </SettingsCategory>
-      <SettingsCategory v-if="sold" title="Price per person" :help="`Without tax.${priced ? ` ${priced}` : ''}`">
+      <SettingsCategory v-if="sold" title="Price per person" :help="`Without tax. ${priced('seat')}`.trim()">
         <SettingRow v-for="p in SEATS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
       </SettingsCategory>
-      <SettingsCategory title="Active agents">
+      <SettingsCategory title="Active agents" :help="priced('agent')">
         <SettingRow id="plan-agentsIncluded" label="Included" help="Per person. Empty is the system default from the Limits page." :error="errors.agentsIncluded"><template #default="f"><NumberField :id="f.id" v-model="form.agentsIncluded" unit="agents" placeholder="Default" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsIncluded')" /></template></SettingRow>
         <template v-if="sold">
           <SettingRow v-for="p in AGENTS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
@@ -115,7 +115,7 @@ const read = computed(() => fromForm(form, kinds))
 // Read back as a form is, so that opening a plan changes nothing of it.
 const stored = computed(() => fromForm(wasForm.value, kinds).plan)
 const changed = () => !was.value.id || was.value.missing || planChanged(read.value.plan, stored.value)
-const priced = computed(() => newPrice(read.value.plan, was.value))
+const priced = (item) => newPrice(read.value.plan, was.value, item)
 const differs = computed(() => changed() || Object.keys(read.value.errors).length > 0 || limitChanges(form, wasForm.value, kinds).length > 0)
 
 const LABELS = { name: 'Name', description: 'Description', state: 'Sale', trialDays: 'Trial', position: 'Place', agentsIncluded: 'Included', agentsMost: 'Most', ...Object.fromEntries([...SEATS, ...AGENTS].map((p) => [p.field, p.label])), ...Object.fromEntries(kinds.map((k) => [`limit-${k.key}`, k.label])) }

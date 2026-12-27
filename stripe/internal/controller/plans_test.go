@@ -536,6 +536,28 @@ func TestPlanOfAnotherAccount(t *testing.T) {
 	}
 }
 
+// The list says the first date on which Free ends.
+func TestPlansSayWhenFreeEnds(t *testing.T) {
+	w := planned(t)
+	ends := func() entity.FreeEnding {
+		plans, err := w.Plans(ctx)
+		must(t, err)
+		return plans.FreeEnds
+	}
+	free := func(id int64, at *time.Time) model.Subscription {
+		return model.Subscription{OrganizationID: id, Status: model.StatusFree, PlanID: entity.PlanFree, FreeEndsAt: at, FreeTold: model.ToldFirst}
+	}
+	must(t, w.db.Create(&[]model.Subscription{free(1, nil)}).Error)
+	if got := ends(); got != (entity.FreeEnding{}) {
+		t.Errorf("no date is set, and it says %+v", got)
+	}
+	first, later := now.AddDate(0, 0, 10), now.AddDate(0, 0, 20)
+	must(t, w.db.Create(&[]model.Subscription{free(2, &later), free(3, &first), free(4, &first)}).Error)
+	if got := ends(); !got.EndsAt.Equal(first) || got.Organizations != 2 {
+		t.Errorf("it says %+v", got)
+	}
+}
+
 func TestPlansWithoutTheDatabase(t *testing.T) {
 	list := func(w *world) error { _, err := w.Plans(ctx); return err }
 	create := func(w *world) error { return w.CreatePlan(ctx, entity.Plan{Name: "Team"}) }
@@ -553,7 +575,7 @@ func TestPlansWithoutTheDatabase(t *testing.T) {
 			return w.warnOfMissing(ctx)
 		}},
 		{"HoldPlan", 0, create}, {"HoldPlan", 0, save}, {"HoldPlan", 0, remove},
-		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list}, {"CountOfUnknownPrice", 0, list},
+		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list}, {"CountOfUnknownPrice", 0, list}, {"ListFreeEndings", 0, list},
 		{"ListPlans", 0, create}, {"LastPlanID", 0, create}, {"CreatePlan Team", 0, create},
 		{"GetPlan", 0, save}, {"ListPlans", 0, save}, {"ListPlans", 1, save}, {"CreateProducts", 0, save}, {"ListProducts", 0, save},
 		{"SavePrice", 0, save},

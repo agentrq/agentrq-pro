@@ -87,6 +87,19 @@ func (p Plan) Price(item Item, period Period) int64 {
 	return p.AgentYear
 }
 
+// BoughtAt is p as who pays seat for a person has it: with extra agents at the
+// price that they had then, if there was one.
+func (p Plan) BoughtAt(seat Price) Plan {
+	switch {
+	case seat.AgentAmount == 0:
+	case seat.Period == PeriodMonth:
+		p.AgentMonth = seat.AgentAmount
+	default:
+		p.AgentYear = seat.AgentAmount
+	}
+	return p
+}
+
 // Plans are what an admin sees of them.
 type Plans struct {
 	Plans []PlanInUse
@@ -94,6 +107,9 @@ type Plans struct {
 	Undecided int64
 	// UnknownPrice is how many pay a price that is not known here.
 	UnknownPrice int64
+	// FreeEnds is the first date on which the Free plan of organizations ends;
+	// zero for none.
+	FreeEnds FreeEnding
 }
 
 // PlanInUse is a plan with how many organizations are on it.
@@ -141,6 +157,9 @@ type Price struct {
 	Period Period
 	// Amount is in cents.
 	Amount int64
+	// AgentAmount is, for a person's price, what an extra agent cost with it;
+	// 0 for none.
+	AgentAmount int64
 }
 
 // WrongError is a field of a plan that cannot be saved so.

@@ -274,11 +274,11 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 // own sender knows no limit. A server that stops waits a moment, as the email
 // is most likely on its way.
 func (c *controller) send(ctx context.Context, userID int64, subject, body string) error {
-	sent := make(chan error, 1)
+	sent, email := make(chan error, 1), c.Email
+	mail, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.mailTime)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.mailTime)
 		defer cancel()
-		sent <- c.Email(ctx, userID, subject, body)
+		sent <- email(mail, userID, subject, body)
 	}()
 	limit := time.NewTimer(c.mailTime)
 	defer limit.Stop()

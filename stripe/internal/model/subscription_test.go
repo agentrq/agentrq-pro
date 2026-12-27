@@ -49,6 +49,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_prices.id":                       "Stripe's",
 			"addon_stripe_prices.plan_id":                  "a plan",
 			"addon_stripe_prices.amount":                   "a price",
+			"addon_stripe_prices.agent_amount":             "a price",
 		},
 	}) {
 		t.Error(problem)

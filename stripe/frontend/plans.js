@@ -130,9 +130,16 @@ export function keepsLess(form, kind, limits, plans) {
 /** A plan's prices in the list. */
 export const prices = (p) => [p.seatMonth && `${money(p.seatMonth)} a month`, p.seatYear && `${money(p.seatYear)} a year`].filter(Boolean).join(', ') || 'No price'
 
-/** Who pays which price once one is another, '' while none is or nobody pays one. */
-export function newPrice(plan, before) {
+/** When Free ends, as the list says it: the first date, and for how many unless it is for all. '' for no date. */
+export function freeEnds({ freeEndsAt, freeEnding }, free) {
+  if (!freeEndsAt) return ''
+  const date = new Date(freeEndsAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  return `Ends on ${date}${freeEnding < free.organizations ? ` for ${plural(freeEnding, 'organization')}` : ''}.`
+}
+
+/** Who pays which price once one of `item`, 'seat' or 'agent', is another; '' while none is or nobody pays one. */
+export function newPrice(plan, before, item) {
   const n = before.organizations
-  if (!n || !PRICES.some((f) => plan[f] !== before[f])) return ''
+  if (!n || !PRICES.some((f) => f.startsWith(item) && before[f] && plan[f] !== before[f])) return ''
   return `A new price is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price.`
 }

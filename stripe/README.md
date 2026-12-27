@@ -38,7 +38,7 @@ go run ./scripts/stripe-setup -server https://agentrq.example.com -secret-file ~
 
 You need not make anything else in Stripe. The server makes the products and prices when a plan goes on sale, and the settings of Stripe's own pages when they are first needed.
 
-**Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once.
+**Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
 ## Who has which plan
 
@@ -70,7 +70,7 @@ An admin makes the plans on the **Plans** page, and the add-on makes them in Str
 | On sale | Whoever subscribes. Saving it makes its product and its prices in Stripe. |
 | Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
 
-- **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
+- **A new price is for new customers.** Stripe cannot change a price, so a new one is made. Who subscribed before goes on paying theirs, for more people and for extra agents too, also for the first of those. Another plan, or the other period, is bought at its price of today.
 - **Lowering a limit asks first** when organizations are on the plan: how many they are, and how many of them have more. **Copy plan instead** makes a new draft with the new numbers, so that the old plan can go off sale and its customers keep what they have.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
 - **A plan can be deleted** as long as no organization has it, had it last, or has Stripe's page open to buy it, which is an hour at most. Take it off sale otherwise. Free cannot be deleted. The request names the plan's revision (`DELETE …/plans/{id}?revision=N`), so a plan that another admin saved meanwhile stays.
@@ -92,7 +92,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **More counts at once**: a bigger plan, more agents, or by the year instead of by the month. Stripe charges the rest of the paid period, and the price is shown before with the tax. If it is another one by the time somebody confirms, nothing is charged and it is shown again. If the payment does not go through, nothing changes, until it is paid on Stripe's page within a day or taken back.
 - **Less counts from the next payment on**, as it is paid for until then: a smaller plan, fewer agents, or by the month instead of by the year. Until then it can be taken back. One change can wait at a time.
 - **In a trial every change counts at once** and costs nothing.
-- **Who stays on a plan keeps their price**, also when they buy more agents.
+- **Who stays on a plan keeps their price**, also when they buy more agents, or their first ones.
 - **The card, the invoices and cancelling** are on Stripe's customer portal. Another card is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
 - **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
 

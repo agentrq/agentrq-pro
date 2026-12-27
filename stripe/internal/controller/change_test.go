@@ -191,11 +191,60 @@ func TestAnOldPriceStays(t *testing.T) {
 	if q, b := w.make(t, pro(3)); q.Due != 200 || b.SeatAmount != 2000 || w.held().Price != was.Price || w.held().AgentsAt != was.AgentsAt {
 		t.Errorf("%+v, %+v", q, b)
 	}
-	// Agents that were never bought, of a plan that is not on sale and has none
-	// at the price of today in Stripe.
+	// So do the first agents, also where the plan sells none any more.
+	for _, amount := range []int64{900, 0} {
+		w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.AgentsAt = 0, "" })
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = amount }))
+		b, err := w.RefreshBilling(ctx, ada)
+		must(t, err)
+		if b.AgentAmount != 100 || b.ExtraAgents != 0 {
+			t.Errorf("the page says %d for one more, with %d", b.AgentAmount, b.ExtraAgents)
+		}
+		if q, b := w.make(t, pro(3)); q.Due != 300 || b.AgentAmount != 100 || w.held().AgentsAt != was.AgentsAt {
+			t.Errorf("the first agents: %+v, %+v", q, b)
+		}
+	}
+	// Another period is bought as everybody buys it.
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentYear, p.State = 7700, entity.PlanOnSale }))
+	if _, b := w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodYear, ExtraAgents: 3}); b.AgentAmount != 7700 || b.SeatAmount != 20000 {
+		t.Errorf("by the year: %+v", b)
+	}
+}
+
+// A change that waits comes with the agents' price of the day it was made, and
+// not of the day it counts from.
+func TestAnOldPriceComesLater(t *testing.T) {
+	w := subscribed(t, entity.PeriodYear)
+	w.make(t, pro(0))
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth, p.AgentMonth = 2500, 200 }))
+	next := w.shownWaiting().Next
+	var price model.Price
+	must(t, w.db.Take(&price, "id = (?)", w.db.Model(&model.Subscription{}).Select("next_price_id").Where("organization_id = 1")).Error)
+	w.hold(t, func(s *stripetest.Subscription) { s.Price, s.Schedule = price.ID, "" })
+	if _, b := w.make(t, pro(2)); next.PlanID != entity.PlanPro || b.SeatAmount != 2000 || b.AgentAmount != 100 || b.Period != entity.PeriodMonth {
+		t.Errorf("%+v, after %+v", b, next)
+	}
+}
+
+// Who bought while there were no extra agents to buy has no old price for them.
+func TestAgentsThatWereNotSoldThen(t *testing.T) {
+	w := selling(t)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 0 }))
+	w.pay(t, w.buy(t, monthly))
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "active" })
+	var wrong entity.WrongError
+	if _, err := w.Quote(ctx, ada, pro(1)); !errors.As(err, &wrong) || wrong.Field != "extraAgents" {
+		t.Errorf("none for sale: %v", err)
+	}
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 300 }))
+	if _, b := w.make(t, pro(1)); b.AgentAmount != 300 {
+		t.Errorf("%+v", b)
+	}
+	// Not on sale, and with no price in Stripe that they could be bought at.
 	w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.AgentsAt = 0, "" })
-	if _, err := w.Quote(ctx, ada, pro(3)); !errors.Is(err, entity.ErrNotOffered) {
-		t.Errorf("agents: %v", err)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth, p.State = 400, entity.PlanOffSale }))
+	if _, err := w.Quote(ctx, ada, pro(1)); !errors.Is(err, entity.ErrNotOffered) {
+		t.Errorf("not on sale: %v", err)
 	}
 }
 
