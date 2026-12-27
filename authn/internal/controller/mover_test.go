@@ -29,6 +29,7 @@ type shelf struct {
 	root          bool // the server keeps when root was made
 	uses          []string
 	views         []model.View
+	breaking      bool // the database can leave a view broken
 	// broken are the views that cannot be read now, and breaks those that
 	// cannot once a table is dropped.
 	broken, breaks []string
@@ -191,8 +192,8 @@ func (s *shelf) ListUses(context.Context, string) ([]string, error) {
 	return slices.Clone(s.uses), s.call("ListUses")
 }
 
-func (s *shelf) ListViews(context.Context, string) ([]model.View, error) {
-	return slices.Clone(s.views), s.call("ListViews")
+func (s *shelf) ListViews(context.Context, string) ([]model.View, bool, error) {
+	return slices.Clone(s.views), s.breaking, s.call("ListViews")
 }
 
 func (s *shelf) ViewReadable(_ context.Context, name string) bool {
@@ -413,6 +414,21 @@ func TestHaveMoved(t *testing.T) {
 	} {
 		if got, err := NewMover(c.s()).HaveMoved(); got != c.want || !errors.Is(err, c.err) || c.err == nil && err != nil {
 			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
+// What already stops a move has the table dropped, to be undone, only where
+// that names the views it breaks too.
+func TestMoveTriesTheDrop(t *testing.T) {
+	for _, breaks := range []bool{true, false} {
+		s := old()
+		s.uses, s.breaking = []string{"trigger audit"}, breaks
+		if _, err := NewMover(s).TakeUnless(nil); !errors.Is(err, repository.ErrInUse) {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(s.calls, "DropTable"); got != breaks {
+			t.Errorf("breaks %v: asked %q", breaks, s.calls)
 		}
 	}
 }

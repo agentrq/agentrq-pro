@@ -64,6 +64,7 @@ func TestHoldingTheTablesOnPostgres(t *testing.T) {
 		"the add-on's alone, kept": {false, nil, held, ErrHeld, "LOCK TABLE", model.AccountsTable + " IN"},
 		"another refusal":          {true, nil, down, down, "LOCK TABLE", addon.AccountsTable},
 		"the wait can't be set":    {true, down, nil, down, "lock_timeout", ""},
+		"held":                     {true, nil, nil, nil, "LOCK TABLE", model.AccountsTable + ", " + addon.AccountsTable + " IN"},
 	} {
 		var last string
 		var wait []any
@@ -134,5 +135,17 @@ func TestWhyKept(t *testing.T) {
 	}
 	if err := whyKept(other, "users"); err != other {
 		t.Errorf("anything else: %v", err)
+	}
+}
+
+// Postgres names the views with the rest, and keeps none that is broken: none
+// is asked for.
+func TestNoViewsAskedOfPostgres(t *testing.T) {
+	db := openSaysPostgres(t, func(asked string, _ []any) error {
+		t.Errorf("asked %q", asked)
+		return nil
+	})
+	if views, breaks, err := NewTables(db, nil).ListViews(context.Background(), addon.AccountsTable); len(views) != 0 || breaks || err != nil {
+		t.Errorf("%v, %v, %v", views, breaks, err)
 	}
 }

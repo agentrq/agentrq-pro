@@ -233,7 +233,7 @@ func drop(ctx context.Context, tx repository.Tables, table string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := tx.ListViews(ctx, table)
+	rows, breaks, err := tx.ListViews(ctx, table)
 	if err != nil {
 		return err
 	}
@@ -248,9 +248,9 @@ func drop(ctx context.Context, tx repository.Tables, table string) error {
 		}
 		return true
 	})
-	// Where there are views to try, in any case, to name them too; the caller
-	// undoes it.
-	if len(names) == 0 || len(views) > 0 {
+	// Where a view can be left broken, in any case, to name those that are;
+	// the caller undoes it.
+	if len(names) == 0 || breaks {
 		if err := tx.DropTable(ctx, table); err != nil && len(names) == 0 {
 			return err
 		}

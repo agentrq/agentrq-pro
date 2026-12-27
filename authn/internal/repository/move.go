@@ -86,8 +86,10 @@ type (
 		// ListUses names what of an operator's uses the table.
 		ListUses(ctx context.Context, table string) ([]string, error)
 		// ListViews are the views that ListUses does not name, as the database
-		// does not say which tables they use: none on Postgres.
-		ListViews(ctx context.Context, table string) ([]model.View, error)
+		// does not say which tables they use. breaks is whether it drops a
+		// table a view reads, leaving the view broken, as SQLite does and
+		// Postgres, which names none here, does not.
+		ListViews(ctx context.Context, table string) (views []model.View, breaks bool, err error)
 		// ViewReadable is whether the view works.
 		ViewReadable(ctx context.Context, name string) bool
 		// DropTable never takes anything else with it: ErrNotOwner and ErrInUse
@@ -304,22 +306,22 @@ func (t *tables) ListUses(ctx context.Context, table string) ([]string, error) {
 	return names, nil
 }
 
-func (t *tables) ListViews(ctx context.Context, table string) ([]model.View, error) {
+func (t *tables) ListViews(ctx context.Context, table string) ([]model.View, bool, error) {
 	tx := t.conn(ctx)
 	// Postgres names the views with the rest, and keeps none that is broken.
 	if tx.Name() == "postgres" {
-		return nil, nil
+		return nil, false, nil
 	}
 	var found []used
 	if err := tx.Raw("SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name").Scan(&found).Error; err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	named := namesIn(table)
 	views := make([]model.View, len(found))
 	for i, v := range found {
 		views[i] = model.View{Name: v.Name, Uses: named(v.SQL)}
 	}
-	return views, nil
+	return views, true, nil
 }
 
 func (t *tables) ViewReadable(ctx context.Context, name string) bool {

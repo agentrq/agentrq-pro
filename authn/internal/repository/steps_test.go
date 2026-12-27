@@ -195,12 +195,12 @@ func TestTablesSteps(t *testing.T) {
 		// What uses a table, and what is only near it.
 		must(s.db.Exec("CREATE VIEW people AS SELECT id FROM users").Error)
 		must(s.db.Exec("CREATE VIEW elsewhere AS SELECT 1 AS n").Error)
-		views, err := tables.ListViews(ctx, addon.AccountsTable)
+		views, breaks, err := tables.ListViews(ctx, addon.AccountsTable)
 		must(err)
 		uses, err := tables.ListUses(ctx, addon.AccountsTable)
 		must(err)
 		if s.db.Name() == "sqlite" {
-			if !slices.Equal(views, []model.View{{Name: "elsewhere"}, {Name: "people", Uses: true}}) || len(uses) != 0 {
+			if !breaks || !slices.Equal(views, []model.View{{Name: "elsewhere"}, {Name: "people", Uses: true}}) || len(uses) != 0 {
 				t.Errorf("%v, %v", views, uses)
 			}
 			must(s.db.Exec("CREATE TRIGGER audit AFTER UPDATE ON users BEGIN SELECT 1; END").Error)
@@ -209,7 +209,7 @@ func TestTablesSteps(t *testing.T) {
 				t.Errorf("%v, %v", uses, err)
 			}
 			must(s.db.Exec("DROP TRIGGER audit").Error)
-		} else if len(views) != 0 || !slices.Equal(uses, []string{"view people"}) {
+		} else if breaks || len(views) != 0 || !slices.Equal(uses, []string{"view people"}) {
 			t.Errorf("%v, %v", views, uses)
 		}
 		has(tables.HasView, "people", true)
@@ -243,7 +243,7 @@ func TestStepsNotRead(t *testing.T) {
 		op string
 		do func() error
 	}{
-		"the views": {"row", func() error { _, err := tables.ListViews(ctx, "users"); return err }},
+		"the views": {"row", func() error { _, _, err := tables.ListViews(ctx, "users"); return err }},
 		"the uses":  {"row", func() error { _, err := tables.ListUses(ctx, "users"); return err }},
 	} {
 		stop := s.fail(step.op, 1)
