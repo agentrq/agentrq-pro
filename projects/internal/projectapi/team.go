@@ -5,11 +5,9 @@
 package projectapi
 
 import (
-	"encoding/json"
-
 	"github.com/gofiber/fiber/v3"
 
-	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 )
 
 // registerTeamRoutes adds a team's issue key, which its issues are named
@@ -25,21 +23,19 @@ func (h *handler) getIssueKey() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		key, err := h.projects.IssueKey(ctx, h.sessionUser(c), ids[0])
-		b, _ := json.Marshal(projectview.IssueKeyResponse{IssueKey: key})
-		return b, err
+		return projectmapper.FromIssueKeyEntityToHTTPResponse(key), err
 	})
 }
 
 func (h *handler) setIssueKey() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		var rq projectview.SetIssueKeyRequest
-		if json.Unmarshal(c.Body(), &rq) != nil {
+		asked, ok := projectmapper.FromHTTPRequestToIssueKey(c.Body())
+		if !ok {
 			return nil, errBadRequest
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		key, err := h.projects.SetIssueKey(ctx, h.sessionUser(c), ids[0], rq.IssueKey)
-		b, _ := json.Marshal(projectview.IssueKeyResponse{IssueKey: key})
-		return b, err
+		key, err := h.projects.SetIssueKey(ctx, h.sessionUser(c), ids[0], asked)
+		return projectmapper.FromIssueKeyEntityToHTTPResponse(key), err
 	})
 }

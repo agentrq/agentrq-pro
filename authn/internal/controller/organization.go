@@ -15,7 +15,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
-	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -84,16 +83,16 @@ func NewOrganizations(p OrganizationsParams) Organizations { return &organizatio
 
 // personal is a new Personal organization for the account, which is its
 // admin.
-func (o *organizations) personal(userID int64) model.Personal {
-	return mapper.PersonalToModel(entity.NewPersonal(o.NextID(), userID, time.Now().UTC()))
+func (o *organizations) personal(userID int64) entity.Organization {
+	return entity.NewPersonal(o.NextID(), userID, time.Now().UTC())
 }
 
 func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
-	id, err := o.Repository.PersonalID(ctx, userID)
+	id, err := o.Repository.GetPersonalID(ctx, userID)
 	if !errors.Is(err, repository.ErrNotFound) {
 		return id, err
 	}
-	created, err := o.Repository.CreatePersonal(ctx, o.personal(userID))
+	created, err := CreatePersonal(ctx, o.Repository, o.personal(userID))
 	if errors.Is(err, repository.ErrNotFound) {
 		return 0, ErrNoAccount
 	}
@@ -101,7 +100,7 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 		return 0, err
 	}
 	// Read again: another request may have made it first.
-	if id, err = o.Repository.PersonalID(ctx, userID); err != nil {
+	if id, err = o.Repository.GetPersonalID(ctx, userID); err != nil {
 		return 0, err
 	}
 	if created {
@@ -117,7 +116,11 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 	if err != nil {
 		return entity.Organization{}, err
 	}
-	org, members, err := o.Repository.Organization(ctx, id)
+	org, err := o.Repository.GetOrganization(ctx, id)
+	if err != nil {
+		return entity.Organization{}, err
+	}
+	members, err := o.Repository.ListMembers(ctx, id)
 	if err != nil {
 		return entity.Organization{}, err
 	}
@@ -137,10 +140,10 @@ func (o *organizations) CatchUp(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrReadResets, err)
 	}
-	if err := o.Repository.MoveAccounts(ctx, mapper.ResetsToModel(resets)); err != nil {
+	if err := MoveAccounts(ctx, o.Repository, mapper.ResetsToEntity(resets)); err != nil {
 		return fmt.Errorf("%w: %w", ErrMoveMembers, err)
 	}
-	c, err := o.Repository.CreateMissingPersonal(ctx, o.personal)
+	c, err := CreateMissingPersonal(ctx, o.Repository, o.personal)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPersonal, err)
 	}

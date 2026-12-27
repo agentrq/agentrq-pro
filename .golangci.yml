@@ -36,6 +36,7 @@ linters:
             - "**/limits/internal/entity/**"
             - "**/limits/internal/model/**"
             - "**/limits/internal/view/**"
+            - "**/projects/internal/coremodel/**"
             - "**/projects/internal/projectentity/**"
             - "**/projects/internal/projectview/**"
             - "**/projects/internal/projectmodel/**"
@@ -58,10 +59,16 @@ linters:
             - "**/authn/internal/provider/**"
             - "**/authn/internal/license/**"
             - "**/projects/internal/license/**"
+            - "**/projects/internal/linkclass/**"
+            - "**/projects/internal/msglinks/**"
+            - "**/projects/internal/projectconfig/**"
+            - "**/projects/internal/projectevent/**"
+            - "**/projects/internal/ratelimit/**"
             - "**/teams/internal/license/**"
             - "**/webhook/internal/license/**"
             - "**/webhook/internal/repository/slots/**"
             - "**/internal/people/people.go"
+            - "**/internal/recovered/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro
@@ -76,6 +83,9 @@ linters:
             - "**/authz/internal/handler/**"
             - "**/limits/internal/handler/**"
             - "**/projects/internal/projectapi/**"
+            - "**/projects/internal/projectmcp/**"
+            - "**/projects/internal/teamtools/**"
+            - "**/projects/internal/workspacetools/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
             - "**/webhook/internal/webhookmcp/**"
@@ -116,6 +126,9 @@ linters:
             - "**/authn/internal/controller/**"
             - "**/authz/internal/controller/**"
             - "**/limits/internal/controller/**"
+            - "**/teams/internal/upkeep/**"
+            - "**/teams/teamgit/**"
+            - "**/projects/internal/reach/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -135,6 +148,22 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/limits/internal/view
               desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/teams$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectapi
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
+              desc: "a controller works on entities"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
@@ -152,6 +181,8 @@ linters:
             - "**/authn/internal/mapper/**"
             - "**/authz/internal/mapper/**"
             - "**/limits/internal/mapper/**"
+            - "**/projects/internal/projectmapper/**"
+            - "**/teams/teammapper/**"
             - "**/webhook/internal/mapper/**"
             - "!$test"
           deny:
@@ -166,6 +197,42 @@ linters:
             - pkg: github.com/agentrq/agentrq-pro/limits/internal/controller
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/limits/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/issue$
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/project$
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectrepo
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/coredb
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/issuelink
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/reach
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/upkeep
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/team$
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamgit
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamlive
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamparts
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamrepo
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamskill
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamview
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a mapper calls no other layer"
@@ -184,8 +251,8 @@ linters:
             - "**/projects/internal/issue/**"
             - "**/projects/internal/issuelink/**"
             - "**/projects/internal/project/**"
+            - "**/projects/internal/projectlive/**"
             - "**/teams/team/**"
-            - "**/teams/teamgit/**"
             - "**/teams/teamskill/**"
             - "**/teams/teamview/**"
             - "!$test"
@@ -194,6 +261,12 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
               desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
               desc: "a controller never calls a handler"
             - pkg: github.com/gofiber/fiber
@@ -205,6 +278,7 @@ linters:
             - "**/authn/internal/repository/**"
             - "**/authz/internal/repository/**"
             - "**/limits/internal/repository/**"
+            - "**/projects/internal/coredb/**"
             - "**/projects/internal/projectrepo/**"
             - "**/teams/teamrepo/**"
             - "**/webhook/internal/repository/**"
@@ -254,6 +328,20 @@ linters:
               desc: "a controller maps, before it calls a repository"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
               desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/issuelink
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectlive
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/reach
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/license
+              desc: "a repository never calls a service"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmcp
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a repository never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/teams/team$
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
@@ -264,6 +352,18 @@ linters:
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamview
               desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/upkeep
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamgit
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamlive
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamparts
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teammapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/license
+              desc: "a repository never calls a service"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/entity
@@ -281,12 +381,12 @@ linters:
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         roots:
-          # Not Teams, whose api.go queries, or Projects: both still choose their
-          # license key at the top, older than these rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
             - "**/limits/*.go"
+            - "**/projects/*.go"
+            - "**/teams/*.go"
             - "**/webhook/*.go"
             - "!$test"
           deny:
@@ -308,6 +408,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz|limits|webhook)/[^/]+\.go$
+        path-except: ^(authn|authz|limits|projects|teams|webhook)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go

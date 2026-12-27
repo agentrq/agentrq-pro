@@ -6,12 +6,14 @@ package issue
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 )
 
 // Triggers is what the event consumer and the event's page ask of issues:
@@ -26,6 +28,36 @@ type Triggers interface {
 	// ListEventIssues is the issues an event's triggers created, newest
 	// first, in the teams the user is in.
 	ListEventIssues(ctx context.Context, userID, eventID int64) ([]projectentity.Issue, error)
+}
+
+// TriggerRepository is what checking and firing a trigger read and write.
+type TriggerRepository interface {
+	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	DeleteTrigger(ctx context.Context, triggerID int64) error
+}
+
+// ErrTriggerArchived refuses a trigger into an archived project.
+var ErrTriggerArchived = &projectentity.TeamError{Kind: projectentity.TeamConflict, Message: "the project is archived: unarchive it first"}
+
+// CheckTrigger refuses a trigger into a project its owner may not make issues
+// in: one that is archived, or whose team the owner left.
+func CheckTrigger(ctx context.Context, repo TriggerRepository, userID, projectID int64) error {
+	err := repo.CheckTrigger(ctx, userID, projectID)
+	if errors.Is(err, projectrepo.ErrProjectArchived) {
+		return ErrTriggerArchived
+	}
+	return err
+}
+
+// FireTrigger creates the issue a trigger asks for. A trigger whose project
+// went, or whose owner left the team, since it was checked is deleted: it
+// would fire into nothing from now on.
+func FireTrigger(ctx context.Context, repo TriggerRepository, issues Triggers, req projectentity.TriggeredIssueRequest) error {
+	_, err := issues.CreateTriggeredIssue(ctx, req)
+	if errors.Is(err, projectentity.ErrNotFound) {
+		return repo.DeleteTrigger(ctx, req.EventTriggerID)
+	}
+	return err
 }
 
 // cutDescription keeps a rendered description within an issue's limit,

@@ -259,3 +259,14 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "mail_domain" {
+  description = "Makes an Amazon SES identity for this domain in this region, with DKIM and the MAIL FROM domain bounce.<this domain>. Empty makes none; leave it empty if the identity is there already. The mail server is set on /admin/config (../README.md, \"Email\")."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$", var.mail_domain))
+    error_message = "A domain name, lower case, or empty."
+  }
+}

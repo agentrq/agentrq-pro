@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -47,7 +45,7 @@ func TestAccountsNotRead(t *testing.T) {
 	defer s.fail("query", 1)()
 	_, one := Accounts{}.Get(s.db, 7)
 	_, many := Accounts{}.List(s.db, []int64{7})
-	for _, err := range []error{one, many, CheckNew(s.db, 7)} {
+	for _, err := range []error{one, many} {
 		if !errors.Is(err, errDown) {
 			t.Errorf("not read: %v", err)
 		}
@@ -64,26 +62,6 @@ func TestAccountIDs(t *testing.T) {
 		if !slices.Equal(ids, []int64{1, 7}) {
 			t.Errorf("the accounts are %v", ids)
 		}
-	})
-}
-
-// A sign-up beside the add-on's accounts is refused; root's never.
-func TestCheckNew(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		check := func(when string, id int64, want error) {
-			t.Helper()
-			if err := s.db.Transaction(func(tx *gorm.DB) error { return CheckNew(tx, id) }); !errors.Is(err, want) || want == nil && err != nil {
-				t.Errorf("%s: %v, want %v", when, err, want)
-			}
-		}
-		check("nobody moved", 9, nil)
-		s.addAccount(7, "a", &at)
-		check("one that is there", 7, nil)
-		check("one that is not", 9, ErrAccountsElsewhere)
-		check("root", 1, nil)
-		stop := s.fail("query", 2)
-		check("others not read", 9, errDown)
-		stop()
 	})
 }
 

@@ -337,16 +337,35 @@ func (c *controller) drain(ctx context.Context, webhookID int64) {
 	}
 }
 
-// retry queues a job's next attempt, if it has one left, and otherwise
-// says it was never answered. It reports false when the attempt could not
-// be queued: the job is then kept held, for the next start.
+// retry queues a job's next attempt, which its caller has seen it has. It
+// reports false when the attempt could not be queued: the job is then kept
+// held, for the next start.
 func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 	next := j.attempts + 1
-	if int(next) >= len(tiers) {
-		c.setStatus(ctx, j.id, model.WebhookDeliveryNoAnswer, true)
-		return true
-	}
 	return c.push(ctx, int(next), job{message: j.message, attempts: next, due: at.Add(tiers[next])})
+}
+
+// A delivery that cannot be read is read again 5s later for about the first
+// minute, then every 5 minutes for about an hour, then every 30 minutes.
+const soonReads, laterReads = 12, 12
+
+// unsent queues a job whose delivery could not be read, for the failed-th
+// time in a row: nothing was sent, so it keeps the attempts it has, and is
+// read again for as long as its row is there. Only the first failure is
+// logged. It reports false as retry does.
+func (c *controller) unsent(ctx context.Context, j job, failed int, err error, what string) bool {
+	if failed == 1 {
+		zlog.Error().Err(err).Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read " + what)
+	}
+	c.unread.Store(j.id, failed)
+	tier := 1
+	switch {
+	case failed > soonReads+laterReads:
+		tier = 3
+	case failed > soonReads:
+		tier = 2
+	}
+	return c.push(ctx, tier, job{message: j.message, attempts: j.attempts, due: c.now().Add(tiers[tier])})
 }
 
 // attempt makes one attempt of a delivery, and queues the next if it failed
@@ -354,6 +373,28 @@ func (c *controller) retry(ctx context.Context, j job, at time.Time) bool {
 // held, when its next attempt could not be queued.
 func (c *controller) attempt(ctx context.Context, j job) bool {
 	ctx = context.WithoutCancel(ctx)
+	// Forgotten here, and kept by unsent if a read fails once more.
+	failed := 1
+	if before, ok := c.unread.LoadAndDelete(j.id); ok {
+		failed += before.(int)
+	}
+	// The delivery first: once its row is swept, a job ends here even if its
+	// webhook can never be read.
+	m := j.message
+	if len(m.payload) == 0 {
+		var err error
+		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
+			return c.unsent(ctx, j, failed, err, "a delivery")
+		}
+		if len(m.payload) == 0 {
+			// Done already, or deleted. After failed reads it was never sent.
+			if failed > 1 {
+				zlog.Warn().Int64("deliveryID", j.id).Int64("webhookID", j.webhookID).
+					Msg("[webhook] a delivery that could not be read is gone, never sent: its log entry was removed, or its webhook deleted")
+			}
+			return true
+		}
+	}
 	w, err := c.stored(c.repo.GetWebhookByID(ctx, j.webhookID))
 	if isNotFound(err) {
 		// Deleted, with its log, unless this was logged just behind that.
@@ -361,27 +402,15 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 		return true
 	}
 	if err != nil {
-		zlog.Error().Err(err).Int64("webhookID", j.webhookID).Msg("[webhook] failed to read a webhook")
-		return c.retry(ctx, j, c.now())
+		return c.unsent(ctx, j, failed, err, "a webhook")
 	}
 	if !w.Enabled {
 		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped, true)
 		return true
 	}
-	m := j.message
-	if len(m.payload) == 0 {
-		if m.payload, err = c.repo.WebhookDeliveryPayload(ctx, j.id); err != nil {
-			zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read a delivery")
-			return c.retry(ctx, j, c.now())
-		}
-		if len(m.payload) == 0 {
-			return true // done already, or deleted
-		}
-	}
 	resets, err := c.resets(ctx)
 	if err != nil {
-		zlog.Error().Err(err).Int64("deliveryID", j.id).Msg("[webhook] failed to read the workspace id resets")
-		return c.retry(ctx, j, c.now())
+		return c.unsent(ctx, j, failed, err, "the workspace id resets")
 	}
 	m.payload = withIDsNow(m.payload, w.UserID, resets)
 	at := c.now()

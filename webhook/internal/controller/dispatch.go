@@ -6,10 +6,12 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
@@ -194,10 +196,13 @@ func (c *controller) subscribe(ctx context.Context) error {
 		go func() {
 			defer c.wg.Done()
 			for ev := range events {
-				if err := c.dispatch(ctx, ev); err != nil {
-					zlog.Error().Err(err).Str("event", ev.Type).Int64("workspaceID", ev.WorkspaceID).
-						Msg("[webhook] failed to queue an event")
-				}
+				func() {
+					defer recovered.Log(fmt.Sprintf("webhook: queueing the deliveries of %s in workspace %d", ev.Type, ev.WorkspaceID))
+					if err := c.dispatch(ctx, ev); err != nil {
+						zlog.Error().Err(err).Str("event", ev.Type).Int64("workspaceID", ev.WorkspaceID).
+							Msg("[webhook] failed to queue an event")
+					}
+				}()
 			}
 		}()
 	}

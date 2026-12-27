@@ -7,11 +7,9 @@ package teamrepo
 import (
 	"context"
 	"strings"
-
-	"gorm.io/gorm"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // TeamWorkspaceTexts is a team workspace's mission and self-learning note
@@ -71,68 +69,18 @@ func (r *Repo) GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspa
 	return MemberTeamWorkspace(r.conn(ctx), userID, teamID, teamWorkspaceID)
 }
 
-// SetTeamWorkspaceTexts is a Member, from the team's version, setting a
-// team workspace's mission and self-learning note, and returns the team's
-// new version. With fromWorkspaceID, both are copied from that workspace,
-// which must be shared into the team workspace by a Member, and the texts
-// given are ignored. From a teammate's workspace only a text its share uses
-// is copied, the team's staying as it is otherwise: one kept for its own
-// agent is the teammate's alone. addon.ErrNotFound for a team, team workspace or
-// workspace the member cannot reach, or a teammate's sharing neither.
-func (r *Repo) SetTeamWorkspaceTexts(ctx context.Context, tw teammodel.TeamWorkspace, userID, version, fromWorkspaceID int64, act teammodel.TeamManagementActivity) (teammodel.TeamWorkspace, int64, error) {
-	var out teammodel.TeamWorkspace
-	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		if next, err = ChangeTeam(tx, tw.TeamID, userID, version, act.CreatedAt); err != nil {
-			return err
-		}
-		if out, err = MemberTeamWorkspace(tx, userID, tw.TeamID, tw.ID); err != nil {
-			return err
-		}
-		if fromWorkspaceID != 0 {
-			var from copySource
-			if from, err = sharedInto(tx, tw.ID, fromWorkspaceID); err != nil {
-				return err
-			}
-			mine := from.UserID == userID
-			if !mine && from.OwnMission && from.OwnSelfLearningNote {
-				return addon.ErrNotFound
-			}
-			tw.Mission, tw.SelfLearningLoopNote = out.Mission, out.SelfLearningLoopNote
-			if mine || !from.OwnMission {
-				tw.Mission = from.Description
-			}
-			if mine || !from.OwnSelfLearningNote {
-				tw.SelfLearningLoopNote = from.SelfLearningLoopNote
-			}
-		}
-		out.Mission, out.SelfLearningLoopNote, out.UpdatedAt = tw.Mission, tw.SelfLearningLoopNote, act.CreatedAt
-		if err := tx.Model(&teammodel.TeamWorkspace{}).Where("id = ?", tw.ID).
-			Updates(map[string]any{"mission": out.Mission, "self_learning_loop_note": out.SelfLearningLoopNote, "updated_at": out.UpdatedAt}).Error; err != nil {
-			return err
-		}
-		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = tw.TeamID, userID, teammodel.TeamActivityTeamWorkspaceTexts, nil
-		act.Details = TeamActivityDetails(map[string]string{"name": out.Name})
-		return Record(tx, act)
-	})
-	return out, next, err
+// SaveTeamWorkspaceTexts writes a team workspace's mission and
+// self-learning note.
+func (r *Repo) SaveTeamWorkspaceTexts(ctx context.Context, teamWorkspaceID int64, mission, note string, at time.Time) error {
+	return r.conn(ctx).Model(&teammodel.TeamWorkspace{}).Where("id = ?", teamWorkspaceID).
+		Updates(map[string]any{"mission": mission, "self_learning_loop_note": note, "updated_at": at}).Error
 }
 
-// copySource is a workspace's texts, its owner and whether its share keeps
-// each text for its own agent.
-type copySource struct {
-	Description          string
-	SelfLearningLoopNote string
-	UserID               int64
-	OwnMission           bool
-	OwnSelfLearningNote  bool
-}
-
-// sharedInto is a workspace shared into the team workspace while its owner
-// is in the team and it is not archived; addon.ErrNotFound otherwise.
-func sharedInto(tx *gorm.DB, teamWorkspaceID, workspaceID int64) (copySource, error) {
-	return first[copySource](tx.Model(&workspaceRow{}).
+// SharedTexts are those of a workspace shared into the team workspace while
+// its owner is in the team and it is not archived; addon.ErrNotFound
+// otherwise.
+func (r *Repo) SharedTexts(ctx context.Context, teamWorkspaceID, workspaceID int64) (teammodel.SharedTexts, error) {
+	return first[teammodel.SharedTexts](r.conn(ctx).Model(&workspaceRow{}).
 		Select("COALESCE(workspaces.description, '') AS description, COALESCE(workspaces.self_learning_loop_note, '') AS self_learning_loop_note, "+
 			"workspaces.user_id, sh.own_mission, sh.own_self_learning_note").
 		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.workspace_id = workspaces.id AND sh.team_workspace_id = ?", teamWorkspaceID).

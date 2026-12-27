@@ -19,9 +19,6 @@ change that add-on**.
 
 - A new package is checked only once its path is in a rule of `.golangci.yml`;
   `go test ./internal/layers` fails until it is.
-- Of the top files, only those of `authn`, `authz`, `limits` and `webhook` are
-  checked. Teams and Projects still choose their license key there, and Teams'
-  `api.go` builds queries. Don't copy that.
 - It sees direct imports only, not what a package brings in through another.
 - A repository may take the types of `backend/addon`: the server calls its
   hooks and accounts in its own transaction.
@@ -50,6 +47,12 @@ change that add-on**.
 - **Every signed-in route needs a scope name**:
   `r.Get("/notes", list).Name("note:list")`. The server does not start with a
   route that has none.
+
+## Goroutines
+
+The server recovers no goroutine of an add-on's, so a panic in one ends it.
+New background work defers `internal/recovered.Log`, around each item so the
+next still runs; most older goroutines have none yet.
 
 ## Tests
 

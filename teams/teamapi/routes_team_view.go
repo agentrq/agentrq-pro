@@ -6,13 +6,10 @@ package teamapi
 
 import (
 	"net/url"
-	"strconv"
-	"strings"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammapper"
 )
 
 // registerTeamViewRoutes adds team mode: a team's shared work, read-only,
@@ -50,29 +47,12 @@ func (h *handler) listTeamWorkspaces() fiber.Handler {
 	})
 }
 
-// teamTasksPage is the page a team's task list asks for: 10 tasks unless it
-// says, and never more than 50, as for the account's own list.
-func teamTasksPage(c fiber.Ctx) (limit, offset int) {
-	limit, _ = strconv.Atoi(c.Query("limit"))
-	if limit <= 0 {
-		limit = 10
-	}
-	offset, _ = strconv.Atoi(c.Query("offset"))
-	return min(limit, 50), max(offset, 0)
-}
-
 func (h *handler) listTeamTasks() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		rq := teamentity.ListTeamTasksRequest{UserID: h.userID(c), TeamID: ids[0], Workspace: c.Query("workspace")}
-		if s := c.Query("status"); s != "" {
-			rq.Status = strings.Split(s, ",")
+		rq, ok := teammapper.FromQueryToTeamTasksRequestEntity(c, h.userID(c), ids[0])
+		if !ok {
+			return nil, errBadRequest
 		}
-		if m := c.Query("member"); m != "" {
-			if rq.Member = monoflake.IDFromBase62(m).Int64(); rq.Member == 0 {
-				return nil, errBadRequest
-			}
-		}
-		rq.Limit, rq.Offset = teamTasksPage(c)
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		tasks, err := h.p.View.ListTasks(ctx, rq)
@@ -84,16 +64,9 @@ func (h *handler) listTeamTasks() fiber.Handler {
 // team's workspaces or over the team workspace ?workspace= names.
 func (h *handler) getTeamStats() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		from, _ := strconv.ParseInt(c.Query("from"), 10, 64)
-		to, _ := strconv.ParseInt(c.Query("to"), 10, 64)
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.p.View.GetStats(ctx, teamentity.GetTeamStatsRequest{
-			UserID: h.userID(c), TeamID: ids[0], From: from, To: to,
-			// Copied: the request's buffer is reused once it ends, and the
-			// host may keep what it is given.
-			Workspace: strings.Clone(c.Query("workspace")), Range: strings.Clone(c.Query("range", "7d")),
-		})
+		rs, err := h.p.View.GetStats(ctx, teammapper.FromQueryToTeamStatsRequestEntity(c, h.userID(c), ids[0]))
 		// The body is a workspace's analytics, so the same panels draw both.
 		return rs, err
 	})
@@ -133,16 +106,13 @@ func (h *handler) cloneTeamTask() fiber.Handler {
 		if !ok || body(c, &rq) != nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
-		if workspaceID == 0 {
+		req, ok := teammapper.FromViewToCloneTeamTaskRequestEntity(h.userID(c), ids[0], ids[1], rq.WorkspaceID, rq.Assignee)
+		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		userID := h.userID(c)
-		rs, err := h.p.View.CloneTask(ctx, teamentity.CloneTeamTaskRequest{
-			UserID: userID, TeamID: ids[0], TaskID: ids[1], WorkspaceID: workspaceID, Assignee: rq.Assignee,
-		})
+		rs, err := h.p.View.CloneTask(ctx, req)
 		if err != nil {
 			return teamError(c, err)
 		}
