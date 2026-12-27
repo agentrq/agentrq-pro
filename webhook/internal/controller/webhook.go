@@ -68,11 +68,11 @@ type Controller interface {
 	RotateSecret(ctx context.Context, userID, workspaceID, id int64) (entity.Webhook, error)
 	// Test sends a webhook.tested event, returning its delivery.
 	Test(ctx context.Context, userID, workspaceID, id int64) (entity.WebhookDelivery, error)
-	// ListDeliveries returns a page of a webhook's log, newest first.
 	// DeliveryPageLimit is how many deliveries of a log a page holds, given
 	// the number asked for, nil when none is. ok is false for a number no
 	// page has.
 	DeliveryPageLimit(asked *int) (limit int, ok bool)
+	// ListDeliveries returns a page of a webhook's log, newest first.
 	ListDeliveries(ctx context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error)
 	// Start subscribes to the events and runs the delivery workers until
 	// ctx ends.
