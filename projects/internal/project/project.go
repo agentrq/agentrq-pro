@@ -34,6 +34,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -124,19 +125,8 @@ type Limiter interface {
 	AllowProject(userID int64) bool
 }
 
-// Caps are the admin's projects settings: each cap's 0 is no cap.
-// MaxIssuesPerProject, MaxLinksPerIssue and MaxBlockersPerIssue are
-// enforced by issues, and shown here.
-type Caps struct {
-	MaxProjectsPerTeam       int
-	MaxActiveProjectsPerTeam int
-	MaxIssuesPerProject      int
-	MaxMilestonesPerProject  int
-	MaxLinksPerProject       int
-	MaxWorkspacesPerProject  int
-	MaxLinksPerIssue         int
-	MaxBlockersPerIssue      int
-}
+// Caps are the admin's projects settings.
+type Caps = projectconfig.ProjectCapSettings
 
 // Params are a controller's dependencies.
 type Params struct {

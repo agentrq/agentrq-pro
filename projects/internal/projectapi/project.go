@@ -5,13 +5,10 @@
 package projectapi
 
 import (
-	"strconv"
-
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 // registerProjectRoutes adds a team's projects, their milestones, links and
@@ -44,12 +41,7 @@ var (
 // projectRef is the project, or one of its parts, the path names, as the
 // signed-in member; ?version= as a DELETE sends it.
 func (h *handler) projectRef(c fiber.Ctx, ids []int64) projectentity.ProjectRef {
-	ref := projectentity.ProjectRef{UserID: h.sessionUser(c), TeamID: ids[0], ProjectID: ids[1]}
-	if len(ids) > 2 {
-		ref.ID = ids[2]
-	}
-	ref.Version, _ = strconv.ParseInt(c.Query("version"), 10, 64)
-	return ref
+	return projectmapper.FromPathToProjectRefEntity(ids, h.sessionUser(c), c.Query("version"))
 }
 
 // created answers 201 with b, or the refusal.
@@ -102,9 +94,7 @@ func (h *handler) createProject() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		d, err := h.projects.CreateProject(ctx, projectentity.CreateProjectRequest{
-			UserID: h.sessionUser(c), TeamID: ids[0], Fields: *f, IssueKey: rq.IssueKey,
-		})
+		d, err := h.projects.CreateProject(ctx, projectmapper.FromProjectRequestViewToCreateProjectRequestEntity(rq, *f, h.sessionUser(c), ids[0]))
 		return created(c, projectmapper.FromProjectDetailEntityToHTTPResponse(d), err)
 	}
 }
@@ -117,9 +107,7 @@ func (h *handler) updateProject() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		p, err := h.projects.UpdateProject(ctx, projectentity.UpdateProjectRequest{
-			UserID: h.sessionUser(c), TeamID: ids[0], ProjectID: ids[1], Version: rq.Version, Fields: *f,
-		})
+		p, err := h.projects.UpdateProject(ctx, projectmapper.FromProjectRequestViewToUpdateProjectRequestEntity(rq, *f, h.sessionUser(c), ids))
 		return projectmapper.FromProjectEntityToHTTPResponse(p), err
 	})
 }
@@ -209,7 +197,7 @@ func (h *handler) addProjectWorkspace() fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
 		ref := h.projectRef(c, ids)
-		if ref.ID = monoflake.IDFromBase62(v.WorkspaceID).Int64(); ref.ID == 0 {
+		if ref.ID = projectmapper.FromStringToIDEntity(v.WorkspaceID); ref.ID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
 		ctx, cancel := newContext(c)
