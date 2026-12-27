@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammapper"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamview"
@@ -148,13 +149,6 @@ func (c *controller) ListTeamWorkspaces(ctx context.Context, userID, teamID int6
 	return out, nil
 }
 
-func teamWorkspaceTexts(tw teammodel.TeamWorkspace) teamentity.TeamWorkspaceTexts {
-	return teamentity.TeamWorkspaceTexts{
-		TeamID: tw.TeamID, TeamWorkspaceID: tw.ID, Name: tw.Name,
-		Mission: tw.Mission, SelfLearningLoopNote: tw.SelfLearningLoopNote, UpdatedAt: tw.UpdatedAt,
-	}
-}
-
 // GetTeamWorkspaceTexts is a team workspace's mission and self-learning
 // note, for a member of its team.
 func (c *controller) GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teamentity.TeamWorkspaceTexts, error) {
@@ -162,25 +156,68 @@ func (c *controller) GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, 
 	if err != nil {
 		return teamentity.TeamWorkspaceTexts{}, err
 	}
-	return teamWorkspaceTexts(tw), nil
+	return teammapper.FromTeamWorkspaceModelToTextsEntity(tw), nil
 }
 
 // SetTeamWorkspaceTexts sets a team workspace's mission and self-learning
 // note, which the agents of the workspaces shared into it get in place of
 // their own; or copies both from a member's workspace shared into it.
 func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch teamentity.TeamChange, rq teamentity.SetTeamWorkspaceTexts) (teamentity.TeamWorkspaceTexts, error) {
-	tw, next, err := c.repo.SetTeamWorkspaceTexts(ctx, teammodel.TeamWorkspace{
-		ID: rq.TeamWorkspaceID, TeamID: ch.TeamID, Mission: rq.Mission, SelfLearningLoopNote: rq.SelfLearningLoopNote,
-	}, ch.UserID, ch.Version, rq.FromWorkspaceID, c.activity())
+	actID, at := c.ids.NextID(), c.now()
+	var out teamentity.TeamWorkspaceTexts
+	err := c.repo.Transaction(ctx, func(tx teamrepo.Repository) error {
+		next, err := tx.ChangeTeam(ctx, ch.TeamID, ch.UserID, ch.Version, at)
+		if err != nil {
+			return err
+		}
+		tw, err := tx.GetTeamWorkspace(ctx, ch.UserID, ch.TeamID, rq.TeamWorkspaceID)
+		if err != nil {
+			return err
+		}
+		out = teammapper.FromTeamWorkspaceModelToTextsEntity(tw)
+		mission, note := rq.Mission, rq.SelfLearningLoopNote
+		if rq.FromWorkspaceID != 0 {
+			if mission, note, err = copiedTexts(ctx, tx, ch.UserID, rq, out); err != nil {
+				return err
+			}
+		}
+		out.Mission, out.SelfLearningLoopNote, out.UpdatedAt, out.Version = mission, note, at, next
+		if err := tx.SaveTeamWorkspaceTexts(ctx, rq.TeamWorkspaceID, mission, note, at); err != nil {
+			return err
+		}
+		return tx.Record(ctx, teammapper.ToTeamWorkspaceTextsActivityModel(actID, at, ch.TeamID, ch.UserID, out.Name))
+	})
 	if err != nil {
 		return teamentity.TeamWorkspaceTexts{}, fromRepo(err)
 	}
 	audit.SuccessFromContext(ctx, teamentity.AuditTeamWorkspaceUpdate).Str("team_id", monoflake.ID(ch.TeamID).String()).
 		Str("team_workspace_id", monoflake.ID(rq.TeamWorkspaceID).String()).Msg("team workspace texts changed")
 	c.emit(ctx, teamentity.CountTeamWorkspaceTextsSave, ch.UserID, 0)
-	out := teamWorkspaceTexts(tw)
-	out.Version = next
 	return out, nil
+}
+
+// copiedTexts are the mission and note a member copies into a team workspace
+// from one shared into it. From a teammate's only a text its share uses is
+// copied, the team's staying as it is otherwise: one kept for its own agent
+// is the teammate's alone, and a teammate's keeping both has nothing to copy.
+func copiedTexts(ctx context.Context, tx teamrepo.Repository, userID int64, rq teamentity.SetTeamWorkspaceTexts, now teamentity.TeamWorkspaceTexts) (string, string, error) {
+	row, err := tx.SharedTexts(ctx, rq.TeamWorkspaceID, rq.FromWorkspaceID)
+	if err != nil {
+		return "", "", err
+	}
+	from := teammapper.FromSharedTextsModelToEntity(row)
+	mine := from.OwnerID == userID
+	if !mine && from.OwnMission && from.OwnSelfLearningNote {
+		return "", "", addon.ErrNotFound
+	}
+	mission, note := now.Mission, now.SelfLearningLoopNote
+	if mine || !from.OwnMission {
+		mission = from.Mission
+	}
+	if mine || !from.OwnSelfLearningNote {
+		note = from.SelfLearningLoopNote
+	}
+	return mission, note, nil
 }
 
 // emitShared tells of a workspace shared with a team, as an add-on tells of

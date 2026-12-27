@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -50,6 +51,39 @@ func (r *Repo) conn(ctx context.Context) *gorm.DB { return r.db(ctx) }
 // OnContext is db with each connection bound to the context it is asked for.
 func OnContext(db func(ctx context.Context) *gorm.DB) func(ctx context.Context) *gorm.DB {
 	return func(ctx context.Context) *gorm.DB { return db(ctx).WithContext(ctx) }
+}
+
+// Repository is what a change made of several reads and writes does them
+// with, in one transaction. It grows as such changes move to their
+// controllers.
+type Repository interface {
+	// ChangeTeam moves the team from version to its next for a member of it,
+	// holding the team's row until the transaction ends, as ChangeTeam does.
+	ChangeTeam(ctx context.Context, teamID, callerID, version int64, at time.Time) (int64, error)
+	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error)
+	SaveGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync) error
+	DeleteGitSync(ctx context.Context, teamWorkspaceID int64) (bool, error)
+	SharedTexts(ctx context.Context, teamWorkspaceID, workspaceID int64) (teammodel.SharedTexts, error)
+	SaveTeamWorkspaceTexts(ctx context.Context, teamWorkspaceID int64, mission, note string, at time.Time) error
+	Record(ctx context.Context, act teammodel.TeamManagementActivity) error
+}
+
+// Transaction runs fn over a store whose reads and writes are one
+// transaction: all of them are kept, or none.
+func (r *Repo) Transaction(ctx context.Context, fn func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&Repo{db: func(context.Context) *gorm.DB { return tx }, deps: r.deps})
+	})
+}
+
+// ChangeTeam is ChangeTeam over the store's connection.
+func (r *Repo) ChangeTeam(ctx context.Context, teamID, callerID, version int64, at time.Time) (int64, error) {
+	return ChangeTeam(r.conn(ctx), teamID, callerID, version, at)
+}
+
+// Record writes the activity of a change.
+func (r *Repo) Record(ctx context.Context, act teammodel.TeamManagementActivity) error {
+	return Record(r.conn(ctx), act)
 }
 
 // change runs fn in a transaction whose hooks may queue work with

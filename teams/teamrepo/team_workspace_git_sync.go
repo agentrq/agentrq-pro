@@ -8,19 +8,14 @@ import (
 	"context"
 	"errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-// GetTeamWorkspaceGitSync is a team workspace's git sync, for a member of
-// its team: nil when it has none, addon.ErrNotFound for anyone else.
-func (r *Repo) GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID int64) (*teammodel.TeamWorkspaceGitSync, error) {
-	if _, err := MemberTeamWorkspace(r.conn(ctx), userID, teamID, teamWorkspaceID); err != nil {
-		return nil, err
-	}
+// GetGitSync is a team workspace's git sync, nil when it has none.
+func (r *Repo) GetGitSync(ctx context.Context, teamWorkspaceID int64) (*teammodel.TeamWorkspaceGitSync, error) {
 	row, err := first[teammodel.TeamWorkspaceGitSync](r.conn(ctx).Where("team_workspace_id = ?", teamWorkspaceID))
 	if errors.Is(err, addon.ErrNotFound) {
 		return nil, nil
@@ -31,64 +26,19 @@ func (r *Repo) GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, team
 	return &row, nil
 }
 
-// SaveTeamWorkspaceGitSync is row.UserID, a Member, from the team's
-// version, making row the team workspace's git sync in place of any it had,
-// pushed with their connection from now on; the last push is forgotten, so
-// a new target is pushed whole. It returns the team's new version.
-func (r *Repo) SaveTeamWorkspaceGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync, version int64, act teammodel.TeamManagementActivity) (int64, error) {
-	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		if next, err = ChangeTeam(tx, row.TeamID, row.UserID, version, act.CreatedAt); err != nil {
-			return err
-		}
-		tw, err := MemberTeamWorkspace(tx, row.UserID, row.TeamID, row.TeamWorkspaceID)
-		if err != nil {
-			return err
-		}
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "team_workspace_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "user_id", "provider", "repo", "branch", "digest", "last_synced_at", "last_commit", "last_url", "last_error"}),
-		}).Create(&row).Error; err != nil {
-			return err
-		}
-		return recordTeamGitSync(tx, act, row.TeamID, row.UserID, tw.Name, row.Provider, row.Repo, row.Branch)
-	})
-	return next, err
+// SaveGitSync makes row its team workspace's git sync in place of any it
+// had. The last push is forgotten, so a new target is pushed whole.
+func (r *Repo) SaveGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "team_workspace_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "user_id", "provider", "repo", "branch", "digest", "last_synced_at", "last_commit", "last_url", "last_error"}),
+	}).Create(&row).Error
 }
 
-// DeleteTeamWorkspaceGitSync is a Member, from the team's version, stopping
-// a team workspace's git sync, and returns the team's new version;
-// addon.ErrNotFound when it has none.
-func (r *Repo) DeleteTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID, version int64, act teammodel.TeamManagementActivity) (int64, error) {
-	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
-			return err
-		}
-		tw, err := MemberTeamWorkspace(tx, userID, teamID, teamWorkspaceID)
-		if err != nil {
-			return err
-		}
-		res := tx.Where("team_workspace_id = ?", teamWorkspaceID).Delete(&teammodel.TeamWorkspaceGitSync{})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return addon.ErrNotFound
-		}
-		return recordTeamGitSync(tx, act, teamID, userID, tw.Name, "", "", "")
-	})
-	return next, err
-}
-
-// recordTeamGitSync records a team workspace's git sync set, or stopped
-// when repo is empty, so the team sees who sends its skills where.
-func recordTeamGitSync(tx *gorm.DB, act teammodel.TeamManagementActivity, teamID, userID int64, name, provider, repo, branch string) error {
-	act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, teammodel.TeamActivityTeamWorkspaceGitSync, nil
-	act.Details = TeamActivityDetails(map[string]string{"name": name, "provider": provider, "repo": repo, "branch": branch})
-	return Record(tx, act)
+// DeleteGitSync removes a team workspace's git sync; false when it has none.
+func (r *Repo) DeleteGitSync(ctx context.Context, teamWorkspaceID int64) (bool, error) {
+	res := r.conn(ctx).Where("team_workspace_id = ?", teamWorkspaceID).Delete(&teammodel.TeamWorkspaceGitSync{})
+	return res.RowsAffected > 0, res.Error
 }
 
 // ListTeamWorkspaceGitSyncs is the git syncs of the team workspaces of the
