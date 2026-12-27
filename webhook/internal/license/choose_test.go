@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
+func TestDistinctKeepsOrderAndTakesEachKeyOnce(t *testing.T) {
 	for _, c := range []struct{ own, server, want string }{
 		{"", " server ", "server"},
 		{" mine ", "server", "mine,server"},

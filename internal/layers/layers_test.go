@@ -112,8 +112,11 @@ func addOns(t *testing.T) []string {
 	return out
 }
 
+// helpers are the packages only tests import: no layer's.
+var helpers = []string{"authn/authntest", "teams/teamtest"}
+
 // packages are the folders of an add-on that hold code, its test helpers
-// (folders ending in "test") aside, each with its files.
+// aside, each with its files.
 func packages(t *testing.T, addOn string) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
@@ -122,7 +125,7 @@ func packages(t *testing.T, addOn string) map[string][]string {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == "node_modules" || d.Name() == "testdata" || strings.HasSuffix(d.Name(), "test") {
+			if d.Name() == "node_modules" || d.Name() == "testdata" || slices.Contains(helpers, p) {
 				return fs.SkipDir
 			}
 			return nil
@@ -149,15 +152,22 @@ func TestEveryPackageOfAnAddOnIsInALayerRule(t *testing.T) {
 			t.Errorf("the add-on in %s was not found: found %v", want, found)
 		}
 	}
+	walked := map[string]bool{}
 	for _, addOn := range found {
 		for dir, files := range packages(t, addOn) {
 			covered := !slices.ContainsFunc(files, func(f string) bool { return !named(f) })
+			walked[dir] = true
 			switch listed := slices.Contains(notYet, dir); {
 			case !covered && !listed:
 				t.Errorf("%s is in no layer rule: name it in a depguard rule of .golangci.yml", dir)
 			case covered && listed:
 				t.Errorf("%s is in a layer rule now: take it off notYet", dir)
 			}
+		}
+	}
+	for _, dir := range notYet {
+		if !walked[dir] {
+			t.Errorf("%s holds no code: take it off notYet", dir)
 		}
 	}
 }

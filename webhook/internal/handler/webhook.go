@@ -11,8 +11,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-const defaultWebhookDeliveryPage = entity.DefaultDeliveryPage
-
 // registerWebhookRoutes adds a workspace's webhooks, and the events one may
 // be sent.
 func (h *handler) registerWebhookRoutes(workspaces fiber.Router) {
