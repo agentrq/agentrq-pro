@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -94,9 +95,18 @@ func TestWhoHasARow(t *testing.T) {
 				}
 			}
 		}
+		// As the Limits add-on asks, in a process that has just started.
+		away := func(s *servertest.Server, want bool) {
+			t.Helper()
+			if got, err := limit.PlansAway(s.DB()); err != nil || got != want {
+				t.Errorf("the plans are away: %v, %v, want %v", got, err, want)
+			}
+		}
 		t.Run("off", func(t *testing.T) {
+			limit.HavePlans(nil)
 			s := start(t, config, false, stripetest.Key)
 			comes(t, s, ada, "Ada")
+			away(s, false)
 			wants(s, map[int64]model.Status{ada: 0})
 		})
 		t.Run("on without a key", func(t *testing.T) {
@@ -107,6 +117,7 @@ func TestWhoHasARow(t *testing.T) {
 		t.Run("on", func(t *testing.T) {
 			s := start(t, config, true, stripetest.Key)
 			comes(t, s, eve, "Eve")
+			away(s, false)
 			wants(s, map[int64]model.Status{ada: 0, bob: 0, eve: model.StatusNone})
 			var plans []string
 			if must(t, s.DB().Table("addon_stripe_plans").Order("id").Pluck("name", &plans).Error); !slices.Equal(plans, []string{"Free", "Pro"}) {
@@ -114,8 +125,10 @@ func TestWhoHasARow(t *testing.T) {
 			}
 		})
 		t.Run("off again", func(t *testing.T) {
+			limit.HavePlans(nil)
 			s := start(t, config, false, stripetest.Key)
 			comes(t, s, dan, "Dan")
+			away(s, true)
 			wants(s, map[int64]model.Status{ada: 0, eve: model.StatusNone, dan: 0})
 		})
 		// Their row goes with them, also while the add-on is off.
@@ -242,6 +255,12 @@ func TestSubscribing(t *testing.T) {
 		pretend.Pay(made[0].ID)
 		if status, b := call("POST", "/billing/refresh", ""); status != 200 || b["status"] != "trial" || b["period"] != "month" || b["plan"].(map[string]any)["name"] != "Pro" {
 			t.Errorf("%d %v", status, b)
+		}
+		if p, err := limit.PlanOf(s.DB(), ada); err != nil || p.ID != 2 || p.Agents != 10 || p.People != 1 || p.Since.IsZero() || p.KeepsData {
+			t.Errorf("limited as %+v, %v", p, err)
+		}
+		if all, err := limit.AllPlans(t.Context()); err != nil || len(all) != 2 {
+			t.Errorf("%+v, %v", all, err)
 		}
 		if status, b := call("POST", "/billing/checkout", `{"planId":2,"period":"month"}`); status != 409 {
 			t.Errorf("a second one: %d %v", status, b)

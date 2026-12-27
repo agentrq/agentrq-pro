@@ -94,6 +94,22 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.AgentAmount = prices[out.AgentPriceID].Amount; out.AgentAmount == 0 {
 		out.AgentAmount = out.Plan.Price(entity.ItemAgent, out.Period)
 	}
+	out.Allowed = map[int16]map[string]int64{}
+	for _, p := range append([]entity.Plan{out.Plan, out.NextPlan}, out.Offers...) {
+		if _, asked := out.Allowed[p.ID]; asked || p.ID == entity.PlanNone {
+			continue
+		}
+		if out.Allowed[p.ID], err = c.Allowed(ctx, p.ID); err != nil {
+			return entity.Billing{}, err
+		}
+	}
+	if out.Status == entity.StatusFree {
+		// Nobody is paid for: it is for everybody there is.
+		out.Seats = out.People
+	}
+	if out.ActiveAgents, err = c.ActiveAgents(ctx, who.UserID); err != nil {
+		return entity.Billing{}, err
+	}
 	return out, nil
 }
 

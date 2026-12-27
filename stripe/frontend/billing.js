@@ -71,18 +71,60 @@ export function notice(b) {
   return ''
 }
 
+// What a plan allows of a kind of limit: a number, Infinity for all there are,
+// or undefined while nothing is limited.
+const allowed = (plan, kind) => (plan.limits?.[kind] === 'unlimited' ? Infinity : plan.limits?.[kind] && Number(plan.limits[kind]))
+
+/** How long a plan keeps finished tasks, '' while nothing is said of it. */
+export function keptFor(plan) {
+  const days = allowed(plan, 'data')
+  return days && (days === Infinity ? 'with no time limit' : `for ${plural(days, 'day')}`)
+}
+
+/** What a plan gives, one line each. */
+export function features(plan, period) {
+  const agent = agentPrice(plan, period), kept = keptFor(plan)
+  // One that says no number has the server's, however many people there are.
+  const most = allowed(plan, 'agents')
+  const endless = !plan.agentsIncluded && most === Infinity
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : endless ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
+  return [agents, agent && !endless && `More agents for ${money(agent)} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
+}
+
+/** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
+function agentsLine(b, counts) {
+  const included = counts ? (b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')) : undefined
+  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period) : ''
+  if (included === undefined) return extra ? { label: 'Extra agents', value: extra, under: '' } : null
+  const label = 'Active agents'
+  if (included === Infinity) {
+    // Extra ones are paid for all the same.
+    if (b.activeAgents === undefined) return { label, value: 'No limit', under: extra }
+    return { label, value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
+  }
+  const most = (included + b.extraAgents).toLocaleString('en-US')
+  return {
+    label,
+    value: b.activeAgents === undefined ? `Up to ${most}` : `${b.activeAgents.toLocaleString('en-US')} of ${most} active`,
+    under: extra && `${included.toLocaleString('en-US')} included, ${extra}`,
+  }
+}
+
 const paid = (n, one, many, amount, period) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}`
 
-/** What is paid and what for: [{ label, value, under }]. payment is the next one in cents, 0 while it is not known. */
+/** What an organization has and pays: [{ label, value, under }]. payment is the next one in cents, 0 while it is not known. */
 export function lines(b, payment) {
-  if (!subscribed(b) || !b.plan || b.unknownPrice) return []
+  if (!(subscribed(b) || b.status === 'free') || !b.plan || b.unknownPrice) return []
   const out = []
-  if (!b.endsAt && b.status !== 'unpaid' && b.paidUntil) {
+  if (subscribed(b) && !b.endsAt && b.status !== 'unpaid' && b.paidUntil) {
     out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${money(payment)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: payment ? 'Tax included.' : '' })
   }
-  out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period) })
-  const included = b.plan.agentsIncluded * b.seats
-  out.push({ label: 'Active agents', value: `Up to ${(included + b.extraAgents).toLocaleString('en-US')}`, under: b.extraAgents ? `${included.toLocaleString('en-US')} included, ${paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period)}` : `${included.toLocaleString('en-US')} included` })
+  if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period) })
+  // While it is not paid the server's own limits count, and nothing is deleted.
+  const counts = b.status !== 'unpaid'
+  const agents = agentsLine(b, counts), kept = counts && keptFor(b.plan)
+  if (agents) out.push(agents)
+  if (kept) out.push({ label: 'Finished tasks', value: `Kept ${kept}` })
   return out
 }
 

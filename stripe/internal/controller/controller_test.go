@@ -305,6 +305,8 @@ type world struct {
 	db     *gorm.DB
 	stripe *stripetest.Stripe
 	repo   *broken
+	// limits and count fail what is asked of the limits.
+	limits, count error
 }
 
 func start(t *testing.T) *world {
@@ -324,6 +326,10 @@ func start(t *testing.T) *world {
 	w.controller = New(Params{
 		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
+		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {
+			return map[string]int64{"data": int64(plan) * 100, "machines": -1}, w.limits
+		},
+		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
 	}).(*controller)
 	return w
 }

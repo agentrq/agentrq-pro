@@ -53,6 +53,8 @@ An admin makes the plans here, and the add-on makes them in Stripe, never the ot
 
 Every change is in the audit log, with what it was before.
 
+With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have limits of its own, and its agents are enforced: as many for each person as the plan includes, and the extra ones that are paid for. Without it, nothing is limited, whatever the plan says.
+
 ## Subscribing
 
 An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.

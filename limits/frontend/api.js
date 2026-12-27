@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The system defaults, over the admins' API. Every answer is all of them as
-// they are now: { defaults: [{ kind, value }], kinds: [{ key, label, help }] },
-// a value being a number as text, or "unlimited". Null once the admin session
-// has ended.
+// they are now: { defaults: [{ kind, value }], kinds: [{ key, label, help }],
+// plans: [{ id, name, agentsIncluded, limits }] }, a value being a number as
+// text, "unlimited", or "__DEFAULT__" for a plan that follows the default, and
+// plans missing where there are none. Null once the admin session has ended.
 import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
 
 // For a refusal that says no reason of its own.

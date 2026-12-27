@@ -18,7 +18,7 @@
           <h3 class="text-base/7 font-semibold text-ink break-words">{{ o.name }}</h3>
           <p v-if="o.description" class="text-sm/6 text-quiet text-pretty break-words">{{ o.description }}</p>
           <ul class="mt-3 space-y-1.5">
-            <li v-for="f in features(o)" :key="f" class="flex gap-2 text-sm/6 text-ink">
+            <li v-for="f in features(o, period)" :key="f" class="flex gap-2 text-sm/6 text-ink">
               <svg class="w-4 h-6 shrink-0 text-quiet" fill="none" viewBox="0 0 16 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12.5l3.5 3.5L13 8.5" /></svg>
               {{ f }}
             </li>
@@ -44,8 +44,8 @@
 import { computed, ref } from 'vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { by, each } from '../billing'
-import { agentPrice, money, plural, seatPrice, yearOff } from '../money'
+import { by, each, features } from '../billing'
+import { money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -83,8 +83,4 @@ const shown = computed(() => takes(period.value))
 
 // The price of the other period, or what the year saves.
 const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)
-const features = (o) => {
-  const agent = agentPrice(o, period.value)
-  return [`${plural(o.agentsIncluded, 'active agent')} per person`, ...(agent ? [`More agents for ${money(agent)} ${each(period.value)} each`] : [])]
-}
 </script>

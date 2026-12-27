@@ -46,6 +46,8 @@ type Subscription struct {
 	// Stripe's price for a person that it was bought at.
 	PlanID  int16
 	PriceID string
+	// PlanSince is from when on they have the plan; zero for none.
+	PlanSince time.Time
 	// AgentPriceID is the same for an extra agent; "" for none.
 	AgentPriceID string
 	// UnknownPrice is a subscription in Stripe that is of no plan here: all
@@ -79,6 +81,9 @@ type Subscription struct {
 	// Unfinished is a subscription to a plan of ours whose first payment did
 	// not go through and still can. It is not stored.
 	Unfinished Unfinished
+	// ChangingUntil is until when a change has the subscription to itself, and
+	// stays where the answer to it was lost; zero for none.
+	ChangingUntil time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is

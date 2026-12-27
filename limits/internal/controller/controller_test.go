@@ -29,12 +29,31 @@ var (
 	at   = time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
 )
 
-func newOn(f *fake) Controller {
-	return New(Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at },
+// The plans there are, and who has which: their accounts have twice, or three
+// times, as many of a kind as their id.
+var (
+	plans = []limit.NamedPlan{{ID: 1, Name: "Free"}, {ID: 2, Name: "Pro", Agents: 10}}
+	has   = map[int64]limit.Plan{7: {ID: 2, Agents: 10, People: 1}, 8: {ID: 1}, 9: {ID: 2, Agents: 10, People: 2, Extra: 3}}
+)
+
+func params(f *fake) Params {
+	return Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at }, Patience: 50 * time.Millisecond,
 		Kinds: func() []limit.Kind {
 			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
-		}})
+		},
+		Plans:     func(context.Context) ([]limit.NamedPlan, error) { return plans, f.fail["plans"] },
+		PlansAway: func(context.Context) (bool, error) { return f.away, f.fail["away"] },
+		PlanOf:    func(_ context.Context, id int64) (limit.Plan, error) { return has[id], f.fail["plan"] },
+		Count: func(_ context.Context, key string, id int64) (int64, error) {
+			if key == "agents" {
+				return 2 * id, f.fail["count"]
+			}
+			return id, f.fail["count"]
+		},
+	}
 }
+
+func newOn(f *fake) Controller { return New(params(f)) }
 
 // logged is what do logs.
 func logged(t *testing.T, do func()) string {
@@ -52,13 +71,140 @@ func logged(t *testing.T, do func()) string {
 func TestLimits(t *testing.T) {
 	f := &fake{rows: []model.Limit{{Kind: "gone", Value: 1}, {Kind: "machines", Value: model.Unlimited}, {Kind: "agents", Value: 3}}}
 	agents, machines := entity.Kind{Key: "agents", Label: "Active agents"}, entity.Kind{Key: "machines", Label: "Machines"}
-	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines, {Key: "data", Least: 1, Deletes: true}}}
+	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines, {Key: "data", Least: 1, Deletes: true}},
+		Plans: []entity.Plan{{ID: 1, Name: "Free"}, {ID: 2, Name: "Pro", Agents: 10}}}
 	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the limits are %+v, %v", got, err)
 	}
-	f.err = down
+	f.away, want.PlansAway = true, true
+	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("without the plans they are %+v, %v", got, err)
+	}
+	f.fail = map[string]error{"away": down}
+	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
+		t.Errorf("not known whether there are plans: %v", err)
+	}
+	f.err, f.fail = down, nil
 	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
 		t.Errorf("not read: %v", err)
+	}
+	if _, err := newOn(&fake{fail: map[string]error{"plans": down}}).Limits(ctx); !errors.Is(err, down) {
+		t.Errorf("the plans are not read: %v", err)
+	}
+}
+
+// A plan's own limits are told apart from the system's that it follows, and its
+// agents are not among them.
+func TestPlanLimits(t *testing.T) {
+	f := &fake{rows: []model.Limit{{Kind: "machines", Value: 3}, {Plan: 1, Kind: "machines", Value: model.Default}, {Plan: 2, Kind: "machines", Value: 7}, {Plan: 2, Kind: "data", Value: 30, UpdatedAt: at}}}
+	machines, data := entity.Kind{Key: "machines", Label: "Machines"}, entity.Kind{Key: "data", Least: 1, Deletes: true}
+	own := []entity.Limit{{Kind: machines, Value: 7}, {Kind: data, Value: 30, DeletesFrom: at.Add(day)}}
+	for plan, want := range map[int16]entity.Limits{1: {Kinds: []entity.Kind{machines, data}}, 2: {Set: own, Kinds: []entity.Kind{machines, data}}} {
+		if got, err := newOn(f).PlanLimits(ctx, plan); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("plan %d: %+v, %v", plan, got, err)
+		}
+	}
+	if got, err := newOn(f).Limits(ctx); err != nil || got.Plans[0].Set != nil || !reflect.DeepEqual(got.Plans[1].Set, own) || len(got.Set) != 1 {
+		t.Errorf("beside the system's: %+v, %v", got, err)
+	}
+	for plan, want := range map[int16]map[string]int64{0: {"agents": -1, "machines": 3, "data": -1}, 1: {"agents": -1, "machines": 3, "data": -1}, 2: {"agents": -1, "machines": 7, "data": 30}} {
+		if got, err := newOn(f).Allowed(ctx, plan); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("plan %d allows %v, %v", plan, got, err)
+		}
+	}
+	if _, err := newOn(f).PlanLimits(ctx, 3); err != ErrNoPlan {
+		t.Errorf("no such plan: %v", err)
+	}
+	f.err = down
+	_, own2 := newOn(f).PlanLimits(ctx, 2)
+	_, all := newOn(f).Allowed(ctx, 2)
+	if !errors.Is(own2, down) || !errors.Is(all, down) {
+		t.Errorf("not read: %v, %v", own2, all)
+	}
+}
+
+func TestSavePlan(t *testing.T) {
+	ptr := func(v entity.Value) *entity.Value { return &v }
+	for name, c := range map[string]struct {
+		plan   int16
+		change entity.Change
+		had    []model.Limit
+		value  int64 // stored, -9 for nothing
+		line   string
+		err    error
+	}{
+		"a first one":           {2, entity.Change{Kind: "machines", Value: 4, Was: ptr(entity.Default)}, []model.Limit{{Kind: "machines", Value: 9}}, 4, `"plan":2,"limit":"machines","before":"__DEFAULT__","after":"4"`, nil},
+		"unlimited":             {2, entity.Change{Kind: "machines", Value: entity.Unlimited, Was: ptr(4)}, []model.Limit{{Plan: 2, Kind: "machines", Value: 4}}, model.Unlimited, `"action":"admin.limit.save"`, nil},
+		"back to the system's":  {2, entity.Change{Kind: "data", Value: entity.Default, Was: ptr(4)}, []model.Limit{{Plan: 2, Kind: "data", Value: 4}}, model.Default, `"before":"4","after":"__DEFAULT__"`, nil},
+		"it follows it already": {2, entity.Change{Kind: "data", Value: entity.Default}, nil, -9, "", nil},
+		"follows it again":      {2, entity.Change{Kind: "data", Value: entity.Default}, []model.Limit{{Plan: 2, Kind: "data", Value: model.Default}}, -9, "", nil},
+		"unlimited already":     {2, entity.Change{Kind: "data", Value: entity.Unlimited}, []model.Limit{{Plan: 2, Kind: "data", Value: model.Unlimited}}, -9, "", nil},
+		"over another":          {2, entity.Change{Kind: "machines", Value: 4, Was: ptr(entity.Default)}, []model.Limit{{Plan: 2, Kind: "machines", Value: 5}}, -9, "", ChangedError{Kinds: []string{"machines"}}},
+		"its agents":            {2, entity.Change{Kind: "agents", Value: 4}, nil, -9, "", ErrPlansAgents},
+		"too few":               {2, entity.Change{Kind: "data"}, nil, -9, "", ErrLeast},
+		"no value":              {2, entity.Change{Kind: "data", Value: entity.Unknown}, nil, -9, "", ErrValue},
+		"no plan":               {3, entity.Change{Kind: "data", Value: 3}, nil, -9, "", ErrNoPlan},
+	} {
+		f := &fake{rows: c.had}
+		var err error
+		line := logged(t, func() { err = newOn(f).SavePlan(ctx, c.plan, c.change) })
+		if !reflect.DeepEqual(err, c.err) || !strings.Contains(line, c.line) || c.line == "" && line != "" {
+			t.Errorf("%s: %v, logged %q", name, err, line)
+		}
+		if stored := len(f.written) == 1 && f.written[0].Plan == 2 && f.written[0].Value == c.value; stored != (c.value != -9) || len(f.deleted) > 0 {
+			t.Errorf("%s: stored %+v, deleted %v", name, f.written, f.deleted)
+		}
+	}
+	unknown := entity.Default
+	if err := newOn(&fake{}).Save(ctx, entity.Change{Kind: "agents", Value: 3, Was: &unknown}); err != ErrValue {
+		t.Errorf("the system default over itself: %v", err)
+	}
+}
+
+// How many are on a plan, and who would have more than allowed.
+func TestImpact(t *testing.T) {
+	rows := []model.Limit{{Kind: "agents", Value: 15}, {Kind: "machines", Value: 8}, {Plan: 2, Kind: "machines", Value: 20}}
+	all := []int64{7, 8, 9}
+	for name, c := range map[string]struct {
+		values map[string]entity.Value
+		fail   map[string]error
+		want   entity.Impact
+		err    error
+	}{
+		"fewer agents":                     {map[string]entity.Value{"agents": 6}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 2}, All: true}, nil},
+		"fewer, but bought on top":         {map[string]entity.Value{"agents": 8}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1}, All: true}, nil},
+		"both, for one who has more":       {map[string]entity.Value{"agents": 10, "machines": 8}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1, "machines": 1}, All: true}, nil},
+		"the system's":                     {map[string]entity.Value{"machines": entity.Default}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"machines": 1}, All: true}, nil},
+		"unlimited":                        {map[string]entity.Value{"machines": entity.Unlimited}, map[string]error{"count": down}, entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, nil},
+		"nothing":                          {nil, nil, entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, nil},
+		"days":                             {map[string]entity.Value{"data": 3}, nil, entity.Impact{Over: map[string]int64{}}, ErrNoKind},
+		"nothing there is":                 {map[string]entity.Value{"things": 3}, nil, entity.Impact{Over: map[string]int64{}}, ErrNoKind},
+		"no number":                        {map[string]entity.Value{"machines": entity.Unknown}, nil, entity.Impact{Over: map[string]int64{}}, ErrValue},
+		"agents without end":               {map[string]entity.Value{"agents": entity.Unlimited}, nil, entity.Impact{Over: map[string]int64{}}, ErrValue},
+		"not counted":                      {map[string]entity.Value{"machines": 3}, map[string]error{"count": down}, entity.Impact{Organizations: 1, Over: map[string]int64{}}, down},
+		"it is not known who has it":       {nil, map[string]error{"plan": down}, entity.Impact{Over: map[string]int64{}}, down},
+		"the organizations cannot be read": {nil, map[string]error{"accounts": down}, entity.Impact{Over: map[string]int64{}}, down},
+		"the plans cannot be read":         {nil, map[string]error{"plans": down}, entity.Impact{Over: map[string]int64{}}, down},
+	} {
+		if got, err := newOn(&fake{rows: rows, organizations: all, fail: c.fail}).Impact(ctx, 2, c.values); !errors.Is(err, c.err) || err == nil != (c.err == nil) || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, %v, want %+v", name, got, err, c.want)
+		}
+	}
+	if _, err := newOn(&fake{err: down}).Impact(ctx, 2, nil); !errors.Is(err, down) {
+		t.Errorf("the limits cannot be read: %v", err)
+	}
+	// Agents where the plan says no number any more are the system's.
+	p := params(&fake{rows: rows, organizations: []int64{7}})
+	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"agents": 0}); err != nil || got.Over["agents"] != 0 || got.Organizations != 1 {
+		t.Errorf("14 agents, 15 by the system: %+v, %v", got, err)
+	}
+	// Who waits too long is told what was counted by then.
+	p.Count = func(ctx context.Context, _ string, _ int64) (int64, error) {
+		<-ctx.Done()
+		return 0, errors.New("canceling statement due to user request")
+	}
+	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"machines": 1}); err != nil || got.All || got.Organizations != 1 {
+		t.Errorf("slow: %+v, %v", got, err)
 	}
 }
 

@@ -40,6 +40,10 @@ func TestSubscription(t *testing.T) {
 	if s != want {
 		t.Errorf("read %+v", s)
 	}
+	// Until when a change holds it is stored in seconds.
+	if got := SubscriptionToEntity(model.Subscription{ChangingUntil: 20}); !got.ChangingUntil.Equal(time.Unix(20, 0)) {
+		t.Errorf("held until %v", got.ChangingUntil)
+	}
 	// A reading writes neither the customer nor the end of Free.
 	row.StripeAccount, row.CustomerID, row.FreeEndsAt = "", nil, nil
 	if got := ReadingToModel(s, time.Unix(20, 0)); !reflect.DeepEqual(got, row) {
@@ -86,9 +90,12 @@ func TestNew(t *testing.T) {
 	at := time.Unix(9, 0)
 	got := NewToModel([]int64{4, 5}, entity.StatusFree, 1, at)
 	if !reflect.DeepEqual(got, []model.Subscription{
-		{OrganizationID: 4, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1}, {OrganizationID: 5, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1},
+		{OrganizationID: 4, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1, PlanSince: &at}, {OrganizationID: 5, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1, PlanSince: &at},
 	}) {
 		t.Errorf("%+v", got)
+	}
+	if got := NewToModel([]int64{4}, entity.StatusNone, entity.PlanNone, at); got[0].PlanSince != nil {
+		t.Errorf("no plan since %s", got[0].PlanSince)
 	}
 }
 
