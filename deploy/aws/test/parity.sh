@@ -126,6 +126,45 @@ if ! diff -u "$work/rekey-want" "$work/rekey-has" >&2; then
 	echo "parity: CloudFormation's rekey task has other variables than it needs (- needed, + has)" >&2
 	failed=1
 fi
+# ---- several tasks. An update of a deployment from an earlier template must be
+# asked how to replace its task, and stop-first must run one task with nothing
+# beside it: an earlier image next to a new one takes the service down.
+awk '/^  Rollout:/ { f = 1; print; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-rollout"
+awk '/^variable "rollout"/ { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-rollout"
+if [ ! -s "$work/cfn-rollout" ] || [ ! -s "$work/tf-rollout" ] ||
+	grep -qE '^ *(Default:|default *=)' "$work/cfn-rollout" "$work/tf-rollout"; then
+	echo "parity: Rollout and rollout must both be there, with no default" >&2
+	failed=1
+fi
+for line in 'DesiredCount: !If [StopsFirst, 1, !Ref TaskCount]' \
+	'MinimumHealthyPercent: !If [StopsFirst, 0, 100]' \
+	'MaximumPercent: !If [StopsFirst, 100, 200]' \
+	'AvailabilityZoneRebalancing: !If [StopsFirst, DISABLED, ENABLED]' \
+	'HealthCheckGracePeriodSeconds: !If [StopsFirst, 360, 180]' \
+	'DeploymentCircuitBreaker: { Enable: true, Rollback: true }' \
+	'StopTimeout: 70' \
+	'HealthCheckPath: /readyz' \
+	'HealthCheckPath: /healthz' \
+	'FromPort: 9191'; do
+	must "$cfn" "$line" "CloudFormation's several tasks"
+done
+# shellcheck disable=SC2016
+for line in 'desired_count                      = local.stops_first ? 1 : var.task_count' \
+	'deployment_minimum_healthy_percent = local.stops_first ? 0 : 100' \
+	'deployment_maximum_percent         = local.stops_first ? 100 : 200' \
+	'availability_zone_rebalancing = local.stops_first ? "DISABLED" : "ENABLED"' \
+	'health_check_grace_period_seconds = local.stops_first ? 360 : 180' \
+	'stopTimeout = 70' \
+	'path                = each.key == "https" ? "/readyz" : "/healthz"' \
+	'from_port                    = 9191'; do
+	must "$tf" "$line" "Terraform's several tasks"
+done
+# Only the tasks reach the ports between them, and nobody reaches the app.
+if grep -nE '(FromPort|ToPort|from_port|to_port)[ :=]+3000' "$cfn" "$tf" >&2; then
+	echo "parity: agentrq-pro's port 3000 is never opened" >&2
+	failed=1
+fi
+
 # Names and descriptions of AWS resources are plain ASCII: some services
 # refuse an em dash.
 if grep -n '—' "$cfn" terraform/*.tf >&2; then

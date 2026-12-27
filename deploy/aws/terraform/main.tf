@@ -2,10 +2,10 @@
 # This notice may not be modified or removed.
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-# agentrq-rp-pro on AWS, as is: one ECS Fargate task behind a Network Load
+# agentrq-rp-pro on AWS, as is: ECS Fargate tasks behind a Network Load
 # Balancer, RDS for PostgreSQL, a private S3 bucket and Secrets Manager, the
 # same as ../cloudformation/agentrq-rp-pro.yaml. ../README.md says what each
-# part is for.
+# part is for, and what to set when an earlier module's deployment is updated.
 
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
@@ -17,6 +17,7 @@ locals {
   region       = data.aws_region.current.region
   log_group    = "/agentrq/${var.name}"
   pro_licensed = var.pro_licence_edition != ""
+  stops_first  = var.rollout == "stop-first"
 }
 
 # ---- one key for everything at rest: the bucket, the database, the secrets
@@ -153,6 +154,12 @@ ephemeral "random_password" "root_access_token" {
   special = false
 }
 
+# What the tasks know each other by: whoever holds it can act as any account.
+ephemeral "random_password" "cluster" {
+  length  = 48
+  special = false
+}
+
 # Exactly 32 characters: the proxy refuses another length.
 ephemeral "random_password" "prometheus_token" {
   length  = 32
@@ -167,6 +174,7 @@ locals {
     workspace-token-key = { description = "agentrq-pro's workspace token key.", env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }
     root-access-token   = { description = "The admin console's root access token (https://app.<domain>/admin/login).", env = "AGENTRQ_AUTH_ROOT_ACCESS_TOKEN" }
     prometheus-token    = { description = "The token for the /metrics/ paths.", env = "AGENTRQ_PROMETHEUS_TOKEN" }
+    cluster             = { description = "The secret the tasks share to reach each other.", env = "AGENTRQ_CLUSTER_SECRET" }
   }
 }
 
@@ -244,6 +252,12 @@ resource "aws_secretsmanager_secret_version" "root_access_token" {
 resource "aws_secretsmanager_secret_version" "prometheus_token" {
   secret_id                = aws_secretsmanager_secret.this["prometheus-token"].id
   secret_string_wo         = ephemeral.random_password.prometheus_token.result
+  secret_string_wo_version = 1
+}
+
+resource "aws_secretsmanager_secret_version" "cluster" {
+  secret_id                = aws_secretsmanager_secret.this["cluster"].id
+  secret_string_wo         = ephemeral.random_password.cluster.result
   secret_string_wo_version = 1
 }
 
@@ -356,6 +370,17 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_task" {
   description                  = "the task"
 }
 
+# The tasks reach each other: 9192 the other proxies' requests, over mutual
+# TLS, and 9191 the signed internal calls. Nobody else, and never 3000.
+resource "aws_vpc_security_group_ingress_rule" "task_from_tasks" {
+  security_group_id            = aws_security_group.task.id
+  ip_protocol                  = "tcp"
+  from_port                    = 9191
+  to_port                      = 9192
+  referenced_security_group_id = aws_security_group.task.id
+  description                  = "the other tasks"
+}
+
 # ---- the database
 resource "aws_db_subnet_group" "this" {
   name_prefix = "${var.name}-"
@@ -393,7 +418,7 @@ resource "aws_db_instance" "this" {
   parameter_group_name                = aws_db_parameter_group.this.name
   vpc_security_group_ids              = [aws_security_group.database.id]
   publicly_accessible                 = false
-  multi_az                            = true
+  multi_az                            = var.db_multi_az
   storage_type                        = "gp3"
   allocated_storage                   = var.db_allocated_storage
   max_allocated_storage               = var.db_max_allocated_storage
@@ -517,6 +542,7 @@ locals {
     { name = "AGENTRQ_RP_S3_REGION", value = local.region },
     { name = "AGENTRQ_RP_ACME_EMAIL", value = var.admin_email },
     { name = "AGENTRQ_RP_ACME_DIRECTORY", value = var.acme_directory },
+    { name = "AGENTRQ_RP_CLUSTER", value = "true" },
     # agentrq-pro: the proxy sets its port, cluster mode, SSL off and the
     # trusted proxy itself.
     { name = "ENV", value = "production" },
@@ -527,12 +553,13 @@ locals {
     { name = "AGENTRQ_PROMETHEUS_ENABLED", value = "true" },
     { name = "AGENTRQ_SQLITE_ENABLED", value = "false" },
     { name = "AGENTRQ_POSTGRES_ENABLED", value = "true" },
-    { name = "AGENTRQ_POSTGRES_HOST", value = aws_db_instance.this.address },
+    { name = "AGENTRQ_POSTGRES_HOST", value = coalesce(var.database_address, aws_db_instance.this.address) },
     { name = "AGENTRQ_POSTGRES_PORT", value = tostring(aws_db_instance.this.port) },
     { name = "AGENTRQ_POSTGRES_USER", value = "agentrq" },
     { name = "AGENTRQ_POSTGRES_DBNAME", value = "agentrq" },
     { name = "AGENTRQ_POSTGRES_SSL_MODE", value = "verify-full" },
     { name = "AGENTRQ_POSTGRES_SSL_ROOT_CERT", value = "/etc/ssl/certs/aws-rds-global-bundle.pem" },
+    { name = "AGENTRQ_POSTGRES_MAX_OPEN_CONNS", value = tostring(var.db_connections_per_task) },
     # S3 at AWS's own endpoint, with the task role's credentials.
     { name = "AGENTRQ_S3_REGION", value = local.region },
     { name = "AGENTRQ_S3_BUCKET", value = aws_s3_bucket.this.id },
@@ -585,12 +612,15 @@ resource "aws_ecs_task_definition" "this" {
     name      = "agentrq"
     image     = var.image
     essential = true
-    # The proxy drains (about 35 s), then agentrq-pro stops (about 15 s).
-    stopTimeout = 120
+    # The drain delay (5 s), agentrq-pro leaving the others (about 15 s),
+    # then the proxy's shutdown (30 s at most).
+    stopTimeout = 70
     portMappings = [
       { containerPort = 8080, protocol = "tcp", name = "https" },
       { containerPort = 8081, protocol = "tcp", name = "http" },
       { containerPort = 9090, protocol = "tcp", name = "probes" },
+      { containerPort = 9191, protocol = "tcp", name = "internal" },
+      { containerPort = 9192, protocol = "tcp", name = "peers" },
     ]
     healthCheck = {
       command  = ["CMD", "/agentrq-rp", "health"]
@@ -635,6 +665,7 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.workspace_token_key,
     aws_secretsmanager_secret_version.root_access_token,
     aws_secretsmanager_secret_version.prometheus_token,
+    aws_secretsmanager_secret_version.cluster,
     aws_secretsmanager_secret_version.earlier_key,
   ]
 }
@@ -704,13 +735,16 @@ resource "aws_lb_target_group" "this" {
   deregistration_delay = 60
   tags                 = var.tags
 
+  # 443: ready, so its own agentrq-pro answers and the others list it. 80:
+  # alive, never ready: a task is ready only once it has a certificate, and
+  # the CA's challenge for one comes in here.
   health_check {
     protocol            = "HTTP"
     port                = "9090"
-    path                = "/readyz"
+    path                = each.key == "https" ? "/readyz" : "/healthz"
     interval            = 10
     healthy_threshold   = 2
-    unhealthy_threshold = 2
+    unhealthy_threshold = 3
   }
 
   lifecycle {
@@ -730,22 +764,27 @@ resource "aws_lb_listener" "this" {
   }
 }
 
-# One task, never two: a second agentrq-pro on the database is one its proxy
-# cannot reach, and neither is ready. An update stops the old task before it
-# starts the new one.
+# With rolling, new tasks are ready before old ones stop. With stop-first, one
+# task, and nothing beside it: ECS counts the tasks that run against 100% of
+# the count, so the count must not rise in the same apply.
 resource "aws_ecs_service" "this" {
   name                               = var.name
   cluster                            = aws_ecs_cluster.this.id
   task_definition                    = aws_ecs_task_definition.this.arn
   launch_type                        = "FARGATE"
   platform_version                   = "LATEST"
-  desired_count                      = 1
-  deployment_minimum_healthy_percent = 0
-  deployment_maximum_percent         = 100
-  health_check_grace_period_seconds  = 360
-  enable_execute_command             = false
-  propagate_tags                     = "SERVICE"
-  tags                               = var.tags
+  desired_count                      = local.stops_first ? 1 : var.task_count
+  deployment_minimum_healthy_percent = local.stops_first ? 0 : 100
+  deployment_maximum_percent         = local.stops_first ? 100 : 200
+  # Tasks are spread over the subnets' zones, and brought back to that after a
+  # zone returns. ECS refuses it with a maximum of 100%.
+  availability_zone_rebalancing = local.stops_first ? "DISABLED" : "ENABLED"
+  # A first start that moves accounts must not be killed, and turning Sign-in
+  # on is a stop-first apply.
+  health_check_grace_period_seconds = local.stops_first ? 360 : 180
+  enable_execute_command            = false
+  propagate_tags                    = "SERVICE"
+  tags                              = var.tags
 
   deployment_circuit_breaker {
     enable   = true
@@ -767,7 +806,7 @@ resource "aws_ecs_service" "this" {
     }
   }
 
-  depends_on = [aws_lb_listener.this]
+  depends_on = [aws_lb_listener.this, aws_vpc_security_group_ingress_rule.task_from_tasks]
 }
 
 # ---- DNS, given a hosted zone
