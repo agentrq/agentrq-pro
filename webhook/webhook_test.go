@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -94,7 +95,7 @@ func fakeLicense(t *testing.T, until time.Time) {
 // A deleted account's webhooks go with their logs, though the add-on was
 // never built; others' stay.
 func TestADeletedAccountsWebhooksGo(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

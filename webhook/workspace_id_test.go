@@ -22,6 +22,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -316,7 +317,7 @@ func oneDatabase(t *testing.T, onPostgres bool) map[string]string {
 	if dsn == "" {
 		t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
 	}
-	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	admin, err := columnstest.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

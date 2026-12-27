@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -58,7 +59,7 @@ var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 // AGENTRQ_TEST_POSTGRES_DSN names one, with both tables.
 func onEach(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 	open := func(t *testing.T, d gorm.Dialector) *gorm.DB {
-		db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
+		db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 		if err != nil {
 			t.Fatal(err)
 		}

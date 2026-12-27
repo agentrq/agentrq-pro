@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -19,7 +20,7 @@ import (
 
 func webhookRepo(t *testing.T) (*gorm.DB, *repository) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
+	db, err := columnstest.Open(sqlite.Open("file::memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

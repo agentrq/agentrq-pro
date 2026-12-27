@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -266,7 +267,7 @@ func (st *starts) again(t *testing.T) *gorm.DB {
 		must(t, err)
 		d = postgres.Open(dsn)
 	}
-	db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 	must(t, err)
 	return db
 }

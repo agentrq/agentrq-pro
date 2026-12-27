@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/columns"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -79,7 +80,7 @@ func SkillFileSums(files []SkillFile) string {
 // into, each with the workspace and owner that keep it.
 func teamSkillsLeaving(db *gorm.DB, sel SkillsLeaving) *gorm.DB {
 	q := db.Table("addon_teams_workspace_shares AS sh").
-		Select("addon_teams_skills.*, tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
+		Select(columns.Of(db, &Skill{}, "addon_teams_skills")+", tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
 		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
 		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
