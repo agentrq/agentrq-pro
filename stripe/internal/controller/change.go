@@ -372,27 +372,34 @@ func has(s entity.Subscription) entity.Next {
 	return entity.Next{PlanID: s.PlanID, PriceID: s.PriceID, Seats: s.Seats, ExtraAgents: s.ExtraAgents}
 }
 
-func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
+// TakeBack takes back the change that was shown, and no other: an older page may
+// show one that is not the one that waits by now.
+func (c *controller) TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error {
 	if err := c.admin(ctx, &who); err != nil {
 		return err
 	}
-	return c.alone(ctx, who.OrganizationID, func(ctx context.Context) error { return c.takeBack(ctx, who) })
+	return c.alone(ctx, who.OrganizationID, func(ctx context.Context) error { return c.takeBack(ctx, who, shown) })
 }
 
-func (c *controller) takeBack(ctx context.Context, who entity.Buyer) error {
+func (c *controller) takeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error {
 	s, b, err := c.refresh(ctx, who.OrganizationID, checkout{})
 	switch {
 	case err != nil:
 		return err
 	case !s.PendingUntil.IsZero():
-		err = c.Service.Drop(ctx, b.InvoiceID)
 	case s.Next.From.IsZero():
 		// Never told as taken back: it may have been made meanwhile.
 		return entity.ErrNothingWaits
 	case !b.Ours:
 		return entity.ErrNotOurs
-	default:
+	}
+	if err := c.waits(ctx, s, shown); err != nil {
+		return err
+	}
+	if s.PendingUntil.IsZero() {
 		err = c.Service.TakeBack(ctx, b.ScheduleID)
+	} else {
+		err = c.Service.Drop(ctx, b.InvoiceID)
 	}
 	now, unread := c.Refresh(ctx, who.OrganizationID)
 	if err != nil {
@@ -414,9 +421,31 @@ func (c *controller) takeBack(ctx context.Context, who entity.Buyer) error {
 	return nil
 }
 
+// waits refuses a change that was shown and is not the one that s waits for.
+func (c *controller) waits(ctx context.Context, s entity.Subscription, shown entity.Waiting) error {
+	is := entity.Waiting{PendingUntil: s.PendingUntil}
+	if is.PendingUntil.IsZero() {
+		rows, err := c.Repository.ListPrices(ctx, []string{s.Next.PriceID})
+		if err != nil {
+			return err
+		}
+		is.Next, is.Period = s.Next, mapper.PricesToEntity(rows)[s.Next.PriceID].Period
+		is.Next.PriceID = ""
+	}
+	if !is.PendingUntil.Equal(shown.PendingUntil) || !is.Next.From.Equal(shown.Next.From) {
+		return entity.ErrNotShown
+	}
+	// Two times that are equal can still be told apart by their zones.
+	shown.PendingUntil, shown.Next.From = is.PendingUntil, is.Next.From
+	if is != shown {
+		return entity.ErrNotShown
+	}
+	return nil
+}
+
 func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (int64, error) {
 	b, err := c.Billing(ctx, who)
-	if err != nil || !runs(b.Status) || !b.EndsAt.IsZero() || b.StripeAccount != c.Service.Account() {
+	if err != nil || !runs(b.Status) || !b.PaysAgain() || b.StripeAccount != c.Service.Account() {
 		return 0, err
 	}
 	amount, err := c.Service.NextPayment(ctx, b.SubscriptionID)

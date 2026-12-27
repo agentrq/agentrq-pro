@@ -92,7 +92,7 @@ type (
 		// change that waits not be made.
 		Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error)
 		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
-		TakeBack(ctx context.Context, who entity.Buyer) error
+		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
 		// NextPayment is what is paid at PaidUntil, in cents and with the tax;
 		// 0 for nothing.
 		NextPayment(ctx context.Context, who entity.Buyer) (int64, error)
