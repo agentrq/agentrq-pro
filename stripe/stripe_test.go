@@ -172,6 +172,7 @@ func TestBuildRefuses(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	authnBuilt = func() bool { return true }
 	t.Setenv(keyEnv, stripetest.Key)
 	t.Setenv(accountEnv, "")
 	if _, err := build(addon.Host{Config: blocks{block: `{}`}}); !errors.Is(err, addon.ErrDependencyOff) || !strings.Contains(err.Error(), "no id of the account") {
@@ -185,7 +186,6 @@ func TestBuildRefuses(t *testing.T) {
 	if err := check(blocks{block: `{}`}); err != nil {
 		t.Errorf("a good block is refused: %v", err)
 	}
-	authnBuilt = func() bool { return true }
 	if _, err := build(addon.Host{Config: blocks{}}); err == nil || errors.Is(err, addon.ErrDependencyOff) {
 		t.Errorf("a block that cannot be read: %v", err)
 	}
