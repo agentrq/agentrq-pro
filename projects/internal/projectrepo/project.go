@@ -549,7 +549,8 @@ func (r *repository) AddProjectMilestone(ctx context.Context, m projectmodel.Pro
 		return m, err
 	}
 	m.Version = 1
-	return m, db.Create(&m).Error
+	err = db.Create(&m).Error
+	return m, err
 }
 
 // ListProjectMilestones is a project's milestones, in their order.
