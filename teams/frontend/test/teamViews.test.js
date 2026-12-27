@@ -218,7 +218,7 @@ describe('creating a team', () => {
     const link = $('[data-test=create-pro-link]');
     expect(text(link)).toBe('Switch to Pro for more limits');
     const m = mail(link.getAttribute('href'));
-    expect(m.to).toBe('hi@agentrq.com');
+    expect(m.to).toBe('license@agentrq.com');
     expect(m.subject).toBe('AgentRQ Pro: more teams per account');
     expect(m.body).toContain('What the server said: you are in the most teams this server allows (1): leave one first');
     expect(m.body).toContain(`Server: ${window.location.origin}`);
@@ -986,7 +986,7 @@ describe('the invitation link', () => {
     await click($('[data-test=accept-button]'));
     expect(card().dataset.state).toBe('teamLimit');
     expect(text($('[data-test=accept-team-limit]'))).toBe('you are in the most teams this server allows (1): leave one first');
-    expect(mail($('[data-test=accept-pro-link]').getAttribute('href')).to).toBe('hi@agentrq.com');
+    expect(mail($('[data-test=accept-pro-link]').getAttribute('href')).to).toBe('license@agentrq.com');
     expect($('[data-test=accept-wrong-email]')).toBe(null);
   });
 

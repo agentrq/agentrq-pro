@@ -71,7 +71,7 @@ func TestLicensed(t *testing.T) {
 		if (err == nil) != c.ok || strings.Join(asked, " ") != c.asked {
 			t.Errorf("%s: %v, having tried %q, want %q", c.name, err, asked, c.asked)
 		}
-		if !c.ok && (!errors.Is(err, addon.ErrNotLicensed) || !strings.HasPrefix(err.Error(), "teams: ") || !strings.Contains(err.Error(), "hi@agentrq.com")) {
+		if !c.ok && (!errors.Is(err, addon.ErrNotLicensed) || !strings.HasPrefix(err.Error(), "teams: ") || !strings.Contains(err.Error(), "license@agentrq.com")) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}

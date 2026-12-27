@@ -38,7 +38,7 @@ var AddOn = addon.AddOn{
 	License:    "PolyForm Noncommercial License 1.0.0",
 	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
 	// Whom to ask for a commercial license.
-	LicenseEmail:   "hi@agentrq.com",
+	LicenseEmail:   "license@agentrq.com",
 	LicenseSubject: "Commercial License for Sign-in Add-on",
 }
 

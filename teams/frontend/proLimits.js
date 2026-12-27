@@ -10,7 +10,7 @@ export const TEAM_LIMIT = 'teamLimit';
 /** The words of the link that asks for Pro. */
 export const PRO_LINK_LABEL = 'Switch to Pro for more limits';
 
-const PRO_EMAIL = 'hi@agentrq.com';
+const PRO_EMAIL = 'license@agentrq.com';
 
 /** Whether err is the server refusing a new team for the account's team limit. */
 export function isTeamLimit(err) {
