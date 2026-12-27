@@ -77,8 +77,8 @@ type WebhookChange struct {
 	// Enabled turns the webhook on or off. It applies only while the webhook
 	// is still the other way.
 	Enabled *bool
-	// DisabledReason is written when set, and the failure clock cleared
-	// when ClearFailingSince is.
+	// The next two go with Enabled, and are ignored without it: the reason
+	// is written when set, and the failure clock cleared when asked.
 	DisabledReason    *string
 	ClearFailingSince bool
 	UpdatedAt         time.Time

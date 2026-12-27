@@ -47,9 +47,8 @@ func FromHTTPRequestToDeliveryPage(c fiber.Ctx) (before int64, limit int, ok boo
 	return before, limit, true
 }
 
-// FromToolToWebhookRequestEntity is a webhook's create from the tool's
-// fields: it sends every endpoint and event, and a description when it says
-// one.
+// FromToolToWebhookRequestEntity is a create from the tool's fields: the
+// URL and events always, a description only when one is given.
 func FromToolToWebhookRequestEntity(url, description string, events []string, enabled *bool) entity.WebhookRequest {
 	rq := entity.WebhookRequest{URL: &url, Events: &events, Enabled: enabled}
 	if description != "" {

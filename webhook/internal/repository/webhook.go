@@ -74,12 +74,12 @@ func (r *repository) UpdateWebhook(ctx context.Context, id, workspaceID int64, c
 	if ch.Enabled != nil {
 		set["enabled"] = *ch.Enabled
 		q = q.Where("enabled = ?", !*ch.Enabled)
-	}
-	if ch.DisabledReason != nil {
-		set["disabled_reason"] = *ch.DisabledReason
-	}
-	if ch.ClearFailingSince {
-		set["failing_since"] = nil
+		if ch.DisabledReason != nil {
+			set["disabled_reason"] = *ch.DisabledReason
+		}
+		if ch.ClearFailingSince {
+			set["failing_since"] = nil
+		}
 	}
 	return r.changed(ctx, id, workspaceID, q.Updates(set))
 }
