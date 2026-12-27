@@ -10,8 +10,8 @@ import (
 	"time"
 
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -40,7 +40,7 @@ func Routes(webhooks webhookctrl.Controller, userID func(c fiber.Ctx) string) fu
 // sessionUser is the signed in person's id; 0, which owns nothing, when
 // there is none.
 func (h *handler) sessionUser(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(h.userID(c)).Int64()
+	return mapper.FromStringToID(h.userID(c))
 }
 
 func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
