@@ -65,7 +65,7 @@ import OwnerAvatar from '../../../../agentrq/frontend/src/components/OwnerAvatar
 import { fetchUser, serverOrigin } from '../../api';
 import { useServerOrigins } from '../../../../agentrq/frontend/src/composables/useServerOrigins';
 import { LINK_ICON, LINK_MARKS, classifyLink, groupLinks } from '../../../../agentrq/frontend/src/composables/useTaskLinks';
-import { ISSUE_LINK_PATH, agentLabel } from '../../utils/projects';
+import { ISSUE_LINK_PATH, UNAVAILABLE_TASK, agentLabel } from '../../utils/projects';
 import { withTeam } from '../../../../teams/frontend/useTeamMode';
 
 const props = defineProps({
@@ -103,6 +103,9 @@ function read(l) {
   const found = classifyLink({ href: l.url, text: l.title || '' }, origins.value, [ISSUE_LINK_PATH]);
   if (!found) return null;
   const to = found.to ? withTeam(found.to, props.teamId) : undefined;
+  // Still named by its id: the server gave no title, as the reader may not
+  // read the task, or it is gone. An id tells nobody anything.
+  if (found.kind === 'task' && found.label === found.taskId) found.label = UNAVAILABLE_TASK;
   // A numbered link shows its number and repository, and its title beside
   // them, unless the title only says them again ("agentrq#1758").
   const says = found.number && (l.title || '').endsWith(`${found.sigil}${found.number}`);

@@ -97,14 +97,14 @@ func (r namedRepository) ListIssueTasks(ctx context.Context, issueID int64) ([]p
 	return rows, err
 }
 
-func (r namedRepository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]projectrepo.IssueActivityRow, error) {
-	rows, err := r.Repository.ListIssueActivities(ctx, issueID, limit, after)
+func (r namedRepository) ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]projectrepo.IssueActivityRow, error) {
+	rows, err := r.Repository.ListIssueActivities(ctx, issueID, readerID, limit, after)
 	name(ctx, r.agents, rows, activityAgent)
 	return rows, err
 }
 
-func (r namedRepository) ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]projectrepo.IssueLinkRow, error) {
-	rows, err := r.Repository.ListIssueLinks(ctx, issueID, now)
+func (r namedRepository) ListIssueLinks(ctx context.Context, issueID, readerID int64, now time.Time) ([]projectrepo.IssueLinkRow, error) {
+	rows, err := r.Repository.ListIssueLinks(ctx, issueID, readerID, now)
 	name(ctx, r.agents, rows, linkAgent)
 	return rows, err
 }

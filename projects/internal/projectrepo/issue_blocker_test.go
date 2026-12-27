@@ -89,7 +89,7 @@ func TestIssueBlockersAddListAndRemove(t *testing.T) {
 		if g.now(t, a.ID).Version != 1 || g.now(t, b.ID).Version != 1 {
 			t.Error("an edge changed a version")
 		}
-		acts, err := g.r.ListIssueActivities(ctx, a.ID, 10, 0)
+		acts, err := g.r.ListIssueActivities(ctx, a.ID, 0, 10, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

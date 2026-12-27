@@ -49,7 +49,7 @@ func TestAnAddedColumnFailsNoRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			history, err := g.r.ListIssueActivities(ctx, iss.ID, 10, 0)
+			history, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 10, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

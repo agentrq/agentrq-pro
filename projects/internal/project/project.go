@@ -41,6 +41,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -123,7 +124,7 @@ type Repository interface {
 	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]projectrepo.MilestoneIssueCount, error)
 	UpdateProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch projectrepo.ProjectChange) error
-	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]projectrepo.ProjectLinkRow, error)
+	ListProjectLinks(ctx context.Context, projectID, readerID int64, now time.Time) ([]projectrepo.ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch projectrepo.ProjectChange) error
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]projectrepo.ProjectWorkspaceRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch projectrepo.ProjectChange) error
@@ -501,7 +502,7 @@ func (c *controller) SearchProjects(ctx context.Context, req projectentity.Searc
 
 // detail is a project with its milestones, links and workspaces. Everyone on
 // it is named in one read.
-func (c *controller) detail(ctx context.Context, r projectrepo.ProjectRow) (projectentity.ProjectDetail, error) {
+func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.ProjectRow) (projectentity.ProjectDetail, error) {
 	out := projectentity.ProjectDetail{Project: projectEntity(r), Caps: c.projectCaps(),
 		Milestones: []projectentity.ProjectMilestone{}, Links: []projectentity.ProjectLink{}, Workspaces: []projectentity.ProjectWorkspace{}}
 	one := []projectentity.Project{out.Project}
@@ -519,7 +520,7 @@ func (c *controller) detail(ctx context.Context, r projectrepo.ProjectRow) (proj
 	if err := c.withMilestoneIssues(ctx, r.ID, out.Milestones); err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
-	links, err := c.repo.ListProjectLinks(ctx, r.ID, c.now())
+	links, err := c.repo.ListProjectLinks(ctx, r.ID, reach.LinkReader(userID, c.caller(ctx)), c.now())
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
@@ -544,7 +545,7 @@ func (c *controller) GetProject(ctx context.Context, ref projectentity.ProjectRe
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
-	return c.detail(ctx, r)
+	return c.detail(ctx, ref.UserID, r)
 }
 
 func (c *controller) IssueKey(ctx context.Context, userID, teamID int64) (string, error) {
@@ -610,7 +611,7 @@ func (c *controller) CreateProject(ctx context.Context, req projectentity.Create
 		c.emit(ctx, projectevent.ActionTeamIssueKeySet, req.UserID, req.TeamID, 0, 0)
 	}
 	c.emit(ctx, projectevent.ActionProjectCreate, req.UserID, req.TeamID, p.ID, 0)
-	out, err := c.detail(ctx, row)
+	out, err := c.detail(ctx, req.UserID, row)
 	if err != nil {
 		return projectentity.ProjectDetail{}, err
 	}
@@ -1122,7 +1123,7 @@ func (c *controller) addLink(ctx context.Context, l projectmodel.ProjectLink, sh
 				return &projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectLinks, Limit: max}
 			}
 		}
-		out, err = tx.AddProjectLink(ctx, l, now)
+		out, err = tx.AddProjectLink(ctx, l, reach.LinkReader(l.UserID, c.caller(ctx)), now)
 		return err
 	})
 	return out, err
