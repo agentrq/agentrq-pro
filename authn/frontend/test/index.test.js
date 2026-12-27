@@ -23,6 +23,17 @@ describe('the sign-in add-on', () => {
     ])
   })
 
+  it('says of Google and GitHub alike what no client ID means', () => {
+    const { help } = addOn.adminConfig
+    expect(help['authn.google.clientId'].empty).toBe('None, no button on the login page')
+    expect(help['authn.github.clientId'].empty).toBe(help['authn.google.clientId'].empty)
+  })
+
+  it('is called by its name on the config page, its providers in the order of the login page', () => {
+    expect(addOn.adminConfig.titles).toEqual({ authn: 'Sign-in' })
+    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers'] })
+  })
+
   it('edits the other providers as a list, their secret hidden', () => {
     const list = addOn.adminConfig.lists['authn.oauth2Providers']
     expect(list.noun).toBe('provider')
@@ -42,9 +53,13 @@ describe('the sign-in add-on', () => {
     for (const route of ['/google/callback', '/github/callback', '/callback']) expect(handler).toContain(route)
   })
 
-  it('warns who can sign in without a license, and once it is off', () => {
-    expect(addOn.adminConfig.help.authn).toContain('only the root access token can sign in while this is on')
-    expect(addOn.adminConfig.help.authn).toContain('only the root access token signs in')
+  it('warns before the first start, and says who can sign in without a license and once it is off', () => {
+    const { help, more } = addOn.adminConfig.help['authn.enabled']
+    // In sight, not behind More.
+    expect(help).toContain('Back up the database')
+    expect(help).toContain('While it is off, only the root access token signs in.')
+    expect(more).toContain('The same goes while it is on without a valid license key.')
+    expect(more).toContain('AGENTRQ_AUTHN_ENABLED')
   })
 
   // The login page shows nothing for a code it does not know. noAccountInRegion

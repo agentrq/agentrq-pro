@@ -162,8 +162,9 @@ func (h *handler) testWebhook() fiber.Handler {
 func (h *handler) listWebhookDeliveries() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		wsID, id := mapper.FromHTTPRequestToWebhookIDs(c)
-		before, limit, ok := mapper.FromHTTPRequestToDeliveryPage(c)
-		if wsID == 0 || id == 0 || !ok {
+		before, asked, ok := mapper.FromHTTPRequestToDeliveryPage(c)
+		limit, fits := h.webhooks.DeliveryPageLimit(asked)
+		if wsID == 0 || id == 0 || !ok || !fits {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
 		ctx, cancel := newContext(c)

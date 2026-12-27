@@ -95,6 +95,14 @@ func (f *fakeWebhooks) Test(_ context.Context, user, ws, id int64) (entity.Webho
 	return f.delivery(), f.err
 }
 
+// DeliveryPageLimit answers as the controller does.
+func (f *fakeWebhooks) DeliveryPageLimit(asked *int) (int, bool) {
+	if asked == nil {
+		return entity.DefaultDeliveryPage, true
+	}
+	return *asked, *asked >= 1 && *asked <= entity.MaxDeliveryPage
+}
+
 func (f *fakeWebhooks) ListDeliveries(_ context.Context, user, ws, id, before int64, limit int) ([]entity.WebhookDelivery, error) {
 	f.note("ListDeliveries", user, ws, id)
 	f.before, f.limit = before, limit

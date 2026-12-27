@@ -240,7 +240,7 @@ Keep the state in an encrypted backend all the same.
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
-   **Authn**: tasks with it and without it must not run together. Deploy with
+   **Sign-in**: tasks with it and without it must not run together. Deploy with
    `Rollout=stop-first`, turn it on on `/admin/config`, force a new deployment
    (`aws ecs update-service --cluster <cluster> --service <service>
    --force-new-deployment`; changing `Rollout` alone starts no new task), and
@@ -326,7 +326,7 @@ Deploy this template with `stop-first` and the same image, so that one task
 runs (with `DatabaseAddress=`, or without `database_address`, if you have [put a
 restored database into the deployment's
 own](#put-a-restored-database-into-the-deployments-own)), then deploy the earlier template or module with the older image. When
-you go back across [Authn](#the-sign-in-setting), set `SignInEnabled=false`
+you go back across [Sign-in](#the-sign-in-setting), set `SignInEnabled=false`
 (`sign_in_enabled = false`) in the first of these too: left `true`, it moves
 the accounts again.
 
@@ -337,21 +337,21 @@ v0.4.5, which you may go back to. A newer server's log says the old one can be
 removed; leave it in the template. A stack or module updated from an earlier
 template keeps its secret and its value: only the task definition changes.
 
-**Turn [Authn](../../authn/README.md#before-the-upgrade) on after an update,
+**Turn [Sign-in](../../authn/README.md#before-the-upgrade) on after an update,
 never with it.** Its first start moves the accounts to where an older release
 does not look. If that start then failed, ECS would bring the older image back
 on its own, and everyone would get a new, empty account there. Update first
-with Authn off, wait until the service is steady, snapshot the database, then
-turn Authn on, as step 4 of [After the first deploy](#after-the-first-deploy)
+with Sign-in off, wait until the service is steady, snapshot the database, then
+turn Sign-in on, as step 4 of [After the first deploy](#after-the-first-deploy)
 says. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
-no Authn, and from that one on only root can sign in while it is off.
+no Sign-in add-on, and from that one on only root can sign in while it is off.
 
-To go back to an older image after Authn is on, follow the order in the [upgrade
+To go back to an older image after Sign-in is on, follow the order in the [upgrade
 guide](../../docs/SIGN-IN-UPGRADE.md#going-back): deploying the older image
 while the count is 0 starts the newer one first. [Put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If
-Authn was turned on on `/admin/config`, turn **Enabled** off there, or the next
+Sign-in was turned on on `/admin/config`, turn **Enabled** off there, or the next
 update would start with it on. Set the service's desired count to 0. Register a revision of the current task
 definition with the container's `entryPoint` set to `["/agentrq"]` and
 `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added to its environment, and run it

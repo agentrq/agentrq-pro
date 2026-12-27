@@ -15,8 +15,9 @@ import (
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq/backend/audit"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/entity"
 )
 
 // syncBuffer is a log written from the delivery workers and read by a test.
