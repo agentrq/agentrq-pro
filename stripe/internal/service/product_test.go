@@ -1,0 +1,99 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+)
+
+func selling(t *testing.T) (*stripetest.Stripe, Service) {
+	t.Helper()
+	pretend := stripetest.New(t)
+	s, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, URL: pretend.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pretend, s
+}
+
+func TestProduct(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	p := Product{ID: "agentrq_1", Name: "Pro", Unit: "person"}
+	if err := s.SaveProduct(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := pretend.Products()["agentrq_1"]; got != (stripetest.Product{Name: "Pro", Unit: "person", TaxCode: taxCode}) {
+		t.Errorf("made %+v", got)
+	}
+	if err := s.ArchiveProduct(ctx, p.ID); err != nil || !pretend.Products()[p.ID].Archived {
+		t.Errorf("archived: %v", err)
+	}
+	p.Name, p.Description = "Team", "For work."
+	if err := s.SaveProduct(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := pretend.Products()["agentrq_1"]; got != (stripetest.Product{Name: "Team", Description: "For work.", Unit: "person", TaxCode: taxCode}) {
+		t.Errorf("saved again %+v", got)
+	}
+	if err := s.ArchiveProduct(ctx, "agentrq_none"); err != nil {
+		t.Errorf("one that is not there: %v", err)
+	}
+	// Another server makes it between the two questions.
+	pretend.BeforeAnswer(func() {
+		o, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, URL: pretend.URL})
+		if err == nil {
+			err = o.SaveProduct(ctx, Product{ID: "agentrq_2", Name: "Pro"})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	if err := s.SaveProduct(ctx, Product{ID: "agentrq_2", Name: "Pro", Description: "New."}); err != nil {
+		t.Errorf("made at once: %v", err)
+	}
+	pretend.Fail(http.StatusForbidden)
+	for _, err := range []error{s.SaveProduct(ctx, p), s.ArchiveProduct(ctx, p.ID)} {
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("without the right: %v", err)
+		}
+	}
+}
+
+func TestPrice(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	if err := s.SaveProduct(ctx, Product{ID: "agentrq_1", Name: "Pro"}); err != nil {
+		t.Fatal(err)
+	}
+	month, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000})
+	year, errYear := s.Price(ctx, Price{ProductID: "agentrq_1", Yearly: true, Amount: 20000})
+	again, errAgain := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000})
+	if err = errors.Join(err, errYear, errAgain); err != nil || month == "" || month == year || again != month || len(pretend.Prices()) != 2 {
+		t.Errorf("%q, %q and again %q: %v", month, year, again, err)
+	}
+	want := stripetest.Price{ID: year, Key: "agentrq_1_year_20000", Product: "agentrq_1", Interval: "year", Currency: "usd", Tax: "exclusive", Amount: 20000}
+	if got := pretend.Prices()[1]; got != want {
+		t.Errorf("made %+v", got)
+	}
+	// It was made, but the answer was lost: it is found.
+	pretend.Break("/v1/prices", http.StatusInternalServerError, true)
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2500}); err != nil || id != "price_3" {
+		t.Errorf("a lost answer: %q, %v", id, err)
+	}
+	pretend.Break("/v1/prices", http.StatusInternalServerError, false)
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 3000}); !errors.Is(err, ErrNoAnswer) || id != "" {
+		t.Errorf("no answer: %q, %v", id, err)
+	}
+	pretend.Fail(http.StatusUnauthorized)
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000}); !errors.Is(err, ErrRefused) || id != "" {
+		t.Errorf("refused: %q, %v", id, err)
+	}
+}

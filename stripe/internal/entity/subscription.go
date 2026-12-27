@@ -104,4 +104,16 @@ const (
 	ErrNoAnswer err = "no clear answer from Stripe"
 	// ErrBusy is a subscription that others keep saving.
 	ErrBusy err = "the subscription is being read by others"
+	// ErrRefused is Stripe refusing the key, or its right to do a thing.
+	ErrRefused err = "Stripe refused the key: it needs write access to Products and Prices. Nothing was saved."
+	// ErrNotSaved is a plan that Stripe gave no clear answer for.
+	ErrNotSaved err = "Stripe did not answer. Nothing was saved; try again."
+	// ErrNoPlan is a plan that is not there.
+	ErrNoPlan err = "There is no such plan."
+	// ErrChanged is a plan that somebody else saved since it was read.
+	ErrChanged err = "Changed by someone else: reload to see it. Nothing was saved."
+	// ErrInUse is a plan that cannot be deleted.
+	ErrInUse err = "Organizations have or had this plan. Take it off sale instead."
+	// ErrFreeStays is Free, which cannot be deleted.
+	ErrFreeStays err = "Free cannot be deleted."
 )

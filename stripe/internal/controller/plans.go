@@ -1,0 +1,363 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/audit"
+)
+
+const (
+	// AuditPlanCreate, AuditPlanSave and AuditPlanDelete are the audit lines
+	// of a plan.
+	AuditPlanCreate audit.Action = "admin.plan.create"
+	AuditPlanSave   audit.Action = "admin.plan.save"
+	AuditPlanDelete audit.Action = "admin.plan.delete"
+)
+
+const (
+	longestName, longestDescription = 64, 255
+	// longestTrial is Stripe's, as is highestPrice, in cents.
+	longestTrial, highestPrice = 730, 99_999_999
+	mostAgents                 = 1_000_000
+)
+
+// onPlan are where an organization that is on its plan stands.
+var onPlan = []entity.Status{entity.StatusFree, entity.StatusTrial, entity.StatusActive, entity.StatusPastDue, entity.StatusUnpaid}
+
+func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
+	rows, err := c.Repository.ListPlans(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
+	counts, err := c.Repository.ListPlanCounts(ctx, mapper.StatusesToModel(onPlan...))
+	if err != nil {
+		return entity.Plans{}, err
+	}
+	undecided, err := c.Undecided(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
+	out, on := entity.Plans{Undecided: undecided}, mapper.PlanCountsToEntity(counts)
+	for _, row := range rows {
+		if p := mapper.PlanToEntity(row); p.State != entity.PlanDeleted {
+			out.Plans = append(out.Plans, entity.PlanInUse{Plan: p, Organizations: on[p.ID]})
+		}
+	}
+	return out, nil
+}
+
+// checkPlan is what is wrong with p, which was before, beside its name's being
+// another's.
+func checkPlan(p, before entity.Plan) error {
+	wrong := func(field, text string) error { return entity.WrongError{Field: field, Text: text} }
+	if n := utf8.RuneCountInString(p.Name); n == 0 || n > longestName {
+		return wrong("name", fmt.Sprintf("A name has 1 to %d characters.", longestName))
+	}
+	if utf8.RuneCountInString(p.Description) > longestDescription {
+		return wrong("description", fmt.Sprintf("A description has up to %d characters.", longestDescription))
+	}
+	if p.Position < 0 {
+		return wrong("position", "A place starts at 0.")
+	}
+	if p.AgentsIncluded < 0 || p.AgentsIncluded > mostAgents {
+		return wrong("agentsIncluded", fmt.Sprintf("It is a number from 0 to %d.", mostAgents))
+	}
+	if p.AgentsMost < p.AgentsIncluded || p.AgentsMost > mostAgents {
+		return wrong("agentsMost", fmt.Sprintf("It is at least the agents included, and at most %d.", mostAgents))
+	}
+	if p.Kind == entity.PlanGiven {
+		if p.State != before.State || p.TrialDays != 0 || p.SeatMonth != 0 || p.SeatYear != 0 || p.AgentMonth != 0 || p.AgentYear != 0 {
+			return wrong("state", before.Name+" is given by an admin: it has no price and no trial, and is never on sale.")
+		}
+		return nil
+	}
+	if p.State == 0 {
+		return wrong("state", "A plan is a draft, on sale or not on sale.")
+	}
+	if p.State == entity.PlanDraft && before.State != entity.PlanDraft {
+		return wrong("state", "A plan that was on sale is no draft again. Take it off sale instead.")
+	}
+	if p.TrialDays < 0 || p.TrialDays > longestTrial {
+		return wrong("trialDays", fmt.Sprintf("A trial has 0 to %d days.", longestTrial))
+	}
+	for _, price := range []struct {
+		field        string
+		amount, seat int64
+	}{
+		{"seatMonth", p.SeatMonth, p.SeatMonth}, {"seatYear", p.SeatYear, p.SeatYear},
+		{"agentMonth", p.AgentMonth, p.SeatMonth}, {"agentYear", p.AgentYear, p.SeatYear},
+	} {
+		if price.amount < 0 || price.amount > highestPrice {
+			return wrong(price.field, "A price is from $0 to $999,999.99.")
+		}
+		if price.amount > 0 && price.seat == 0 {
+			return wrong(price.field, "An extra agent has a price only where a person has one.")
+		}
+	}
+	if p.State == entity.PlanOnSale && p.SeatMonth == 0 && p.SeatYear == 0 {
+		return wrong("seatMonth", "A plan on sale has a price for each person, by the month or by the year.")
+	}
+	return nil
+}
+
+// checkName is whether another of the plans has p's name.
+func checkName(ctx context.Context, r repository.Repository, p entity.Plan) error {
+	rows, err := r.ListPlans(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if o := mapper.PlanToEntity(row); o.ID != p.ID && o.State != entity.PlanDeleted && strings.EqualFold(o.Name, p.Name) {
+			return entity.WrongError{Field: "name", Text: "Another plan has this name."}
+		}
+	}
+	return nil
+}
+
+func trimmed(p entity.Plan) entity.Plan {
+	p.Name, p.Description = strings.TrimSpace(p.Name), strings.TrimSpace(p.Description)
+	return p
+}
+
+func (c *controller) CreatePlan(ctx context.Context, p entity.Plan) error {
+	p = trimmed(p)
+	p.Kind, p.State, p.Revision = entity.PlanSold, entity.PlanDraft, 0
+	if err := checkPlan(p, p); err != nil {
+		return err
+	}
+	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if err := checkName(ctx, r, p); err != nil {
+			return err
+		}
+		last, err := r.LastPlanID(ctx)
+		if err != nil {
+			return err
+		}
+		p.ID, p.Position = last+1, int(last)+1
+		made, err := r.CreatePlan(ctx, mapper.PlanToModel(p, c.Now()))
+		if err == nil && !made {
+			err = entity.ErrChanged // another admin made one just now
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, AuditPlanCreate).Int16("plan", p.ID).Str("name", p.Name).Msg("a plan was made")
+	return nil
+}
+
+// plan is the plan id, which is not deleted.
+func (c *controller) plan(ctx context.Context, id int16) (entity.Plan, error) {
+	row, err := c.Repository.GetPlan(ctx, id)
+	p := mapper.PlanToEntity(row)
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && p.State == entity.PlanDeleted) {
+		return p, entity.ErrNoPlan
+	}
+	return p, err
+}
+
+func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
+	was, err := c.plan(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if p = trimmed(p); p.Revision != was.Revision {
+		return entity.ErrChanged
+	}
+	if p.Kind = was.Kind; p.Kind == entity.PlanGiven && p.State == 0 {
+		p.State = was.State
+	}
+	if err := checkPlan(p, was); err != nil {
+		return err
+	}
+	// Before Stripe is asked, and again where nobody can come in between.
+	if err := checkName(ctx, c.Repository, p); err != nil {
+		return err
+	}
+	if err := c.saveInStripe(ctx, p); err != nil {
+		return err
+	}
+	err = c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if err := checkName(ctx, r, p); err != nil {
+			return err
+		}
+		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))
+		if err == nil && !saved {
+			err = entity.ErrChanged
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, AuditPlanSave).Int16("plan", p.ID).Str("name", p.Name).Strs("changes", changes(was, p)).Msg("a plan was saved")
+	return nil
+}
+
+// changes are the fields that differ, as "seatMonth: 2000 -> 2500".
+func changes(was, is entity.Plan) []string {
+	out := []string{}
+	for _, f := range []struct {
+		name    string
+		was, is any
+	}{
+		{"name", was.Name, is.Name}, {"description", was.Description, is.Description}, {"state", was.State, is.State}, {"position", was.Position, is.Position},
+		{"trialDays", was.TrialDays, is.TrialDays}, {"agentsIncluded", was.AgentsIncluded, is.AgentsIncluded}, {"agentsMost", was.AgentsMost, is.AgentsMost},
+		{"seatMonth", was.SeatMonth, is.SeatMonth}, {"seatYear", was.SeatYear, is.SeatYear}, {"agentMonth", was.AgentMonth, is.AgentMonth}, {"agentYear", was.AgentYear, is.AgentYear},
+	} {
+		if f.was != f.is {
+			out = append(out, fmt.Sprintf("%s: %v -> %v", f.name, f.was, f.is))
+		}
+	}
+	return out
+}
+
+// saveInStripe has Stripe hold what p needs to be bought, and the plan's name
+// as it is now. A draft that was never on sale is not in Stripe. All of it can
+// be done again after it broke off: nothing is made twice.
+func (c *controller) saveInStripe(ctx context.Context, p entity.Plan) error {
+	products, err := c.products(ctx, p)
+	if err != nil {
+		return err
+	}
+	for item, id := range products {
+		name, unit := p.Name, "person"
+		if item == entity.ItemAgent {
+			name, unit = p.Name+", extra agent", "agent"
+		}
+		if err := c.Service.SaveProduct(ctx, mapper.ProductToService(entity.Product{ID: id}, name, p.Description, unit)); err != nil {
+			return notSaved(err)
+		}
+	}
+	if p.State != entity.PlanOnSale {
+		return nil
+	}
+	return c.prices(ctx, p, products)
+}
+
+// products are the ids of the plan's products in Stripe. For a plan on sale
+// those that are missing get one, which is stored before Stripe is asked.
+func (c *controller) products(ctx context.Context, p entity.Plan) (map[entity.Item]string, error) {
+	account := c.Service.Account()
+	if p.State == entity.PlanOnSale {
+		wanted := []entity.Product{{ID: c.NewID(), PlanID: p.ID, Item: entity.ItemSeat}}
+		if p.AgentMonth > 0 || p.AgentYear > 0 {
+			wanted = append(wanted, entity.Product{ID: c.NewID(), PlanID: p.ID, Item: entity.ItemAgent})
+		}
+		if err := c.Repository.CreateProducts(ctx, mapper.ProductsToModel(wanted, account, c.Now())); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := c.Repository.ListProducts(ctx, account, p.ID)
+	out := make(map[entity.Item]string, len(rows))
+	for _, product := range mapper.ProductsToEntity(rows) {
+		out[product.Item] = product.ID
+	}
+	return out, err
+}
+
+// prices has Stripe make the prices of p that it does not have. An earlier one
+// stays, for who bought at it.
+func (c *controller) prices(ctx context.Context, p entity.Plan, products map[entity.Item]string) error {
+	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
+	if err != nil {
+		return err
+	}
+	have := mapper.PricesToEntity(rows)
+	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
+		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
+			price := entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: p.Price(item, period)}
+			if price.Amount == 0 || made(have, price) {
+				continue
+			}
+			if price.ID, err = c.Service.Price(ctx, mapper.PriceToService(price, products[item])); err != nil {
+				return notSaved(err)
+			}
+			if err := c.Repository.CreatePrice(ctx, mapper.PriceToModel(price, c.Service.Account(), c.Now())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// made is whether one of have is price, whatever its id.
+func made(have map[string]entity.Price, price entity.Price) bool {
+	for _, h := range have {
+		if h.ID = ""; h == price {
+			return true
+		}
+	}
+	return false
+}
+
+// notSaved is what an admin is told of err, Stripe's. The log has the rest.
+func notSaved(err error) error {
+	zlog.Warn().Err(err).Msg("[stripe] a plan could not be saved in Stripe")
+	if errors.Is(err, service.ErrRefused) {
+		return entity.ErrRefused
+	}
+	return entity.ErrNotSaved
+}
+
+func (c *controller) DeletePlan(ctx context.Context, id int16) error {
+	p, err := c.plan(ctx, id)
+	if err != nil {
+		return err
+	}
+	if p.Kind == entity.PlanGiven {
+		return entity.ErrFreeStays
+	}
+	if err := unused(ctx, c.Repository, id); err != nil {
+		return err
+	}
+	rows, err := c.Repository.ListProducts(ctx, c.Service.Account(), id)
+	if err != nil {
+		return err
+	}
+	for _, product := range mapper.ProductsToEntity(rows) {
+		if err := c.Service.ArchiveProduct(ctx, product.ID); err != nil {
+			return notSaved(err)
+		}
+	}
+	p.State = entity.PlanDeleted
+	err = c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if err := unused(ctx, r, id); err != nil {
+			return err
+		}
+		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))
+		if err == nil && !saved {
+			err = entity.ErrChanged
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, AuditPlanDelete).Int16("plan", id).Str("name", p.Name).Msg("a plan was deleted")
+	return nil
+}
+
+// unused is ErrInUse for a plan that an organization has, or had last.
+func unused(ctx context.Context, r repository.Repository, id int16) error {
+	n, err := r.CountOfPlan(ctx, id)
+	if err == nil && n > 0 {
+		err = entity.ErrInUse
+	}
+	return err
+}

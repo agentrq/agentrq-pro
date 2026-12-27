@@ -33,6 +33,8 @@ type (
 		Repository repository.Repository
 		Service    service.Service
 		Now        func() time.Time
+		// NewID is an id for a product in Stripe that nobody else has.
+		NewID func() string
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -57,6 +59,17 @@ type (
 		// Decide gives each of those the Free plan, or no plan, and is how
 		// many. It is all of them or, with an error, none.
 		Decide(ctx context.Context, isFree bool) (int, error)
+		// Plans are those that are not deleted, in their order.
+		Plans(ctx context.Context) (entity.Plans, error)
+		// CreatePlan adds a draft, which is not in Stripe. SavePlan changes a
+		// plan, and has Stripe make the product and the prices of one on sale:
+		// a new price is for new customers, who bought keeps theirs.
+		// DeletePlan deletes one that no organization has or had last. Where
+		// Stripe does not do its part, nothing is saved. WrongError says which
+		// field cannot be saved so.
+		CreatePlan(ctx context.Context, p entity.Plan) error
+		SavePlan(ctx context.Context, p entity.Plan) error
+		DeletePlan(ctx context.Context, id int16) error
 		// Start makes the first plans where there are none yet, then reads
 		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
 		Start(ctx context.Context) error

@@ -1,0 +1,106 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package handler
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/gofiber/fiber/v3"
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/view"
+)
+
+// Admin registers the admins' routes, which the server lets nobody else reach.
+// Each answers the plans as they are after it.
+func Admin(p Params) func(fiber.Router) {
+	return func(r fiber.Router) {
+		r.Get("/plans", p.plans)
+		r.Post("/plans", p.createPlan)
+		r.Put("/plans/:id", p.savePlan)
+		r.Delete("/plans/:id", p.deletePlan)
+	}
+}
+
+func (p Params) plans(c fiber.Ctx) error {
+	return p.answer(c, func(context.Context) error { return nil })
+}
+
+func (p Params) createPlan(c fiber.Ctx) error {
+	plan, ok := mapper.PlanRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	return p.answer(c, func(ctx context.Context) error { return p.Controller.CreatePlan(ctx, plan) })
+}
+
+func (p Params) savePlan(c fiber.Ctx) error {
+	plan, ok := mapper.PlanRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	plan.ID = planID(c)
+	return p.answer(c, func(ctx context.Context) error { return p.Controller.SavePlan(ctx, plan) })
+}
+
+func (p Params) deletePlan(c fiber.Ctx) error {
+	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c)) })
+}
+
+// planID is the plan in the path; one that is no number is PlanNone, which is
+// never there.
+func planID(c fiber.Ctx) int16 {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 16)
+	if err != nil {
+		return entity.PlanNone
+	}
+	return int16(id)
+}
+
+// answer does what is asked, and answers the plans.
+func (p Params) answer(c fiber.Ctx, do func(ctx context.Context) error) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := do(ctx); err != nil {
+		return failed(c, err)
+	}
+	plans, err := p.Controller.Plans(ctx)
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.PlansToView(plans))
+}
+
+// failed answers why it could not be done: the admin's doing, Stripe's, or an
+// error of ours.
+func failed(c fiber.Ctx, err error) error {
+	var wrong entity.WrongError
+	switch {
+	case errors.As(err, &wrong):
+		return refused(c, http.StatusBadRequest, wrong.Text, wrong.Field)
+	case errors.Is(err, entity.ErrNoPlan):
+		return refused(c, http.StatusNotFound, err.Error(), "")
+	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays):
+		return refused(c, http.StatusConflict, err.Error(), "")
+	case errors.Is(err, entity.ErrRefused), errors.Is(err, entity.ErrNotSaved):
+		// Not a 502, whose page a proxy may put in the place of this answer.
+		return refused(c, http.StatusFailedDependency, err.Error(), "")
+	}
+	zlog.Error().Err(err).Msg("[stripe] an admin's request failed")
+	return refused(c, http.StatusInternalServerError, "internal server error", "")
+}
+
+func notJSON(c fiber.Ctx) error {
+	return refused(c, http.StatusBadRequest, "The request is not valid JSON.", "")
+}
+
+func refused(c fiber.Ctx, status int, message, field string) error {
+	return c.Status(status).JSON(view.ErrorResponse{Error: view.Error{Message: message, Code: status}, Field: field})
+}

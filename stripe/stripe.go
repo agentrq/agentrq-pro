@@ -8,6 +8,7 @@
 package stripe
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/handler"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -39,7 +41,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Price{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
 	Check:      check,
@@ -99,14 +101,22 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
 	}
 	c := controller.New(controller.Params{
-		Repository: repository.New(h.DB), Service: asked, Now: time.Now,
+		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID,
 		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
 	authn.OnNewOrganization(organizationMade)
-	return addon.Parts{Start: c.Start, Stop: c.Stop}, nil
+	return addon.Parts{
+		AdminRoutes: handler.Admin(handler.Params{Controller: c, Request: h.Request}),
+		Start:       c.Start,
+		Stop:        c.Stop,
+	}, nil
 }
+
+// newID is an id for a product in Stripe. The random part keeps the products of
+// several servers on one Stripe account apart.
+func newID() string { return "agentrq_" + rand.Text() }
 
 // The server calls these in a transaction of its own.
 

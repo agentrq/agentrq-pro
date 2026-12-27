@@ -39,6 +39,7 @@ linters:
             - "**/projects/internal/projectmodel/**"
             - "**/stripe/internal/entity/**"
             - "**/stripe/internal/model/**"
+            - "**/stripe/internal/view/**"
             - "**/teams/teamentity/**"
             - "**/teams/teammodel/**"
             - "**/webhook/internal/entity/**"
@@ -146,6 +147,8 @@ linters:
               desc: "a controller never reaches into the wiring"
             - pkg: github.com/agentrq/agentrq-pro/stripe/internal/handler
               desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/view
+              desc: "views are a handler's and a mapper's"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
@@ -242,6 +245,8 @@ linters:
               desc: "a repository works on models"
             - pkg: github.com/agentrq/agentrq-pro/stripe/internal/handler
               desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/view
+              desc: "views are a handler's and a mapper's"
             - pkg: github.com/agentrq/agentrq-pro/stripe/internal/mapper
               desc: "a controller maps, before it calls a repository"
             - pkg: github.com/agentrq/agentrq-pro/stripe/internal/service

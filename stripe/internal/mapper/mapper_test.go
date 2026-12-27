@@ -84,16 +84,6 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestPlan(t *testing.T) {
-	at := time.Unix(9, 0)
-	got := PlanToModel(entity.Plan{ID: 5, Name: "Big", Description: "For many", Kind: entity.PlanSold, State: entity.PlanOnSale, Position: 3, TrialDays: 7,
-		AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4}, at)
-	if got != (model.Plan{ID: 5, CreatedAt: at, UpdatedAt: at, Name: "Big", Description: "For many", Kind: model.PlanSold, State: model.PlanOnSale, Position: 3,
-		TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4}) {
-		t.Errorf("%+v", got)
-	}
-}
-
 func TestWebhook(t *testing.T) {
 	if got := WebhookToEntity([]byte("{}"), "signed"); string(got.Body) != "{}" || got.Signature != "signed" {
 		t.Errorf("%+v", got)

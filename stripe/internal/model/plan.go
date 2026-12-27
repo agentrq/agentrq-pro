@@ -19,6 +19,7 @@ const (
 	PlanDraft   PlanState = 1
 	PlanOnSale  PlanState = 2
 	PlanOffSale PlanState = 3
+	PlanDeleted PlanState = 4
 )
 
 // Plan is what an organization can have.
@@ -40,6 +41,14 @@ type Plan struct {
 	SeatYear   int64 `gorm:"not null"`
 	AgentMonth int64 `gorm:"not null"`
 	AgentYear  int64 `gorm:"not null"`
+	// Revision goes up with each save.
+	Revision int64 `gorm:"not null"`
+}
+
+// PlanCount is how many organizations are on a plan. It has no table.
+type PlanCount struct {
+	PlanID        int16
+	Organizations int64
 }
 
 // Item is what a price is paid for, and Period how often, as stored.
@@ -55,6 +64,16 @@ const (
 	PeriodMonth Period = 1
 	PeriodYear  Period = 2
 )
+
+// Product is what the prices of a plan are for in Stripe.
+type Product struct {
+	// ID is made here, and stored before Stripe is asked for the product.
+	ID            string    `gorm:"type:varchar(64);primaryKey"`
+	StripeAccount string    `gorm:"type:varchar(255);not null;uniqueIndex:uk_addon_stripe_products_plan,priority:1"`
+	PlanID        int16     `gorm:"not null;uniqueIndex:uk_addon_stripe_products_plan,priority:2"`
+	Item          Item      `gorm:"not null;uniqueIndex:uk_addon_stripe_products_plan,priority:3"`
+	CreatedAt     time.Time `gorm:"not null"`
+}
 
 // Price is a price that was made in Stripe for a plan. One that a newer took
 // the place of stays, as who bought at it goes on paying it.
@@ -73,6 +92,9 @@ type Price struct {
 
 // TableName is the plans' table.
 func (Plan) TableName() string { return "addon_stripe_plans" }
+
+// TableName is the products' table.
+func (Product) TableName() string { return "addon_stripe_products" }
 
 // TableName is the prices' table.
 func (Price) TableName() string { return "addon_stripe_prices" }
