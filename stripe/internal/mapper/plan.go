@@ -138,9 +138,19 @@ func PlanRequestToEntity(body []byte) (entity.Plan, bool) {
 	}, true
 }
 
+// DecideRequestToEntity is whether those that no admin has decided on get
+// Free, and whether the request says so.
+func DecideRequestToEntity(body []byte) (isFree, ok bool) {
+	var v view.DecideRequest
+	if json.Unmarshal(body, &v) != nil || v.Free == nil {
+		return false, false
+	}
+	return *v.Free, true
+}
+
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
-	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided}
+	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, UnknownPrice: p.UnknownPrice}
 	for i, plan := range p.Plans {
 		state := stateNames[plan.State]
 		if plan.Kind == entity.PlanGiven {

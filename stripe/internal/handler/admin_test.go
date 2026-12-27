@@ -22,7 +22,7 @@ func (f *fake) Plans(context.Context) (entity.Plans, error) {
 	if f.body == "list" {
 		return entity.Plans{}, f.err
 	}
-	return entity.Plans{Undecided: 4, Plans: []entity.PlanInUse{{Plan: entity.Plan{ID: 1, Name: "Free", Kind: entity.PlanGiven}, Organizations: 2}}}, nil
+	return entity.Plans{Undecided: 4, UnknownPrice: 1, Plans: []entity.PlanInUse{{Plan: entity.Plan{ID: 1, Name: "Free", Kind: entity.PlanGiven}, Organizations: 2}}}, nil
 }
 
 func (f *fake) CreatePlan(_ context.Context, p entity.Plan) error {
@@ -40,9 +40,14 @@ func (f *fake) DeletePlan(_ context.Context, id int16) error {
 	return f.err
 }
 
+func (f *fake) Decide(_ context.Context, isFree bool) (int, error) {
+	f.body = fmt.Sprintf("free %v", isFree)
+	return 4, f.err
+}
+
 func TestAdmin(t *testing.T) {
 	const (
-		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2,"missing":false}],"undecided":4}`
+		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2,"missing":false}],"undecided":4,"unknownPrice":1}`
 		pro    = `{"name":"Pro","state":"onSale","revision":3}`
 	)
 	for _, tc := range []struct {
@@ -58,6 +63,9 @@ func TestAdmin(t *testing.T) {
 		{"PUT", "/plans/two", `{"state":"sold"}`, nil, 200, "save 0  unknown at 0", listed},
 		{"PUT", "/plans/2", "{", nil, 400, "", `{"error":{"message":"The request is not valid JSON.","code":400}}`},
 		{"DELETE", "/plans/2", "", nil, 200, "delete 2", listed},
+		{"POST", "/undecided", `{"free":false}`, nil, 200, "free false", listed},
+		{"POST", "/undecided", `{"free":true}`, entity.ErrNoPlan, 404, "free true", `"code":404`},
+		{"POST", "/undecided", "{}", nil, 400, "", `"field":"free"`},
 		{"PUT", "/plans/2", pro, entity.WrongError{Field: "name", Text: "No."}, 400, "save 2 Pro on sale at 3", `{"error":{"message":"No.","code":400},"field":"name"}`},
 		{"DELETE", "/plans/70000", "", entity.ErrNoPlan, 404, "delete 0", `{"error":{"message":"There is no such plan.","code":404}}`},
 		{"PUT", "/plans/2", pro, entity.ErrChanged, 409, "save 2 Pro on sale at 3", `"code":409`},

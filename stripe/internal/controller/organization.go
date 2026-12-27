@@ -11,6 +11,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // page is how many rows are worked on at once.
@@ -73,6 +74,9 @@ func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
 	})
 	if err != nil {
 		return 0, err
+	}
+	if decided > 0 {
+		audit.SuccessFromContext(ctx, AuditDecide).Bool("free", isFree).Int("organizations", decided).Msg("the organizations that were there before got their plan")
 	}
 	return decided, nil
 }

@@ -92,6 +92,8 @@ type Plans struct {
 	Plans []PlanInUse
 	// Undecided is how many organizations no admin has decided on.
 	Undecided int64
+	// UnknownPrice is how many pay a price that is not known here.
+	UnknownPrice int64
 }
 
 // PlanInUse is a plan with how many organizations are on it.

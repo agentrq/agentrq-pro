@@ -34,11 +34,18 @@ type (
 		Missing bool `json:"missing"`
 	}
 
-	// PlansResponse is every plan, and how many organizations no admin has
-	// decided on.
+	// PlansResponse is every plan, how many organizations no admin has decided
+	// on, and how many pay a price that was made in Stripe, of no plan here.
 	PlansResponse struct {
-		Plans     []Plan `json:"plans"`
-		Undecided int64  `json:"undecided"`
+		Plans        []Plan `json:"plans"`
+		Undecided    int64  `json:"undecided"`
+		UnknownPrice int64  `json:"unknownPrice"`
+	}
+
+	// DecideRequest is what those that no admin has decided on get: Free, or
+	// no plan. It has to say which.
+	DecideRequest struct {
+		Free *bool `json:"free"`
 	}
 
 	// Error is why a request was not done.

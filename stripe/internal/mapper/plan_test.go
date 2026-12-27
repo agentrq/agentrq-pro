@@ -38,9 +38,17 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestDecideRequest(t *testing.T) {
+	for body, want := range map[string][2]bool{`{"free":true}`: {true, true}, `{"free":false}`: {false, true}, `{}`: {}, `{`: {}} {
+		if isFree, ok := DecideRequestToEntity([]byte(body)); [2]bool{isFree, ok} != want {
+			t.Errorf("%s: %v, %v", body, isFree, ok)
+		}
+	}
+}
+
 func TestPlanRequest(t *testing.T) {
-	seen := PlansToView(entity.Plans{Undecided: 8, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
-	if seen.Undecided != 8 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
+	seen := PlansToView(entity.Plans{Undecided: 8, UnknownPrice: 3, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
+	if seen.Undecided != 8 || seen.UnknownPrice != 3 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
 		t.Errorf("shown as %+v", seen)
 	}
 	// What was read can be sent back. The path says which plan it is, and the

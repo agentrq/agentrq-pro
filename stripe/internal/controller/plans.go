@@ -28,6 +28,9 @@ const (
 	AuditPlanCreate audit.Action = "admin.plan.create"
 	AuditPlanSave   audit.Action = "admin.plan.save"
 	AuditPlanDelete audit.Action = "admin.plan.delete"
+	// AuditDecide is the one of what the organizations get that were there
+	// before the add-on was turned on.
+	AuditDecide audit.Action = "admin.plan.decide"
 )
 
 const (
@@ -55,7 +58,11 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Undecided: undecided}, mapper.PlanCountsToEntity(counts)
+	unknown, err := c.Repository.CountOfUnknownPrice(ctx, mapper.StatusesToModel(onPlan...))
+	if err != nil {
+		return entity.Plans{}, err
+	}
+	out, on := entity.Plans{Undecided: undecided, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)
 		if p.State == entity.PlanDeleted {

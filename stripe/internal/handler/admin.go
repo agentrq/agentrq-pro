@@ -26,6 +26,7 @@ func Admin(p Params) func(fiber.Router) {
 		r.Post("/plans", p.createPlan)
 		r.Put("/plans/:id", p.savePlan)
 		r.Delete("/plans/:id", p.deletePlan)
+		r.Post("/undecided", p.decide)
 	}
 }
 
@@ -52,6 +53,18 @@ func (p Params) savePlan(c fiber.Ctx) error {
 
 func (p Params) deletePlan(c fiber.Ctx) error {
 	return p.answer(c, func(ctx context.Context) error { return p.Controller.DeletePlan(ctx, planID(c)) })
+}
+
+// decide gives those that no admin has decided on Free, or no plan.
+func (p Params) decide(c fiber.Ctx) error {
+	isFree, ok := mapper.DecideRequestToEntity(c.Body())
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Say whether they get Free: true or false.", "free")
+	}
+	return p.answer(c, func(ctx context.Context) error {
+		_, err := p.Controller.Decide(ctx, isFree)
+		return err
+	})
 }
 
 // planID is the plan in the path; one that is no number is PlanNone, which is

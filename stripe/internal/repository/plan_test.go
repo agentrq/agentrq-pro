@@ -54,13 +54,17 @@ func TestPlans(t *testing.T) {
 			t.Errorf("saved as %+v", got)
 		}
 
-		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}, {CheckoutPlanID: 2, Status: model.StatusNone}} {
+		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}, {CheckoutPlanID: 2, Status: model.StatusNone}, {Status: model.StatusActive, UnknownPrice: true}, {Status: model.StatusEnded, UnknownPrice: true}} {
 			s.OrganizationID = int64(i + 1)
 			must(t, db.Create(&s).Error)
 		}
 		counts, err := r.ListPlanCounts(ctx, []model.Status{model.StatusActive, model.StatusTrial})
-		if err != nil || !slices.Equal(counts, []model.PlanCount{{PlanID: 2, Organizations: 2}}) {
+		slices.SortFunc(counts, func(a, b model.PlanCount) int { return int(a.PlanID - b.PlanID) })
+		if err != nil || !slices.Equal(counts, []model.PlanCount{{Organizations: 1}, {PlanID: 2, Organizations: 2}}) {
 			t.Errorf("counted %v: %v", counts, err)
+		}
+		if n, err := r.CountOfUnknownPrice(ctx, []model.Status{model.StatusActive, model.StatusTrial}); err != nil || n != 1 {
+			t.Errorf("%d at a price that is not known: %v", n, err)
 		}
 		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 4 {
 			t.Errorf("%d have, had or buy it: %v", n, err)

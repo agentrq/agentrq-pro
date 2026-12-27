@@ -527,7 +527,7 @@ func TestPlansWithoutTheDatabase(t *testing.T) {
 			return w.warnOfMissing(ctx)
 		}},
 		{"HoldPlan", 0, create}, {"HoldPlan", 0, save}, {"HoldPlan", 0, remove},
-		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list},
+		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list}, {"CountOfUnknownPrice", 0, list},
 		{"ListPlans", 0, create}, {"LastPlanID", 0, create}, {"CreatePlan Team", 0, create},
 		{"GetPlan", 0, save}, {"ListPlans", 0, save}, {"ListPlans", 1, save}, {"CreateProducts", 0, save}, {"ListProducts", 0, save},
 		{"SavePrice", 0, save},

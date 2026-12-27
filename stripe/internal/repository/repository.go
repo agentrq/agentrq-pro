@@ -45,6 +45,9 @@ type (
 		// to, or have a checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
+		// CountOfUnknownPrice is how many at any of statuses pay a price that is
+		// not known here.
+		CountOfUnknownPrice(ctx context.Context, statuses []model.Status) (int64, error)
 		// HasSubscriptions is whether there is a row of any organization.
 		HasSubscriptions(ctx context.Context) (bool, error)
 
@@ -179,6 +182,11 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
 	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ? OR checkout_plan_id = ?", id, id, id).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CountOfUnknownPrice(ctx context.Context, statuses []model.Status) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("unknown_price = ? AND status IN ?", true, statuses).Count(&n).Error
 	return n, err
 }
 
