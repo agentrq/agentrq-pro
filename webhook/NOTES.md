@@ -78,6 +78,14 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   waiting at most, so one slow endpoint cannot take every sender. A job a
   full lane turns away goes back on a queue with the attempts it had: a
   held file is named by its due time too, so the two never clash.
+- **A read that fails spends no attempt**, since nothing was sent: the job
+  is read again, ever less often (5s, then 5m, then 30m) and logged once, for
+  as long as the reads fail. Counted, a
+  database that was away dropped deliveries never made. The delivery is read
+  before its webhook, so the retries end with its row; one that ends so
+  after failed reads is logged, as it was never sent.
+- **An event that arrives while the database cannot be read is logged and
+  dropped**: only a queued delivery is retried.
 - **An event code is stored, so it is never renumbered or reused.** A new
   event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**

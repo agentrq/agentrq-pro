@@ -16,6 +16,8 @@ Metadata:
         Parameters: [Domain, AdminEmail, Image, Rollout, TaskCount, RpLicenseKey, ProLicenseKey, ProLicenseEdition, SignInEnabled]
       - Label: { default: Network }
         Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId]
+      - Label: { default: Email }
+        Parameters: [MailDomain]
       - Label: { default: Sizes }
         Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbMultiAz, DbConnectionsPerTask, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
       - Label: { default: Advanced }
@@ -182,6 +184,16 @@ Parameters:
       the server then also reads with, until rekey has run (deploy/aws/README.md,
       "Restore a database from before a change of the key").
 
+  MailDomain:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$"
+    Description: >-
+      Makes an Amazon SES identity for this domain in this Region, with DKIM and
+      the MAIL FROM domain bounce.<this domain>. Empty makes none; leave it
+      empty if the identity is there already. The mail server is set on
+      /admin/config (deploy/aws/README.md, "Email").
+
 Rules:
   OneSecondKey:
     RuleCondition: !Not [!Equals [!Ref RestoredKeySecretArn, ""]]
@@ -301,6 +313,7 @@ Conditions:
   HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
   HasProEdition: !Not [!Equals [!Ref ProLicenseEdition, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
+  HasMailDomain: !Not [!Equals [!Ref MailDomain, ""]]
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
   StopsFirst: !Equals [!Ref Rollout, stop-first]
   OtherDatabase: !Not [!Equals [!Ref DatabaseAddress, ""]]
@@ -951,6 +964,20 @@ Resources:
       AliasTarget:
         DNSName: !GetAtt LoadBalancer.DNSName
         HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
+
+  # ---- email: only the identity. The DNS records and the SMTP credentials are
+  # made by hand (deploy/aws/README.md, "Email").
+  MailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Condition: HasMailDomain
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      EmailIdentity: !Ref MailDomain
+      # Mail still goes while the MX record of bounce. is missing.
+      MailFromAttributes:
+        MailFromDomain: !Sub "bounce.${MailDomain}"
+        BehaviorOnMxFailure: USE_DEFAULT_VALUE
 
 Outputs:
   LoadBalancerDNSName:
