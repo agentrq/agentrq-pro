@@ -251,24 +251,28 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 }
 
 // quote is what m costs, reckoned at the time at.
-func (c *controller) quote(ctx context.Context, m move, at time.Time) (q entity.Quote, err error) {
+func (c *controller) quote(ctx context.Context, m move, at time.Time) (entity.Quote, error) {
 	// Stripe reckons in seconds.
-	q = entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, Revision: m.revision}
+	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, Revision: m.revision}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
 	if m.atOnce && m.was.Status != entity.StatusTrial {
-		if q.Due, err = c.Service.Due(ctx, m.to); err != nil {
+		due, err := c.Service.Due(ctx, m.to)
+		if err != nil {
 			return q, noAnswer(err)
 		}
+		q.Due = mapper.AmountToEntity(due)
 		if m.turns {
 			// The new period begins now, and is the longer one.
 			q.From = q.At.AddDate(1, 0, 0)
 		}
 	}
-	if q.Recurring, err = c.Service.Recurring(ctx, m.to); err != nil {
+	recurring, err := c.Service.Recurring(ctx, m.to)
+	if err != nil {
 		return q, noAnswer(err)
 	}
+	q.Recurring = mapper.AmountToEntity(recurring)
 	return q, nil
 }
 
@@ -489,14 +493,14 @@ func (c *controller) waits(ctx context.Context, s entity.Subscription, shown ent
 	return nil
 }
 
-func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (int64, error) {
+func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error) {
 	b, err := c.Billing(ctx, who)
 	if err != nil || !runs(b.Status) || !b.PaysAgain() || b.StripeAccount != c.Service.Account() {
-		return 0, err
+		return entity.Amount{}, err
 	}
 	amount, err := c.Service.NextPayment(ctx, b.SubscriptionID)
 	if err != nil {
-		return 0, noAnswer(err)
+		return entity.Amount{}, noAnswer(err)
 	}
-	return amount, nil
+	return mapper.AmountToEntity(amount), nil
 }

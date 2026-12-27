@@ -38,6 +38,9 @@ type Billing struct {
 	// AgentAmount is the same for an extra agent, whether they have one or
 	// not.
 	AgentAmount int64
+	// AddsTax is whether tax may come on top of what is bought now: Stripe is
+	// the seller.
+	AddsTax bool
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period
@@ -99,17 +102,23 @@ type Change struct {
 	Seats, ExtraAgents int64
 }
 
-// Quote is what a change costs, as Stripe reckons it, with the tax and in
-// cents.
+// Amount is what is paid, in cents of a US dollar, without the tax, and whether
+// Stripe adds one to it. How much that is, Stripe's page and the invoice say.
+type Amount struct {
+	Cents int64
+	Taxed bool
+}
+
+// Quote is what a change costs, as Stripe reckons it.
 type Quote struct {
 	// AtOnce is whether it counts at once, and Due is what is charged for it
 	// then. Any other counts from From on, and nothing is charged before.
 	AtOnce bool
-	Due    int64
+	Due    Amount
 	// At is when it was reckoned.
 	At time.Time
 	// Recurring is what each payment is from From on.
-	Recurring int64
+	Recurring Amount
 	From      time.Time
 	// Seats are the people it pays for: everybody there is by now.
 	Seats int64

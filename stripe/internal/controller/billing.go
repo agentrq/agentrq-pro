@@ -65,7 +65,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row)}
+	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
@@ -353,7 +353,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if err != nil {
 		return "", noAnswer(err)
 	}
-	audit.SuccessFromContext(ctx, AuditPortal).Int64("organization_id", who.OrganizationID).Msg("Stripe's page for the card and the invoices was opened")
+	audit.SuccessFromContext(ctx, AuditPortal).Int64("organization_id", who.OrganizationID).Msg("Stripe's page to manage a subscription was opened")
 	return url, nil
 }
 

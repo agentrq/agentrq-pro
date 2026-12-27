@@ -4,7 +4,7 @@
 
 // What the Billing tab says of an organization's plan, from the server's answer.
 import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
-import { agentPrice, money, plural, seatPrice } from './money'
+import { agentPrice, money, pays, plural, seatPrice } from './money'
 
 const DAY = { year: 'numeric', month: 'long', day: 'numeric' }
 export const day = (at) => new Date(at).toLocaleDateString('en-US', DAY)
@@ -51,7 +51,7 @@ export function headline(b) {
       if (b.status === 'unpaid') return { title, says: 'Cancelled. The open invoice is still to be paid.' }
       if (b.status === 'pastDue') return { title, says: `${until}. The open invoice is still to be paid.` }
       if (paysOn(b)) return { title, says: `${until}, and is paid ${by(b.period)} until then.` }
-      return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Card and invoices.` }
+      return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Manage subscription.` }
     }
     if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}.` }
     return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
@@ -72,16 +72,19 @@ export function headline(b) {
   return { title: 'No plan yet', says: 'Choose a plan to start working. Your account and your data stay as they are until then.' }
 }
 
-/** How another card is charged: Stripe goes on with the plan's own, also when a new one is "Default" in its wallet. */
-export const ANOTHER_CARD = "To pay with another card, open your plan on Stripe's page, choose Change payment method, and save. A card that is only added to the wallet there is not charged."
+/** Whether tax comes on top of a price, as words after it: what Stripe says of the next payment, or that it may. */
+export function plusTax(b, payment) {
+  if (payment) return payment.taxed ? ' + tax' : ''
+  return b.addsTax ? ' + tax where it applies' : ''
+}
 
 /** What needs doing about a payment, '' for nothing. */
 export function notice(b) {
   // What is kept of the payments is of the subscription before.
   if (b.unknownPrice) return ''
-  if (b.pendingUntil) return `Your change waits for its payment. Pay the open invoice under Card and invoices until ${time(b.pendingUntil)}, or take the change back.`
-  if (b.status === 'pastDue') return 'The last payment did not go through. Stripe tries it again, and everything works until then. Check your card.'
-  if (b.status === 'unpaid') return 'The last payment did not go through, and Stripe has stopped trying. Update your card and pay the open invoice to go on working.'
+  if (b.pendingUntil) return `Your change waits for its payment. Pay the open invoice under Manage subscription until ${time(b.pendingUntil)}, or take the change back.`
+  if (b.status === 'pastDue') return 'The last payment did not go through. Everything works while Stripe tries it again. To pay it now, open Manage subscription.'
+  if (b.status === 'unpaid') return 'The last payment did not go through, and Stripe has stopped trying. Open Manage subscription and pay the open invoice to go on working.'
   return ''
 }
 
@@ -108,9 +111,9 @@ export function features(plan, period) {
 }
 
 /** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
-function agentsLine(b, counts) {
+function agentsLine(b, counts, tax) {
   const included = counts ? (b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')) : undefined
-  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period) : ''
+  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period, tax) : ''
   if (included === undefined) return extra ? { label: 'Extra agents', value: extra, under: '' } : null
   const label = 'Active agents'
   if (included === Infinity) {
@@ -126,19 +129,19 @@ function agentsLine(b, counts) {
   }
 }
 
-const paid = (n, one, many, amount, period) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}`
+const paid = (n, one, many, amount, period, tax) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}${tax}`
 
-/** What an organization has and pays: [{ label, value, under }]. payment is the next one in cents, 0 while it is not known. */
+/** What an organization has and pays: [{ label, value, under }]. payment is the next one, null while it is not known. */
 export function lines(b, payment) {
   if (!(subscribed(b) || b.status === 'free') || !b.plan || b.unknownPrice) return []
-  const out = []
+  const out = [], tax = payment ? plusTax(b, payment) : ''
   if (paysNext(b)) {
-    out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${money(payment)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: payment ? 'Tax included.' : '' })
+    out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${pays(payment.amount, payment.taxed)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' })
   }
-  if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period) })
+  if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period, tax) })
   // While it is not paid the server's own limits count, and nothing is deleted.
   const counts = b.status !== 'unpaid'
-  const agents = agentsLine(b, counts), kept = counts && keptFor(b.plan)
+  const agents = agentsLine(b, counts, tax), kept = counts && keptFor(b.plan)
   if (agents) out.push(agents)
   if (kept) out.push({ label: 'Finished tasks', value: `Kept ${kept}` })
   return out
@@ -177,9 +180,9 @@ function agentsSay(b, { planId, period, extraAgents }) {
 
 /** What a quoted change does, one sentence each. */
 export function changeSays(b, change, quote) {
-  const rate = `${money(quote.recurring)} ${each(change.period)}, tax included`
+  const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
   const agents = [...peopleSay(b, quote), ...agentsSay(b, change)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
-  const now = quote.due ? `It counts at once, and you pay ${money(quote.due)} now, tax included: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
+  const now = quote.due ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]
 }

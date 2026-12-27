@@ -5,7 +5,7 @@
 -->
 
 <!-- Billing, a tab of the account's settings: the organization's plan with what
-     it costs, and the plans it can take. Paying, the card and the invoices are
+     it costs, and the plans it can take. How it is paid and the invoices are
      on Stripe's own pages, which lead back here with ?checkout=. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
@@ -22,7 +22,7 @@
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ needs }}</p>
           <button v-if="billing.pendingUntil" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
-          <button v-else type="button" data-test="billing-card" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Update the card</button>
+          <button v-else type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
@@ -38,9 +38,9 @@
           <div class="min-w-0 flex-1 basis-64">
             <h2 id="billing-plan" class="text-base/7 font-semibold text-ink break-words">{{ confirming ? 'Almost there' : head.title }}</h2>
             <p class="text-sm/6 text-quiet text-pretty">{{ confirming ? 'Nothing else is needed from you.' : head.says }}</p>
-            <p v-if="subscribed(billing)" data-test="billing-another-card" class="mt-1 text-xs/5 text-quiet text-pretty">{{ ANOTHER_CARD }}</p>
+            <p v-if="subscribed(billing)" data-test="billing-details" class="mt-1 text-xs/5 text-quiet text-pretty">Payment details and invoices are on Stripe's page.</p>
           </div>
-          <button v-if="billing.hasCustomer && !confirming" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Card and invoices</button>
+          <button v-if="billing.hasCustomer && !confirming && !(needs && !billing.pendingUntil)" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
 
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
@@ -61,7 +61,7 @@
       <form v-if="canChange && most" class="space-y-3" @submit.prevent="askAgents">
         <div>
           <label for="billing-extra" class="block text-sm/6 font-bold text-ink">Extra agents</label>
-          <p id="billing-extra-help" class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}, plus tax. {{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }}</p>
+          <p id="billing-extra-help" class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}. {{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-3">
           <NumberField id="billing-extra" v-model="extra" unit="agents" :invalid="!!wrong" :described-by="wrong ? 'billing-extra-help billing-extra-error' : 'billing-extra-help'" />
@@ -72,8 +72,8 @@
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
         :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :people="billing.people" :busy="busy" @take="take">
-        <template v-if="canChange">Prices are without tax. You see what it costs before anything changes.</template>
-        <template v-else>Prices are without tax. You pay on Stripe's page, which adds any tax before you confirm and may show the price in your own currency. You can cancel at any time.</template>
+        <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
+        <template v-else>{{ tax && `All prices${tax}. ` }}You pay on Stripe's page, which may show the price in your own currency. You can cancel at any time.</template>
       </PlanOffers>
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
@@ -89,7 +89,7 @@ import NumberField from '../../../agentrq/frontend/src/components/NumberField.vu
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { ANOTHER_CARD, by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, subscribed, time, trial, waitingOf } from '../billing'
+import { by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, subscribed, time, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
@@ -103,7 +103,8 @@ const TIMES = 15
 const billing = shallowRef(null)
 const loading = ref(true)
 const failed = ref(null)
-const payment = ref(0)
+// What Stripe says of the next payment, null until then.
+const payment = shallowRef(null)
 // { says, good }, of what the person has just done.
 const news = ref(null)
 const said = useTemplateRef('said')
@@ -123,6 +124,7 @@ const change = ref(null)
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
+const tax = computed(() => plusTax(billing.value, payment.value))
 const canChange = computed(() => changeable(billing.value) && !!billing.value.plan && !stale.value?.unsure)
 const most = computed(() => mostNow(billing.value))
 const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || o.seatYear))
@@ -144,7 +146,7 @@ function show(b) {
   billing.value = b
   extra.value = String(b.extraAgents)
   wrong.value = ''
-  payment.value = 0
+  payment.value = null
 }
 
 // The payment is asked for at Stripe: once for what stays on the page.
@@ -152,7 +154,7 @@ function price() {
   const b = billing.value
   if (!paysNext(b)) return
   // The page does without it: the day alone is shown then.
-  fetchNextPayment().then((amount) => { if (billing.value === b) payment.value = amount }, () => {})
+  fetchNextPayment().then((next) => { if (billing.value === b) payment.value = next }, () => {})
 }
 
 // Shows what Stripe has. Where it cannot be asked the page says so. Of two that

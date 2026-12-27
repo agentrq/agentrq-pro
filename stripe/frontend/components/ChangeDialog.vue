@@ -16,7 +16,7 @@
     </div>
     <template #footer>
       <button type="button" data-test="billing-change-cancel" :class="CANCEL_BUTTON" :disabled="saving" @click="close">{{ quote || asking ? 'Cancel' : 'Close' }}</button>
-      <button v-if="quote || asking" type="button" data-test="billing-change-confirm" :class="PRIMARY_BUTTON" :disabled="!quote || saving" @click="confirm">{{ quote?.due ? `Change and pay ${money(quote.due)}` : 'Change' }}</button>
+      <button v-if="quote || asking" type="button" data-test="billing-change-confirm" :class="PRIMARY_BUTTON" :disabled="!quote || saving" @click="confirm">{{ quote?.due ? `Change and pay ${pays(quote.due, quote.dueTaxed)}` : 'Change' }}</button>
     </template>
   </ModalShell>
 </template>
@@ -27,7 +27,7 @@ import ModalShell from '../../../agentrq/frontend/src/components/ModalShell.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { makeChange, quoteChange, refused } from '../api'
 import { changeSays } from '../billing'
-import { money } from '../money'
+import { pays } from '../money'
 
 const props = defineProps({
   title: { type: String, required: true },

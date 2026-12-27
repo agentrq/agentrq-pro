@@ -18,6 +18,10 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
+// plain is an amount that no tax is added to, and taxed one with it.
+func plain(cents int64) entity.Amount { return entity.Amount{Cents: cents} }
+func taxed(cents int64) entity.Amount { return entity.Amount{Cents: cents, Taxed: true} }
+
 // studio is a bigger plan than Pro.
 const studio int16 = 3
 
@@ -95,7 +99,7 @@ func TestMoreAtOnce(t *testing.T) {
 	w := subscribed(t, entity.PeriodMonth)
 	w.stripe.Tax(7)
 	q, b := w.make(t, pro(5))
-	if !q.AtOnce || q.Due != 5*100+7 || q.Recurring != 2000+5*100+7 || !q.From.Equal(b.PaidUntil) || !q.At.Equal(now) {
+	if !q.AtOnce || q.Due != taxed(5*100) || q.Recurring != taxed(2000+5*100) || !q.From.Equal(b.PaidUntil) || !q.At.Equal(now) {
 		t.Errorf("agents cost %+v", q)
 	}
 	if b.ExtraAgents != 5 || b.Seats != 1 || b.SeatAmount != 2000 {
@@ -103,7 +107,7 @@ func TestMoreAtOnce(t *testing.T) {
 	}
 	// The agents stay as many: Stripe takes a price without a number for 1.
 	q, b = w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 5})
-	if !q.AtOnce || q.Due != 4000+7 || b.Plan.ID != studio || b.ExtraAgents != 5 {
+	if !q.AtOnce || q.Due != taxed(4000) || b.Plan.ID != studio || b.ExtraAgents != 5 {
 		t.Errorf("Studio: %+v, %+v", q, b)
 	}
 	// Fewer bought, and still more than before: nothing is taken away.
@@ -114,7 +118,7 @@ func TestMoreAtOnce(t *testing.T) {
 	}
 	// From the month to the year the new period begins now.
 	q, b = w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodYear, Seats: 2})
-	if !q.AtOnce || !q.From.Equal(now.AddDate(1, 0, 0)) || q.Recurring != 120000 || b.Period != entity.PeriodYear || b.Seats != 2 {
+	if !q.AtOnce || !q.From.Equal(now.AddDate(1, 0, 0)) || q.Recurring != plain(120000) || b.Period != entity.PeriodYear || b.Seats != 2 {
 		t.Errorf("by the year: %+v, %+v", q, b)
 	}
 	if n := strings.Count(log.String(), `"action":"`+string(AuditChange)+`"`); n != 5 {
@@ -143,7 +147,7 @@ func TestLessLater(t *testing.T) {
 		tc.before(w)
 		was := w.held()
 		q, b := w.make(t, tc.ch)
-		if q.AtOnce || q.Due != 0 || q.Recurring != tc.costs || !q.From.Equal(b.PaidUntil) {
+		if q.AtOnce || q.Due != plain(0) || q.Recurring != plain(tc.costs) || !q.From.Equal(b.PaidUntil) {
 			t.Errorf("%s: costs %+v", name, q)
 		}
 		if b.Next.From.Unix() != was.PaidUntil || b.Next.PlanID != tc.ch.PlanID || b.Next.Seats != 1 || b.Next.ExtraAgents != tc.ch.ExtraAgents || b.NextPlan.ID != tc.ch.PlanID || b.NextPeriod != tc.ch.Period {
@@ -177,7 +181,7 @@ func TestChangeInATrial(t *testing.T) {
 	w := subscribed(t, entity.PeriodYear)
 	w.hold(t, func(s *stripetest.Subscription) { s.Status = "trialing"; s.Agents = 4; s.AgentsAt = "price_agent" })
 	q, b := w.make(t, pro(0))
-	if !q.AtOnce || q.Due != 0 || !q.From.Equal(b.PaidUntil) || b.Period != entity.PeriodMonth || b.Status != entity.StatusTrial || b.ExtraAgents != 0 {
+	if !q.AtOnce || q.Due != plain(0) || !q.From.Equal(b.PaidUntil) || b.Period != entity.PeriodMonth || b.Status != entity.StatusTrial || b.ExtraAgents != 0 {
 		t.Errorf("%+v, %+v", q, b)
 	}
 }
@@ -188,7 +192,7 @@ func TestAnOldPriceStays(t *testing.T) {
 	w.make(t, pro(1))
 	was := w.held()
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth, p.AgentMonth, p.State = 9900, 900, entity.PlanOffSale }))
-	if q, b := w.make(t, pro(3)); q.Due != 200 || b.SeatAmount != 2000 || w.held().Price != was.Price || w.held().AgentsAt != was.AgentsAt {
+	if q, b := w.make(t, pro(3)); q.Due != plain(200) || b.SeatAmount != 2000 || w.held().Price != was.Price || w.held().AgentsAt != was.AgentsAt {
 		t.Errorf("%+v, %+v", q, b)
 	}
 	// So do the first agents, also where the plan sells none any more.
@@ -200,7 +204,7 @@ func TestAnOldPriceStays(t *testing.T) {
 		if b.AgentAmount != 100 || b.ExtraAgents != 0 {
 			t.Errorf("the page says %d for one more, with %d", b.AgentAmount, b.ExtraAgents)
 		}
-		if q, b := w.make(t, pro(3)); q.Due != 300 || b.AgentAmount != 100 || w.held().AgentsAt != was.AgentsAt {
+		if q, b := w.make(t, pro(3)); q.Due != plain(300) || b.AgentAmount != 100 || w.held().AgentsAt != was.AgentsAt {
 			t.Errorf("the first agents: %+v, %+v", q, b)
 		}
 	}
@@ -341,7 +345,7 @@ func TestTheAmountShown(t *testing.T) {
 	q, err := w.Quote(ctx, ada, pro(5))
 	must(t, err)
 	for name, do := range map[string]func(q *entity.Quote){
-		"another amount": func(q *entity.Quote) { q.Due-- }, "another next one": func(q *entity.Quote) { q.Recurring++ }, "fewer people": func(q *entity.Quote) { q.Seats-- },
+		"another amount": func(q *entity.Quote) { q.Due.Cents-- }, "another next one": func(q *entity.Quote) { q.Recurring.Cents++ }, "tax that came": func(q *entity.Quote) { q.Due.Taxed = !q.Due.Taxed }, "fewer people": func(q *entity.Quote) { q.Seats-- },
 		"later": func(q *entity.Quote) { q.AtOnce = false }, "too old": func(q *entity.Quote) { q.At = now.Add(-31 * time.Minute) },
 		"of tomorrow": func(q *entity.Quote) { q.At = now.Add(time.Minute) }, "never shown": func(q *entity.Quote) { *q = entity.Quote{} },
 	} {
@@ -795,10 +799,10 @@ func TestNextPayment(t *testing.T) {
 	if _, err := w.RefreshBilling(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
-	want := func(amount int64, what string) {
+	want := func(cents int64, what string) {
 		t.Helper()
-		if got, err := w.NextPayment(ctx, ada); err != nil || got != amount {
-			t.Errorf("%s: %d, %v", what, got, err)
+		if got, err := w.NextPayment(ctx, ada); err != nil || got != plain(cents) {
+			t.Errorf("%s: %v, %v", what, got, err)
 		}
 	}
 	want(2000, "as it is")

@@ -158,7 +158,7 @@ func (s *service) Portal(ctx context.Context, customerID, returnURL string) (str
 	return made.URL, nil
 }
 
-// portalConfiguration is the id of the one that was made here: the card, the
+// portalConfiguration is the id of the one that was made here: how it is paid, the
 // invoices and cancelling at the end of the period. People, agents and plans
 // are changed in AgentRQ, as Stripe's page knows none of their rules.
 func (s *service) portalConfiguration(ctx context.Context) (string, error) {

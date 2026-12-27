@@ -209,7 +209,15 @@
 - **A new card in the portal's wallet is not charged, although it says
   "Default" there**: the subscription has its own, which a checkout sets. With
   Managed Payments the API may not change it, only the customer, at the plan in
-  the portal. So the page says how (`ANOTHER_CARD`).
+  the portal. Stripe's direct link (`payment_method_update`) does not help: it
+  says "added successfully" and the old one is charged. So the button opens the
+  whole portal. Without Managed Payments the link would work.
+- **Nothing of how somebody pays is kept, logged or shown.**
+  `TestNothingOfThePayerIsKept` looks through every table.
+- **An amount is told without its tax, and that there is one** (`Amount`): the
+  tax may be another one by the day it is paid. Whether there is one is Stripe's
+  to say, of its preview: a subscription keeps its seller when the setting
+  changes, so the setting counts only where Stripe was not asked yet.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.

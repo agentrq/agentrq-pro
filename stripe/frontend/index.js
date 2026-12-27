@@ -8,7 +8,6 @@
 import { adminConfig } from './adminConfig'
 import BillingPanel from './components/BillingPanel.vue'
 
-// A card.
 const BILLING_ICON = 'M3 10h18M7 15h2M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'
 // Layers, one plan over the other.
 const PLANS_ICON = 'M12 4l9 4.5-9 4.5-9-4.5L12 4zM3 12.5L12 17l9-4.5M3 16.5L12 21l9-4.5'

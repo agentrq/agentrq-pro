@@ -408,7 +408,7 @@ func (s *Stripe) post(r *http.Request) (int, []byte) {
 }
 
 func wrong(status int, code string) (int, []byte) {
-	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s"}}`, code, Key)
+	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s","payment_method":%s}}`, code, Key, Payer)
 }
 
 func noCustomer() (int, []byte) {
@@ -733,7 +733,8 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	} else if form.Get("preview_mode") == "" && sub.Next != nil {
 		due = s.costs(*sub.Next)
 	}
-	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d}`, s.currency, due, max(due-s.credit, 0))
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}]}`,
+		s.currency, due, max(due-s.credit, 0), s.tax)
 }
 
 func (s *Stripe) due(was, is Subscription) int64 {
@@ -863,6 +864,7 @@ func (s Subscription) json() map[string]any {
 		items = []map[string]any{{"object": "subscription_item", "quantity": 1}, item("price_foreign", 9)}
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
+	out["default_payment_method"] = json.RawMessage(Payer)
 	if s.Status == "incomplete" {
 		out["latest_invoice"] = "in_of_" + s.ID
 	}
@@ -880,6 +882,14 @@ func (s Subscription) json() map[string]any {
 	}
 	return out
 }
+
+// Payer is how somebody pays, as Stripe tells it with a subscription, in a
+// webhook or with a refusal. Nothing of it may be kept or shown by the add-on.
+const Payer = `{"id":"pm_payer","object":"payment_method","type":"card","billing_details":{"name":"Zebulon Payer","address":{"postal_code":"ZC-7731"}},` +
+	`"card":{"brand":"brand_of_payer","last4":"9137","exp_month":11,"exp_year":2093,"fingerprint":"print_of_payer"}}`
+
+// OfPayer is what is told by nothing else than Payer.
+var OfPayer = []string{"pm_payer", "Zebulon", "ZC-7731", "brand_of_payer", "9137", "2093", "print_of_payer"}
 
 // Event is a webhook about object, as JSON, with its signature.
 func Event(object string, live bool) (body []byte, signature string) {
