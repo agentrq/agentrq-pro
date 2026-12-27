@@ -242,6 +242,13 @@ if grep -n '—' "$cfn" terraform/*.tf >&2; then
 	failed=1
 fi
 
+# The guide's commands are pasted into a terminal, and an interactive zsh, a
+# Mac's, runs a comment as a command: the words go above the block.
+if awk '/^ *```sh$/ { f = 1; next } /^ *```/ { f = 0 } f && /(^|[ 	;&|])#/' README.md | grep . >&2; then
+	echo "parity: a comment in a command block of README.md" >&2
+	failed=1
+fi
+
 for k in env sys; do
 	if [ ! -s "$work/cfn-$k" ]; then
 		echo "parity: found no $k in $cfn" >&2

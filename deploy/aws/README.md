@@ -290,10 +290,11 @@ Past the daily or per-second limit SES answers `454 Throttling failure`
 instead. Either is the `error` of `[memq] processing task failed` (a
 notification, which is not sent again) or of `team invitation email not sent;
 the inviter has only the link` (an invitation: the inviter can still pass the
-link on). To find them:
+link on). To find them (`stack` is the stack's name; with Terraform, the
+module's `name`):
 
 ```sh
-stack=agentrq   # Terraform: the module's name
+stack=agentrq
 aws logs filter-log-events --log-group-name "/agentrq/$stack" \
   --filter-pattern '?"Message rejected" ?"Throttling failure"' \
   --query 'events[].message' --output text
@@ -391,8 +392,10 @@ a scale-in, a move between zones and a task that fails lose the deliveries that
 task still had waiting: mostly retries for an endpoint that was failing, which
 may be due up to about 18 hours after their event, and on a busy server some
 not yet tried. They are not sent later, and nothing says so: the delivery's row
-keeps the status of its last try (0 if there was none). A receiver that must
-not miss an event should read it from the API again after an outage of its own.
+keeps the status of its last try (0 if there was none). After an outage of its
+own a receiver can read from the API what still exists, but it cannot get every
+missed event back: the delivery log keeps no message to send again, and what an
+event was about may have changed or gone since.
 
 ## The database
 
@@ -427,6 +430,23 @@ class restarts it, so tasks are not ready for some minutes.
   change: apply again once the database shows the new class. A change left
   waiting for the window by an earlier module: apply it in RDS first.
 - To a smaller class: lower the pool in one update, and the class in the next.
+
+`terraform apply` does not wait for the service, and ECS may have rolled the
+first of those two back. Before the second, this must print the new pool,
+nothing else and no error (`agentrq` there is the module's `name`;
+CloudFormation waits by itself, and fails when ECS rolls back):
+
+```sh
+cluster=agentrq service=agentrq
+aws ecs wait services-stable --cluster "$cluster" --services "$service" &&
+for s in RUNNING STOPPED; do
+  aws ecs list-tasks --cluster "$cluster" --desired-status "$s" --query 'taskArns[]' --output text
+done | xargs -n 100 aws ecs describe-tasks --cluster "$cluster" --output text \
+    --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn" --tasks |
+  xargs -n 1 aws ecs describe-task-definition --output text \
+    --query "taskDefinition.containerDefinitions[0].environment[?name=='AGENTRQ_POSTGRES_MAX_OPEN_CONNS'].value" \
+    --task-definition | sort -u
+```
 
 RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`), and its share of that memory
@@ -559,8 +579,10 @@ of() { aws cloudformation describe-stack-resource --stack-name agentrq --logical
 cluster=$(of Cluster) service=$(of Service)
 ```
 
+For Terraform:
+
 ```sh
-cluster=agentrq service=agentrq # Terraform
+cluster=agentrq service=agentrq
 ```
 
 Then, for both:
@@ -636,8 +658,9 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
 
 - If the encryption key was changed after the backup was made, first do steps 3
   to 5 of [Restore a database from before a change of the
-  key](#restore-a-database-from-before-a-change-of-the-key), on this release and
-  with no `DatabaseAddress`; then set the count to 0 again.
+  key](#restore-a-database-from-before-a-change-of-the-key), on this release,
+  with `DatabaseAddress=` in place of the address in its step 3 (Terraform:
+  without `database_address`); then set the count to 0 again.
 - To go back a release, do **all four** steps of the AWS list in [Going
   back](../../docs/SIGN-IN-UPGRADE.md#going-back), whatever the backup's date.
   A release with sign-in that has started on the copy, in the step above or
@@ -651,19 +674,20 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
   the database itself:
 
   ```sh
+  task= own=$(address "$db") && [ -n "$own" ] &&
   def=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
-    --query 'services[0].taskDefinition' --output text)
+    --query 'services[0].taskDefinition' --output text) &&
   aws ecs describe-task-definition --task-definition "$def" --query taskDefinition |
-    jq --arg host "$(address "$db")" '
+    jq --arg host "$own" '
       .containerDefinitions[0] |= (del(.healthCheck, .command)
         | .entryPoint = ["/agentrq"]
         | .environment |= map(select(.name != "AGENTRQ_POSTGRES_HOST" and .name != "AGENTRQ_AUTHN_RESTORE_ACCOUNTS"))
           + [{name: "AGENTRQ_POSTGRES_HOST", value: $host}, {name: "AGENTRQ_AUTHN_RESTORE_ACCOUNTS", value: "true"}])
       | {family: "agentrq-restore-accounts", containerDefinitions, requiresCompatibilities, networkMode,
          runtimePlatform, executionRoleArn, taskRoleArn, cpu, memory, volumes}
-      | with_entries(select(.value != null))' > restore.json
+      | with_entries(select(.value != null))' > restore.json &&
   restore=$(aws ecs register-task-definition --cli-input-json file://restore.json \
-    --query 'taskDefinition.taskDefinitionArn' --output text)
+    --query 'taskDefinition.taskDefinitionArn' --output text) &&
   task=$(aws ecs run-task --cluster "$cluster" --task-definition "$restore" --launch-type FARGATE \
     --network-configuration "$net" --query 'tasks[0].taskArn' --output text)
   case $task in
@@ -684,7 +708,8 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
   ```sh
   host_of() { aws ecs describe-task-definition --task-definition "$1" --output text \
     --query "taskDefinition.containerDefinitions[0].environment[?name=='AGENTRQ_POSTGRES_HOST'].value"; }
-  [ "$(host_of <step 3's revision>)" = "$(address "$db")" ] && echo "on the deployment's own database"
+  own=$(address "$db") && named=$(host_of <revision>) && [ -n "$own" ] && [ "$named" = "$own" ] &&
+    echo "on the deployment's own database" || echo "STOP: not shown to be on the deployment's own database"
   ```
 
   If `DatabaseAddress` was set, also give `DatabaseAddress=` (Terraform: remove
@@ -752,6 +777,14 @@ when the task did, or when there was none; `$task` is the last one's name.
 `digest` reads a key and keeps only a digest of it; `same_key` fails unless the
 two secrets hold the same key, and `another_key` unless a new one waits.
 
+`runs` prints the task definitions the service runs, which is not always what
+was last deployed: after a failed rollout ECS goes back to the tasks before,
+and `steady` then succeeds all the same. So `reads_next`, `reads_two` and
+`writes_next` fail unless every deployment, every task not yet stopped **and
+the `rekey` task** have what they name: the new key to read with, as after
+rollout 1; any second key; the new key to write with, as after rollout 2. Run
+`names` after every deploy, as it reads which `rekey` task there now is.
+
 ```sh
 steady() { aws ecs wait services-stable --cluster "$cluster" --services "$service"; }
 rekey_task() {
@@ -780,34 +813,29 @@ another_key() {
   local now next
   now=$(digest "$key") && next=$(digest "$key" NEXT) && [ "$now" != "$next" ]
 }
-# What the service runs, not what was last deployed: after a failed rollout ECS
-# goes back to the tasks before, and `steady` then succeeds all the same. Fails
-# unless every deployment and every task of the service that has not stopped
-# is given the variable $1 from a value that ends as $2 says.
-service_gives() {
-  local ids defs d
+runs() {
+  local ids
   ids=$(for s in RUNNING STOPPED; do
     aws ecs list-tasks --cluster "$cluster" --desired-status "$s" \
       --query 'taskArns[]' --output text || exit 1
   done) || return 1
-  defs=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
-    --query 'services[0].deployments[].taskDefinition' --output text) && [ -n "$defs" ] || return 1
-  if [ -n "$ids" ]; then
-    d=$(aws ecs describe-tasks --cluster "$cluster" --tasks $(echo "$ids") --output text \
-      --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn") || return 1
-    defs="$defs $d"
-  fi
-  for d in $(echo "$defs"); do
+  aws ecs describe-services --cluster "$cluster" --services "$service" \
+    --query 'services[0].deployments[].taskDefinition' --output text || return 1
+  [ -z "$ids" ] || echo $ids | xargs -n 100 aws ecs describe-tasks --cluster "$cluster" --output text \
+    --query "tasks[?group=='service:$service' && lastStatus!='STOPPED'].taskDefinitionArn" --tasks
+}
+all_give() {
+  local defs d
+  defs=$(runs) && [ -n "$defs" ] && [ -n "$rekey" ] || return 1
+  for d in $(echo "$defs") "$rekey"; do
     aws ecs describe-task-definition --task-definition "$d" --output text \
       --query "taskDefinition.containerDefinitions[0].secrets[?name=='$1'].valueFrom" |
-      grep -q "$2" || { echo "the service still runs $d, without it" >&2; return 1; }
+      grep -q "$2" || { echo "still in use, without it: $d" >&2; return 1; }
   done
 }
-# Rollout 1 and straight's first step: every task reads with the second key.
-reads_next() { service_gives AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY '::NEXT:$'; }
-reads_two() { service_gives AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY .; }
-# Rollout 2: every task writes with the new key.
-writes_next() { service_gives AGENTRQ_SECRETS_ENCRYPTION_KEY '::NEXT:$'; }
+reads_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY '::NEXT:$'; }
+reads_two() { all_give AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY .; }
+writes_next() { all_give AGENTRQ_SECRETS_ENCRYPTION_KEY '::NEXT:$'; }
 ```
 
 If a `rekey_task` log has no end and the exit code is `none`, the task may
@@ -861,8 +889,9 @@ run this again.
 
 **2. Rollout 1: read with the new key.**
 
+With CloudFormation, the other parameters staying as they are:
+
 ```sh
-# CloudFormation: the other parameters stay as they are
 aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
   --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
   --parameter-overrides KeyChange=new
@@ -892,10 +921,11 @@ remove `key_changing` and `key_rollout`).
 keys, so they run side by side.
 
 **4. Encrypt everything again, once.** Run `names` again first: rollout 2
-replaced the `rekey` task definition. `writes_next` fails unless every task the
-service runs writes with the new key: a task left from rollout 1 would go on
-writing with the old one, which step 5 takes away. If it fails, rollout 2 did
-not take: read the service's events, fix the cause and deploy it again.
+replaced the `rekey` task definition. `writes_next` fails unless the `rekey`
+task and every task the service runs write with the new key: one left from
+rollout 1 would go on writing with the old one, which step 5 takes away. If it
+fails, rollout 2 did not take: read the service's events, fix the cause and
+deploy it again, the whole module or stack.
 
 ```sh
 names && steady && writes_next && rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
@@ -927,7 +957,7 @@ From rollout 2 on the tasks write with the new key: finish. To undo instead,
 before step 5, deploy `KeyChange=new` (`key_rollout = "new"`), then run
 `names && steady && reads_next && rekey_task '["rekey"]' && rekey_task
 '["rekey","--check"]'` (which then encrypts with the old key). `reads_next`
-fails while a task still writes with the new key only. Then deploy
+fails while a task, or `rekey`, still has the new key to write with. Then deploy
 `KeyChange=no` (Terraform: remove `key_changing` and `key_rollout`).
 
 ### Straight to the new key
@@ -937,8 +967,9 @@ This stops every task once. Do not mix it with the steps above.
 **1. Begin.** The copy is made, the server gets both keys (the same value, for
 now) and a `rekey` task definition is added. Wait until the service is steady.
 
+With CloudFormation, the other parameters staying as they are:
+
 ```sh
-# CloudFormation: the other parameters stay as they are
 aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
   --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
   --parameter-overrides KeyChange=yes
@@ -990,9 +1021,10 @@ On a second run it says the version exists already: the new key is in, go on.
 **5. Stop every task, then start them again**, so that all write with the new
 key and read with both. A rolling restart would not do: a task still running
 could not read what a new one wrote. This is a minute or so without service.
+Set `count` to your `TaskCount`:
 
 ```sh
-count=2 # your TaskCount
+count=2
 old=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
   --query 'taskArns[]' --output text)
 aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
