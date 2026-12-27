@@ -168,9 +168,9 @@ done
 pools=$(sed -n 's/^ *AllowedValues: \[\(.*\)\]$/\1/p' "$work/cfn-conns" | tr -d ' ' | tr ',' ' ')
 [ -n "$pools" ] || { echo "parity: DbConnectionsPerTask has no AllowedValues" >&2; failed=1; }
 must "$tf" '(var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections' "Terraform's pool check"
-for class in micro:80 small:180 medium:400 large:850; do
-	size=${class%:*} limit=${class#*:}
-	name=Db$(printf %s "$size" | cut -c1 | tr a-z A-Z)$(printf %s "$size" | cut -c2-)HoldsTheTasks
+for class in Micro:micro:80 Small:small:180 Medium:medium:400 Large:large:850; do
+	name=Db${class%%:*}HoldsTheTasks limit=${class##*:} size=${class#*:}
+	size=${size%:*}
 	must "$tf" "$size = $limit" "Terraform's $size"
 	must "$cfn" "!Contains [[db.t3.$size, db.t4g.$size], !Ref DbInstanceClass]" "CloudFormation's $size"
 	for c in $pools; do
