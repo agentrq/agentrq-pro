@@ -25,7 +25,7 @@ import (
 var AddOn = addon.AddOn{
 	Name:       "authn",
 	Block:      block,
-	Defaults:   []byte(defaults),
+	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
 	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
