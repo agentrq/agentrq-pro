@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
@@ -47,14 +48,15 @@ var ErrTriggerArchived = &projectentity.TeamError{Kind: projectentity.TeamConfli
 // it after, in a change of its own: one whose project goes meanwhile is
 // deleted when it fires.
 func CheckTrigger(ctx context.Context, repo TriggerRepository, userID, projectID int64) error {
-	p, err := repo.TriggerProject(ctx, projectID)
+	row, err := repo.TriggerProject(ctx, projectID)
 	if err != nil {
 		return err
 	}
+	p := projectmapper.FromTriggerProjectModelToEntity(row)
 	if _, err := repo.GetTeamMember(ctx, p.TeamID, userID); err != nil {
 		return err
 	}
-	if p.Status == projectmodel.ProjectStatusArchived {
+	if p.Status == projectentity.ProjectStatusArchived {
 		return ErrTriggerArchived
 	}
 	return nil
