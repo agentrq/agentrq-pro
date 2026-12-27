@@ -38,7 +38,12 @@ type Repository interface {
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
 	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
-	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
+	LockTeam(ctx context.Context, teamID int64) error
+	GetTeamProject(ctx context.Context, teamID, projectID int64) (projectmodel.Project, error)
+	CountProjects(ctx context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error)
+	WriteProject(ctx context.Context, ch ProjectChange, columns map[string]any) error
+	GetProjectRow(ctx context.Context, projectID int64) (ProjectRow, error)
+	TakeProjectPlace(ctx context.Context, account, teamID int64) error
 	DeleteProject(ctx context.Context, ch ProjectChange) error
 	LockProject(ctx context.Context, teamID, projectID int64) error
 	CountProjectMilestones(ctx context.Context, projectID int64) (int64, error)
