@@ -34,7 +34,7 @@ flowchart LR
 | RDS for PostgreSQL | Multi-AZ unless you turn it off, encrypted, TLS required, 35 days of backups, deletion protection | agentrq-pro reaches it with `verify-full`, against AWS's RDS CAs, which the image carries. |
 | S3 | One private bucket: Block Public Access, SSE-KMS, versioning, TLS only | Skills, artifacts, Pano files, hooks, pictures, and the proxy's certificate. Every file link is the server's, which redirects to a link signed for the moment. |
 | Secrets Manager | The licence keys, the database password, and agentrq-pro's own secrets | Given to the task as environment variables at its start; never in the task definition or a log. |
-| IAM | A task role for the bucket alone; an execution role for the image, the logs and the secrets | No access key anywhere. |
+| IAM | A task role for the bucket alone; an execution role for the image, the logs and the secrets | The deployment holds no access key; only SMTP with Amazon SES adds one ([Email](#email)). |
 | KMS | One key, rotated yearly | The bucket, the database, the secrets and the logs. |
 | CloudWatch Logs | Encrypted, kept a year by default | The proxy's and agentrq-pro's logs, the audit lines (`"audit": 1`) included. |
 
@@ -245,6 +245,63 @@ Keep the state in an encrypted backend all the same.
    (`aws ecs update-service --cluster <cluster> --service <service>
    --force-new-deployment`; changing `Rollout` alone starts no new task), and
    once it serves deploy `rolling` (see [Sign-in](../../authn/README.md)).
+
+## Email
+
+The server emails team invitations and notifications, and sends nothing until
+it has a mail server: set **SMTP** on `/admin/config`, then restart the tasks
+(`aws ecs update-service --cluster <cluster> --service <service>
+--force-new-deployment`). Any mail server will do. With Amazon SES, in the
+stack's Region:
+
+1. **Make the domain an identity.** `MailDomain=example.com` (Terraform:
+   `mail_domain`) makes it, with DKIM and the MAIL FROM domain
+   `bounce.example.com`. Leave it empty if the domain is an identity there
+   already: a second one is refused. Removing the parameter later keeps the
+   CloudFormation identity, and deletes Terraform's.
+2. **Add its DNS records**, which the SES console lists under the identity:
+   three DKIM CNAMEs, which verify the domain, and an MX and a TXT record for
+   `bounce.example.com`. Until those two are there, mail goes with Amazon's own
+   MAIL FROM.
+3. **Create SMTP credentials** (SES console, SMTP settings). On
+   `/admin/config`: host `email-smtp.<region>.amazonaws.com`, port `587`, that
+   user name and password, and a From address at the domain. These are the
+   long-lived key of an IAM user that may send as any identity: add a
+   `ses:FromAddress` condition for your domain to its policy, and rotate them
+   as your other keys.
+
+### A new SES account is in test mode
+
+Every new account starts in the sandbox, in each Region of its own: mail goes
+only to addresses and domains verified in SES, at most 200 a day and 1 a
+second. SES refuses mail to anyone else, and the log group `/agentrq/<stack>`
+says so:
+
+```
+554 "Message rejected: Email address is not verified. The following identities failed the check in region ..."
+```
+
+Past the daily or per-second limit SES answers `454 Throttling failure`
+instead. Either is the `error` of `[memq] processing task failed` (a
+notification, which is not sent again) or of `team invitation email not sent;
+the inviter has only the link` (an invitation: the inviter can still pass the
+link on). To find them:
+
+```sh
+stack=agentrq   # Terraform: the module's name
+aws logs filter-log-events --log-group-name "/agentrq/$stack" \
+  --filter-pattern '?"Message rejected" ?"Throttling failure"' \
+  --query 'events[].message' --output text
+```
+
+**Ask Amazon for production access**: SES console, Account dashboard, Request
+production access. Say the mail is transactional, give `https://app.<domain>`
+as the website and an address you read for their answer, which first comes
+within 96 hours. With the request you promise to send only to people who have
+asked for it, and to have a process for bounces and complaints; say what your
+users do to be invited or notified. SES's account-level suppression list,
+which newer accounts have on, stops sending to an address that bounced or
+complained.
 
 ## Updating
 

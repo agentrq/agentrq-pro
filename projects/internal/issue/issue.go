@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq-pro/internal/people"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 
 	"github.com/mustafaturan/monoflake"
@@ -124,12 +125,7 @@ type Limiter interface {
 }
 
 // Caps are the admin's settings that issues meet: each cap's 0 is no cap.
-type Caps struct {
-	MaxIssuesPerProject     int
-	MaxWorkspacesPerProject int
-	MaxLinksPerIssue        int
-	MaxBlockersPerIssue     int
-}
+type Caps = projectconfig.IssueCapSettings
 
 // Params are a controller's dependencies.
 type Params struct {

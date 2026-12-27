@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,25 +182,6 @@ func personal(userID int64) model.Personal {
 	}
 }
 
-// people are who is in an organization as "membership:account:role:name of
-// the organization", by membership, and then how many organizations there are.
-func (s *store) people() string {
-	s.t.Helper()
-	var rows []string
-	var organizations int64
-	s.must(s.db.Table("addon_authn_members AS m").Joins("LEFT JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
-		Order("m.id").Select("CONCAT(m.id, ':', m.user_id, ':', m.role, ':', o.name)").Scan(&rows).Error)
-	s.must(s.db.Model(&model.Organization{}).Count(&organizations).Error)
-	return strings.Join(append(rows, fmt.Sprint(organizations)), " ")
-}
-
-func (s *store) wantPeople(when, want string) {
-	s.t.Helper()
-	if got := s.people(); got != want {
-		s.t.Errorf("%s, the people are %.200q, want %.200q", when, got, want)
-	}
-}
-
 // fail makes the nth statement of a kind from now on fail, and those after.
 func (s *store) fail(op string, nth int) (stop func()) {
 	s.t.Helper()
@@ -233,333 +212,12 @@ func TestErrorsReadAsTheirText(t *testing.T) {
 	}
 }
 
-func TestCreatePersonal(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(7, 8)
-		s.addDeleted(9)
-		if _, err := s.PersonalID(ctx, 7); !errors.Is(err, ErrNotFound) {
-			t.Errorf("an account with none has %v", err)
-		}
-		p := personal(7)
-		if created, err := s.CreatePersonal(ctx, p); !created || err != nil {
-			t.Errorf("created %v, %v", created, err)
-		}
-		// A second changes nothing, and the first stays.
-		if created, err := s.CreatePersonal(ctx, personal(7)); created || err != nil {
-			t.Errorf("created %v again, %v", created, err)
-		}
-		if id, err := s.PersonalID(ctx, 7); id != p.Organization.ID || err != nil {
-			t.Errorf("found %d, %v, want %d", id, err, p.Organization.ID)
-		}
-		// Nobody else has it.
-		if id, err := s.PersonalID(ctx, 8); !errors.Is(err, ErrNotFound) {
-			t.Errorf("another account has %d, %v", id, err)
-		}
-		// A deleted account, or one that never was, gets none.
-		for _, id := range []int64{9, 10, 0} {
-			if created, err := s.CreatePersonal(ctx, personal(id)); created || !errors.Is(err, ErrNotFound) {
-				t.Errorf("account %d: created %v, %v", id, created, err)
-			}
-		}
-		s.wantPeople("one created", "7:7:1:Personal 1")
-	})
-}
-
-// Another add-on hears of an organization in the transaction that makes it,
-// once, and its error undoes it. Those that a start makes are not told.
-func TestOnNewOrganization(t *testing.T) {
-	t.Cleanup(func() { OnNewOrganization(nil) })
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(7, 8)
-		p := personal(7)
-		var told []int64
-		OnNewOrganization(func(_ *gorm.DB, id int64) error {
-			told = append(told, id)
-			return errDown
-		})
-		if created, err := s.CreatePersonal(ctx, p); created || !errors.Is(err, errDown) {
-			t.Errorf("refused: created %v, %v", created, err)
-		}
-		s.wantPeople("one refused", "0")
-		OnNewOrganization(func(tx *gorm.DB, id int64) error {
-			told = append(told, id)
-			var n int64
-			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 {
-				t.Errorf("told before it is there: %d, %v", n, err)
-			}
-			return nil
-		})
-		for range 2 {
-			if _, err := s.CreatePersonal(ctx, p); err != nil {
-				t.Error(err)
-			}
-		}
-		if want := []int64{p.Organization.ID, p.Organization.ID}; !slices.Equal(told, want) {
-			t.Errorf("told %v, want %v", told, want)
-		}
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c.Created != 1 || len(told) != 2 {
-			t.Errorf("a start: %+v, %v, told %v", c, err, told)
-		}
-	})
-}
-
-func TestCreatePersonalFails(t *testing.T) {
-	for _, c := range []struct {
-		op  string
-		nth int
-	}{{"create", 1}, {"query", 1}, {"create", 2}} {
-		onEach(t, func(t *testing.T, s *store) {
-			s.addAccounts(7)
-			stop := s.fail(c.op, c.nth)
-			if created, err := s.CreatePersonal(ctx, personal(7)); created || !errors.Is(err, errDown) {
-				t.Errorf("%s %d failing: created %v, %v", c.op, c.nth, created, err)
-			}
-			stop()
-			s.wantPeople("after "+c.op, "0")
-		})
-	}
-}
-
-// Many first requests of one person at once, on two instances, make one
-// organization.
-func TestCreatePersonalAtOnce(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(7)
-		instances := []*store{s, s.again()}
-		var created atomic.Int64
-		var wg sync.WaitGroup
-		for i := range 20 {
-			wg.Go(func() {
-				ok, err := instances[i%2].CreatePersonal(ctx, personal(7))
-				if err != nil {
-					t.Error(err)
-				}
-				if ok {
-					created.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-		if created.Load() != 1 {
-			t.Errorf("%d of them created it", created.Load())
-		}
-		s.wantPeople("20 at once", "7:7:1:Personal 1")
-	})
-}
-
-// An upgrade gives every account its own organization, root's too and a
-// deleted one's not. Again, it changes nothing but for accounts made since.
-func TestCreateMissingPersonal(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		many := make([]int64, 1201) // more than two batches
-		for i := range many {
-			many[i] = int64(100 + i)
-		}
-		s.addAccounts(append(many, 1)...)
-		s.addDeleted(50)
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (model.Counts{Accounts: 1202, Members: 1202, Organizations: 1202, Created: 1202}) {
-			t.Fatalf("counted %+v, %v", c, err)
-		}
-		before := s.people()
-		if !strings.HasPrefix(before, "1:1:1:Personal 100:100:1:Personal ") || strings.Contains(before, "50:50:") || !strings.HasSuffix(before, " 1202") {
-			t.Errorf("the people are %.200s", before)
-		}
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c != (model.Counts{Accounts: 1202, Members: 1202, Organizations: 1202}) {
-			t.Errorf("again, counted %+v, %v", c, err)
-		}
-		s.wantPeople("again", before)
-		s.addAccounts(5000)
-		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c.Created != 1 || c.Accounts != 1203 {
-			t.Errorf("with one more account, counted %+v, %v", c, err)
-		}
-	})
-}
-
-// A membership that is not of the person's own organization as its admin
-// stops it, with nothing written for the others.
-func TestCreateMissingPersonalMismatch(t *testing.T) {
-	for name, wrong := range map[string]func(p *model.Personal, s *store){
-		"no organization": func(p *model.Personal, s *store) { s.must(s.db.Create(&p.Member).Error) },
-		"no admin": func(p *model.Personal, s *store) {
-			p.Member.Role = model.RoleMember
-			s.must(errors.Join(s.db.Create(&p.Member).Error, s.db.Create(&p.Organization).Error))
-		},
-		"another's membership": func(p *model.Personal, s *store) {
-			p.Member.UserID = 8
-			s.must(errors.Join(s.db.Create(&p.Member).Error, s.db.Create(&p.Organization).Error))
-		},
-	} {
-		onEach(t, func(t *testing.T, s *store) {
-			s.addAccounts(7, 8)
-			p := personal(7)
-			wrong(&p, s)
-			before := s.people()
-			_, err := s.CreateMissingPersonal(ctx, personal)
-			if !errors.Is(err, ErrCounts) || !strings.HasPrefix(err.Error(), ErrCounts.Error()+": 2 accounts, 1 admins of their own") && name != "no organization" {
-				t.Errorf("%s: %v", name, err)
-			}
-			s.wantPeople(name, before)
-		})
-	}
-	// Two people in one Personal organization is one too few.
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(7, 8)
-		p, q := personal(7), personal(8)
-		q.Member.OrganizationID = p.Organization.ID
-		s.must(errors.Join(s.db.Create(&p.Member).Error, s.db.Create(&q.Member).Error, s.db.Create(&p.Organization).Error))
-		if _, err := s.CreateMissingPersonal(ctx, personal); !errors.Is(err, ErrCounts) || !strings.HasSuffix(err.Error(), "2 accounts, 2 admins of their own, 1 organizations") {
-			t.Errorf("shared: %v", err)
-		}
-	})
-}
-
-// An error half way leaves nothing behind.
-func TestCreateMissingPersonalFails(t *testing.T) {
-	for _, c := range []struct {
-		op  string
-		nth int
-	}{
-		{"update", 1}, {"query", 1}, {"create", 1}, {"create", 2}, // the second batch of memberships
-		{"create", 3}, {"create", 4}, // and of organizations
-		{"row", 1}, // the counts
-	} {
-		onEach(t, func(t *testing.T, s *store) {
-			many := make([]int64, 600)
-			for i := range many {
-				many[i] = int64(100 + i)
-			}
-			s.addAccounts(many...)
-			stop := s.fail(c.op, c.nth)
-			if _, err := s.CreateMissingPersonal(ctx, personal); !errors.Is(err, errDown) {
-				t.Errorf("%s %d failing: %v", c.op, c.nth, err)
-			}
-			stop()
-			s.wantPeople(fmt.Sprint("after ", c.op, " ", c.nth), "0")
-			// The next start does it all.
-			if n, err := s.CreateMissingPersonal(ctx, personal); err != nil || n.Created != 600 {
-				t.Errorf("the next start: %+v, %v", n, err)
-			}
-		})
-	}
-}
-
-// A SQLite DSN of an operator's own may leave _txlock=immediate out. A write
-// that comes after a transaction's first read then waits for it, and does not
-// fail it.
-func TestAWriteMeanwhileOnAnOperatorsDSN(t *testing.T) {
-	for name, do := range map[string]func(s *store) error{
-		"a start": func(s *store) error { _, err := s.CreateMissingPersonal(ctx, personal); return err },
-		"a move":  func(s *store) error { return s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newSQLiteOn(t, "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
-			s.addAccounts(42)
-			if _, err := s.CreatePersonal(ctx, personal(42)); err != nil {
-				t.Fatal(err)
-			}
-			s.addAccounts(43)
-			other, once, wrote := s.again(), sync.Once{}, make(chan error, 1)
-			s.must(s.db.Callback().Query().After("gorm:query").Register("test:meanwhile", func(tx *gorm.DB) {
-				if tx.DryRun {
-					return
-				}
-				once.Do(func() {
-					done := make(chan struct{})
-					go func() {
-						defer close(done)
-						wrote <- other.db.Exec("UPDATE users SET name = 'x' WHERE id = 43").Error
-					}()
-					select {
-					case <-done:
-					case <-time.After(300 * time.Millisecond): // it waits for the transaction
-					}
-				})
-			}))
-			if err := do(s); err != nil {
-				t.Errorf("failed: %v", err)
-			}
-			if err := <-wrote; err != nil {
-				t.Errorf("the other write failed: %v", err)
-			}
-		})
-	}
-}
-
-// Instances starting together, with people signing in meanwhile, give each
-// account one organization, and all start.
-func TestCreateMissingPersonalAtOnce(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		many := make([]int64, 1500)
-		for i := range many {
-			many[i] = int64(100 + i)
-		}
-		s.addAccounts(many...)
-		var created atomic.Int64
-		var wg sync.WaitGroup
-		for range 4 {
-			other := s.again()
-			wg.Go(func() {
-				c, err := other.CreateMissingPersonal(ctx, personal)
-				if err != nil {
-					t.Error(err)
-				}
-				created.Add(c.Created)
-			})
-		}
-		wg.Go(func() {
-			for i := range 20 {
-				ok, err := s.CreatePersonal(ctx, personal(many[len(many)-1-i*7]))
-				if err != nil {
-					t.Error(err)
-				}
-				if ok {
-					created.Add(1)
-				}
-			}
-		})
-		wg.Wait()
-		if created.Load() != 1500 {
-			t.Errorf("created %d between them", created.Load())
-		}
-		if got := s.people(); !strings.HasSuffix(got, " 1500") || strings.Count(got, ":Personal") != 1500 {
-			t.Errorf("%d memberships of a Personal organization: %.100s", strings.Count(got, ":Personal"), got)
-		}
-	})
-}
-
 // pgError is an error of Postgres'.
 type pgError string
 
-func (e pgError) Error() string    { return string(e) }
-func (e pgError) SQLState() string { return string(e) }
+func (e pgError) Error() string { return string(e) }
 
-// It starts over from another transaction's doing only, and not for ever.
-func TestCreateMissingPersonalStartsOver(t *testing.T) {
-	for _, c := range []struct {
-		err   error
-		times int
-		tries int
-	}{
-		{pgError("40001"), 2, 3}, {fmt.Errorf("insert: %w", pgError("40P01")), 1, 2}, {pgError("40001"), 99, attempts},
-		{pgError("23505"), 99, 1}, {errDown, 99, 1},
-	} {
-		s := newSQLite(t)
-		s.addAccounts(7)
-		tries := 0
-		s.must(s.db.Callback().Create().Before("gorm:create").Register("test:busy", func(tx *gorm.DB) {
-			if tx.Statement.Table != "addon_authn_members" {
-				return
-			}
-			if tries++; tries <= c.times {
-				_ = tx.AddError(c.err)
-			}
-		}))
-		_, err := s.CreateMissingPersonal(ctx, personal)
-		if tries != c.tries || (err == nil) != (c.times < c.tries) {
-			t.Errorf("%v, %d times: tried %d times, want %d: %v", c.err, c.times, tries, c.tries, err)
-		}
-	}
-}
+func (e pgError) SQLState() string { return string(e) }
 
 // On Postgres every count is of one moment; SQLite needs no asking.
 func TestSnapshot(t *testing.T) {
@@ -577,16 +235,17 @@ func TestOrganization(t *testing.T) {
 		s.addAccounts(7, 8)
 		p, q := personal(7), personal(8)
 		for _, p := range []model.Personal{p, q} {
-			if _, err := s.CreatePersonal(ctx, p); err != nil {
-				t.Fatal(err)
-			}
+			s.must(s.db.Create(&p.Member).Error)
+			s.must(s.db.Create(&p.Organization).Error)
 		}
 		// A person who joined later, under an id of the membership's own.
 		s.must(s.db.Create(&model.Member{ID: 3, CreatedAt: at.Add(time.Hour), OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember}).Error)
-		o, members, err := s.Organization(ctx, p.Organization.ID)
+		o, err := s.GetOrganization(ctx, p.Organization.ID)
 		if err != nil || o.ID != p.Organization.ID || o.Name != "Personal" || o.Plan != model.PlanFree {
 			t.Errorf("read %+v, %v", o, err)
 		}
+		members, err := s.ListMembers(ctx, p.Organization.ID)
+		s.must(err)
 		var who []int64
 		for _, m := range members {
 			who = append(who, m.UserID)
@@ -595,124 +254,22 @@ func TestOrganization(t *testing.T) {
 			t.Errorf("its people are %v", who)
 		}
 		// Their default stays their own.
-		if id, err := s.PersonalID(ctx, 8); id != q.Organization.ID || err != nil {
+		if id, err := s.GetPersonalID(ctx, 8); id != q.Organization.ID || err != nil {
 			t.Errorf("with a second membership, the default is %d, %v, want %d", id, err, q.Organization.ID)
 		}
-		if _, _, err := s.Organization(ctx, 5); !errors.Is(err, ErrNotFound) {
+		if _, err := s.GetOrganization(ctx, 5); !errors.Is(err, ErrNotFound) {
 			t.Errorf("one that is not there: %v", err)
 		}
-		for nth := range 2 {
-			stop := s.fail("query", nth+1)
-			if _, _, err := s.Organization(ctx, p.Organization.ID); !errors.Is(err, errDown) {
-				t.Errorf("read %d failing: %v", nth+1, err)
+		for name, read := range map[string]func() error{
+			"the organization": func() error { _, err := s.GetOrganization(ctx, p.Organization.ID); return err },
+			"its people":       func() error { _, err := s.ListMembers(ctx, p.Organization.ID); return err },
+			"the default":      func() error { _, err := s.GetPersonalID(ctx, 7); return err },
+		} {
+			stop := s.fail("query", 1)
+			if err := read(); !errors.Is(err, errDown) {
+				t.Errorf("%s not read: %v", name, err)
 			}
 			stop()
-		}
-		stop := s.fail("query", 1)
-		defer stop()
-		if _, err := s.PersonalID(ctx, 7); !errors.Is(err, errDown) {
-			t.Errorf("the default not read: %v", err)
-		}
-	})
-}
-
-// An account's new id moves its memberships, the Personal one's id with it,
-// and no other id of the same number. Again, nothing changes.
-func TestMoveAccounts(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(42, 7)
-		mine, theirs := personal(42), personal(7)
-		// An organization whose own id is the account's old one stays.
-		theirs.Organization.ID, theirs.Member.OrganizationID = 42, 42
-		for _, p := range []model.Personal{mine, theirs} {
-			if _, err := s.CreatePersonal(ctx, p); err != nil {
-				t.Fatal(err)
-			}
-		}
-		s.must(s.db.Create(&model.Member{ID: 900, CreatedAt: at, OrganizationID: 42, UserID: 42, Role: model.RoleMember}).Error)
-		moves := []model.Move{{OldID: 0, NewID: 1}, {OldID: 1, NewID: 1}, {OldID: 42, NewID: 43}, {OldID: 43, NewID: 1}}
-		for range 2 {
-			s.must(s.MoveAccounts(ctx, moves))
-			s.wantPeople("moved", "1:1:1:Personal 7:7:1:Personal 900:1:2:Personal 2")
-		}
-		if id, err := s.PersonalID(ctx, 1); id != mine.Organization.ID || err != nil {
-			t.Errorf("the default is %d, %v, want %d", id, err, mine.Organization.ID)
-		}
-	})
-}
-
-// Two Personal organizations, of the old id and of the new, become one.
-func TestMoveAccountOntoAnother(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(42, 1)
-		old, now := personal(42), personal(1)
-		for _, p := range []model.Personal{old, now} {
-			if _, err := s.CreatePersonal(ctx, p); err != nil {
-				t.Fatal(err)
-			}
-		}
-		s.must(s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}))
-		s.wantPeople("moved onto another", "1:1:1:Personal 1")
-		if id, _ := s.PersonalID(ctx, 1); id != now.Organization.ID {
-			t.Errorf("%d stayed, want %d", id, now.Organization.ID)
-		}
-	})
-}
-
-// A failure moves nothing.
-func TestMoveAccountsFails(t *testing.T) {
-	for _, c := range []struct {
-		op    string
-		nth   int
-		taken bool
-	}{{"query", 1, false}, {"update", 1, false}, {"update", 2, false}, {"update", 3, false}, {"query", 2, true}, {"delete", 1, true}, {"delete", 2, true}} {
-		onEach(t, func(t *testing.T, s *store) {
-			s.addAccounts(42, 1)
-			accounts := []int64{42}
-			if c.taken {
-				accounts = append(accounts, 1)
-			}
-			for _, id := range accounts {
-				if _, err := s.CreatePersonal(ctx, personal(id)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			before := s.people()
-			stop := s.fail(c.op, c.nth)
-			if err := s.MoveAccounts(ctx, []model.Move{{OldID: 42, NewID: 1}}); !errors.Is(err, errDown) {
-				t.Errorf("%s %d failing: %v", c.op, c.nth, err)
-			}
-			stop()
-			s.wantPeople(fmt.Sprint("after ", c.op, " ", c.nth), before)
-		})
-	}
-}
-
-// A deleted account's organization goes with everyone's membership of it, and
-// so do its own memberships elsewhere; nobody else's.
-func TestDeleteAccount(t *testing.T) {
-	onEach(t, func(t *testing.T, s *store) {
-		s.addAccounts(7, 8)
-		p, q := personal(7), personal(8)
-		for _, p := range []model.Personal{p, q} {
-			if _, err := s.CreatePersonal(ctx, p); err != nil {
-				t.Fatal(err)
-			}
-		}
-		s.must(s.db.Create(&[]model.Member{
-			{ID: 900, CreatedAt: at, OrganizationID: q.Organization.ID, UserID: 7, Role: model.RoleMember},
-			{ID: 901, CreatedAt: at, OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember},
-		}).Error)
-		for _, op := range []string{"query", "delete"} {
-			stop := s.fail(op, 1)
-			if err := s.db.Transaction(func(tx *gorm.DB) error { return DeleteAccount(tx, 7) }); !errors.Is(err, errDown) {
-				t.Errorf("%s failing: %v", op, err)
-			}
-			stop()
-		}
-		for range 2 {
-			s.must(s.db.Transaction(func(tx *gorm.DB) error { return DeleteAccount(tx, 7) }))
-			s.wantPeople("deleted", "8:8:1:Personal 1")
 		}
 	})
 }
@@ -758,6 +315,43 @@ func TestHoldPersonal(t *testing.T) {
 		s.must(s.db.Take(&after).Error)
 		if after != before {
 			t.Errorf("holding made %+v of %+v", after, before)
+		}
+	})
+}
+
+// Another add-on's step runs in the transaction that makes an organization, and
+// its error undoes it.
+func TestTellNew(t *testing.T) {
+	t.Cleanup(func() { OnNewOrganization(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		OnNewOrganization(nil)
+		p := personal(7)
+		create := func() error {
+			return s.Transaction(ctx, func(r Repository) error {
+				if err := r.CreateOrganization(ctx, p.Organization); err != nil {
+					return err
+				}
+				return r.TellNew(ctx, p.Organization.ID)
+			})
+		}
+		there := func() (n int64) { s.must(Organizations(s.db).Count(&n).Error); return n }
+		OnNewOrganization(func(*gorm.DB, int64) error { return errDown })
+		if err := create(); !errors.Is(err, errDown) || there() != 0 {
+			t.Errorf("refused: %v, %d there", err, there())
+		}
+		OnNewOrganization(func(tx *gorm.DB, id int64) error {
+			var n int64
+			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 || id != p.Organization.ID {
+				t.Errorf("told of %d before it is there: %v", id, err)
+			}
+			return nil
+		})
+		if err := create(); err != nil || there() != 1 {
+			t.Errorf("made: %v, %d there", err, there())
+		}
+		OnNewOrganization(nil)
+		if err := s.TellNew(ctx, 1); err != nil {
+			t.Errorf("nobody to tell: %v", err)
 		}
 	})
 }

@@ -30,7 +30,7 @@ var AddOn = addon.AddOn{
 	Adopts:     adopts,
 	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountIDReset: repository.MoveAccount, AccountCreated: accountCreated, AccountDeleted: accountDeleted},
+	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleted: accountDeleted},
 	SignsIn:    true,
 	Check:      check,
 	Build:      build,
@@ -91,12 +91,20 @@ func build(h addon.Host) (addon.Parts, error) {
 	}, nil
 }
 
+// accountIDReset, accountCreated and accountDeleted are what the server calls
+// in a transaction of its own: each takes the repository on that transaction.
+func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
+	return controller.MoveAccount(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
+}
+
 // accountCreated refuses a sign-up beside the accounts in the add-on's table,
 // whether the add-on is on or not.
-func accountCreated(tx *gorm.DB, a addon.Account) error { return repository.CheckNew(tx, a.ID) }
+func accountCreated(tx *gorm.DB, a addon.Account) error {
+	return controller.CheckNew(repository.ContextOf(tx), repository.Within(tx), a.ID)
+}
 
 // accountDeleted deletes a deleted account's organization and memberships,
 // whether the add-on is on or not.
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
-	return repository.DeleteAccount(tx, userID)
+	return controller.DeleteAccount(repository.ContextOf(tx), repository.Within(tx), userID)
 }

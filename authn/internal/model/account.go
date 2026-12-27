@@ -55,20 +55,15 @@ type ServerAccount struct {
 // TableName is the server's accounts' table, addon.AccountsTable.
 func (ServerAccount) TableName() string { return addon.AccountsTable }
 
-// Move is an account that got NewID in place of OldID.
-type Move struct {
-	OldID, NewID int64
+// Copied is how many accounts one of the two tables has, root's aside, and how
+// many of them are deleted.
+type Copied struct {
+	Accounts, Deleted int64
 }
 
-// Moved is what a move of the accounts between the two tables did.
-type Moved struct {
-	// Accounts is how many it moved, Deleted those among them that were
-	// deleted.
-	Accounts, Deleted int64
-	// Done is whether it moved the accounts, if only none: false when they
-	// were where they are to be.
-	Done bool
-	// DroppedEmpty is whether it dropped a server's table that had nobody in
-	// it but root, beside the accounts in the add-on's.
-	DroppedEmpty bool
+// View is a view in the database, which the database does not name with what
+// uses a table: Uses is whether its text names the table asked about.
+type View struct {
+	Name string
+	Uses bool
 }

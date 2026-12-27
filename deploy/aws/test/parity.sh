@@ -39,6 +39,12 @@ if [ ! -s "$work/cfn-signin" ] || [ ! -s "$work/tf-signin" ] ||
 	echo "parity: SignInEnabled and sign_in_enabled must both be there, with no default" >&2
 	failed=1
 fi
+# The optional SES identity: a missing MX record must not stop mail.
+if ! grep -q 'BehaviorOnMxFailure: USE_DEFAULT_VALUE' "$cfn" ||
+	! grep -q 'behavior_on_mx_failure = "USE_DEFAULT_VALUE"' "$tf"; then
+	echo "parity: both must make the mail identity with USE_DEFAULT_VALUE" >&2
+	failed=1
+fi
 # The encryption key, under its name and its old one, from the one secret:
 # an image before the rename reads the old name alone. Its current version,
 # but in the second rollout of a change, where both take the one labelled NEXT.
