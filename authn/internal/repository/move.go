@@ -364,10 +364,10 @@ func bothTables(tx *gorm.DB, people int64) error {
 // made, which would be lost with it.
 func checkColumns(tx *gorm.DB) error {
 	// Asked of the database's own catalog: no statement here answers *.
-	query := "SELECT name FROM pragma_table_xinfo(?)"
-	if tx.Name() == "postgres" {
-		query = "SELECT column_name FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND table_name = ? ORDER BY ordinal_position"
-	}
+	query := map[string]string{
+		"sqlite":   "SELECT name FROM pragma_table_xinfo(?)",
+		"postgres": "SELECT column_name FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND table_name = ? ORDER BY ordinal_position",
+	}[tx.Name()]
 	var columns []string
 	err := tx.Raw(query, addon.AccountsTable).Scan(&columns).Error
 	known := strings.Split(model.AccountColumns, ", ")
