@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. No organization is closed yet, and Stripe's webhooks have no address on the server.
+**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. No organization is closed yet, and the server does not answer at the address of Stripe's webhooks yet.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 
@@ -24,6 +24,19 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 **Without Sign-in or without a usable key it does not run,** and nobody needs a plan. The server's log and the admin config page say why, without a word of the key.
 
 **A live key is refused**, as it charges real money, unless **allowLiveKey** is on in the block.
+
+**Stripe tells the server what changes** with webhooks. A script makes the webhook in a sandbox, with the first two variables set, and writes its signing secret into a file that only you can read. It never shows the secret:
+
+```bash
+go run ./scripts/stripe-setup -server https://agentrq.example.com -secret-file stripe-webhook.env
+```
+
+- **The file has the line for the server's environment**, `AGENTRQ_STRIPE_WEBHOOK_SECRET=...`. Keep it out of your repository.
+- **Run it again** and it makes nothing twice. Stripe tells a secret only once: if you lost it, add `-replace` and name another file. That makes a new webhook and deletes the old one.
+- **The server's address** has to be reachable from the internet over https. Without one there are no webhooks, and what is changed in Stripe itself is seen once a day.
+- A restricted key also needs write access to Webhook Endpoints for this. A live key is refused: set up a live account's webhook in Stripe.
+
+You need not make anything else in Stripe. The server makes the products and prices when a plan goes on sale, and the settings of Stripe's own pages when they are first needed.
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once.
 

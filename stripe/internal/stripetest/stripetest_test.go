@@ -387,3 +387,35 @@ func TestDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestEndpoints(t *testing.T) {
+	s := New(t)
+	s.AddEndpoint(Endpoint{ID: "we_a", URL: "https://a.example"})
+	send := func(method, path, form string) (int, string) {
+		t.Helper()
+		rq, _ := http.NewRequest(method, s.URL+"/v1/webhook_endpoints"+path, strings.NewReader(form))
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	if status, body := send(http.MethodPost, "", "url=https://b.example&enabled_events[0]=x&enabled_events[1]=y"); status != http.StatusOK || !strings.Contains(body, `"secret":"whsec_1"`) {
+		t.Errorf("made: %d %s", status, body)
+	}
+	if _, body := send(http.MethodGet, "", ""); !strings.Contains(body, "https://a.example") || !strings.Contains(body, "https://b.example") || strings.Contains(body, "whsec_") {
+		t.Errorf("listed: %s", body)
+	}
+	if status, _ := send(http.MethodPost, "/we_1", "enabled_events[0]=z&disabled=true"); status != http.StatusOK || !s.Endpoints()[1].Disabled || len(s.Endpoints()[1].Events) != 1 {
+		t.Errorf("changed: %d %+v", status, s.Endpoints())
+	}
+	for _, want := range []int{http.StatusOK, http.StatusNotFound} {
+		if status, _ := send(http.MethodDelete, "/we_a", ""); status != want || len(s.Endpoints()) != 1 {
+			t.Errorf("deleted: %d, want %d", status, want)
+		}
+	}
+}

@@ -97,6 +97,13 @@ type (
 		// Portal is the address of Stripe's page for the customer's card,
 		// invoices and cancelling.
 		Portal(ctx context.Context, customerID, returnURL string) (string, error)
+		// Endpoints are those that have the webhooks sent to url. CreateEndpoint
+		// makes one, and is with the secret that it signs with, which Stripe
+		// tells only then. SaveEndpoint has it send all that is needed.
+		Endpoints(ctx context.Context, url string) ([]Endpoint, error)
+		CreateEndpoint(ctx context.Context, url string) (Endpoint, string, error)
+		SaveEndpoint(ctx context.Context, id string) error
+		DeleteEndpoint(ctx context.Context, id string) error
 	}
 
 	service struct {
