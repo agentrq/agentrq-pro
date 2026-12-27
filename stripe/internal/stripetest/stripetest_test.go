@@ -103,6 +103,19 @@ func TestProductsAndPrices(t *testing.T) {
 			t.Errorf("%s %s: %d %s", tc.path, tc.form, status, body)
 		}
 	}
+	for range 2 {
+		rq, _ := http.NewRequest("POST", s.URL+"/v1/products", strings.NewReader("id=p9&name=Once"))
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rq.Header.Set("Idempotency-Key", "k9")
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _ = res.Body.Close(); res.StatusCode != 200 {
+			t.Errorf("a repeated request: %d", res.StatusCode)
+		}
+	}
 	if p := s.Products()["p1"]; p.Name != "Team" || !p.Archived || len(s.Prices()) != 1 || s.Prices()[0].Amount != 5 {
 		t.Errorf("made %v and %v", s.Products(), s.Prices())
 	}

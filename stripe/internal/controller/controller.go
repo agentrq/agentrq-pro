@@ -64,9 +64,9 @@ type (
 		// CreatePlan adds a draft, which is not in Stripe. SavePlan changes a
 		// plan, and has Stripe make the product and the prices of one on sale:
 		// a new price is for new customers, who bought keeps theirs.
-		// DeletePlan deletes one that no organization has or had last. Where
-		// Stripe does not do its part, nothing is saved. WrongError says which
-		// field cannot be saved so.
+		// Where Stripe does not do its part, nothing is saved. DeletePlan
+		// deletes one that no organization has or had last. WrongError says
+		// which field cannot be saved so.
 		CreatePlan(ctx context.Context, p entity.Plan) error
 		SavePlan(ctx context.Context, p entity.Plan) error
 		DeletePlan(ctx context.Context, id int16) error
@@ -166,6 +166,9 @@ func (c *controller) Start(ctx context.Context) error {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
 	} else if n > 0 {
 		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
+	}
+	if err := c.warnOfMissing(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] whether the plans on sale can be bought is not known")
 	}
 	if n, err := c.Repository.CountOfOtherAccounts(ctx, c.Service.Account()); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations of another Stripe account could not be counted")

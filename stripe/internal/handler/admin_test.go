@@ -42,7 +42,7 @@ func (f *fake) DeletePlan(_ context.Context, id int16) error {
 
 func TestAdmin(t *testing.T) {
 	const (
-		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2}],"undecided":4}`
+		listed = `{"plans":[{"id":1,"name":"Free","description":"","state":"given","position":0,"trialDays":0,"agentsIncluded":0,"agentsMost":0,"seatMonth":0,"seatYear":0,"agentMonth":0,"agentYear":0,"revision":0,"organizations":2,"missing":false}],"undecided":4}`
 		pro    = `{"name":"Pro","state":"onSale","revision":3}`
 	)
 	for _, tc := range []struct {

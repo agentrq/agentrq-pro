@@ -42,7 +42,7 @@ type Plan struct {
 	AgentMonth int64 `gorm:"not null"`
 	AgentYear  int64 `gorm:"not null"`
 	// Revision goes up with each save.
-	Revision int64 `gorm:"not null"`
+	Revision int64 `gorm:"not null;default:0"`
 }
 
 // PlanCount is how many organizations are on a plan. It has no table.

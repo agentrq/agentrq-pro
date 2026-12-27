@@ -278,10 +278,6 @@ func TestCreateAndDeletePlan(t *testing.T) {
 		}
 	}
 	must(t, w.db.Where("1 = 1").Delete(&model.Subscription{}).Error)
-	w.stripe.Break("/v1/products/", http.StatusInternalServerError, false)
-	if err := w.DeletePlan(ctx, 3); err != entity.ErrNotSaved || w.get(t, 3).State != entity.PlanOnSale {
-		t.Errorf("without Stripe: %v", err)
-	}
 	must(t, w.DeletePlan(ctx, 3))
 	for id, p := range w.stripe.Products() {
 		if !p.Archived {
@@ -295,6 +291,18 @@ func TestCreateAndDeletePlan(t *testing.T) {
 	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Team"}))
 	if p := w.get(t, 4); p.Name != "Team" {
 		t.Errorf("the next is %+v", p)
+	}
+	// Stripe holds up no deletion: only this server sells the plan.
+	must(t, w.change(t, 4, func(p *entity.Plan) { onSale(p); p.SeatMonth = 100 }))
+	w.stripe.Fail(http.StatusBadGateway)
+	must(t, w.DeletePlan(ctx, 4))
+	if !strings.Contains(log.String(), "still active in Stripe") {
+		t.Error("nothing in the log of a deleted plan that is active in Stripe")
+	}
+	w.repo.fails = "ListProducts"
+	must(t, w.DeletePlan(ctx, 2))
+	if strings.Count(log.String(), "still active in Stripe") != 2 {
+		t.Error("nothing in the log of products that could not be read")
 	}
 	for _, action := range []string{"admin.plan.create", "admin.plan.save", "admin.plan.delete"} {
 		if !strings.Contains(log.String(), action) {
@@ -319,21 +327,89 @@ func TestPlanOvertaken(t *testing.T) {
 	if err := w.change(t, 2, func(p *entity.Plan) { onSale(p); p.Name = "Next" }); !errors.As(err, &wrong) {
 		t.Errorf("the name taken since: %v", err)
 	}
-	w.stripe.BeforeAnswer(func() {
-		w.customer(t, 1, "cus_1", model.StatusActive)
-		w.db.Exec("UPDATE addon_stripe_subscriptions SET plan_id = 2")
-	})
-	if err := w.DeletePlan(ctx, 2); err != entity.ErrInUse {
-		t.Errorf("bought since: %v", err)
-	}
-	must(t, w.db.Exec("DELETE FROM addon_stripe_subscriptions").Error)
-	w.stripe.BeforeAnswer(func() { w.db.Exec("UPDATE addon_stripe_plans SET revision = 9") })
+	w.repo.stale = true
 	if err := w.DeletePlan(ctx, 2); err != entity.ErrChanged {
 		t.Errorf("saved since it was to be deleted: %v", err)
 	}
+	w.repo.stale = false
 	w.repo.taken = true
 	if err := w.CreatePlan(ctx, entity.Plan{Name: "Two at once"}); err != entity.ErrChanged {
 		t.Errorf("added at once: %v", err)
+	}
+}
+
+// Of two admins who save at once one is told that nothing was saved, and Stripe
+// has what the other saved, also a deletion.
+func TestSavePlanPutsBack(t *testing.T) {
+	log := logged(t)
+	w := planned(t)
+	must(t, w.change(t, 2, onSale))
+	names := func() (out []string) {
+		for _, p := range w.stripe.Products() {
+			out = append(out, strings.TrimSuffix(p.Name, ", extra agent"))
+		}
+		return slices.Compact(out)
+	}
+	rename := func(p *entity.Plan) { p.Name = "Business" }
+	w.stripe.BeforeAnswer(func() { must(t, w.change(t, 2, func(p *entity.Plan) { p.Name = "Team" })) })
+	if err := w.change(t, 2, rename); err != entity.ErrChanged {
+		t.Errorf("the second: %v", err)
+	}
+	if got := names(); !slices.Equal(got, []string{"Team"}) || w.get(t, 2).Name != "Team" {
+		t.Errorf("in Stripe it is %v", got)
+	}
+
+	w.repo.fails, w.repo.spares = "GetPlan", new(int)
+	*w.repo.spares = 1
+	w.stripe.BeforeAnswer(func() { w.db.Exec("UPDATE addon_stripe_plans SET revision = 20") })
+	if err := w.change(t, 2, rename); err != entity.ErrChanged || !strings.Contains(log.String(), "another name in Stripe") {
+		t.Errorf("not put back: %v, with the log %s", err, log)
+	}
+	w.repo.fails = ""
+
+	w.stripe.BeforeAnswer(func() { must(t, w.DeletePlan(ctx, 2)) })
+	if err := w.change(t, 2, rename); err != entity.ErrChanged {
+		t.Errorf("deleted since: %v", err)
+	}
+	for id, p := range w.stripe.Products() {
+		if !p.Archived {
+			t.Errorf("%s of a deleted plan can be bought: %+v", id, p)
+		}
+	}
+}
+
+// A draft stays out of Stripe, also after it could not be put on sale.
+func TestDraftAfterARefusal(t *testing.T) {
+	w := planned(t)
+	w.stripe.Fail(http.StatusForbidden)
+	if err := w.change(t, 2, onSale); err != entity.ErrRefused {
+		t.Fatal(err)
+	}
+	asked := w.stripe.Asked()
+	must(t, w.change(t, 2, func(p *entity.Plan) { p.Description = "Later." }))
+	if w.stripe.Asked() != asked {
+		t.Error("Stripe was asked for a draft")
+	}
+}
+
+// Another account in Stripe, as after a change from a sandbox to a live key,
+// has no plan yet: the page and the log say so, and a save makes it there.
+func TestPlanOfAnotherAccount(t *testing.T) {
+	log := logged(t)
+	w := planned(t)
+	must(t, w.change(t, 2, onSale))
+	must(t, w.warnOfMissing(ctx))
+	if w.get(t, 2).Missing || strings.Contains(log.String(), "not in this Stripe account") {
+		t.Errorf("missing where it was made: %s", log)
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_prices SET stripe_account = 'acct_old sandbox'").Error, w.db.Exec("UPDATE addon_stripe_products SET stripe_account = 'acct_old sandbox'").Error)
+	must(t, w.warnOfMissing(ctx))
+	if !w.get(t, 2).Missing || w.get(t, 1).Missing || !strings.Contains(log.String(), "not in this Stripe account") {
+		t.Errorf("not missing in another account: %s", log)
+	}
+	must(t, w.change(t, 2, func(*entity.Plan) {}))
+	if w.get(t, 2).Missing || len(w.stripe.Products()) != 4 {
+		t.Errorf("still missing after a save, with %v", w.stripe.Products())
 	}
 }
 
@@ -349,11 +425,16 @@ func TestPlansWithoutTheDatabase(t *testing.T) {
 		spares int
 		do     func(w *world) error
 	}{
+		{"ListPricesOfPlan", 0, func(w *world) error {
+			must(t, w.db.Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+			return w.warnOfMissing(ctx)
+		}},
+		{"HoldPlan", 0, create}, {"HoldPlan", 0, save}, {"HoldPlan", 0, remove},
 		{"ListPlans", 0, list}, {"ListPlanCounts", 0, list}, {"CountOrganizationsWithoutRow", 0, list},
 		{"ListPlans", 0, create}, {"LastPlanID", 0, create}, {"CreatePlan Team", 0, create},
 		{"GetPlan", 0, save}, {"ListPlans", 0, save}, {"ListPlans", 1, save}, {"CreateProducts", 0, save}, {"ListProducts", 0, save},
 		{"ListPricesOfPlan", 0, save}, {"CreatePrice", 0, save},
-		{"GetPlan", 0, remove}, {"CountOfPlan", 0, remove}, {"CountOfPlan", 1, remove}, {"ListProducts", 0, remove},
+		{"GetPlan", 0, remove}, {"CountOfPlan", 0, remove},
 	} {
 		w := planned(t)
 		w.repo.fails, w.repo.spares = tc.fails, &tc.spares

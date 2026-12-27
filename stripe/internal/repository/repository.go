@@ -34,6 +34,9 @@ type (
 		ListPlans(ctx context.Context) ([]model.Plan, error)
 		// GetPlan is the plan id; ErrNotFound for none.
 		GetPlan(ctx context.Context, id int16) (model.Plan, error)
+		// HoldPlan keeps other transactions that hold the plan id waiting until
+		// this one ends.
+		HoldPlan(ctx context.Context, id int16) error
 		// SavePlan writes what an admin can change of p, if nobody saved the
 		// plan since p was read, and is whether it did.
 		SavePlan(ctx context.Context, p model.Plan) (bool, error)
@@ -135,6 +138,11 @@ func (r *repository) GetPlan(ctx context.Context, id int16) (model.Plan, error) 
 		return model.Plan{}, err
 	}
 	return rows[0], nil
+}
+
+func (r *repository) HoldPlan(ctx context.Context, id int16) error {
+	// A write that changes nothing, as SQLite has no lock to ask for.
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", id).UpdateColumn("position", gorm.Expr("position")).Error
 }
 
 func (r *repository) SavePlan(ctx context.Context, p model.Plan) (bool, error) {

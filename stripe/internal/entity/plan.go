@@ -98,6 +98,10 @@ type Plans struct {
 type PlanInUse struct {
 	Plan
 	Organizations int64
+	// Missing is one on sale that cannot be bought: the account in Stripe that
+	// is asked now lacks a product or a price of it, as after a change of the
+	// account. Saving the plan makes them.
+	Missing bool
 }
 
 // Item is what a price is paid for.

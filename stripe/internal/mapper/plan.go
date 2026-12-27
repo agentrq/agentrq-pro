@@ -138,7 +138,7 @@ func PlansToView(p entity.Plans) view.PlansResponse {
 			ID: plan.ID, Name: plan.Name, Description: plan.Description, State: state, Position: plan.Position, TrialDays: plan.TrialDays,
 			AgentsIncluded: plan.AgentsIncluded, AgentsMost: plan.AgentsMost,
 			SeatMonth: plan.SeatMonth, SeatYear: plan.SeatYear, AgentMonth: plan.AgentMonth, AgentYear: plan.AgentYear,
-			Revision: plan.Revision, Organizations: plan.Organizations,
+			Revision: plan.Revision, Organizations: plan.Organizations, Missing: plan.Missing,
 		}
 	}
 	return out

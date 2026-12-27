@@ -23,11 +23,17 @@
   stays, as `PlanDeleted`.
 - **A product's id is ours, stored before Stripe is asked** (`products`), and a
   price's lookup key is made of it, the period and the amount. That is what
-  makes a save that broke off safe to do again: Stripe forgets an idempotency
-  key after a day. Store no product id that Stripe was asked for first.
+  makes a save that broke off safe to do again. Do not send an idempotency key
+  of ours instead: Stripe forgets it after a day, and until then repeats its
+  first answer, also when that was an error.
 - **Stripe is asked before the plan is saved, and outside a transaction**: a
   plan on sale that is not in Stripe could not be bought, and SQLite would hold
-  up everybody while Stripe thinks.
+  up everybody while Stripe thinks. A save that then loses to another one has
+  Stripe hold the stored plan again (`putBack`).
+- **Every change of a plan holds Free's row** (`changePlans`): on Postgres two
+  admins could otherwise give two plans one name.
+- **A deleted plan is archived in Stripe after it is deleted here**, never
+  before: a plan that stays would be on sale here and off sale there.
 - **A price in the table is never changed**: a new amount is a new row, as who
   bought at the old one is recognized by it.
 - **Free's row is never deleted**: it tells a later start that the first plans

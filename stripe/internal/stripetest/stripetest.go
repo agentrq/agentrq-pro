@@ -69,6 +69,13 @@ type (
 		products map[string]Product
 		prices   []Price
 		breaks   []breaking
+		// said is what a POST with an idempotency key was answered.
+		said map[string]said
+	}
+
+	said struct {
+		status int
+		body   []byte
 	}
 
 	// breaking is a request that goes wrong, once.
@@ -81,7 +88,7 @@ type (
 
 // New is a Stripe with nobody in it, until t ends.
 func New(t testing.TB) *Stripe {
-	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}}
+	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -167,16 +174,16 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 		return wrong(http.StatusBadRequest, "not_pretended")
 	}
 	if r.Method == http.MethodPost {
-		for i, b := range s.breaks {
-			if strings.HasPrefix(r.URL.Path, b.path) {
-				s.breaks = slices.Delete(s.breaks, i, i+1)
-				if b.done {
-					s.make(r)
-				}
-				return wrong(b.status, "pretend_failure")
-			}
+		// A key that comes again gets the first answer, an error too.
+		key := r.Header.Get("Idempotency-Key")
+		if was, again := s.said[key]; again {
+			return was.status, was.body
 		}
-		return s.make(r)
+		status, body := s.post(r)
+		if key != "" {
+			s.said[key] = said{status, body}
+		}
+		return status, body
 	}
 	if r.URL.Path == "/v1/prices" {
 		return s.pricesByKey(r.URL.Query().Get("lookup_keys[0]"))
@@ -202,6 +209,20 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": more})
 	return http.StatusOK, body
+}
+
+// post does a POST, unless it is to go wrong.
+func (s *Stripe) post(r *http.Request) (int, []byte) {
+	for i, b := range s.breaks {
+		if strings.HasPrefix(r.URL.Path, b.path) {
+			s.breaks = slices.Delete(s.breaks, i, i+1)
+			if b.done {
+				s.make(r)
+			}
+			return wrong(b.status, "pretend_failure")
+		}
+	}
+	return s.make(r)
 }
 
 func wrong(status int, code string) (int, []byte) {

@@ -5,9 +5,13 @@
 package repository
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -61,6 +65,38 @@ func TestPlans(t *testing.T) {
 		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 3 {
 			t.Errorf("%d have or had it: %v", n, err)
 		}
+	})
+}
+
+// Changes of the plans run one after the other, also on Postgres, where two
+// transactions that only read see nothing of each other.
+func TestHoldPlan(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := New(func(context.Context) *gorm.DB { return db })
+		_, err := r.CreatePlan(ctx, model.Plan{ID: 1, Name: "Free"})
+		must(t, err)
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				if err := r.Transaction(ctx, func(r Repository) error {
+					if err := r.HoldPlan(ctx, 1); err != nil {
+						return err
+					}
+					last, err := r.LastPlanID(ctx)
+					if err != nil {
+						return err
+					}
+					time.Sleep(20 * time.Millisecond)
+					if made, err := r.CreatePlan(ctx, model.Plan{ID: last + 1}); err != nil || !made {
+						return fmt.Errorf("the id %d was taken: %w", last+1, err)
+					}
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
 	})
 }
 

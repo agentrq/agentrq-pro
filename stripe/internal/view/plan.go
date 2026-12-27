@@ -28,6 +28,10 @@ type (
 		Revision int64 `json:"revision"`
 		// Organizations is how many are on it. It is not read.
 		Organizations int64 `json:"organizations"`
+		// Missing is a plan on sale that has to be saved once more before it
+		// can be bought, as after a change of the Stripe account. It is not
+		// read.
+		Missing bool `json:"missing"`
 	}
 
 	// PlansResponse is every plan, and how many organizations no admin has

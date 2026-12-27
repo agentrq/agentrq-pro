@@ -51,8 +51,10 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 	if p.Yearly {
 		interval = stripe.PriceRecurringIntervalYear
 	}
-	// The key says all there is to the price. Stripe forgets an idempotency
-	// key after a day, but finds a price by its lookup key for good.
+	// The key says all there is to the price, and Stripe has one price for it.
+	// Not an idempotency key of ours too: Stripe answers a repeated one with
+	// what it said first, for a day, also when that was an error of its own.
+	// The library makes one for each call, for its own retries.
 	key := fmt.Sprintf("%s_%s_%d", p.ProductID, interval, p.Amount)
 	if id, err := s.priceByKey(ctx, key); err != nil || id != "" {
 		return id, err
@@ -63,7 +65,6 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 		// Tax comes on top.
 		TaxBehavior: stripe.String(stripe.PriceTaxBehaviorExclusive),
 	}
-	params.IdempotencyKey = stripe.String(key)
 	made, err := s.client.V1Prices.Create(ctx, params)
 	if err == nil {
 		return made.ID, nil

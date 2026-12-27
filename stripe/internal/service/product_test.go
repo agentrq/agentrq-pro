@@ -92,6 +92,10 @@ func TestPrice(t *testing.T) {
 	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 3000}); !errors.Is(err, ErrNoAnswer) || id != "" {
 		t.Errorf("no answer: %q, %v", id, err)
 	}
+	// Stripe says nothing of that failure when it is asked again.
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 3000}); err != nil || id != "price_4" {
+		t.Errorf("after no answer: %q, %v", id, err)
+	}
 	pretend.Fail(http.StatusUnauthorized)
 	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000}); !errors.Is(err, ErrRefused) || id != "" {
 		t.Errorf("refused: %q, %v", id, err)

@@ -53,11 +53,42 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	}
 	out, on := entity.Plans{Undecided: undecided}, mapper.PlanCountsToEntity(counts)
 	for _, row := range rows {
-		if p := mapper.PlanToEntity(row); p.State != entity.PlanDeleted {
-			out.Plans = append(out.Plans, entity.PlanInUse{Plan: p, Organizations: on[p.ID]})
+		p := mapper.PlanToEntity(row)
+		if p.State == entity.PlanDeleted {
+			continue
 		}
+		missing, err := c.missing(ctx, p)
+		if err != nil {
+			return entity.Plans{}, err
+		}
+		out.Plans = append(out.Plans, entity.PlanInUse{Plan: p, Organizations: on[p.ID], Missing: missing})
 	}
 	return out, nil
+}
+
+// missing is whether p is on sale without all its prices in the account in
+// Stripe that is asked now.
+func (c *controller) missing(ctx context.Context, p entity.Plan) (bool, error) {
+	if p.State != entity.PlanOnSale {
+		return false, nil
+	}
+	prices, err := c.unmade(ctx, p)
+	return len(prices) > 0, err
+}
+
+// warnOfMissing says which plans have to be saved again before anybody can buy
+// them.
+func (c *controller) warnOfMissing(ctx context.Context) error {
+	plans, err := c.Plans(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range plans.Plans {
+		if p.Missing {
+			zlog.Warn().Int16("plan", p.ID).Str("name", p.Name).Msg("[stripe] this plan is on sale but not in this Stripe account: nobody can buy it until an admin saves it again")
+		}
+	}
+	return nil
 }
 
 // checkPlan is what is wrong with p, which was before, beside its name's being
@@ -133,13 +164,24 @@ func trimmed(p entity.Plan) entity.Plan {
 	return p
 }
 
+// changePlans runs steps in a transaction that no other change of a plan runs
+// beside, on any server: Free's row, which is always there, is held.
+func (c *controller) changePlans(ctx context.Context, steps func(repository.Repository) error) error {
+	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if err := r.HoldPlan(ctx, entity.PlanFree); err != nil {
+			return err
+		}
+		return steps(r)
+	})
+}
+
 func (c *controller) CreatePlan(ctx context.Context, p entity.Plan) error {
 	p = trimmed(p)
 	p.Kind, p.State, p.Revision = entity.PlanSold, entity.PlanDraft, 0
 	if err := checkPlan(p, p); err != nil {
 		return err
 	}
-	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+	err := c.changePlans(ctx, func(r repository.Repository) error {
 		if err := checkName(ctx, r, p); err != nil {
 			return err
 		}
@@ -150,7 +192,7 @@ func (c *controller) CreatePlan(ctx context.Context, p entity.Plan) error {
 		p.ID, p.Position = last+1, int(last)+1
 		made, err := r.CreatePlan(ctx, mapper.PlanToModel(p, c.Now()))
 		if err == nil && !made {
-			err = entity.ErrChanged // another admin made one just now
+			err = entity.ErrChanged // an earlier release made one just now
 		}
 		return err
 	})
@@ -192,7 +234,7 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 	if err := c.saveInStripe(ctx, p); err != nil {
 		return err
 	}
-	err = c.Repository.Transaction(ctx, func(r repository.Repository) error {
+	err = c.changePlans(ctx, func(r repository.Repository) error {
 		if err := checkName(ctx, r, p); err != nil {
 			return err
 		}
@@ -203,6 +245,7 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		return err
 	})
 	if err != nil {
+		c.putBack(ctx, p.ID)
 		return err
 	}
 	audit.SuccessFromContext(ctx, AuditPlanSave).Int16("plan", p.ID).Str("name", p.Name).Strs("changes", changes(was, p)).Msg("a plan was saved")
@@ -227,10 +270,29 @@ func changes(was, is entity.Plan) []string {
 	return out
 }
 
+// putBack has Stripe hold the plan id as it is stored, after a save that Stripe
+// had done and that was not kept here.
+func (c *controller) putBack(ctx context.Context, id int16) {
+	row, err := c.Repository.GetPlan(ctx, id)
+	if err == nil {
+		if p := mapper.PlanToEntity(row); p.State == entity.PlanDeleted {
+			err = c.archive(ctx, id)
+		} else {
+			err = c.saveInStripe(ctx, p)
+		}
+	}
+	if err != nil {
+		zlog.Warn().Err(err).Int16("plan", id).Msg("[stripe] a plan may have another name in Stripe than here; saving it again puts it right")
+	}
+}
+
 // saveInStripe has Stripe hold what p needs to be bought, and the plan's name
-// as it is now. A draft that was never on sale is not in Stripe. All of it can
-// be done again after it broke off: nothing is made twice.
+// as it is now. A draft is not in Stripe. All of it can be done again after it
+// broke off: nothing is made twice.
 func (c *controller) saveInStripe(ctx context.Context, p entity.Plan) error {
+	if p.State == entity.PlanDraft {
+		return nil // also when putting it on sale broke off before
+	}
 	products, err := c.products(ctx, p)
 	if err != nil {
 		return err
@@ -274,26 +336,37 @@ func (c *controller) products(ctx context.Context, p entity.Plan) (map[entity.It
 // prices has Stripe make the prices of p that it does not have. An earlier one
 // stays, for who bought at it.
 func (c *controller) prices(ctx context.Context, p entity.Plan, products map[entity.Item]string) error {
-	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
+	unmade, err := c.unmade(ctx, p)
 	if err != nil {
 		return err
+	}
+	for _, price := range unmade {
+		if price.ID, err = c.Service.Price(ctx, mapper.PriceToService(price, products[price.Item])); err != nil {
+			return notSaved(err)
+		}
+		if err := c.Repository.CreatePrice(ctx, mapper.PriceToModel(price, c.Service.Account(), c.Now())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unmade are the prices of p that the account in Stripe does not have yet.
+func (c *controller) unmade(ctx context.Context, p entity.Plan) (out []entity.Price, _ error) {
+	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
+	if err != nil {
+		return nil, err
 	}
 	have := mapper.PricesToEntity(rows)
 	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
 		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
 			price := entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: p.Price(item, period)}
-			if price.Amount == 0 || made(have, price) {
-				continue
-			}
-			if price.ID, err = c.Service.Price(ctx, mapper.PriceToService(price, products[item])); err != nil {
-				return notSaved(err)
-			}
-			if err := c.Repository.CreatePrice(ctx, mapper.PriceToModel(price, c.Service.Account(), c.Now())); err != nil {
-				return err
+			if price.Amount > 0 && !made(have, price) {
+				out = append(out, price)
 			}
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // made is whether one of have is price, whatever its id.
@@ -323,22 +396,14 @@ func (c *controller) DeletePlan(ctx context.Context, id int16) error {
 	if p.Kind == entity.PlanGiven {
 		return entity.ErrFreeStays
 	}
-	if err := unused(ctx, c.Repository, id); err != nil {
-		return err
-	}
-	rows, err := c.Repository.ListProducts(ctx, c.Service.Account(), id)
-	if err != nil {
-		return err
-	}
-	for _, product := range mapper.ProductsToEntity(rows) {
-		if err := c.Service.ArchiveProduct(ctx, product.ID); err != nil {
-			return notSaved(err)
-		}
-	}
 	p.State = entity.PlanDeleted
-	err = c.Repository.Transaction(ctx, func(r repository.Repository) error {
-		if err := unused(ctx, r, id); err != nil {
+	err = c.changePlans(ctx, func(r repository.Repository) error {
+		n, err := r.CountOfPlan(ctx, id)
+		if err != nil {
 			return err
+		}
+		if n > 0 {
+			return entity.ErrInUse
 		}
 		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))
 		if err == nil && !saved {
@@ -350,14 +415,24 @@ func (c *controller) DeletePlan(ctx context.Context, id int16) error {
 		return err
 	}
 	audit.SuccessFromContext(ctx, AuditPlanDelete).Int16("plan", id).Str("name", p.Name).Msg("a plan was deleted")
+	// Only now: a plan that stays must not be off sale in Stripe. Without this
+	// nobody can buy it either, as only this server sells it.
+	if err := c.archive(ctx, id); err != nil {
+		zlog.Warn().Err(err).Int16("plan", id).Msg("[stripe] a deleted plan is still active in Stripe; it can be archived there")
+	}
 	return nil
 }
 
-// unused is ErrInUse for a plan that an organization has, or had last.
-func unused(ctx context.Context, r repository.Repository, id int16) error {
-	n, err := r.CountOfPlan(ctx, id)
-	if err == nil && n > 0 {
-		err = entity.ErrInUse
+// archive has nobody buy the products of the plan id in Stripe.
+func (c *controller) archive(ctx context.Context, id int16) error {
+	rows, err := c.Repository.ListProducts(ctx, c.Service.Account(), id)
+	if err != nil {
+		return err
 	}
-	return err
+	for _, product := range mapper.ProductsToEntity(rows) {
+		if err := c.Service.ArchiveProduct(ctx, product.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

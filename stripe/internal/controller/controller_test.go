@@ -53,6 +53,8 @@ type broken struct {
 	creates int
 	// taken is a plan's id that somebody else took.
 	taken bool
+	// stale is a plan that somebody else saved since it was read.
+	stale bool
 }
 
 func (b *broken) fail(call string) error {
@@ -92,6 +94,20 @@ func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([
 		return nil, err
 	}
 	return b.Repository.ListPlanCounts(ctx, statuses)
+}
+
+func (b *broken) HoldPlan(ctx context.Context, id int16) error {
+	if err := b.fail("HoldPlan"); err != nil {
+		return err
+	}
+	return b.Repository.HoldPlan(ctx, id)
+}
+
+func (b *broken) SavePlan(ctx context.Context, p model.Plan) (bool, error) {
+	if b.stale {
+		return false, nil
+	}
+	return b.Repository.SavePlan(ctx, p)
 }
 
 func (b *broken) CountOfPlan(ctx context.Context, id int16) (int64, error) {

@@ -45,7 +45,7 @@ An admin makes the plans here, and the add-on makes them in Stripe, never the ot
 | Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
 
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
-- **When Stripe does not answer, or refuses the key, nothing is saved.** Saving again goes on where it broke off: no product or price is made twice.
+- **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
 - **A plan can be deleted** as long as no organization has it, or had it last. Take it off sale otherwise. Free cannot be deleted.
 - **Products are in the tax category "Software as a service, business use"**, and tax comes on top of the prices, which are in US dollars.
 
@@ -53,6 +53,6 @@ Every change is in the audit log, with what it was before.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 
-**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are.
+**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
 
 Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.
