@@ -190,7 +190,18 @@ Rules:
         AssertDescription: Set KeyChange to no, or RestoredKeySecretArn to nothing. The server has one second key.
   # (DbConnectionsPerTask + 5) x TaskCount x 2 + 20 within the class's
   # max_connections: 80, 180, 400, 850. A rule cannot count, so each pool size
-  # lists the TaskCounts that fit.
+  # lists the TaskCounts that fit. stop-first runs one task, never two sets:
+  # only on a micro does a pool then not fit.
+  DbMicroHoldsOneTask:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, stop-first]
+      - !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Contains [["10", "20", "30", "50"], !Ref DbConnectionsPerTask]
+        AssertDescription: >-
+          One task with that many DbConnectionsPerTask does not fit a micro
+          DbInstanceClass. Lower it, or take a larger class (deploy/aws/README.md,
+          "The database").
   DbMicroHoldsTheTasks:
     RuleCondition: !And
       - !Equals [!Ref Rollout, rolling]

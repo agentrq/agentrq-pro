@@ -167,7 +167,13 @@ done
 # numbers, for every pool size that is allowed.
 pools=$(sed -n 's/^ *AllowedValues: \[\(.*\)\]$/\1/p' "$work/cfn-conns" | tr -d ' ' | tr ',' ' ')
 [ -n "$pools" ] || { echo "parity: DbConnectionsPerTask has no AllowedValues" >&2; failed=1; }
-must "$tf" '(var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections' "Terraform's pool check"
+must "$tf" '(var.db_connections_per_task + 5) * (local.stops_first ? 1 : var.task_count * 2) + 20 <= local.db_max_connections' "Terraform's pool check"
+# stop-first runs one task: the pool sizes that fit a micro (80) then.
+fit=
+for c in $pools; do
+	[ $((c + 5 + 20)) -gt 80 ] || fit="$fit\"$c\", "
+done
+must "$cfn" "!Contains [[${fit%, }], !Ref DbConnectionsPerTask]" "CloudFormation's micro with one task"
 for class in Micro:micro:80 Small:small:180 Medium:medium:400 Large:large:850; do
 	name=Db${class%%:*}HoldsTheTasks limit=${class##*:} size=${class#*:}
 	size=${size%:*}

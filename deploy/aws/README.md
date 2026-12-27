@@ -150,6 +150,31 @@ aws cloudformation deploy \
 Or upload the template in the console, which asks for each parameter. The
 licence keys are `NoEcho`: CloudFormation never shows them back.
 
+### A first deploy that failed
+
+A new stack that failed cannot be deployed again, and two things stand in the
+way of one with the same name: the database's deletion protection stops its
+removal, and the log group is kept, under a name the next stack needs. **Only
+for a stack that never served anyone.** Read why it failed first, in the
+stack's events and in the log group `/agentrq/<stack>`, which the last command
+deletes:
+
+```sh
+stack=agentrq
+db=$(aws cloudformation describe-stack-resource --stack-name "$stack" --logical-resource-id Database \
+  --query StackResourceDetail.PhysicalResourceId --output text) &&
+  aws rds modify-db-instance --db-instance-identifier "$db" --no-deletion-protection \
+    --apply-immediately >/dev/null
+aws cloudformation delete-stack --stack-name "$stack" &&
+  aws cloudformation wait stack-delete-complete --stack-name "$stack" &&
+  aws logs delete-log-group --log-group-name "/agentrq/$stack"
+```
+
+A database that was never made gives an error from the first command, which is
+fine. Then deploy again. The bucket, the KMS key and a last snapshot of the
+database stay, and cost a little until you delete them; the key last, since the
+other two are encrypted with it. These commands have not been run on AWS.
+
 ## Terraform
 
 ```hcl
@@ -198,8 +223,9 @@ Keep the state in an encrypted backend all the same.
    Pointed in time, the first try for a certificate succeeds. After a failed
    try the proxy waits 10 minutes, then 20, then 40, so pointing late costs
    that wait. ECS leaves a task 30 minutes before it replaces it, and gives up
-   after two rounds, about an hour: CloudFormation then rolls the new stack
-   back (delete it and start again), and after `terraform apply` point the names
+   after about an hour with two tasks, 90 minutes with one. CloudFormation then
+   rolls the new stack back ([delete it and start
+   again](#a-first-deploy-that-failed)); after `terraform apply`, point the names
    and force a new deployment.
 2. Open `https://app.<domain>/admin/login` and sign in with the root access
    token, which is in Secrets Manager (the `RootAccessTokenSecret` output,
@@ -240,7 +266,9 @@ Use `stop-first` instead, then `rolling` in a second deploy, for:
 
 **An image from before cluster mode needs the template from before it too.**
 Deploy this template with `stop-first` and the same image, so that one task
-runs, then deploy the earlier template or module with the older image. When
+runs (with `DatabaseAddress=`, or without `database_address`, if you have [put a
+restored database into the deployment's
+own](#put-a-restored-database-into-the-deployments-own)), then deploy the earlier template or module with the older image. When
 you go back across [Authn](#the-sign-in-setting), set `SignInEnabled=false`
 (`sign_in_enabled = false`) in the first of these too: left `true`, it moves
 the accounts again.
@@ -285,7 +313,7 @@ would move the accounts in the same deploy as its new image.
 | Checks | every 10 s, out after 3 failures, back after 2 |
 | Deregistration delay | 60 s before a stopping task gets its signal, at least: in one trial it served for almost 2 minutes first |
 | Stop timeout | 70 s: the drain delay (5 s), agentrq-pro handing its accounts over (about 15 s), the proxy's shutdown (30 s at most) |
-| Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts. Without a hosted zone 30 minutes, to point the names; a new image that never becomes ready then takes about an hour to be rolled back |
+| Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts. Without a hosted zone 30 minutes, to point the names; a new image that never becomes ready then takes about an hour to be rolled back with two tasks, 90 minutes with one |
 | Deployment | minimum healthy 100%, maximum 200%, circuit breaker with rollback; `stop-first`: 0% and 100% |
 
 A task that dies leaves its accounts' requests held until the others drop it
@@ -316,8 +344,9 @@ RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`), and its share of that memory
 is less than the class's: one db.t4g.micro gave 79. The templates count with
 80 on a `micro`, 180 on a `small`, 400 on a `medium` and 850 on a `large` of
-db.t3 and db.t4g, and refuse what does not fit (with `rolling`; `stop-first`
-runs one task). The most tasks:
+db.t3 and db.t4g, and refuse what does not fit. `stop-first` runs one task and
+never two sets, so there only 80 and 100 on a `micro` are refused. The most
+tasks with `rolling`:
 
 | Connections per task | micro | small | medium | large |
 |---|---|---|---|---|
@@ -515,7 +544,9 @@ does not fit the task's 100 GiB of storage needs more `sizeInGiB`, up to 200.
   back](../../docs/SIGN-IN-UPGRADE.md#going-back), and all four if the backup is
   from after the upgrade to sign-in. If `DatabaseAddress` was set,
   give step 3's revision the deployment's own address as
-  `AGENTRQ_POSTGRES_HOST`.
+  `AGENTRQ_POSTGRES_HOST`, and give `DatabaseAddress=` (Terraform: remove
+  `database_address`) to every deploy of this template from here on, the extra
+  `stop-first` one too: it still holds the restored instance's address.
 - To stay on this release, deploy `DatabaseAddress=` (Terraform: remove
   `database_address`) if it was set, and set the count back:
   `aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 2`.

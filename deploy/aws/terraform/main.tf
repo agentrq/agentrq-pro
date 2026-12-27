@@ -822,8 +822,8 @@ resource "aws_ecs_service" "this" {
 
   lifecycle {
     precondition {
-      condition     = local.stops_first || (var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections
-      error_message = "task_count tasks with db_connections_per_task connections each do not fit this db_instance_class during an update. Take a larger class, or lower one of the two (../README.md, \"The database\")."
+      condition     = (var.db_connections_per_task + 5) * (local.stops_first ? 1 : var.task_count * 2) + 20 <= local.db_max_connections
+      error_message = "The tasks, with db_connections_per_task connections each, do not fit this db_instance_class. Take a larger class, or lower db_connections_per_task or task_count (../README.md, \"The database\")."
     }
   }
 }
