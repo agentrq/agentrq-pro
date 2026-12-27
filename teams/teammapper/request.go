@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package teammapper turns a team route's request into the entity its
-// controller takes.
+// controller takes, and the controller's entities into the rows of its
+// repository and back.
 package teammapper
 
 import (
