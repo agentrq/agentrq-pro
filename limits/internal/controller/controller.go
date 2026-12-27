@@ -2,7 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package controller is what an admin can do with the limits.
+// Package controller decides what the limits add-on does: what an admin can
+// do, who gets a place, and which old tasks go.
 package controller
 
 import (
@@ -84,7 +85,7 @@ type (
 func New(p Params) Controller { return &controller{p} }
 
 func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
-	rows, err := c.Repository.Defaults(ctx)
+	rows, err := c.Repository.ListDefaults(ctx)
 	if err != nil {
 		return entity.Limits{}, err
 	}
@@ -145,7 +146,7 @@ func (c *controller) check(ch entity.Change) error {
 
 func (c *controller) Save(ctx context.Context, changes ...entity.Change) error {
 	now := c.Now()
-	rows := make([]model.Change, len(changes))
+	rows := make([]Change, len(changes))
 	for i, ch := range changes {
 		if err := c.check(ch); err != nil {
 			return err
@@ -153,9 +154,9 @@ func (c *controller) Save(ctx context.Context, changes ...entity.Change) error {
 		if slices.ContainsFunc(changes[:i], func(o entity.Change) bool { return o.Kind == ch.Kind }) {
 			return ErrTwice
 		}
-		rows[i] = mapper.ChangeToModel(ch, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now})
+		rows[i] = Change{ch, mapper.ChangeToModel(ch, model.Limit{ID: c.NextID(), CreatedAt: now, UpdatedAt: now})}
 	}
-	done, stale, err := c.Repository.SaveDefaults(ctx, rows)
+	done, stale, err := SaveDefaults(ctx, c.Repository, rows)
 	if err != nil {
 		return err
 	}
@@ -170,10 +171,7 @@ func (c *controller) Save(ctx context.Context, changes ...entity.Change) error {
 		if changes[i].Value == entity.Unlimited {
 			action, msg = AuditLimitDelete, "a system default limit was removed"
 		}
-		audit.SuccessFromContext(ctx, action).Str("limit", changes[i].Kind).Str("before", shown(o.Before)).Str("after", mapper.ValueToView(changes[i].Value)).Msg(msg)
+		audit.SuccessFromContext(ctx, action).Str("limit", changes[i].Kind).Str("before", mapper.ValueToView(o.Before)).Str("after", mapper.ValueToView(changes[i].Value)).Msg(msg)
 	}
 	return nil
 }
-
-// shown is a stored value as the API, and the audit trail, write it.
-func shown(stored int64) string { return mapper.ValueToView(mapper.ValueToEntityFromModel(stored)) }
