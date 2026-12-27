@@ -37,6 +37,12 @@ func HoldOrganization(tx *gorm.DB, account int64) (bool, error) {
 	return repository.HoldPersonal(tx, account)
 }
 
+// OnNewOrganization has f run in the transaction that makes an organization
+// for somebody who has just come, whose error undoes it. Those that a start
+// makes for accounts that were there already do not run it. One add-on's
+// alone, and to be set at each start: a start begins with none.
+func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOrganization(f) }
+
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
 	return repository.Organizations(db)

@@ -37,6 +37,8 @@ linters:
             - "**/projects/internal/projectentity/**"
             - "**/projects/internal/projectview/**"
             - "**/projects/internal/projectmodel/**"
+            - "**/stripe/internal/entity/**"
+            - "**/stripe/internal/model/**"
             - "**/teams/teamentity/**"
             - "**/teams/teammodel/**"
             - "**/webhook/internal/entity/**"
@@ -55,6 +57,7 @@ linters:
             - "**/authn/internal/provider/**"
             - "**/authn/internal/license/**"
             - "**/projects/internal/license/**"
+            - "**/stripe/internal/service/**"
             - "**/teams/internal/license/**"
             - "**/webhook/internal/license/**"
             - "**/webhook/internal/slots/**"
@@ -73,6 +76,7 @@ linters:
             - "**/authz/internal/handler/**"
             - "**/limits/internal/handler/**"
             - "**/projects/internal/projectapi/**"
+            - "**/stripe/internal/handler/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
             - "!$test"
@@ -95,6 +99,12 @@ linters:
               desc: "a handler calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmodel
               desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/repository
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/model
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/service
+              desc: "a handler calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamrepo
               desc: "a handler calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teammodel
@@ -112,6 +122,7 @@ linters:
             - "**/authn/internal/controller/**"
             - "**/authz/internal/controller/**"
             - "**/limits/internal/controller/**"
+            - "**/stripe/internal/controller/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -131,6 +142,10 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/limits/internal/view
               desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/stripe$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/handler
+              desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
@@ -172,6 +187,7 @@ linters:
             - "**/authz/internal/repository/**"
             - "**/limits/internal/repository/**"
             - "**/projects/internal/projectrepo/**"
+            - "**/stripe/internal/repository/**"
             - "**/teams/teamrepo/**"
             - "**/webhook/internal/repository/**"
             - "!$test"
@@ -220,6 +236,16 @@ linters:
               desc: "a controller maps, before it calls a repository"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectview
               desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/entity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/mapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/stripe/internal/service
+              desc: "a repository never calls a service"
             - pkg: github.com/agentrq/agentrq-pro/teams/team$
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
@@ -240,14 +266,23 @@ linters:
               desc: "a repository works on models"
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
+        stripe-types:
+          # Stripe's own types stay in the service that asks it.
+          files:
+            - "**/stripe/**"
+            - "!**/stripe/internal/service/**"
+          deny:
+            - pkg: github.com/stripe/stripe-go
+              desc: "only the service knows Stripe's types"
         roots:
-          # authn, authz and limits alone: Teams' api.go queries, and Teams, Projects
-          # and Webhooks choose their license key at the top, older than these
+          # Not Teams, whose api.go queries; and Teams, Projects and Webhooks
+          # choose their license key at the top, older than these
           # rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
             - "**/limits/*.go"
+            - "**/stripe/*.go"
             - "!$test"
           deny:
             - pkg: database/sql
@@ -268,6 +303,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz|limits)/[^/]+\.go$
+        path-except: ^(authn|authz|limits|stripe)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go

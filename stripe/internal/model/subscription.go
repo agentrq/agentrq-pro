@@ -1,0 +1,61 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package model is how the Stripe add-on's tables hold its rows.
+package model
+
+import "time"
+
+// Status is where an organization stands, as stored: appended, never
+// renumbered.
+type Status int16
+
+const (
+	StatusNone    Status = 1
+	StatusFree    Status = 2
+	StatusTrial   Status = 3
+	StatusActive  Status = 4
+	StatusPastDue Status = 5
+	StatusUnpaid  Status = 6
+	StatusEnded   Status = 7
+	// StatusFreeEnded has no plan because an admin ended Free.
+	StatusFreeEnded Status = 8
+)
+
+// Subscription is an organization with what it bought. One with no row was
+// there before the add-on was turned on, and no admin has decided on it.
+type Subscription struct {
+	OrganizationID int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt      time.Time `gorm:"not null"`
+	UpdatedAt      time.Time `gorm:"not null"`
+	// StripeAccount is the account in Stripe, sandbox or live, that the
+	// customer is of: another one does not know it.
+	StripeAccount string `gorm:"type:varchar(255);not null"`
+	// CustomerID is Stripe's, kept after the end; null before a checkout.
+	CustomerID     *string `gorm:"type:varchar(255);uniqueIndex:uk_addon_stripe_subscriptions_customer_id"`
+	SubscriptionID string  `gorm:"type:varchar(255);not null"`
+	Status         Status  `gorm:"not null"`
+	// PlanID is the plan they have, or had; 0 for none. PriceID is Stripe's
+	// price for a person that it was bought at.
+	PlanID  int16  `gorm:"not null;index:idx_addon_stripe_subscriptions_plan_id"`
+	PriceID string `gorm:"type:varchar(255);not null"`
+	// UnknownPrice is a subscription in Stripe that is of no plan here: the
+	// rest of the row is what was known before.
+	UnknownPrice bool  `gorm:"not null"`
+	Seats        int64 `gorm:"not null"`
+	ExtraAgents  int64 `gorm:"not null"`
+	TrialUsed    bool  `gorm:"not null"`
+	EndedAt      *time.Time
+	// FreeEndsAt is when an admin has the Free plan end.
+	FreeEndsAt *time.Time
+	SyncedAt   *time.Time
+	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
+	// also the claim of whoever asks: one server changes it.
+	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`
+	// Readings goes up with each save.
+	Readings int64 `gorm:"not null"`
+}
+
+// TableName is the subscriptions' table.
+func (Subscription) TableName() string { return "addon_stripe_subscriptions" }

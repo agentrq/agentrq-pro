@@ -1,0 +1,41 @@
+# Stripe
+
+An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
+
+**It is not finished.** So far it reads subscriptions. Nobody can subscribe yet, no organization is closed, and Stripe's webhooks have no address on the server.
+
+Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
+
+## Turning it on
+
+It needs the [Sign-in add-on](../authn/README.md) on, which has the organizations, and the key of a Stripe account. Any valid AgentRQ Pro license key runs it.
+
+1. Set the keys in the server's environment. They are read from there only: never put them in the config file or on an admin page.
+
+   | Variable | What it is |
+   |---|---|
+   | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. |
+   | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
+
+2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
+3. Restart the server.
+
+**Without Sign-in or without a usable key it does not run,** and nobody needs a plan. The server's log and the admin config page say why, without a word of the key.
+
+**A live key is refused**, as it charges real money, unless **allowLiveKey** is on in the block.
+
+## Who has which plan
+
+| Organization | What it has |
+|---|---|
+| Made while the add-on is on, for somebody who comes to the web app | No plan, until it subscribes. |
+| There before, made while the add-on was off, or made by a start of the server for an account without one | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
+
+The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
+
+What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
+
+**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are.
+
+Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.

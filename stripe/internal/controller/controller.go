@@ -1,0 +1,246 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package controller keeps what the organizations bought as Stripe has it.
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+)
+
+const (
+	// nightly is how long a reading stands before Stripe is asked again,
+	// and later when after one that failed.
+	nightly, later = 24 * time.Hour, time.Hour
+	// tries is how often a reading that another one overtook is done again.
+	tries = 3
+)
+
+type (
+	// Params are what New makes a Controller from.
+	Params struct {
+		Repository repository.Repository
+		Service    service.Service
+		Now        func() time.Time
+		// Every is how often a server looks for readings that are due, and
+		// Pause how long it waits after each, so Stripe's limit of requests
+		// is left to people.
+		Every, Pause time.Duration
+		// Grace is how long a server that stops waits for a reading.
+		Grace time.Duration
+	}
+
+	// Controller keeps what the organizations bought as Stripe has it.
+	Controller interface {
+		// Webhook reads the subscription anew that a webhook tells of. The
+		// webhook's own words are not used: they come late, twice and in any
+		// order. ErrForged for one that Stripe did not sign; after any other
+		// error, Stripe is to send it again.
+		Webhook(ctx context.Context, w entity.Webhook) error
+		// Refresh reads an organization's subscription from Stripe and saves
+		// it. Without a clear answer nothing changes, and the error says so.
+		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
+		// Undecided is how many organizations no admin has decided on: they
+		// were there before the add-on was turned on.
+		Undecided(ctx context.Context) (int64, error)
+		// Decide gives each of those the Free plan, or no plan, and is how
+		// many. It is all of them or, with an error, none.
+		Decide(ctx context.Context, isFree bool) (int, error)
+		// Start makes the first plans where there are none yet, then reads
+		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
+		Start(ctx context.Context) error
+		Stop(ctx context.Context) error
+	}
+
+	controller struct {
+		Params
+		done chan struct{}
+	}
+)
+
+// New is a Controller on p.
+func New(p Params) Controller { return &controller{Params: p, done: make(chan struct{})} }
+
+func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
+	customer, err := c.Service.Customer(w.Body, w.Signature)
+	if err != nil {
+		return entity.ErrForged
+	}
+	if customer == "" {
+		return nil
+	}
+	row, err := c.Repository.GetByCustomer(ctx, customer)
+	if errors.Is(err, repository.ErrNotFound) {
+		// Somebody else's in the same Stripe account.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = c.Refresh(ctx, row.OrganizationID); unclear(err) {
+		// Sent again it would be no clearer, and Stripe turns off an address
+		// that keeps failing, for everybody. The daily reading goes on.
+		zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a webhook told of a subscription that is not clear; the last known state stands")
+		return nil
+	}
+	return err
+}
+
+// unclear is whether err is about the one that Stripe was asked about, and says
+// nothing of the others.
+func unclear(err error) bool {
+	return errors.Is(err, entity.ErrNoAnswer) && !errors.Is(err, service.ErrAway)
+}
+
+func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
+	for range tries {
+		row, err := c.Repository.GetByOrganization(ctx, organizationID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return entity.Subscription{}, entity.ErrNotFound
+		}
+		if err != nil {
+			return entity.Subscription{}, err
+		}
+		was := mapper.SubscriptionToEntity(row)
+		if !c.readable(was) {
+			return was, nil
+		}
+		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
+		if err != nil {
+			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+		}
+		bought := mapper.BoughtToEntity(subs)
+		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
+		if err != nil {
+			return was, err
+		}
+		now := c.Now()
+		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		if err != nil {
+			return was, err
+		}
+		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(nightly)))
+		if err != nil {
+			return was, err
+		}
+		if saved {
+			if is.UnknownPrice {
+				zlog.Warn().Int64("organization_id", organizationID).Msg("[stripe] a subscription is at a price that was not made here; the last known state stands")
+			}
+			if is.Status != was.Status {
+				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
+			}
+			is.Readings++
+			return is, nil
+		}
+		// Another reading was saved since: this answer may be the older one.
+	}
+	return entity.Subscription{}, entity.ErrBusy
+}
+
+// readable is whether Stripe can be asked about s: it has a customer, of the
+// Stripe account that is asked now, and this release knows its status. A later
+// release's row is left to that release.
+func (c *controller) readable(s entity.Subscription) bool {
+	return s.CustomerID != "" && s.StripeAccount == c.Service.Account() && s.Status != entity.StatusUnknown
+}
+
+func (c *controller) Start(ctx context.Context) error {
+	if err := c.firstPlans(ctx); err != nil {
+		return err
+	}
+	if n, err := c.Undecided(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
+	}
+	if n, err := c.Repository.CountOfOtherAccounts(ctx, c.Service.Account()); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations of another Stripe account could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations subscribed in another Stripe account, or in a sandbox: they cannot be read with this key, and keep the last known state")
+	}
+	go func() {
+		defer close(c.done)
+		c.run(ctx)
+	}()
+	return nil
+}
+
+func (c *controller) Stop(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.Grace)
+	defer cancel()
+	select {
+	case <-c.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *controller) run(ctx context.Context) {
+	t := time.NewTicker(c.Every)
+	defer t.Stop()
+	for {
+		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
+		}
+		if !wait(ctx, t.C) {
+			return
+		}
+	}
+}
+
+func wait(ctx context.Context, c <-chan time.Time) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-c:
+		return true
+	}
+}
+
+// readDue reads the subscriptions that nobody read for a day. One that Stripe
+// says nothing clear of waits for an hour and holds up no other, however many
+// there are; once two in a row fail as Stripe is away, the others wait too.
+func (c *controller) readDue(ctx context.Context) error {
+	failed := 0
+	for {
+		rows, err := c.Repository.ListDue(ctx, c.Service.Account(), c.Now(), page)
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		for _, row := range rows {
+			// The server that moves it is the one that reads it.
+			mine, err := c.Repository.SaveNextSync(ctx, row, c.Now().Add(later))
+			if err != nil {
+				return err
+			}
+			if !mine {
+				continue
+			}
+			_, err = c.Refresh(ctx, row.OrganizationID)
+			if err == nil || unclear(err) {
+				failed = 0
+			} else if failed++; failed > 1 {
+				return err
+			}
+			if err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a subscription could not be read; the last known state stands, and it is tried again")
+			}
+			if !wait(ctx, time.After(c.Pause)) {
+				return ctx.Err()
+			}
+		}
+	}
+}

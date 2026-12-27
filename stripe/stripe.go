@@ -1,0 +1,134 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package stripe is the Stripe add-on: an organization buys a plan through
+// Stripe. The sign-in add-on, which it needs, has the organizations. A server
+// built with it imports it for its init.
+package stripe
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// block is the config block the add-on reads.
+const block = "stripe"
+
+// The secrets come from the environment alone. They are not in the block, whose
+// settings are stored and shown to the admins.
+const (
+	accountEnv       = "AGENTRQ_STRIPE_ACCOUNT_ID"
+	keyEnv           = "AGENTRQ_STRIPE_ACCOUNT_SECRET"
+	webhookSecretEnv = "AGENTRQ_STRIPE_WEBHOOK_SECRET"
+)
+
+// AddOn is the add-on as it registers.
+var AddOn = addon.AddOn{
+	Name:       "stripe",
+	Block:      block,
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\n"),
+	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Price{}},
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Check:      check,
+	Build:      build,
+	License:    "PolyForm Noncommercial License 1.0.0",
+	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
+	// Whom to ask for a commercial license.
+	LicenseEmail:   "license@agentrq.com",
+	LicenseSubject: "Commercial License for Stripe Add-on",
+}
+
+func init() { addon.Register(AddOn) }
+
+// config is the add-on's block.
+type config struct {
+	// AllowLiveKey allows a key that charges real money.
+	AllowLiveKey bool `yaml:"allowLiveKey"`
+}
+
+// These are what a test replaces: whether the sign-in add-on was built in this
+// start, and Stripe's address, "" for its own.
+var (
+	authnBuilt = authn.Built
+	stripeURL  = ""
+)
+
+// errAuthnOff is Build's answer when the sign-in add-on, which has the
+// organizations, does not run. The server then starts, and nobody needs a
+// plan. It checks no license itself: any key that covers one covers the other.
+var errAuthnOff = fmt.Errorf("stripe: the Sign-in add-on does not run, and it has the organizations; turn it on (authn.enabled, or AGENTRQ_AUTHN_ENABLED=true), with a valid license key. Until then nobody needs a plan: %w", addon.ErrDependencyOff)
+
+func load(c addon.Config) (config, error) {
+	var cfg config
+	err := c.Populate(block, &cfg)
+	return cfg, err
+}
+
+// check refuses a block that would stop the next start. A key that cannot be
+// used does not: the server then starts without the add-on.
+func check(c addon.Config) error {
+	_, err := load(c)
+	return err
+}
+
+func build(h addon.Host) (addon.Parts, error) {
+	if !authnBuilt() {
+		return addon.Parts{}, errAuthnOff
+	}
+	cfg, err := load(h.Config)
+	if err != nil {
+		return addon.Parts{}, err
+	}
+	asked, err := service.New(service.Params{
+		Account: os.Getenv(accountEnv), Key: os.Getenv(keyEnv), WebhookSecret: os.Getenv(webhookSecretEnv), AllowLive: cfg.AllowLiveKey, URL: stripeURL,
+	})
+	if err != nil {
+		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
+	}
+	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
+		zlog.Warn().Msg(missing)
+	}
+	c := controller.New(controller.Params{
+		Repository: repository.New(h.DB), Service: asked, Now: time.Now,
+		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second,
+	})
+	// From here on, whoever comes has no plan yet. Those who were there have no
+	// row, and stay open until an admin decides on them.
+	authn.OnNewOrganization(organizationMade)
+	return addon.Parts{Start: c.Start, Stop: c.Stop}, nil
+}
+
+// missingSecret is what to say at the start without the webhooks' secret, as
+// nothing else shows that they are refused; "" with one.
+func missingSecret(secret string) string {
+	if secret != "" {
+		return ""
+	}
+	return "[stripe] there is no signing secret in " + webhookSecretEnv + ": every webhook is refused, and what changes in Stripe is only seen once a day"
+}
+
+// The server calls these in a transaction of its own.
+
+func organizationMade(tx *gorm.DB, id int64) error {
+	ctx, r := repository.In(tx)
+	return controller.OrganizationMade(ctx, r, id, time.Now())
+}
+
+func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+	ctx, r := repository.In(tx)
+	return controller.AccountDeleted(ctx, r)
+}

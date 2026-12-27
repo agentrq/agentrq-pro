@@ -46,6 +46,7 @@ func init() { addon.Register(AddOn) }
 
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
+	OnNewOrganization(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}

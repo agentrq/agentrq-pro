@@ -265,6 +265,44 @@ func TestCreatePersonal(t *testing.T) {
 	})
 }
 
+// Another add-on hears of an organization in the transaction that makes it,
+// once, and its error undoes it. Those that a start makes are not told.
+func TestOnNewOrganization(t *testing.T) {
+	t.Cleanup(func() { OnNewOrganization(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		s.addAccounts(7, 8)
+		p := personal(7)
+		var told []int64
+		OnNewOrganization(func(_ *gorm.DB, id int64) error {
+			told = append(told, id)
+			return errDown
+		})
+		if created, err := s.CreatePersonal(ctx, p); created || !errors.Is(err, errDown) {
+			t.Errorf("refused: created %v, %v", created, err)
+		}
+		s.wantPeople("one refused", "0")
+		OnNewOrganization(func(tx *gorm.DB, id int64) error {
+			told = append(told, id)
+			var n int64
+			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 {
+				t.Errorf("told before it is there: %d, %v", n, err)
+			}
+			return nil
+		})
+		for range 2 {
+			if _, err := s.CreatePersonal(ctx, p); err != nil {
+				t.Error(err)
+			}
+		}
+		if want := []int64{p.Organization.ID, p.Organization.ID}; !slices.Equal(told, want) {
+			t.Errorf("told %v, want %v", told, want)
+		}
+		if c, err := s.CreateMissingPersonal(ctx, personal); err != nil || c.Created != 1 || len(told) != 2 {
+			t.Errorf("a start: %+v, %v, told %v", c, err, told)
+		}
+	})
+}
+
 func TestCreatePersonalFails(t *testing.T) {
 	for _, c := range []struct {
 		op  string

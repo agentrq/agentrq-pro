@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -109,8 +110,14 @@ func (r *repository) CreatePersonal(ctx context.Context, p model.Personal) (bool
 		if there == 0 {
 			return ErrNotFound
 		}
+		if err := tx.Create(&p.Organization).Error; err != nil {
+			return err
+		}
 		created = true
-		return tx.Create(&p.Organization).Error
+		if made := onNewOrganization.Load(); made != nil && *made != nil {
+			return (*made)(tx, p.Organization.ID)
+		}
+		return nil
 	})
 	return created && err == nil, err
 }
@@ -165,6 +172,13 @@ func (r *repository) createMissingPersonal(tx *gorm.DB, personal func(userID int
 	c.Created = int64(len(missing))
 	return c, nil
 }
+
+// onNewOrganization is OnNewOrganization's.
+var onNewOrganization atomic.Pointer[func(tx *gorm.DB, id int64) error]
+
+// OnNewOrganization has f run in the transaction that makes an organization
+// for somebody who has just come; nil for none.
+func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { onNewOrganization.Store(&f) }
 
 // writeFirst makes a transaction that reads before it writes start with a
 // write, of nothing. On SQLite it then waits for another's write; begun with

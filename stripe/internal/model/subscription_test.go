@@ -1,0 +1,44 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package model
+
+import (
+	"testing"
+
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+)
+
+// No column names an account, so nothing here moves when root's id does.
+func TestEveryAccountColumnMoves(t *testing.T) {
+	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Price{}}, accountidtest.Columns{
+		Others: map[string]string{
+			"addon_stripe_subscriptions.organization_id": "an organization",
+			"addon_stripe_subscriptions.stripe_account":  "Stripe's",
+			"addon_stripe_prices.stripe_account":         "Stripe's",
+			"addon_stripe_subscriptions.customer_id":     "Stripe's",
+			"addon_stripe_subscriptions.subscription_id": "Stripe's",
+			"addon_stripe_subscriptions.seats":           "a number of people",
+			"addon_stripe_subscriptions.extra_agents":    "a number of agents",
+			"addon_stripe_subscriptions.next_sync_at":    "a time",
+			"addon_stripe_subscriptions.readings":        "a counter",
+			"addon_stripe_subscriptions.price_id":        "Stripe's",
+			"addon_stripe_subscriptions.plan_id":         "a plan",
+			"addon_stripe_plans.id":                      "a plan",
+			"addon_stripe_plans.agents_included":         "a number of agents",
+			"addon_stripe_plans.name":                    "the plan's",
+			"addon_stripe_plans.description":             "the plan's",
+			"addon_stripe_plans.agents_most":             "a number of agents",
+			"addon_stripe_plans.seat_month":              "a price",
+			"addon_stripe_plans.seat_year":               "a price",
+			"addon_stripe_plans.agent_month":             "a price",
+			"addon_stripe_plans.agent_year":              "a price",
+			"addon_stripe_prices.id":                     "Stripe's",
+			"addon_stripe_prices.plan_id":                "a plan",
+			"addon_stripe_prices.amount":                 "a price",
+		},
+	}) {
+		t.Error(problem)
+	}
+}

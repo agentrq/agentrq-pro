@@ -1,0 +1,204 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package service asks Stripe. Its types are its own: nobody else sees
+// Stripe's.
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/stripe/stripe-go/v87"
+)
+
+const (
+	// patience is how long one request to Stripe may take, and retries how
+	// often it is sent again.
+	patience, retries = 10 * time.Second, 2
+	// page is how many subscriptions are read at once. A customer with more
+	// than most is no clear answer.
+	page, most = 100, 1000
+)
+
+type (
+	// Params are what New makes a Service from.
+	Params struct {
+		// Account is the id of the account that Key is of.
+		Account string
+		// Key is the secret key, and WebhookSecret what webhooks are signed
+		// with. Neither is ever part of an error.
+		Key, WebhookSecret string
+		// AllowLive allows a live key.
+		AllowLive bool
+		// URL is another address than Stripe's, for a test.
+		URL string
+	}
+
+	// Service asks Stripe.
+	Service interface {
+		// Account names the account that is asked, and whether it is live: a
+		// customer or a price of one is not known to another.
+		Account() string
+		// Subscriptions are the customer's, the newest first, also those that
+		// ended. ErrNoAnswer when Stripe did not say, and ErrAway when it
+		// could not be asked at all.
+		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
+		// Customer is whose event a webhook tells of, once its signature is
+		// checked; "" for one that is about no customer. ErrForged for one
+		// that Stripe did not sign, or that is not of this key's mode.
+		Customer(body []byte, signature string) (string, error)
+	}
+
+	service struct {
+		client  *stripe.Client
+		account string
+		secret  string
+		live    bool
+	}
+)
+
+// CheckKey is whether key may be used: a sandbox's, or a live one if allowed.
+func CheckKey(key string, allowLive bool) (live bool, _ error) {
+	switch {
+	case key == "":
+		return false, ErrNoKey
+	case strings.HasPrefix(key, "sk_test_"), strings.HasPrefix(key, "rk_test_"):
+		return false, nil
+	case !strings.HasPrefix(key, "sk_live_") && !strings.HasPrefix(key, "rk_live_"):
+		return false, ErrNotAKey
+	case !allowLive:
+		return true, ErrLiveKey
+	}
+	return true, nil
+}
+
+// New is a Service on p, or why its key may not be used.
+func New(p Params) (Service, error) {
+	live, err := CheckKey(p.Key, p.AllowLive)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(p.Account, "acct_") {
+		return nil, ErrNoAccount
+	}
+	account := p.Account + " sandbox"
+	if live {
+		account = p.Account + " live"
+	}
+	config := &stripe.BackendConfig{
+		HTTPClient:        &http.Client{Timeout: patience},
+		MaxNetworkRetries: stripe.Int64(retries),
+		EnableTelemetry:   stripe.Bool(false),
+		// Stripe's error texts can hold a part of the key.
+		LeveledLogger: &stripe.LeveledLogger{Level: stripe.LevelNull},
+	}
+	if p.URL != "" {
+		config.URL = stripe.String(p.URL)
+	}
+	return &service{
+		client:  stripe.NewClient(p.Key, stripe.WithBackends(stripe.NewBackendsWithConfig(config))),
+		account: account, secret: p.WebhookSecret, live: live,
+	}, nil
+}
+
+func (s *service) Account() string { return s.account }
+
+func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
+	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
+	params.Limit = stripe.Int64(page)
+	var out []Subscription
+	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return nil, noAnswer(err)
+		}
+		if sub.Livemode != s.live {
+			return nil, fmt.Errorf("%w: a subscription of the other mode", ErrNoAnswer)
+		}
+		if len(out) == most {
+			return nil, fmt.Errorf("%w: a customer with more than %d subscriptions", ErrNoAnswer, most)
+		}
+		out = append(out, subscription(sub))
+	}
+	return out, nil
+}
+
+// statuses are Stripe's that this release knows.
+var statuses = map[stripe.SubscriptionStatus]Status{
+	stripe.SubscriptionStatusIncomplete:        StatusNotBegun,
+	stripe.SubscriptionStatusIncompleteExpired: StatusNotBegun,
+	stripe.SubscriptionStatusTrialing:          StatusTrialing,
+	stripe.SubscriptionStatusActive:            StatusActive,
+	stripe.SubscriptionStatusPastDue:           StatusPastDue,
+	stripe.SubscriptionStatusUnpaid:            StatusUnpaid,
+	stripe.SubscriptionStatusPaused:            StatusUnpaid,
+	stripe.SubscriptionStatusCanceled:          StatusEnded,
+}
+
+func subscription(sub *stripe.Subscription) Subscription {
+	out := Subscription{ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0}
+	if sub.EndedAt > 0 {
+		out.EndedAt = time.Unix(sub.EndedAt, 0).UTC()
+	}
+	if sub.Items != nil {
+		for _, item := range sub.Items.Data {
+			paid := Item{Quantity: item.Quantity}
+			if item.Price != nil {
+				paid.PriceID = item.Price.ID
+			}
+			out.Items = append(out.Items, paid)
+		}
+	}
+	return out
+}
+
+// noAnswer is ErrNoAnswer, or ErrAway, with what may be said of why.
+func noAnswer(err error) error {
+	var said *stripe.Error
+	if errors.As(err, &said) {
+		why := ErrNoAnswer
+		switch code := said.HTTPStatusCode; {
+		case code == http.StatusUnauthorized, code == http.StatusForbidden, code == http.StatusTooManyRequests, code >= http.StatusInternalServerError:
+			why = ErrAway
+		}
+		return fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%w: %w", ErrAway, context.Canceled)
+	}
+	return fmt.Errorf("%w: no connection", ErrAway)
+}
+
+func (s *service) Customer(body []byte, signature string) (string, error) {
+	// Only the customer is read, which every version of the API writes alike.
+	event, err := s.client.ConstructEvent(body, signature, s.secret, stripe.WithIgnoreAPIVersionMismatch())
+	if err != nil || event.Livemode != s.live {
+		return "", ErrForged
+	}
+	if event.Data == nil {
+		return "", nil
+	}
+	var about struct {
+		ID, Object string
+		Customer   json.RawMessage
+	}
+	if json.Unmarshal(event.Data.Raw, &about) != nil {
+		return "", nil
+	}
+	if about.Object == "customer" {
+		return about.ID, nil
+	}
+	var id string
+	if json.Unmarshal(about.Customer, &id) == nil {
+		return id, nil
+	}
+	var whole struct{ ID string }
+	_ = json.Unmarshal(about.Customer, &whole)
+	return whole.ID, nil
+}

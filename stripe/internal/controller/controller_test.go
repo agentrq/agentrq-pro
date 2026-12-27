@@ -1,0 +1,475 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+)
+
+var (
+	ctx  = context.Background()
+	now  = time.Unix(1700000000, 0).UTC()
+	down = errors.New("down")
+)
+
+func must(t testing.TB, errs ...error) {
+	t.Helper()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// broken is a repository whose named call fails, as with the database away.
+type broken struct {
+	repository.Repository
+	fails string
+	// overtaken is how many readings another one was saved before.
+	overtaken int
+	claimed   bool
+	// creates counts the calls of Create, whose first never fails.
+	creates int
+}
+
+func (b *broken) fail(call string) error {
+	if b.fails == call {
+		return down
+	}
+	return nil
+}
+
+func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
+	return b.Repository.Transaction(ctx, func(r repository.Repository) error {
+		in := *b
+		in.Repository = r
+		return steps(&in)
+	})
+}
+
+func (b *broken) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
+	if b.fails == "CreatePlan "+p.Name {
+		return false, down
+	}
+	return b.Repository.CreatePlan(ctx, p)
+}
+
+func (b *broken) ListPrices(ctx context.Context, ids []string) ([]model.Price, error) {
+	if err := b.fail("ListPrices"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPrices(ctx, ids)
+}
+
+func (b *broken) CountOrganizationsWithoutRow(ctx context.Context) (int64, error) {
+	if err := b.fail("CountOrganizationsWithoutRow"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountOrganizationsWithoutRow(ctx)
+}
+
+func (b *broken) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error) {
+	if err := b.fail("ListOrganizationsWithoutRow"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListOrganizationsWithoutRow(ctx, after, most)
+}
+
+func (b *broken) ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error) {
+	if err := b.fail("ListWithoutOrganization"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListWithoutOrganization(ctx)
+}
+
+func (b *broken) Create(ctx context.Context, rows []model.Subscription) (int, error) {
+	if b.creates++; b.fail("Create") != nil && b.creates > 1 {
+		return 0, down
+	}
+	return b.Repository.Create(ctx, rows)
+}
+
+func (b *broken) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	if err := b.fail("GetByOrganization"); err != nil {
+		return model.Subscription{}, err
+	}
+	return b.Repository.GetByOrganization(ctx, id)
+}
+
+func (b *broken) GetByCustomer(ctx context.Context, id string) (model.Subscription, error) {
+	if err := b.fail("GetByCustomer"); err != nil {
+		return model.Subscription{}, err
+	}
+	return b.Repository.GetByCustomer(ctx, id)
+}
+
+func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
+	if err := b.fail("SaveReading"); err != nil {
+		return false, err
+	}
+	if b.overtaken > 0 {
+		b.overtaken--
+		return false, nil
+	}
+	return b.Repository.SaveReading(ctx, s)
+}
+
+func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
+	if err := b.fail("CountOfOtherAccounts"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountOfOtherAccounts(ctx, account)
+}
+
+func (b *broken) ListDue(ctx context.Context, account string, now time.Time, most int) ([]model.Subscription, error) {
+	if err := b.fail("ListDue"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListDue(ctx, account, now, most)
+}
+
+func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
+	if err := b.fail("SaveNextSync"); err != nil {
+		return false, err
+	}
+	mine, err := b.Repository.SaveNextSync(ctx, s, next)
+	return mine && !b.claimed, err
+}
+
+type world struct {
+	*controller
+	db     *gorm.DB
+	stripe *stripetest.Stripe
+	repo   *broken
+}
+
+func start(t *testing.T) *world {
+	t.Helper()
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Discard, TranslateError: true})
+	must(t, err)
+	conns, err := db.DB()
+	must(t, err)
+	t.Cleanup(func() { _ = conns.Close() })
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Price{}),
+		db.Create(&[]model.Price{
+			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
+		}).Error)
+	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}}
+	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
+	must(t, err)
+	w.controller = New(Params{
+		Repository: w.repo, Service: asked, Now: func() time.Time { return now },
+		Every: time.Hour, Grace: 5 * time.Second,
+	}).(*controller)
+	return w
+}
+
+// customer has an organization with a customer, due to be read, that stands
+// where status says.
+func (w *world) customer(t *testing.T, id int64, customer string, status model.Status) {
+	t.Helper()
+	must(t, w.db.Create(&model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, StripeAccount: stripetest.Account + " sandbox", CustomerID: &customer, Status: status}).Error)
+}
+
+func (w *world) status(t *testing.T, id int64) entity.Status {
+	t.Helper()
+	var row model.Subscription
+	must(t, w.db.Take(&row, id).Error)
+	switch row.Status {
+	case model.StatusFree:
+		return entity.StatusFree
+	case model.StatusTrial:
+		return entity.StatusTrial
+	case model.StatusActive:
+		return entity.StatusActive
+	case model.StatusEnded:
+		return entity.StatusEnded
+	}
+	return entity.StatusUnknown
+}
+
+func sub(status string) stripetest.Subscription {
+	s := stripetest.Subscription{ID: "sub_1", Status: status, Seats: 1}
+	if status == "canceled" {
+		s.Ended = 5
+	}
+	return s
+}
+
+func (w *world) webhook(t *testing.T, customer string) error {
+	t.Helper()
+	body, signature := stripetest.Changed(customer)
+	return w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature})
+}
+
+// Webhooks come twice and in any order: what counts is what Stripe has now.
+func TestWebhook(t *testing.T) {
+	w := start(t)
+	w.customer(t, 1, "cus_1", model.StatusFree)
+	w.stripe.Hold("cus_1", sub("active"))
+	for range 2 {
+		must(t, w.webhook(t, "cus_1"))
+	}
+	if s := w.status(t, 1); s != entity.StatusActive {
+		t.Errorf("after two: %d", s)
+	}
+	// The one that says it began comes after it has ended.
+	w.stripe.Hold("cus_1", sub("canceled"))
+	must(t, w.webhook(t, "cus_1"))
+	if s := w.status(t, 1); s != entity.StatusEnded {
+		t.Errorf("after the end: %d", s)
+	}
+
+	asked := w.stripe.Asked()
+	must(t, w.webhook(t, "cus_of_another_app"))
+	body, signature := stripetest.Event(`{"id":"price_1","object":"price"}`, false)
+	must(t, w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature}))
+	if err := w.Webhook(ctx, entity.Webhook{Body: body, Signature: "t=1,v1=00"}); err != entity.ErrForged {
+		t.Errorf("forged: %v", err)
+	}
+	if w.stripe.Asked() != asked {
+		t.Error("Stripe was asked for a webhook about nobody here")
+	}
+
+	// Stripe is to send it again.
+	w.stripe.Fail(http.StatusInternalServerError)
+	if err := w.webhook(t, "cus_1"); !errors.Is(err, entity.ErrNoAnswer) || w.status(t, 1) != entity.StatusEnded {
+		t.Errorf("no answer: %v, now %d", err, w.status(t, 1))
+	}
+	w.stripe.Fail(0)
+	// What is not clear about one customer is no clearer when it is sent again.
+	w.customer(t, 2, "cus_gone", model.StatusActive)
+	w.customer(t, 3, "cus_new", model.StatusActive)
+	w.stripe.Hold("cus_new", sub("a status of tomorrow"))
+	must(t, w.webhook(t, "cus_gone"), w.webhook(t, "cus_new"))
+	if a, b := w.status(t, 2), w.status(t, 3); a != entity.StatusActive || b != entity.StatusActive {
+		t.Errorf("not clear: now %d and %d", a, b)
+	}
+	w.repo.fails = "GetByCustomer"
+	if err := w.webhook(t, "cus_1"); !errors.Is(err, down) {
+		t.Errorf("no database: %v", err)
+	}
+}
+
+// An answer that is on its way while a newer one is saved is thrown away.
+func TestALateAnswer(t *testing.T) {
+	w := start(t)
+	w.customer(t, 1, "cus_1", model.StatusFree)
+	w.stripe.Hold("cus_1", sub("active"))
+	w.stripe.BeforeAnswer(func() {
+		w.stripe.Hold("cus_1", sub("canceled"))
+		if _, err := w.Refresh(ctx, 1); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := w.Refresh(ctx, 1)
+	if err != nil || s.Status != entity.StatusEnded || s.Readings != 2 || w.status(t, 1) != entity.StatusEnded || w.stripe.Asked() != 3 {
+		t.Errorf("%+v, %v, stored %d, asked %d times", s, err, w.status(t, 1), w.stripe.Asked())
+	}
+	w.repo.overtaken = tries
+	if _, err := w.Refresh(ctx, 1); err != entity.ErrBusy {
+		t.Errorf("always overtaken: %v", err)
+	}
+}
+
+func TestRefresh(t *testing.T) {
+	w := start(t)
+	must(t, w.db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusFree}).Error)
+	if s, err := w.Refresh(ctx, 2); err != nil || s.Status != entity.StatusFree || w.stripe.Asked() != 0 {
+		t.Errorf("no customer: %+v, %v", s, err)
+	}
+	if _, err := w.Refresh(ctx, 3); err != entity.ErrNotFound {
+		t.Errorf("no row: %v", err)
+	}
+	w.customer(t, 1, "cus_1", model.StatusActive)
+	// Whatever Stripe does not say clearly leaves the last known state.
+	if s, err := w.Refresh(ctx, 1); !errors.Is(err, entity.ErrNoAnswer) || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("a customer Stripe does not know: %+v, %v", s, err)
+	}
+	w.stripe.Hold("cus_1", sub("a status of tomorrow"))
+	if s, err := w.Refresh(ctx, 1); !errors.Is(err, entity.ErrNoAnswer) || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("a status of tomorrow: %+v, %v", s, err)
+	}
+	// So does a subscription at another's price. It is marked until it is
+	// clear again, and Stripe need not send its webhook again.
+	foreign := sub("canceled")
+	foreign.Foreign = true
+	w.stripe.Hold("cus_1", foreign)
+	if s, err := w.Refresh(ctx, 1); err != nil || !s.UnknownPrice || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("another's price: %+v, %v", s, err)
+	}
+	w.stripe.Hold("cus_1", sub("active"))
+	if s, err := w.Refresh(ctx, 1); err != nil || s.UnknownPrice || s.PlanID != entity.PlanPro || s.Seats != 1 {
+		t.Errorf("clear again: %+v, %v", s, err)
+	}
+	for _, call := range []string{"GetByOrganization", "ListPrices", "SaveReading"} {
+		w.repo.fails = call
+		if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) {
+			t.Errorf("%s: %v", call, err)
+		}
+	}
+}
+
+// What this server cannot read is left as it is: a customer of another account
+// in Stripe, and a status that a later release wrote.
+func TestNotReadable(t *testing.T) {
+	w := start(t)
+	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2"} {
+		w.customer(t, id, customer, model.StatusActive)
+		w.stripe.Hold(customer, sub("canceled"))
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 1").Error,
+		w.db.Exec("UPDATE addon_stripe_subscriptions SET status = 99 WHERE organization_id = 2").Error)
+	must(t, w.webhook(t, "cus_1"), w.webhook(t, "cus_2"), w.readDue(ctx))
+	if rows := w.rows(t); rows[1][0] != int16(model.StatusActive) || rows[2][0] != 99 || w.stripe.Asked() != 0 {
+		t.Errorf("now %v, asked %d times", rows, w.stripe.Asked())
+	}
+}
+
+// However many there are that Stripe says nothing clear of, the others are read
+// in the same round.
+func TestReadDueBehindMany(t *testing.T) {
+	w := start(t)
+	for id := int64(1); id <= 9; id++ {
+		w.customer(t, id, fmt.Sprint("cus_", id), model.StatusActive)
+	}
+	w.stripe.Hold("cus_9", sub("canceled"))
+	if err := w.readDue(ctx); err != nil || w.status(t, 9) != entity.StatusEnded || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("%v, now %d", err, w.status(t, 9))
+	}
+}
+
+// Two in a row, and Stripe is taken to be away.
+func TestReadDue(t *testing.T) {
+	w := start(t)
+	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2", 3: "cus_3", 4: "cus_4"} {
+		w.customer(t, id, customer, model.StatusActive)
+	}
+	w.stripe.Hold("cus_1", sub("active"))
+	w.stripe.Hold("cus_3", sub("canceled"))
+	w.stripe.Hold("cus_4", sub("trialing"))
+	must(t, w.readDue(ctx))
+	if a, b, c := w.status(t, 2), w.status(t, 3), w.status(t, 4); a != entity.StatusActive || b != entity.StatusEnded || c != entity.StatusTrial {
+		t.Errorf("read: %d, %d and %d", a, b, c)
+	}
+	next := func(id int64) time.Duration {
+		var row model.Subscription
+		must(t, w.db.Take(&row, id).Error)
+		return time.Unix(row.NextSyncAt, 0).Sub(now)
+	}
+	if next(1) != nightly || next(2) != later {
+		t.Errorf("read again after %v, and %v after no answer", next(1), next(2))
+	}
+	asked := w.stripe.Asked()
+	must(t, w.readDue(ctx))
+	if w.stripe.Asked() != asked {
+		t.Error("one that is not due was read")
+	}
+
+	due := func() { must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET next_sync_at = 0").Error) }
+	due()
+	w.stripe.Fail(http.StatusInternalServerError)
+	asked = w.stripe.Asked()
+	if err := w.readDue(ctx); !errors.Is(err, entity.ErrNoAnswer) || w.stripe.Asked() != asked+2 || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("Stripe away: %v, asked %d times", err, w.stripe.Asked()-asked)
+	}
+	w.stripe.Fail(0)
+	for _, call := range []string{"ListDue", "SaveNextSync"} {
+		due()
+		w.repo.fails = call
+		if err := w.readDue(ctx); !errors.Is(err, down) {
+			t.Errorf("%s: %v", call, err)
+		}
+	}
+	w.repo.fails, w.repo.claimed = "", true
+	due()
+	asked = w.stripe.Asked()
+	must(t, w.readDue(ctx))
+	if w.stripe.Asked() != asked {
+		t.Error("one that another server had claimed was read")
+	}
+	w.repo.claimed = false
+	due()
+	stopped, cancel := context.WithCancel(ctx)
+	w.stripe.BeforeAnswer(cancel)
+	w.Pause = time.Hour
+	if err := w.readDue(stopped); !errors.Is(err, context.Canceled) {
+		t.Errorf("a server that stops: %v", err)
+	}
+}
+
+// A start says how many no admin has decided on, or that it cannot tell, and
+// reads what is due.
+func TestStart(t *testing.T) {
+	for _, fails := range []string{"", "CountOrganizationsWithoutRow", "CountOfOtherAccounts"} {
+		w := start(t)
+		w.repo.fails = fails
+		must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (1, ?, ?, 'Personal', 1)", now, now).Error)
+		w.customer(t, 2, "cus_2", model.StatusFree)
+		w.customer(t, 3, "cus_3", model.StatusFree)
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 3").Error)
+		w.stripe.Hold("cus_2", sub("active"))
+		running, stop := context.WithCancel(ctx)
+		must(t, w.Start(running))
+		for i := 0; w.status(t, 2) != entity.StatusActive; i++ {
+			if i > 500 {
+				t.Fatal("the daily reading never came")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		w.Grace = time.Millisecond
+		if err := w.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("stopped while it runs: %v", err)
+		}
+		w.Grace = 5 * time.Second
+		stop()
+		must(t, w.Stop(ctx))
+	}
+}
+
+// Without its plans the add-on does not start.
+func TestStartWithoutPlans(t *testing.T) {
+	w := start(t)
+	w.repo.fails = "CreatePlan Free"
+	if err := w.Start(ctx); !errors.Is(err, down) {
+		t.Errorf("started: %v", err)
+	}
+}
+
+// The round is done again and again.
+func TestRun(t *testing.T) {
+	w := start(t)
+	w.repo.fails = "ListDue"
+	w.Every = time.Millisecond
+	running, stop := context.WithCancel(ctx)
+	var rounds atomic.Int32
+	w.Now = func() time.Time {
+		if rounds.Add(1) > 5 {
+			stop()
+		}
+		return now
+	}
+	w.run(running)
+	if rounds.Load() < 5 {
+		t.Errorf("%d rounds", rounds.Load())
+	}
+}

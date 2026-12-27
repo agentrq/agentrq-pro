@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	_ "github.com/agentrq/agentrq-pro/limits"
 	_ "github.com/agentrq/agentrq-pro/projects"
+	_ "github.com/agentrq/agentrq-pro/stripe"
 	_ "github.com/agentrq/agentrq-pro/teams"
 	_ "github.com/agentrq/agentrq-pro/webhook"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -144,6 +145,8 @@ func seed(db *gorm.DB, models []any, account int64, next *int64) error {
 				v.Set(reflect.ValueOf(time.Date(2026, 12, 1, 9, 0, int(*next%60), 0, time.UTC)))
 			case v.Kind() == reflect.Int64:
 				v.SetInt(noAccount + *next)
+			case v.Kind() == reflect.Int16 && f.PrimaryKey:
+				v.SetInt(*next)
 			case v.Kind() == reflect.String:
 				// Three letters fit every column.
 				v.SetString(string([]byte{'A' + byte(*next/676%26), 'A' + byte(*next/26%26), 'A' + byte(*next%26)}))

@@ -1,0 +1,178 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package repository reads and writes the Stripe add-on's tables, in small
+// steps. What to read and write is the controller's to decide.
+package repository
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+)
+
+type (
+	// Repository reads and writes the plans, their prices, and what the
+	// organizations bought.
+	Repository interface {
+		// Transaction runs steps in one transaction: all that they do through
+		// the Repository they get is done, or, after an error, none of it.
+		Transaction(ctx context.Context, steps func(Repository) error) error
+
+		// CreatePlan stores p, unless its id is taken, and is whether it did.
+		// Another transaction that is adding it is waited for.
+		CreatePlan(ctx context.Context, p model.Plan) (bool, error)
+		// ListPrices are the stored ones of ids.
+		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
+
+		// CountOrganizationsWithoutRow is how many organizations have no row, and
+		// ListOrganizationsWithoutRow the ids of the next of them after an id, up to most.
+		CountOrganizationsWithoutRow(ctx context.Context) (int64, error)
+		ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error)
+		// ListWithoutOrganization are the rows whose organization is gone.
+		ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error)
+		// Create stores those of rows whose organization has none, and is how
+		// many. Delete deletes the rows of the organizations ids.
+		Create(ctx context.Context, rows []model.Subscription) (int, error)
+		Delete(ctx context.Context, ids []int64) error
+
+		// GetByOrganization and GetByCustomer are a row; ErrNotFound for none.
+		GetByOrganization(ctx context.Context, id int64) (model.Subscription, error)
+		GetByCustomer(ctx context.Context, customerID string) (model.Subscription, error)
+		// SaveReading writes what was read from Stripe, if nobody saved a
+		// reading since s was read, and is whether it did.
+		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
+		// CountOfOtherAccounts is how many rows have a customer of another
+		// account in Stripe than account.
+		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
+		// ListDue are the rows with a customer of account whose next reading is not after
+		// now, up to most, those that wait longest first.
+		ListDue(ctx context.Context, account string, now time.Time, most int) ([]model.Subscription, error)
+		// SaveNextSync moves the next reading of s to next, if nobody moved it
+		// since s was read, and is whether it did.
+		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
+	}
+
+	repository struct {
+		db func(ctx context.Context) *gorm.DB
+	}
+)
+
+// New is a Repository on db, the server's database, in the transaction ctx
+// carries if any.
+func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db} }
+
+// In is a Repository in tx, a transaction of the server's, and the context it
+// runs in.
+func In(tx *gorm.DB) (context.Context, Repository) {
+	return tx.Statement.Context, New(func(context.Context) *gorm.DB { return tx })
+}
+
+func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// A write of nothing first: SQLite then waits for another's write,
+		// where a transaction begun with a read fails with "database is locked".
+		if err := tx.Model(&model.Subscription{}).Where("organization_id = 0").UpdateColumn("readings", 0).Error; err != nil {
+			return err
+		}
+		_, r := In(tx)
+		return steps(r)
+	})
+}
+
+func (r *repository) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) ListPrices(ctx context.Context, ids []string) (out []model.Price, err error) {
+	err = r.conn(ctx).Where("id IN ?", ids).Find(&out).Error
+	return out, err
+}
+
+func withoutRow(db *gorm.DB) *gorm.DB {
+	return db.Table("(?) AS o", authn.Organizations(db)).
+		Where("NOT EXISTS (?)", db.Model(&model.Subscription{}).Select("1").Where("addon_stripe_subscriptions.organization_id = o.id"))
+}
+
+func (r *repository) CountOrganizationsWithoutRow(ctx context.Context) (n int64, err error) {
+	err = withoutRow(r.conn(ctx)).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) (ids []int64, err error) {
+	err = withoutRow(r.conn(ctx)).Where("o.id > ?", after).Order("o.id").Limit(most).Pluck("o.id", &ids).Error
+	return ids, err
+}
+
+func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.Subscription, err error) {
+	db := r.conn(ctx)
+	err = db.Where("NOT EXISTS (?)",
+		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
+		Find(&out).Error
+	return out, err
+}
+
+func (r *repository) Create(ctx context.Context, rows []model.Subscription) (int, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+	return int(res.RowsAffected), res.Error
+}
+
+func (r *repository) Delete(ctx context.Context, ids []int64) error {
+	return r.conn(ctx).Where("organization_id IN ?", ids).Delete(&model.Subscription{}).Error
+}
+
+func (r *repository) one(ctx context.Context, where string, value any) (model.Subscription, error) {
+	var rows []model.Subscription
+	err := r.conn(ctx).Where(where, value).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Subscription{}, err
+	}
+	return rows[0], nil
+}
+
+func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	return r.one(ctx, "organization_id = ?", id)
+}
+
+func (r *repository) GetByCustomer(ctx context.Context, customerID string) (model.Subscription, error) {
+	return r.one(ctx, "customer_id = ?", customerID)
+}
+
+func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
+			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
+			"synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("customer_id IS NOT NULL AND stripe_account <> ?", account).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListDue(ctx context.Context, account string, now time.Time, most int) (out []model.Subscription, err error) {
+	err = r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL AND stripe_account = ?", now.Unix(), account).
+		Order("next_sync_at, organization_id").Limit(most).Find(&out).Error
+	return out, err
+}
+
+func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND next_sync_at = ?", s.OrganizationID, s.NextSyncAt).
+		UpdateColumn("next_sync_at", next.Unix())
+	return res.RowsAffected == 1, res.Error
+}

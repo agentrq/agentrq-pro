@@ -1,0 +1,205 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package stripe
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq-pro/authn/authntest"
+	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/servertest"
+)
+
+// These tests ask the released server (addon/servertest), with the sign-in
+// add-on and this one.
+
+const ada, bob, eve, dan = int64(482467435371298817), int64(482467435371298818), int64(482467435371298819), int64(482467435371298820)
+
+func must(t testing.TB, errs ...error) {
+	t.Helper()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// start starts the server on config, which stays the same database for the
+// next, with the add-on on or not, and with key as Stripe's.
+func start(t *testing.T, config map[string]string, on bool, key string) *servertest.Server {
+	t.Helper()
+	tested := AddOn
+	tested.Build = func(h addon.Host) (addon.Parts, error) {
+		// Here, as the test's server starts with none of the server's own
+		// environment.
+		t.Setenv(accountEnv, stripetest.Account)
+		t.Setenv(keyEnv, key)
+		return AddOn.Build(h)
+	}
+	config = maps.Clone(config)
+	config["stripe"] = fmt.Sprintf("enabled: %v", on)
+	s := servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested), Config: config})
+	// The server keeps the first config it is given; the next start has its own.
+	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'stripe'").Error)
+	return s
+}
+
+// statuses are where the organizations of people stand, by the account; one
+// with no row is not among them.
+func statuses(t *testing.T, s *servertest.Server) map[int64]model.Status {
+	t.Helper()
+	var rows []struct {
+		UserID int64
+		Status model.Status
+	}
+	must(t, s.DB().Table("addon_stripe_subscriptions AS s").Select([]string{"m.user_id", "s.status"}).
+		Joins("JOIN addon_authn_members AS m ON m.organization_id = s.organization_id").Scan(&rows).Error)
+	out := map[int64]model.Status{}
+	for _, r := range rows {
+		out[r.UserID] = r.Status
+	}
+	return out
+}
+
+// comes signs somebody up and asks for their organization, as the app does.
+func comes(t *testing.T, s *servertest.Server, id int64, name string) {
+	t.Helper()
+	s.AddUser(id, name)
+	if status, body := s.Call(id, "GET", "/organization", ""); status != 200 {
+		t.Fatalf("%s: %d %s", name, status, body)
+	}
+}
+
+// Who comes while the add-on is on has no plan. Who was there before, or came
+// while it was off, has no row: they are an admin's to decide on, and open.
+func TestWhoHasARow(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		wants := func(s *servertest.Server, want map[int64]model.Status) {
+			t.Helper()
+			got := statuses(t, s)
+			for id, status := range want {
+				if got[id] != status {
+					t.Errorf("%d stands at %d, want %d", id, got[id], status)
+				}
+			}
+		}
+		t.Run("off", func(t *testing.T) {
+			s := start(t, config, false, stripetest.Key)
+			comes(t, s, ada, "Ada")
+			wants(s, map[int64]model.Status{ada: 0})
+		})
+		t.Run("on without a key", func(t *testing.T) {
+			s := start(t, config, true, "")
+			comes(t, s, bob, "Bob")
+			wants(s, map[int64]model.Status{ada: 0, bob: 0})
+		})
+		t.Run("on", func(t *testing.T) {
+			s := start(t, config, true, stripetest.Key)
+			comes(t, s, eve, "Eve")
+			wants(s, map[int64]model.Status{ada: 0, bob: 0, eve: model.StatusNone})
+			var plans []string
+			if must(t, s.DB().Table("addon_stripe_plans").Order("id").Pluck("name", &plans).Error); !slices.Equal(plans, []string{"Free", "Pro"}) {
+				t.Errorf("plans %v", plans)
+			}
+		})
+		t.Run("off again", func(t *testing.T) {
+			s := start(t, config, false, stripetest.Key)
+			comes(t, s, dan, "Dan")
+			wants(s, map[int64]model.Status{ada: 0, eve: model.StatusNone, dan: 0})
+		})
+		// Their row goes with them, also while the add-on is off.
+		t.Run("deleted", func(t *testing.T) {
+			s := start(t, config, false, "")
+			if status, body := s.Call(eve, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != 204 {
+				t.Fatalf("%d %s", status, body)
+			}
+			// The server deletes the rest behind its answer.
+			for i, n := 0, int64(1); n > 0; i++ {
+				if must(t, s.DB().Table("addon_stripe_subscriptions").Count(&n).Error); i > 500 {
+					t.Fatalf("%d rows are left", n)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+		t.Run("on again", func(t *testing.T) {
+			s := start(t, config, true, stripetest.Key)
+			wants(s, map[int64]model.Status{ada: 0, eve: 0, dan: 0})
+		})
+	})
+}
+
+type blocks map[string]string
+
+func (b blocks) Populate(block string, v any) error {
+	if b[block] == "" {
+		return errors.New("no such block")
+	}
+	return json.Unmarshal([]byte(b[block]), v)
+}
+
+// Without what it needs, the server starts without the add-on, and says why
+// without a word of the key.
+func TestBuildRefuses(t *testing.T) {
+	was := authnBuilt
+	t.Cleanup(func() { authnBuilt = was })
+	const live = "sk_live_very_secret"
+	t.Setenv(accountEnv, stripetest.Account)
+	for name, tc := range map[string]struct {
+		authn bool
+		key   string
+		block string
+		says  string
+	}{
+		"no sign-in add-on": {false, stripetest.Key, `{}`, "Sign-in add-on"},
+		"no key":            {true, "", `{}`, "there is no key"},
+		"a live key":        {true, live, `{}`, "live key"},
+		"no secret key":     {true, "pk_test_1", `{}`, "not a secret key"},
+	} {
+		authnBuilt = func() bool { return tc.authn }
+		t.Setenv(keyEnv, tc.key)
+		_, err := build(addon.Host{Config: blocks{block: tc.block}})
+		if !errors.Is(err, addon.ErrDependencyOff) || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), "very_secret") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	authnBuilt = func() bool { return true }
+	t.Setenv(keyEnv, stripetest.Key)
+	t.Setenv(accountEnv, "")
+	if _, err := build(addon.Host{Config: blocks{block: `{}`}}); !errors.Is(err, addon.ErrDependencyOff) || !strings.Contains(err.Error(), "no id of the account") {
+		t.Errorf("no account: %v", err)
+	}
+	t.Setenv(accountEnv, stripetest.Account)
+	// An admin cannot save what would stop the next start.
+	if err := check(blocks{block: `{"AllowLiveKey":"sandbox only"}`}); err == nil {
+		t.Error("a block that cannot be read is accepted")
+	}
+	if err := check(blocks{block: `{}`}); err != nil {
+		t.Errorf("a good block is refused: %v", err)
+	}
+	if _, err := build(addon.Host{Config: blocks{}}); err == nil || errors.Is(err, addon.ErrDependencyOff) {
+		t.Errorf("a block that cannot be read: %v", err)
+	}
+	t.Setenv(keyEnv, live)
+	if parts, err := build(addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`}}); err != nil || parts.Start == nil || parts.Stop == nil {
+		t.Errorf("a live key that is allowed: %v", err)
+	}
+}
+
+func TestMissingSecret(t *testing.T) {
+	if says := missingSecret(""); !strings.Contains(says, webhookSecretEnv) {
+		t.Errorf("without one: %q", says)
+	}
+	if says := missingSecret(stripetest.Secret); says != "" {
+		t.Errorf("with one: %q", says)
+	}
+}
