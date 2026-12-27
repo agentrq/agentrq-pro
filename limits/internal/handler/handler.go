@@ -77,7 +77,10 @@ func (p Params) preview(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
 	// Without a plan in the path it is the system default's.
-	plan, _ := mapper.PlanToEntity(c.Params("plan"))
+	plan, ok := mapper.PlanToEntity(c.Params("plan"))
+	if !ok && c.Params("plan") != "" {
+		return failed(c, controller.ErrNoPlan)
+	}
 	out, err := p.Preview(ctx, plan, c.Params("kind"), mapper.ValueToEntity(c.Query("value")))
 	if err != nil {
 		return failed(c, err)

@@ -83,6 +83,7 @@
               <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
               <template v-else>There are too many tasks to count how many that is now.</template>
             </p>
+            <p v-if="plans.length">This is for organizations without a plan, and those whose plan says Default.</p>
             <p class="mt-3">Change it until then, and nothing is lost. A deleted task cannot be brought back.</p>
           </div>
         </DeleteModal>

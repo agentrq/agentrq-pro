@@ -127,6 +127,17 @@ describe('the Limits page', () => {
     expect(one('limits-none').textContent).toContain('for every organization whose plan has no number of its own: Machines.')
     await click(button('Allow none'))
     expect(cells()[1]).toEqual(['Free 1', 'Pro Unlimited'])
+    // Who has a number of their own is not the default's.
+    await type('days', '30')
+    await save()
+    expect(one('limits-deletes').textContent).toContain('This is for organizations without a plan, and those whose plan says Default.')
+  })
+
+  it('says one day of a plan that keeps for one', async () => {
+    kinds = [...KINDS, days]
+    plans = [{ id: 1, name: 'Free', agentsIncluded: 0, limits: [{ kind: 'days', value: '1' }] }]
+    await open()
+    expect(all('limit-row').at(-1).querySelector('[data-test=plan-limit] dd').textContent).toBe('1 day')
   })
 
   it('saves only what changed, in one request: a number is set, an emptied field is no limit', async () => {
