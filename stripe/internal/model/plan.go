@@ -60,11 +60,13 @@ const (
 // the place of stays, as who bought at it goes on paying it.
 type Price struct {
 	// ID is Stripe's.
-	ID        string    `gorm:"type:varchar(255);primaryKey"`
-	CreatedAt time.Time `gorm:"not null"`
-	PlanID    int16     `gorm:"not null;index:idx_addon_stripe_prices_plan_id"`
-	Item      Item      `gorm:"not null"`
-	Period    Period    `gorm:"not null"`
+	ID string `gorm:"type:varchar(255);primaryKey"`
+	// StripeAccount is the account in Stripe, sandbox or live, that has it.
+	StripeAccount string    `gorm:"type:varchar(255);not null"`
+	CreatedAt     time.Time `gorm:"not null"`
+	PlanID        int16     `gorm:"not null;index:idx_addon_stripe_prices_plan_id"`
+	Item          Item      `gorm:"not null"`
+	Period        Period    `gorm:"not null"`
 	// Amount is in cents.
 	Amount int64 `gorm:"not null"`
 }

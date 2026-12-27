@@ -14,6 +14,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 
    | Variable | What it is |
    |---|---|
+   | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
    | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. |
 
@@ -34,5 +35,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
+
+**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are.
 
 Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.

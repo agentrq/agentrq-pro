@@ -15,6 +15,8 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Price{}}, accountidtest.Columns{
 		Others: map[string]string{
 			"addon_stripe_subscriptions.organization_id": "an organization",
+			"addon_stripe_subscriptions.stripe_account":  "Stripe's",
+			"addon_stripe_prices.stripe_account":         "Stripe's",
 			"addon_stripe_subscriptions.customer_id":     "Stripe's",
 			"addon_stripe_subscriptions.subscription_id": "Stripe's",
 			"addon_stripe_subscriptions.seats":           "a number of people",

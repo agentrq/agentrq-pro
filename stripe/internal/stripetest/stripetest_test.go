@@ -42,13 +42,17 @@ func TestStripe(t *testing.T) {
 	if _, body := get(path, Key); !strings.Contains(body, "price_foreign") || strings.Contains(body, SeatPrice) {
 		t.Errorf("another's: %s", body)
 	}
+	s.Hold("cus_1", Subscription{ID: "sub_3"}, Subscription{ID: "sub_2"}, Subscription{ID: "sub_1"})
+	if _, body := get(path+"&limit=1&starting_after=sub_3", Key); !strings.Contains(body, "sub_2") || strings.Contains(body, "sub_1") || strings.Contains(body, "sub_3") || !strings.Contains(body, `"has_more":true`) {
+		t.Errorf("a page: %s", body)
+	}
 	for _, wrong := range []struct{ path, key string }{{path, "sk_test_other"}, {"/v1/prices?status=all&customer=cus_1", Key}, {"/v1/subscriptions?customer=cus_1", Key}} {
 		if status, _ := get(wrong.path, wrong.key); status != http.StatusBadRequest {
 			t.Errorf("%v: %d", wrong, status)
 		}
 	}
 	s.Fail(http.StatusBadGateway)
-	if status, _ := get(path, Key); status != http.StatusBadGateway || s.Asked() != 8 {
+	if status, _ := get(path, Key); status != http.StatusBadGateway || s.Asked() != 9 {
 		t.Errorf("failing: %d, asked %d times", status, s.Asked())
 	}
 	if body, signature := Changed("cus_1"); !strings.Contains(string(body), "cus_1") || signature == "" {

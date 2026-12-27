@@ -6,6 +6,7 @@ package controller
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,31 +15,70 @@ import (
 
 func TestCounts(t *testing.T) {
 	const none, trial, active, pastDue, unpaid, ended, unknown = entity.StatusNone, entity.StatusTrial, entity.StatusActive, entity.StatusPastDue, entity.StatusUnpaid, entity.StatusEnded, entity.StatusUnknown
+	prices := map[string]entity.Price{"seat": {ID: "seat", PlanID: 2, Item: entity.ItemSeat}}
+	type held struct {
+		status entity.Status
+		ours   bool
+	}
 	for name, tc := range map[string]struct {
 		// The newest first; want is the place of the one that counts, -1 for none.
-		held []entity.Status
+		held []held
 		want int
 	}{
-		"nothing":                             {nil, -1},
-		"a first payment that never came":     {[]entity.Status{none}, -1},
-		"it ended":                            {[]entity.Status{none, ended}, 1},
-		"the newest of two that ended":        {[]entity.Status{ended, ended}, 0},
-		"one that runs beside one that ended": {[]entity.Status{none, ended, active}, 2},
-		"a trial beside one that ended":       {[]entity.Status{ended, trial}, 1},
-		"unpaid beside one that ended":        {[]entity.Status{ended, unpaid}, 1},
-		"tried again beside an unpaid one":    {[]entity.Status{unpaid, pastDue}, 1},
-		"something new beside one that ended": {[]entity.Status{ended, unknown}, 1},
+		"nothing":                                       {nil, -1},
+		"a first payment that never came":               {[]held{{none, true}}, -1},
+		"it ended":                                      {[]held{{none, true}, {ended, true}}, 1},
+		"the newest of two that ended":                  {[]held{{ended, true}, {ended, true}}, 0},
+		"one that runs beside one that ended":           {[]held{{none, true}, {ended, true}, {active, true}}, 2},
+		"a trial beside one that ended":                 {[]held{{ended, true}, {trial, true}}, 1},
+		"unpaid beside one that ended":                  {[]held{{ended, true}, {unpaid, true}}, 1},
+		"tried again beside an unpaid one":              {[]held{{unpaid, true}, {pastDue, true}}, 1},
+		"something new beside one that ended":           {[]held{{ended, true}, {unknown, true}}, 1},
+		"ours beside a newer one of another's":          {[]held{{active, false}, {active, true}}, 1},
+		"ours ended, beside another's that ended later": {[]held{{ended, false}, {ended, true}}, 1},
+		// That is no clear answer, so it closes nobody.
+		"ours ended, beside one that runs at another's price": {[]held{{active, false}, {ended, true}}, 0},
 	} {
 		bought := make([]entity.Bought, len(tc.held))
-		for i, s := range tc.held {
-			bought[i] = entity.Bought{ID: string(rune('a' + i)), Status: s}
+		for i, h := range tc.held {
+			price := "else"
+			if h.ours {
+				price = "seat"
+			}
+			bought[i] = entity.Bought{ID: string(rune('a' + i)), Status: h.status, Items: []entity.Paid{{PriceID: price, Quantity: 1}}}
 		}
 		want := ""
 		if tc.want >= 0 {
 			want = bought[tc.want].ID
 		}
-		if got := counts(bought); got.ID != want {
+		if got := counts(bought, prices); got.ID != want {
 			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := priceIDs([]entity.Bought{{Items: []entity.Paid{{PriceID: "b"}, {PriceID: "a"}}}, {Items: []entity.Paid{{PriceID: "b"}}}}); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("prices %v", got)
+	}
+}
+
+// What an admin decided after a subscription was over stands, until another
+// one comes, or that one runs again.
+func TestAnAdminsAnswerStands(t *testing.T) {
+	at := time.Unix(9, 0)
+	prices := map[string]entity.Price{"seat": {ID: "seat", PlanID: 2, Item: entity.ItemSeat}}
+	for _, decided := range []entity.Status{entity.StatusFree, entity.StatusFreeEnded} {
+		s := entity.Subscription{SubscriptionID: "old", Status: decided, PlanID: entity.PlanFree}
+		for _, tc := range []struct {
+			id     string
+			status entity.Status
+			stands bool
+		}{
+			{"old", entity.StatusEnded, true}, {"old", entity.StatusUnpaid, true}, {"old", entity.StatusActive, false},
+			{"new", entity.StatusEnded, false}, {"new", entity.StatusTrial, false},
+		} {
+			got, err := apply(s, []entity.Bought{{ID: tc.id, Status: tc.status, EndedAt: at, Items: []entity.Paid{{PriceID: "seat", Quantity: 1}}}}, prices, at)
+			if want := map[bool]entity.Status{true: decided, false: tc.status}[tc.stands]; err != nil || got.Status != want || got.SyncedAt != at {
+				t.Errorf("%d, then the %s one at %d: %+v, %v", decided, tc.id, tc.status, got, err)
+			}
 		}
 	}
 }

@@ -55,6 +55,8 @@ const (
 	ErrNoKey err = "there is no key"
 	// ErrLiveKey is a live key where only a sandbox's is allowed.
 	ErrLiveKey err = "it is a live key, which charges real money"
+	// ErrNoAccount is no id of the account the key is of.
+	ErrNoAccount err = "there is no id of the account"
 	// ErrNotAKey is a text that is no secret key of Stripe's.
 	ErrNotAKey err = "it is not a secret key"
 )

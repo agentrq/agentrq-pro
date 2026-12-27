@@ -192,10 +192,19 @@ func TestReadings(t *testing.T) {
 		r := repo(db)
 		one, two := "cus_1", "cus_2"
 		must(t, db.Create(&[]model.Subscription{
-			{OrganizationID: 1, CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
-			{OrganizationID: 2, CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
+			{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
+			{OrganizationID: 2, StripeAccount: "acct_1", CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
 			{OrganizationID: 3, Status: model.StatusFree}, {OrganizationID: 4, Status: model.StatusFree},
 		}).Error)
+		// One of another account in Stripe is not due here, only counted.
+		if due, err := r.ListDue(ctx, "acct_2", time.Unix(5, 0), 9); err != nil || len(due) != 0 {
+			t.Errorf("due in another account: %+v, %v", due, err)
+		}
+		for account, want := range map[string]int64{"acct_1": 0, "acct_2": 2} {
+			if n, err := r.CountOfOtherAccounts(ctx, account); err != nil || n != want {
+				t.Errorf("of others than %s: %d, %v", account, n, err)
+			}
+		}
 		if row, err := r.GetByCustomer(ctx, "cus_1"); err != nil || row.OrganizationID != 1 {
 			t.Errorf("by customer: %+v, %v", row, err)
 		}
@@ -207,11 +216,11 @@ func TestReadings(t *testing.T) {
 		}
 
 		// Who waits longest comes first, and nobody without a customer.
-		rows, err := r.ListDue(ctx, time.Unix(5, 0), 9)
+		rows, err := r.ListDue(ctx, "acct_1", time.Unix(5, 0), 9)
 		if err != nil || len(rows) != 2 || rows[0].OrganizationID != 2 || rows[1].OrganizationID != 1 {
 			t.Fatalf("due: %+v, %v", rows, err)
 		}
-		if rows, err := r.ListDue(ctx, time.Unix(4, 0), 9); err != nil || len(rows) != 1 {
+		if rows, err := r.ListDue(ctx, "acct_1", time.Unix(4, 0), 9); err != nil || len(rows) != 1 {
 			t.Errorf("due a second before: %+v, %v", rows, err)
 		}
 		first, err := r.SaveNextSync(ctx, rows[0], time.Unix(60, 0))
@@ -258,7 +267,8 @@ func TestAway(t *testing.T) {
 		_, calls["Create"] = r.Create(ctx, rows(1))
 		_, calls["GetByOrganization"] = r.GetByOrganization(ctx, 1)
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
-		_, calls["ListDue"] = r.ListDue(ctx, now, 1)
+		_, calls["CountOfOtherAccounts"] = r.CountOfOtherAccounts(ctx, "acct_1")
+		_, calls["ListDue"] = r.ListDue(ctx, "acct_1", now, 1)
 		_, calls["SaveNextSync"] = r.SaveNextSync(ctx, model.Subscription{}, now)
 		for name, err := range calls {
 			if err == nil || errors.Is(err, ErrNotFound) {

@@ -29,8 +29,13 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
-- **The row of an organization that is gone stays while it has a customer**:
-  Stripe charges on until the subscription is cancelled there.
+- **The row of an organization that is gone stays while it has a customer whose
+  subscription has not ended**: Stripe charges on until it is cancelled there.
+- **What an admin decided stands against a subscription that was over before**
+  (`apply`): Stripe goes on naming the old one at every reading.
+- **A customer and a price are of one Stripe account**, sandbox or live
+  (`stripe_account`). Another account's are never asked for or closed: that a
+  key does not know them says nothing of them.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
   made (`plan.go`). The repository is storage with small steps, the service

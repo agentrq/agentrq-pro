@@ -35,6 +35,9 @@ const (
 // Subscription is what an organization bought, as last read from Stripe.
 type Subscription struct {
 	OrganizationID int64
+	// StripeAccount is the account in Stripe, sandbox or live, that the
+	// customer is of; empty before a checkout.
+	StripeAccount string
 	// CustomerID and SubscriptionID are Stripe's; empty before a checkout.
 	CustomerID     string
 	SubscriptionID string

@@ -28,6 +28,7 @@ const block = "stripe"
 // The secrets come from the environment alone. They are not in the block, whose
 // settings are stored and shown to the admins.
 const (
+	accountEnv       = "AGENTRQ_STRIPE_ACCOUNT_ID"
 	keyEnv           = "AGENTRQ_STRIPE_ACCOUNT_SECRET"
 	webhookSecretEnv = "AGENTRQ_STRIPE_WEBHOOK_SECRET"
 )
@@ -41,6 +42,7 @@ var AddOn = addon.AddOn{
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Price{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Check:      check,
 	Build:      build,
 	License:    "PolyForm Noncommercial License 1.0.0",
 	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
@@ -69,19 +71,32 @@ var (
 // plan. It checks no license itself: any key that covers one covers the other.
 var errAuthnOff = fmt.Errorf("stripe: the Sign-in add-on does not run, and it has the organizations; turn it on (authn.enabled, or AGENTRQ_AUTHN_ENABLED=true), with a valid license key. Until then nobody needs a plan: %w", addon.ErrDependencyOff)
 
+func load(c addon.Config) (config, error) {
+	var cfg config
+	err := c.Populate(block, &cfg)
+	return cfg, err
+}
+
+// check refuses a block that would stop the next start. A key that cannot be
+// used does not: the server then starts without the add-on.
+func check(c addon.Config) error {
+	_, err := load(c)
+	return err
+}
+
 func build(h addon.Host) (addon.Parts, error) {
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
-	var cfg config
-	if err := h.Config.Populate(block, &cfg); err != nil {
+	cfg, err := load(h.Config)
+	if err != nil {
 		return addon.Parts{}, err
 	}
 	asked, err := service.New(service.Params{
-		Key: os.Getenv(keyEnv), WebhookSecret: os.Getenv(webhookSecretEnv), AllowLive: cfg.AllowLiveKey, URL: stripeURL,
+		Account: os.Getenv(accountEnv), Key: os.Getenv(keyEnv), WebhookSecret: os.Getenv(webhookSecretEnv), AllowLive: cfg.AllowLiveKey, URL: stripeURL,
 	})
 	if err != nil {
-		return addon.Parts{}, fmt.Errorf("stripe: the key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", keyEnv, err, addon.ErrDependencyOff)
+		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now,

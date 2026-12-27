@@ -84,12 +84,13 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// With an organization its row goes, unless Stripe still charges for it.
+// With an organization its row goes, unless Stripe may still charge for it.
 func TestAccountDeleted(t *testing.T) {
 	w := start(t)
 	w.organizations(t, 1)
 	must(t, w.db.Create(&[]model.Subscription{{OrganizationID: 1, Status: model.StatusFree}, {OrganizationID: 2, Status: model.StatusFree}}).Error)
 	w.customer(t, 3, "cus_3", model.StatusActive)
+	w.customer(t, 4, "cus_4", model.StatusEnded)
 	w.repo.fails = "ListWithoutOrganization"
 	if err := AccountDeleted(ctx, w.repo); !errors.Is(err, down) {
 		t.Errorf("no database: %v", err)
@@ -99,7 +100,7 @@ func TestAccountDeleted(t *testing.T) {
 		must(t, AccountDeleted(ctx, w.repo))
 	}
 	rows := w.rows(t)
-	if _, there := rows[2]; there || len(rows) != 2 {
+	if _, there := rows[3]; !there || len(rows) != 2 {
 		t.Errorf("left: %v", rows)
 	}
 }

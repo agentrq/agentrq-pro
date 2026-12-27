@@ -48,9 +48,12 @@ type (
 		// SaveReading writes what was read from Stripe, if nobody saved a
 		// reading since s was read, and is whether it did.
 		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
-		// ListDue are the rows with a customer whose next reading is not after
+		// CountOfOtherAccounts is how many rows have a customer of another
+		// account in Stripe than account.
+		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
+		// ListDue are the rows with a customer of account whose next reading is not after
 		// now, up to most, those that wait longest first.
-		ListDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		ListDue(ctx context.Context, account string, now time.Time, most int) ([]model.Subscription, error)
 		// SaveNextSync moves the next reading of s to next, if nobody moved it
 		// since s was read, and is whether it did.
 		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
@@ -90,8 +93,9 @@ func (r *repository) CreatePlan(ctx context.Context, p model.Plan) (bool, error)
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) ListPrices(ctx context.Context, ids []string) (out []model.Price, _ error) {
-	return out, r.conn(ctx).Where("id IN ?", ids).Find(&out).Error
+func (r *repository) ListPrices(ctx context.Context, ids []string) (out []model.Price, err error) {
+	err = r.conn(ctx).Where("id IN ?", ids).Find(&out).Error
+	return out, err
 }
 
 func withoutRow(db *gorm.DB) *gorm.DB {
@@ -99,19 +103,22 @@ func withoutRow(db *gorm.DB) *gorm.DB {
 		Where("NOT EXISTS (?)", db.Model(&model.Subscription{}).Select("1").Where("addon_stripe_subscriptions.organization_id = o.id"))
 }
 
-func (r *repository) CountOrganizationsWithoutRow(ctx context.Context) (n int64, _ error) {
-	return n, withoutRow(r.conn(ctx)).Count(&n).Error
+func (r *repository) CountOrganizationsWithoutRow(ctx context.Context) (n int64, err error) {
+	err = withoutRow(r.conn(ctx)).Count(&n).Error
+	return n, err
 }
 
-func (r *repository) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) (ids []int64, _ error) {
-	return ids, withoutRow(r.conn(ctx)).Where("o.id > ?", after).Order("o.id").Limit(most).Pluck("o.id", &ids).Error
+func (r *repository) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) (ids []int64, err error) {
+	err = withoutRow(r.conn(ctx)).Where("o.id > ?", after).Order("o.id").Limit(most).Pluck("o.id", &ids).Error
+	return ids, err
 }
 
-func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.Subscription, _ error) {
+func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.Subscription, err error) {
 	db := r.conn(ctx)
-	return out, db.Where("NOT EXISTS (?)",
+	err = db.Where("NOT EXISTS (?)",
 		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
 		Find(&out).Error
+	return out, err
 }
 
 func (r *repository) Create(ctx context.Context, rows []model.Subscription) (int, error) {
@@ -153,9 +160,15 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) ListDue(ctx context.Context, now time.Time, most int) (out []model.Subscription, _ error) {
-	return out, r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL", now.Unix()).
+func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("customer_id IS NOT NULL AND stripe_account <> ?", account).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListDue(ctx context.Context, account string, now time.Time, most int) (out []model.Subscription, err error) {
+	err = r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL AND stripe_account = ?", now.Unix(), account).
 		Order("next_sync_at, organization_id").Limit(most).Find(&out).Error
+	return out, err
 }
 
 func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {

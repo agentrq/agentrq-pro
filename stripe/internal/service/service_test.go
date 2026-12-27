@@ -7,6 +7,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -39,16 +40,22 @@ func TestCheckKey(t *testing.T) {
 	if s, err := New(Params{Key: "sk_live_very_secret"}); s != nil || err != ErrLiveKey {
 		t.Errorf("a live key: %v, %v", s, err)
 	}
-	// Stripe's own address, which nothing here asks.
-	if s, err := New(Params{Key: "sk_live_1", AllowLive: true}); s == nil || err != nil {
-		t.Errorf("an allowed one: %v, %v", s, err)
+	if s, err := New(Params{Key: "sk_test_1"}); s != nil || err != ErrNoAccount {
+		t.Errorf("no account: %v, %v", s, err)
+	}
+	// Stripe's own address, which nothing here asks. What is of a sandbox is
+	// not of the live mode, also where the two share an id.
+	live, err := New(Params{Account: "acct_1", Key: "sk_live_1", AllowLive: true})
+	sandbox, other := New(Params{Account: "acct_1", Key: "sk_test_1"})
+	if err != nil || other != nil || live.Account() == sandbox.Account() {
+		t.Errorf("an allowed one: %v, %v", err, other)
 	}
 }
 
 func pretend(t *testing.T) (*stripetest.Stripe, Service) {
 	t.Helper()
 	pretended := stripetest.New(t)
-	s, err := New(Params{Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: pretended.URL})
+	s, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: pretended.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +98,21 @@ func TestSubscriptions(t *testing.T) {
 	}
 }
 
-// Of very many, the newest hundred are read, and no more are asked for.
+// All of a customer's are read, over several pages: an old one may be the one
+// that runs. Beyond what is read there is no clear answer.
 func TestVeryManySubscriptions(t *testing.T) {
 	pretended, s := pretend(t)
-	pretended.Hold("cus_1", make([]stripetest.Subscription, most+1)...)
-	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || len(got) != most || pretended.Asked() != 1 {
+	held := make([]stripetest.Subscription, most+1)
+	for i := range held {
+		held[i] = stripetest.Subscription{ID: fmt.Sprint("sub_", i), Status: "canceled"}
+	}
+	pretended.Hold("cus_1", held[:most]...)
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || len(got) != most || got[most-1].ID != held[most-1].ID || pretended.Asked() != most/page {
 		t.Errorf("%d, %v, asked %d times", len(got), err, pretended.Asked())
+	}
+	pretended.Hold("cus_1", held...)
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); !errors.Is(err, ErrNoAnswer) || got != nil {
+		t.Errorf("too many: %d, %v", len(got), err)
 	}
 }
 
@@ -124,7 +140,7 @@ func TestNoAnswer(t *testing.T) {
 	if _, err := s.Subscriptions(stopped, "cus_1"); !errors.Is(err, context.Canceled) {
 		t.Errorf("the server stops: %v", err)
 	}
-	away, err := New(Params{Key: stripetest.Key, URL: "http://127.0.0.1:1"})
+	away, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, URL: "http://127.0.0.1:1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +185,7 @@ func TestCustomer(t *testing.T) {
 		}
 	}
 	// With no secret, nothing can be checked, so nothing is believed.
-	open, err := New(Params{Key: stripetest.Key})
+	open, err := New(Params{Account: stripetest.Account, Key: stripetest.Key})
 	if err != nil {
 		t.Fatal(err)
 	}

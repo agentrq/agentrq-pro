@@ -29,6 +29,9 @@ type Subscription struct {
 	OrganizationID int64     `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt      time.Time `gorm:"not null"`
 	UpdatedAt      time.Time `gorm:"not null"`
+	// StripeAccount is the account in Stripe, sandbox or live, that the
+	// customer is of: another one does not know it.
+	StripeAccount string `gorm:"type:varchar(255);not null"`
 	// CustomerID is Stripe's, kept after the end; null before a checkout.
 	CustomerID     *string `gorm:"type:varchar(255);uniqueIndex:uk_addon_stripe_subscriptions_customer_id"`
 	SubscriptionID string  `gorm:"type:varchar(255);not null"`

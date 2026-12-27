@@ -42,6 +42,7 @@ func start(t *testing.T, config map[string]string, on bool, key string) *servert
 	tested.Build = func(h addon.Host) (addon.Parts, error) {
 		// Here, as the test's server starts with none of the server's own
 		// environment.
+		t.Setenv(accountEnv, stripetest.Account)
 		t.Setenv(keyEnv, key)
 		return AddOn.Build(h)
 	}
@@ -152,6 +153,7 @@ func TestBuildRefuses(t *testing.T) {
 	was := authnBuilt
 	t.Cleanup(func() { authnBuilt = was })
 	const live = "sk_live_very_secret"
+	t.Setenv(accountEnv, stripetest.Account)
 	for name, tc := range map[string]struct {
 		authn bool
 		key   string
@@ -169,6 +171,19 @@ func TestBuildRefuses(t *testing.T) {
 		if !errors.Is(err, addon.ErrDependencyOff) || !strings.Contains(err.Error(), tc.says) || strings.Contains(err.Error(), "very_secret") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	t.Setenv(keyEnv, stripetest.Key)
+	t.Setenv(accountEnv, "")
+	if _, err := build(addon.Host{Config: blocks{block: `{}`}}); !errors.Is(err, addon.ErrDependencyOff) || !strings.Contains(err.Error(), "no id of the account") {
+		t.Errorf("no account: %v", err)
+	}
+	t.Setenv(accountEnv, stripetest.Account)
+	// An admin cannot save what would stop the next start.
+	if err := check(blocks{block: `{"AllowLiveKey":"sandbox only"}`}); err == nil {
+		t.Error("a block that cannot be read is accepted")
+	}
+	if err := check(blocks{block: `{}`}); err != nil {
+		t.Errorf("a good block is refused: %v", err)
 	}
 	authnBuilt = func() bool { return true }
 	if _, err := build(addon.Host{Config: blocks{}}); err == nil || errors.Is(err, addon.ErrDependencyOff) {

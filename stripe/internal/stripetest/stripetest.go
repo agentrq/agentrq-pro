@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +22,10 @@ import (
 
 const (
 	// Key is a sandbox's key, and Secret what its webhooks are signed with.
-	Key    = "sk_test_pretend"
-	Secret = "whsec_pretend"
+	Key = "sk_test_pretend"
+	// Account is the id of its account.
+	Account = "acct_pretend"
+	Secret  = "whsec_pretend"
 	// SeatPrice and AgentPrice are what its subscriptions are paid at.
 	SeatPrice, AgentPrice = "price_seat", "price_agent"
 )
@@ -122,11 +126,19 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	case !there:
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
+	if after := r.URL.Query().Get("starting_after"); after != "" {
+		subs = subs[1+slices.IndexFunc(subs, func(s Subscription) bool { return s.ID == after }):]
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	more := limit > 0 && len(subs) > limit
+	if more {
+		subs = subs[:limit]
+	}
 	list := make([]map[string]any, len(subs))
 	for i, sub := range subs {
 		list[i] = sub.json()
 	}
-	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": false})
+	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": more})
 	return http.StatusOK, body
 }
 

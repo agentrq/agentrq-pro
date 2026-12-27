@@ -132,11 +132,18 @@ func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, e
 	return b.Repository.SaveReading(ctx, s)
 }
 
-func (b *broken) ListDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
+func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
+	if err := b.fail("CountOfOtherAccounts"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountOfOtherAccounts(ctx, account)
+}
+
+func (b *broken) ListDue(ctx context.Context, account string, now time.Time, most int) ([]model.Subscription, error) {
 	if err := b.fail("ListDue"); err != nil {
 		return nil, err
 	}
-	return b.Repository.ListDue(ctx, now, most)
+	return b.Repository.ListDue(ctx, account, now, most)
 }
 
 func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
@@ -166,7 +173,7 @@ func start(t *testing.T) *world {
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
 	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}}
-	asked, err := service.New(service.Params{Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
+	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
 		Repository: w.repo, Service: asked, Now: func() time.Time { return now },
@@ -179,7 +186,7 @@ func start(t *testing.T) *world {
 // where status says.
 func (w *world) customer(t *testing.T, id int64, customer string, status model.Status) {
 	t.Helper()
-	must(t, w.db.Create(&model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, CustomerID: &customer, Status: status}).Error)
+	must(t, w.db.Create(&model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, StripeAccount: stripetest.Account + " sandbox", CustomerID: &customer, Status: status}).Error)
 }
 
 func (w *world) status(t *testing.T, id int64) entity.Status {
@@ -312,6 +319,22 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
+// What this server cannot read is left as it is: a customer of another account
+// in Stripe, and a status that a later release wrote.
+func TestNotReadable(t *testing.T) {
+	w := start(t)
+	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2"} {
+		w.customer(t, id, customer, model.StatusActive)
+		w.stripe.Hold(customer, sub("canceled"))
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 1").Error,
+		w.db.Exec("UPDATE addon_stripe_subscriptions SET status = 99 WHERE organization_id = 2").Error)
+	must(t, w.webhook(t, "cus_1"), w.webhook(t, "cus_2"), w.readDue(ctx))
+	if rows := w.rows(t); rows[1][0] != int16(model.StatusActive) || rows[2][0] != 99 || w.stripe.Asked() != 0 {
+		t.Errorf("now %v, asked %d times", rows, w.stripe.Asked())
+	}
+}
+
 // One that Stripe says nothing of holds up no other; two in a row, and Stripe
 // is taken to be away.
 func TestReadDue(t *testing.T) {
@@ -375,11 +398,13 @@ func TestReadDue(t *testing.T) {
 // A start says how many no admin has decided on, or that it cannot tell, and
 // reads what is due.
 func TestStart(t *testing.T) {
-	for _, fails := range []string{"", "CountOrganizationsWithoutRow"} {
+	for _, fails := range []string{"", "CountOrganizationsWithoutRow", "CountOfOtherAccounts"} {
 		w := start(t)
 		w.repo.fails = fails
 		must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (1, ?, ?, 'Personal', 1)", now, now).Error)
 		w.customer(t, 2, "cus_2", model.StatusFree)
+		w.customer(t, 3, "cus_3", model.StatusFree)
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 3").Error)
 		w.stripe.Hold("cus_2", sub("active"))
 		running, stop := context.WithCancel(ctx)
 		must(t, w.Start(running))

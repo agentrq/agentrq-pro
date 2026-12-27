@@ -6,6 +6,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -26,23 +27,35 @@ var weight = map[entity.Status]int{
 }
 
 // counts is the one of a customer's subscriptions, the newest first, that says
-// where they stand: the newest of those that weigh most. A customer with none
-// has bought nothing.
-func counts(bought []entity.Bought) entity.Bought {
-	best := entity.Bought{Status: entity.StatusNone}
+// where they stand: the newest of those that weigh most, and of two that weigh
+// the same, one at our prices. So another product's never hides ours while it
+// runs. Beside ours that ended it counts, and is no clear answer: it may have
+// been made by hand in Stripe to go on with. A customer with none has bought
+// nothing.
+func counts(bought []entity.Bought, prices map[string]entity.Price) entity.Bought {
+	best, most := entity.Bought{Status: entity.StatusNone}, 1
 	for _, b := range bought {
-		if weight[b.Status] > weight[best.Status] {
-			best = b
+		w := 2 * weight[b.Status]
+		if _, ours := whatFor(b.Items, prices); ours {
+			w++
+		}
+		if w > most {
+			best, most = b, w
 		}
 	}
 	return best
+}
+
+// runs is whether a subscription at status gives its plan.
+func runs(status entity.Status) bool {
+	return status == entity.StatusTrial || status == entity.StatusActive || status == entity.StatusPastDue
 }
 
 // apply is s after Stripe's answer at the time at, prices being those that
 // were made here. ErrNoAnswer when it is not clear, and then nothing is known
 // better than before.
 func apply(s entity.Subscription, bought []entity.Bought, prices map[string]entity.Price, at time.Time) (entity.Subscription, error) {
-	b := counts(bought)
+	b := counts(bought, prices)
 	if b.Status == entity.StatusUnknown {
 		return s, fmt.Errorf("%w: a subscription with a status that this release does not know", entity.ErrNoAnswer)
 	}
@@ -61,6 +74,10 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	has, known := whatFor(b.Items, prices)
 	if !known {
 		s.UnknownPrice = true
+		return s, nil
+	}
+	if byAdmin := s.Status == entity.StatusFree || s.Status == entity.StatusFreeEnded; byAdmin && b.ID == s.SubscriptionID && !runs(b.Status) {
+		// An admin decided after this subscription was over.
 		return s, nil
 	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
@@ -86,11 +103,14 @@ func whatFor(items []entity.Paid, prices map[string]entity.Price) (has entity.Su
 	return has, has.Seats > 0
 }
 
-// priceIDs are the prices that b is paid at.
-func priceIDs(b entity.Bought) []string {
-	out := make([]string, len(b.Items))
-	for i, item := range b.Items {
-		out[i] = item.PriceID
+// priceIDs are the prices that any of bought is paid at.
+func priceIDs(bought []entity.Bought) []string {
+	var out []string
+	for _, b := range bought {
+		for _, item := range b.Items {
+			out = append(out, item.PriceID)
+		}
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }

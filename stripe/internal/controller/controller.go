@@ -102,7 +102,7 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 			return entity.Subscription{}, err
 		}
 		was := mapper.SubscriptionToEntity(row)
-		if was.CustomerID == "" {
+		if !c.readable(was) {
 			return was, nil
 		}
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
@@ -110,7 +110,7 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
 		bought := mapper.BoughtToEntity(subs)
-		prices, err := c.Repository.ListPrices(ctx, priceIDs(counts(bought)))
+		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
 		if err != nil {
 			return was, err
 		}
@@ -138,6 +138,13 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 	return entity.Subscription{}, entity.ErrBusy
 }
 
+// readable is whether Stripe can be asked about s: it has a customer, of the
+// Stripe account that is asked now, and this release knows its status. A later
+// release's row is left to that release.
+func (c *controller) readable(s entity.Subscription) bool {
+	return s.CustomerID != "" && s.StripeAccount == c.Service.Account() && s.Status != entity.StatusUnknown
+}
+
 func (c *controller) Start(ctx context.Context) error {
 	if err := c.firstPlans(ctx); err != nil {
 		return err
@@ -146,6 +153,11 @@ func (c *controller) Start(ctx context.Context) error {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
 	} else if n > 0 {
 		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
+	}
+	if n, err := c.Repository.CountOfOtherAccounts(ctx, c.Service.Account()); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations of another Stripe account could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations subscribed in another Stripe account, or in a sandbox: they cannot be read with this key, and keep the last known state")
 	}
 	go func() {
 		defer close(c.done)
@@ -193,7 +205,7 @@ func wait(ctx context.Context, c <-chan time.Time) bool {
 func (c *controller) readDue(ctx context.Context) error {
 	failed := 0
 	for {
-		rows, err := c.Repository.ListDue(ctx, c.Now(), page)
+		rows, err := c.Repository.ListDue(ctx, c.Service.Account(), c.Now(), page)
 		if err != nil || len(rows) == 0 {
 			return err
 		}

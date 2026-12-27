@@ -22,13 +22,16 @@ const (
 	// patience is how long one request to Stripe may take, and retries how
 	// often it is sent again.
 	patience, retries = 10 * time.Second, 2
-	// most is how many of a customer's subscriptions are read, the newest.
-	most = 100
+	// page is how many subscriptions are read at once. A customer with more
+	// than most is no clear answer.
+	page, most = 100, 1000
 )
 
 type (
 	// Params are what New makes a Service from.
 	Params struct {
+		// Account is the id of the account that Key is of.
+		Account string
 		// Key is the secret key, and WebhookSecret what webhooks are signed
 		// with. Neither is ever part of an error.
 		Key, WebhookSecret string
@@ -40,6 +43,9 @@ type (
 
 	// Service asks Stripe.
 	Service interface {
+		// Account names the account that is asked, and whether it is live: a
+		// customer or a price of one is not known to another.
+		Account() string
 		// Subscriptions are the customer's, the newest first, also those that
 		// ended. ErrNoAnswer when Stripe did not say.
 		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
@@ -50,9 +56,10 @@ type (
 	}
 
 	service struct {
-		client *stripe.Client
-		secret string
-		live   bool
+		client  *stripe.Client
+		account string
+		secret  string
+		live    bool
 	}
 )
 
@@ -77,6 +84,13 @@ func New(p Params) (Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !strings.HasPrefix(p.Account, "acct_") {
+		return nil, ErrNoAccount
+	}
+	account := p.Account + " sandbox"
+	if live {
+		account = p.Account + " live"
+	}
 	config := &stripe.BackendConfig{
 		HTTPClient:        &http.Client{Timeout: patience},
 		MaxNetworkRetries: stripe.Int64(retries),
@@ -88,14 +102,16 @@ func New(p Params) (Service, error) {
 		config.URL = stripe.String(p.URL)
 	}
 	return &service{
-		client: stripe.NewClient(p.Key, stripe.WithBackends(stripe.NewBackendsWithConfig(config))),
-		secret: p.WebhookSecret, live: live,
+		client:  stripe.NewClient(p.Key, stripe.WithBackends(stripe.NewBackendsWithConfig(config))),
+		account: account, secret: p.WebhookSecret, live: live,
 	}, nil
 }
 
+func (s *service) Account() string { return s.account }
+
 func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
-	params.Limit = stripe.Int64(most)
+	params.Limit = stripe.Int64(page)
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if err != nil {
@@ -104,9 +120,10 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 		if sub.Livemode != s.live {
 			return nil, fmt.Errorf("%w: a subscription of the other mode", ErrNoAnswer)
 		}
-		if out = append(out, subscription(sub)); len(out) == most {
-			break
+		if len(out) == most {
+			return nil, fmt.Errorf("%w: a customer with more than %d subscriptions", ErrNoAnswer, most)
 		}
+		out = append(out, subscription(sub))
 	}
 	return out, nil
 }
