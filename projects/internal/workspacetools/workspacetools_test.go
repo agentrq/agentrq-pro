@@ -33,6 +33,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -95,14 +96,14 @@ type wpShares struct {
 	sharesErr, teamsErr, taskErr error
 }
 
-func (s *wpShares) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectrepo.ShareRow, error) {
+func (s *wpShares) ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectmodel.ShareRow, error) {
 	if s.sharesErr != nil {
 		return nil, s.sharesErr
 	}
 	return s.Repository.ListWorkspaceShares(ctx, userID, workspaceID)
 }
 
-func (s *wpShares) ListUserTeams(ctx context.Context, userID int64) ([]projectrepo.TeamRow, error) {
+func (s *wpShares) ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error) {
 	if s.teamsErr != nil {
 		return nil, s.teamsErr
 	}
@@ -228,15 +229,13 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 func (g *wpRig) setCaps(caps project.Caps) {
 	now := func() time.Time { return wpT0 }
 	accounts := peopletest.Users(addon.User{ID: wpAlice, Name: "Alice"}, addon.User{ID: wpBob, Name: "Bob"}, addon.User{ID: wpCarol, Name: "Carol"})
-	g.setParts(TeamParts{
-		Projects: project.New(project.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
-			Limiter: g.limiter, Caps: caps, Users: accounts, Origin: "https://agentrq.example", Now: now}),
-		Issues: issue.New(issue.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
-			Limiter: g.limiter, Users: accounts, Origin: "https://agentrq.example", Now: now,
-			Caps: issue.Caps{MaxIssuesPerProject: caps.MaxIssuesPerProject, MaxWorkspacesPerProject: caps.MaxWorkspacesPerProject,
-				MaxLinksPerIssue: caps.MaxLinksPerIssue}}),
-		Shares: g.shares,
-	})
+	projects := project.New(project.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
+		Limiter: g.limiter, Caps: caps, Users: accounts, Origin: "https://agentrq.example", Now: now})
+	issues := issue.New(issue.Params{Repository: g.repo, NextID: g.ids.NextID, Events: wpEvents{}, Caller: callerOf,
+		Limiter: g.limiter, Users: accounts, Origin: "https://agentrq.example", Now: now,
+		Caps: issue.Caps{MaxIssuesPerProject: caps.MaxIssuesPerProject, MaxWorkspacesPerProject: caps.MaxWorkspacesPerProject,
+			MaxLinksPerIssue: caps.MaxLinksPerIssue}})
+	g.setParts(TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, g.shares)})
 }
 
 // setParts makes the tools, and workspace get's part, on parts.
@@ -900,7 +899,7 @@ func TestWorkspaceIssues_SearchReadsTheWorkspacesProjectsOnce(t *testing.T) {
 	t.Parallel()
 	g := newWorkspaceProjectsRig(t)
 	parts := g.parts
-	parts.Projects = &growingReach{TeamProjects: g.parts.Projects, added: wpLaunch}
+	parts.Workspace = reach.NewWorkspace(&growingReach{TeamProjects: g.parts.Projects, added: wpLaunch}, g.parts.Issues.(reach.WorkspaceIssues), g.shares)
 	g.setParts(parts)
 	wpRefused(t, g.server(wpBackend), "issue", "search", map[string]any{"projectId": wpID(wpLaunch)}, "not found")
 }
@@ -972,4 +971,13 @@ func TestPluginsCopyTheReferences(t *testing.T) {
 	if found != want {
 		t.Errorf("%d of the %d references are copied into the workspace skills", found, want)
 	}
+}
+
+// A project id that is not one is refused by a write too.
+func TestWorkspaceProjects_AProjectIDThatIsNotOne(t *testing.T) {
+	t.Parallel()
+	g := newWorkspaceProjectsRig(t)
+	backend := g.server(wpBackend)
+	wpRefused(t, backend, "project", "update", map[string]any{"projectId": "!", "version": 1}, `projectId "!" is not an id`)
+	wpRefused(t, backend, "issue", "create", map[string]any{"projectId": "!", "title": "x"}, `projectId "!" is not an id`)
 }

@@ -11,13 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/internal/upkeep"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // Hooks are another add-on's part in Teams' own changes, as addon.Hooks are
@@ -143,24 +141,11 @@ func serverHooks() addon.Hooks {
 			return err
 		}
 		addon.AfterCommit(tx, func(ctx context.Context) {
-			accountLeft(ctx, userID, teamentity.AuditTeamLeave, teams.Left)
-			accountLeft(ctx, userID, teamentity.AuditTeamDelete, teams.Ended)
-			if len(teams.Ended) > 0 {
-				wakePurge()
-			}
+			upkeep.AccountLeft(ctx, userID, teams.Left, teams.Ended, wakePurge)
 		})
 		return nil
 	}
 	return h
-}
-
-// accountLeft writes the audit line of each team a deleted account left, or
-// was the last member of.
-func accountLeft(ctx context.Context, userID int64, action audit.Action, teams []int64) {
-	for _, id := range teams {
-		audit.SuccessFromContext(ctx, action).Str("user_id", monoflake.ID(userID).String()).Str("team_id", monoflake.ID(id).String()).
-			Msg("a deleted account left its team")
-	}
 }
 
 // built is whether Teams was built in this start.
