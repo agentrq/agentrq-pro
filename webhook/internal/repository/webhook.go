@@ -72,9 +72,14 @@ func (r *repository) UpdateWebhook(ctx context.Context, id, workspaceID int64, c
 		set["events"] = *ch.Events
 	}
 	if ch.Enabled != nil {
-		// Off by hand is not failing, and on again starts afresh.
-		set["enabled"], set["disabled_reason"], set["failing_since"] = *ch.Enabled, "", nil
+		set["enabled"] = *ch.Enabled
 		q = q.Where("enabled = ?", !*ch.Enabled)
+		if ch.DisabledReason != nil {
+			set["disabled_reason"] = *ch.DisabledReason
+		}
+		if ch.ClearFailingSince {
+			set["failing_since"] = nil
+		}
 	}
 	return r.changed(ctx, id, workspaceID, q.Updates(set))
 }
@@ -119,9 +124,9 @@ func (r *repository) DeleteWebhook(ctx context.Context, id, workspaceID int64) e
 // its failure clock, a failure starts it unless it runs. It runs only while
 // the failures are one stretch: a failure after no attempt since
 // staleBefore starts it again, so failures days apart never add up. A
-// failure turns the webhook off when the clock started before
-// disableBefore, and reports true only to the one update that did.
-func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error) {
+// failure turns the webhook off, for offReason, when the clock started
+// before disableBefore, and reports true only to the one update that did.
+func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time, offReason string) (bool, error) {
 	db := r.conn(ctx)
 	if ok {
 		return false, db.Model(&model.Webhook{}).Where("id = ?", id).Updates(map[string]any{
@@ -139,7 +144,7 @@ func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time
 	}
 	res := db.Model(&model.Webhook{}).
 		Where("id = ? AND enabled = ? AND failing_since <= ?", id, true, disableBefore).
-		Updates(map[string]any{"enabled": false, "disabled_reason": "failing"})
+		Updates(map[string]any{"enabled": false, "disabled_reason": offReason})
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -186,12 +191,22 @@ func (r *repository) DeleteWebhookDeliveriesBefore(ctx context.Context, before t
 	return r.conn(ctx).Where("created_at < ?", before).Delete(&model.WebhookDelivery{}).Error
 }
 
+// HasWebhookDelivery reports whether a delivery is still in a webhook's log.
+func (r *repository) HasWebhookDelivery(ctx context.Context, id int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", id).Count(&n).Error
+	return n > 0, err
+}
+
 // QuietWorkspaces lists the workspaces whose webhooks have all had no
-// delivery since a time, for the sweep to check whether each is gone: one
-// still being retried needs its webhook.
+// delivery since a time, and have none waiting to be sent, however old, for
+// the sweep to check whether each is gone: one still being retried needs its
+// webhook.
 func (r *repository) QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error) {
 	pending := r.conn(ctx).Model(&model.WebhookDelivery{}).Select("1").
-		Where("addon_webhook_webhook_deliveries.webhook_id = addon_webhook_webhooks.id AND addon_webhook_webhook_deliveries.created_at >= ?", quietSince)
+		Where("addon_webhook_webhook_deliveries.webhook_id = addon_webhook_webhooks.id").
+		// A delivery keeps its message until it is done.
+		Where("addon_webhook_webhook_deliveries.created_at >= ? OR length(addon_webhook_webhook_deliveries.payload) > 0", quietSince)
 	var all, busy []int64
 	if err := r.conn(ctx).Model(&model.Webhook{}).Distinct().Pluck("workspace_id", &all).Error; err != nil {
 		return nil, err

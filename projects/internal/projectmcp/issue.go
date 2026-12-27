@@ -6,7 +6,6 @@ package projectmcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -123,35 +122,26 @@ func (s *supervisorTools) issueActions() []addon.ToolAction {
 
 func (s *supervisorTools) searchIssues(ctx context.Context, call addon.ToolCall, args SearchIssuesParams) (string, error) {
 	userID := call.UserID
-	var teamID int64
-	var err error
-	if ref := projectmapper.FromPathToIssueRefEntity(args.Q, userID, 0, true); args.TeamID == "" && ref != nil && ref.Key != "" {
-		teamID, err = s.keyTeam(ctx, userID, ref.Key)
-		if errors.Is(err, projectentity.ErrNotFound) {
-			return string(projectmapper.FromIssuePageEntityToHTTPResponse(projectentity.IssuePage{Issues: []projectentity.Issue{}})), nil
-		}
-	} else {
-		teamID, err = s.teamID(ctx, userID, args.TeamID)
-	}
+	named, err := projectmapper.FromNamedToolIDToID("teamId", args.TeamID)
 	if err != nil {
 		return "", err
+	}
+	var key string
+	if ref := projectmapper.FromPathToIssueRefEntity(args.Q, userID, 0, true); ref != nil {
+		key = ref.Key
+	}
+	teamID, none, err := s.account.SearchTeam(ctx, userID, named, key)
+	if err != nil {
+		return "", err
+	}
+	if none {
+		return string(projectmapper.FromIssuePageEntityToHTTPResponse(projectentity.IssuePage{Issues: []projectentity.Issue{}})), nil
 	}
 	rq := args.IssueFilter.Request(userID, teamID)
 	if rq == nil {
 		return "", teamtools.ErrIssueFilter
 	}
-	// The repository leaves archived projects out unless the search names
-	// one; here it never lists them.
-	if rq.ProjectID != 0 {
-		d, err := s.projects.GetProject(ctx, projectentity.ProjectRef{UserID: userID, TeamID: teamID, ProjectID: rq.ProjectID})
-		if err != nil {
-			return "", teamtools.Err(err)
-		}
-		if err := teamtools.Searchable(d.Project); err != nil {
-			return "", err
-		}
-	}
-	page, err := s.issues.SearchIssues(ctx, *rq)
+	page, err := s.account.SearchIssues(ctx, *rq)
 	return answer(projectmapper.FromIssuePageEntityToHTTPResponse(page), err)
 }
 
@@ -214,7 +204,7 @@ func (s *supervisorTools) issueHistory(ctx context.Context, call addon.ToolCall,
 	}
 	ref.Limit = args.Limit
 	if args.Cursor != "" {
-		if ref.Cursor, err = teamtools.PartID("cursor", args.Cursor); err != nil {
+		if ref.Cursor, err = projectmapper.FromToolIDToID("cursor", args.Cursor); err != nil {
 			return "", err
 		}
 	}
@@ -240,7 +230,7 @@ func (s *supervisorTools) removeIssueLink(ctx context.Context, call addon.ToolCa
 	if err != nil {
 		return "", teamtools.Err(err)
 	}
-	if ref.ID, err = teamtools.PartID("linkId", args.LinkID); err != nil {
+	if ref.ID, err = projectmapper.FromToolIDToID("linkId", args.LinkID); err != nil {
 		return "", err
 	}
 	if err := s.issues.RemoveLink(ctx, ref); err != nil {

@@ -949,13 +949,13 @@ func projectWorkspaceOf(tx *gorm.DB, workspaceID int64) (int64, error) {
 
 // StoreIssueTask puts t, a task AgentRQ is creating in tx as its owner, a
 // member, on a team's issue. AgentRQ holds the task's row, new, so the lock
-// order holds; then, in this order, the team's row (as AddProjectWorkspace
-// takes it, so a member leaving, a share ending or hiding its tasks, or the
+// order holds; then, in this order, the team's row (as putting a workspace on
+// a project takes it, so a member leaving, a share ending or hiding its tasks, or the
 // team going waits for it), the workspace's (an archive waits), the
 // project's (a delete waits) and the workspace's row on the project (taking
-// it off waits). A workspace not on the project yet is put on it, as
-// AddProjectWorkspace puts one: the share with its tasks visible, and the
-// project's cap. Then the issue's row, refused while it has an open task
+// it off waits). A workspace not on the project yet is put on it, as the
+// project controller's putWorkspace puts one: the share with its tasks
+// visible, and the project's cap. Then the issue's row, refused while it has an open task
 // or once it has moved to another project; its owner becomes the assignee
 // when it has none; and the issue follows the task from its first status.
 func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Task, w IssueWork) (IssueWorkResult, error) {
@@ -1036,23 +1036,20 @@ func (t IssueTaskRow) ShownIn() string {
 	return t.WorkspaceName
 }
 
-// mapProjectWorkspace puts a workspace on a project as AddProjectWorkspace
-// does, in the caller's transaction, which holds the team's row and the
-// project's: the share with its tasks visible, then the project's cap (max,
-// 0 for none).
+// mapProjectWorkspace puts a workspace on a project as the project
+// controller's putWorkspace does, in the caller's transaction, which holds the
+// team's row and the project's: the share with its tasks visible, then the
+// project's cap (max, 0 for none). The two change together.
 func mapProjectWorkspace(tx *gorm.DB, pw projectmodel.ProjectWorkspace, max int64) error {
-	var n int64
-	if err := fromShares(tx).
-		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
-		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
-			pw.TeamID, pw.WorkspaceID, pw.UserID, false).
-		Count(&n).Error; err != nil {
+	shared, err := sharedWithTasks(tx, pw.TeamID, pw.WorkspaceID, pw.UserID)
+	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if !shared {
 		return ErrWorkspaceTasksHidden
 	}
 	if max > 0 {
+		var n int64
 		if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("project_id = ?", pw.ProjectID).Count(&n).Error; err != nil {
 			return err
 		}

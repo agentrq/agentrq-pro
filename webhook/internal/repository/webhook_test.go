@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -34,6 +36,48 @@ func webhookRepo(t *testing.T) (*gorm.DB, Repository) {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(func(context.Context) *gorm.DB { return db })
+}
+
+// onEachDatabase runs run on SQLite, and on Postgres, in a database of its
+// own, when AGENTRQ_TEST_POSTGRES_DSN names one.
+func onEachDatabase(t *testing.T, run func(t *testing.T, r Repository)) {
+	t.Run("sqlite", func(t *testing.T) {
+		_, r := webhookRepo(t)
+		run(t, r)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+		}
+		admin, err := columnstest.Open(postgres.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("webhook_repo_%d", time.Now().UnixNano())
+		if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+			if conns, err := admin.DB(); err == nil {
+				_ = conns.Close()
+			}
+		})
+		db, err := columnstest.Open(postgres.Open(dsn+" dbname="+name), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if conns, err := db.DB(); err == nil {
+				_ = conns.Close()
+			}
+		})
+		if err := db.AutoMigrate(&model.Webhook{}, &model.WebhookDelivery{}); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		run(t, New(func(context.Context) *gorm.DB { return db }))
+	})
 }
 
 func testWebhook(id, workspaceID int64) model.Webhook {
@@ -109,7 +153,7 @@ func TestUpdateWebhookKeepsWhatItDoesNotSet(t *testing.T) {
 	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	// Read on, then the server turns it off for failing, then it rotates.
-	if _, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0, t0); err != nil {
+	if _, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0, t0, "failing"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RotateWebhookSecret(ctx, 1, 10, "s", "s2", t0.Add(time.Hour), t0); err != nil {
@@ -130,7 +174,7 @@ func TestUpdateWebhookKeepsWhatItDoesNotSet(t *testing.T) {
 	}
 	// Turning it on clears its failure.
 	on := true
-	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{Enabled: &on, UpdatedAt: t0}); err != nil {
+	if err := r.UpdateWebhook(ctx, 1, 10, model.WebhookChange{Enabled: &on, DisabledReason: new(string), ClearFailingSince: true, UpdatedAt: t0}); err != nil {
 		t.Fatal(err)
 	}
 	w, _ = r.GetWebhook(ctx, 1, 10)
@@ -219,7 +263,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// A first failure starts the clock; a later one keeps it.
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0.Add(-time.Hour), t0.Add(-time.Hour)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t0, false, t0.Add(-time.Hour), t0.Add(-time.Hour), "failing"); err != nil || off {
 		t.Fatalf("first failure = %v, %v", off, err)
 	}
 	w, _ := r.GetWebhookByID(ctx, 1)
@@ -227,7 +271,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 		t.Fatalf("after a failure = %+v", w)
 	}
 	t1 := t0.Add(time.Hour)
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, false, t0.Add(-time.Minute), t0.Add(-time.Minute)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, false, t0.Add(-time.Minute), t0.Add(-time.Minute), "failing"); err != nil || off {
 		t.Fatalf("second failure = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
@@ -236,7 +280,7 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	}
 
 	// A success clears it.
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, true, t1, t1); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t1, true, t1, t1, "failing"); err != nil || off {
 		t.Fatalf("success = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
@@ -247,14 +291,14 @@ func TestRecordWebhookAttempt(t *testing.T) {
 	// A failure whose clock started at or before disableBefore turns it off,
 	// and says so once.
 	t2 := t1.Add(time.Hour)
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t2, false, t2, t1); err != nil || !off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t2, false, t2, t1, "failing"); err != nil || !off {
 		t.Fatalf("failing past the limit = %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
 	if w.Enabled || w.DisabledReason != "failing" {
 		t.Fatalf("not turned off: %+v", w)
 	}
-	if off, err := r.RecordWebhookAttempt(ctx, 1, t2.Add(time.Minute), false, t2.Add(time.Minute), t2); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, t2.Add(time.Minute), false, t2.Add(time.Minute), t2, "failing"); err != nil || off {
 		t.Fatalf("a second disabling failure = %v, %v", off, err)
 	}
 }
@@ -268,7 +312,7 @@ func TestRecordWebhookAttemptRestartsAStaleClock(t *testing.T) {
 	mon := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	gap := 12 * time.Hour
 	for _, at := range []time.Time{mon, mon.Add(10 * time.Hour)} { // a delivery and its retry
-		if off, err := r.RecordWebhookAttempt(ctx, 1, at, false, at.Add(-24*time.Hour), at.Add(-gap)); err != nil || off {
+		if off, err := r.RecordWebhookAttempt(ctx, 1, at, false, at.Add(-24*time.Hour), at.Add(-gap), "failing"); err != nil || off {
 			t.Fatalf("failure at %v = %v, %v", at, off, err)
 		}
 	}
@@ -277,7 +321,7 @@ func TestRecordWebhookAttemptRestartsAStaleClock(t *testing.T) {
 		t.Fatalf("a retry within the gap moved the clock: %+v", w.FailingSince)
 	}
 	thu := mon.Add(72 * time.Hour)
-	if off, err := r.RecordWebhookAttempt(ctx, 1, thu, false, thu.Add(-24*time.Hour), thu.Add(-gap)); err != nil || off {
+	if off, err := r.RecordWebhookAttempt(ctx, 1, thu, false, thu.Add(-24*time.Hour), thu.Add(-gap), "failing"); err != nil || off {
 		t.Fatalf("a failure days later turned it off: %v, %v", off, err)
 	}
 	w, _ = r.GetWebhookByID(ctx, 1)
@@ -291,7 +335,7 @@ func TestRecordWebhookAttemptFails(t *testing.T) {
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
 	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
-	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now(), time.Now()); !errors.Is(err, failing) || off {
+	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now(), time.Now(), "failing"); !errors.Is(err, failing) || off {
 		t.Errorf("RecordWebhookAttempt = %v, %v", off, err)
 	}
 }
@@ -363,29 +407,57 @@ func TestDeleteWebhookDeliveriesBefore(t *testing.T) {
 	}
 }
 
-func TestQuietWorkspaces(t *testing.T) {
-	_, r := webhookRepo(t)
-	ctx := context.Background()
-	quiet := time.Now().Add(-24 * time.Hour)
-	if got, err := r.QuietWorkspaces(ctx, quiet); err != nil || len(got) != 0 {
-		t.Fatalf("with no webhooks = %v, %v", got, err)
-	}
-	now := time.Now()
-	for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30)} {
-		_ = r.CreateWebhook(ctx, w)
-	}
-	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		testDelivery(1, 1, 500, now),                    // still being retried: 10 is busy
-		testDelivery(2, 3, 200, now.Add(-25*time.Hour)), // past its retries: 20 is quiet
+func TestHasWebhookDelivery(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx := context.Background()
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 1, 200, time.Now())}); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[int64]bool{1: true, 2: false} {
+			if got, err := r.HasWebhookDelivery(ctx, id); err != nil || got != want {
+				t.Errorf("delivery %d = %v, %v, want %v", id, got, err, want)
+			}
+		}
 	})
-	got, err := r.QuietWorkspaces(ctx, quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, []int64{20, 30}) {
-		t.Errorf("quiet = %v, want [20 30]", got)
-	}
+}
+
+func TestQuietWorkspaces(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx := context.Background()
+		quiet := time.Now().Add(-24 * time.Hour)
+		if got, err := r.QuietWorkspaces(ctx, quiet); err != nil || len(got) != 0 {
+			t.Fatalf("with no webhooks = %v, %v", got, err)
+		}
+		now := time.Now()
+		for _, w := range []model.Webhook{testWebhook(1, 10), testWebhook(2, 10), testWebhook(3, 20), testWebhook(4, 30), testWebhook(5, 40), testWebhook(6, 50)} {
+			if err := r.CreateWebhook(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := now.Add(-25 * time.Hour)
+		waiting := testDelivery(3, 5, 0, old) // still to be sent: 40 is busy
+		waiting.Payload = []byte("{}")
+		done := testDelivery(4, 6, 0, old) // sent, so its message is gone: 50 is quiet
+		done.Payload = []byte("{}")
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
+			waiting, done,
+			testDelivery(1, 1, 500, now), // still being retried: 10 is busy
+			testDelivery(2, 3, 200, old), // past its retries, with no message: 20 is quiet
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetWebhookDeliveryStatus(ctx, done.ID, 200, true); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.QuietWorkspaces(ctx, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, []int64{20, 30, 50}) {
+			t.Errorf("quiet = %v, want [20 30 50]", got)
+		}
+	})
 }
 
 func TestQuietWorkspacesFails(t *testing.T) {

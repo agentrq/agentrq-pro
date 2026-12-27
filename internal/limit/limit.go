@@ -51,7 +51,8 @@ type (
 		// Free is what frees a place, as in "Stop": a refusal says it, with how
 		// many. Empty for a kind that Deletes.
 		Free string
-		// Else is another way out, if there is one, as in "leave a team".
+		// Else is another way out, if there is one, as in "leave a team". A
+		// limit of zero has none, so it is not said then.
 		Else string
 		// Note is a sentence for who is refused, on what is counted that they
 		// may not expect; "" for most.
@@ -157,7 +158,7 @@ func refusal(k Kind, places, over int64, hasPlan bool) string {
 		many = strconv.FormatInt(over, 10)
 	}
 	msg += k.Free + " " + many + " first, "
-	if k.Else != "" {
+	if k.Else != "" && places > 0 {
 		msg += k.Else + ", "
 	}
 	if hasPlan {
