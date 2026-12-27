@@ -56,6 +56,9 @@ type Subscription struct {
 	TrialUsed bool
 	// EndedAt is when Stripe ended the subscription; zero while it runs.
 	EndedAt time.Time
+	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
+	// when it ends as somebody cancelled it; zero for never.
+	PaidUntil, EndsAt time.Time
 	// FreeEndsAt is when an admin has the Free plan end; zero for never.
 	FreeEndsAt time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
@@ -76,6 +79,10 @@ type Bought struct {
 	Trial bool
 	// EndedAt is when it ended; zero for one that has not.
 	EndedAt time.Time
+	// PaidUntil and EndsAt are as a Subscription has them.
+	PaidUntil, EndsAt time.Time
+	// Over is whether it can never run again.
+	Over bool
 }
 
 // Paid is a price that is paid, and how often.
@@ -104,6 +111,17 @@ const (
 	ErrNoAnswer err = "no clear answer from Stripe"
 	// ErrBusy is a subscription that others keep saving.
 	ErrBusy err = "the subscription is being read by others"
+	// ErrNotAdmin is somebody who may not buy for the organization.
+	ErrNotAdmin err = "Only an admin of the organization can see and change its plan."
+	// ErrUndecided is an organization no admin has decided on: it needs no
+	// plan yet.
+	ErrUndecided err = "This organization needs no plan yet."
+	// ErrHasPlan is one that subscribed already.
+	ErrHasPlan err = "This organization already has a subscription. Reload to see it."
+	// ErrNotOffered is a plan, or a period of it, that nobody can buy now.
+	ErrNotOffered err = "This plan is not on sale any more. Reload to see the plans."
+	// ErrNoCustomer is an organization that never bought anything.
+	ErrNoCustomer err = "There is no card and no invoice yet."
 	// ErrRefused is Stripe refusing the key, or its right to do a thing.
 	ErrRefused err = "Stripe refused the key: it needs write access to Products and Prices. Nothing was saved."
 	// ErrNotSaved is a plan that Stripe gave no clear answer for.

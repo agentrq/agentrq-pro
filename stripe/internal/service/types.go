@@ -32,6 +32,11 @@ type Subscription struct {
 	Trial bool
 	// EndedAt is when it ended; zero where Stripe names no time.
 	EndedAt time.Time
+	// Over is whether it can never run again.
+	Over bool
+	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
+	// when it ends because somebody cancelled it; zero for never.
+	PaidUntil, EndsAt time.Time
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that
@@ -58,6 +63,29 @@ type Price struct {
 	// Amount is in cents of a US dollar.
 	Amount int64
 }
+
+// Customer is an organization, as Stripe is told of it.
+type Customer struct {
+	OrganizationID int64
+	// Email is where Stripe sends receipts.
+	Email string
+}
+
+// Checkout is what is bought on a page of Stripe's.
+type Checkout struct {
+	CustomerID string
+	Items      []Item
+	// TrialDays is how long nothing is paid; 0 for no trial.
+	TrialDays int
+	// Managed is whether Stripe is the seller, with Managed Payments.
+	Managed bool
+	// DoneURL is where they come back to after it, and BackURL without it.
+	DoneURL, BackURL string
+	ExpiresAt        time.Time
+}
+
+// CheckoutPage is a page of Stripe's to subscribe on.
+type CheckoutPage struct{ ID, URL string }
 
 type err string
 

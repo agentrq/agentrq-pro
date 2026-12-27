@@ -223,6 +223,27 @@ func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, e
 	return b.Repository.SaveReading(ctx, s)
 }
 
+func (b *broken) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {
+	if err := b.fail("SaveCustomer"); err != nil {
+		return false, err
+	}
+	return b.Repository.SaveCustomer(ctx, s)
+}
+
+func (b *broken) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
+	if err := b.fail("IsAdmin"); err != nil {
+		return false, err
+	}
+	return b.Repository.IsAdmin(ctx, organizationID, userID)
+}
+
+func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("CountPeople"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountPeople(ctx, organizationID)
+}
+
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
 	if err := b.fail("CountOfOtherAccounts"); err != nil {
 		return 0, err
@@ -267,7 +288,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
-		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text,
+		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
 	}).(*controller)
 	return w
@@ -493,6 +514,7 @@ func TestStart(t *testing.T) {
 		w := start(t)
 		w.repo.fails = fails
 		must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (1, ?, ?, 'Personal', 1)", now, now).Error)
+		w.organizations(t, 2, 3)
 		w.customer(t, 2, "cus_2", model.StatusFree)
 		w.customer(t, 3, "cus_3", model.StatusFree)
 		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 3").Error)
@@ -528,6 +550,8 @@ func TestStartWithoutPlans(t *testing.T) {
 func TestRun(t *testing.T) {
 	w := start(t)
 	w.repo.fails = "ListDue"
+	w.organizations(t, 2)
+	w.customer(t, 1, "cus_1", model.StatusActive) // deleted, and Stripe does not know it
 	w.Every = time.Millisecond
 	running, stop := context.WithCancel(ctx)
 	var rounds atomic.Int32

@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -32,6 +33,8 @@ type Params struct {
 	Controller controller.Controller
 	// Request is the context a request runs in, as addon.Host has it.
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
+	// Identity is who is signed in, as addon.Host has it.
+	Identity func(c fiber.Ctx) addon.Identity
 }
 
 // Public registers the routes that nobody signs in for. A webhook proves by

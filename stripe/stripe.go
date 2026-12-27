@@ -39,7 +39,7 @@ const (
 var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\n"),
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
@@ -59,6 +59,8 @@ func init() { addon.Register(AddOn) }
 type config struct {
 	// AllowLiveKey allows a key that charges real money.
 	AllowLiveKey bool `yaml:"allowLiveKey"`
+	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
+	ManagedPayments bool `yaml:"managedPayments"`
 }
 
 // These are what a test replaces: whether the sign-in add-on was built in this
@@ -101,14 +103,16 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
 	}
 	c := controller.New(controller.Params{
-		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID,
+		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
 		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
 	authn.OnNewOrganization(organizationMade)
+	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
 	return addon.Parts{
-		AdminRoutes: handler.Admin(handler.Params{Controller: c, Request: h.Request}),
+		Routes:      handler.Billing(routes),
+		AdminRoutes: handler.Admin(routes),
 		Start:       c.Start,
 		Stop:        c.Stop,
 	}, nil

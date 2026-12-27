@@ -60,6 +60,19 @@ type (
 		// Price is Stripe's id of p. It is made if it is not there; the same p
 		// is the same price, however often and whenever it is asked for.
 		Price(ctx context.Context, p Price) (string, error)
+		// CreateCustomer makes one, and is Stripe's id of it.
+		CreateCustomer(ctx context.Context, c Customer) (string, error)
+		// CreateCheckout makes a page of Stripe's to subscribe on.
+		CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error)
+		// EndCheckouts has nobody pay on the customer's pages any more that
+		// were made before the page before, or on any with "". One that is
+		// paid already is in Subscriptions from then on.
+		EndCheckouts(ctx context.Context, customerID, before string) error
+		// Cancel ends a subscription at once, and pays nothing back.
+		Cancel(ctx context.Context, subscriptionID string) error
+		// Portal is the address of Stripe's page for the customer's card,
+		// invoices and cancelling.
+		Portal(ctx context.Context, customerID, returnURL string) (string, error)
 	}
 
 	service struct {
@@ -148,18 +161,24 @@ var statuses = map[stripe.SubscriptionStatus]Status{
 }
 
 func subscription(sub *stripe.Subscription) Subscription {
-	out := Subscription{ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0}
-	if sub.EndedAt > 0 {
-		out.EndedAt = time.Unix(sub.EndedAt, 0).UTC()
+	out := Subscription{
+		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, EndedAt: unix(sub.EndedAt),
+		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
+		EndsAt: unix(sub.CancelAt),
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
 			paid := Item{Quantity: item.Quantity}
+			// They all end together: one subscription is by the month or year.
+			out.PaidUntil = unix(item.CurrentPeriodEnd)
 			if item.Price != nil {
 				paid.PriceID = item.Price.ID
 			}
 			out.Items = append(out.Items, paid)
 		}
+	}
+	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
+		out.EndsAt = out.PaidUntil
 	}
 	return out
 }

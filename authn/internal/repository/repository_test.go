@@ -733,6 +733,12 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		if len(ids) != 1 || ids[0] != p.Organization.ID {
 			t.Errorf("the organizations are %v", ids)
 		}
+		s.must(s.db.Create(&model.Member{ID: 9, OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember}).Error)
+		var admins []model.Member
+		s.must(Admins(s.db).Scan(&admins).Error)
+		if len(admins) != 1 || admins[0] != (model.Member{OrganizationID: p.Organization.ID, UserID: 7}) {
+			t.Errorf("the admins are %+v", admins)
+		}
 	})
 }
 

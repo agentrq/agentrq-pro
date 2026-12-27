@@ -91,7 +91,7 @@ func TestProductsAndPrices(t *testing.T) {
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 200, "price_1"},
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 400, "pretend_refusal"},
 		{"/v1/prices", "product=p2&lookup_key=l&unit_amount=5", 400, "pretend_refusal"},
-		{"/v1/customers", "", 400, "not_pretended"},
+		{"/v1/refunds", "", 400, "not_pretended"},
 	} {
 		if tc.form == "name=Pro" {
 			// The first is done, with its answer lost: here nothing was there to change.
@@ -123,5 +123,73 @@ func TestProductsAndPrices(t *testing.T) {
 		if _, body := send("GET", "/v1/prices?lookup_keys[0]="+key, ""); !strings.Contains(body, want) {
 			t.Errorf("by the key %s: %s", key, body)
 		}
+	}
+}
+
+func TestCheckouts(t *testing.T) {
+	s := New(t)
+	send := func(method, path, form string) (int, string) {
+		t.Helper()
+		rq, _ := http.NewRequest(method, s.URL+path, strings.NewReader(form))
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	const session = "customer=cus_new_1&mode=subscription&payment_method_collection=always&line_items[0][price]=price_1&line_items[0][quantity]=2"
+	for i, tc := range []struct {
+		method, path, form string
+		status             int
+		says               string
+	}{
+		{"POST", "/v1/checkout/sessions", session, 400, "resource_missing"},
+		{"POST", "/v1/customers", "email=ada", 200, "cus_new_1"},
+		{"POST", "/v1/checkout/sessions", session, 200, "cs_1"},
+		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=7", 200, "cs_2"},
+		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=0", 400, "parameter_invalid_integer"},
+		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `[{"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
+		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
+		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 400, "not_open"},
+		{"POST", "/v1/billing_portal/configurations", "metadata[agentrq_portal]=1", 200, "bpc_1"},
+		{"POST", "/v1/billing_portal/sessions", "customer=cus_1", 200, "https://billing.example/2"},
+		{"GET", "/v1/billing_portal/configurations?active=true", "", 200, `"agentrq_portal":"1"`},
+		{"DELETE", "/v1/subscriptions/sub_1", "", 404, "resource_missing"},
+	} {
+		if status, body := send(tc.method, tc.path, tc.form); status != tc.status || !strings.Contains(strings.ReplaceAll(body, `"id":"cs_1","object":"checkout.session"`, `"id":"cs_1"`), tc.says) {
+			t.Errorf("%d %s: %d %s", i, tc.path, status, body)
+		}
+	}
+	if !s.Pay("cs_1") || !s.Pay("cs_2") || s.Pay("cs_3") || s.Pay("cs_9") {
+		t.Errorf("paid: %+v", s.Checkouts())
+	}
+	held := s.Held("cus_new_1")
+	if len(held) != 2 || held[0].Status != "trialing" || !held[0].Trial || held[1].Status != "active" || held[1].Seats != 2 || held[1].Price != "price_1" {
+		t.Fatalf("%+v", held)
+	}
+	s.Stubborn(true)
+	if status, _ := send("DELETE", "/v1/subscriptions/sub_of_cs_1", ""); status != 200 || s.Held("cus_new_1")[1].Status != "active" {
+		t.Errorf("a stubborn one: %d", status)
+	}
+	s.Stubborn(false)
+	if status, _ := send("DELETE", "/v1/subscriptions/sub_of_cs_1", ""); status != 200 || s.Held("cus_new_1")[1].Status != "canceled" {
+		t.Errorf("cancelled: %d", status)
+	}
+	if made := s.Checkouts(); len(made) != 3 || made[2].Status != "expired" {
+		t.Errorf("%+v", made)
+	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Price: "price_1", Agents: 4})
+	if _, body := send("GET", "/v1/subscriptions?status=all&customer=cus_1", ""); !strings.Contains(body, `"price_1"`) || !strings.Contains(body, `"quantity":4`) {
+		t.Errorf("with agents: %s", body)
+	}
+	if len(s.Customers()) != 1 || len(s.Portals()) != 2 {
+		t.Errorf("%v, %v", s.Customers(), s.Portals())
 	}
 }

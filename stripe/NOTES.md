@@ -45,8 +45,18 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
-- **The row of an organization that is gone stays while it has a customer whose
-  subscription has not ended**: Stripe charges on until it is cancelled there.
+- **The row of an organization that is gone stays while it has a customer**, also
+  one that bought nothing: a page of Stripe's may still be open. `endGone` ends
+  the open pages first and the subscriptions after, and deletes the row only
+  once Stripe shows that nothing is left.
+- **The address of a checkout is given out last**, after the older pages are
+  ended and the subscriptions read again (`Checkout`). In another order two tabs
+  can buy two subscriptions, or somebody pays for an account just deleted.
+  Whatever fails before that needs no undoing: nobody knows the address.
+- **Never write the address of a checkout or of the portal to the log**: whoever
+  has it can pay, or cancel.
+- **The portal cannot change people, agents or the plan**: Stripe knows none of
+  their rules. A change of what it allows needs a new `portalVersion`.
 - **What an admin decided stands against a subscription that was over before**
   (`apply`): Stripe goes on naming the old one at every reading.
 - **A customer and a price are of one Stripe account**, sandbox or live
@@ -54,7 +64,8 @@
   key does not know them says nothing of them.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
-  made (`plan.go`), and what an admin may save (`plans.go`). The repository is storage with small steps, the service
+  made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
+  (`billing.go`). The repository is storage with small steps, the service
   only asks Stripe, and the mapper only maps.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes

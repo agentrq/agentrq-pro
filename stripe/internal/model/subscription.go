@@ -47,6 +47,10 @@ type Subscription struct {
 	ExtraAgents  int64 `gorm:"not null"`
 	TrialUsed    bool  `gorm:"not null"`
 	EndedAt      *time.Time
+	// PaidUntil is when the next payment is due, or the trial ends, and
+	// EndsAt when a cancelled one ends.
+	PaidUntil *time.Time
+	EndsAt    *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
 	SyncedAt   *time.Time

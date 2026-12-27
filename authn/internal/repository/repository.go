@@ -66,6 +66,11 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
 }
 
+// Admins selects the admins among them: organization_id and user_id.
+func Admins(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Member{}).Select("organization_id", "user_id").Where("role = ?", model.RoleAdmin)
+}
+
 // HoldPersonal holds the account's Personal organization until tx ends, and is
 // whether it has one. The write changes nothing: on Postgres it locks the row,
 // and on SQLite it takes the one writer's lock.

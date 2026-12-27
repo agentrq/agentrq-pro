@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** So far it reads subscriptions and keeps the plans, over the admins' API and without a page. Nobody can subscribe yet, no organization is closed, and Stripe's webhooks have no address on the server.
+**It is not finished.** So far it works through the API only: an admin of the server makes the plans, and an admin of an organization subscribes. There is no page yet, no organization is closed, and Stripe's webhooks have no address on the server.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 
@@ -15,7 +15,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    | Variable | What it is |
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
-   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs to read Subscriptions, and to write Products and Prices. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions and the Customer portal. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
@@ -24,6 +24,8 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 **Without Sign-in or without a usable key it does not run,** and nobody needs a plan. The server's log and the admin config page say why, without a word of the key.
 
 **A live key is refused**, as it charges real money, unless **allowLiveKey** is on in the block.
+
+**Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself.
 
 ## Who has which plan
 
@@ -51,8 +53,18 @@ An admin makes the plans here, and the add-on makes them in Stripe, never the ot
 
 Every change is in the audit log, with what it was before.
 
+## Subscribing
+
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.
+
+- **The trial** is as long as the plan says, and once for each organization. Stripe asks for a card at its start and charges it at its end.
+- **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.
+- **Every person in the organization is paid for.**
+- **The card, the invoices and cancelling** are on Stripe's customer portal. Whoever cancels keeps the plan until the paid time ends.
+- **When an account is deleted**, its subscription is cancelled at once and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
+
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 
 **Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
 
-Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.
+Turning the add-on off keeps what it knows, and nobody needs a plan while it is off. **Stripe goes on charging**: cancel the subscriptions there first.

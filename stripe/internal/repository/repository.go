@@ -73,6 +73,13 @@ type (
 		// SaveReading writes what was read from Stripe, if nobody saved a
 		// reading since s was read, and is whether it did.
 		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
+		// SaveCustomer writes whom Stripe knows the organization of s as, if
+		// nobody saved the row since s was read, and is whether it did.
+		SaveCustomer(ctx context.Context, s model.Subscription) (bool, error)
+		// IsAdmin is whether a person is an admin of an organization, and
+		// CountPeople how many are in it.
+		IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error)
+		CountPeople(ctx context.Context, organizationID int64) (int64, error)
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
 		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
@@ -244,9 +251,29 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 		UpdateColumns(map[string]any{
 			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
+			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "stripe_account": s.StripeAccount, "customer_id": s.CustomerID, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
+	var n int64
+	err := authn.Admins(r.conn(ctx)).Where("organization_id = ? AND user_id = ?", organizationID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
+	return n, err
 }
 
 func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {

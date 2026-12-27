@@ -1,0 +1,158 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package service
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/stripe/stripe-go/v87"
+)
+
+const (
+	// organizationKey is under which Stripe holds an organization's id.
+	organizationKey = "agentrq_organization"
+	// portalKey marks the portal's configuration that was made here, by what
+	// it allows: another one is made once that changes.
+	portalKey, portalVersion = "agentrq_portal", "1"
+)
+
+func (s *service) CreateCustomer(ctx context.Context, c Customer) (string, error) {
+	made, err := s.client.V1Customers.Create(ctx, &stripe.CustomerCreateParams{
+		Email: stripe.String(c.Email), Metadata: map[string]string{organizationKey: strconv.FormatInt(c.OrganizationID, 10)},
+	})
+	if err != nil {
+		return "", refused(err)
+	}
+	return made.ID, nil
+}
+
+func (s *service) CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error) {
+	params := &stripe.CheckoutSessionCreateParams{
+		Mode: stripe.String(stripe.CheckoutSessionModeSubscription), Customer: stripe.String(c.CustomerID),
+		// Also for a trial: it goes on by itself.
+		PaymentMethodCollection: stripe.String(stripe.CheckoutSessionPaymentMethodCollectionAlways),
+		SuccessURL:              stripe.String(c.DoneURL), CancelURL: stripe.String(c.BackURL), ExpiresAt: stripe.Int64(c.ExpiresAt.Unix()),
+		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{Enabled: stripe.Bool(c.Managed)},
+	}
+	for _, item := range c.Items {
+		params.LineItems = append(params.LineItems, &stripe.CheckoutSessionCreateLineItemParams{Price: stripe.String(item.PriceID), Quantity: stripe.Int64(item.Quantity)})
+	}
+	if c.TrialDays > 0 {
+		params.SubscriptionData = &stripe.CheckoutSessionCreateSubscriptionDataParams{TrialPeriodDays: stripe.Int64(int64(c.TrialDays))}
+	}
+	made, err := s.client.V1CheckoutSessions.Create(ctx, params)
+	if err != nil {
+		return CheckoutPage{}, refused(err)
+	}
+	return CheckoutPage{ID: made.ID, URL: made.URL}, nil
+}
+
+// openCheckouts are the ids of the customer's that can still be paid, the
+// newest first.
+func (s *service) openCheckouts(ctx context.Context, customerID string) (ids []string, _ error) {
+	params := &stripe.CheckoutSessionListParams{Customer: stripe.String(customerID), Status: stripe.String(stripe.CheckoutSessionStatusOpen)}
+	params.Limit = stripe.Int64(page)
+	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return nil, refused(err)
+		}
+		if len(ids) == most {
+			return nil, fmt.Errorf("%w: a customer with more than %d open checkouts", ErrNoAnswer, most)
+		}
+		ids = append(ids, c.ID)
+	}
+	return ids, nil
+}
+
+func (s *service) EndCheckouts(ctx context.Context, customerID, before string) error {
+	for range 2 {
+		open, err := s.openCheckouts(ctx, customerID)
+		if err != nil {
+			return err
+		}
+		if before != "" {
+			// One that is not there was ended by a newer one, which ends
+			// these too.
+			at := slices.Index(open, before)
+			if at < 0 {
+				return nil
+			}
+			open = open[at+1:]
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		for _, id := range open {
+			// One that was paid just now cannot be ended: it is not open
+			// either, which the next look tells.
+			_, _ = s.client.V1CheckoutSessions.Expire(ctx, id, nil)
+		}
+	}
+	return fmt.Errorf("%w: a checkout that stays open", ErrNoAnswer)
+}
+
+func (s *service) Cancel(ctx context.Context, subscriptionID string) error {
+	_, err := s.client.V1Subscriptions.Cancel(ctx, subscriptionID, &stripe.SubscriptionCancelParams{InvoiceNow: stripe.Bool(false), Prorate: stripe.Bool(false)})
+	if is(err, stripe.ErrorCodeResourceMissing) {
+		return nil // it is over
+	}
+	return refused(err)
+}
+
+func (s *service) Portal(ctx context.Context, customerID, returnURL string) (string, error) {
+	configuration, err := s.portalConfiguration(ctx)
+	if err != nil {
+		return "", err
+	}
+	made, err := s.client.V1BillingPortalSessions.Create(ctx, &stripe.BillingPortalSessionCreateParams{
+		Configuration: stripe.String(configuration), Customer: stripe.String(customerID), ReturnURL: stripe.String(returnURL),
+	})
+	if err != nil {
+		return "", refused(err)
+	}
+	return made.URL, nil
+}
+
+// portalConfiguration is the id of the one that was made here: the card, the
+// invoices and cancelling at the end of the period. People, agents and plans
+// are changed in AgentRQ, as Stripe's page knows none of their rules.
+func (s *service) portalConfiguration(ctx context.Context) (string, error) {
+	params := &stripe.BillingPortalConfigurationListParams{Active: stripe.Bool(true)}
+	params.Limit = stripe.Int64(page)
+	for c, err := range s.client.V1BillingPortalConfigurations.List(ctx, params).All(ctx) {
+		if err != nil {
+			return "", refused(err)
+		}
+		if c.Metadata[portalKey] == portalVersion {
+			return c.ID, nil
+		}
+	}
+	made, err := s.client.V1BillingPortalConfigurations.Create(ctx, &stripe.BillingPortalConfigurationCreateParams{
+		Metadata: map[string]string{portalKey: portalVersion},
+		Features: &stripe.BillingPortalConfigurationCreateFeaturesParams{
+			InvoiceHistory:      &stripe.BillingPortalConfigurationCreateFeaturesInvoiceHistoryParams{Enabled: stripe.Bool(true)},
+			PaymentMethodUpdate: &stripe.BillingPortalConfigurationCreateFeaturesPaymentMethodUpdateParams{Enabled: stripe.Bool(true)},
+			SubscriptionCancel: &stripe.BillingPortalConfigurationCreateFeaturesSubscriptionCancelParams{
+				Enabled: stripe.Bool(true), Mode: stripe.String(stripe.BillingPortalConfigurationFeaturesSubscriptionCancelModeAtPeriodEnd),
+			},
+		},
+	})
+	if err != nil {
+		return "", refused(err)
+	}
+	return made.ID, nil
+}
+
+// unix is a time of Stripe's; zero for none.
+func unix(seconds int64) time.Time {
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0).UTC()
+}

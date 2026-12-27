@@ -84,7 +84,8 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// With an organization its row goes, unless Stripe may still charge for it.
+// With an organization its row goes, unless Stripe knows it: what it bought, or
+// is about to buy, is cancelled first.
 func TestAccountDeleted(t *testing.T) {
 	w := start(t)
 	w.organizations(t, 1)
@@ -100,7 +101,7 @@ func TestAccountDeleted(t *testing.T) {
 		must(t, AccountDeleted(ctx, w.repo))
 	}
 	rows := w.rows(t)
-	if _, there := rows[3]; !there || len(rows) != 2 {
+	if len(rows) != 3 || rows[2] != [2]int16{} || rows[3] == [2]int16{} || rows[4] == [2]int16{} {
 		t.Errorf("left: %v", rows)
 	}
 }

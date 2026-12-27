@@ -81,6 +81,7 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		return s, nil
 	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
+	s.PaidUntil, s.EndsAt = b.PaidUntil, b.EndsAt
 	s.PlanID, s.PriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.Seats, has.ExtraAgents
 	return s, nil
 }

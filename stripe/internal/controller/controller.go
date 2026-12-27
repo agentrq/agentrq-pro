@@ -35,6 +35,10 @@ type (
 		Now        func() time.Time
 		// NewID is an id for a product in Stripe that nobody else has.
 		NewID func() string
+		// Origin is the web app's address, where Stripe's pages lead back to.
+		Origin string
+		// Managed is whether Stripe is the seller, with Managed Payments.
+		Managed bool
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -53,6 +57,15 @@ type (
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
+		// Billing is what an organization has and can buy, for an admin of it,
+		// and RefreshBilling the same once Stripe was asked: whoever comes
+		// back from Stripe waits for no webhook.
+		Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		// Checkout is the address of Stripe's page to subscribe on, and
+		// Portal the one for the card, the invoices and cancelling.
+		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
+		Portal(ctx context.Context, who entity.Buyer) (string, error)
 		// Undecided is how many organizations no admin has decided on: they
 		// were there before the add-on was turned on.
 		Undecided(ctx context.Context) (int64, error)
@@ -70,8 +83,10 @@ type (
 		CreatePlan(ctx context.Context, p entity.Plan) error
 		SavePlan(ctx context.Context, p entity.Plan) error
 		DeletePlan(ctx context.Context, id int16) error
-		// Start makes the first plans where there are none yet, then reads
-		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
+		// Start makes the first plans where there are none yet. Then, until ctx
+		// ends, it reads every subscription once a day, and ends what the
+		// organizations that are gone bought. Stop waits for the step in
+		// progress.
 		Start(ctx context.Context) error
 		Stop(ctx context.Context) error
 	}
@@ -106,6 +121,11 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
+	return c.refresh(ctx, organizationID, nightly)
+}
+
+// refresh is Refresh, and has the next reading be after next.
+func (c *controller) refresh(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -132,7 +152,7 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 		if err != nil {
 			return was, err
 		}
-		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(nightly)))
+		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(next)))
 		if err != nil {
 			return was, err
 		}
@@ -197,6 +217,9 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
+		if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] what deleted accounts bought could not be cancelled yet; it is tried again")
+		}
 		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
