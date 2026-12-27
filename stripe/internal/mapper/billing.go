@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -45,28 +46,37 @@ func BillingToView(b entity.Billing) view.Billing {
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
 	}
+	if b.ActiveAgents >= 0 {
+		out.ActiveAgents = &b.ActiveAgents
+	}
 	if b.Plan.ID != entity.PlanNone {
-		plan := offerToView(b.Plan)
+		plan := offerToView(b.Plan, b.Allowed)
 		out.Plan = &plan
 	}
 	if out.SeatAmount, out.AgentAmount = b.SeatAmount, b.AgentAmount; !b.Next.From.IsZero() {
 		out.Next = &view.Next{From: b.Next.From, Period: periodNames[b.NextPeriod], Seats: b.Next.Seats, ExtraAgents: b.Next.ExtraAgents}
 		if b.NextPlan.ID != entity.PlanNone {
-			plan := offerToView(b.NextPlan)
+			plan := offerToView(b.NextPlan, b.Allowed)
 			out.Next.Plan = &plan
 		}
 	}
 	for i, p := range b.Offers {
-		out.Offers[i] = offerToView(p)
+		out.Offers[i] = offerToView(p, b.Allowed)
 	}
 	return out
 }
 
-func offerToView(p entity.Plan) view.Offer {
-	return view.Offer{
+func offerToView(p entity.Plan, allowed map[int16]map[string]int64) view.Offer {
+	out := view.Offer{
 		ID: p.ID, Name: p.Name, Description: p.Description, TrialDays: p.TrialDays, AgentsIncluded: p.AgentsIncluded, AgentsMost: p.AgentsMost,
-		SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear,
+		SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear, Limits: map[string]string{},
 	}
+	for kind, n := range allowed[p.ID] {
+		if out.Limits[kind] = strconv.FormatInt(n, 10); n < 0 {
+			out.Limits[kind] = "unlimited"
+		}
+	}
+	return out
 }
 
 // CustomerToModel are the columns that say whom Stripe knows s as, saved at

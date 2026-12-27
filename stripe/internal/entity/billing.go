@@ -24,6 +24,7 @@ type Order struct {
 
 // Billing is what an organization has and can buy.
 type Billing struct {
+	// Its Seats are all the people of one that is on Free.
 	Subscription
 	// Plan is the plan they have, or had, and Period how often it is paid;
 	// both zero for none.
@@ -40,6 +41,12 @@ type Billing struct {
 	NextPeriod Period
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
+	// Allowed is what each of these plans allows of each kind of limit, by the
+	// plan's id and the kind's key: -1 for all there are. A plan is missing
+	// while nothing is limited.
+	Allowed map[int16]map[string]int64
+	// ActiveAgents is how many of theirs run or start; -1 for not known.
+	ActiveAgents int64
 }
 
 // CanSubscribe is whether an organization that stands so can buy a plan: it

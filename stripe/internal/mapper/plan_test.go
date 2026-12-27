@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -87,5 +88,16 @@ func TestProductAndPrice(t *testing.T) {
 	}
 	if got := PriceToService(price, "agentrq_1"); got != (service.Price{ProductID: "agentrq_1", Yearly: true, Amount: 4}) {
 		t.Errorf("asked for %+v", got)
+	}
+}
+
+func TestPlanToLimit(t *testing.T) {
+	at := time.Unix(9, 0)
+	got := PlanToLimit(big, entity.Subscription{Seats: 2, ExtraAgents: 3, PlanSince: at, UnknownPrice: true}, 4)
+	if got != (limit.Plan{ID: 5, Agents: 10, People: 4, Extra: 3, Since: at, KeepsData: true}) {
+		t.Errorf("%+v", got)
+	}
+	if got := PlanToNamed(big); got != (limit.NamedPlan{ID: 5, Name: "Big", Agents: 10}) {
+		t.Errorf("%+v", got)
 	}
 }

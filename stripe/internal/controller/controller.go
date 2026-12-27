@@ -13,6 +13,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
@@ -39,6 +40,12 @@ type (
 		NewID func() string
 		// Origin is the web app's address, where Stripe's pages lead back to.
 		Origin string
+		// Allowed is what a plan allows of each kind of limit, by its key: -1
+		// for all there are, and nothing at all while nothing is limited.
+		// ActiveAgents is how many agents of a person's run or start, -1 where
+		// nothing counts them.
+		Allowed      func(ctx context.Context, plan int16) (map[string]int64, error)
+		ActiveAgents func(ctx context.Context, userID int64) (int64, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
 		// Every is how often a server looks for readings that are due, and
@@ -53,6 +60,8 @@ type (
 
 	// Controller keeps what the organizations bought as Stripe has it.
 	Controller interface {
+		// LimitedPlans are the plans that limits can be set for.
+		LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error)
 		// Webhook reads the subscription anew that a webhook tells of. The
 		// webhook's own words are not used: they come late, twice and in any
 		// order. ErrForged for one that Stripe did not sign; after any other

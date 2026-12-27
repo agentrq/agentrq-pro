@@ -86,9 +86,12 @@ func TestNew(t *testing.T) {
 	at := time.Unix(9, 0)
 	got := NewToModel([]int64{4, 5}, entity.StatusFree, 1, at)
 	if !reflect.DeepEqual(got, []model.Subscription{
-		{OrganizationID: 4, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1}, {OrganizationID: 5, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1},
+		{OrganizationID: 4, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1, PlanSince: &at}, {OrganizationID: 5, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1, PlanSince: &at},
 	}) {
 		t.Errorf("%+v", got)
+	}
+	if got := NewToModel([]int64{4}, entity.StatusNone, entity.PlanNone, at); got[0].PlanSince != nil {
+		t.Errorf("no plan since %s", got[0].PlanSince)
 	}
 }
 

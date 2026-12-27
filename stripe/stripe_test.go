@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -242,6 +243,12 @@ func TestSubscribing(t *testing.T) {
 		pretend.Pay(made[0].ID)
 		if status, b := call("POST", "/billing/refresh", ""); status != 200 || b["status"] != "trial" || b["period"] != "month" || b["plan"].(map[string]any)["name"] != "Pro" {
 			t.Errorf("%d %v", status, b)
+		}
+		if p, err := limit.PlanOf(s.DB(), ada); err != nil || p.ID != 2 || p.Agents != 10 || p.People != 1 || p.Since.IsZero() || p.KeepsData {
+			t.Errorf("limited as %+v, %v", p, err)
+		}
+		if all, err := limit.AllPlans(t.Context()); err != nil || len(all) != 2 {
+			t.Errorf("%+v, %v", all, err)
 		}
 		if status, b := call("POST", "/billing/checkout", `{"planId":2,"period":"month"}`); status != 409 {
 			t.Errorf("a second one: %d %v", status, b)

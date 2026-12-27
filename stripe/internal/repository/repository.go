@@ -254,7 +254,7 @@ func (r *repository) GetByCustomer(ctx context.Context, customerID string) (mode
 func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
 	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
 		UpdateColumns(map[string]any{
-			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "plan_since": s.PlanSince, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,

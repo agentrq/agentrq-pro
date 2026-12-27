@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -54,6 +55,17 @@ func PlanToEntity(m model.Plan) entity.Plan {
 		Position: m.Position, TrialDays: m.TrialDays, AgentsIncluded: m.AgentsIncluded, AgentsMost: m.AgentsMost,
 		SeatMonth: m.SeatMonth, SeatYear: m.SeatYear, AgentMonth: m.AgentMonth, AgentYear: m.AgentYear, Revision: m.Revision,
 	}
+}
+
+// PlanToLimit is p as the limits see it, for people of an organization that
+// stands as s says.
+func PlanToLimit(p entity.Plan, s entity.Subscription, people int64) limit.Plan {
+	return limit.Plan{ID: p.ID, Agents: p.AgentsIncluded, People: people, Extra: s.ExtraAgents, Since: s.PlanSince, KeepsData: s.UnknownPrice}
+}
+
+// PlanToNamed is p as the limits list it.
+func PlanToNamed(p entity.Plan) limit.NamedPlan {
+	return limit.NamedPlan{ID: p.ID, Name: p.Name, Agents: p.AgentsIncluded}
 }
 
 // PlanCountsToEntity are how many organizations are on each plan, by its id.

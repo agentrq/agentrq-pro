@@ -40,6 +40,8 @@ type Subscription struct {
 	// price for a person that it was bought at.
 	PlanID  int16  `gorm:"not null;index:idx_addon_stripe_subscriptions_plan_id"`
 	PriceID string `gorm:"type:varchar(255);not null"`
+	// PlanSince is from when on they have it; null for none.
+	PlanSince *time.Time
 	// AgentPriceID is the same for an extra agent; '' for none.
 	AgentPriceID string `gorm:"type:varchar(255);not null;default:''"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here: the

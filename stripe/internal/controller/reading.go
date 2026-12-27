@@ -84,6 +84,9 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		// An admin decided after this subscription was over.
 		return s, b, nil
 	}
+	if has.PlanID != s.PlanID || runs(b.Status) != runs(s.Status) {
+		s.PlanSince = at
+	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
 	s.PaidUntil, s.EndsAt, s.PendingUntil, s.Next = b.PaidUntil, b.EndsAt, b.PendingUntil, entity.Next{}
 	if !b.NextFrom.IsZero() {

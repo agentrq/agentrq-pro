@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/handler"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
@@ -91,6 +92,7 @@ func check(c addon.Config) error {
 }
 
 func build(h addon.Host) (addon.Parts, error) {
+	limit.HavePlans(nil)
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
@@ -109,11 +111,16 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
+		Allowed: limit.ValuesOf,
+		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
+			return limit.Count(h.DB(ctx), limit.Agents, userID)
+		},
 		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
 	authn.OnNewOrganization(organizationMade)
+	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
 	return addon.Parts{
 		Routes:      handler.Billing(routes),
@@ -141,6 +148,12 @@ func missingSecret(secret string) string {
 func organizationMade(tx *gorm.DB, id int64) error {
 	ctx, r := repository.In(tx)
 	return controller.OrganizationMade(ctx, r, id, time.Now())
+}
+
+// planOf is the plan whose limits count for what account makes.
+func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
+	ctx, r := repository.In(tx)
+	return controller.PlanOf(ctx, r, account)
 }
 
 // deleted says that an account is gone, to the add-on if it runs.

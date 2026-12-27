@@ -98,7 +98,7 @@ func TestApply(t *testing.T) {
 		// The trial was an earlier one's.
 		got, _, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true, Items: items}), prices, at)
 		if err != nil || got != (entity.Subscription{
-			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: status, PlanID: 2, PriceID: "seat", AgentPriceID: "agent", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
+			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: status, PlanID: 2, PlanSince: at, PriceID: "seat", AgentPriceID: "agent", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
 		}) {
 			t.Errorf("%d: %+v, %v", status, got, err)
 		}
