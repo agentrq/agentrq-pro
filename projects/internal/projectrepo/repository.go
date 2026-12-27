@@ -22,6 +22,8 @@ import (
 
 // Repository is the projects' and issues' store.
 type Repository interface {
+	// Transaction runs steps in one transaction, on a repository of it.
+	Transaction(ctx context.Context, steps func(Repository) error) error
 	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	TaskIssue(ctx context.Context, taskID int64) (int64, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
@@ -38,7 +40,9 @@ type Repository interface {
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
 	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
 	DeleteProject(ctx context.Context, ch ProjectChange) error
-	CreateProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error)
+	LockProject(ctx context.Context, teamID, projectID int64) error
+	CountProjectMilestones(ctx context.Context, projectID int64) (int64, error)
+	AddProjectMilestone(ctx context.Context, m projectmodel.ProjectMilestone) (projectmodel.ProjectMilestone, error)
 	ListProjectMilestones(ctx context.Context, projectID int64) ([]projectmodel.ProjectMilestone, error)
 	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (projectmodel.ProjectMilestone, error)
 	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
@@ -99,4 +103,10 @@ func New(db func(ctx context.Context) *gorm.DB, caller func(ctx context.Context)
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
 	return r.db(ctx).WithContext(ctx)
+}
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		return steps(&repository{db: func(context.Context) *gorm.DB { return tx }, caller: r.caller})
+	})
 }
