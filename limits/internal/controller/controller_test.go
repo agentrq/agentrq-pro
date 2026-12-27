@@ -86,12 +86,12 @@ func TestSave(t *testing.T) {
 	// there.
 	for _, c := range []struct {
 		change entity.Change
-		stored model.Change
+		stored model.Limit
 		there  int64 // the value there before, if any
 		err    error
 	}{
-		{change: entity.Change{Kind: "agents"}, stored: model.Change{Limit: row("agents", 0)}},
-		{change: entity.Change{Kind: "agents", Value: entity.MaxValue, Was: ptr(entity.Unlimited)}, stored: model.Change{Limit: row("agents", 1_000_000), Was: new(int64)}},
+		{change: entity.Change{Kind: "agents"}, stored: row("agents", 0)},
+		{change: entity.Change{Kind: "agents", Value: entity.MaxValue, Was: ptr(entity.Unlimited)}, stored: row("agents", 1_000_000)},
 		{change: entity.Change{Kind: "machines", Value: entity.Unlimited}, there: 7},
 		{change: entity.Change{Kind: "agents", Value: entity.MaxValue + 1}, err: ErrValue},
 		{change: entity.Change{Kind: "agents", Value: entity.Unknown}, err: ErrValue},
@@ -99,7 +99,7 @@ func TestSave(t *testing.T) {
 		{change: entity.Change{Kind: "agents", Value: entity.Default}, err: ErrDefault},
 		{change: entity.Change{Kind: "nothing", Value: 3}, err: ErrNoKind},
 		{change: entity.Change{Kind: "data"}, err: ErrLeast},
-		{change: entity.Change{Kind: "data", Value: 1}, stored: model.Change{Limit: row("data", 1)}},
+		{change: entity.Change{Kind: "data", Value: 1}, stored: row("data", 1)},
 		{change: entity.Change{Kind: "data", Value: entity.Unlimited}, there: 7},
 	} {
 		f, before := &fake{}, "unlimited"
@@ -121,8 +121,8 @@ func TestSave(t *testing.T) {
 			if !slices.Equal(f.deleted, []string{c.change.Kind}) || f.written != nil {
 				t.Errorf("%+v removed %v and saved %+v", c.change, f.deleted, f.written)
 			}
-		} else if !reflect.DeepEqual(f.written, []model.Limit{c.stored.Limit}) {
-			t.Errorf("saved %+v, want %+v", f.written, c.stored.Limit)
+		} else if !reflect.DeepEqual(f.written, []model.Limit{c.stored}) {
+			t.Errorf("saved %+v, want %+v", f.written, c.stored)
 		}
 		action, after := "admin.limit.save", mapper.ValueToView(c.change.Value)
 		if c.change.Value == entity.Unlimited {

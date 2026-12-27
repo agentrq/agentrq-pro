@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/limits/internal/controller"
+	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 )
 
@@ -29,17 +30,17 @@ func TestDefaults(t *testing.T) {
 			t.Errorf("with none set: %+v, %v", rows, err)
 		}
 		made := time.Now().Add(-time.Hour).Truncate(time.Second)
-		did := func(want []model.Outcome, changes ...model.Change) {
+		did := func(want []entity.Outcome, changes ...controller.Change) {
 			t.Helper()
 			if done, stale := saved(t, db, changes...); len(stale) != 0 || !slices.Equal(done, want) {
 				t.Errorf("did %+v, refused %v, want %+v", done, stale, want)
 			}
 		}
-		none := model.Outcome{}
-		over := func(v int64) model.Outcome { return model.Outcome{Before: v, Written: true} }
-		did([]model.Outcome{over(model.Unlimited), over(model.Unlimited)}, change(2, made, "machines", 4), change(3, made, "agents", 3, model.Unlimited))
+		none := entity.Outcome{}
+		over := func(v int64) entity.Outcome { return entity.Outcome{Before: entity.Value(v), Written: true} }
+		did([]entity.Outcome{over(model.Unlimited), over(model.Unlimited)}, change(2, made, "machines", 4), change(3, made, "agents", 3, model.Unlimited))
 		later := made.Add(time.Minute)
-		did([]model.Outcome{over(3)}, change(4, later, "agents", 5, 3))
+		did([]entity.Outcome{over(3)}, change(4, later, "agents", 5, 3))
 		rows, err := r.ListDefaults(ctx)
 		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(made) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || rows[1].Value != 4 {
 			t.Errorf("saved %+v, %v", rows, err)
@@ -47,13 +48,13 @@ func TestDefaults(t *testing.T) {
 		// What is saved as it is stays as it was, its time too: a number of
 		// days waits a day from when it changed.
 		again := later.Add(time.Minute)
-		did([]model.Outcome{{}}, change(8, again, "agents", 5, 5))
-		did([]model.Outcome{{}}, change(8, again, "agents", 5))
+		did([]entity.Outcome{{}}, change(8, again, "agents", 5, 5))
+		did([]entity.Outcome{{}}, change(8, again, "agents", 5))
 		if rows, err := r.ListDefaults(ctx); err != nil || !rows[0].UpdatedAt.Equal(later) {
 			t.Errorf("saved again as it was: %+v, %v", rows, err)
 		}
-		did([]model.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
-		did([]model.Outcome{none}, change(6, later, "machines", model.Unlimited))
+		did([]entity.Outcome{over(4)}, change(5, later, "machines", model.Unlimited, 4))
+		did([]entity.Outcome{none}, change(6, later, "machines", model.Unlimited))
 		if n := count(t, db, "addon_limits_limits"); n != 2 {
 			t.Errorf("%d rows are left, want the agents' and the plan's", n)
 		}
@@ -66,7 +67,7 @@ func TestSaveOverAChange(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		at := time.Now()
 		set(t, db, 1, model.SystemDefault, "agents", 5)
-		for name, changes := range map[string][]model.Change{
+		for name, changes := range map[string][]controller.Change{
 			"another number":       {change(2, at, "machines", 9, model.Unlimited), change(3, at, "agents", 9, 4)},
 			"there was none":       {change(2, at, "machines", 9, model.Unlimited), change(3, at, "agents", 9, model.Unlimited)},
 			"removed meanwhile":    {change(2, at, "machines", 9, 2)},
@@ -87,7 +88,7 @@ func TestSaveOverAChange(t *testing.T) {
 		}
 		// A value a later release means something by reads as unlimited.
 		set(t, db, 9, model.SystemDefault, "later", -7)
-		if done, stale := saved(t, db, change(10, at, "later", 2, model.Unlimited)); len(stale) != 0 || done[0].Before != model.Unlimited {
+		if done, stale := saved(t, db, change(10, at, "later", 2, model.Unlimited)); len(stale) != 0 || done[0].Before != entity.Unlimited {
 			t.Errorf("over a later release's value: %+v, %v", done, stale)
 		}
 	})
@@ -113,7 +114,7 @@ func TestTwoSavesAtOnce(t *testing.T) {
 					defer wg.Done()
 					// Each has a change of its own too, and they are listed
 					// in opposite orders.
-					changes := []model.Change{change(10+i, time.Now(), mine[i], 7, model.Unlimited), change(20+i, time.Now(), "machines", 100+i, was)}
+					changes := []controller.Change{change(10+i, time.Now(), mine[i], 7, model.Unlimited), change(20+i, time.Now(), "machines", 100+i, was)}
 					if i == 1 {
 						slices.Reverse(changes)
 					}
@@ -152,7 +153,7 @@ func TestSaveOnASnapshot(t *testing.T) {
 			)
 			_ = db.Transaction(func(tx *gorm.DB) error {
 				must(t, tx.Exec("SELECT * FROM addon_limits_limits").Error, db.Exec("UPDATE addon_limits_limits SET value = 2").Error)
-				_, stale, err = controller.SaveDefaults(ctx, repo(tx), []model.Change{change(2, time.Now(), "agents", 3, was...)})
+				_, stale, err = controller.SaveDefaults(ctx, repo(tx), []controller.Change{change(2, time.Now(), "agents", 3, was...)})
 				return err
 			}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 			if was != nil && (err != nil || !slices.Equal(stale, []string{"agents"})) || was == nil && (err == nil || stale != nil) {
@@ -166,7 +167,7 @@ func TestSaveOnASnapshot(t *testing.T) {
 func TestSaveWithoutATable(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, db.Migrator().DropTable(&model.Limit{}))
-		done, stale, err := controller.SaveDefaults(ctx, repo(db), []model.Change{change(1, time.Now(), "agents", 1, model.Unlimited)})
+		done, stale, err := controller.SaveDefaults(ctx, repo(db), []controller.Change{change(1, time.Now(), "agents", 1, model.Unlimited)})
 		if done != nil || stale != nil || err == nil {
 			t.Errorf("saved without a table: %v, %v, %v", done, stale, err)
 		}
@@ -187,14 +188,14 @@ func TestSaveAtOnce(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				done, _, err := controller.SaveDefaults(ctx, repo(db), []model.Change{change(20+i, time.Now(), "agents", i+1)})
+				done, _, err := controller.SaveDefaults(ctx, repo(db), []controller.Change{change(20+i, time.Now(), "agents", i+1)})
 				if err != nil {
 					t.Error(err)
 					return
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				before = append(before, done[0].Before)
+				before = append(before, int64(done[0].Before))
 			}()
 		}
 		wg.Wait()

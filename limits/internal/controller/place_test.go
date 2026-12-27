@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -75,55 +76,56 @@ func TestPlace(t *testing.T) {
 }
 
 func TestSaveDefaults(t *testing.T) {
-	change := func(kind string, value int64, was ...int64) model.Change {
-		c := model.Change{Limit: model.Limit{Kind: kind, Value: value}}
+	change := func(kind string, value int64, was ...int64) Change {
+		c := Change{entity.Change{Kind: kind, Value: entity.Value(value)}, model.Limit{Kind: kind, Value: value}}
 		if len(was) > 0 {
-			c.Was = &was[0]
+			v := entity.Value(was[0])
+			c.Was = &v
 		}
 		return c
 	}
 	// Rows are held in one order, whatever that of the changes.
 	f := &fake{rows: []model.Limit{{Kind: "b", Value: 2}, {Kind: "c", Value: -7}}}
-	done, stale, err := SaveDefaults(ctx, f, []model.Change{change("c", model.Unlimited), change("a", 1), change("b", 3, 2)})
+	done, stale, err := SaveDefaults(ctx, f, []Change{change("c", model.Unlimited), change("a", 1), change("b", 3, 2)})
 	if err != nil || stale != nil || !slices.Equal(f.held, []string{"a", "b", "c"}) || !slices.Equal(f.deleted, []string{"c"}) ||
-		!slices.Equal(done, []model.Outcome{{Before: model.Unlimited, Written: true}, {Before: model.Unlimited, Written: true}, {Before: 2, Written: true}}) {
+		!slices.Equal(done, []entity.Outcome{{Before: entity.Unlimited, Written: true}, {Before: entity.Unlimited, Written: true}, {Before: 2, Written: true}}) {
 		t.Errorf("did %+v, refused %v, %v; held %v, deleted %v", done, stale, err, f.held, f.deleted)
 	}
 	// One that cannot be made leaves none, and every such kind is named.
 	f = &fake{rows: []model.Limit{{Kind: "a", Value: 1}, {Kind: "b", Value: 2}}}
-	done, stale, err = SaveDefaults(ctx, f, []model.Change{change("new", 4), change("b", 9, 1), change("a", 9, 2)})
+	done, stale, err = SaveDefaults(ctx, f, []Change{change("new", 4), change("b", 9, 1), change("a", 9, 2)})
 	if done != nil || err != nil || !slices.Equal(stale, []string{"a", "b"}) || len(f.rows) != 2 {
 		t.Errorf("did %+v, refused %v, %v; rows %+v", done, stale, err, f.rows)
 	}
 	// What is there already overwrites nothing and is not written.
 	f = &fake{rows: []model.Limit{{Kind: "a", Value: 1}}}
-	done, stale, err = SaveDefaults(ctx, f, []model.Change{change("a", 1, 5), change("b", model.Unlimited)})
+	done, stale, err = SaveDefaults(ctx, f, []Change{change("a", 1, 5), change("b", model.Unlimited)})
 	if err != nil || stale != nil || done[0].Written || done[1].Written || f.written != nil || f.deleted != nil {
 		t.Errorf("did %+v, refused %v, %v; wrote %+v", done, stale, err, f.written)
 	}
 	// A row another admin stores meanwhile is read, and changed.
 	f = &fake{taken: map[string]int64{"a": 5}}
-	done, stale, err = SaveDefaults(ctx, f, []model.Change{change("a", 6)})
-	if err != nil || stale != nil || done[0] != (model.Outcome{Before: 5, Written: true}) || f.rows[0].Value != 6 {
+	done, stale, err = SaveDefaults(ctx, f, []Change{change("a", 6)})
+	if err != nil || stale != nil || done[0] != (entity.Outcome{Before: 5, Written: true}) || f.rows[0].Value != 6 {
 		t.Errorf("did %+v, refused %v, %v; rows %+v", done, stale, err, f.rows)
 	}
 	// Ended by the database for a row changed meanwhile, a change made over a
 	// value is refused, and one made over whatever there is failed.
 	f = &fake{fail: map[string]error{"hold": state("40001")}}
-	if done, stale, err = SaveDefaults(ctx, f, []model.Change{change("a", 6, model.Unlimited)}); done != nil || err != nil || !slices.Equal(stale, []string{"a"}) {
+	if done, stale, err = SaveDefaults(ctx, f, []Change{change("a", 6, model.Unlimited)}); done != nil || err != nil || !slices.Equal(stale, []string{"a"}) {
 		t.Errorf("did %+v, refused %v, %v", done, stale, err)
 	}
-	if done, stale, err = SaveDefaults(ctx, f, []model.Change{change("a", 6)}); done != nil || stale != nil || !errors.Is(err, state("40001")) {
+	if done, stale, err = SaveDefaults(ctx, f, []Change{change("a", 6)}); done != nil || stale != nil || !errors.Is(err, state("40001")) {
 		t.Errorf("did %+v, refused %v, %v", done, stale, err)
 	}
 	for step, rows := range map[string][]model.Limit{"create": nil, "save": {{Kind: "a", Value: 1}}} {
 		f = &fake{rows: rows, fail: map[string]error{step: down}}
-		if done, stale, err = SaveDefaults(ctx, f, []model.Change{change("a", 6)}); done != nil || stale != nil || !errors.Is(err, down) {
+		if done, stale, err = SaveDefaults(ctx, f, []Change{change("a", 6)}); done != nil || stale != nil || !errors.Is(err, down) {
 			t.Errorf("%s: did %+v, refused %v, %v", step, done, stale, err)
 		}
 	}
 	f = &fake{rows: []model.Limit{{Kind: "a", Value: 1}}, fail: map[string]error{"delete": down}}
-	if _, _, err = SaveDefaults(ctx, f, []model.Change{change("a", model.Unlimited)}); !errors.Is(err, down) {
+	if _, _, err = SaveDefaults(ctx, f, []Change{change("a", model.Unlimited)}); !errors.Is(err, down) {
 		t.Errorf("delete: %v", err)
 	}
 	if errStale.Error() != "limits: a value is another by now" {

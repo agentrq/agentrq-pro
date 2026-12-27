@@ -81,13 +81,12 @@ func TestSaveAllRequestToEntity(t *testing.T) {
 }
 
 func TestChangeToModel(t *testing.T) {
-	over := entity.Unlimited
 	row := model.Limit{ID: 1}
-	got := ChangeToModel(entity.Change{Kind: "agents", Value: entity.Unlimited, Was: &over}, row)
-	if got.ID != 1 || got.Kind != "agents" || got.Value != model.Unlimited || got.Was == nil || *got.Was != model.Unlimited {
+	got := ChangeToModel(entity.Change{Kind: "agents", Value: entity.Unlimited}, row)
+	if got.ID != 1 || got.Kind != "agents" || got.Value != model.Unlimited {
 		t.Errorf("made %+v", got)
 	}
-	if got := ChangeToModel(entity.Change{Kind: "agents", Value: 4}, row); got.Value != 4 || got.Was != nil {
+	if got := ChangeToModel(entity.Change{Kind: "agents", Value: 4}, row); got.Value != 4 {
 		t.Errorf("over whatever there is: %+v", got)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits"
 	"github.com/agentrq/agentrq-pro/limits/internal/controller"
+	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -140,21 +141,26 @@ func count(t testing.TB, db *gorm.DB, table string) (n int64) {
 
 // change sets kind to value over was, or over whatever it holds when was is
 // none; id and at are those of a row it makes.
-func change(id int64, at time.Time, kind string, value int64, was ...int64) model.Change {
-	c := model.Change{Limit: model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value}}
+func change(id int64, at time.Time, kind string, value int64, was ...int64) controller.Change {
+	c := controller.Change{
+		Change: entity.Change{Kind: kind, Value: entity.Value(value)},
+		Row:    model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value},
+	}
 	if len(was) > 0 {
-		c.Was = &was[0]
+		c.Was = ptr(entity.Value(was[0]))
 	}
 	return c
 }
 
 // saved makes the changes, and says what each did and which were refused.
-func saved(t testing.TB, db *gorm.DB, changes ...model.Change) ([]model.Outcome, []string) {
+func saved(t testing.TB, db *gorm.DB, changes ...controller.Change) ([]entity.Outcome, []string) {
 	t.Helper()
 	done, stale, err := controller.SaveDefaults(ctx, repo(db), changes)
 	must(t, err)
 	return done, stale
 }
+
+func ptr[T any](v T) *T { return &v }
 
 // values are the system defaults that are set.
 func values(t testing.TB, db *gorm.DB) map[string]int64 {
