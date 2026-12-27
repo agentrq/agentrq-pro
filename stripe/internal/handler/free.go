@@ -63,3 +63,14 @@ func (p Params) findFree(c fiber.Ctx) error {
 	}
 	return c.JSON(mapper.FreeOrganizationsToView(found))
 }
+
+// canceled answers whose subscription ended, and when their data is deleted.
+func (p Params) canceled(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	plan, err := p.Controller.Canceled(ctx)
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.CanceledToView(plan))
+}

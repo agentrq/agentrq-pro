@@ -72,7 +72,15 @@ type Plan struct {
 	// Revision counts what was saved: a change is made to the one it was
 	// read at.
 	Revision int64
+	// Warned is how many organizations stop working with it as the admin who
+	// puts it on sale was told. It is not stored.
+	Warned int64
 }
+
+// Decision is what the organizations get that no admin has decided on: Free, or
+// no plan. Selling is whether the admin was told that a plan is on sale, with
+// which those without one stop working at once.
+type Decision struct{ Free, Selling bool }
 
 // Price is what item costs for period, in cents; 0 for not offered.
 func (p Plan) Price(item Item, period Period) int64 {
@@ -110,6 +118,8 @@ type Plans struct {
 	Waiting int64
 	// UnknownPrice is how many pay a price that is not known here.
 	UnknownPrice int64
+	// Canceled is how many have a subscription that ended.
+	Canceled int64
 	// FreeEnds is the first date on which the Free plan of organizations ends;
 	// zero for none.
 	FreeEnds FreeEnding

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 )
 
@@ -54,9 +55,13 @@ func TestDecide(t *testing.T) {
 	// An answer that stops in the middle leaves everybody undecided.
 	for _, fails := range []string{"SaveDecided", "Create", "ListOrganizationsWithoutRow"} {
 		w.repo.fails, w.repo.creates = fails, 0
-		if n, err := w.Decide(ctx, true); !errors.Is(err, down) || n != 0 || len(w.rows(t)) != 1 {
+		if n, err := w.Decide(ctx, entity.Decision{Free: true}); !errors.Is(err, down) || n != 0 || len(w.rows(t)) != 1 {
 			t.Errorf("%s: %d, %v, with %d rows", fails, n, err, len(w.rows(t)))
 		}
+	}
+	w.repo.fails = "ListPlans"
+	if n, err := w.Decide(ctx, entity.Decision{}); !errors.Is(err, down) || n != 0 {
+		t.Errorf("without the plans: %d, %v", n, err)
 	}
 	w.repo.fails = ""
 
@@ -66,7 +71,7 @@ func TestDecide(t *testing.T) {
 	)
 	for range 4 {
 		wg.Go(func() {
-			n, err := w.Decide(ctx, true)
+			n, err := w.Decide(ctx, entity.Decision{Free: true})
 			if made.Add(int64(n)); err != nil {
 				t.Error(err)
 			}
@@ -78,14 +83,14 @@ func TestDecide(t *testing.T) {
 	}
 	w.organizations(t, 9002)
 	lines := logged(t)
-	if n, err := w.Decide(ctx, false); err != nil || n != 1 || w.rows(t)[9002] != hasNone || w.rows(t)[1] != isFree {
+	if n, err := w.Decide(ctx, entity.Decision{}); err != nil || n != 1 || w.rows(t)[9002] != hasNone || w.rows(t)[1] != isFree {
 		t.Errorf("no plan for %d, %v", n, err)
 	}
 	if n, _, err := w.Undecided(ctx); err != nil || n != 0 {
 		t.Errorf("then undecided: %d, %v", n, err)
 	}
 	// With nobody left to decide on nothing was done, and nothing is said.
-	if n, err := w.Decide(ctx, true); err != nil || n != 0 {
+	if n, err := w.Decide(ctx, entity.Decision{Free: true}); err != nil || n != 0 {
 		t.Errorf("nobody: %d, %v", n, err)
 	}
 	if said := lines.String(); strings.Count(said, string(AuditDecide)) != 1 || !strings.Contains(said, `"free":false,"organizations":1`) {

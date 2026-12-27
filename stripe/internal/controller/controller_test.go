@@ -65,6 +65,8 @@ type broken struct {
 	looks int64
 	// between is what somebody else does right after the plans were counted.
 	between func()
+	// telling is what happens right before an organization is told of anything.
+	telling func()
 }
 
 func (b *broken) fail(call string) error {
@@ -335,7 +337,9 @@ type world struct {
 	// notOpened its answer.
 	opened    int
 	notOpened error
-	at        time.Time
+	// nobody fails what is asked of the addresses.
+	nobody error
+	at     time.Time
 }
 
 func start(t *testing.T) *world {
@@ -380,6 +384,15 @@ func start(t *testing.T) *world {
 				return 0, entity.ErrNobody
 			}
 			return ada.UserID, nil
+		},
+		Emails: func(_ context.Context, ids []int64) (map[int64]string, error) {
+			out := map[int64]string{}
+			for _, id := range ids {
+				if !w.homeless[id] {
+					out[id] = fmt.Sprintf("%d@example.com", id)
+				}
+			}
+			return out, w.nobody
 		},
 	}).(*controller)
 	return w

@@ -21,6 +21,8 @@ const (
 	StatusEnded   Status = 7
 	// StatusFreeEnded has no plan because an admin ended Free.
 	StatusFreeEnded Status = 8
+	// StatusLast is the last of them that this release knows.
+	StatusLast = StatusFreeEnded
 )
 
 // Told is the last email about the end of the Free plan, as stored: appended,
@@ -35,6 +37,32 @@ const (
 	ToldEarlier Told = 4
 	ToldNobody  Told = 5
 )
+
+// CanceledTold is the last email to the admins of an organization whose
+// subscription ended, as stored: appended, never renumbered.
+type CanceledTold int16
+
+const (
+	CanceledUntold   CanceledTold = 0
+	CanceledToldEnd  CanceledTold = 1
+	CanceledToldDate CanceledTold = 2
+	CanceledWarned   CanceledTold = 3
+	// CanceledLast is the last of them that this release knows.
+	CanceledLast = CanceledWarned
+)
+
+// CanceledOrganization is one of those with its name. DeletesAt is what its
+// admins were told of the end ToldOf.
+type CanceledOrganization struct {
+	ID        int64
+	Name      string
+	EndedAt   time.Time
+	ToldOf    *time.Time
+	DeletesAt *time.Time
+}
+
+// Admin is one who is an admin of an organization.
+type Admin struct{ OrganizationID, UserID int64 }
 
 // FreeEnding is how many organizations have their Free plan end at EndsAt,
 // null for those that keep it, and how many of them no email told so far.
@@ -108,6 +136,15 @@ type Subscription struct {
 	// FreeNoticeAt is from when on, in seconds, the next email or the end is
 	// due; 0 for never. It is also the claim of whoever sees to it.
 	FreeNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_free_notice_at"`
+	// CanceledEndedAt is the end of a subscription that the next two are about,
+	// null for none: CanceledTold is what the admins were told last, and
+	// CanceledDeletesAt the date they were told that the data is deleted.
+	CanceledEndedAt   *time.Time
+	CanceledTold      CanceledTold `gorm:"not null;default:0"`
+	CanceledDeletesAt *time.Time
+	// CanceledNoticeAt is from when on, in seconds, the next email is due; 0
+	// for never. It is also the claim of whoever sees to it.
+	CanceledNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_canceled_notice_at"`
 	// PayableUntil is until when the last checkout made can be paid.
 	PayableUntil *time.Time
 	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0

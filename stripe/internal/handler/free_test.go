@@ -38,6 +38,10 @@ func (f *fake) EndFree(_ context.Context, e entity.EndFree) (int64, error) {
 	return 2, f.err
 }
 
+func (f *fake) Canceled(context.Context) (entity.CanceledPlan, error) {
+	return entity.CanceledPlan{Count: 7, Deletes: true, Organizations: []entity.CanceledOrganization{{ID: 1, Name: "Acme", Admins: []string{"ada@example.com"}, EndedAt: ends, DeletesAt: ends.Add(time.Hour)}, {ID: 2, Name: "Personal", EndedAt: ends}}}, f.err
+}
+
 func TestFree(t *testing.T) {
 	const (
 		plan  = `{"organizations":3,"endings":[{"endsAt":"2023-11-14T22:13:20Z","organizations":2,"untold":1}],"mail":true`
@@ -52,6 +56,8 @@ func TestFree(t *testing.T) {
 	}{
 		{"GET", "/free", "", "", nil, 200, "", plan + "}"},
 		{"GET", "/free", "", "unread", nil, 500, "unread", `"code":500`},
+		{"GET", "/canceled", "", "", nil, 200, "", `{"organizations":[{"id":"00000000001","name":"Acme","admins":["ada@example.com"],"endedAt":"2023-11-14T22:13:20Z","deletesAt":"2023-11-14T23:13:20Z"},{"id":"00000000002","name":"Personal","admins":[],"endedAt":"2023-11-14T22:13:20Z","deletesAt":null}],"count":7,"deletes":true}`},
+		{"GET", "/canceled", "", "", errors.New("down"), 500, "", `"code":500`},
 		{"PUT", "/free", `{"endsAt":"2023-11-14T22:13:20Z"}`, "", nil, 200, "end 0 at 1700000000 was 0", plan + `,"changed":2}`},
 		{"PUT", "/free", `{"organizationId":"00000000002","was":"2023-11-14T22:13:20Z"}`, "", nil, 200, "end 2 at 0 was 1700000000", `"changed":2`},
 		{"PUT", "/free", `{"organizationId":"00000000005"}`, "", nil, 500, "end 5 at 0 was 0", `"code":500`},

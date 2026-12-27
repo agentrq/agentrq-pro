@@ -73,6 +73,10 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (
 	}
 	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
+	if !c.Deletes {
+		// They are about to be told that it stays.
+		out.Canceled.DeletesAt = time.Time{}
+	}
 	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}

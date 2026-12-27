@@ -69,10 +69,13 @@ export function headline(b) {
     case 'freeEnded':
       return { title: 'No plan', says: `Your free plan has ended. ${says || 'Choose a plan to go on working.'} Your data stays, however long you take.` }
     case 'ended':
-      return { title: 'No plan', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}` }
+      return { title: 'Cancelled', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}${b.deletesAt ? '' : ' Your data is still here.'}` }
   }
   return { title: 'No plan yet', says: says || 'Choose a plan to start working. Nothing runs until then, and nothing is deleted.' }
 }
+
+/** What becomes of the data once the subscription ended; '' where it stays. */
+export const deletion = (b) => (b.deletesAt ? `Your data is deleted on ${time(b.deletesAt)}, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
 
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */
 export const costsNow = (quote) => Boolean(quote.due || quote.dueTaxed)

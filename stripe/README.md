@@ -47,7 +47,7 @@ You need not make anything else in Stripe. The server makes the products and pri
 | Made while the add-on is on, for somebody who comes to the web app | No plan, until it subscribes. |
 | There before, made while the add-on was off, or made by a start of the server for an account without one | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
 
-The admins' **Plans** page says how many organizations nothing is decided on, and gives all of them Free or no plan at once. It asks once, with the number.
+The admins' **Plans** page says how many organizations nothing is decided on, and gives all of them Free or no plan at once. It asks once, with the number. When another admin changes what is on sale meanwhile, it asks again.
 
 ## Without a plan
 
@@ -74,6 +74,14 @@ An admin can have Free end later, for all organizations or for one, which they f
 - **Every admin of the organization gets an email** when the date is set, 7 days before and 1 day before, and one when it is taken back. As long as the first cannot be sent to any of them, as when none has an email address, the plan goes on: it ends 7 days after one was sent. It is tried again every hour, and the page says how many are not told yet.
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
+
+## After a subscription has ended
+
+**An organization is cancelled from the moment Stripe says that its trial or its subscription ended.** While Stripe still tries to collect a payment, it is not. Its **Billing** page says so, and it goes on as before once it subscribes again.
+
+- **Every admin of the organization gets an email** as soon as it ended. While no plan is on sale everything works without one, so the email waits until there is one. One that cannot be sent is tried again every hour.
+- **Plans → Cancelled** lists them for the server's admins.
+- **Nothing is deleted**: this version has no way to delete the data of a cancelled organization.
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
@@ -102,6 +110,8 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 ## Subscribing
 
 An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.
+
+**To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
 - **The trial** is as long as the plan says, and once for each organization. Stripe asks for a card at its start and charges it at its end.
 - **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.

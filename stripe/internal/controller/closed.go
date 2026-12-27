@@ -105,16 +105,20 @@ func delayFree(ctx context.Context, r repository.Repository, now time.Time) erro
 	return nil
 }
 
+func plansOf(rows []model.Plan) []entity.Plan {
+	out := make([]entity.Plan, len(rows))
+	for i, row := range rows {
+		out[i] = mapper.PlanToEntity(row)
+	}
+	return out
+}
+
 func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {
 	rows, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return nil, err
 	}
-	plans := make([]entity.Plan, len(rows))
-	for i, row := range rows {
-		plans[i] = mapper.PlanToEntity(row)
-	}
-	ids, err := c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(plans)...), c.Service.Account())
+	ids, err := c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(plansOf(rows))...), c.Service.Account())
 	if err == nil {
 		c.said.Store(&ids)
 	}

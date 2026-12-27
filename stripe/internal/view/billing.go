@@ -39,6 +39,7 @@ type Billing struct {
 	PaidUntil    *time.Time `json:"paidUntil,omitempty"`
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
+	DeletesAt    *time.Time `json:"deletesAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
 	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
 	// Changing is whether a change is being made, or may be: until it is over

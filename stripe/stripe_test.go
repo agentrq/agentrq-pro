@@ -208,7 +208,7 @@ func TestPlansOfAnAdmin(t *testing.T) {
 		if pro["state"] != "draft" || pro["seatMonth"] != 2000.0 {
 			t.Errorf("the first Pro is %v", pro)
 		}
-		pro["state"] = "onSale"
+		pro["state"], pro["warned"] = "onSale", 1
 		body, err := json.Marshal(pro)
 		must(t, err)
 		if status, got := s.CallAdmin("PUT", "/addons/stripe/plans/2", string(body)); status != 200 {
@@ -332,6 +332,12 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 		}
 		stands(bob, 200)
 
+		// Once it is over, an admin sees whose it was.
+		must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = 7, ended_at = ? WHERE subscription_id <> ''", time.Now().UTC()).Error)
+		if status, body := s.CallAdmin("GET", "/addons/stripe/canceled", ""); status != 200 || !strings.Contains(body, `"count":1`) || !strings.Contains(body, `"admins":["bob@example.com"]`) || !strings.Contains(body, `"deletes":false`) {
+			t.Errorf("canceled: %d %s", status, body)
+		}
+
 		// Who closes the page after paying is let in by Stripe's webhook.
 		s.AddUser(eve, "Eve")
 		s.Call(eve, "GET", "/organization", "")
@@ -445,6 +451,12 @@ func TestMailer(t *testing.T) {
 	}
 	if sent != 1 {
 		t.Errorf("sent %d", sent)
+	}
+	if got, err := emails(t.Context(), h, []int64{ada}); err != nil || got[ada] != "ada@example.com" || got[2] != "" {
+		t.Errorf("addresses %v, %v", got, err)
+	}
+	if _, err := emails(t.Context(), h, []int64{3}); !errors.Is(err, down) {
+		t.Errorf("addresses that cannot be read: %v", err)
 	}
 }
 

@@ -128,7 +128,7 @@ func TestTurnedOffAndOnAgain(t *testing.T) {
 		}
 		is("and it is over", 2, 1, 4)
 
-		n, err := w.Decide(ctx, isFree)
+		n, err := w.Decide(ctx, entity.Decision{Free: isFree, Selling: true})
 		if err != nil || n != 2 {
 			t.Fatalf("decided on %d, %v", n, err)
 		}
@@ -145,6 +145,55 @@ func TestTurnedOffAndOnAgain(t *testing.T) {
 		if w.status(t, 2) != entity.StatusEnded {
 			t.Error("2 is not as it was")
 		}
+	}
+}
+
+// What an admin confirmed is not done once it does something else to those
+// organizations than the admin read.
+func TestConfirmedOtherwise(t *testing.T) {
+	w := planned(t)
+	w.organizations(t, 1, 2)
+	w.personal(t, 1, 2)
+	unwarned := func(p *entity.Plan) { p.State, p.Warned = entity.PlanOnSale, 0 }
+	// Nobody stops with it: an admin has yet to decide on them.
+	if n, err := w.Decide(ctx, entity.Decision{Selling: true}); err != entity.ErrOtherwise || n != 0 {
+		t.Errorf("with nothing on sale: %d, %v", n, err)
+	}
+	must(t, w.change(t, entity.PlanPro, unwarned))
+	if n, err := w.Decide(ctx, entity.Decision{}); err != entity.ErrOtherwise || n != 0 {
+		t.Errorf("with a plan on sale: %d, %v", n, err)
+	}
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
+	if n, err := w.Decide(ctx, entity.Decision{}); err != nil || n != 2 {
+		t.Fatalf("decided on %d, %v", n, err)
+	}
+	// Now they stop with the first plan on sale, which has to be said.
+	if err := w.change(t, entity.PlanPro, unwarned); err != entity.ErrStops || w.get(t, entity.PlanPro).State != entity.PlanOffSale {
+		t.Errorf("put on sale: %v", err)
+	}
+	one := func(p *entity.Plan) { p.State, p.Warned = entity.PlanOnSale, 1 }
+	if err := w.change(t, entity.PlanPro, one); err != entity.ErrStops {
+		t.Errorf("told of one of two: %v", err)
+	}
+	must(t, w.change(t, entity.PlanPro, onSale), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.Name, p.Warned = "Pro 2", 0 }))
+	if got, err := w.ClosedAccounts(ctx); err != nil || len(got) != 2 {
+		t.Errorf("closed are %v, %v", got, err)
+	}
+
+	// The other admin decides while the plan is made in Stripe.
+	w = planned(t)
+	w.organizations(t, 1)
+	w.personal(t, 1)
+	w.stripe.BeforeAnswer(func() {
+		if n, err := w.Decide(ctx, entity.Decision{}); err != nil || n != 1 {
+			t.Errorf("decided on %d, %v", n, err)
+		}
+	})
+	if err := w.change(t, entity.PlanPro, unwarned); err != entity.ErrStops || w.get(t, entity.PlanPro).State != entity.PlanDraft {
+		t.Errorf("decided meanwhile: %v", err)
+	}
+	if got, err := w.ClosedAccounts(ctx); err != nil || len(got) != 0 {
+		t.Errorf("closed are %v, %v", got, err)
 	}
 }
 
@@ -404,7 +453,7 @@ func TestEndsWhileItIsOff(t *testing.T) {
 	}
 	is(0)
 	// Whoever pays keeps the plan, also while it was not read yet.
-	if n, err := w.Decide(ctx, true); err != nil || n != 0 || w.status(t, 4) != entity.StatusActive {
+	if n, err := w.Decide(ctx, entity.Decision{Free: true}); err != nil || n != 0 || w.status(t, 4) != entity.StatusActive {
 		t.Errorf("decided on %d, %v", n, err)
 	}
 	must(t, w.readDue(ctx))
@@ -424,7 +473,7 @@ func TestEndsWhileItIsOff(t *testing.T) {
 	// One of a deleted account is nobody's, until Stripe has ended its customer.
 	must(t, w.db.Exec("DELETE FROM addon_authn_members WHERE organization_id = 2").Error, w.db.Exec("DELETE FROM addon_authn_organizations WHERE id = 2").Error)
 	is(1, 3, 4)
-	if n, err := w.Decide(ctx, false); err != nil || n != 1 {
+	if n, err := w.Decide(ctx, entity.Decision{Selling: true}); err != nil || n != 1 {
 		t.Errorf("decided on %d, %v", n, err)
 	}
 	is(0, 1, 3, 4)

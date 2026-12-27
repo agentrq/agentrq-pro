@@ -54,8 +54,13 @@ type (
 		Email       func(ctx context.Context, userID int64, subject, body string) error
 		MailOn      func() bool
 		UserByEmail func(ctx context.Context, email string) (int64, error)
+		// Emails are the addresses of accounts, without those that have none.
+		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// Deletes is whether the data of an organization is deleted some time
+		// after its subscription ended. Its admins are told a date only then.
+		Deletes bool
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -112,7 +117,7 @@ type (
 		Undecided(ctx context.Context) (all, reopened int64, err error)
 		// Decide gives each of those the Free plan, or no plan, and is how
 		// many. It is all of them or, with an error, none.
-		Decide(ctx context.Context, isFree bool) (int, error)
+		Decide(ctx context.Context, d entity.Decision) (int, error)
 		// FreePlan is who has the Free plan, and when it ends. FindFree are the
 		// organizations on it that the person with an email address is an
 		// admin of; ErrNobody for no such person. EndFree has it end, or go on
@@ -121,6 +126,9 @@ type (
 		FreePlan(ctx context.Context) (entity.FreePlan, error)
 		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
 		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
+		// Canceled is whose subscription ended, and when their data is deleted.
+		// Their admins are told by email, at once and 3 days before that.
+		Canceled(ctx context.Context) (entity.CanceledPlan, error)
 		// Plans are those that are not deleted, in their order, without Free
 		// once nobody has it or can get it.
 		Plans(ctx context.Context) (entity.Plans, error)
@@ -145,8 +153,8 @@ type (
 	controller struct {
 		Params
 		done chan struct{}
-		// free says that the Free plan was given an end, or not any more.
-		free chan struct{}
+		// notices says that somebody may be to be told of an end.
+		notices chan struct{}
 		// mailTime is how long one email can take.
 		mailTime time.Duration
 		// tried is the last organization that endGone could not end: it goes
@@ -162,7 +170,7 @@ func New(p Params) Controller {
 	// In UTC, as SQLite compares the text of times.
 	local := p.Now
 	p.Now = func() time.Time { return local().UTC() }
-	return &controller{Params: p, mailTime: time.Minute, done: make(chan struct{}), free: make(chan struct{}, 1)}
+	return &controller{Params: p, mailTime: time.Minute, done: make(chan struct{}), notices: make(chan struct{}, 1)}
 }
 
 func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
@@ -257,6 +265,9 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			if stops(was) && !stops(is) {
 				c.ReadClosed(ctx)
 			}
+			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) {
+				c.look()
+			}
 			is.Readings++
 			return is, b, nil
 		}
@@ -295,7 +306,7 @@ func (c *controller) Start(ctx context.Context) error {
 	go func() {
 		defer close(c.done)
 		var both sync.WaitGroup
-		both.Go(func() { c.runFree(ctx) })
+		both.Go(func() { c.runNotices(ctx) })
 		c.run(ctx)
 		both.Wait()
 	}()

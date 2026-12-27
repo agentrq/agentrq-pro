@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { SERVER_AWAY } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
 
@@ -136,6 +137,44 @@ describe('the list', () => {
     expect(sent('GET /stripe/plans')).toHaveLength(2)
   })
 
+  it('has those whose subscription ended, and when their data is deleted', async () => {
+    await open()
+    expect(one('plans-canceled')).toBeUndefined()
+    app.unmount()
+    page.remove()
+    server.canceled = 5
+    const some = { organizations: [{ id: 'a', name: 'Acme', admins: ['ada@example.com'], endedAt: '2027-01-27T12:00:00Z', deletesAt: '2027-02-10T12:00:00Z' }, { id: 'b', name: 'Beta', admins: ['bob@example.com', 'eve@example.com'], endedAt: '2027-01-28T12:00:00Z', deletesAt: null }], count: 5, deletes: true }
+    over['GET /stripe/canceled'] = () => json(some)
+    await open()
+    expect(text('plans-canceled')).toBe('Cancelled5 organizations')
+    await click('plans-canceled')
+    expect([at(), page.querySelector('h1').textContent, one('plan-new')]).toEqual(['/admin/stripe?canceled=1', 'Plans/Cancelled', undefined])
+    const rows = () => all('canceled-row').map((r) => [...r.children].map((c) => c.textContent.trim()))
+    expect(rows()).toEqual([['Acmeada@example.com', 'Ended on Jan 27, 2027', 'Deleted on Feb 10, 2027'], ['Betabob@example.com and 1 more', 'Ended on Jan 28, 2027', 'No date yet']])
+    expect(text('canceled-more')).toBe('And 3 more organizations.')
+    await click('plans-back')
+    expect([at(), one('canceled-list')]).toEqual(['/admin/stripe', undefined])
+
+    Object.assign(some, { count: 1, deletes: false, organizations: [{ ...some.organizations[1], admins: [] }] })
+    over['GET /stripe/canceled'] = refusal(500, 'internal server error')
+    await click('plans-canceled')
+    expect(text('canceled-failed')).toContain('Failed to load the cancelled organizations')
+    over['GET /stripe/canceled'] = () => json(some)
+    await click('canceled-retry')
+    expect([rows()[0][0], rows()[0][2], one('canceled-more')]).toEqual(['BetaNo email address', 'Its data stays', undefined])
+    app.unmount()
+    page.remove()
+    Object.assign(some, { count: 0, organizations: [] })
+    over['GET /stripe/canceled'] = lost
+    await open('?canceled=1')
+    expect(page.textContent).toContain(SERVER_AWAY)
+    app.unmount()
+    page.remove()
+    over['GET /stripe/canceled'] = () => json(some)
+    await open('?canceled=1')
+    expect(text('canceled-none')).toBe('No subscription has ended.')
+  })
+
   it('says how many pay a price of no plan', async () => {
     server.unknownPrice = 1
     await open()
@@ -164,7 +203,7 @@ describe('the list', () => {
     expect(text('plans-decide')).toContain('The server could not confirm it. Reload to see what is stored.')
     over = {}
     await click('plans-decide-confirm')
-    expect(sent('POST').at(-1)).toEqual(['POST /stripe/undecided', { free: true }])
+    expect(sent('POST').at(-1)).toEqual(['POST /stripe/undecided', { free: true, selling: true }])
     expect([one('plans-undecided'), toasts.value[0].message]).toEqual([undefined, '2 organizations given Free.'])
   })
 
@@ -229,7 +268,7 @@ describe('the list', () => {
     expect(text('plans-undecided')).toContain('It was here before plans were turned on. Everything works for it until you decide.')
     await click('plans-none')
     await click('plans-decide-confirm')
-    expect(sent('POST')).toEqual([['POST /stripe/undecided', { free: false }]])
+    expect(sent('POST')).toEqual([['POST /stripe/undecided', { free: false, selling: true }]])
     expect(toasts.value[0].message).toBe('1 organization given no plan.')
   })
 
@@ -250,12 +289,35 @@ describe('the list', () => {
     expect(text('plans-decide')).toContain('They go on working until you put a plan on sale.')
   })
 
+  it('asks again when it does something else than it said', async () => {
+    Object.assign(server, { undecided: 2, plans: [FREE, { ...PRO, state: 'draft' }] })
+    await open()
+    await click('plans-none')
+    // Another admin puts the first plan on sale.
+    server.plans = [FREE, PRO]
+    over['POST /stripe/undecided'] = refusal(409, 'This has another effect now.')
+    await click('plans-decide-confirm')
+    expect(sent('POST')).toEqual([['POST /stripe/undecided', { free: false, selling: false }]])
+    expect(text('plans-decide')).toMatch(/^They can't work from now on.+This has another effect now\.$/)
+    // The plans cannot be read just now: it stays as it was asked.
+    over['GET /stripe/plans'] = lost
+    await click('plans-decide-confirm')
+    expect(sent('POST').at(-1)).toEqual(['POST /stripe/undecided', { free: false, selling: true }])
+    expect(text('plans-decide')).toContain('This has another effect now.')
+    delete over['GET /stripe/plans']
+    server.undecided = 0
+    await click('plans-decide-confirm')
+    expect([one('plans-decide'), toasts.value[0].message]).toEqual([undefined, 'This has another effect now.'])
+  })
+
   it.each([[1, "1 organization without a plan can't work from then on until it chooses one."], [2, "2 organizations without a plan can't work from then on until they choose one."]])('says how many the first plan on sale stops: %i', async (waiting, says) => {
     Object.assign(server, { waiting, plans: [FREE, { ...PRO, state: 'draft' }] })
     await open('?plan=2')
     expect(one('plan-closes')).toBeUndefined()
     await pick('Sale', 'On sale')
     expect(text('plan-closes')).toBe(says)
+    await click('plan-save')
+    expect(sent('PUT')[0][1]).toMatchObject({ state: 'onSale', warned: waiting })
   })
 
   it('says why it could not be read, and tries again', async () => {
@@ -331,7 +393,7 @@ describe('a plan', () => {
     expect(text('plan-form')).toContain('A new price, also a lower one, is for new customers. 3 organizations on this plan keep their price.')
     await pick('Sale', 'Not on sale')
     await save()
-    expect(sent('PUT')).toEqual([['PUT /stripe/plans/2', { ...PRO, trialDays: 14, position: 0, seatYear: 21000, agentMonth: 200, agentYear: 2000, agentsMost: 600, state: 'offSale' }]])
+    expect(sent('PUT')).toEqual([['PUT /stripe/plans/2', { ...PRO, trialDays: 14, position: 0, seatYear: 21000, agentMonth: 200, agentYear: 2000, agentsMost: 600, state: 'offSale', warned: 0 }]])
     expect(toasts.value[0].message).toBe('Plan saved. It counts from now on.')
     expect(one('plan-save').disabled).toBe(true)
   })
@@ -706,6 +768,7 @@ it('goes to the sign-in once the session has ended, whatever it was doing', asyn
     ['GET /stripe/plans', () => open()],
     ['GET /limits/defaults', () => open()],
     ['POST /stripe/undecided', async () => { await open(); await click('plans-free'); await click('plans-decide-confirm') }],
+    ['GET /stripe/canceled', async () => { await open('?canceled=1') }],
     ['GET /limits/defaults ', async () => { await open(); over['GET /limits/defaults'] = ended; await click('plans-free') }],
     ['POST /stripe/plans', async () => { await open('?plan=new'); await save() }],
     ['PUT /stripe/plans/2', async () => { await changed('name', 'x'); await save() }],

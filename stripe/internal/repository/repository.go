@@ -146,6 +146,27 @@ type (
 		ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error)
 		SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error
 		SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error)
+
+		// CountCanceled is how many organizations have a subscription that
+		// ended, and ListCanceled those of them whose data is deleted first, up
+		// to most.
+		CountCanceled(ctx context.Context) (int64, error)
+		ListCanceled(ctx context.Context, most int) ([]model.CanceledOrganization, error)
+		// ListAdminsOf are the admins of all of these organizations.
+		ListAdminsOf(ctx context.Context, organizations []int64) ([]model.Admin, error)
+		// ListCanceledDue are the rows whose admins are to be told at now that
+		// it ended, or more of it, up to most, and those of another end than
+		// they were told of. ClaimCanceled writes what was told in is, if
+		// nobody saved the row since was was read, and is whether it did.
+		// SaveCanceled does so while the claim stands, which is of one end, also
+		// if a reading was saved meanwhile.
+		ListCanceledDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		ClaimCanceled(ctx context.Context, was, is model.Subscription) (bool, error)
+		SaveCanceled(ctx context.Context, is, claim model.Subscription) error
+		// SaveCanceledDue has those that were told one of told last be seen to
+		// at now, where that is due never, or only later than after.
+		SaveCanceledDue(ctx context.Context, told []model.CanceledTold, now, after time.Time) error
+
 		// ListAdmins are the accounts of an organization's admins, and
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)

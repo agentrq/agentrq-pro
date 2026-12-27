@@ -62,11 +62,15 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
+	canceled, err := c.Repository.CountCanceled(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
 	ends, err := c.Repository.ListFreeEndings(ctx)
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Undecided: undecided, Reopened: reopened, UnknownPrice: unknown}, mapper.PlanCountsToEntity(counts)
+	out, on := entity.Plans{Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
 	all, dates := mapper.FreeEndingsToEntity(ends)
 	if len(dates) > 0 {
@@ -187,6 +191,23 @@ func checkName(ctx context.Context, r repository.Repository, p entity.Plan) erro
 	return nil
 }
 
+// checkStops is ErrStops where p would be the first plan on sale, and more
+// organizations stop working with it than the admin who saves it was told.
+func checkStops(ctx context.Context, r repository.Repository, p, was entity.Plan) error {
+	if !sells(p) || sells(was) {
+		return nil
+	}
+	rows, err := r.ListPlans(ctx)
+	if err != nil || slices.ContainsFunc(plansOf(rows), sells) {
+		return err
+	}
+	n, err := r.CountClosed(ctx, mapper.StatusesToModel(planless...))
+	if err == nil && n > p.Warned {
+		err = entity.ErrStops
+	}
+	return err
+}
+
 func trimmed(p entity.Plan) entity.Plan {
 	p.Name, p.Description = strings.TrimSpace(p.Name), strings.TrimSpace(p.Description)
 	return p
@@ -259,12 +280,18 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 	if err := checkName(ctx, c.Repository, p); err != nil {
 		return err
 	}
+	if err := checkStops(ctx, c.Repository, p, was); err != nil {
+		return err
+	}
 	if err := c.saveInStripe(ctx, p); err != nil {
 		c.putBack(ctx, p.ID) // part of it may be done
 		return err
 	}
 	err = c.changePlans(ctx, func(r repository.Repository) error {
 		if err := checkName(ctx, r, p); err != nil {
+			return err
+		}
+		if err := checkStops(ctx, r, p, was); err != nil {
 			return err
 		}
 		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))
@@ -280,6 +307,8 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 	audit.SuccessFromContext(ctx, AuditPlanSave).Int16("plan", p.ID).Str("name", p.Name).Strs("changes", changes(was, p)).Msg("a plan was saved")
 	if sells(p) != sells(was) {
 		c.ReadClosed(ctx)
+		c.canceledAnew(ctx)
+		c.look()
 	}
 	return nil
 }

@@ -56,6 +56,8 @@ const props = defineProps({
   // Everybody in the organization is paid for.
   people: { type: Number, default: 1 },
   busy: Boolean,
+  // The period that is shown first, of an address: anything, or none.
+  start: { type: String, default: '' },
 })
 const emit = defineEmits(['take'])
 
@@ -71,7 +73,7 @@ const periods = computed(() => {
 })
 // What the person picked, while it is still sold; else the first with something
 // to take, or the only one there is.
-const picked = ref('')
+const picked = ref(props.start)
 const period = computed({
   get: () => {
     const all = periods.value.map((p) => p.value)

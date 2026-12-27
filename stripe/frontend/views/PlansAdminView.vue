@@ -13,11 +13,11 @@
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div class="min-w-0 flex-1 basis-60">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 break-words leading-tight">
-            <template v-if="plan"><button type="button" data-test="plans-back" :disabled="saving" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
+            <template v-if="plan || canceled"><button type="button" data-test="plans-back" :disabled="saving" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
           </h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ about }}</p>
         </div>
-        <PageActionButton v-if="answer && !plan" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
+        <PageActionButton v-if="answer && !plan && !canceled" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
         <button v-else-if="plan?.state === 'given' && !ending && plan.organizations" type="button" data-test="plan-end-free" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" class="shrink-0" @click="router.push({ query: { plan: plan.id, ending: 1 } })">End {{ plan.name }}</button>
         <div v-else-if="plan?.id && plan.state !== 'given'" class="flex gap-2 shrink-0">
           <button v-if="!plan.organizations" type="button" data-test="plan-delete" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
@@ -35,6 +35,8 @@
         <FreeEnding v-else-if="ending" :plan="plan" @close="open(plan.id)" @signed-out="signedOut" />
         <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits" :waiting="answer.waiting"
           @saved="saved" @stored="answer = $event" @saving="saving = $event" @copy="copy" @close="open()" @reload="reload" @signed-out="signedOut" />
+
+        <CanceledList v-else-if="canceled" @signed-out="signedOut" />
 
         <!-- The page itself does not scroll. -->
         <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
@@ -65,6 +67,12 @@
                 </button>
               </li>
             </ul>
+          </section>
+          <section v-if="answer.canceled" :class="BOX" class="px-4 sm:px-8 py-1">
+            <button type="button" data-test="plans-canceled" class="w-full py-2 min-h-11 text-left flex items-center justify-between gap-6 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 rounded-sm" @click="router.push({ query: { canceled: 1 } })">
+              <span class="text-sm/6 font-semibold text-ink">Cancelled</span>
+              <span class="text-xs/5 text-quiet tabular-nums">{{ plural(answer.canceled, 'organization') }}</span>
+            </button>
           </section>
           <p v-if="answer.unknownPrice" data-test="plans-unknown" class="text-xs/5 text-quiet text-pretty">{{ plural(answer.unknownPrice, 'organization') }} {{ answer.unknownPrice === 1 ? 'pays' : 'pay' }} a price that was set up in Stripe and is none of these plans. Everything goes on working there, and only Stripe can change it.</p>
         </div>
@@ -107,6 +115,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, DANGER_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchDefaults } from '../../../limits/frontend/api'
 import { decide, deletePlan, fetchPlans } from '../adminApi'
+import CanceledList from '../components/CanceledList.vue'
 import FreeEnding from '../components/FreeEnding.vue'
 import PlanForm from '../components/PlanForm.vue'
 import { plural } from '../money'
@@ -119,7 +128,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, undecided, reopened, waiting, unknownPrice, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
+// { plans, undecided, reopened, waiting, unknownPrice, canceled, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)
@@ -142,9 +151,12 @@ const plan = computed(() => {
 })
 // Whether it is about the end of the Free plan.
 const ending = computed(() => plan.value?.state === 'given' && !!route.query.ending)
-const title = computed(() => (plan.value ? plan.value.name || 'New plan' : 'Plans'))
+// Whether it is about those whose subscription ended.
+const canceled = computed(() => !plan.value && !!route.query.canceled)
+const title = computed(() => (canceled.value ? 'Cancelled' : plan.value ? plan.value.name || 'New plan' : 'Plans'))
 const about = computed(() => {
   const p = plan.value
+  if (canceled.value) return 'Organizations whose subscription ended. They have no plan until they subscribe again.'
   if (!p) return 'What organizations can subscribe to, and how much each plan gives them.'
   if (!p.id) return 'It is stored once you create it.'
   return `${STATES[p.state]}. ${p.organizations ? `${plural(p.organizations, 'organization')} on it` : 'Nobody is on it'}.`
@@ -230,7 +242,7 @@ async function askFree() {
 function give() {
   const free = deciding.value === 'free'
   // Another admin may have decided meanwhile: that stands.
-  return act(() => decide(free), ({ decided }) => (decided ? [`${plural(decided, 'organization')} given ${free ? 'Free' : 'no plan'}.`, 'success'] : ['Another admin has decided already. Nothing was changed.', 'info']))
+  return act(() => decide(free, selling.value), ({ decided }) => (decided ? [`${plural(decided, 'organization')} given ${free ? 'Free' : 'no plan'}.`, 'success'] : ['Another admin has decided already. Nothing was changed.', 'info']))
 }
 
 /** Does what a dialog asked, and shows the plans as they are after it. */
@@ -246,6 +258,10 @@ async function act(does, says) {
     answer.value = plans
     if (route.query.plan) open()
   } catch (e) {
+    // What it does to them is another now, and is read again.
+    const now = e.status === 409 && deciding.value && await fetchPlans().catch(() => null)
+    if (now) answer.value = now
+    if (now?.undecided === 0) deciding.value = ''
     // A question that was closed cannot say it.
     if (deciding.value || deleting.value) failed.value = e.message
     else notifyError(e.message)
@@ -256,12 +272,12 @@ async function act(does, says) {
 
 watch([deciding, deleting], () => { failed.value = '' })
 // The list is read at each visit of it, as a plan may have been saved in between.
-watch(() => route.query.plan, (id) => {
+watch(() => [route.query.plan, route.query.canceled], ([id, others]) => {
   // What was asked was of the plan that is left.
   deciding.value = ''
   deleting.value = false
   if (id !== 'new') copied.value = null
-  if (!id) load()
+  if (!id && !others) load()
 }, { flush: 'post' })
 load()
 </script>

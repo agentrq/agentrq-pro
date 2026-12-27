@@ -28,6 +28,9 @@ type (
 		AgentYear      int64 `json:"agentYear"`
 		// Revision is sent back with a change, so it is made to what was read.
 		Revision int64 `json:"revision"`
+		// Warned is how many organizations the admin was told stop working with
+		// it, as the first plan on sale. It is only read.
+		Warned int64 `json:"warned,omitempty"`
 		// Organizations is how many are on it. It is not read.
 		Organizations int64 `json:"organizations"`
 		// Missing is a plan on sale that has to be saved once more before it
@@ -40,7 +43,7 @@ type (
 	// on, and how many pay a price that was made in Stripe, of no plan here.
 	// Reopened are those of the undecided that worked without a plan while the
 	// add-on was off, and Waiting those that stop working with the first plan
-	// on sale.
+	// on sale. Canceled is how many have a subscription that ended.
 	// FreeEndsAt is the first date on which Free ends, for FreeEnding of them
 	// or for all.
 	PlansResponse struct {
@@ -49,6 +52,7 @@ type (
 		Reopened       int64      `json:"reopened"`
 		Waiting        int64      `json:"waiting"`
 		UnknownPrice   int64      `json:"unknownPrice"`
+		Canceled       int64      `json:"canceled"`
 		FreeEndsAt     *time.Time `json:"freeEndsAt,omitempty"`
 		FreeEnding     int64      `json:"freeEnding,omitempty"`
 		FreeEndsForAll bool       `json:"freeEndsForAll,omitempty"`
@@ -62,9 +66,11 @@ type (
 	}
 
 	// DecideRequest is what those that no admin has decided on get: Free, or
-	// no plan. It has to say which.
+	// no plan. It has to say which, and for no plan whether a plan was on sale
+	// when the admin was asked: only then they stop working at once.
 	DecideRequest struct {
-		Free *bool `json:"free"`
+		Free    *bool `json:"free"`
+		Selling *bool `json:"selling"`
 	}
 
 	// Error is why a request was not done.

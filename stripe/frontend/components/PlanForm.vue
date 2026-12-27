@@ -16,7 +16,7 @@
         <SettingRow id="plan-description" label="Description" help="Shown under the name on the Billing page." :error="errors.description"><template #default="f"><input :id="f.id" v-model="form.description" type="text" autocomplete="off" :aria-invalid="f.invalid || undefined" :aria-describedby="f.describedBy" :class="fieldClass(f.invalid)" class="max-w-xl" @input="edited('description')" /></template></SettingRow>
         <SettingRow v-if="sold && was.id" id="plan-state" label="Sale" :help="SALE_HELP" :error="errors.state">
           <template #default><SegmentedControl v-model="form.state" :options="sales" aria-label="Sale" @update:model-value="edited('state')" />
-            <p v-if="form.state === 'onSale' && waiting" data-test="plan-closes" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ plural(waiting, 'organization') }} without a plan can't work from then on until {{ waiting === 1 ? 'it chooses' : 'they choose' }} one.</p>
+            <p v-if="closes" data-test="plan-closes" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ plural(waiting, 'organization') }} without a plan can't work from then on until {{ waiting === 1 ? 'it chooses' : 'they choose' }} one.</p>
           </template>
         </SettingRow>
         <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
@@ -121,6 +121,8 @@ const read = computed(() => fromForm(form, kinds))
 const stored = computed(() => fromForm(wasForm.value, kinds).plan)
 const changed = () => !was.value.id || was.value.missing || planChanged(read.value.plan, stored.value)
 const priced = (item) => newPrice(read.value.plan, was.value, item)
+// How many stop working with it once it is on sale.
+const closes = computed(() => (form.state === 'onSale' ? props.waiting : 0))
 const differs = computed(() => changed() || Object.keys(read.value.errors).length > 0 || limitChanges(form, wasForm.value, kinds).length > 0)
 
 const LABELS = { name: 'Name', description: 'Description', state: 'Sale', trialDays: 'Trial', position: 'Place', agentsIncluded: 'Included', agentsMost: 'Most', ...Object.fromEntries([...SEATS, ...AGENTS].map((p) => [p.field, p.label])), ...Object.fromEntries(kinds.map((k) => [`limit-${k.key}`, k.label])) }
@@ -210,7 +212,7 @@ async function save(meant = false) {
 async function store(plan, changes) {
   const sent = changed()
   if (sent) {
-    const answer = await (was.value.id ? savePlan(plan) : createPlan(plan))
+    const answer = await (was.value.id ? savePlan({ ...plan, warned: closes.value }) : createPlan(plan))
     if (!answer) return signedOut()
     // A new one is known by its name, which no other has.
     const now = answer.plans.find((p) => (plan.id ? p.id === plan.id : p.name === plan.name))

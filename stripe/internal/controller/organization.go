@@ -6,6 +6,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -58,15 +59,24 @@ func (c *controller) Undecided(ctx context.Context) (all, reopened int64, err er
 	return n + reopened, reopened, err
 }
 
-func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
+func (c *controller) Decide(ctx context.Context, d entity.Decision) (int, error) {
 	status, plan := entity.StatusNone, entity.PlanNone
-	if isFree {
+	if d.Free {
 		status, plan = entity.StatusFree, entity.PlanFree
 	}
 	decided := 0
-	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+	err := c.changePlans(ctx, func(r repository.Repository) error {
+		if !d.Free {
+			rows, err := r.ListPlans(ctx)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(plansOf(rows), sells) != d.Selling {
+				return entity.ErrOtherwise
+			}
+		}
 		var free *model.Subscription
-		if isFree {
+		if d.Free {
 			free = &mapper.NewToModel([]int64{0}, status, plan, c.Now())[0]
 		}
 		reopened, err := r.SaveDecided(ctx, mapper.StatusesToModel(planless...), free, c.Now())
@@ -91,8 +101,9 @@ func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
 		return 0, err
 	}
 	if decided > 0 {
-		audit.SuccessFromContext(ctx, AuditDecide).Bool("free", isFree).Int("organizations", decided).Msg("the organizations that were there before got their plan")
+		audit.SuccessFromContext(ctx, AuditDecide).Bool("free", d.Free).Int("organizations", decided).Msg("the organizations that were there before got their plan")
 		c.ReadClosed(ctx)
+		c.look() // some of them had a subscription that ended
 	}
 	return decided, nil
 }

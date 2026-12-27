@@ -129,6 +129,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			return u.ID, err
 		},
 		ClosedChanged: h.ClosedAccountsChanged,
+		Emails:        func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
 		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
@@ -154,6 +155,15 @@ func build(h addon.Host) (addon.Parts, error) {
 		Start: c.Start,
 		Stop:  c.Stop,
 	}, nil
+}
+
+func emails(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]string, len(users))
+	for id, u := range users {
+		out[id] = u.Email
+	}
+	return out, err
 }
 
 // mailer is h.Email, but for who has no address: it sends them nothing and says
