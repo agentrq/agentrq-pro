@@ -32,7 +32,7 @@ const (
 
 	// billingPath is the Billing page. Its checkout parameter says how they
 	// came back.
-	billingPath = "/settings?tab=billing"
+	billingPath = "/settings?tab=addon-stripe-billing"
 )
 
 // admin refuses whoever is no admin of the organization.
