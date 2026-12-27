@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
@@ -222,7 +223,7 @@ func (c *controller) List(ctx context.Context, userID, workspaceID int64) ([]ent
 	}
 	out := make([]entity.Webhook, len(rows))
 	for i, w := range rows {
-		out[i] = toEntity(w)
+		out[i] = mapper.FromWebhookModelToEntity(w)
 	}
 	return out, nil
 }
@@ -232,7 +233,7 @@ func (c *controller) Get(ctx context.Context, userID, workspaceID, id int64) (en
 	if err != nil {
 		return entity.Webhook{}, err
 	}
-	return toEntity(w), nil
+	return mapper.FromWebhookModelToEntity(w), nil
 }
 
 // own returns one of the workspace's webhooks.
@@ -298,7 +299,7 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	c.cache.forget(wsID)
 	c.count(ctx, ActionCreate, w, "human")
 	audited(ctx, audits.Create, w).Msg("webhook created")
-	out := toEntity(w)
+	out := mapper.FromWebhookModelToEntity(w)
 	out.Secret = secret
 	return out, nil
 }
@@ -329,7 +330,8 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 		ch.Events = &w.Events
 	}
 	if w.Enabled != wasEnabled {
-		ch.Enabled = &w.Enabled
+		// Off by hand is not failing, and on again starts afresh.
+		ch.Enabled, ch.DisabledReason, ch.ClearFailingSince = &w.Enabled, new(string), true
 	}
 	if err := c.repo.UpdateWebhook(ctx, w.ID, w.WorkspaceID, ch); err != nil {
 		return entity.Webhook{}, changeError(err)
@@ -341,7 +343,7 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 	c.cache.forget(w.WorkspaceID)
 	c.count(ctx, ActionUpdate, w, "human")
 	audited(ctx, audits.Update, w).Msg("webhook changed")
-	return toEntity(w), nil
+	return mapper.FromWebhookModelToEntity(w), nil
 }
 
 // changeError is a change's error as the add-on's callers know it.
@@ -449,7 +451,7 @@ func (c *controller) RevealSecret(ctx context.Context, userID, workspaceID, id i
 	if err != nil {
 		return entity.Webhook{}, err
 	}
-	out := toEntity(w)
+	out := mapper.FromWebhookModelToEntity(w)
 	if out.Secret, err = c.open(w.Secret); err != nil {
 		return entity.Webhook{}, err
 	}
@@ -475,7 +477,7 @@ func (c *controller) RotateSecret(ctx context.Context, userID, workspaceID, id i
 	w.PrevSecret, w.PrevSecretUntil, w.Secret, w.UpdatedAt = w.Secret, &until, sealed, now
 	c.count(ctx, ActionUpdate, w, "human")
 	audited(ctx, audits.SecretRotate, w).Msg("webhook secret rotated")
-	out := toEntity(w)
+	out := mapper.FromWebhookModelToEntity(w)
 	out.Secret = secret
 	return out, nil
 }
