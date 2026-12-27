@@ -39,7 +39,7 @@
 - **A later start commits batch by batch.** A request that meets an object
   without a relation waits for whoever writes the same row, so one transaction
   over 100,000 objects held people up for over a second.
-- **`model.ObjectTypes` holds every `addon.ObjectType`**; a test fails on one
+- **`entity.ObjectTypes` holds every `addon.ObjectType`**; a test fails on one
   left out.
   Their numbers are stored: append, never renumber.
 - **`Host.Authorize` is the check for the other add-ons.** There is no second

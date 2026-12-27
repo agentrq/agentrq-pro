@@ -12,7 +12,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authz/internal/entity"
 	"github.com/agentrq/agentrq-pro/authz/internal/mapper"
-	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 )
 
@@ -47,7 +46,7 @@ func ObjectDeleted(ctx context.Context, r repository.Repository, t entity.Object
 // WorkspaceIDReset moves a workspace's relation to its new id.
 func WorkspaceIDReset(ctx context.Context, r repository.Repository, oldID, newID int64) error {
 	return unlessRefused(ctx, r, func(tx repository.Repository) error {
-		return tx.SaveRelationObject(ctx, model.ObjectWorkspace, oldID, newID)
+		return tx.SaveRelationObject(ctx, mapper.ObjectTypeToModel(entity.ObjectWorkspace), oldID, newID)
 	})
 }
 

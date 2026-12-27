@@ -9,7 +9,9 @@ import "testing"
 // Every type has a table of its own, and no other number has one.
 func TestTable(t *testing.T) {
 	seen := map[string]bool{}
-	for _, of := range ObjectTypes {
+	for _, of := range []ObjectType{
+		ObjectWorkspace, ObjectMachine, ObjectPano, ObjectSkill, ObjectEvent, ObjectWorkflow, ObjectHook, ObjectHookRegistration,
+	} {
 		if name := of.Table(); name == "" || seen[name] {
 			t.Errorf("%d is in %q", of, name)
 		} else {

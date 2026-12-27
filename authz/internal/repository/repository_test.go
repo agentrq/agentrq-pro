@@ -168,6 +168,20 @@ func TestTransaction(t *testing.T) {
 			return nil
 		}))
 		wantRelations(t, db, "1:100:70", "1:101:70")
+		// A transaction that runs already, and is not said to be the server's,
+		// takes back its own steps alone when they fail.
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			err := repo(tx).Transaction(ctx, func(r Repository) error {
+				_, err := r.CreateRelation(ctx, ws, 102, 10)
+				must(t, err)
+				return down
+			})
+			if !errors.Is(err, down) {
+				t.Errorf("%v", err)
+			}
+			return nil
+		}))
+		wantRelations(t, db, "1:100:70", "1:101:70")
 		for name, step := range map[string]func(context.Context) error{"back": repo(db).RollbackToSavepoint, "forget": repo(db).ReleaseSavepoint} {
 			if err := step(ctx); err == nil {
 				t.Errorf("%s without a savepoint", name)

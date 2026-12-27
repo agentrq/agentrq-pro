@@ -8,6 +8,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -25,8 +26,8 @@ type (
 	Repository interface {
 		// Transaction runs steps in one transaction: all that they do through
 		// the Repository they get is done, or, after an error, none of it. In a
-		// transaction that runs already they are part of it, with no point of
-		// their own to go back to: Savepoint makes one.
+		// transaction of the server's, which Within is on, they are part of it,
+		// with no point of their own to go back to: Savepoint makes one.
 		Transaction(ctx context.Context, steps func(Repository) error) error
 		// Savepoint marks where the transaction is, RollbackToSavepoint goes
 		// back there, and ReleaseSavepoint forgets the mark.
@@ -82,17 +83,19 @@ type (
 
 	repository struct {
 		db func(ctx context.Context) *gorm.DB
+		// joins has Transaction be part of one that runs already.
+		joins bool
 	}
 )
 
 // New is a Repository on the server's database, in the transaction the
 // context carries if any.
-func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db} }
+func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db: db} }
 
 // Within is a Repository in tx, a transaction of the server's: for what the
 // server calls in it.
 func Within(tx *gorm.DB) Repository {
-	return New(func(context.Context) *gorm.DB { return tx })
+	return &repository{db: func(context.Context) *gorm.DB { return tx }, joins: true}
 }
 
 // ContextOf is the context a transaction of the server's runs in, which what
@@ -101,11 +104,15 @@ func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
 
-// Transaction leaves the savepoints to Savepoint: gorm's own says nothing when
-// there is no way back to it, and is never released, so deleting an account
-// would keep one open for each of its docs.
+// Transaction leaves the savepoints of the server's transactions to Savepoint:
+// gorm's own says nothing when there is no way back to it, and is never
+// released, so deleting an account would keep one open for each of its docs.
 func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
-	return r.conn(ctx).Session(&gorm.Session{DisableNestedTransaction: true}).Transaction(func(tx *gorm.DB) error {
+	db := r.conn(ctx)
+	if r.joins {
+		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
 		return steps(Within(tx))
 	})
 }
@@ -130,7 +137,7 @@ func table(t model.ObjectType) (string, error) {
 	if name := t.Table(); name != "" {
 		return name, nil
 	}
-	return "", ErrObjectType
+	return "", fmt.Errorf("%w: %d", ErrObjectType, t)
 }
 
 func (r *repository) GetMembership(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {

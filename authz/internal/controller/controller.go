@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authz/internal/entity"
 	"github.com/agentrq/agentrq-pro/authz/internal/mapper"
-	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -111,7 +110,7 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	// whose first workspace comes before the person's organization.
 	o := object{r.ObjectType, r.ObjectID}
 	if at, ok := c.tried.Load(o); !ok || c.Now().Sub(at.(time.Time)) >= retryAfter {
-		if there := c.relate(ctx, r, stored); !there {
+		if there := c.relate(ctx, r); !there {
 			return true, nil // the server answers for what is not there
 		}
 	}
@@ -121,11 +120,11 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 }
 
 // relate gives the object of a request a relation, with the owner's others, and
-// answers whether the object is there. stored is its type.
-func (c *controller) relate(ctx context.Context, r entity.Request, stored model.ObjectType) bool {
+// answers whether the object is there.
+func (c *controller) relate(ctx context.Context, r entity.Request) bool {
 	short, cancel := context.WithTimeout(ctx, relateFor)
 	defer cancel()
-	created, err := RelateOwners(short, c.Repository, stored, r.ObjectID)
+	created, err := RelateOwners(short, c.Repository, r.ObjectType, r.ObjectID)
 	if errors.Is(err, ErrNoObject) {
 		return false
 	}

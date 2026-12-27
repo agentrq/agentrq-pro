@@ -4,12 +4,6 @@
 
 package model
 
-// ObjectTypes are every type there is, in the order they are worked through. A
-// test fails on one of the server's left out.
-var ObjectTypes = []ObjectType{
-	ObjectWorkspace, ObjectMachine, ObjectPano, ObjectSkill, ObjectEvent, ObjectWorkflow, ObjectHook, ObjectHookRegistration,
-}
-
 // Table is the server's table the objects of type t are in, each with its
 // owner in user_id; "" for a type that is none.
 func (t ObjectType) Table() string {

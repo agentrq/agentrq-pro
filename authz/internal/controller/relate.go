@@ -11,7 +11,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/authz/internal/model"
+	"github.com/agentrq/agentrq-pro/authz/internal/entity"
+	"github.com/agentrq/agentrq-pro/authz/internal/mapper"
 	"github.com/agentrq/agentrq-pro/authz/internal/repository"
 )
 
@@ -32,8 +33,9 @@ var AroundFor = 10 * time.Second
 // RelateOwners gives every object of the owner of this one that has no
 // organization, or one the owner is not in, theirs, and answers how many it
 // gave one; ErrNoObject when it has no owner.
-func RelateOwners(ctx context.Context, r repository.Repository, t model.ObjectType, id int64) (int64, error) {
-	owner, err := r.GetOwner(ctx, t, id)
+func RelateOwners(ctx context.Context, r repository.Repository, t entity.ObjectType, id int64) (int64, error) {
+	stored := mapper.ObjectTypeToModel(t)
+	owner, err := r.GetOwner(ctx, stored, id)
 	if errors.Is(err, repository.ErrNotFound) {
 		return 0, ErrNoObject
 	}
@@ -42,11 +44,12 @@ func RelateOwners(ctx context.Context, r repository.Repository, t model.ObjectTy
 	}
 	// The object asked about first, as an owner may have more than a batch. Each
 	// statement by itself: one the database refuses keeps none of the others back.
-	created, err := r.CreateRelation(ctx, t, id, Batch)
+	created, err := r.CreateRelation(ctx, stored, id, Batch)
 	errs := []error{err}
-	for _, t := range model.ObjectTypes {
-		_, wrong := r.DeleteStrayRelationsOfOwner(ctx, t, owner)
-		n, err := r.CreateRelationsOfOwner(ctx, t, owner, Batch)
+	for _, t := range entity.ObjectTypes {
+		stored := mapper.ObjectTypeToModel(t)
+		_, wrong := r.DeleteStrayRelationsOfOwner(ctx, stored, owner)
+		n, err := r.CreateRelationsOfOwner(ctx, stored, owner, Batch)
 		created += n
 		errs = append(errs, wrong, err)
 	}
@@ -57,14 +60,14 @@ func RelateOwners(ctx context.Context, r repository.Repository, t model.ObjectTy
 // the relations of what is gone and those to an organization the owner is not
 // in. ErrCounts when an object still has none: the first one then changed
 // nothing, and a later one did what it could.
-func RelateAll(ctx context.Context, r repository.Repository) (model.Counts, error) {
+func RelateAll(ctx context.Context, r repository.Repository) (entity.Counts, error) {
 	fills, err := r.CountFills(ctx)
 	if err != nil {
-		return model.Counts{}, fmt.Errorf("%w: %w", ErrFillUnread, err)
+		return entity.Counts{}, fmt.Errorf("%w: %w", ErrFillUnread, err)
 	}
 	first := fills == 0
 	for attempt := 1; ; attempt++ {
-		var c model.Counts
+		var c entity.Counts
 		var err error
 		if first {
 			c, err = fill(ctx, r)
@@ -80,26 +83,26 @@ func RelateAll(ctx context.Context, r repository.Repository) (model.Counts, erro
 
 // fill is the first RelateAll: all of it, with the row that says so, or
 // nothing.
-func fill(ctx context.Context, r repository.Repository) (model.Counts, error) {
-	var c model.Counts
+func fill(ctx context.Context, r repository.Repository) (entity.Counts, error) {
+	var c entity.Counts
 	err := r.Transaction(ctx, func(tx repository.Repository) error {
-		for _, t := range model.ObjectTypes {
+		for _, t := range entity.ObjectTypes {
 			if err := settle(ctx, tx, t, nil, &c); err != nil {
 				return err
 			}
 		}
-		return tx.CreateFill(ctx, model.Fill{ID: model.FillID, CreatedAt: time.Now().UTC()})
+		return tx.CreateFill(ctx, mapper.FillToModel(time.Now().UTC()))
 	})
 	return c, err
 }
 
 // repair is a later RelateAll: each statement is committed by itself, so nobody
 // waits long for it, and what fails for one kind leaves the others.
-func repair(ctx context.Context, r repository.Repository) (model.Counts, error) {
-	var c model.Counts
+func repair(ctx context.Context, r repository.Repository) (entity.Counts, error) {
+	var c entity.Counts
 	var errs []error
 	around := AroundFor
-	for _, t := range model.ObjectTypes {
+	for _, t := range entity.ObjectTypes {
 		errs = append(errs, settle(ctx, r, t, &around, &c))
 	}
 	return c, errors.Join(errs...)
@@ -109,14 +112,15 @@ func repair(ctx context.Context, r repository.Repository) (model.Counts, error) 
 // ErrCounts when some still have none. Without around it is part of a whole
 // fill, in one transaction. It starts with a write, as a transaction on SQLite
 // that read first would fail when another one's write lands in between.
-func settle(ctx context.Context, r repository.Repository, t model.ObjectType, around *time.Duration, c *model.Counts) error {
+func settle(ctx context.Context, r repository.Repository, t entity.ObjectType, around *time.Duration, c *entity.Counts) error {
+	stored := mapper.ObjectTypeToModel(t)
 	// A later start goes on past a delete that is refused.
-	deleted, wrong := r.DeleteStrayRelations(ctx, t)
+	deleted, wrong := r.DeleteStrayRelations(ctx, stored)
 	if wrong != nil && around == nil {
 		return wrong
 	}
 	c.Deleted += deleted
-	var n model.Counts
+	var n entity.Counts
 	var failed error
 	// Again, a few times, when an older release, which writes no relation, made
 	// an object before the count.
@@ -127,10 +131,11 @@ func settle(ctx context.Context, r repository.Repository, t model.ObjectType, ar
 		if failed != nil && around == nil {
 			return failed // Postgres answers nothing more in the transaction
 		}
-		var err error
-		if n, err = r.CountObjects(ctx, t); err != nil {
+		counted, err := r.CountObjects(ctx, stored)
+		if err != nil {
 			return errors.Join(wrong, failed, err)
 		}
+		n = mapper.CountsToEntity(counted)
 		if n.Objects == n.Related {
 			break
 		}
@@ -138,7 +143,7 @@ func settle(ctx context.Context, r repository.Repository, t model.ObjectType, ar
 	c.Objects += n.Objects
 	c.Related += n.Related
 	if n.Objects != n.Related {
-		return errors.Join(fmt.Errorf("%w: of %d %s, %d have one", ErrCounts, n.Objects, t.Table(), n.Related), wrong, failed)
+		return errors.Join(fmt.Errorf("%w: of %d %s, %d have one", ErrCounts, n.Objects, stored.Table(), n.Related), wrong, failed)
 	}
 	return wrong
 }
@@ -148,11 +153,12 @@ func settle(ctx context.Context, r repository.Repository, t model.ObjectType, ar
 // database refuses is halved until the object it refuses is found, which is
 // left; the error is the last refusal. It ends at the first without around,
 // and else once refusals took that long, which it takes off.
-func relateEach(ctx context.Context, r repository.Repository, t model.ObjectType, around *time.Duration) (created int64, refused error) {
+func relateEach(ctx context.Context, r repository.Repository, t entity.ObjectType, around *time.Duration) (created int64, refused error) {
+	stored := mapper.ObjectTypeToModel(t)
 	after, size := int64(math.MinInt64), Batch
 	until := after // where the last batch that was refused at its full size ends
 	for {
-		ids, err := r.ListUnrelated(ctx, t, after, size)
+		ids, err := r.ListUnrelated(ctx, stored, after, size)
 		if err != nil {
 			return created, err
 		}
@@ -161,7 +167,7 @@ func relateEach(ctx context.Context, r repository.Repository, t model.ObjectType
 		}
 		last := ids[len(ids)-1]
 		began := time.Now()
-		n, err := r.CreateRelationsBetween(ctx, t, after, last, Batch)
+		n, err := r.CreateRelationsBetween(ctx, stored, after, last, Batch)
 		if err != nil {
 			refused = err
 			if around == nil {

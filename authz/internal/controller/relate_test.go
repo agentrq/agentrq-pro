@@ -52,23 +52,23 @@ func three() *memory {
 
 func TestRelateOwners(t *testing.T) {
 	m := three()
-	if n, err := RelateOwners(ctx, m, model.ObjectPano, 100); n != 2 || err != nil {
+	if n, err := RelateOwners(ctx, m, entity.ObjectPano, 100); n != 2 || err != nil {
 		t.Errorf("%d, %v", n, err)
 	}
 	m.want(t, map[key]int64{ws: 70, doc: 70})
 
-	if _, err := RelateOwners(ctx, m, model.ObjectPano, 999); !errors.Is(err, ErrNoObject) {
+	if _, err := RelateOwners(ctx, m, entity.ObjectPano, 999); !errors.Is(err, ErrNoObject) {
 		t.Errorf("no object: %v", err)
 	}
 	m.fail["GetOwner"] = down
-	if _, err := RelateOwners(ctx, m, model.ObjectPano, 100); !errors.Is(err, down) || errors.Is(err, ErrNoObject) {
+	if _, err := RelateOwners(ctx, m, entity.ObjectPano, 100); !errors.Is(err, down) || errors.Is(err, ErrNoObject) {
 		t.Errorf("not read: %v", err)
 	}
 	// What the database refuses of one keeps none of the others back.
 	m = three()
 	m.relations[ws] = 80 // of another than the owner's
 	m.fail["CreateRelation"] = down
-	if n, err := RelateOwners(ctx, m, model.ObjectPano, 100); n != 2 || !errors.Is(err, down) {
+	if n, err := RelateOwners(ctx, m, entity.ObjectPano, 100); n != 2 || !errors.Is(err, down) {
 		t.Errorf("%d, %v", n, err)
 	}
 	m.want(t, map[key]int64{ws: 70, doc: 70})
@@ -79,7 +79,7 @@ func TestRelateOwners(t *testing.T) {
 func TestRelateAllFirst(t *testing.T) {
 	all := map[key]int64{ws: 70, other: 80, doc: 70}
 	m := three()
-	if c, err := RelateAll(ctx, m); err != nil || c != (model.Counts{Objects: 3, Related: 3, Created: 3, First: true}) || m.fills != 1 {
+	if c, err := RelateAll(ctx, m); err != nil || c != (entity.Counts{Objects: 3, Related: 3, Created: 3, First: true}) || m.fills != 1 {
 		t.Errorf("%+v, %v", c, err)
 	}
 	m.want(t, all)
@@ -132,7 +132,7 @@ func TestRelateAllLater(t *testing.T) {
 	if !errors.Is(err, ErrCounts) || !errors.Is(err, odd) || !strings.Contains(err.Error(), "of 9 workspaces, 8 have one") {
 		t.Errorf("%+v, %v", c, err)
 	}
-	if c != (model.Counts{Objects: 10, Related: 9, Created: 9}) || strings.Contains(m.asked(), "Transaction") {
+	if c != (entity.Counts{Objects: 10, Related: 9, Created: 9}) || strings.Contains(m.asked(), "Transaction") {
 		t.Errorf("%+v, %v, having asked %q", c, err, m.asked())
 	}
 
