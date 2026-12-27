@@ -52,6 +52,27 @@ type Webhook struct {
 	PrevSecretUntil *time.Time
 }
 
+// StoredWebhook is a webhook as the controller works with it: with its owner
+// and its secrets as stored, sealed. A caller is only given the Webhook in it.
+type StoredWebhook struct {
+	Webhook
+	UserID int64
+	// SealedPrevSecret is the secret a rotation replaced, or empty.
+	SealedSecret, SealedPrevSecret string
+}
+
+// WebhookChange is what a change writes of a webhook; a nil field stays.
+type WebhookChange struct {
+	URL, Description *string
+	Events           *[]string
+	// Enabled applies only while the webhook is still the other way, and the
+	// next two only with it.
+	Enabled           *bool
+	DisabledReason    *string
+	ClearFailingSince bool
+	UpdatedAt         time.Time
+}
+
 // WebhookRequest creates a webhook, or changes the fields it sets.
 type WebhookRequest struct {
 	URL         *string

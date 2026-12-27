@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 )
 
 // These are ids that wsID and forkID had before.
@@ -295,7 +297,7 @@ func TestAWebhookTurnedOffDuringAResetIsEmailed(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		f.c.notifyDisabled(ctx, old, 500)
+		f.c.notifyDisabled(ctx, mapper.FromWebhookModelToStoredEntity(old), 500)
 		sent := f.host.sent()
 		if c.down && len(sent) != 0 || !c.down && (len(sent) != 1 || !strings.Contains(sent[0].body, "/workspaces/"+idString(newWS)+"/")) {
 			t.Errorf("%s: emailed %+v", name, sent)

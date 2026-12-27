@@ -21,10 +21,12 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
+
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
+	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // receiver is an endpoint that records what it is sent and answers with
@@ -326,7 +328,7 @@ func TestSendDescribesWhatWentWrong(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	redirect := newReceiver(t, 302)
 	w := f.create(t, redirect.URL, "*")
-	row := f.webhook(t, w.ID)
+	row := mapper.FromWebhookModelToStoredEntity(f.webhook(t, w.ID))
 	m := message{id: 1, webhookID: w.ID, payload: []byte(`{}`)}
 	if r := f.c.send(ctx, row, m, f.clock.now(), requestTimeout); r.ok || r.status != 302 || !strings.Contains(r.err, "redirects are not followed") {
 		t.Errorf("redirect: %+v", r)
@@ -342,12 +344,12 @@ func TestSendDescribesWhatWentWrong(t *testing.T) {
 		t.Errorf("bad URL: %+v", r)
 	}
 	bad := row
-	bad.Secret = "zz:zz" // not sealed
+	bad.SealedSecret = "zz:zz" // not sealed
 	if r := f.c.send(ctx, bad, m, f.clock.now(), requestTimeout); r.err != "the signing secret could not be read" {
 		t.Errorf("bad seal: %+v", r)
 	}
 	sealed, _ := f.c.seal("whsec_!!")
-	bad.Secret = sealed
+	bad.SealedSecret = sealed
 	if r := f.c.send(ctx, bad, m, f.clock.now(), requestTimeout); r.err != "the signing secret could not be read" {
 		t.Errorf("bad secret: %+v", r)
 	}

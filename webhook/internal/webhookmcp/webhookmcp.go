@@ -29,13 +29,9 @@ type Webhooks interface {
 	Update(ctx context.Context, userID, workspaceID, id int64, req entity.WebhookRequest) (entity.Webhook, error)
 	Delete(ctx context.Context, userID, workspaceID, id int64) error
 	Test(ctx context.Context, userID, workspaceID, id int64) (entity.WebhookDelivery, error)
+	DeliveryPageLimit(asked *int) (limit int, ok bool)
 	ListDeliveries(ctx context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error)
 }
-
-const (
-	defaultDeliveries = entity.DefaultDeliveryPage
-	maxDeliveries     = entity.MaxDeliveryPage
-)
 
 type (
 	EventTypesParams struct{}
@@ -230,12 +226,13 @@ func (t tools) deliveries(ctx context.Context, call addon.ToolCall, p Deliveries
 	if err != nil {
 		return "", err
 	}
-	limit := p.Limit
-	if limit == 0 {
-		limit = defaultDeliveries
+	var asked *int
+	if p.Limit != 0 {
+		asked = &p.Limit
 	}
-	if limit < 1 || limit > maxDeliveries {
-		return "", fmt.Errorf("limit is 1 to %d", maxDeliveries)
+	limit, ok := t.webhooks.DeliveryPageLimit(asked)
+	if !ok {
+		return "", fmt.Errorf("limit is 1 to %d", entity.MaxDeliveryPage)
 	}
 	var before int64
 	if p.Before != "" {

@@ -5,9 +5,11 @@
 package mapper
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
+	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
@@ -40,5 +42,31 @@ func TestFromModelsAndToolFields(t *testing.T) {
 	}
 	if rq := FromToolToWebhookRequestEntity("u", "d", nil, new(bool)); *rq.Description != "d" || *rq.Enabled {
 		t.Errorf("request with a description = %+v", rq)
+	}
+}
+
+func TestAStoredWebhookAndItsChange(t *testing.T) {
+	at := time.Unix(100, 0)
+	row := model.Webhook{
+		ID: 1, WorkspaceID: 2, UserID: 3, URL: "u", Description: "d", Events: `["*"]`,
+		Secret: "s", Enabled: true, CreatedAt: at, UpdatedAt: at,
+	}
+	stored := FromWebhookModelToStoredEntity(row)
+	if stored.UserID != 3 || stored.SealedSecret != "s" || stored.SealedPrevSecret != "" || stored.Secret != "" {
+		t.Errorf("stored = %+v", stored)
+	}
+	if got := FromStoredWebhookEntityToModel(stored); !reflect.DeepEqual(got, row) {
+		t.Errorf("row = %+v", got)
+	}
+	url, events, on := "u2", []string{"task.created"}, true
+	ch := FromWebhookChangeEntityToModel(entity.WebhookChange{
+		URL: &url, Events: &events, Enabled: &on, DisabledReason: new(string), ClearFailingSince: true, UpdatedAt: at,
+	})
+	if ch.URL != &url || ch.Description != nil || *ch.Events != `["task.created"]` || ch.Enabled != &on ||
+		*ch.DisabledReason != "" || !ch.ClearFailingSince || !ch.UpdatedAt.Equal(at) {
+		t.Errorf("change = %+v", ch)
+	}
+	if got := FromWebhookChangeEntityToModel(entity.WebhookChange{}); got.Events != nil {
+		t.Errorf("no events = %+v", got)
 	}
 }

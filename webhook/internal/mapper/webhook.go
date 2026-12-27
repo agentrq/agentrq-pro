@@ -32,19 +32,20 @@ func FromHTTPRequestToWebhookIDs(c fiber.Ctx) (workspaceID, id int64) {
 }
 
 // FromHTTPRequestToDeliveryPage reads which page of a webhook's log a request
-// asks for: limit deliveries older than before, 0 for the newest. ok is false
-// for a page that cannot be.
-func FromHTTPRequestToDeliveryPage(c fiber.Ctx) (before int64, limit int, ok bool) {
-	limit = fiber.Query[int](c, "limit", entity.DefaultDeliveryPage)
-	if limit < 1 || limit > entity.MaxDeliveryPage {
-		return 0, 0, false
+// asks for: as many deliveries as asked, nil when it names no limit (an
+// unreadable one reads as the default), older than before, 0 for the newest.
+// ok is false for a before that is no id.
+func FromHTTPRequestToDeliveryPage(c fiber.Ctx) (before int64, asked *int, ok bool) {
+	if c.Query("limit") != "" {
+		n := fiber.Query[int](c, "limit", entity.DefaultDeliveryPage)
+		asked = &n
 	}
 	if s := c.Query("before"); s != "" {
 		if before = FromStringToID(s); before == 0 {
-			return 0, 0, false
+			return 0, nil, false
 		}
 	}
-	return before, limit, true
+	return before, asked, true
 }
 
 // FromToolToWebhookRequestEntity is a create from the tool's fields: the
