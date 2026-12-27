@@ -56,7 +56,10 @@ var AddOn = addon.AddOn{
 	LicenseSubject: "Commercial License for Stripe Add-on",
 }
 
-func init() { addon.Register(AddOn) }
+func init() {
+	addon.Register(AddOn)
+	limit.HadPlans(hadPlans)
+}
 
 // config is the add-on's block.
 type config struct {
@@ -154,6 +157,13 @@ func organizationMade(tx *gorm.DB, id int64) error {
 func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
 	ctx, r := repository.In(tx)
 	return controller.PlanOf(ctx, r, account)
+}
+
+// hadPlans is whether any organization's plan is known here, also while the
+// add-on does not run.
+func hadPlans(tx *gorm.DB) (bool, error) {
+	ctx, r := repository.In(tx)
+	return r.HasSubscriptions(ctx)
 }
 
 // deleted says that an account is gone, to the add-on if it runs.

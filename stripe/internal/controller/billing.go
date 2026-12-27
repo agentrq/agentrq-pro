@@ -105,9 +105,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	}
 	if out.Status == entity.StatusFree {
 		// Nobody is paid for: it is for everybody there is.
-		if out.Seats, err = c.Repository.CountPeople(ctx, who.OrganizationID); err != nil {
-			return entity.Billing{}, err
-		}
+		out.Seats = out.People
 	}
 	if out.ActiveAgents, err = c.ActiveAgents(ctx, who.UserID); err != nil {
 		return entity.Billing{}, err

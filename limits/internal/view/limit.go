@@ -37,6 +37,8 @@ type (
 		Shorter bool  `json:"shorter"`
 		Tasks   int64 `json:"tasks"`
 		All     bool  `json:"all"`
+		// PlansAway is as in DefaultsResponse: nothing was counted.
+		PlansAway bool `json:"plansAway,omitempty"`
 	}
 
 	// Limit is the system default for a kind: a number, or "unlimited".
@@ -53,6 +55,9 @@ type (
 		Defaults []Limit `json:"defaults"`
 		Kinds    []Kind  `json:"kinds"`
 		Plans    []Plan  `json:"plans,omitempty"`
+		// PlansAway is while the add-on with the plans is off, though
+		// organizations have some: nothing is deleted until it is on again.
+		PlansAway bool `json:"plansAway,omitempty"`
 	}
 
 	// Plan is a plan and its own limits: of any other kind it follows the

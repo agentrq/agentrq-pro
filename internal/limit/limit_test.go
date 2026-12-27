@@ -104,8 +104,8 @@ func TestTake(t *testing.T) {
 
 // What the add-on with plans says is passed on, and without one nobody has any.
 func TestPlans(t *testing.T) {
-	t.Cleanup(func() { HavePlans(nil); HaveValues(nil) })
-	if p, err := PlanOf(nil, 7); HasPlans() || err != nil || p != (Plan{}) {
+	t.Cleanup(func() { HavePlans(nil); HaveValues(nil); HadPlans(nil) })
+	if p, err := PlanOf(nil, 7); err != nil || p != (Plan{}) {
 		t.Errorf("without plans: %+v, %v", p, err)
 	}
 	if all, err := AllPlans(t.Context()); err != nil || all != nil {
@@ -114,7 +114,14 @@ func TestPlans(t *testing.T) {
 	if v, err := ValuesOf(t.Context(), 2); err != nil || v != nil {
 		t.Errorf("without limits: %v, %v", v, err)
 	}
-	tx := &gorm.DB{}
+	tx, down := &gorm.DB{}, errors.New("down")
+	if away, err := PlansAway(tx); away || err != nil {
+		t.Errorf("without the add-on: %v, %v", away, err)
+	}
+	HadPlans(func(in *gorm.DB) (bool, error) { return in == tx, down })
+	if away, err := PlansAway(tx); !away || err != down {
+		t.Errorf("while it does not run: %v, %v", away, err)
+	}
 	HavePlans(&Plans{
 		Of: func(in *gorm.DB, account int64) (Plan, error) {
 			return Plan{ID: 2, Agents: account, People: 2, Extra: 3}, nil
@@ -124,7 +131,10 @@ func TestPlans(t *testing.T) {
 	HaveValues(func(_ context.Context, plan int16) (map[string]int64, error) {
 		return map[string]int64{"data": int64(plan)}, nil
 	})
-	if p, err := PlanOf(tx, 7); !HasPlans() || err != nil || p != (Plan{ID: 2, Agents: 7, People: 2, Extra: 3}) {
+	if away, err := PlansAway(tx); away || err != nil {
+		t.Errorf("while it runs: %v, %v", away, err)
+	}
+	if p, err := PlanOf(tx, 7); err != nil || p != (Plan{ID: 2, Agents: 7, People: 2, Extra: 3}) {
 		t.Errorf("the plan is %+v, %v", p, err)
 	}
 	if all, err := AllPlans(t.Context()); err != nil || len(all) != 1 || all[0].Name != "Pro" {

@@ -99,6 +99,9 @@ type (
 		// that of the organization that what an account makes belongs to.
 		Plans  func(ctx context.Context) ([]limit.NamedPlan, error)
 		PlanOf func(ctx context.Context, account int64) (limit.Plan, error)
+		// PlansAway is whether organizations have plans that nobody can be
+		// asked for now. No finished task is deleted then.
+		PlansAway func(ctx context.Context) (bool, error)
 		// Count is how many of the kind with a key that organization has.
 		Count func(ctx context.Context, key string, account int64) (int64, error)
 		// Patience is how long an admin waits for a count.
@@ -120,7 +123,11 @@ func (c *controller) Limits(ctx context.Context) (entity.Limits, error) {
 	if err != nil {
 		return entity.Limits{}, err
 	}
-	out := entity.Limits{Set: c.set(rows, model.SystemDefault), Kinds: kinds(c.Kinds())}
+	away, err := c.PlansAway(ctx)
+	if err != nil {
+		return entity.Limits{}, err
+	}
+	out := entity.Limits{Set: c.set(rows, model.SystemDefault), Kinds: kinds(c.Kinds()), PlansAway: away}
 	for _, p := range plans {
 		out.Plans = append(out.Plans, entity.Plan{ID: p.ID, Name: p.Name, Agents: p.Agents, Set: c.set(rows, p.ID)})
 	}

@@ -45,12 +45,12 @@ type (
 		// Count and Delete are the server's, as addon.Host has them.
 		Count  func(ctx context.Context, userID int64, before time.Time) (int64, error)
 		Delete func(ctx context.Context, userID int64, before time.Time, after int64, most int) (deleted int, last int64, err error)
-		// PlanOf is the plan of an account's organization, and HasPlans whether
-		// an add-on with plans runs.
-		PlanOf   func(ctx context.Context, account int64) (limit.Plan, error)
-		HasPlans func() bool
-		NextID   func() int64
-		Now      func() time.Time
+		// PlanOf is the plan of an account's organization, and PlansAway
+		// whether they have plans that nobody can be asked for now.
+		PlanOf    func(ctx context.Context, account int64) (limit.Plan, error)
+		PlansAway func(ctx context.Context) (bool, error)
+		NextID    func() int64
+		Now       func() time.Time
 		// Every is how often a server looks whether the job is due, and Pause
 		// how long it waits after a step, so that others get their turn.
 		Every, Pause time.Duration
@@ -65,6 +65,8 @@ type (
 	Data struct {
 		DataParams
 		done chan struct{}
+		// away is whether the plans were at the last look, and that was said.
+		away bool
 	}
 
 	// kept are the numbers of days that are set.
@@ -151,11 +153,6 @@ func (k kept) own(plan int16) bool {
 	})
 }
 
-// ofPlans is whether any plan does not.
-func (k kept) ofPlans() bool {
-	return slices.ContainsFunc(k, func(r model.Limit) bool { return k.own(r.Plan) })
-}
-
 // days is how many days an organization with plan keeps its tasks, 0 for ever,
 // and whether that counts yet: a number deletes nothing for a day, whether it
 // was set anew or the organization changed its plan.
@@ -177,6 +174,19 @@ func before(now time.Time, days int64) time.Time {
 
 // once does the job if it is due and no other server does it.
 func (d *Data) once(ctx context.Context) error {
+	// Without the plans the system default would delete what somebody is
+	// promised for longer. It is no look at the job either: when they are back
+	// after a day, the number of days counts as set then.
+	plansAway, err := d.PlansAway(ctx)
+	if err != nil {
+		return err
+	}
+	if plansAway && !d.away {
+		zlog.Warn().Msg("[limits] no finished tasks are deleted: organizations have plans, and the add-on that knows them does not run")
+	}
+	if d.away = plansAway; plansAway {
+		return nil
+	}
 	again, err := WatchJob(ctx, d.Repository, jobData, DataKept.Key, d.Now(), away)
 	if err != nil {
 		return err
@@ -192,12 +202,6 @@ func (d *Data) once(ctx context.Context) error {
 	r := &run{Data: d, me: d.NextID(), heldAt: began, began: began, kept: set}
 	if mine, err := StartJob(ctx, d.Repository, jobData, r.me, began, began.Add(held)); err != nil || !mine {
 		return err
-	}
-	if set.ofPlans() && !d.HasPlans() {
-		// Nobody can tell who has them: the general number would delete what
-		// somebody is promised for longer.
-		zlog.Warn().Msg("[limits] no finished tasks are deleted: a plan has its own number of days, and the add-on with the plans does not run")
-		return d.Repository.SaveJobEnd(ctx, jobData, r.me, began.Add(day))
 	}
 	var todo []account
 	total, all, err := d.count(ctx, r.days, func(a account, err error) (bool, error) {
@@ -335,7 +339,7 @@ func (r *run) delete(ctx context.Context, a account) (deleted int, _ bool, _ err
 
 // Preview is how many finished tasks v would delete as the number of days that
 // plan keeps them, or that the system default is: of those organizations that
-// it counts for. As long as the one now, or longer, deletes nothing more, so
+// it counts for. While the plans are away none are counted. As long as the one now, or longer, deletes nothing more, so
 // nothing is counted. It counts as long as an admin waits for it.
 func (d *Data) Preview(ctx context.Context, plan int16, kind string, v entity.Value) (entity.Preview, error) {
 	if kind != DataKept.Key {
@@ -358,6 +362,9 @@ func (d *Data) Preview(ctx context.Context, plan int16, kind string, v entity.Va
 	// about like a first one.
 	if now, due := set.days(limit.Plan{ID: plan}, d.Now()); days == 0 || due && days >= now {
 		return entity.Preview{}, nil
+	}
+	if away, err := d.PlansAway(ctx); err != nil || away {
+		return entity.Preview{Shorter: away, PlansAway: away}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.Patience)
 	defer cancel()

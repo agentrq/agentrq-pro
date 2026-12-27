@@ -41,8 +41,9 @@ func params(f *fake) Params {
 		Kinds: func() []limit.Kind {
 			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
 		},
-		Plans:  func(context.Context) ([]limit.NamedPlan, error) { return plans, f.fail["plans"] },
-		PlanOf: func(_ context.Context, id int64) (limit.Plan, error) { return has[id], f.fail["plan"] },
+		Plans:     func(context.Context) ([]limit.NamedPlan, error) { return plans, f.fail["plans"] },
+		PlansAway: func(context.Context) (bool, error) { return f.away, f.fail["away"] },
+		PlanOf:    func(_ context.Context, id int64) (limit.Plan, error) { return has[id], f.fail["plan"] },
 		Count: func(_ context.Context, key string, id int64) (int64, error) {
 			if key == "agents" {
 				return 2 * id, f.fail["count"]
@@ -75,7 +76,15 @@ func TestLimits(t *testing.T) {
 	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the limits are %+v, %v", got, err)
 	}
-	f.err = down
+	f.away, want.PlansAway = true, true
+	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("without the plans they are %+v, %v", got, err)
+	}
+	f.fail = map[string]error{"away": down}
+	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
+		t.Errorf("not known whether there are plans: %v", err)
+	}
+	f.err, f.fail = down, nil
 	if _, err := newOn(f).Limits(ctx); !errors.Is(err, down) {
 		t.Errorf("not read: %v", err)
 	}

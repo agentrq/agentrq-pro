@@ -191,11 +191,17 @@ func TestReadings(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
 		one, two := "cus_1", "cus_2"
+		if any, err := r.HasSubscriptions(ctx); err != nil || any {
+			t.Errorf("before the first: %v, %v", any, err)
+		}
 		must(t, db.Create(&[]model.Subscription{
 			{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
 			{OrganizationID: 2, StripeAccount: "acct_1", CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
 			{OrganizationID: 3, Status: model.StatusFree}, {OrganizationID: 4, Status: model.StatusFree},
 		}).Error)
+		if any, err := r.HasSubscriptions(ctx); err != nil || !any {
+			t.Errorf("with some: %v, %v", any, err)
+		}
 		// One of another account in Stripe is not due here, only counted.
 		if due, err := r.ListDue(ctx, "acct_2", time.Unix(5, 0), 9); err != nil || len(due) != 0 {
 			t.Errorf("due in another account: %+v, %v", due, err)

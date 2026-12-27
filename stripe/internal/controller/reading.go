@@ -62,6 +62,11 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	if b.Status == entity.StatusEnded && b.EndedAt.IsZero() {
 		return s, b, fmt.Errorf("%w: a subscription that ended at no time", entity.ErrNoAnswer)
 	}
+	if s.UnknownPrice {
+		// Nothing of theirs was deleted for its age so far: if their plan is
+		// known from now on, they have a day, as with a new one.
+		s.PlanSince = at
+	}
 	s.SyncedAt, s.UnknownPrice = at, false
 	for _, one := range bought {
 		// Ours is one for all time, whatever became of it. Another product's

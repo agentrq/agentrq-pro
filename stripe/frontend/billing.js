@@ -86,19 +86,25 @@ export function features(plan, period) {
   const agent = agentPrice(plan, period), kept = keptFor(plan)
   // One that says no number has the server's, however many people there are.
   const most = allowed(plan, 'agents')
-  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
-  return [agents, agent && `More agents for ${money(agent)} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
+  const endless = !plan.agentsIncluded && most === Infinity
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : endless ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
+  return [agents, agent && !endless && `More agents for ${money(agent)} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
 }
 
 /** How many agents may run, and what for: { value, under }, or null while nothing limits them. */
 function agentsLine(b) {
   const included = b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')
   if (included === undefined) return null
-  if (included === Infinity) return { value: b.activeAgents === undefined ? 'No limit' : `${b.activeAgents.toLocaleString('en-US')} active`, under: b.activeAgents === undefined ? '' : 'There is no limit.' }
+  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period) : ''
+  if (included === Infinity) {
+    // Extra ones are paid for all the same.
+    if (b.activeAgents === undefined) return { value: 'No limit', under: extra }
+    return { value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
+  }
   const most = (included + b.extraAgents).toLocaleString('en-US')
   return {
     value: b.activeAgents === undefined ? `Up to ${most}` : `${b.activeAgents.toLocaleString('en-US')} of ${most} active`,
-    under: b.extraAgents ? `${included.toLocaleString('en-US')} included, ${paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period)}` : '',
+    under: extra && `${included.toLocaleString('en-US')} included, ${extra}`,
   }
 }
 

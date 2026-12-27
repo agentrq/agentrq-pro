@@ -25,7 +25,7 @@ const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
 // preview answers what a number of days deletes.
-let app, page, router, defaults, kinds, plans, calls, answer, preview
+let app, page, router, defaults, kinds, plans, plansAway, calls, answer, preview
 
 /** The server: what it is asked of the limits, and what it answers. */
 function serve(path, init) {
@@ -45,13 +45,13 @@ function serve(path, init) {
   for (const { kind, value } of changes) {
     defaults = [...defaults.filter((d) => d.kind !== kind), ...(value === 'unlimited' ? [] : [{ kind, value: String(Number(value)) }])]
   }
-  return json({ defaults, kinds, plans })
+  return json({ defaults, kinds, plans, plansAway })
 }
 
 beforeEach(() => {
   defaults = []
   kinds = KINDS
-  plans = undefined
+  plans = plansAway = undefined
   calls = []
   preview = () => json({ shorter: true, tasks: 3, all: true })
   answer = null
@@ -312,6 +312,29 @@ describe('the Limits page', () => {
     await type('agents', '4')
     await save()
     expect(one('limit-days-from')).toBeUndefined()
+  })
+
+  it('says that nothing is deleted while only another add-on knows the plans', async () => {
+    kinds = [...KINDS, days]
+    plansAway = true
+    defaults = [{ kind: 'agents', value: '2' }]
+    await open()
+    expect(one('limit-days-from')).toBeUndefined()
+    defaults = [{ kind: 'days', value: '365', deletesFrom: new Date(2026, 11, 27).toISOString() }]
+    app.unmount()
+    page.remove()
+    await open()
+    expect(one('limit-days-from').textContent).toBe('Nothing is deleted while the Stripe add-on is off, as only it knows which plan an organization has.')
+    preview = () => json({ shorter: true, tasks: 0, all: false, plansAway: true })
+    for (const [value, words] of [['1', 'a day'], ['90', '90 days']]) {
+      await type('days', value)
+      await save()
+      expect(one('limits-deletes').textContent).toContain(`Once it is on again, every finished task that nobody touched for ${words} is deleted, with its messages and files.`)
+      expect(one('limits-deletes').textContent).not.toMatch(/From |too many/)
+      if (value === '1') await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    }
+    await click([...document.querySelectorAll('.modal-shell button')].find((b) => b.textContent.trim() === 'Save'))
+    expect(calls.at(-1)).toBe('PUT days 365>90')
   })
 
   it('asks by the time the server has now, and still stores nothing over a change of another admin', async () => {

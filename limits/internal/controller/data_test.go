@@ -108,7 +108,7 @@ func (o *old) data() *Data {
 		PlanOf: func(_ context.Context, id int64) (limit.Plan, error) {
 			return o.plans[id], o.fail[fmt.Sprintf("plan of %d", id)]
 		},
-		HasPlans: func() bool { return !o.noPlans },
+		PlansAway: func(context.Context) (bool, error) { return o.noPlans, o.fail["plans"] },
 		Count: func(ctx context.Context, user int64, before time.Time) (int64, error) {
 			err := o.did(fmt.Sprintf("count %d", user))
 			if err == errSlow {
@@ -477,23 +477,38 @@ func TestEachPlanKeepsItsOwn(t *testing.T) {
 	}
 }
 
-// Without the add-on that knows who has which plan, nothing goes while a plan
-// keeps its data for a time of its own.
+// Without the add-on that knows who has which plan nothing goes, whatever is
+// set, and the number of days waits again when it is back.
 func TestPlansThatNobodyKnows(t *testing.T) {
-	for name, c := range map[string]struct {
-		days map[int16]int64
-		goes bool
-	}{"a number": {map[int16]int64{0: 30, 2: 365}, false}, "for ever": {map[int16]int64{0: 30, 2: model.Unlimited}, false}, "the system's": {map[int16]int64{0: 30, 2: model.Default}, true}} {
-		o := newOld()
-		o.rows, o.noPlans = limitsOf(c.days), true
-		line := logged(t, func() {
-			if err := o.data().once(ctx); err != nil || !o.next.Equal(at.Add(day)) {
-				t.Errorf("%s: %v, due %s", name, err, o.next)
+	o := newOld()
+	d := o.data()
+	line := logged(t, func() {
+		o.noPlans = true
+		for range 2 {
+			if err := d.once(ctx); err != nil || len(o.tasks[7]) == 0 || len(o.tasks[9]) == 0 || !o.next.IsZero() {
+				t.Errorf("away: %v, left %v, due %s", err, o.tasks, o.next)
 			}
-		})
-		if gone := len(o.tasks[7])+len(o.tasks[9]) == 0; gone != c.goes || strings.Contains(line, "does not run") == c.goes {
-			t.Errorf("%s: gone %v, logged %s", name, gone, line)
 		}
+		if got, err := d.Preview(ctx, 0, "data", 3); err != nil || got != (entity.Preview{Shorter: true, PlansAway: true}) {
+			t.Errorf("a shorter time: %+v, %v", got, err)
+		}
+		if got, err := d.Preview(ctx, 0, "data", 60); err != nil || got != (entity.Preview{}) {
+			t.Errorf("a longer time: %+v, %v", got, err)
+		}
+		o.noPlans = false
+		if err := d.once(ctx); err != nil || len(o.tasks[7])+len(o.tasks[9]) != 0 {
+			t.Errorf("back: %v, left %v", err, o.tasks)
+		}
+	})
+	if strings.Count(line, "the add-on that knows them does not run") != 1 {
+		t.Errorf("logged %s", line)
+	}
+	o.fail["plans"] = down
+	if err := d.once(ctx); !errors.Is(err, down) {
+		t.Errorf("the job: %v", err)
+	}
+	if got, err := d.Preview(ctx, 0, "data", 3); !errors.Is(err, down) || got != (entity.Preview{}) {
+		t.Errorf("the count: %+v, %v", got, err)
 	}
 }
 

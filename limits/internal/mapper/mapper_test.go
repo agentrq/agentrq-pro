@@ -85,10 +85,11 @@ func TestPlansValues(t *testing.T) {
 func TestPlansToView(t *testing.T) {
 	machines := entity.Kind{Key: "machines"}
 	const kind = `{"key":"machines","label":"","help":"","category":{"title":"","help":""},"least":0,"deletes":false}`
-	l := entity.Limits{Set: []entity.Limit{{Kind: machines, Value: 3}}, Kinds: []entity.Kind{machines}, Plans: []entity.Plan{{ID: 2, Name: "Pro", Agents: 10, Set: []entity.Limit{{Kind: machines, Value: 4}}}, {ID: 3, Name: "More"}}}
+	l := entity.Limits{Set: []entity.Limit{{Kind: machines, Value: 3}}, Kinds: []entity.Kind{machines}, Plans: []entity.Plan{{ID: 2, Name: "Pro", Agents: 10, Set: []entity.Limit{{Kind: machines, Value: 4}}}, {ID: 3, Name: "More"}}, PlansAway: true}
 	for want, answer := range map[string]any{
-		`{"defaults":[{"kind":"machines","value":"3"}],"kinds":[` + kind + `],"plans":[{"id":2,"name":"Pro","agentsIncluded":10,"limits":[{"kind":"machines","value":"4"}]},{"id":3,"name":"More","agentsIncluded":0,"limits":[]}]}`: LimitsToView(l),
+		`{"defaults":[{"kind":"machines","value":"3"}],"kinds":[` + kind + `],"plans":[{"id":2,"name":"Pro","agentsIncluded":10,"limits":[{"kind":"machines","value":"4"}]},{"id":3,"name":"More","agentsIncluded":0,"limits":[]}],"plansAway":true}`: LimitsToView(l),
 		`{"limits":[{"kind":"machines","value":"3"}],"kinds":[` + kind + `]}`: PlanLimitsToView(l),
+		`{"shorter":true,"tasks":0,"all":false,"plansAway":true}`:             PreviewToView(entity.Preview{Shorter: true, PlansAway: true}),
 		`{"organizations":3,"over":{"agents":1},"all":true}`:                  ImpactToView(entity.Impact{Organizations: 3, Over: map[string]int64{"agents": 1}, All: true}),
 	} {
 		if got, err := json.Marshal(answer); err != nil || string(got) != want {

@@ -45,7 +45,7 @@ import { computed, ref } from 'vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { by, each, features } from '../billing'
-import { money, seatPrice, yearOff } from '../money'
+import { money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
   title: { type: String, required: true },

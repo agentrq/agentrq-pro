@@ -103,6 +103,9 @@ func TestPlanSince(t *testing.T) {
 		"the first":       {entity.Subscription{Status: entity.StatusNone}, entity.StatusTrial, "p2", now},
 		"the same":        {entity.Subscription{Status: entity.StatusTrial, PlanID: 2, PlanSince: long}, entity.StatusActive, "p2", long},
 		"another":         {entity.Subscription{Status: entity.StatusActive, PlanID: 2, PlanSince: long}, entity.StatusActive, "p3", now},
+		"known again":     {entity.Subscription{Status: entity.StatusActive, PlanID: 2, PlanSince: long, UnknownPrice: true}, entity.StatusActive, "p2", now},
+		"Free again":      {entity.Subscription{Status: entity.StatusFree, PlanID: 1, PlanSince: long, UnknownPrice: true}, entity.StatusNone, "p2", now},
+		"Free":            {entity.Subscription{Status: entity.StatusFree, PlanID: 1, PlanSince: long}, entity.StatusNone, "p2", long},
 		"the same, again": {entity.Subscription{Status: entity.StatusUnpaid, PlanID: 2, PlanSince: long}, entity.StatusActive, "p2", now},
 	} {
 		got, _, err := apply(c.was, []entity.Bought{{ID: "sub_1", Status: c.is, Items: []entity.Paid{{PriceID: c.at, Quantity: 1}}}}, prices, now)

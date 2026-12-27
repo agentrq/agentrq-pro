@@ -147,7 +147,8 @@
   decide then.
 - **`plan_since` is set when a subscription begins to give a plan, not only when
   the plan is another**: who comes back to a plan with fewer days than their
-  data is old has a day to see it.
+  data is old has a day to see it. A price that is known again counts as a
+  new plan too: nothing was deleted while it was not.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
   for an add-on so far.

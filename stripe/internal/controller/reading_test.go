@@ -110,10 +110,11 @@ func TestApply(t *testing.T) {
 	}
 
 	read, marked := free, free
-	read.SyncedAt, marked.UnknownPrice = at, true
+	read.SyncedAt, read.PlanSince, marked.UnknownPrice = at, at, true
 	if got, _, err := apply(marked, nil, prices, at); err != nil || got != read {
 		t.Errorf("nothing bought: %+v, %v", got, err)
 	}
+	read.PlanSince = free.PlanSince
 	// There is no guess what is at another's price, of two plans, or nobody's.
 	read.UnknownPrice = true
 	for name, items := range map[string][]entity.Paid{

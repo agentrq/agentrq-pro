@@ -47,10 +47,10 @@
               <template #default="f">
                 <div :class="plans.length ? 'grid gap-x-8 gap-y-3 items-center @min-[64rem]/settings:grid-cols-[14rem_minmax(0,1fr)]' : ''">
                   <NumberField :id="f.id" v-model="row.value" :data-test="f.id" :unit="row.unit" placeholder="Unlimited" :disabled="busy" :invalid="f.invalid"
-                    :described-by="row.from ? `${f.describedBy} ${f.id}-from` : f.describedBy" @input="edited(row)" @change="check(row)" />
+                    :described-by="note(row) ? `${f.describedBy} ${f.id}-from` : f.describedBy" @input="edited(row)" @change="check(row)" />
                   <PlanCells v-if="plans.length" :plans="plans" :limit="row" />
                 </div>
-                <p v-if="row.from" :id="`${f.id}-from`" :data-test="`${f.id}-from`" class="mt-1.5 text-xs/5 text-quiet">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
+                <p v-if="note(row)" :id="`${f.id}-from`" :data-test="`${f.id}-from`" class="mt-1.5 text-xs/5 text-quiet">{{ note(row) }}</p>
               </template>
               <template #after>
                 <!-- Pressed, it leaves the focus in its field: an error shown there would move it from under the click. -->
@@ -75,9 +75,10 @@
           </p>
         </DeleteModal>
 
-        <DeleteModal :show="!!losing" title="Delete old finished tasks?" confirm-label="Save and delete" @close="keepTasks" @confirm="save(true, true)">
+        <DeleteModal :show="!!losing" title="Delete old finished tasks?" :confirm-label="losing?.plansAway ? 'Save' : 'Save and delete'" @close="keepTasks" @confirm="save(true, true)">
           <div ref="question" tabindex="-1" data-test="limits-deletes" class="outline-none">
-            <p>
+            <p v-if="losing.plansAway">{{ AWAY }} Once it is on again, every finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, with its messages and files.</p>
+            <p v-else>
               From {{ when(losing.from) }} on, every finished task that nobody touched for {{ losing.days === 1 ? 'a day' : `${losing.days} days` }} is deleted, with its messages and files.
               <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
               <template v-else>There are too many tasks to count how many that is now.</template>
@@ -116,6 +117,9 @@ const wrong = (r) => `Type a whole number from ${r.least} to ${MOST} in digits o
 // For a save the server did not answer, or answered with a failure of its own.
 const UNCONFIRMED = 'The server could not confirm the save.'
 
+// The plans are the Stripe add-on's.
+const AWAY = 'Nothing is deleted while the Stripe add-on is off, as only it knows which plan an organization has.'
+
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 // A row for each limit, its field empty while there is none; null until they
@@ -125,6 +129,8 @@ const stored = ref({})
 // The plans organizations can have, with their own limits; none without an
 // add-on that has plans.
 const plans = ref([])
+// Whether the add-on that knows them is off, though organizations have some.
+const away = ref(false)
 const error = ref('')
 const loading = ref(true)
 const busy = ref(false)
@@ -155,14 +161,21 @@ const signedOut = () => router.replace('/admin/login')
 
 const help = computed(() => `These hold for every organization${plans.value.length ? ' without a plan, and wherever a plan says Default' : ''}, from the moment you save. An empty field is no limit.`)
 
-function show({ defaults, kinds, plans: all = [] }) {
+function show({ defaults, kinds, plans: all = [], plansAway = false }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))
   const from = new Map(defaults.map((d) => [d.kind, d.deletesFrom]))
   rows.value = kinds.map((k) => ({ ...k, value: set.get(k.key) ?? '', from: from.get(k.key), error: '', stale: false }))
   stored.value = Object.fromEntries(rows.value.map((r) => [r.key, r.value]))
   plans.value = all
+  away.value = plansAway
   unsure.value = false
   failed.value = ''
+}
+
+/** What a limit that deletes does not do yet, '' for nothing. */
+function note(row) {
+  if (away.value && row.deletes && stored.value[row.key]) return AWAY
+  return row.from ? `Deletes from ${when(row.from)} on. Change it until then, and nothing is lost.` : ''
 }
 
 /** The rows under their categories, both in the server's order. */

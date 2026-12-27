@@ -39,10 +39,11 @@
   and has one place, the plan (`ErrPlansAgents`).
 - **A plan's limit that is set back to the default keeps its row**, as `-2`:
   its `updated_at` has the number of days wait a day, also for the default.
-- **Whose number of days cannot be told loses nothing.** With rows of plans and
-  nobody to ask who has which, no task is deleted at all, and never one of an
-  organization that `KeepsData`. Do not fall back to the system default there:
-  it may be shorter than what somebody pays for.
+- **Whose number of days cannot be told loses nothing.** While the add-on with
+  the plans does not run, but knows of organizations (`limit.PlansAway`), no task
+  is deleted at all, and never one of an organization that `KeepsData`. Do not
+  fall back to the system default there: it may be shorter than what somebody
+  pays for. It is no look at the job either, so a day is waited afterwards.
 - **An organization that comes to a plan has its number of days from then on**
   (`Plan.Since`), so it too waits a day.
 - **`value` below 0 is no number.** -1 is unlimited and -2 the system default;

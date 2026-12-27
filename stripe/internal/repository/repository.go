@@ -45,6 +45,8 @@ type (
 		// to, or have a checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
+		// HasSubscriptions is whether there is a row of any organization.
+		HasSubscriptions(ctx context.Context) (bool, error)
 
 		// CreateProducts stores those of rows whose plan and item have none in
 		// their account, and ListProducts are a plan's in account.
@@ -178,6 +180,12 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
 	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ? OR checkout_plan_id = ?", id, id, id).Count(&n).Error
 	return n, err
+}
+
+func (r *repository) HasSubscriptions(ctx context.Context) (bool, error) {
+	var ids []int64
+	err := r.conn(ctx).Model(&model.Subscription{}).Select("organization_id").Limit(1).Find(&ids).Error
+	return len(ids) > 0, err
 }
 
 func (r *repository) CreateProducts(ctx context.Context, rows []model.Product) error {

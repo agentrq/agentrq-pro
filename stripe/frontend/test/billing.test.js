@@ -58,9 +58,10 @@ describe('what a plan allows', () => {
   it("has the server's number of agents where it says none, whatever the people", () => {
     expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { activeAgents: 0, seats: 4 })).toEqual([{ label: 'Active agents', value: '0 of 8 active', under: '3 included, 5 extra agents for $5 a month' }])
     expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited', data: 'unlimited' } }, { activeAgents: 7 })).toEqual([
-      { label: 'Active agents', value: '7 active', under: 'There is no limit.' }, { label: 'Finished tasks', value: 'Kept with no time limit' },
+      { label: 'Active agents', value: '7 active', under: 'No limit, and 5 extra agents for $5 a month' }, { label: 'Finished tasks', value: 'Kept with no time limit' },
     ])
-    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agents', value: 'No limit', under: '' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agents', value: 'No limit', under: '5 extra agents for $5 a month' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } }, { activeAgents: 7, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '7 active', under: 'There is no limit.' }])
     expect(says({ agentsIncluded: 0 })).toEqual([])
   })
   it('shows Free without a payment', () => {
@@ -71,7 +72,7 @@ describe('what a plan allows', () => {
   it.each([
     [{ limits: { agents: '3', data: '365' } }, ['10 active agents per person', 'More agents for $1 a month each', 'Finished tasks are kept for 365 days']],
     [{ agentsIncluded: 0, agentMonth: 0, limits: { agents: '1' } }, ['Up to 1 active agent']],
-    [{ agentsIncluded: 0, agentMonth: 0, limits: { agents: 'unlimited' } }, ['As many active agents as you want']],
+    [{ agentsIncluded: 0, limits: { agents: 'unlimited' } }, ['As many active agents as you want']],
     [{ agentsIncluded: 0, agentMonth: 0 }, []],
   ])('is offered with it: %j', (plan, says) => expect(features({ ...pro, ...plan }, 'month')).toEqual(says))
 })

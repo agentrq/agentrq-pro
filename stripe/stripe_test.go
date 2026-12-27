@@ -95,9 +95,18 @@ func TestWhoHasARow(t *testing.T) {
 				}
 			}
 		}
+		// As the Limits add-on asks, in a process that has just started.
+		away := func(s *servertest.Server, want bool) {
+			t.Helper()
+			if got, err := limit.PlansAway(s.DB()); err != nil || got != want {
+				t.Errorf("the plans are away: %v, %v, want %v", got, err, want)
+			}
+		}
 		t.Run("off", func(t *testing.T) {
+			limit.HavePlans(nil)
 			s := start(t, config, false, stripetest.Key)
 			comes(t, s, ada, "Ada")
+			away(s, false)
 			wants(s, map[int64]model.Status{ada: 0})
 		})
 		t.Run("on without a key", func(t *testing.T) {
@@ -108,6 +117,7 @@ func TestWhoHasARow(t *testing.T) {
 		t.Run("on", func(t *testing.T) {
 			s := start(t, config, true, stripetest.Key)
 			comes(t, s, eve, "Eve")
+			away(s, false)
 			wants(s, map[int64]model.Status{ada: 0, bob: 0, eve: model.StatusNone})
 			var plans []string
 			if must(t, s.DB().Table("addon_stripe_plans").Order("id").Pluck("name", &plans).Error); !slices.Equal(plans, []string{"Free", "Pro"}) {
@@ -115,8 +125,10 @@ func TestWhoHasARow(t *testing.T) {
 			}
 		})
 		t.Run("off again", func(t *testing.T) {
+			limit.HavePlans(nil)
 			s := start(t, config, false, stripetest.Key)
 			comes(t, s, dan, "Dan")
+			away(s, true)
 			wants(s, map[int64]model.Status{ada: 0, eve: model.StatusNone, dan: 0})
 		})
 		// Their row goes with them, also while the add-on is off.

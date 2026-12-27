@@ -55,6 +55,8 @@ type (
 )
 
 var (
+	hadPlans func(tx *gorm.DB) (bool, error)
+
 	plans  atomic.Pointer[Plans]
 	values atomic.Pointer[Values]
 )
@@ -63,8 +65,18 @@ var (
 // has them calls it at each start, with nil when it does not run.
 func HavePlans(p *Plans) { plans.Store(p) }
 
-// HasPlans is whether an add-on with plans runs.
-func HasPlans() bool { return plans.Load() != nil }
+// HadPlans has f say whether any organization has or had a plan, also while the
+// add-on with the plans does not run. That add-on calls it in its init.
+func HadPlans(f func(tx *gorm.DB) (bool, error)) { hadPlans = f }
+
+// PlansAway is whether organizations have plans that nobody can be asked for
+// now, as the add-on that knows them does not run.
+func PlansAway(tx *gorm.DB) (bool, error) {
+	if plans.Load() != nil || hadPlans == nil {
+		return false, nil
+	}
+	return hadPlans(tx)
+}
 
 // PlanOf is the plan that account's organization has.
 func PlanOf(tx *gorm.DB, account int64) (Plan, error) {

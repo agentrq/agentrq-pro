@@ -63,7 +63,7 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 | `PUT /admin/v1/addons/limits/defaults` with `{"changes": [{"kind": "machines", "value": "3", "was": "unlimited"}]}` | Sets several, all or none. Answers 409 where a limit is no longer what `was` says, and names those in `kinds`. The page saves this way. |
 | `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one, whatever it is now. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
-| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. |
+| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. With `plansAway` nothing was counted, as nothing is deleted now (see below). |
 
 ## With plans
 
@@ -74,7 +74,7 @@ The [Stripe add-on](../stripe/README.md) gives organizations plans, and each pla
 - **Changing a plan's limit counts at once** for everybody on it. Lowering it stops and removes nothing.
 - **Data kept waits a day** when the plan's number changes, and when an organization comes to another plan.
 - **An organization that has no plan any more keeps its data**, and so does one whose subscription is at a price that is not known here.
-- **While the plans cannot be asked for** and a plan has a number of days of its own, no finished task is deleted at all: whose it is cannot be told. That is so when the Stripe add-on is turned off.
+- **While the Stripe add-on is off, no finished task is deleted at all**, once an organization has come to it: only it knows who is on which plan. The page says so. When it is on again after a day or longer, the numbers of days wait a day, as if set anew.
 
 The Limits page shows what each plan says beside the system default. A plan's limits are set over the API:
 

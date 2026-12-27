@@ -18,6 +18,8 @@ import (
 // memory, and what was done with them.
 type fake struct {
 	rows []model.Limit
+	// away is whether nobody can be asked for the plans.
+	away bool
 	// written are the rows stored or changed, deleted the kinds removed and
 	// held what was held, in turn.
 	written []model.Limit
