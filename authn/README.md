@@ -4,7 +4,7 @@ People sign in with Google, GitHub, or any OAuth2 or OpenID Connect provider, su
 
 Everyone also gets an [organization](#organizations) of their own.
 
-Sign-in is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email hi@agentrq.com with the subject "Commercial License for Sign-in Add-on".
+Sign-in is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Sign-in Add-on".
 
 ## Turning it on
 

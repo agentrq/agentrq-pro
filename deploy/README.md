@@ -320,7 +320,10 @@ sudo cryptsetup luksAddKey /agentrq-rp-pro.img /etc/agentrq-rp-pro/keys/volume.k
 
 Keep a copy of `secrets.env` somewhere safe.
 `AGENTRQ_SECRETS_ENCRYPTION_KEY` encrypts agentrq's settings in the database,
-so a database restored without it cannot be read. To run an existing database
+so a database restored without it cannot be read. After a
+[change of the key](#change-the-encryption-key), `old-keys.env` beside it holds
+the earlier ones, for the backups made before; while a change is under way,
+`rekey.state` is there too. To run an existing database
 under this kit, give its secrets with `--import-secrets FILE` (`JWT_SECRET`,
 `AGENTRQ_SECRETS_ENCRYPTION_KEY`, `ROOT_ACCESS_TOKEN`, `PROMETHEUS_TOKEN`).
 A root access token or a JWT secret that is agentrq's old default or an example
@@ -328,9 +331,10 @@ is replaced by a random one, and `setup.sh` says so.
 
 ### The encryption key
 
-**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name. Never change its value**: what
-the server has stored can be read with that value only, and with another one
-the server does not start.
+**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name.** What the server has stored
+can be read with its value only, and with another one the server does not
+start: never edit it by hand.
+[`agentrq-rp-pro rekey`](#change-the-encryption-key) changes it.
 
 Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
 `secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
@@ -355,6 +359,131 @@ when:
   with, or two different ones;
 - a new server is to use an [external database](#an-external-database), and
   you have not said that it is empty.
+
+### Change the encryption key
+
+```sh
+sudo agentrq-rp-pro rekey
+```
+
+It makes a new key, encrypts everything the server stored with it, and
+restarts the server twice on the way. Before it:
+
+- The server runs **agentrq-pro v0.7.0 or later**. An older one cannot change a
+  key, and rekey says so and changes nothing. To get there,
+  `sudo agentrq-rp-pro update` (from a release before the new sign-in, read the
+  [upgrade guide](../docs/SIGN-IN-UPGRADE.md) first).
+- `agentrq-rp-pro` is this kit's: run its `sudo ./setup.sh --yes --no-upgrade`
+  once, which installs it.
+- Back up the database.
+
+**Until it has finished, run no `setup.sh` of an earlier release**, here or on
+a standby: it takes one of the two keys off the server, which then cannot read
+all of its database and does not start. Nothing is lost by it: run this kit's
+`sudo ./setup.sh --yes --no-upgrade` again, then `sudo agentrq-rp-pro rekey`.
+
+`setup.sh`, `rekey`, `promote` and `follower-bundle` take turns: while one
+runs, the others say which it is and change nothing.
+
+What it does, and what is left if it stops there:
+
+| Step | Stopped there |
+|---|---|
+| Checks that the server answers, that its image can change a key, that it runs with the key in `pro.env`, and that every stored value opens | Nothing changed |
+| Saves the new key in `rekey.state`, and the old one in `old-keys.env` | The server is as before |
+| With a [standby](#a-hot-standby), stops until the standby has both keys | The server is as before |
+| Writes both keys to `secrets.env` and `pro.env`, and restarts | The server reads everything: it has both |
+| Encrypts everything with the new key, and checks that nothing is left under the old one | The same: all of it is changed, or none |
+| Takes the old key off the server, and restarts | Everything is under the new key, which the server has |
+
+**Whatever stops it** (a kill, a full disk, a server that does not start), fix
+that and run `sudo agentrq-rp-pro rekey` again: it goes on from where it was.
+Until it has finished, `agentrq-rp-pro status` says so. Do not go back to an
+earlier release in between: that knows one key only. After it, going back works
+as before.
+
+If some stored values cannot be read even now, rekey changes nothing and says
+so; `--skip-unreadable` leaves those as they are and changes the rest.
+
+**Afterwards** keep a new copy of `secrets.env`. A backup of the database made
+before the change opens only with the key of its time: `old-keys.env` (root
+only) has them, and any key `setup.sh` has since taken off this server. Keep it for as long as you keep such a backup, and a copy of it
+with those of `secrets.env`. To run on such a backup, see
+[Restore a backup from before a change of the key](#restore-a-backup-from-before-a-change-of-the-key).
+
+**With a hot standby**, its database is a copy of the leader's, so it gets the
+new key before the leader uses it. Its image has to be agentrq-pro v0.7.0 or
+later as well, or setup.sh there gives no code:
+
+1. On the leader, `sudo agentrq-rp-pro rekey`. It makes the key, stops, and
+   says what follows.
+2. On the leader:
+   `sudo sh -c 'umask 077; agentrq-rp-pro follower-bundle >/dev/shm/bundle'`,
+   and copy the file into the standby's `/dev/shm`.
+3. On the standby, from this kit:
+   `sudo ./setup.sh --yes --no-upgrade --join-bundle-file /dev/shm/bundle`.
+   It ends with a code of eight characters. Delete the bundle on both.
+4. On the leader, `sudo agentrq-rp-pro rekey --standby-ready <code>`.
+
+If the leader is lost on the way, [promote](#a-hot-standby) the standby and run
+`sudo agentrq-rp-pro rekey` there: it has both keys, and finishes the change.
+If the standby is gone already, or will be set up anew, use
+`rekey --no-standby` and set it up again from a new bundle: until then it has
+the old key only, and must not be promoted.
+
+### Restore a backup from before a change of the key
+
+Such a database opens with the key of its time, not the server's, so the server
+does not start on it: its log says `cannot decrypt it with
+auth.secretsEncryptionKey`.
+
+1. Restore the database, as in the upgrade guide's [block for the
+   kit](../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup): it stops the server,
+   and ends with `restored`. Leave out the `setup.sh` line after it, which goes
+   back a release.
+2. Run:
+
+   ```sh
+   sudo agentrq-rp-pro rekey --restored
+   ```
+
+**The server keeps its key.** The command tries the keys in `old-keys.env` on
+the restored database, gives the server the one that opens it as a second key,
+to read with only, encrypts everything with the server's own key and takes the
+second one off again. Then it starts everything. Edit no file by hand. Stopped
+at any point, run it again with `--restored`. The backup's key stays in
+`old-keys.env`, as the backup still needs it. A standby that has the server's
+key needs nothing for this; one set up before a change made with `--no-standby`
+has an older key, and needs a new bundle before it is ever promoted. A change
+that was still waiting for its standby is dropped, and the command says so:
+begin it again.
+
+If it says that no key opens the settings, or some values, nothing was changed:
+add the `old-keys.env` that goes with the backup to the server's, as below, and
+run it again. `--skip-unreadable` is for values that could not be read before
+the backup either.
+
+A backup made while a change of the key was unfinished can have values under
+two earlier keys, and one run takes one of them. The command says so: run it
+with `--skip-unreadable`, and when it has ended, run `rekey --restored` once
+more. If the settings themselves are under two earlier keys, it cannot open
+that backup: restore one made before or after that change.
+
+**On a new server**, set it up with your copy of `secrets.env`
+(`--import-secrets`), add your copy of `old-keys.env` to its own with the line
+below, which only adds to it, then do the two steps above.
+
+```sh
+sudo sh -c 'umask 077; cat old-keys.env >>/srv/agentrq-rp-pro/deploy/old-keys.env'
+```
+
+**To go back a release as well**, do the two steps first, on the release the
+server has, and then [go back](../docs/SIGN-IN-UPGRADE.md#going-back): a
+release older than v0.7.0 reads one key only.
+
+A copy of the whole volume brings back its own key files with its database, and
+needs none of this. Before you put one back, keep a copy of `secrets.env` and
+`old-keys.env`: the backups made since a change open with the keys in them.
 
 ## With no internet access
 

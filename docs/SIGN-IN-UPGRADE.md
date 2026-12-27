@@ -113,7 +113,11 @@ again on `addon_authn_users`.
 
 **5. Back up the database.** Keep the server's secrets with the backup:
 without the encryption key, `AGENTRQ_SECRETS_ENCRYPTION_KEY`, the database
-cannot be read. **Never change its value**, in this upgrade or later. A server
+cannot be read. **Do not change it during this upgrade**, and never edit it by
+hand: once you are on v0.7.0 or later it can be changed with the
+[deploy kit](../deploy/README.md#change-the-encryption-key), the
+[AWS templates](../deploy/aws/README.md#change-the-encryption-key) or
+[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). A server
 set up earlier may have it under its old name: `WORKSPACE_TOKEN_KEY` in the
 deploy kit's `secrets.env`, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
 
@@ -153,8 +157,8 @@ instance before it stops the old one. Stop first, then start:
 - The AWS templates: the service stops the old task before it starts the new
   one.
 - Kubernetes: the `Recreate` strategy, not `RollingUpdate`.
-- [Cluster mode](CLUSTER-MODE.md): stop all instances, start one, wait until
-  it serves, then start the others.
+- [Cluster mode](CLUSTER-MODE.md#upgrading-with-it-on): stop all instances,
+  start one, wait until it serves, then start the others.
 
 ## Turn it on
 
@@ -288,7 +292,10 @@ to fetch workspace" until it is reloaded.
   the new version tidies up by itself. Otherwise it does not start with the
   add-on on, and says people have accounts in both tables: restore the backup,
   or follow "An older release ran after the move" in the add-on's
-  `authn/README.md`, which keeps what was made in both.
+  `authn/README.md`, which keeps what was made in both. On AWS, point the
+  service at the new image before you raise the count, as in step 3 of [Going
+  back](#going-back) but with the new image, or the next deploy starts the older
+  one first.
 
 ## Going back
 
@@ -352,12 +359,42 @@ both names.
 
 **AWS**:
 
+> **Warning: on AWS, deploying an older image can start the newer version**,
+> first while the count is 0, or again when CloudFormation rolls a failed
+> deploy back. It would move the accounts again. Do all of step 3 before you
+> deploy.
+
 1. Set the service's desired count to 0.
 2. Make a revision of its task definition with the entry point `/agentrq`, no
    health check, and `AGENTRQ_AUTHN_RESTORE_ACCOUNTS=true` added. Run one task
    of it on the service's subnets and security group, and check its log.
-3. Deploy the older image with `SignInEnabled=false` or
-   `sign_in_enabled = false`, and set the desired count back to 1.
+3. Point the service at the older image, with the count still 0. Register one
+   more revision, copied from the one the service uses (not the one from step
+   2), with the older image and without `AGENTRQ_AUTHN_ENABLED`, then:
+
+   ```sh
+   aws ecs update-service --cluster <cluster> --service <service> \
+     --task-definition <that revision> --desired-count 0
+   ```
+
+   With CloudFormation, also deregister the stack's own task definition, which
+   has the newer image. Otherwise, if step 4 fails, the stack's rollback starts
+   the newer version again:
+
+   ```sh
+   aws ecs deregister-task-definition --task-definition "$(aws cloudformation \
+     describe-stack-resource --stack-name <stack> --logical-resource-id TaskDefinition \
+     --query StackResourceDetail.PhysicalResourceId --output text)"
+   ```
+
+4. Deploy the older image with `SignInEnabled=false` or
+   `sign_in_enabled = false`, and check that the desired count is 1 again.
+   - **CloudFormation:** a failed deploy now stops at `UPDATE_ROLLBACK_FAILED`
+     with nothing newer started. Run `aws cloudformation
+     continue-update-rollback --stack-name <stack> --resources-to-skip Service`,
+     fix the cause and deploy again.
+   - **Terraform:** `apply` does not wait for the deployment, so check it in
+     ECS. A failed one goes back to step 3's revision.
 
 Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too, and if the
 add-on was turned on on the admin page, turn **Enabled** off in the Sign-in block
@@ -404,5 +441,24 @@ sudo ./setup.sh --yes --no-upgrade --sign-in no --image docker.io/agentrq/agentr
 
 With a standby, run the last command there too.
 
-On AWS, restore the snapshot to a new instance and point the server at it. On
-SQLite, put the copy of `_storage` back.
+**If the encryption key has been changed since the backup was made**, do not
+run that `setup.sh` line yet. The server does not start on such a database: its
+log says `cannot decrypt it with auth.secretsEncryptionKey`, and to `set
+AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with`. Do not
+change the key. On the release the server has, run:
+
+```sh
+sudo agentrq-rp-pro rekey --restored
+```
+
+The server keeps its key, and starts ([what the command
+does](../deploy/README.md#restore-a-backup-from-before-a-change-of-the-key)).
+To go back a release as well, then follow all of [Going back](#going-back): once
+the server has started, the `setup.sh` line above is not enough by itself.
+
+> **Warning: on AWS, deploying an older image can start the newer version**,
+> which moves the accounts of the restored database again.
+
+On AWS, set the desired count to 0, restore the snapshot to a new instance and
+point the server at it, then do steps 3 and 4 of the AWS list in [Going
+back](#going-back). On SQLite, put the copy of `_storage` back.
