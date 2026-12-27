@@ -117,7 +117,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	return addon.Parts{
-		Routes:                 projectapi.Routes(projects, issues, h.UserID),
+		Routes:                 projectapi.Routes(projects, issues, h.AccountID),
 		Start:                  live.Follow,
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),

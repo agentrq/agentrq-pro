@@ -85,7 +85,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.UserID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.PersonID, Request: h.Request}),
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil

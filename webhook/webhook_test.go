@@ -363,7 +363,7 @@ func host(t *testing.T, c addon.Config) addon.Host {
 		LicenseEdition: "commercial", LicenseKey: "good", Origin: "https://agentrq.example.com", LicenseNames: []string{"agentrq.example.com"},
 		Config:          c,
 		DataDir:         t.TempDir(),
-		UserID:          func(fiber.Ctx) string { return "" },
+		AccountID:       func(fiber.Ctx) string { return "" },
 		HTTPClient:      func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
 		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 	}
