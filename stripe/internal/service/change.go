@@ -138,13 +138,19 @@ func (s *service) ChangeLater(ctx context.Context, c Change, yearly bool) error 
 		}
 		next.Items = append(next.Items, phaseItem(item.PriceID, item.Quantity, was))
 	}
-	_, err = s.client.V1SubscriptionSchedules.Update(ctx, schedule.ID, &stripe.SubscriptionScheduleUpdateParams{
+	if _, err = s.client.V1SubscriptionSchedules.Update(ctx, schedule.ID, &stripe.SubscriptionScheduleUpdateParams{
 		// It goes on from there as any other.
 		EndBehavior:       stripe.String(stripe.SubscriptionScheduleEndBehaviorRelease),
 		ProrationBehavior: stripe.String(noProration),
 		Phases:            []*stripe.SubscriptionScheduleUpdatePhaseParams{now, next},
 		Metadata:          map[string]string{changeKey: "1"},
-	})
+	}); err != nil {
+		// An empty one that stays would have nobody cancel. If this fails too,
+		// it is let go before the next change.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
+		defer cancel()
+		_ = s.TakeBack(ctx, schedule.ID)
+	}
 	return refused(err)
 }
 
@@ -158,6 +164,15 @@ func phase(is *stripe.SubscriptionSchedulePhase) *stripe.SubscriptionScheduleUpd
 	}
 	for _, rate := range is.DefaultTaxRates {
 		out.DefaultTaxRates = append(out.DefaultTaxRates, stripe.String(rate.ID))
+	}
+	if is.DefaultPaymentMethod != nil {
+		out.DefaultPaymentMethod = stripe.String(is.DefaultPaymentMethod.ID)
+	}
+	if is.CollectionMethod != nil {
+		out.CollectionMethod = stripe.String(*is.CollectionMethod)
+	}
+	if is.Description != "" {
+		out.Description = stripe.String(is.Description)
 	}
 	if is.AutomaticTax != nil {
 		out.AutomaticTax = &stripe.SubscriptionScheduleUpdatePhaseAutomaticTaxParams{Enabled: stripe.Bool(is.AutomaticTax.Enabled)}

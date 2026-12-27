@@ -100,11 +100,13 @@ func TestChangeLater(t *testing.T) {
 	// It breaks off once the schedule is made: what was paid for stays, and
 	// nothing is lost with it.
 	pretend.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
-	if err := s.ChangeLater(ctx, c, true); !errors.Is(err, ErrNoAnswer) {
-		t.Errorf("%v", err)
+	if err := s.ChangeLater(ctx, c, true); !errors.Is(err, ErrNoAnswer) || one(t, s).ScheduleID != "" {
+		t.Errorf("%v, %+v", err, one(t, s))
 	}
+	// Nor can it be let go: it is told as one that is left over.
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 2, Agents: 5, Price: stripetest.SeatPrice, PaidUntil: paidUntil, Discount: "di_1", Schedule: "sub_sched_sub_1", Made: 7})
 	got := one(t, s)
-	if got.ScheduleID == "" || !got.Ours || !got.NextFrom.IsZero() {
+	if got.ScheduleMade.Unix() != 7 || got.ScheduleID == "" || !got.Ours || !got.NextFrom.IsZero() {
 		t.Fatalf("%+v", got)
 	}
 	if err := errors.Join(s.TakeBack(ctx, got.ScheduleID), s.ChangeLater(ctx, c, true)); err != nil {
@@ -143,13 +145,14 @@ func TestSchedulesOfOthers(t *testing.T) {
 		has  stripetest.Subscription
 		want Subscription
 	}{
-		"a change to come":  {stripetest.Subscription{Next: next}, Subscription{ScheduleID: "s_1", NextFrom: time.Unix(paidUntil, 0)}},
-		"made here":         {stripetest.Subscription{Next: next, Marked: true}, Subscription{ScheduleID: "s_1", Ours: true, NextFrom: time.Unix(paidUntil, 0)}},
-		"left over":         {stripetest.Subscription{}, Subscription{ScheduleID: "s_1", Ours: true}},
-		"an end":            {stripetest.Subscription{Ends: "cancel"}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(paidUntil, 0)}},
-		"cancelled before":  {stripetest.Subscription{Ends: "cancel", CancelAt: 7}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(7, 0)}},
-		"over":              {stripetest.Subscription{Status: "canceled", Ended: 5, Next: next}, Subscription{}},
-		"over, still there": {stripetest.Subscription{Status: "past_due", Next: next, Marked: true, Released: true}, Subscription{}},
+		"a change to come":        {stripetest.Subscription{Next: next}, Subscription{ScheduleID: "s_1", NextFrom: time.Unix(paidUntil, 0)}},
+		"made here":               {stripetest.Subscription{Next: next, Marked: true}, Subscription{ScheduleID: "s_1", Ours: true, NextFrom: time.Unix(paidUntil, 0)}},
+		"left over":               {stripetest.Subscription{}, Subscription{ScheduleID: "s_1", Ours: true}},
+		"before the next payment": {stripetest.Subscription{Next: next, NextAt: paidUntil - 9}, Subscription{ScheduleID: "s_1", NextFrom: time.Unix(paidUntil-9, 0)}},
+		"an end":                  {stripetest.Subscription{Ends: "cancel"}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(paidUntil, 0)}},
+		"cancelled before":        {stripetest.Subscription{Ends: "cancel", CancelAt: 7}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(7, 0)}},
+		"over":                    {stripetest.Subscription{Status: "canceled", Ended: 5, Next: next}, Subscription{}},
+		"over, still there":       {stripetest.Subscription{Status: "past_due", Next: next, Marked: true, Released: true}, Subscription{}},
 	} {
 		tc.has.ID, tc.has.Schedule, tc.has.PaidUntil = "sub_1", "s_1", paidUntil
 		if tc.has.Status == "" {
@@ -168,10 +171,14 @@ func TestWhatAScheduleKeeps(t *testing.T) {
 	rates := []*stripe.TaxRate{{ID: "txr_1"}}
 	got := phase(&stripe.SubscriptionSchedulePhase{
 		Metadata: map[string]string{"a": "b"}, DefaultTaxRates: rates, AutomaticTax: &stripe.SubscriptionAutomaticTax{Enabled: true},
+		DefaultPaymentMethod: &stripe.PaymentMethod{ID: "pm_1"}, CollectionMethod: new(stripe.SubscriptionCollectionMethodChargeAutomatically), Description: "for Ada",
 		Discounts: []*stripe.SubscriptionSchedulePhaseDiscount{{Discount: &stripe.Discount{ID: "di_1"}, Coupon: &stripe.Coupon{ID: "c_1"}}, {Coupon: &stripe.Coupon{ID: "c_2"}}, {PromotionCode: &stripe.PromotionCode{ID: "promo_1"}}, {}},
 	})
 	if got.Metadata["a"] != "b" || *got.DefaultTaxRates[0] != "txr_1" || !*got.AutomaticTax.Enabled || len(got.Discounts) != 4 ||
 		*got.Discounts[0].Discount != "di_1" || got.Discounts[0].Coupon != nil || *got.Discounts[1].Coupon != "c_2" || *got.Discounts[2].PromotionCode != "promo_1" {
+		t.Errorf("%+v", got)
+	}
+	if *got.DefaultPaymentMethod != "pm_1" || *got.CollectionMethod != "charge_automatically" || *got.Description != "for Ada" {
 		t.Errorf("%+v", got)
 	}
 	item := phaseItem("price_1", 2, &stripe.SubscriptionSchedulePhaseItem{

@@ -51,20 +51,23 @@ type (
 		// schedule that has it so; one without Next was not filled in. Marked
 		// is whether it has metadata, and Ends what it does at its end, ""
 		// for "release".
-		Schedule string
-		Next     *Subscription
-		Marked   bool
-		Ends     string
+		// Made is when the schedule was made, and NextAt when Next begins if
+		// that is not PaidUntil.
+		Schedule     string
+		Next         *Subscription
+		Made, NextAt int64
+		Marked       bool
+		Ends         string
 		// Released is a schedule that no longer does anything.
 		Released bool
 		// Discount is the id of one it has.
 		Discount string
 		// Pending is until when a change waits for its payment.
 		Pending int64
-		// PaidUntil is when the next payment is due, CancelAt when it ends,
-		// and AtPeriodEnd whether it ends then.
-		PaidUntil, CancelAt int64
-		AtPeriodEnd         bool
+		// PaidUntil is when the next payment is due, PaidFrom when that period
+		// began, CancelAt when it ends, and AtPeriodEnd whether it ends then.
+		PaidFrom, PaidUntil, CancelAt int64
+		AtPeriodEnd                   bool
 	}
 
 	// Customer is one that was made, and Checkout a page to subscribe on.
@@ -609,6 +612,9 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	if !ok {
 		return wrong(http.StatusBadRequest, "pretend_refusal")
 	}
+	if at, _ := strconv.ParseInt(form.Get("subscription_details[proration_date]"), 10, 64); at > 0 && at < sub.PaidFrom {
+		return wrong(http.StatusBadRequest, "pretend_refusal") // before the period that is paid
+	}
 	due := s.costs(next)
 	if form.Get("subscription_details[proration_behavior]") == "always_invoice" {
 		due = s.due(*sub, next)
@@ -710,11 +716,15 @@ func (s Subscription) scheduleJSON() map[string]any {
 		}
 		return out
 	}
-	phases := []map[string]any{phase(s, 1, s.PaidUntil)}
-	if s.Next != nil {
-		phases = append(phases, phase(*s.Next, s.PaidUntil, s.PaidUntil+1))
+	until := s.PaidUntil
+	if s.NextAt > 0 {
+		until = s.NextAt
 	}
-	out := map[string]any{"object": "subscription_schedule", "id": s.Schedule, "phases": phases, "status": "active", "end_behavior": "release", "metadata": map[string]string{}}
+	phases := []map[string]any{phase(s, 1, until)}
+	if s.Next != nil {
+		phases = append(phases, phase(*s.Next, until, until+1))
+	}
+	out := map[string]any{"object": "subscription_schedule", "id": s.Schedule, "phases": phases, "created": s.Made, "current_phase": map[string]int64{"start_date": 1, "end_date": until}, "status": "active", "end_behavior": "release", "metadata": map[string]string{}}
 	if s.Released {
 		out["status"] = "released"
 	}
@@ -733,7 +743,7 @@ func (s Subscription) json() map[string]any {
 		if price == s.agentPrice() {
 			id = s.ID + "_agent"
 		}
-		return map[string]any{"object": "subscription_item", "id": id, "quantity": n, "current_period_end": s.PaidUntil, "price": map[string]any{"object": "price", "id": price}}
+		return map[string]any{"object": "subscription_item", "id": id, "quantity": n, "current_period_start": s.PaidFrom, "current_period_end": s.PaidUntil, "price": map[string]any{"object": "price", "id": price}}
 	}
 	items := []map[string]any{item(s.seatPrice(), s.Seats)}
 	if s.Agents > 0 || s.Price == "" {

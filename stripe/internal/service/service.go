@@ -193,7 +193,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 		for _, item := range sub.Items.Data {
 			paid := Item{ID: item.ID, Quantity: item.Quantity}
 			// They all end together: one subscription is by the month or year.
-			out.PaidUntil = unix(item.CurrentPeriodEnd)
+			out.PaidFrom, out.PaidUntil = unix(item.CurrentPeriodStart), unix(item.CurrentPeriodEnd)
 			if item.Price != nil {
 				paid.PriceID = item.Price.ID
 			}
@@ -217,9 +217,13 @@ func scheduled(out *Subscription, schedule *stripe.SubscriptionSchedule) {
 	if schedule == nil || schedule.Status != stripe.SubscriptionScheduleStatusActive && schedule.Status != stripe.SubscriptionScheduleStatusNotStarted {
 		return
 	}
-	out.ScheduleID = schedule.ID
+	out.ScheduleID, out.ScheduleMade = schedule.ID, unix(schedule.Created)
+	var now int64 // the end of the phase that runs; 0 while none does yet
+	if schedule.CurrentPhase != nil {
+		now = schedule.CurrentPhase.EndDate
+	}
 	for _, phase := range schedule.Phases {
-		if from := unix(phase.StartDate); !out.PaidUntil.IsZero() && !from.Before(out.PaidUntil) && out.NextFrom.IsZero() {
+		if from := unix(phase.StartDate); phase.StartDate >= now && out.NextFrom.IsZero() {
 			out.NextFrom = from
 			for _, item := range phase.Items {
 				next := Item{Quantity: item.Quantity}

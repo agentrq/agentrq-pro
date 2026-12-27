@@ -60,9 +60,9 @@ func TestBought(t *testing.T) {
 		service.StatusActive: entity.StatusActive, service.StatusPastDue: entity.StatusPastDue, service.StatusUnpaid: entity.StatusUnpaid,
 		service.StatusEnded: entity.StatusEnded, 99: entity.StatusUnknown,
 	} {
-		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{ID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidUntil: ended, EndsAt: ended, Over: true,
+		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{ID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
 			ScheduleID: "s_1", Ours: true, PendingUntil: ended, InvoiceID: "in_1", Next: []service.Item{{PriceID: "b", Quantity: 1}}, NextFrom: ended}})
-		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{ItemID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidUntil: ended, EndsAt: ended, Over: true,
+		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{ItemID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
 			ScheduleID: "s_1", Ours: true, PendingUntil: ended, InvoiceID: "in_1", Next: []entity.Paid{{PriceID: "b", Quantity: 1}}, NextFrom: ended}}) {
 			t.Errorf("%d: %+v", from, got)
 		}

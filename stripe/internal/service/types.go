@@ -34,17 +34,20 @@ type Subscription struct {
 	EndedAt time.Time
 	// Over is whether it can never run again.
 	Over bool
-	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
-	// when it ends because somebody cancelled it; zero for never.
-	PaidUntil, EndsAt time.Time
+	// PaidUntil is when the next payment is due, or the trial ends, PaidFrom
+	// when that period or the trial began, and EndsAt when it ends because
+	// somebody cancelled it; zero for never.
+	PaidFrom, PaidUntil, EndsAt time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for
-	// none. Next are the items from NextFrom on; NextFrom is zero for none.
-	// Ours is whether nothing of anybody else's is lost with the schedule: it
-	// was made here, or has nothing to come.
-	ScheduleID string
-	Ours       bool
-	Next       []Item
-	NextFrom   time.Time
+	// none, and ScheduleMade when it was made. Next are the items from
+	// NextFrom on; NextFrom is zero for none. Ours is whether nothing of
+	// anybody else's is lost with the schedule: it was made here, or has
+	// nothing to come.
+	ScheduleID   string
+	ScheduleMade time.Time
+	Ours         bool
+	Next         []Item
+	NextFrom     time.Time
 	// PendingUntil is until when a change waits for its payment, on the
 	// invoice InvoiceID; zero for none that waits.
 	PendingUntil time.Time

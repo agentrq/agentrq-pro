@@ -90,17 +90,20 @@ type Bought struct {
 	Trial bool
 	// EndedAt is when it ended; zero for one that has not.
 	EndedAt time.Time
-	// PaidUntil and EndsAt are as a Subscription has them.
-	PaidUntil, EndsAt time.Time
+	// PaidUntil and EndsAt are as a Subscription has them, and PaidFrom is
+	// when the period that ends at PaidUntil began.
+	PaidFrom, PaidUntil, EndsAt time.Time
 	// Over is whether it can never run again.
 	Over bool
-	// ScheduleID is Stripe's of its changes to come, and Next what is paid from
-	// NextFrom on; NextFrom is zero for no change. Ours is whether nothing
-	// that was set up in Stripe by hand is lost with the schedule.
-	ScheduleID string
-	Ours       bool
-	Next       []Paid
-	NextFrom   time.Time
+	// ScheduleID is Stripe's of its changes to come, made at ScheduleMade, and
+	// Next what is paid from NextFrom on; NextFrom is zero for no change. Ours
+	// is whether nothing that was set up in Stripe by hand is lost with the
+	// schedule.
+	ScheduleID   string
+	ScheduleMade time.Time
+	Ours         bool
+	Next         []Paid
+	NextFrom     time.Time
 	// PendingUntil is as a Subscription has it, and InvoiceID what is to be
 	// paid.
 	PendingUntil time.Time
@@ -165,6 +168,8 @@ const (
 	ErrEnding err = "The subscription is cancelled. Renew it first, under Card and invoices."
 	// ErrPlanned is a change while another waits.
 	ErrPlanned err = "A change is planned already. Take it back first."
+	// ErrNothingWaits is no change that could be taken back.
+	ErrNothingWaits err = "No change is waiting any more: it was made, or taken back already."
 	// ErrNotOurs is a subscription that was made or changed in Stripe.
 	ErrNotOurs err = "This subscription was changed in Stripe and cannot be changed here."
 	// ErrSame is a change that changes nothing.

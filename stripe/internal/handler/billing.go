@@ -119,7 +119,7 @@ var refusals = map[error]int{
 	entity.ErrNotAdmin: http.StatusForbidden, entity.ErrUndecided: http.StatusConflict, entity.ErrHasPlan: http.StatusConflict,
 	entity.ErrNotOffered: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
 	entity.ErrNoSubscription: http.StatusConflict, entity.ErrPayFirst: http.StatusConflict, entity.ErrEnding: http.StatusConflict,
-	entity.ErrPlanned: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict,
+	entity.ErrPlanned: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrNothingWaits: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict,
 }
 
 func notBought(c fiber.Ctx, err error) error {

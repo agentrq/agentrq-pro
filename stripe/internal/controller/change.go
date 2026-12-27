@@ -39,6 +39,8 @@ type move struct {
 	atOnce bool
 	// turns is whether it goes on by another period than now.
 	turns bool
+	// since is when the period that is paid for now began.
+	since time.Time
 }
 
 // work works out what ch does, or why it cannot be done.
@@ -70,14 +72,14 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 	ch.Seats = max(ch.Seats, people)
 
 	// Who stays on a plan goes on at the price they have, on sale or not.
-	is, seat, agent := was, s.PriceID, s.AgentPriceID
+	is, seat, agent, keeps := was, s.PriceID, s.AgentPriceID, s.ExtraAgents
 	if stays := ch.PlanID == s.PlanID && ch.Period == period; !stays {
-		agent = ""
+		agent, keeps = "", 0
 		if is, seat, err = c.offer(ctx, entity.Order{PlanID: ch.PlanID, Period: ch.Period}); err != nil {
 			return m, err
 		}
 	}
-	if err := checkAgents(is, ch); err != nil {
+	if err := checkAgents(is, ch, keeps); err != nil {
 		return m, err
 	}
 	if ch.ExtraAgents > 0 && agent == "" {
@@ -92,7 +94,7 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 		return m, entity.ErrSame
 	}
 	return move{
-		was: s, period: ch.Period, turns: ch.Period != period,
+		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
 		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s),
@@ -122,6 +124,8 @@ func (c *controller) changeable(ctx context.Context, organizationID int64) (enti
 	case b.ScheduleID == "":
 	case !b.Ours:
 		err = entity.ErrNotOurs
+	case !c.leftOver(b):
+		err = entity.ErrBusy
 	default:
 		// One with nothing to come stays for a period after a change for less,
 		// and after one that broke off. Its dates are not those of what is
@@ -133,14 +137,21 @@ func (c *controller) changeable(ctx context.Context, organizationID int64) (enti
 	return s, b, err
 }
 
+// leftOver is whether b has a schedule of ours that does nothing any more. One
+// that was made just now is about to be filled in by the change it is for.
+func (c *controller) leftOver(b entity.Bought) bool {
+	return b.Ours && b.NextFrom.IsZero() && c.Now().Sub(b.ScheduleMade) > soon
+}
+
 // checkAgents is whether p can be had with as many extra agents as ch asks for.
-func checkAgents(p entity.Plan, ch entity.Change) error {
-	most := (p.AgentsMost - p.AgentsIncluded) * ch.Seats
+// Who has more than p allows by now, keeps, may keep them or give some up.
+func checkAgents(p entity.Plan, ch entity.Change, keeps int64) error {
+	most := max((p.AgentsMost-p.AgentsIncluded)*ch.Seats, keeps, 0)
 	switch {
 	case ch.ExtraAgents < 0:
 		return entity.WrongError{Field: "extraAgents", Text: "Enter 0 or more."}
-	case ch.ExtraAgents > max(most, 0):
-		return entity.WrongError{Field: "extraAgents", Text: fmt.Sprintf("At most %d extra agents can be bought.", max(most, 0))}
+	case ch.ExtraAgents > most:
+		return entity.WrongError{Field: "extraAgents", Text: fmt.Sprintf("At most %d extra agents can be bought.", most)}
 	}
 	return nil
 }
@@ -231,6 +242,10 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err != nil {
 		return "", err
 	}
+	if q.At.Before(m.since) {
+		// Paid anew since: Stripe reckons nothing at a time before that.
+		return "", entity.ErrAmount
+	}
 	is, err := c.quote(ctx, m, q.At)
 	if err != nil {
 		return "", err
@@ -288,8 +303,9 @@ func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
 		return err
 	case !s.PendingUntil.IsZero():
 		err = c.Service.Drop(ctx, b.InvoiceID)
-	case b.ScheduleID == "":
-		return nil // nothing waits: it is as they want it
+	case s.Next.From.IsZero():
+		// Never told as taken back: it may have been made meanwhile.
+		return entity.ErrNothingWaits
 	case !b.Ours:
 		return entity.ErrNotOurs
 	default:

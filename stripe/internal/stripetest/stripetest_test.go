@@ -259,20 +259,24 @@ func TestChanges(t *testing.T) {
 	if _, body := send("POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent"+atOnce); !strings.Contains(body, `"latest_invoice":null`) {
 		t.Errorf("declined with no page: %s", body)
 	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", PaidFrom: 9})
+	if status, _ := send("POST", "/v1/invoices/create_preview", "subscription=sub_1&subscription_details[proration_date]=8"); status != 400 {
+		t.Errorf("reckoned before the period: %d", status)
+	}
 	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "trialing"})
 	if _, body := send("POST", "/v1/invoices/create_preview", preview+"subscription_details[items][0][id]=sub_1_seat&subscription_details[items][0][price]=price_1"); !strings.Contains(body, `"amount_due":501`) {
 		t.Errorf("in a trial: %s", body)
 	}
-	if n := len(s.Previews()); n != 6 {
+	if n := len(s.Previews()); n != 7 {
 		t.Errorf("%d previews", n)
 	}
 	s.Credit(500)
 	if _, body := send("POST", "/v1/invoices/create_preview", "subscription=sub_1"); !strings.Contains(body, `"total":1,"amount_due":0`) {
 		t.Errorf("with credit: %s", body)
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Schedule: "sub_sched_1", Marked: true, Released: true, Ends: "cancel", Discount: "di_1", Pending: 7, Next: &Subscription{Agents: 2}})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Schedule: "sub_sched_1", Marked: true, Released: true, Ends: "cancel", Discount: "di_1", Pending: 7, Next: &Subscription{Agents: 2}, NextAt: 77})
 	_, body := send("GET", "/v1/subscriptions?status=all&customer=cus_1", "")
-	for _, says := range []string{AgentPrice, `"agentrq_change":"1"`, `"status":"released"`, `"end_behavior":"cancel"`, `"discount":"di_1"`, `"pending_update":{"expires_at":7}`, `"latest_invoice":"in_of_sub_1"`} {
+	for _, says := range []string{AgentPrice, `"agentrq_change":"1"`, `"status":"released"`, `"current_phase":{"end_date":77,"start_date":1}`, `"end_behavior":"cancel"`, `"discount":"di_1"`, `"pending_update":{"expires_at":7}`, `"latest_invoice":"in_of_sub_1"`} {
 		if !strings.Contains(body, says) {
 			t.Errorf("no %s in %s", says, body)
 		}

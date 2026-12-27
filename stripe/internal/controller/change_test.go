@@ -128,8 +128,15 @@ func TestLessLater(t *testing.T) {
 		if _, err := w.Quote(ctx, ada, pro(9)); !errors.Is(err, entity.ErrPlanned) {
 			t.Errorf("%s: a second one: %v", name, err)
 		}
-		for range 2 { // the second time nothing waits
-			must(t, w.TakeBack(ctx, ada))
+		// It is read right after it comes.
+		var row model.Subscription
+		must(t, w.db.Take(&row, 1).Error)
+		if at := min(was.PaidUntil+60, now.Add(nightly).Unix()); row.NextSyncAt != at {
+			t.Errorf("%s: read again at %d, want %d", name, row.NextSyncAt, at)
+		}
+		must(t, w.TakeBack(ctx, ada))
+		if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNothingWaits) {
+			t.Errorf("%s: taken back twice: %v", name, err)
 		}
 		if b, err := w.Billing(ctx, ada); err != nil || b.Next != (entity.Next{}) || w.held().Schedule != "" {
 			t.Errorf("%s: taken back: %+v, %v", name, b, err)
@@ -349,8 +356,8 @@ func TestChangeBreaksOff(t *testing.T) {
 			t.Fatalf("without %s: %+v", path, is)
 		}
 	}
-	// The schedule was made and not filled in: nobody can cancel with one, so
-	// the portal takes it back, and a new try fills it in.
+	// A schedule that was not filled in stayed: nobody can cancel with one, so
+	// the portal takes it back, and a new try makes another.
 	for name, then := range map[string]func(){
 		"the portal": func() {
 			w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
@@ -372,10 +379,8 @@ func TestChangeBreaksOff(t *testing.T) {
 			must(t, w.TakeBack(ctx, ada))
 		},
 	} {
-		w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
-		if _, err := w.Change(ctx, ada, later, fewer); !errors.Is(err, entity.ErrNoAnswer) || w.held().Schedule == "" {
-			t.Fatalf("%s: %v, %+v", name, err, w.held())
-		}
+		t.Log(name)
+		w.hold(t, func(s *stripetest.Subscription) { s.Schedule = "sub_sched_9" })
 		then()
 	}
 	// What was changed is changed, also when it cannot be read again.
@@ -454,6 +459,54 @@ func TestRenewedMeanwhile(t *testing.T) {
 	w.hold(t, func(s *stripetest.Subscription) { s.PaidUntil += 31 * 24 * 3600 })
 	if _, err := w.Change(ctx, ada, pro(1), q); !errors.Is(err, entity.ErrAmount) || w.held().Next != nil {
 		t.Errorf("%v, %+v", err, w.held())
+	}
+}
+
+// Stripe reckons nothing at a time before the period that is paid for now: the
+// price is shown anew, and not "Stripe did not answer" again and again.
+func TestRenewedSinceTheQuoteForMore(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	q, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.hold(t, func(s *stripetest.Subscription) { s.PaidFrom = now.Unix() + 60 })
+	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrAmount) || w.held().Agents != 0 {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+}
+
+// What is made just now by one request is not let go by another.
+func TestAScheduleThatIsBeingMade(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) { s.Schedule, s.Made = "sub_sched_9", now.Unix()-1 })
+	if _, err := w.Quote(ctx, ada, pro(5)); !errors.Is(err, entity.ErrBusy) || w.held().Schedule == "" {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+	if url, err := w.Portal(ctx, ada); err != nil || url == "" || w.held().Schedule == "" {
+		t.Errorf("%q, %v, %+v", url, err, w.held())
+	}
+}
+
+// Who has more agents than the plan allows by now keeps them, or gives up some.
+func TestMoreAgentsThanAllowed(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(50))
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentsMost = 20 }))
+	if _, err := w.Quote(ctx, ada, pro(51)); err == nil || !strings.Contains(err.Error(), "At most 50") {
+		t.Errorf("more: %v", err)
+	}
+	if q, _ := w.make(t, pro(40)); q.AtOnce {
+		t.Errorf("fewer: %+v", q)
+	}
+}
+
+// A change that came meanwhile is not told as taken back.
+func TestTakenBackTooLate(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	w.make(t, pro(1))
+	w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.Next = 1, nil })
+	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNothingWaits) {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -545,6 +598,7 @@ func TestDeletedPlans(t *testing.T) {
 }
 
 // Stripe did it, and its answer was lost: nobody is told that nothing changed.
+// A change for later is undone then, and it is true.
 func TestALostAnswer(t *testing.T) {
 	const path = "/v1/subscription"
 	w := subscribed(t, entity.PeriodMonth)
@@ -556,11 +610,11 @@ func TestALostAnswer(t *testing.T) {
 		} else {
 			w.stripe.Break(path+"_schedules/", http.StatusInternalServerError, true)
 		}
-		if url, err := w.Change(ctx, ada, pro(agents), q); err != nil || url != "" {
+		if url, err := w.Change(ctx, ada, pro(agents), q); url != "" || agents == 5 && err != nil || agents == 1 && !errors.Is(err, entity.ErrNoAnswer) {
 			t.Errorf("%d agents: %q, %v", agents, url, err)
 		}
 	}
-	if is := w.held(); is.Agents != 5 || is.Next.Agents != 1 {
+	if is := w.held(); is.Agents != 5 || is.Next != nil || is.Schedule != "" {
 		t.Errorf("%+v", is)
 	}
 	// Stripe is away for good: it is not known.

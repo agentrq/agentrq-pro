@@ -73,6 +73,11 @@
 - **A schedule stays for a period after its change came**, and while there is
   one, Stripe lets nobody cancel and its dates are not those of what is bought
   next. So one with nothing to come goes before a change and before the portal.
+- **An empty schedule may be one that is being made** by another request:
+  `ChangeLater` takes two steps. So it is let go only once it is some minutes
+  old (`leftOver`).
+- **Nobody is told "taken back" where nothing waited**: the change may have been
+  made meanwhile.
 - **A schedule that was made in Stripe by hand is left alone** (`Ours`): it may
   end the subscription on a day.
 - **An error of a change does not say that nothing changed**: its answer may

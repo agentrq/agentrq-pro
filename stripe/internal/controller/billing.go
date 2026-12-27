@@ -245,7 +245,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if s.CustomerID == "" || s.StripeAccount != c.Service.Account() {
 		return "", entity.ErrNoCustomer
 	}
-	if b.Ours && b.NextFrom.IsZero() {
+	if c.leftOver(b) {
 		// Left by a change that broke off or that was made. With one, nobody
 		// can cancel there.
 		if err := c.Service.TakeBack(ctx, b.ScheduleID); err != nil {

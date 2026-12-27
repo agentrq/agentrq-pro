@@ -289,6 +289,10 @@ func nextReading(s entity.Subscription, at time.Time) time.Time {
 	if s.PendingUntil.After(at) {
 		next = at.Add(soon)
 	}
+	// A planned change comes by itself.
+	if made := s.Next.From.Add(time.Minute); made.After(at) && made.Before(next) {
+		next = made
+	}
 	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
 		return after
 	}
