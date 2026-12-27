@@ -36,7 +36,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Price{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountDeleted: repository.AccountDeleted},
 	Build:      build,

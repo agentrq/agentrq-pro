@@ -45,6 +45,13 @@ type Subscription struct {
 	CustomerID     string
 	SubscriptionID string
 	Status         Status
+	// PlanID is the plan they have, or had; PlanNone for none. PriceID is
+	// Stripe's price for a person that it was bought at.
+	PlanID  int16
+	PriceID string
+	// UnknownPrice is a subscription in Stripe that is of no plan here: all
+	// else is what was known before.
+	UnknownPrice bool
 	// Seats are the people paid for, and ExtraAgents the agents on top.
 	Seats       int64
 	ExtraAgents int64

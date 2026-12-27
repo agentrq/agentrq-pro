@@ -21,6 +21,8 @@ const (
 	// Key is a sandbox's key, and Secret what its webhooks are signed with.
 	Key    = "sk_test_pretend"
 	Secret = "whsec_pretend"
+	// SeatPrice and AgentPrice are what its subscriptions are paid at.
+	SeatPrice, AgentPrice = "price_seat", "price_agent"
 )
 
 type (
@@ -31,8 +33,8 @@ type (
 		// Trial is whether it began with one, and Ended when it ended.
 		Trial bool
 		Ended int64
-		// Live is one of the live mode, and Foreign one with no price of
-		// AgentRQ's.
+		// Live is one of the live mode, and Foreign one with prices that
+		// were not made here.
 		Live, Foreign bool
 	}
 
@@ -128,12 +130,12 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 }
 
 func (s Subscription) json() map[string]any {
-	item := func(kind string, n int64) map[string]any {
-		return map[string]any{"object": "subscription_item", "quantity": n, "price": map[string]any{"object": "price", "metadata": map[string]string{"agentrq": kind}}}
+	item := func(price string, n int64) map[string]any {
+		return map[string]any{"object": "subscription_item", "quantity": n, "price": map[string]any{"object": "price", "id": price}}
 	}
-	items := []map[string]any{{"object": "subscription_item", "quantity": 1}, item("else", 9)}
-	if !s.Foreign {
-		items = append(items, item("seats", s.Seats), item("agents", s.Agents))
+	items := []map[string]any{item(SeatPrice, s.Seats), item(AgentPrice, s.Agents)}
+	if s.Foreign {
+		items = []map[string]any{{"object": "subscription_item", "quantity": 1}, item("price_foreign", 9)}
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "items": map[string]any{"object": "list", "data": items}}
 	if s.Trial {

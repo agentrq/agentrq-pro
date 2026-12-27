@@ -38,13 +38,17 @@ func TestStripe(t *testing.T) {
 	if status, body := get(path, Key); status != http.StatusOK || !strings.Contains(body, `"data":[]`) {
 		t.Errorf("nothing held: %d %s", status, body)
 	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Foreign: true})
+	if _, body := get(path, Key); !strings.Contains(body, "price_foreign") || strings.Contains(body, SeatPrice) {
+		t.Errorf("another's: %s", body)
+	}
 	for _, wrong := range []struct{ path, key string }{{path, "sk_test_other"}, {"/v1/prices?status=all&customer=cus_1", Key}, {"/v1/subscriptions?customer=cus_1", Key}} {
 		if status, _ := get(wrong.path, wrong.key); status != http.StatusBadRequest {
 			t.Errorf("%v: %d", wrong, status)
 		}
 	}
 	s.Fail(http.StatusBadGateway)
-	if status, _ := get(path, Key); status != http.StatusBadGateway || s.Asked() != 7 {
+	if status, _ := get(path, Key); status != http.StatusBadGateway || s.Asked() != 8 {
 		t.Errorf("failing: %d, asked %d times", status, s.Asked())
 	}
 	if body, signature := Changed("cus_1"); !strings.Contains(string(body), "cus_1") || signature == "" {

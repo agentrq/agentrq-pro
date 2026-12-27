@@ -24,12 +24,19 @@ const (
 type Subscription struct {
 	ID     string
 	Status Status
-	// Seats are the people paid for, and ExtraAgents the agents on top.
-	Seats, ExtraAgents int64
+	// Items are what is paid for.
+	Items []Item
 	// TrialUsed is whether any of the customer's began with a trial.
 	TrialUsed bool
 	// EndedAt is when it ended; zero for one that has not.
 	EndedAt time.Time
+}
+
+// Item is a price that is paid, and how often. PriceID is empty for one that
+// Stripe names no price for.
+type Item struct {
+	PriceID  string
+	Quantity int64
 }
 
 type err string

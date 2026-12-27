@@ -24,10 +24,6 @@ const (
 	patience, retries = 10 * time.Second, 2
 	// most is how many of a customer's subscriptions are read, the newest.
 	most = 100
-	// metadataKey names, on a price, what is bought with it: seats or
-	// agents. The setup script writes it.
-	metadataKey          = "agentrq"
-	itemSeats, itemAgent = "seats", "agents"
 )
 
 type (
@@ -166,19 +162,12 @@ func subscription(sub *stripe.Subscription, trial bool) (Subscription, error) {
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
-			if item.Price == nil {
-				continue
+			paid := Item{Quantity: item.Quantity}
+			if item.Price != nil {
+				paid.PriceID = item.Price.ID
 			}
-			switch item.Price.Metadata[metadataKey] {
-			case itemSeats:
-				out.Seats += item.Quantity
-			case itemAgent:
-				out.ExtraAgents += item.Quantity
-			}
+			out.Items = append(out.Items, paid)
 		}
-	}
-	if out.Seats < 1 {
-		return Subscription{}, fmt.Errorf("%w: a subscription with no price of AgentRQ's", ErrNoAnswer)
 	}
 	return out, nil
 }

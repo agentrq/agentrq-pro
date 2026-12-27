@@ -59,6 +59,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	out := entity.Subscription{
 		OrganizationID: m.OrganizationID, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
+		PlanID: m.PlanID, PriceID: m.PriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), FreeEndsAt: timeToEntity(m.FreeEndsAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
@@ -73,28 +74,80 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	return model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
+		PlanID: s.PlanID, PriceID: s.PriceID, UnknownPrice: s.UnknownPrice,
 		EndedAt: timeToModel(s.EndedAt), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
 	}
 }
 
-// AnswerToEntity is s after Stripe's answer a at the time at. A customer who
-// never had a subscription that began stays what they are.
-func AnswerToEntity(s entity.Subscription, a service.Subscription, at time.Time) entity.Subscription {
-	s.SyncedAt, s.TrialUsed = at, s.TrialUsed || a.TrialUsed
-	switch a.Status {
-	case service.StatusTrialing:
-		s.Status = entity.StatusTrial
-	case service.StatusActive:
-		s.Status = entity.StatusActive
-	case service.StatusPastDue:
-		s.Status = entity.StatusPastDue
-	case service.StatusUnpaid:
-		s.Status = entity.StatusUnpaid
-	case service.StatusEnded:
-		s.Status = entity.StatusEnded
-	default:
+// PriceIDs are the prices that a is paid at.
+func PriceIDs(a service.Subscription) []string {
+	out := make([]string, len(a.Items))
+	for i, item := range a.Items {
+		out[i] = item.PriceID
+	}
+	return out
+}
+
+// answered are the statuses of a subscription in Stripe that began.
+var answered = map[service.Status]entity.Status{
+	service.StatusTrialing: entity.StatusTrial,
+	service.StatusActive:   entity.StatusActive,
+	service.StatusPastDue:  entity.StatusPastDue,
+	service.StatusUnpaid:   entity.StatusUnpaid,
+	service.StatusEnded:    entity.StatusEnded,
+}
+
+// AnswerToEntity is s after Stripe's answer a at the time at, prices being
+// those of a that were made here. A customer who never had a subscription that
+// began stays what they are, and so does one whose subscription is not wholly
+// at the prices of one plan: there is no guess what they have.
+func AnswerToEntity(s entity.Subscription, a service.Subscription, prices []model.Price, at time.Time) entity.Subscription {
+	s.SyncedAt, s.TrialUsed, s.UnknownPrice = at, s.TrialUsed || a.TrialUsed, false
+	status, began := answered[a.Status]
+	if !began {
 		return s
 	}
-	s.SubscriptionID, s.Seats, s.ExtraAgents, s.EndedAt = a.ID, a.Seats, a.ExtraAgents, a.EndedAt
-	return s
+	known := make(map[string]model.Price, len(prices))
+	for _, p := range prices {
+		known[p.ID] = p
+	}
+	is := s
+	is.SubscriptionID, is.Status, is.EndedAt = a.ID, status, a.EndedAt
+	is.PlanID, is.PriceID, is.Seats, is.ExtraAgents = entity.PlanNone, "", 0, 0
+	for _, item := range a.Items {
+		p, ok := known[item.PriceID]
+		if !ok || is.PlanID != entity.PlanNone && is.PlanID != p.PlanID {
+			s.UnknownPrice = true
+			return s
+		}
+		is.PlanID = p.PlanID
+		if p.Item == model.ItemSeat {
+			is.PriceID, is.Seats = p.ID, is.Seats+item.Quantity
+		} else {
+			is.ExtraAgents += item.Quantity
+		}
+	}
+	if is.Seats < 1 {
+		s.UnknownPrice = true
+		return s
+	}
+	return is
+}
+
+var (
+	planKinds  = map[entity.PlanKind]model.PlanKind{entity.PlanGiven: model.PlanGiven, entity.PlanSold: model.PlanSold}
+	planStates = map[entity.PlanState]model.PlanState{entity.PlanDraft: model.PlanDraft, entity.PlanOnSale: model.PlanOnSale, entity.PlanOffSale: model.PlanOffSale}
+)
+
+// PlansToModel are new plans, made at the time at.
+func PlansToModel(plans []entity.Plan, at time.Time) []model.Plan {
+	out := make([]model.Plan, len(plans))
+	for i, p := range plans {
+		out[i] = model.Plan{
+			ID: p.ID, CreatedAt: at, UpdatedAt: at, Name: p.Name, Description: p.Description, Kind: planKinds[p.Kind], State: planStates[p.State],
+			Position: p.Position, TrialDays: p.TrialDays, AgentsIncluded: p.AgentsIncluded, AgentsMost: p.AgentsMost,
+			SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear,
+		}
+	}
+	return out
 }

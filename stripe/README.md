@@ -31,6 +31,8 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 | Made while the add-on is on | No plan, until it subscribes. |
 | There before, or made while the add-on was off | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
 
-What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, the last known state stays.
+The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
+
+What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 
 Turning the add-on off keeps what it knows, and nobody needs a plan while it is off.

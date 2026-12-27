@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -49,7 +50,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Price{}))
 		run(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
@@ -112,7 +113,7 @@ func TestDecide(t *testing.T) {
 		)
 		for range 4 {
 			wg.Go(func() {
-				n, err := r.Decide(ctx, model.StatusFree, now)
+				n, err := r.Decide(ctx, model.StatusFree, 1, now)
 				if made.Add(int64(n)); err != nil {
 					t.Error(err)
 				}
@@ -121,6 +122,9 @@ func TestDecide(t *testing.T) {
 		wg.Wait()
 		if made.Load() != page+3 || status(t, r, 1) != model.StatusFree || status(t, r, page+3) != model.StatusFree || status(t, r, 9001) != model.StatusNone {
 			t.Errorf("decided on %d", made.Load())
+		}
+		if row, err := r.ByOrganization(ctx, 1); err != nil || row.PlanID != 1 {
+			t.Errorf("the plan of a Free one: %+v, %v", row, err)
 		}
 		if n, err := r.Undecided(ctx); err != nil || n != 0 {
 			t.Errorf("then undecided: %d, %v", n, err)
@@ -141,11 +145,54 @@ func TestDecideThatStops(t *testing.T) {
 			}
 		}))
 		r := repo(db)
-		if n, err := r.Decide(ctx, model.StatusFree, now); err == nil || n != 0 || pages != 2 {
+		if n, err := r.Decide(ctx, model.StatusFree, 1, now); err == nil || n != 0 || pages != 2 {
 			t.Errorf("%d, %v after %d pages", n, err, pages)
 		}
 		if n, err := r.Undecided(ctx); err != nil || n != page+1 {
 			t.Errorf("undecided: %d, %v", n, err)
+		}
+
+		// Nor does it begin where even a write of nothing fails.
+		must(t, db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(errors.New("down")) }))
+		if n, err := r.Decide(ctx, model.StatusFree, 1, now); err == nil || n != 0 || pages != 2 {
+			t.Errorf("no write: %d, %v after %d pages", n, err, pages)
+		}
+	})
+}
+
+// The first plans are made once: a plan that an admin deleted or changed stays
+// so at the next start.
+func TestFirstPlans(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		plans := func() []model.Plan { return []model.Plan{{ID: 1, Name: "Free"}, {ID: 2, Name: "Pro"}} }
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				if err := r.FirstPlans(ctx, plans()); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		names := func() (out []string) {
+			must(t, db.Model(&model.Plan{}).Order("id").Pluck("name", &out).Error)
+			return out
+		}
+		if got := names(); !slices.Equal(got, []string{"Free", "Pro"}) {
+			t.Errorf("made %v", got)
+		}
+		must(t, db.Delete(&model.Plan{}, 2).Error, db.Model(&model.Plan{}).Where("id = 1").Update("name", "Starter").Error, r.FirstPlans(ctx, plans()))
+		if got := names(); !slices.Equal(got, []string{"Starter"}) {
+			t.Errorf("a later start has %v", got)
+		}
+
+		must(t, db.Create(&[]model.Price{{ID: "a", PlanID: 2}, {ID: "b", PlanID: 2}}).Error)
+		if got, err := r.Prices(ctx, []string{"b", "c", ""}); err != nil || len(got) != 1 || got[0].ID != "b" || got[0].PlanID != 2 {
+			t.Errorf("prices %+v, %v", got, err)
+		}
+		if got, err := r.Prices(ctx, []string{}); err != nil || len(got) != 0 {
+			t.Errorf("no prices: %+v, %v", got, err)
 		}
 	})
 }
@@ -186,6 +233,7 @@ func TestReadings(t *testing.T) {
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
+		read.PlanID, read.PriceID, read.UnknownPrice = 2, "price_1", true
 		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt = &now, &now, now, 77
 		older := rows[1]
 		older.Status = model.StatusActive
@@ -197,7 +245,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.ByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
@@ -227,9 +275,10 @@ func TestAway(t *testing.T) {
 		conns, err := db.DB()
 		must(t, err, conns.Close())
 		r := repo(db)
-		calls := map[string]error{}
+		calls := map[string]error{"FirstPlans": r.FirstPlans(ctx, []model.Plan{{ID: 1}})}
+		_, calls["Prices"] = r.Prices(ctx, []string{"a"})
 		_, calls["Undecided"] = r.Undecided(ctx)
-		_, calls["Decide"] = r.Decide(ctx, model.StatusFree, now)
+		_, calls["Decide"] = r.Decide(ctx, model.StatusFree, 1, now)
 		_, calls["ByOrganization"] = r.ByOrganization(ctx, 1)
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
 		_, calls["Due"] = r.Due(ctx, now, 1)

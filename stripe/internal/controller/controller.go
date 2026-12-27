@@ -53,8 +53,8 @@ type (
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
-		// Start reads every subscription once a day until ctx ends, and Stop
-		// waits for the reading in progress.
+		// Start makes the first plans where there are none yet, then reads
+		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
 		Start(ctx context.Context) error
 		Stop(ctx context.Context) error
 	}
@@ -105,13 +105,20 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 		if err != nil {
 			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
+		prices, err := c.Repository.Prices(ctx, mapper.PriceIDs(answer))
+		if err != nil {
+			return was, err
+		}
 		now := c.Now()
-		is := mapper.AnswerToEntity(was, answer, now)
+		is := mapper.AnswerToEntity(was, answer, prices, now)
 		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(nightly)))
 		if err != nil {
 			return was, err
 		}
 		if saved {
+			if is.UnknownPrice {
+				zlog.Warn().Int64("organization_id", organizationID).Msg("[stripe] a subscription is at a price that was not made here; the last known state stands")
+			}
 			if is.Status != was.Status {
 				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
 			}
@@ -124,6 +131,9 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 }
 
 func (c *controller) Start(ctx context.Context) error {
+	if err := c.Repository.FirstPlans(ctx, mapper.PlansToModel(entity.FirstPlans(), c.Now())); err != nil {
+		return fmt.Errorf("make the first plans: %w", err)
+	}
 	if n, err := c.Repository.Undecided(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
 	} else if n > 0 {

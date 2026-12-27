@@ -33,10 +33,17 @@ type Subscription struct {
 	CustomerID     *string `gorm:"type:varchar(255);uniqueIndex:uk_addon_stripe_subscriptions_customer_id"`
 	SubscriptionID string  `gorm:"type:varchar(255);not null"`
 	Status         Status  `gorm:"not null"`
-	Seats          int64   `gorm:"not null"`
-	ExtraAgents    int64   `gorm:"not null"`
-	TrialUsed      bool    `gorm:"not null"`
-	EndedAt        *time.Time
+	// PlanID is the plan they have, or had; 0 for none. PriceID is Stripe's
+	// price for a person that it was bought at.
+	PlanID  int16  `gorm:"not null;index:idx_addon_stripe_subscriptions_plan_id"`
+	PriceID string `gorm:"type:varchar(255);not null"`
+	// UnknownPrice is a subscription in Stripe that is of no plan here: the
+	// rest of the row is what was known before.
+	UnknownPrice bool  `gorm:"not null"`
+	Seats        int64 `gorm:"not null"`
+	ExtraAgents  int64 `gorm:"not null"`
+	TrialUsed    bool  `gorm:"not null"`
+	EndedAt      *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
 	SyncedAt   *time.Time

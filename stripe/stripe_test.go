@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,10 @@ func TestWhoHasARow(t *testing.T) {
 			s := start(t, config, true, stripetest.Key)
 			comes(t, s, eve, "Eve")
 			wants(s, map[int64]model.Status{ada: 0, bob: 0, eve: model.StatusNone})
+			var plans []string
+			if must(t, s.DB().Table("addon_stripe_plans").Order("id").Pluck("name", &plans).Error); !slices.Equal(plans, []string{"Free", "Pro"}) {
+				t.Errorf("plans %v", plans)
+			}
 		})
 		t.Run("off again", func(t *testing.T) {
 			s := start(t, config, false, stripetest.Key)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,11 @@ func pretend(t *testing.T) (*stripetest.Stripe, Service) {
 	return pretended, s
 }
 
+// paid are the items of a pretend subscription.
+func paid(seats, agents int64) []Item {
+	return []Item{{PriceID: stripetest.SeatPrice, Quantity: seats}, {PriceID: stripetest.AgentPrice, Quantity: agents}}
+}
+
 func TestSubscription(t *testing.T) {
 	type sub = stripetest.Subscription
 	ended := time.Unix(1700000000, 0).UTC()
@@ -63,34 +69,34 @@ func TestSubscription(t *testing.T) {
 		err  bool
 	}{
 		"nothing bought":            {nil, Subscription{}, false},
-		"a trial":                   {[]sub{{ID: "a", Status: "trialing", Seats: 1, Trial: true}}, Subscription{ID: "a", Status: StatusTrialing, Seats: 1, TrialUsed: true}, false},
-		"paid, with agents":         {[]sub{{ID: "a", Status: "active", Seats: 3, Agents: 5}}, Subscription{ID: "a", Status: StatusActive, Seats: 3, ExtraAgents: 5}, false},
-		"a payment is tried again":  {[]sub{{ID: "a", Status: "past_due", Seats: 1}}, Subscription{ID: "a", Status: StatusPastDue, Seats: 1}, false},
-		"no longer collected":       {[]sub{{ID: "a", Status: "unpaid", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Seats: 1}, false},
-		"paused":                    {[]sub{{ID: "a", Status: "paused", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Seats: 1}, false},
-		"ended":                     {[]sub{{ID: "a", Status: "canceled", Seats: 1, Ended: ended.Unix()}}, Subscription{ID: "a", Status: StatusEnded, Seats: 1, EndedAt: ended}, false},
+		"a trial":                   {[]sub{{ID: "a", Status: "trialing", Seats: 1, Trial: true}}, Subscription{ID: "a", Status: StatusTrialing, Items: paid(1, 0), TrialUsed: true}, false},
+		"paid, with agents":         {[]sub{{ID: "a", Status: "active", Seats: 3, Agents: 5}}, Subscription{ID: "a", Status: StatusActive, Items: paid(3, 5)}, false},
+		"a payment is tried again":  {[]sub{{ID: "a", Status: "past_due", Seats: 1}}, Subscription{ID: "a", Status: StatusPastDue, Items: paid(1, 0)}, false},
+		"no longer collected":       {[]sub{{ID: "a", Status: "unpaid", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
+		"paused":                    {[]sub{{ID: "a", Status: "paused", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
+		"ended":                     {[]sub{{ID: "a", Status: "canceled", Seats: 1, Ended: ended.Unix()}}, Subscription{ID: "a", Status: StatusEnded, Items: paid(1, 0), EndedAt: ended}, false},
 		"ended at no time":          {[]sub{{ID: "a", Status: "canceled", Seats: 1}}, Subscription{}, true},
 		"the first payment open":    {[]sub{{ID: "a", Status: "incomplete", Seats: 1}}, Subscription{}, false},
 		"the first payment expired": {[]sub{{ID: "a", Status: "incomplete_expired", Seats: 1, Trial: true}}, Subscription{TrialUsed: true}, false},
 		"a status of tomorrow":      {[]sub{{ID: "a", Status: "resting", Seats: 1}}, Subscription{}, true},
 		"tomorrow's, and one ended": {[]sub{{ID: "b", Status: "canceled", Seats: 1, Ended: 5}, {ID: "a", Status: "resting", Seats: 1}}, Subscription{}, true},
-		"none of ours":              {[]sub{{ID: "a", Status: "active", Foreign: true}}, Subscription{}, true},
+		"at prices of others":       {[]sub{{ID: "a", Status: "active", Foreign: true}}, Subscription{ID: "a", Status: StatusActive, Items: []Item{{Quantity: 1}, {PriceID: "price_foreign", Quantity: 9}}}, false},
 		"a live one":                {[]sub{{ID: "a", Status: "active", Seats: 1, Live: true}}, Subscription{}, true},
 		"one that runs beside a newer one that ended": {
 			[]sub{{ID: "c", Status: "incomplete", Seats: 9}, {ID: "b", Status: "canceled", Seats: 2, Ended: 5}, {ID: "a", Status: "active", Seats: 1, Trial: true}},
-			Subscription{ID: "a", Status: StatusActive, Seats: 1, TrialUsed: true}, false},
+			Subscription{ID: "a", Status: StatusActive, Items: paid(1, 0), TrialUsed: true}, false},
 		"an unpaid one beside a newer one that ended": {
 			[]sub{{ID: "b", Status: "canceled", Seats: 1, Ended: 5}, {ID: "a", Status: "unpaid", Seats: 1}},
-			Subscription{ID: "a", Status: StatusUnpaid, Seats: 1}, false},
+			Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
 		"the newest of two that ended": {
 			[]sub{{ID: "b", Status: "canceled", Seats: 2, Ended: ended.Unix()}, {ID: "a", Status: "canceled", Seats: 1, Ended: 5}},
-			Subscription{ID: "b", Status: StatusEnded, Seats: 2, EndedAt: ended}, false},
+			Subscription{ID: "b", Status: StatusEnded, Items: paid(2, 0), EndedAt: ended}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pretended, s := pretend(t)
 			pretended.Hold("cus_1", tc.held...)
 			got, err := s.Subscription(context.Background(), "cus_1")
-			if got != tc.want || errors.Is(err, ErrNoAnswer) != tc.err || (err != nil) != tc.err {
+			if !reflect.DeepEqual(got, tc.want) || errors.Is(err, ErrNoAnswer) != tc.err || (err != nil) != tc.err {
 				t.Errorf("%+v, %v", got, err)
 			}
 		})
@@ -119,7 +125,7 @@ func TestNoAnswer(t *testing.T) {
 	check := func(name string, ctx context.Context, customer string) {
 		t.Helper()
 		got, err := s.Subscription(ctx, customer)
-		if got != (Subscription{}) || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "sk_test") {
+		if !reflect.DeepEqual(got, Subscription{}) || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "sk_test") {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}

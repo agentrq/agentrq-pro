@@ -15,6 +15,13 @@
 - **Anything but a clear answer is `ErrNoAnswer`, and changes nothing**: a
   status this release does not know, a customer Stripe does not know, a
   subscription without a price of ours. Never take one for "ended".
+- **A price is recognized by `addon_stripe_prices` alone**, not by what is
+  written at it in Stripe. A row there is never deleted while somebody may pay
+  that price.
+- **A plan's id is never used again**: the Limits add-on keeps the plan's
+  limits under it, as a smallint, where 0 is no plan's.
+- **Free's row is never deleted**: it tells a later start that the first plans
+  were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
   a status each, as data is deleted only after the second.
 - **The keys are read from the environment in `Build`, never named in

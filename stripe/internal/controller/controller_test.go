@@ -55,6 +55,20 @@ func (b *broken) fail(call string) error {
 	return nil
 }
 
+func (b *broken) FirstPlans(ctx context.Context, plans []model.Plan) error {
+	if err := b.fail("FirstPlans"); err != nil {
+		return err
+	}
+	return b.Repository.FirstPlans(ctx, plans)
+}
+
+func (b *broken) Prices(ctx context.Context, ids []string) ([]model.Price, error) {
+	if err := b.fail("Prices"); err != nil {
+		return nil, err
+	}
+	return b.Repository.Prices(ctx, ids)
+}
+
 func (b *broken) Undecided(ctx context.Context) (int64, error) {
 	if err := b.fail("Undecided"); err != nil {
 		return 0, err
@@ -116,7 +130,10 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}))
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Price{}),
+		db.Create(&[]model.Price{
+			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
+		}).Error)
 	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}}
 	asked, err := service.New(service.Params{Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
@@ -240,8 +257,19 @@ func TestRefresh(t *testing.T) {
 	if s, err := w.Refresh(ctx, 1); !errors.Is(err, entity.ErrNoAnswer) || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
 		t.Errorf("a customer Stripe does not know: %+v, %v", s, err)
 	}
+	// So does a subscription at another's price. It is marked until it is
+	// clear again, and Stripe need not send its webhook again.
+	foreign := sub("canceled")
+	foreign.Foreign = true
+	w.stripe.Hold("cus_1", foreign)
+	if s, err := w.Refresh(ctx, 1); err != nil || !s.UnknownPrice || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("another's price: %+v, %v", s, err)
+	}
 	w.stripe.Hold("cus_1", sub("active"))
-	for _, call := range []string{"ByOrganization", "SaveReading"} {
+	if s, err := w.Refresh(ctx, 1); err != nil || s.UnknownPrice || s.PlanID != entity.PlanPro || s.Seats != 1 {
+		t.Errorf("clear again: %+v, %v", s, err)
+	}
+	for _, call := range []string{"ByOrganization", "Prices", "SaveReading"} {
 		w.repo.fails = call
 		if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) {
 			t.Errorf("%s: %v", call, err)
@@ -333,6 +361,15 @@ func TestStart(t *testing.T) {
 		w.Grace = 5 * time.Second
 		stop()
 		must(t, w.Stop(ctx))
+	}
+}
+
+// Without its plans the add-on does not start.
+func TestStartWithoutPlans(t *testing.T) {
+	w := start(t)
+	w.repo.fails = "FirstPlans"
+	if err := w.Start(ctx); !errors.Is(err, down) {
+		t.Errorf("started: %v", err)
 	}
 }
 
