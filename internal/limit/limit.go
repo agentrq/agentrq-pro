@@ -45,6 +45,9 @@ type (
 		Label string
 		// Help says in a sentence what is counted, for the admin's page.
 		Help string
+		// Unit is what its number counts, as in "days", for the field on the
+		// admin's page; "" where the label says it.
+		Unit string
 		// Free is what frees a place, as in "Stop": a refusal says it, with how
 		// many. Empty for a kind that Deletes.
 		Free string

@@ -5,8 +5,8 @@
 -->
 
 <!-- The admins' Limits page: how many of each thing an organization may have.
-     Every limit the server knows is on it, under its category. Laid out as a
-     block of the config page, with its sections, Cancel and Save. -->
+     Every limit the server knows is on it, under its category. Built from
+     the shared parts of a settings page. -->
 <template>
   <AdminLayout fill>
     <div class="flex flex-col w-full flex-1 min-h-0">
@@ -30,55 +30,29 @@
           <button ref="retry" type="button" data-test="limits-retry" :class="SECONDARY_BUTTON" @click="reload">Try again</button>
         </div>
 
-        <form v-else ref="panel" tabindex="-1" novalidate aria-labelledby="limits-defaults" data-test="limits-panel" @submit.prevent="save()"
-          class="min-h-0 overflow-y-auto scroll-pb-32 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm outline-none">
-          <!-- The panel scrolls; its Cancel and Save stay at its bottom, and never cover the field in focus. -->
-          <div class="p-4 sm:p-8 flex flex-col gap-6">
-            <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
-              <h2 id="limits-defaults" class="text-base/7 font-semibold text-gray-900 dark:text-white">System defaults</h2>
-              <p class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">
-                These hold for every organization, from the moment you save. An empty field is no limit.
-              </p>
-            </header>
-
-            <div class="divide-y divide-gray-100 dark:divide-zinc-800">
-              <fieldset v-for="c in categories" :key="c.title" data-test="limit-category" class="min-w-0 py-6 first:pt-0 last:pb-0">
-                <legend class="float-left w-full text-sm/6 font-semibold text-gray-900 dark:text-white">{{ c.title }}</legend>
-                <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ c.help }}</p>
-                <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
-                  <!-- A container, so a row stacks wherever it is narrow. -->
-                  <div class="@container">
-                    <div class="divide-y divide-gray-100 dark:divide-zinc-800">
-                      <div v-for="row in c.rows" :key="row.key" data-test="limit-row"
-                        class="grid gap-x-8 gap-y-3 py-5 first:pt-0 last:pb-0 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                        <div class="min-w-0">
-                          <label :for="`limit-${row.key}`" class="block text-sm/6 font-semibold text-gray-900 dark:text-white">{{ row.label }}</label>
-                          <p :id="`limit-${row.key}-help`" class="mt-1 text-xs/5 text-gray-500 dark:text-zinc-400">{{ row.help }}</p>
-                        </div>
-                        <div class="min-w-0 self-start">
-                          <input :id="`limit-${row.key}`" v-model="row.value" :data-test="`limit-${row.key}`" type="text" inputmode="numeric" autocomplete="off" placeholder="Unlimited"
-                            :disabled="busy" :aria-invalid="!!row.error" :aria-describedby="`limit-${row.key}-help${row.error ? ` limit-${row.key}-error` : ''}`" @input="edited(row)"
-                            class="block w-full pointer-coarse:min-h-11 rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 disabled:opacity-50"
-                            :class="row.error ? 'outline-red-500 dark:outline-red-500/70 focus:outline-red-600 dark:focus:outline-red-400' : 'outline-gray-300 dark:outline-white/10 focus:outline-gray-900 dark:focus:outline-white'" />
-                          <p v-if="row.from" :data-test="`limit-${row.key}-from`" class="mt-2 text-xs/5 text-gray-500 dark:text-zinc-400">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
-                          <FieldError v-if="row.error" :id="`limit-${row.key}-error`" role="alert" :message="row.error" />
-                          <button v-if="row.stale" type="button" :data-test="`limit-${row.key}-reload`" :disabled="busy" :aria-describedby="`limit-${row.key}-error`"
-                            :class="SECONDARY_BUTTON" class="mt-2" @click="refresh(row.key)">Reload</button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </fieldset>
-            </div>
-
-            <StickyActions>
-              <p v-if="failed" data-test="limits-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
-              <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
-              <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
-            </StickyActions>
-          </div>
-        </form>
+        <SettingsPanel v-else ref="panel" tabindex="-1" data-test="limits-panel" title="System defaults"
+          help="These hold for every organization, from the moment you save. An empty field is no limit." @submit="save()">
+          <SettingsCategory v-for="c in categories" :key="c.title" data-test="limit-category" :title="c.title" :help="c.help">
+            <SettingRow v-for="row in c.rows" :id="`limit-${row.key}`" :key="row.key" data-test="limit-row" :label="row.label" :help="row.help" :error="row.error">
+              <template #default="f">
+                <NumberField :id="f.id" v-model="row.value" :data-test="f.id" :unit="row.unit" placeholder="Unlimited" :disabled="busy" :invalid="f.invalid"
+                  :described-by="row.from ? `${f.describedBy} ${f.id}-from` : f.describedBy" @input="edited(row)" @change="check(row)" />
+                <p v-if="row.from" :id="`${f.id}-from`" :data-test="`${f.id}-from`" class="mt-1.5 text-xs/5 text-quiet">Deletes from {{ when(row.from) }} on. Change it until then, and nothing is lost.</p>
+              </template>
+              <template #after>
+                <!-- Pressed, it leaves the focus in its field: an error shown there would move it from under the click. -->
+                <button v-if="row.stale" type="button" :data-test="`limit-${row.key}-reload`" :disabled="busy" :aria-describedby="`limit-${row.key}-error`"
+                  :class="SECONDARY_BUTTON" class="mt-2" @mousedown.prevent @click="refresh(row.key)">Reload</button>
+              </template>
+            </SettingRow>
+          </SettingsCategory>
+          <template #actions>
+            <p v-if="failed" data-test="limits-failed" role="alert" :class="[ERROR, ACTIONS_MESSAGE]">{{ failed }}</p>
+            <WrongFields :fields="wrongFields" />
+            <button type="button" data-test="limits-cancel" :disabled="busy || (!changes.length && !unsure)" :class="CANCEL_BUTTON" @click="cancel">Cancel</button>
+            <button type="submit" data-test="limits-save" :disabled="busy || counting || !changes.length" :class="PRIMARY_BUTTON">{{ counting ? 'Counting…' : 'Save' }}</button>
+          </template>
+        </SettingsPanel>
 
         <!-- A 0 typed for an empty field would lock everybody out. -->
         <DeleteModal :show="!!none.length" title="Allow none?" confirm-label="Allow none" @close="keepLimits" @confirm="save(true)">
@@ -108,9 +82,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../../../agentrq/frontend/src/components/AdminLayout.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
-import FieldError from '../../../agentrq/frontend/src/components/FieldError.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
-import StickyActions from '../../../agentrq/frontend/src/components/StickyActions.vue'
+import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
+import SettingRow from '../../../agentrq/frontend/src/components/SettingRow.vue'
+import SettingsCategory from '../../../agentrq/frontend/src/components/SettingsCategory.vue'
+import SettingsPanel from '../../../agentrq/frontend/src/components/SettingsPanel.vue'
+import WrongFields from '../../../agentrq/frontend/src/components/WrongFields.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { withClock } from '../../../agentrq/frontend/src/composables/useTimeFormat'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
@@ -153,7 +130,7 @@ const retry = ref(null)
 
 const { read, waiting } = useServerWait()
 // This page's own: one opened since it was left has a field of the same id.
-const field = (key) => panel.value?.querySelector(`#limit-${key}`)
+const field = (key) => panel.value?.$el.querySelector(`#limit-${key}`)
 const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 // About: one that others sit under is counted, and goes, only after those.
 const howMany = ({ tasks, all }) => `${!all ? 'more than ' : tasks ? 'about ' : ''}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
@@ -178,6 +155,9 @@ const categories = computed(() => {
   return [...out.values()]
 })
 
+// What the bar links to: every field that says what is wrong with it.
+const wrongFields = computed(() => rows.value.filter((r) => r.error).map((r) => ({ id: `limit-${r.key}`, label: r.label })))
+
 const changes = computed(() => rows.value.filter((r) => r.value.trim() !== stored.value[r.key]))
 
 async function load() {
@@ -197,7 +177,7 @@ async function load() {
 /** What had the focus is disabled or gone: it stays in the panel, or on Try again. */
 async function keepFocus() {
   await nextTick()
-  ;(panel.value ?? retry.value)?.focus({ preventScroll: true })
+  ;(panel.value?.$el ?? retry.value)?.focus({ preventScroll: true })
 }
 
 async function reload() {
@@ -214,6 +194,14 @@ function stopCounting() {
 function edited(row) {
   Object.assign(row, { error: '', stale: false })
   stopCounting()
+}
+
+/** Says at the row's field what is wrong with its number, and whether anything is. */
+function check(row) {
+  const value = row.value.trim()
+  const bad = !/^\d*$/.test(value) || (value && Number(value) < row.least) || Number(value) > MOST
+  if (bad) row.error = wrong(row)
+  return bad
 }
 
 async function cancel() {
@@ -283,11 +271,10 @@ function keepTasks() {
  *  that the admin knows what a shorter time deletes. */
 async function save(meant = false, counted = false) {
   const saving = changes.value
-  const bad = saving.find((r) => !/^\d*$/.test(r.value.trim()) || (r.value.trim() && Number(r.value) < r.least) || Number(r.value) > MOST)
-  if (bad) {
-    bad.error = wrong(bad)
-    return focusField(bad.key, `${bad.label}: ${bad.error}`) // gone if Allow none outlived the page
-  }
+  // Said of the last try, not of this one.
+  failed.value = ''
+  const bad = saving.filter(check)
+  if (bad.length) return focusField(bad[0].key, `${bad[0].label}: ${bad[0].error}`) // gone if Allow none outlived the page
   none.value = meant ? [] : saving.filter((r) => /^0+$/.test(r.value.trim()))
   if (none.value.length) {
     await nextTick()
@@ -295,7 +282,6 @@ async function save(meant = false, counted = false) {
   }
   losing.value = null
   const deleting = counted ? null : saving.find((r) => r.deletes && r.value.trim())
-  failed.value = ''
   if (deleting) return ask(deleting)
   busy.value = true
   for (const r of rows.value) Object.assign(r, { error: '', stale: false })

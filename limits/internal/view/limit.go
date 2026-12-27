@@ -16,9 +16,12 @@ type (
 
 	// Kind is a thing that can have a limit.
 	Kind struct {
-		Key      string   `json:"key"`
-		Label    string   `json:"label"`
-		Help     string   `json:"help"`
+		Key   string `json:"key"`
+		Label string `json:"label"`
+		Help  string `json:"help"`
+		// Unit is what its number counts, as "days", where the label does not
+		// say it.
+		Unit     string   `json:"unit,omitempty"`
 		Category Category `json:"category"`
 		// Least is the smallest number it can be.
 		Least int64 `json:"least"`
