@@ -106,6 +106,7 @@ describe('the Limits page', () => {
     expect(all('limit-category').map((c) => [c.querySelector('legend').textContent, c.querySelector('p').textContent, c.querySelectorAll('input').length]))
       .toEqual([['Agents and machines', 'What runs.', 2], ['More', 'The rest.', 1]])
     expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others=4'])
+    expect(one('limits-plans')).toBeUndefined()
     expect(all('limit-row').map((r) => r.querySelector('input').placeholder)).toEqual(['Unlimited', 'Unlimited', 'Unlimited'])
     expect([...page.querySelectorAll('[data-test=limits-panel] button')].map((b) => [b.textContent, b.disabled])).toEqual([['Cancel', true], ['Save', true]])
   })
@@ -118,6 +119,7 @@ describe('the Limits page', () => {
     ]
     await open()
     const cells = () => all('limit-row').map((r) => [...r.querySelectorAll('[data-test=plan-limit]')].map((c) => [...c.children].map((e) => e.textContent).join(' ')))
+    expect(one('limits-plans').querySelector('a').getAttribute('href')).toBe('/admin/stripe')
     expect(cells()).toEqual([['Free Default', 'Pro 1,000 per person'], ['Free 1', 'Pro Unlimited'], ['Free Default', 'Pro 2,000'], ['Free 30 days', 'Pro Default']])
     expect(all('plan-names').map((n) => n.textContent)).toEqual(Array(3).fill('System defaultFreePro'))
     expect(all('limits-panel')[0].textContent).toContain('These hold for every organization without a plan, and wherever a plan says Default,')

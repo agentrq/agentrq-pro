@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The plans themselves are still made through the API, with no page for it yet, no organization is closed, and Stripe's webhooks have no address on the server.
+**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. No organization is closed yet, and Stripe's webhooks have no address on the server.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 
@@ -34,11 +34,13 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 | Made while the add-on is on, for somebody who comes to the web app | No plan, until it subscribes. |
 | There before, made while the add-on was off, or made by a start of the server for an account without one | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
 
+The admins' **Plans** page says how many organizations nothing is decided on, and gives all of them Free or no plan at once. It asks once, with the number.
+
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
 ## Plans
 
-An admin makes the plans here, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again.
+An admin makes the plans on the **Plans** page, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again.
 
 | State | Who has it |
 |---|---|
@@ -47,13 +49,16 @@ An admin makes the plans here, and the add-on makes them in Stripe, never the ot
 | Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
 
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
+- **Lowering a limit asks first** when organizations are on the plan: how many they are, and how many of them have more. **Copy plan instead** makes a new draft with the new numbers, so that the old plan can go off sale and its customers keep what they have.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
 - **A plan can be deleted** as long as no organization has it, had it last, or has Stripe's page open to buy it, which is an hour at most. Take it off sale otherwise. Free cannot be deleted.
 - **Products are in the tax category "Software as a service, business use"**, and tax comes on top of the prices, which are in US dollars.
 
+The page also says how many organizations pay a price that was made in Stripe and is none of these plans. Nothing is closed there.
+
 Every change is in the audit log, with what it was before.
 
-With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have limits of its own, and its agents are enforced: as many for each person as the plan includes, and the extra ones that are paid for. Without it, nothing is limited, whatever the plan says.
+With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have limits of its own, set on the same page, and its agents are enforced: as many for each person as the plan includes, and the extra ones that are paid for. Without it, nothing is limited, whatever the plan says.
 
 ## Subscribing
 

@@ -1,0 +1,35 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// The plans, over the admins' API. Every answer is all of them as they are now:
+// { plans, undecided, unknownPrice }, or null once the admin session has ended.
+import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
+
+const NOT_SAVED = 'The server could not confirm the save. Go back to the plans to see what is stored.'
+
+async function ask(path, method, body, fallback) {
+  const res = await fetch(`${ADMIN_BASE_URL}/addons/stripe${path}`, {
+    method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  }).catch(() => {
+    // The browser's own words for a lost connection say nothing of the plan.
+    throw new Error(fallback)
+  })
+  if (res.status === 401) return null
+  if (res.ok) return res.json()
+  const answer = await res.json().catch(() => null)
+  // A 5xx says only "internal server error", which is worth less than this.
+  const said = res.status < 500 && answer?.error?.message
+  throw Object.assign(new Error(said || fallback), { status: res.status, field: answer?.field })
+}
+
+export const fetchPlans = () => ask('/plans', 'GET', null, 'Failed to load the plans')
+
+// A new plan is a draft. A save is refused, with 409, when somebody else saved
+// the plan since it was read, and names the `field` that is wrong, if one is.
+export const createPlan = (plan) => ask('/plans', 'POST', plan, NOT_SAVED)
+export const savePlan = (plan) => ask(`/plans/${plan.id}`, 'PUT', plan, NOT_SAVED)
+export const deletePlan = (id) => ask(`/plans/${id}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
+
+// Gives the organizations that no admin has decided on Free, or no plan.
+export const decide = (free) => ask('/undecided', 'POST', { free }, 'The server could not confirm it. Reload to see what is stored.')

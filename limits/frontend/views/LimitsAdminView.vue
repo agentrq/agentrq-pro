@@ -32,6 +32,9 @@
 
         <SettingsPanel v-else ref="panel" tabindex="-1" data-test="limits-panel" title="System defaults"
           :help="help" @submit="save()">
+          <template v-if="plans.length" #intro>
+            <p data-test="limits-plans" class="text-sm/6 text-quiet text-pretty">What a plan has of its own is set on the <RouterLink to="/admin/stripe" class="text-ink font-medium underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">Plans page</RouterLink>.</p>
+          </template>
           <SettingsCategory v-for="c in categories" :key="c.title" data-test="limit-category" :title="c.title" :help="c.help">
             <!-- For the eye: each cell has its plan's name for a screen reader. -->
             <div v-if="plans.length" aria-hidden="true" data-test="plan-names" class="hidden @min-[64rem]/settings:grid gap-x-10 grid-cols-[minmax(0,18rem)_minmax(0,1fr)] text-xs/5 text-quiet">

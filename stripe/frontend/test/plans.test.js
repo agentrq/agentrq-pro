@@ -1,0 +1,112 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+/** The admins' plans without their page: a form from a plan and back, and what a change means. */
+
+import { describe, expect, it } from 'vitest'
+import { copyOf, defaultSays, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
+
+const KINDS = [
+  { key: 'agents', label: 'Active agents', least: 0, deletes: false },
+  { key: 'machines', label: 'Machines', least: 0, deletes: false },
+  { key: 'data', label: 'Data kept', unit: 'days', least: 1, deletes: true },
+]
+const FREE = { ...NEW, id: 1, name: 'Free', state: 'given' }
+const PRO = { ...NEW, id: 2, name: 'Pro', state: 'onSale', position: 1, trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2050, seatYear: 20000, agentMonth: 100, organizations: 2 }
+const limits = { kinds: KINDS, defaults: [{ kind: 'agents', value: '5' }, { kind: 'data', value: '1000' }], plans: [{ id: 2, limits: [{ kind: 'machines', value: '3' }, { kind: 'data', value: 'unlimited' }] }] }
+const kinds = kindsOf(limits)
+const formOf = (over = {}, plan = PRO) => ({ ...toForm(plan, limits), ...over })
+const errorsOf = (over, plan) => fromForm(formOf(over, plan), kinds).errors
+const number = (n) => ({ how: 'number', number: n })
+
+describe('a plan as a form', () => {
+  it('has every number as text, and each limit as what was picked', () => {
+    expect(formOf()).toMatchObject({ position: '1', trialDays: '7', agentsIncluded: '10', agentsMost: '500', seatMonth: '20.5', seatYear: '200', agentMonth: '1', agentYear: '' })
+    expect(formOf().limits).toEqual({ machines: number('3'), data: { how: 'unlimited', number: '' } })
+    expect(toForm(FREE, limits).limits.machines).toEqual({ how: 'default', number: '' })
+    expect(toForm(FREE, null).limits).toEqual({})
+    expect(toForm(FREE, { kinds: KINDS, defaults: [] }).limits.data.how).toBe('default')
+  })
+
+  it('is the same plan when nothing was typed', () => {
+    for (const p of [FREE, PRO]) {
+      const { plan, errors } = fromForm(formOf({}, p), kinds)
+      expect([plan, errors]).toEqual([p, {}])
+      expect(planChanged(plan, p)).toBe(false)
+    }
+    expect(planChanged(fromForm(formOf({ seatMonth: '20.51' }), kinds).plan, PRO)).toBe(true)
+  })
+
+  it('names what is wrong at its field', () => {
+    expect(Object.keys(errorsOf({ trialDays: '-1', position: '1000001', seatMonth: '1,5', seatYear: '1.234', agentsIncluded: '0' }))).toEqual(['position', 'trialDays', 'agentsIncluded', 'seatMonth', 'seatYear'])
+    expect(errorsOf({ agentsMost: '10' }).agentsMost).toContain('Extra agents have a price')
+    expect(errorsOf({ agentsMost: 'x' }).agentsMost).toContain('digits only')
+    for (const [typed, wrong] of [['', true], ['x', true], ['0', true], ['1000001', true], ['1', false]]) {
+      expect(!!errorsOf({ limits: { machines: number('0'), data: number(typed) } })['limit-data']).toBe(wrong)
+    }
+  })
+
+  it('has no more agents than are included while more have no price', () => {
+    const most = (over, plan) => fromForm(formOf(over, plan), kinds).plan.agentsMost
+    expect(most({ agentMonth: '', agentsMost: '' })).toBe(10)
+    expect(most({ agentMonth: '', agentsMost: '20' })).toBe(20)
+    expect(most({ agentsIncluded: '3' }, FREE)).toBe(3)
+  })
+
+  it('is copied as a new draft of its own', () => {
+    const form = formOf({ name: ' Pro ' }), copy = copyOf(form)
+    expect(copy).toMatchObject({ id: 0, revision: 0, organizations: 0, state: 'draft', name: 'Pro copy', seatMonth: '20.5' })
+    copy.limits.machines.number = '9'
+    expect(form.limits.machines.number).toBe('3')
+    expect(copyOf(formOf({ name: 'x'.repeat(64) })).name).toHaveLength(64)
+  })
+})
+
+describe('a change', () => {
+  const was = formOf()
+
+  it('has the limits that differ, each with what it was', () => {
+    expect(limitChanges(formOf({ limits: { machines: number('03'), data: number('030') } }), was, kinds)).toEqual([{ kind: 'data', value: '30', was: 'unlimited' }])
+    expect(limitChanges(formOf({ limits: { machines: { how: 'default', number: '3' }, data: was.limits.data } }), was, kinds)).toEqual([{ kind: 'machines', value: '__DEFAULT__', was: '3' }])
+  })
+
+  it('names what is less, but not what is deleted by its age', () => {
+    const less = (over, included = 10, own = limits) => lowered(formOf(over), was, { agentsIncluded: included }, PRO, own).map((l) => `${l.key} ${l.label} ${l.from}>${l.to} ${l.value}`)
+    expect(less({})).toEqual([])
+    expect(less({ limits: { machines: number('2'), data: number('1') } }, 4)).toEqual(['agents Active agents per person 10>4 4', 'machines Machines 3>2 2'])
+    // The system has no number of machines, and one of agents.
+    expect(less({ limits: { machines: { how: 'default', number: '' }, data: was.limits.data } }, 0)).toEqual(['agents Active agents 10>5 0'])
+    expect(less({}, 4, { ...limits, kinds: kinds })).toEqual(['agents Active agents per person 10>4 4'])
+    expect(lowered(was, was, { agentsIncluded: 0 }, PRO, { ...limits, kinds: KINDS.slice(1) })[0].label).toBe('agents')
+  })
+
+  it('says who keeps the old price, once there is a new one', () => {
+    expect(newPrice(PRO, PRO)).toBe('')
+    expect(newPrice({ ...PRO, seatMonth: 1 }, { ...PRO, organizations: 0 })).toBe('')
+    expect(newPrice({ ...PRO, agentYear: 1 }, PRO)).toBe('A new price is for new customers. 2 organizations on this plan keep their price.')
+    expect(newPrice({ ...PRO, seatYear: 1 }, { ...PRO, organizations: 1 })).toBe('A new price is for new customers. 1 organization on this plan keeps its price.')
+  })
+
+  it('says it when finished tasks are kept for less time than on Free', () => {
+    const [machines, data] = kinds
+    const says = (picked, plans = [FREE, PRO], own = limits, over = {}) => keepsLess(formOf({ limits: { machines: picked, data: picked }, ...over }), data, own, plans)
+    expect(says(number('999'))).toBe('Free keeps them for 1,000 days, which is longer.')
+    for (const l of [number('1000'), number(''), { how: 'unlimited', number: '' }, { how: 'default', number: '' }]) expect(says(l)).toBe('')
+    expect(says(number('9'), [PRO])).toBe('')
+    expect(says(number('9'), undefined, undefined, { state: 'given' })).toBe('')
+    expect(keepsLess(formOf(), machines, limits, [FREE])).toBe('')
+    const own = (value) => ({ ...limits, plans: [{ id: 1, limits: [{ kind: 'data', value }] }] })
+    expect(says(number('9'), undefined, own('unlimited'))).toBe('Free keeps them with no time limit, which is longer.')
+    expect(says(number('9'), undefined, own('9'))).toBe('')
+  })
+})
+
+it('says what the system default is', () => {
+  expect(kinds.map((k) => defaultSays(limits, k))).toEqual(['The system default is unlimited.', 'The system default is 1,000 days.'])
+  expect(defaultSays({ defaults: [{ kind: 'machines', value: '4' }] }, kinds[0])).toBe('The system default is 4.')
+})
+
+it('writes the prices of a plan', () => {
+  expect([FREE, PRO, { ...PRO, seatMonth: 0 }].map(prices)).toEqual(['No price', '$20.50 a month, $200 a year', '$200 a year'])
+})

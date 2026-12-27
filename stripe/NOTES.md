@@ -162,3 +162,8 @@
   ends the first, which is the page that is opening.
 - **The amount on the button is the server's quote**, and goes back with the
   change. Never add one up in the page.
+- **On the Plans page the plan is saved first, and its limits after it**: Stripe
+  may refuse the plan. When only the limits fail, the page says so, and the next
+  save makes no second plan.
+- **A form is compared with the stored plan read back as a form** (`stored`):
+  the two differ where a number is empty, and Save would be on at once.
