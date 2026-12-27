@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func webhookRepo(t *testing.T) (*gorm.DB, *repository) {
+func webhookRepo(t *testing.T) (*gorm.DB, Repository) {
 	t.Helper()
 	db, err := columnstest.Open(sqlite.Open("file::memory:"), &gorm.Config{})
 	if err != nil {

@@ -12,7 +12,9 @@
 # The server's own API (github.com/agentrq/agentrq/backend/addon) is allowed
 # in a repository: its hooks and its accounts are called in the server's
 # transaction, with the server's types. depguard sees direct imports alone.
+#   mapper      turns one layer's types into another's, and calls none
 # What is older than these rules and breaks one is named where it is let off.
+# internal/layers fails for a package of an add-on that no rule names.
 version: "2"
 
 linters:
@@ -45,6 +47,7 @@ linters:
             - "**/webhook/internal/entity/**"
             - "**/webhook/internal/view/**"
             - "**/webhook/internal/model/**"
+            - "**/webhook/internal/audits/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro
@@ -61,7 +64,7 @@ linters:
             - "**/stripe/internal/service/**"
             - "**/teams/internal/license/**"
             - "**/webhook/internal/license/**"
-            - "**/webhook/internal/slots/**"
+            - "**/webhook/internal/repository/slots/**"
             - "**/internal/people/people.go"
             - "!$test"
           deny:
@@ -80,6 +83,7 @@ linters:
             - "**/stripe/internal/handler/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
+            - "**/webhook/internal/webhookmcp/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro/authn/internal/repository
@@ -151,10 +155,42 @@ linters:
               desc: "views are a handler's and a mapper's"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
+              desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
               desc: "a controller works on entities"
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
+            - pkg: gorm.io
+              desc: "SQL belongs in a repository"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+        mappers:
+          files:
+            - "**/authn/internal/mapper/**"
+            - "**/authz/internal/mapper/**"
+            - "**/limits/internal/mapper/**"
+            - "**/webhook/internal/mapper/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authn/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/authz/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/repository
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
+              desc: "a mapper calls no other layer"
             - pkg: gorm.io
               desc: "SQL belongs in a repository"
             - pkg: database/sql
@@ -183,8 +219,6 @@ linters:
             - pkg: database/sql
               desc: "SQL belongs in a repository"
         repositories:
-          # webhook's takes its error values from its entities, which is older
-          # than these rules.
           files:
             - "**/authn/internal/repository/**"
             - "**/authz/internal/repository/**"
@@ -263,12 +297,18 @@ linters:
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/entity
+              desc: "a repository works on models"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a repository never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/mapper
               desc: "a controller maps, before it calls a repository"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
               desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/webhook/internal/license
+              desc: "a repository never calls a service"
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         stripe-types:
@@ -280,14 +320,14 @@ linters:
             - pkg: github.com/stripe/stripe-go
               desc: "only the service knows Stripe's types"
         roots:
-          # Not Teams, whose api.go queries; and Teams, Projects and Webhooks
-          # choose their license key at the top, older than these
-          # rules.
+          # Not Teams, whose api.go queries, or Projects: both still choose their
+          # license key at the top, older than these rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
             - "**/limits/*.go"
             - "**/stripe/*.go"
+            - "**/webhook/*.go"
             - "!$test"
           deny:
             - pkg: database/sql
@@ -308,6 +348,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz|limits|stripe)/[^/]+\.go$
+        path-except: ^(authn|authz|limits|stripe|webhook)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go

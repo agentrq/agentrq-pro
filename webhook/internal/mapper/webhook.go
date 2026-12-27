@@ -15,6 +15,34 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
+// FromHTTPRequestToWorkspaceID reads the workspace a request names, 0 for
+// one that is not an id.
+func FromHTTPRequestToWorkspaceID(c fiber.Ctx) int64 {
+	return monoflake.IDFromBase62(c.Params("id")).Int64()
+}
+
+// FromHTTPRequestToWebhookIDs reads the workspace and webhook a request
+// names, 0 for one that is not an id.
+func FromHTTPRequestToWebhookIDs(c fiber.Ctx) (workspaceID, id int64) {
+	return FromHTTPRequestToWorkspaceID(c), monoflake.IDFromBase62(c.Params("webhookId")).Int64()
+}
+
+// FromHTTPRequestToDeliveryPage reads which page of a webhook's log a request
+// asks for: limit deliveries older than before, 0 for the newest. ok is false
+// for a page that cannot be.
+func FromHTTPRequestToDeliveryPage(c fiber.Ctx) (before int64, limit int, ok bool) {
+	limit = fiber.Query[int](c, "limit", entity.DefaultDeliveryPage)
+	if limit < 1 || limit > entity.MaxDeliveryPage {
+		return 0, 0, false
+	}
+	if s := c.Query("before"); s != "" {
+		if before = monoflake.IDFromBase62(s).Int64(); before == 0 {
+			return 0, 0, false
+		}
+	}
+	return before, limit, true
+}
+
 // FromHTTPRequestToWebhookRequestEntity reads a webhook's create or change,
 // or nil when the body is not one.
 func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {

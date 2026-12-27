@@ -34,6 +34,30 @@ variable "image" {
   default     = "docker.io/agentrq/agentrq-rp-pro:latest"
 }
 
+# No default: an apply over an earlier module's deployment has to answer it.
+variable "rollout" {
+  description = "How this apply replaces tasks. stop-first stops every task before it starts one, a few minutes without service: REQUIRED for the first apply over a deployment from an earlier module, to go back to an older image, and to change database_address. It runs one task, whatever task_count says, until the next apply with rolling. rolling starts new tasks beside the old ones: for a new deployment and every other apply."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = contains(["rolling", "stop-first"], var.rollout)
+    error_message = "rolling or stop-first."
+  }
+}
+
+variable "task_count" {
+  description = "How many tasks run with rollout rolling. Two or more, so that an update or a failed task does not stop the service. See db_connections_per_task before you raise it."
+  type        = number
+  default     = 2
+  nullable    = false
+
+  validation {
+    condition     = var.task_count >= 1 && floor(var.task_count) == var.task_count
+    error_message = "task_count is a whole number, 1 or more."
+  }
+}
+
 variable "rp_licence_key" {
   description = "The agentrq-rp licence key. It goes to Secrets Manager only, never the state."
   type        = string
@@ -86,6 +110,23 @@ variable "key_changing" {
   }
 }
 
+variable "key_rollout" {
+  description = "\"\", except in a change of the encryption key that does not stop the service (../README.md): \"new\", then \"swap\", with key_changing true. The new key, which you put in the key's secret under the label NEXT, is first only read with, then written with."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = contains(["", "new", "swap"], var.key_rollout)
+    error_message = "key_rollout is \"\", \"new\" or \"swap\"."
+  }
+
+  validation {
+    condition     = var.key_rollout == "" || var.key_changing
+    error_message = "key_rollout goes with key_changing = true."
+  }
+}
+
 variable "restored_key" {
   description = "0, except after a database from before a change of the encryption key was restored: the number of the earlier key's secret (earlier-key-<number>) to read with as well, until rekey has run (../README.md, \"Restore a database from before a change of the key\")."
   type        = number
@@ -124,7 +165,7 @@ variable "private_subnet_ids" {
 }
 
 variable "hosted_zone_id" {
-  description = "A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Null to point DNS at the load balancer yourself."
+  description = "A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Null to point DNS at the load balancer yourself (../README.md, \"After the first deploy\")."
   type        = string
   default     = null
 }
@@ -153,6 +194,36 @@ variable "task_memory" {
 variable "db_instance_class" {
   type    = string
   default = "db.t4g.medium"
+}
+
+variable "db_multi_az" {
+  description = "A standby of the database in a second zone, at about twice the database's price. With false, one zone failing stops the whole service, however many tasks run."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "db_connections_per_task" {
+  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS). Each also holds 5 outside that pool. (The number + 5) times twice task_count (an update runs both sets), and 20 to spare, must fit the database's max_connections: about 80 on a db.t4g.micro, 180 on a small, 400 on a medium and 850 on a large. A plan refuses what does not fit a db.t3 or db.t4g class up to large. An older image ignores this and opens up to 100."
+  type        = number
+  default     = 50
+  nullable    = false
+
+  validation {
+    condition     = var.db_connections_per_task >= 10 && floor(var.db_connections_per_task) == var.db_connections_per_task
+    error_message = "db_connections_per_task is a whole number, 10 or more."
+  }
+}
+
+variable "database_address" {
+  description = "Null for the module's own database. Else the address of the database to use instead, such as an instance restored from a snapshot, on the same port and with the same password. Change it only with rollout stop-first (../README.md, \"Run on a restored database\")."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.database_address == null || can(regex("^[a-z0-9][a-z0-9.-]*$", var.database_address))
+    error_message = "A host name, or null."
+  }
 }
 
 variable "db_allocated_storage" {

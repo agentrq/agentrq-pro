@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/authz/internal/entity"
 	"github.com/agentrq/agentrq-pro/authz/internal/model"
@@ -34,5 +35,15 @@ func TestObjectTypeToModel(t *testing.T) {
 		if got := ObjectTypeToModel(entity.ObjectType(of)); got != want[of] {
 			t.Errorf("%s is stored as %d, want %d", of, got, want[of])
 		}
+	}
+}
+
+func TestCountsAndFill(t *testing.T) {
+	if got := CountsToEntity(model.Counts{Objects: 3, Related: 2}); got != (entity.Counts{Objects: 3, Related: 2}) {
+		t.Errorf("%+v", got)
+	}
+	at := time.Now()
+	if got := FillToModel(at); got != (model.Fill{ID: model.FillID, CreatedAt: at}) {
+		t.Errorf("%+v", got)
 	}
 }

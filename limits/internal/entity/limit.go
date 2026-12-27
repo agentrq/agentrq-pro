@@ -64,6 +64,12 @@ type Change struct {
 	Was *Value
 }
 
+// Outcome is what a Change did: whether it wrote, and over which value.
+type Outcome struct {
+	Before  Value
+	Written bool
+}
+
 // Limits are the system defaults that are set, and every kind there is.
 type Limits struct {
 	Set   []Limit

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
 )
