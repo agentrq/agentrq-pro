@@ -413,7 +413,7 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	m.payload = withIDsNow(m.payload, w.UserID, resets)
 	at := c.now()
 	res := c.send(ctx, w, m, at, requestTimeout)
-	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap))
+	disabled, err := c.repo.RecordWebhookAttempt(ctx, w.ID, at, res.ok, at.Add(-disableAfter), at.Add(-streakGap), DisabledFailing)
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to record an attempt")
 	}

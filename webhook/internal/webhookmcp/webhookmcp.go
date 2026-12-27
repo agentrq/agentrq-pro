@@ -14,11 +14,10 @@ import (
 	_ "embed"
 	"fmt"
 
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // Webhooks is what the tool runs: the add-on's controller.
@@ -134,7 +133,7 @@ func reads(a addon.ToolAction) addon.ToolAction {
 
 // id reads an id a payload names.
 func id(field, s string) (int64, error) {
-	if v := monoflake.IDFromBase62(s).Int64(); v > 0 {
+	if v := mapper.FromStringToID(s); v > 0 {
 		return v, nil
 	}
 	return 0, fmt.Errorf("%s %q is not an id", field, s)
@@ -183,11 +182,7 @@ func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) 
 	if err != nil {
 		return "", err
 	}
-	rq := entity.WebhookRequest{URL: &p.URL, Events: &p.Events, Enabled: p.Enabled}
-	if p.Description != "" {
-		rq.Description = &p.Description
-	}
-	w, err := t.webhooks.Create(ctx, call.UserID, ws, rq)
+	w, err := t.webhooks.Create(ctx, call.UserID, ws, mapper.FromToolToWebhookRequestEntity(p.URL, p.Description, p.Events, p.Enabled))
 	if err != nil {
 		return "", err
 	}

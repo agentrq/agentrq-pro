@@ -60,15 +60,28 @@ func postgresDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// The controller counts what a project has only once it holds the project:
+// The controller counts what a project or a team has only once it holds it:
 // one added by a change that holds it meanwhile is counted.
-func TestACapWaitsForTheProjectBeforeItIsCounted(t *testing.T) {
+func TestACapWaitsForTheLockBeforeItIsCounted(t *testing.T) {
 	ref := projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: 5}
 	for name, c := range map[string]struct {
+		team   bool // the team is held, not the project
+		status projectmodel.ProjectStatus
 		theirs any
 		mine   func(Controller) error
 		want   string
 	}{
+		"reopened project": {
+			team:   true,
+			status: projectmodel.ProjectStatusCompleted,
+			theirs: &projectmodel.Project{ID: 9, TeamID: 1, Name: "theirs", Status: projectmodel.ProjectStatusOngoing, Version: 1, CreatedByUserID: alice},
+			mine: func(c Controller) error {
+				_, err := c.UpdateProject(context.Background(), projectentity.UpdateProjectRequest{UserID: alice, TeamID: 1, ProjectID: 5, Version: 1,
+					Fields: projectentity.ProjectFields{Status: ptr("ongoing")}})
+				return err
+			},
+			want: "limit of 1 active project",
+		},
 		"milestone": {
 			theirs: &projectmodel.ProjectMilestone{ID: 9, TeamID: 1, ProjectID: 5, Name: "theirs", Version: 1},
 			mine: func(c Controller) error {
@@ -88,10 +101,13 @@ func TestACapWaitsForTheProjectBeforeItIsCounted(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := postgresDB(t)
+			if c.status == 0 {
+				c.status = projectmodel.ProjectStatusOngoing
+			}
 			for _, row := range []any{
 				&teammodel.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
 				&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: alice},
-				&projectmodel.Project{ID: 5, TeamID: 1, Name: "P", Status: projectmodel.ProjectStatusOngoing, Version: 1, CreatedByUserID: alice},
+				&projectmodel.Project{ID: 5, TeamID: 1, Name: "P", Status: c.status, Version: 1, CreatedByUserID: alice},
 			} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -99,11 +115,15 @@ func TestACapWaitsForTheProjectBeforeItIsCounted(t *testing.T) {
 			}
 			repo := projectrepo.New(func(context.Context) *gorm.DB { return db }, caller)
 			ctrl := New(Params{Repository: repo, NextID: sequence(), Events: &events{}, Caller: caller, Limiter: &limiter{n: 100},
-				Caps: Caps{MaxMilestonesPerProject: 1, MaxLinksPerProject: 1}, Users: accounts, Now: func() time.Time { return t0 }})
+				Caps: Caps{MaxActiveProjectsPerTeam: 1, MaxMilestonesPerProject: 1, MaxLinksPerProject: 1}, Users: accounts, Now: func() time.Time { return t0 }})
 
 			other := db.Begin()
 			defer other.Rollback()
-			if err := other.Exec("UPDATE addon_projects_projects SET id = id WHERE id = 5").Error; err != nil {
+			var held any = &projectmodel.Project{ID: 5}
+			if c.team {
+				held = &teammodel.Team{ID: 1}
+			}
+			if err := other.Model(held).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
 				t.Fatal(err)
 			}
 			if err := other.Create(c.theirs).Error; err != nil {
@@ -113,7 +133,7 @@ func TestACapWaitsForTheProjectBeforeItIsCounted(t *testing.T) {
 			go func() { done <- c.mine(ctrl) }()
 			select {
 			case err := <-done:
-				t.Fatalf("added without waiting for the project: %v", err)
+				t.Fatalf("changed without waiting for the lock: %v", err)
 			case <-time.After(500 * time.Millisecond):
 			}
 			if err := other.Commit().Error; err != nil {

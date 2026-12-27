@@ -12,8 +12,9 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 // Triggers is what the event consumer and the event's page ask of issues:
@@ -32,21 +33,33 @@ type Triggers interface {
 
 // TriggerRepository is what checking and firing a trigger read and write.
 type TriggerRepository interface {
-	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	// TriggerProject is the project a trigger makes its issues in: its id,
+	// team and status.
+	TriggerProject(ctx context.Context, projectID int64) (projectmodel.Project, error)
+	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
 	DeleteTrigger(ctx context.Context, triggerID int64) error
 }
 
 // ErrTriggerArchived refuses a trigger into an archived project.
 var ErrTriggerArchived = &projectentity.TeamError{Kind: projectentity.TeamConflict, Message: "the project is archived: unarchive it first"}
 
-// CheckTrigger refuses a trigger into a project its owner may not make issues
-// in: one that is archived, or whose team the owner left.
+// CheckTrigger refuses a trigger into a project unless its owner is in the
+// project's team (not found) and the project is not archived. AgentRQ saves
+// it after, in a change of its own: one whose project goes meanwhile is
+// deleted when it fires.
 func CheckTrigger(ctx context.Context, repo TriggerRepository, userID, projectID int64) error {
-	err := repo.CheckTrigger(ctx, userID, projectID)
-	if errors.Is(err, projectrepo.ErrProjectArchived) {
+	row, err := repo.TriggerProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	p := projectmapper.FromTriggerProjectModelToEntity(row)
+	if _, err := repo.GetTeamMember(ctx, p.TeamID, userID); err != nil {
+		return err
+	}
+	if p.Status == projectentity.ProjectStatusArchived {
 		return ErrTriggerArchived
 	}
-	return err
+	return nil
 }
 
 // FireTrigger creates the issue a trigger asks for. A trigger whose project

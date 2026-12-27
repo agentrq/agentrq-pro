@@ -34,6 +34,12 @@ func FromProjectStatusEntityToModel(s projectentity.ProjectStatus) projectmodel.
 	return projectmodel.ProjectStatusUnknown
 }
 
+// FromTriggerProjectModelToEntity is the project a trigger is checked
+// against: its id, team and status.
+func FromTriggerProjectModelToEntity(p projectmodel.Project) projectentity.Project {
+	return projectentity.Project{ID: p.ID, TeamID: p.TeamID, Status: FromProjectStatusModelToEntity(p.Status)}
+}
+
 // FromProjectStatusModelToEntity is a stored status; unknown for any other.
 func FromProjectStatusModelToEntity(s projectmodel.ProjectStatus) projectentity.ProjectStatus {
 	switch s {

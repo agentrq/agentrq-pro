@@ -7,6 +7,7 @@ package projectrepo
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +77,7 @@ func projectSeed(t *testing.T, db *gorm.DB, key string) {
 // newProject creates a project in team 1 as Alice, with no caps that bind.
 func newProject(t *testing.T, r testRepo, name string, status projectmodel.ProjectStatus) ProjectRow {
 	t.Helper()
-	p, _, err := r.CreateProject(context.Background(), projectmodel.Project{
+	p, _, err := storeProject(context.Background(), r, projectmodel.Project{
 		ID: testIDs(), TeamID: 1, Name: name, NameKey: strings.ToLower(name), Status: status,
 		CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0,
 	}, "", 100, 0)
@@ -178,7 +179,7 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		p := projectmodel.Project{TeamID: 1, Name: "Alpha", NameKey: "alpha", Status: projectmodel.ProjectStatusBacklog, CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}
 		create := func(p projectmodel.Project, key string, _, max, active int64) (ProjectRow, bool, error) {
 			p.ID = testIDs()
-			return r.CreateProject(ctx, p, key, max, active)
+			return storeProject(ctx, r, p, key, max, active)
 		}
 		if _, _, err := create(p, "", 0, 5, 0); !errors.Is(err, ErrNoIssueKey) {
 			t.Errorf("a project in a team with no key returned %v, want ErrNoIssueKey", err)
@@ -191,7 +192,7 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		if _, _, err := create(stranger, "ENG", 1, 5, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger setting the key returned %v, want ErrNotFound", err)
 		}
-		if _, _, err := r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 9, CreatedByUserID: pjAlice}, "", 5, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, _, err := storeProject(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 9, CreatedByUserID: pjAlice}, "", 5, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a project in a team that is gone returned %v, want ErrNotFound", err)
 		}
 		led := p
@@ -301,37 +302,37 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 		ctx := context.Background()
 		open := newProject(t, r, "Open", projectmodel.ProjectStatusOngoing)
 		done := newProject(t, r, "Done", projectmodel.ProjectStatusCompleted)
-		p, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 1), map[string]any{"name": "Opened", "lead_user_id": pjBob}, 1)
+		p, err := updateProject(ctx, r, projectChange(open.ID, 0, 1), map[string]any{"name": "Opened", "lead_user_id": pjBob}, 1)
 		if err != nil || p.Version != 2 || p.Name != "Opened" || p.LeadUserID != pjBob || !p.UpdatedAt.Equal(teamT0.Add(time.Minute)) {
 			t.Fatalf("UpdateProject = %+v, %v", p, err)
 		}
 		var vc *coredb.TeamVersionConflict
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 1), map[string]any{"name": "x"}, 1); !errors.As(err, &vc) || vc.Current != 2 || vc.Of != "project" {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 1), map[string]any{"name": "x"}, 1); !errors.As(err, &vc) || vc.Current != 2 || vc.Of != "project" {
 			t.Errorf("a stale update returned %v, want a project conflict at 2", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(999, 0, 1), map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := updateProject(ctx, r, projectChange(999, 0, 1), map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("updating a project that is not there returned %v", err)
 		}
 		stranger := projectChange(open.ID, 0, 2)
 		stranger.UserID = pjCarol
-		if _, err := r.UpdateProject(ctx, stranger, map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := updateProject(ctx, r, stranger, map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger's update returned %v", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 2), map[string]any{"lead_user_id": pjCarol}, 1); !errors.Is(err, ErrLeadNotMember) {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 2), map[string]any{"lead_user_id": pjCarol}, 1); !errors.Is(err, ErrLeadNotMember) {
 			t.Errorf("a lead from outside returned %v, want ErrLeadNotMember", err)
 		}
 		// Reopening the done one would make two active, past the cap of 1;
 		// a status change of the active one is not reopening.
-		if _, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 1); !capReached(err, CapActiveProjects, 1) {
+		if _, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 1); !capReached(err, CapActiveProjects, 1) {
 			t.Errorf("reopening past the cap returned %v", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 2), map[string]any{"status": projectmodel.ProjectStatusBlocked, "lead_user_id": int64(0)}, 1); err != nil {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 2), map[string]any{"status": projectmodel.ProjectStatusBlocked, "lead_user_id": int64(0)}, 1); err != nil {
 			t.Errorf("moving an active project between active statuses returned %v", err)
 		}
 		if p, _ := r.GetProject(ctx, pjAlice, 1, open.ID); p.LeadUserID != 0 {
 			t.Errorf("the lead was not cleared: %+v", p)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 0); err != nil {
+		if _, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 0); err != nil {
 			t.Errorf("reopening with no active cap returned %v", err)
 		}
 
@@ -344,7 +345,7 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 			if _, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: id, Kind: projectmodel.LinkKindExternal, URL: "https://x.io", KeyHash: 1, UserID: pjAlice, CreatedAt: teamT0}, 0, teammodel.PanoDocShare{}, act(), teamT0); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: id, WorkspaceID: pjBackend, UserID: pjAlice, CreatedAt: teamT0}, 0); err != nil {
+			if _, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: id, WorkspaceID: pjBackend, UserID: pjAlice, CreatedAt: teamT0}, 0); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -523,7 +524,7 @@ func TestProjectWorkspaces(t *testing.T) {
 		ctx := context.Background()
 		p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
 		add := func(user, ws, max int64) (ProjectWorkspaceRow, error) {
-			return r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: ws, UserID: user, CreatedAt: teamT0}, max)
+			return storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: ws, UserID: user, CreatedAt: teamT0}, max)
 		}
 		// A fork puts its parent on the project; adding it again answers it.
 		w, err := add(pjAlice, pjFork, 2)
@@ -553,10 +554,10 @@ func TestProjectWorkspaces(t *testing.T) {
 		if _, err := add(pjBob, pjBobs, 2); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: 999, WorkspaceID: pjBackend, UserID: pjAlice}, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: 999, WorkspaceID: pjBackend, UserID: pjAlice}, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a project that is not there: %v", err)
 		}
-		if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 9, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 9, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a team that is gone: %v", err)
 		}
 		list, err := r.ListProjectWorkspaces(ctx, p.ID)
@@ -597,13 +598,13 @@ func projectWithParts(t *testing.T, r testRepo) ProjectRow {
 	t.Helper()
 	ctx := context.Background()
 	p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
-	p, err := r.UpdateProject(ctx, projectChange(p.ID, 0, 1), map[string]any{"lead_user_id": pjBob}, 0)
+	p, err := updateProject(ctx, r, projectChange(p.ID, 0, 1), map[string]any{"lead_user_id": pjBob}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []projectmodel.ProjectWorkspace{{UserID: pjAlice, WorkspaceID: pjBackend}, {UserID: pjBob, WorkspaceID: pjBobs}} {
 		w.ID, w.TeamID, w.ProjectID = testIDs(), 1, p.ID
-		if _, err := r.AddProjectWorkspace(ctx, w, 0); err != nil {
+		if _, err := storeWorkspace(ctx, r, w, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -718,7 +719,7 @@ func TestProjectsGoWithTheTeam(t *testing.T) {
 		if _, err := addMilestone(context.Background(), r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
 			t.Fatal(err)
 		}
-		other, _, err := r.CreateProject(context.Background(), projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "ops", CreatedByUserID: pjCarol}, "", 9, 0)
+		other, _, err := storeProject(context.Background(), r, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "ops", CreatedByUserID: pjCarol}, "", 9, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -868,7 +869,7 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 		}
 		create := func(max, active int64) func() error {
 			return func() error {
-				_, _, err := r.CreateProject(ctx, *project(projectmodel.ProjectStatusOngoing), "", max, active)
+				_, _, err := storeProject(ctx, r, *project(projectmodel.ProjectStatusOngoing), "", max, active)
 				return err
 			}
 		}
@@ -884,7 +885,7 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 			{"addon_projects_projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusArchived), create(3, 0), CapProjects, 3},
 			{"active projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), create(9, 2), CapActiveProjects, 2},
 			{"active projects, reopening", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), func() error {
-				_, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 3)
+				_, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 3)
 				return err
 			}, CapActiveProjects, 3},
 			{"milestones", "addon_projects_projects", p.ID, &projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, func() error {
@@ -896,7 +897,7 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 				return err
 			}, CapProjectLinks, 1},
 			{"workspaces", "addon_projects_projects", p.ID, &projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBobs, UserID: pjBob}, func() error {
-				_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 1)
+				_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 1)
 				return err
 			}, CapProjectWorkspaces, 1},
 		} {
@@ -934,13 +935,13 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 		"a workspace archived": {"workspaces", pjBackend, func(tx *gorm.DB) error {
 			return tx.Model(&coremodel.Workspace{}).Where("id = ?", pjBackend).UpdateColumn("archived_at", teamT0).Error
 		}, func(r testRepo, projectID int64) error {
-			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
+			_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
 			return err
 		}},
 		"a workspace unshared": {"addon_teams_teams", 1, func(tx *gorm.DB) error {
 			return tx.Where("team_id = 1 AND workspace_id = ?", pjBackend).Delete(&teammodel.WorkspaceShare{}).Error
 		}, func(r testRepo, projectID int64) error {
-			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
+			_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: projectID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
 			return err
 		}},
 	} {
@@ -985,7 +986,7 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 		projectSeed(t, db, "ENG")
 		p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
 		p2 := newProject(t, r, "P2", projectmodel.ProjectStatusOngoing)
-		ops, _, err := r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "ops", NameKey: "ops", Status: projectmodel.ProjectStatusOngoing,
+		ops, _, err := storeProject(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "ops", NameKey: "ops", Status: projectmodel.ProjectStatusOngoing,
 			CreatedByUserID: pjCarol, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 9, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -1012,11 +1013,11 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 				return err
 			},
 			"a workspace on their project": func() error {
-				_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
+				_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
 				return err
 			},
 			"their project changed": func() error {
-				_, err := r.UpdateProject(ctx, projectChange(ops.ID, 0, 1), map[string]any{"name": "mine"}, 0)
+				_, err := updateProject(ctx, r, projectChange(ops.ID, 0, 1), map[string]any{"name": "mine"}, 0)
 				return err
 			},
 			"their project deleted": func() error { return r.DeleteProject(ctx, projectChange(ops.ID, 0, 1)) },
@@ -1042,7 +1043,7 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 			}
 		}
 		// A workspace shared with another team only is not shared with this one.
-		if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjPrivate, UserID: pjAlice}, 0); !errors.Is(err, ErrWorkspaceTasksHidden) {
+		if _, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjPrivate, UserID: pjAlice}, 0); !errors.Is(err, ErrWorkspaceTasksHidden) {
 			t.Errorf("a workspace shared with team 2 only returned %v, want ErrWorkspaceTasksHidden", err)
 		}
 		// Their project as a cursor reads nothing of ours.
@@ -1189,12 +1190,12 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		"create, setting the key": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			db.Model(&projectmodel.TeamKey{}).Where("team_id = 1").UpdateColumn("issue_key", "")
 			arm()
-			_, _, err := r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "n", Status: projectmodel.ProjectStatusOngoing, LeadUserID: pjBob, CreatedByUserID: pjAlice}, "ENG", 9, 9)
+			_, _, err := storeProject(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "n", Status: projectmodel.ProjectStatusOngoing, LeadUserID: pjBob, CreatedByUserID: pjAlice}, "ENG", 9, 9)
 			return err
 		},
 		"create": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			_, _, err := r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "n", Status: projectmodel.ProjectStatusOngoing, LeadUserID: pjBob, CreatedByUserID: pjAlice}, "", 9, 9)
+			_, _, err := storeProject(ctx, r, projectmodel.Project{ID: testIDs(), TeamID: 1, Name: "n", Status: projectmodel.ProjectStatusOngoing, LeadUserID: pjBob, CreatedByUserID: pjAlice}, "", 9, 9)
 			return err
 		},
 		"get": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
@@ -1215,12 +1216,12 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		"reopen": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			o := newProject(t, r, "Other", projectmodel.ProjectStatusCompleted)
 			arm()
-			_, err := r.UpdateProject(ctx, projectChange(o.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": pjBob}, 9)
+			_, err := updateProject(ctx, r, projectChange(o.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": pjBob}, 9)
 			return err
 		},
 		"update a stale version": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			_, err := r.UpdateProject(ctx, projectChange(p.ID, 0, 1), map[string]any{"name": "x"}, 0)
+			_, err := updateProject(ctx, r, projectChange(p.ID, 0, 1), map[string]any{"name": "x"}, 0)
 			if isConflict(err, p.Version) {
 				return nil
 			}
@@ -1284,12 +1285,12 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		"add a workspace": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			db.Where("workspace_id = ?", pjBackend).Delete(&projectmodel.ProjectWorkspace{})
 			arm()
-			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjFork, UserID: pjAlice}, 9)
+			_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjFork, UserID: pjAlice}, 9)
 			return err
 		},
 		"add a workspace on it": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			_, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 9)
+			_, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 9)
 			return err
 		},
 		"workspaces listed and removed": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
@@ -1400,7 +1401,7 @@ func TestProjectCreateWithItsWorkspace(t *testing.T) {
 		ctx := context.Background()
 		create := func(ws, maxProjects, maxWorkspaces int64, key string, _ int64) (ProjectRow, bool, error) {
 			id := testIDs()
-			return r.CreateProjectWithWorkspace(ctx, projectmodel.Project{ID: id, TeamID: 1, Name: "P", NameKey: "p", Status: projectmodel.ProjectStatusOngoing,
+			return storeProjectWithWorkspace(ctx, r, projectmodel.Project{ID: id, TeamID: 1, Name: "P", NameKey: "p", Status: projectmodel.ProjectStatusOngoing,
 				CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, key, maxProjects, 0,
 				projectmodel.ProjectWorkspace{ID: testIDs(), WorkspaceID: ws, CreatedAt: teamT0}, maxWorkspaces)
 		}
@@ -1453,7 +1454,7 @@ func TestProjectsOfAWorkspace(t *testing.T) {
 			}
 		}
 		for _, p := range []int64{b.ID, a.ID} {
-			if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
+			if _, err := storeWorkspace(ctx, r, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1579,4 +1580,200 @@ func addLink(ctx context.Context, r Repository, l projectmodel.ProjectLink, max 
 		return ProjectLinkRow{}, false, err
 	}
 	return out, shared, nil
+}
+
+// updateProject writes a project as the project controller does: a member,
+// under the team's lock when it reopens or names a lead, counted against
+// maxActive (0 is no cap), with a place taken for one leaving the archive.
+func updateProject(ctx context.Context, r Repository, ch ProjectChange, columns map[string]any, maxActive int64) (out ProjectRow, err error) {
+	status, setsStatus := columns["status"].(projectmodel.ProjectStatus)
+	reopens := setsStatus && activeProject(status)
+	lead, setsLead := columns["lead_user_id"].(int64)
+	err = r.Transaction(ctx, func(tx Repository) error {
+		if reopens || setsLead && lead != 0 {
+			if err := tx.LockTeam(ctx, ch.TeamID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.GetTeamMember(ctx, ch.TeamID, ch.UserID); err != nil {
+			return err
+		}
+		cur, err := tx.GetTeamProject(ctx, ch.TeamID, ch.ProjectID)
+		if err != nil {
+			return err
+		}
+		if reopens && !activeProject(cur.Status) {
+			if err := roomForActive(ctx, tx, ch.TeamID, maxActive); err != nil {
+				return err
+			}
+		}
+		if err := leadInTeam(ctx, tx, ch.TeamID, lead); err != nil {
+			return err
+		}
+		if err := tx.WriteProject(ctx, ch, columns); err != nil {
+			return err
+		}
+		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
+			if err := tx.TakeProjectPlace(ctx, ch.UserID, ch.TeamID); err != nil {
+				return err
+			}
+		}
+		out, err = tx.GetProjectRow(ctx, ch.ProjectID)
+		return err
+	})
+	return out, err
+}
+
+func activeProject(s projectmodel.ProjectStatus) bool {
+	return slices.Contains(projectmodel.ActiveProjectStatuses, s)
+}
+
+// roomForActive and leadInTeam are the two checks a new and a changed project
+// share in the project controller.
+func roomForActive(ctx context.Context, tx Repository, teamID, max int64) error {
+	if max <= 0 {
+		return nil
+	}
+	n, err := tx.CountProjects(ctx, teamID, projectmodel.ActiveProjectStatuses)
+	if err != nil {
+		return err
+	}
+	if n >= max {
+		return &ProjectCapReached{Cap: CapActiveProjects, Limit: max}
+	}
+	return nil
+}
+
+func leadInTeam(ctx context.Context, tx Repository, teamID, leadID int64) error {
+	if leadID == 0 {
+		return nil
+	}
+	_, err := tx.GetTeamMember(ctx, teamID, leadID)
+	if errors.Is(err, coredb.ErrNotFound) {
+		return ErrLeadNotMember
+	}
+	return err
+}
+
+// storeProject creates a project as the project controller does.
+func storeProject(ctx context.Context, r Repository, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (ProjectRow, bool, error) {
+	return createProjectAs(ctx, r, p, issueKey, maxProjects, maxActive, nil, 0)
+}
+
+// storeProjectWithWorkspace is storeProject with pw's workspace put on it.
+func storeProjectWithWorkspace(ctx context.Context, r Repository, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, bool, error) {
+	return createProjectAs(ctx, r, p, issueKey, maxProjects, maxActive, &pw, maxWorkspaces)
+}
+
+func createProjectAs(ctx context.Context, r Repository, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw *projectmodel.ProjectWorkspace, maxWorkspaces int64) (out ProjectRow, keySet bool, err error) {
+	err = r.Transaction(ctx, func(tx Repository) error {
+		if err := tx.LockTeam(ctx, p.TeamID); err != nil {
+			return err
+		}
+		if _, err := tx.GetTeamMember(ctx, p.TeamID, p.CreatedByUserID); err != nil {
+			return err
+		}
+		if issueKey != "" {
+			var err error
+			if keySet, err = tx.ClaimIssueKey(ctx, p.TeamID, issueKey); err != nil {
+				return err
+			}
+		} else if key, err := tx.ReadIssueKey(ctx, p.TeamID); err != nil || key == "" {
+			if err == nil {
+				err = ErrNoIssueKey
+			}
+			return err
+		}
+		n, err := tx.CountProjects(ctx, p.TeamID, nil)
+		if err != nil {
+			return err
+		}
+		if maxProjects > 0 && n >= maxProjects {
+			return &ProjectCapReached{Cap: CapProjects, Limit: maxProjects}
+		}
+		if activeProject(p.Status) {
+			if err := roomForActive(ctx, tx, p.TeamID, maxActive); err != nil {
+				return err
+			}
+		}
+		if err := leadInTeam(ctx, tx, p.TeamID, p.LeadUserID); err != nil {
+			return err
+		}
+		if err := tx.AddProject(ctx, p); err != nil {
+			return err
+		}
+		if pw != nil {
+			w := *pw
+			w.TeamID, w.ProjectID, w.UserID = p.TeamID, p.ID, p.CreatedByUserID
+			if _, err := putWorkspace(ctx, tx, w, maxWorkspaces); err != nil {
+				return err
+			}
+		}
+		if p.Status != projectmodel.ProjectStatusArchived {
+			if err := tx.TakeProjectPlace(ctx, p.CreatedByUserID, p.TeamID); err != nil {
+				return err
+			}
+		}
+		out, err = tx.GetProjectRow(ctx, p.ID)
+		return err
+	})
+	if err != nil {
+		out = ProjectRow{}
+	}
+	return out, keySet, err
+}
+
+// storeWorkspace puts a workspace on a project as the project controller
+// does, counted against max (0 is no cap).
+func storeWorkspace(ctx context.Context, r Repository, pw projectmodel.ProjectWorkspace, max int64) (out ProjectWorkspaceRow, err error) {
+	err = r.Transaction(ctx, func(tx Repository) error {
+		out, err = putWorkspace(ctx, tx, pw, max)
+		return err
+	})
+	return out, err
+}
+
+func putWorkspace(ctx context.Context, tx Repository, pw projectmodel.ProjectWorkspace, max int64) (out ProjectWorkspaceRow, err error) {
+	if err := tx.LockTeam(ctx, pw.TeamID); err != nil {
+		return out, err
+	}
+	if _, err := tx.GetTeamMember(ctx, pw.TeamID, pw.UserID); err != nil {
+		return out, err
+	}
+	ws, err := tx.GetOwnWorkspace(ctx, pw.WorkspaceID, pw.UserID)
+	if err != nil {
+		return out, err
+	}
+	if ws.ForkOfID != 0 {
+		pw.WorkspaceID = ws.ForkOfID
+	}
+	if err := tx.LockOwnWorkspace(ctx, pw.WorkspaceID, pw.UserID); err != nil {
+		return out, err
+	}
+	shared, err := tx.WorkspaceSharedWithTasks(ctx, pw.TeamID, pw.WorkspaceID, pw.UserID)
+	if err != nil {
+		return out, err
+	}
+	if !shared {
+		return out, ErrWorkspaceTasksHidden
+	}
+	if err := tx.LockProject(ctx, pw.TeamID, pw.ProjectID); err != nil {
+		return out, err
+	}
+	if out, err = tx.GetProjectWorkspace(ctx, pw.ProjectID, pw.WorkspaceID); !errors.Is(err, coredb.ErrNotFound) {
+		return out, err
+	}
+	if max > 0 {
+		n, err := tx.CountProjectWorkspaces(ctx, pw.ProjectID)
+		if err != nil {
+			return out, err
+		}
+		if n >= max {
+			return out, &ProjectCapReached{Cap: CapProjectWorkspaces, Limit: max}
+		}
+	}
+	if err := tx.CreateProjectWorkspace(ctx, pw); err != nil {
+		return out, err
+	}
+	return tx.GetProjectWorkspace(ctx, pw.ProjectID, pw.WorkspaceID)
 }

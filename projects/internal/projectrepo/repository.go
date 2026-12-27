@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -29,16 +30,28 @@ type Repository interface {
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
 	ListTeamMemberIDs(ctx context.Context, teamID int64) ([]int64, error)
-	ListUserTeams(ctx context.Context, userID int64) ([]TeamRow, error)
-	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]ShareRow, error)
-	CreateProject(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64) (ProjectRow, bool, error)
-	CreateProjectWithWorkspace(ctx context.Context, p projectmodel.Project, issueKey string, maxProjects, maxActive int64, pw projectmodel.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, bool, error)
+	ListUserTeams(ctx context.Context, userID int64) ([]projectmodel.TeamRow, error)
+	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectmodel.ShareRow, error)
+	ClaimIssueKey(ctx context.Context, teamID int64, key string) (bool, error)
+	ReadIssueKey(ctx context.Context, teamID int64) (string, error)
+	AddProject(ctx context.Context, p projectmodel.Project) error
+	GetOwnWorkspace(ctx context.Context, workspaceID, userID int64) (coremodel.Workspace, error)
+	LockOwnWorkspace(ctx context.Context, workspaceID, userID int64) error
+	WorkspaceSharedWithTasks(ctx context.Context, teamID, workspaceID, userID int64) (bool, error)
+	GetProjectWorkspace(ctx context.Context, projectID, workspaceID int64) (ProjectWorkspaceRow, error)
+	CountProjectWorkspaces(ctx context.Context, projectID int64) (int64, error)
+	CreateProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace) error
 	GetIssueKey(ctx context.Context, userID, teamID int64) (string, error)
 	SetIssueKey(ctx context.Context, userID, teamID int64, key string) (bool, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
 	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
-	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
+	LockTeam(ctx context.Context, teamID int64) error
+	GetTeamProject(ctx context.Context, teamID, projectID int64) (projectmodel.Project, error)
+	CountProjects(ctx context.Context, teamID int64, statuses []projectmodel.ProjectStatus) (int64, error)
+	WriteProject(ctx context.Context, ch ProjectChange, columns map[string]any) error
+	GetProjectRow(ctx context.Context, projectID int64) (ProjectRow, error)
+	TakeProjectPlace(ctx context.Context, account, teamID int64) error
 	DeleteProject(ctx context.Context, ch ProjectChange) error
 	LockProject(ctx context.Context, teamID, projectID int64) error
 	CountProjectMilestones(ctx context.Context, projectID int64) (int64, error)
@@ -52,7 +65,6 @@ type Repository interface {
 	AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error)
 	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
-	AddProjectWorkspace(ctx context.Context, pw projectmodel.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
@@ -89,9 +101,8 @@ type Repository interface {
 	// CreateTriggeredIssue creates an event trigger's issue in its project's
 	// team, as CreateIssue does.
 	CreateTriggeredIssue(ctx context.Context, iss projectmodel.Issue, maxIssues int64) (IssueRow, error)
-	// CheckTrigger refuses a trigger into a project its owner may not
-	// make issues in.
-	CheckTrigger(ctx context.Context, userID, projectID int64) error
+	// TriggerProject is the project a trigger makes its issues in.
+	TriggerProject(ctx context.Context, projectID int64) (projectmodel.Project, error)
 	// DeleteTrigger deletes a trigger into a project, by its id.
 	DeleteTrigger(ctx context.Context, triggerID int64) error
 	// ListEventIssues is the issues an event's triggers created, in the
