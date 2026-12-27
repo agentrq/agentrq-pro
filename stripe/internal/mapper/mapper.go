@@ -16,13 +16,14 @@ import (
 
 // The pairs of a status, as worked on and as stored.
 var statuses = map[entity.Status]model.Status{
-	entity.StatusNone:    model.StatusNone,
-	entity.StatusFree:    model.StatusFree,
-	entity.StatusTrial:   model.StatusTrial,
-	entity.StatusActive:  model.StatusActive,
-	entity.StatusPastDue: model.StatusPastDue,
-	entity.StatusUnpaid:  model.StatusUnpaid,
-	entity.StatusEnded:   model.StatusEnded,
+	entity.StatusFreeEnded: model.StatusFreeEnded,
+	entity.StatusNone:      model.StatusNone,
+	entity.StatusFree:      model.StatusFree,
+	entity.StatusTrial:     model.StatusTrial,
+	entity.StatusActive:    model.StatusActive,
+	entity.StatusPastDue:   model.StatusPastDue,
+	entity.StatusUnpaid:    model.StatusUnpaid,
+	entity.StatusEnded:     model.StatusEnded,
 }
 
 // StatusToModel is s as stored; 0, which no row has, for one nobody decided.
@@ -58,7 +59,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	out := entity.Subscription{
 		OrganizationID: m.OrganizationID, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
-		EndedAt: timeToEntity(m.EndedAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
+		EndedAt: timeToEntity(m.EndedAt), FreeEndsAt: timeToEntity(m.FreeEndsAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID
@@ -66,7 +67,8 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	return out
 }
 
-// ReadingToModel are the columns that a reading writes of s.
+// ReadingToModel are the columns that a reading writes of s: not the customer,
+// nor what an admin decides.
 func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	return model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),

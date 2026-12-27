@@ -15,7 +15,7 @@ import (
 )
 
 func TestStatuses(t *testing.T) {
-	for s := entity.StatusNone; s <= entity.StatusEnded; s++ {
+	for s := entity.StatusNone; s <= entity.StatusFreeEnded; s++ {
 		if m := StatusToModel(s); m == 0 || StatusToEntity(m) != s {
 			t.Errorf("status %d is stored as %d and read as %d", s, m, StatusToEntity(m))
 		}
@@ -27,21 +27,21 @@ func TestStatuses(t *testing.T) {
 }
 
 func TestSubscription(t *testing.T) {
-	ended, at, customer := time.Unix(5, 0), time.Unix(9, 0), "cus_1"
+	ended, at, free, customer := time.Unix(5, 0), time.Unix(9, 0), time.Unix(7, 0), "cus_1"
 	row := model.Subscription{
 		OrganizationID: 1, UpdatedAt: at, CustomerID: &customer, SubscriptionID: "sub_1", Status: model.StatusEnded, Seats: 2, ExtraAgents: 3,
-		TrialUsed: true, EndedAt: &ended, SyncedAt: &at, NextSyncAt: 20, Readings: 4,
+		TrialUsed: true, EndedAt: &ended, FreeEndsAt: &free, SyncedAt: &at, NextSyncAt: 20, Readings: 4,
 	}
 	s := SubscriptionToEntity(row)
 	want := entity.Subscription{
 		OrganizationID: 1, CustomerID: customer, SubscriptionID: "sub_1", Status: entity.StatusEnded, Seats: 2, ExtraAgents: 3,
-		TrialUsed: true, EndedAt: ended, SyncedAt: at, Readings: 4,
+		TrialUsed: true, EndedAt: ended, FreeEndsAt: free, SyncedAt: at, Readings: 4,
 	}
 	if s != want {
 		t.Errorf("read %+v", s)
 	}
-	// A reading never writes the customer.
-	row.CustomerID = nil
+	// A reading writes neither the customer nor the end of Free.
+	row.CustomerID, row.FreeEndsAt = nil, nil
 	if got := ReadingToModel(s, time.Unix(20, 0)); !reflect.DeepEqual(got, row) {
 		t.Errorf("stored %+v", got)
 	}

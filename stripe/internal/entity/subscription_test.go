@@ -8,8 +8,8 @@ import "testing"
 
 // Only somebody who clearly has no plan is closed.
 func TestClosed(t *testing.T) {
-	for s := StatusUnknown; s <= StatusEnded+1; s++ {
-		want := s == StatusNone || s == StatusUnpaid || s == StatusEnded
+	for s := StatusUnknown; s <= StatusFreeEnded+1; s++ {
+		want := s == StatusNone || s == StatusUnpaid || s == StatusEnded || s == StatusFreeEnded
 		if s.Closed() != want {
 			t.Errorf("status %d: closed %v", s, s.Closed())
 		}

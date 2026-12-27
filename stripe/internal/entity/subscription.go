@@ -11,12 +11,12 @@ import "time"
 type Status uint8
 
 const (
-	// StatusUnknown is an organization nobody has decided on: it came while
-	// the add-on was off. It is never closed.
+	// StatusUnknown is an organization no admin has decided on: it was there
+	// before the add-on was turned on. It is never closed.
 	StatusUnknown Status = iota
 	// StatusNone has bought nothing yet.
 	StatusNone
-	// StatusFree was there when the add-on was turned on first.
+	// StatusFree is an organization an admin gave the Free plan.
 	StatusFree
 	StatusTrial
 	StatusActive
@@ -27,12 +27,15 @@ const (
 	StatusUnpaid
 	// StatusEnded is a subscription that Stripe said has ended.
 	StatusEnded
+	// StatusFreeEnded is an organization whose Free plan an admin ended. It
+	// is no subscription that ended: its data is never deleted for it.
+	StatusFreeEnded
 )
 
 // Closed is whether the organization may only subscribe, export and leave. It
 // is never true for one that nobody decided on.
 func (s Status) Closed() bool {
-	return s == StatusNone || s == StatusUnpaid || s == StatusEnded
+	return s == StatusNone || s == StatusUnpaid || s == StatusEnded || s == StatusFreeEnded
 }
 
 // Subscription is what an organization bought, as last read from Stripe.
@@ -49,6 +52,8 @@ type Subscription struct {
 	TrialUsed bool
 	// EndedAt is when Stripe ended the subscription; zero while it runs.
 	EndedAt time.Time
+	// FreeEndsAt is when an admin has the Free plan end; zero for never.
+	FreeEndsAt time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is

@@ -9,8 +9,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sync/atomic"
 	"fmt"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

@@ -19,10 +19,12 @@ const (
 	StatusPastDue Status = 5
 	StatusUnpaid  Status = 6
 	StatusEnded   Status = 7
+	// StatusFreeEnded has no plan because an admin ended Free.
+	StatusFreeEnded Status = 8
 )
 
-// Subscription is an organization with what it bought. One with no row came
-// while the add-on was off, and nobody has decided on it.
+// Subscription is an organization with what it bought. One with no row was
+// there before the add-on was turned on, and no admin has decided on it.
 type Subscription struct {
 	OrganizationID int64     `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt      time.Time `gorm:"not null"`
@@ -35,7 +37,9 @@ type Subscription struct {
 	ExtraAgents    int64   `gorm:"not null"`
 	TrialUsed      bool    `gorm:"not null"`
 	EndedAt        *time.Time
-	SyncedAt       *time.Time
+	// FreeEndsAt is when an admin has the Free plan end.
+	FreeEndsAt *time.Time
+	SyncedAt   *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.
 	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`
@@ -43,14 +47,5 @@ type Subscription struct {
 	Readings int64 `gorm:"not null"`
 }
 
-// Start is the first start with the add-on on: one row, or none before it.
-type Start struct {
-	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
-	CreatedAt time.Time `gorm:"not null"`
-}
-
 // TableName is the subscriptions' table.
 func (Subscription) TableName() string { return "addon_stripe_subscriptions" }
-
-// TableName is the first start's table.
-func (Start) TableName() string { return "addon_stripe_starts" }

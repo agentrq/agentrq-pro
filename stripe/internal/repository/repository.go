@@ -22,14 +22,11 @@ const page = 500
 type (
 	// Repository reads and writes what the organizations bought.
 	Repository interface {
-		// FirstStart makes every organization there is Free, once for the
-		// database: only the first of all servers and starts does, all of
-		// it or nothing. first is whether this was it.
-		FirstStart(ctx context.Context, now time.Time) (free int, first bool, err error)
-		// Undecided is how many organizations have no row: they came while
-		// the add-on was off.
+		// Undecided is how many organizations have no row: they were there
+		// before the add-on was turned on, and no admin has decided on them.
 		Undecided(ctx context.Context) (int64, error)
-		// Decide gives each of those a row with status, and is how many.
+		// Decide gives each of those a row with status, all or none, and is
+		// how many.
 		Decide(ctx context.Context, status model.Status, now time.Time) (int, error)
 
 		// ByOrganization and ByCustomer are a row; ErrNotFound for none.
@@ -56,23 +53,6 @@ func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
 
-func (r *repository) FirstStart(ctx context.Context, now time.Time) (free int, first bool, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// A second server waits here until the first has written every row.
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Start{ID: 1, CreatedAt: now})
-		if res.Error != nil || res.RowsAffected == 0 {
-			return res.Error
-		}
-		first = true
-		free, err = decide(tx, model.StatusFree, now)
-		return err
-	})
-	if err != nil {
-		return 0, false, err
-	}
-	return free, first, nil
-}
-
 // undecided selects the organizations with no row.
 func undecided(db *gorm.DB) *gorm.DB {
 	return db.Table("(?) AS o", authn.Organizations(db)).
@@ -83,31 +63,30 @@ func (r *repository) Undecided(ctx context.Context) (n int64, _ error) {
 	return n, undecided(r.conn(ctx)).Count(&n).Error
 }
 
-func (r *repository) Decide(ctx context.Context, status model.Status, now time.Time) (n int, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		n, err = decide(tx, status, now)
-		return err
-	})
-	return n, err
-}
-
-func decide(tx *gorm.DB, status model.Status, now time.Time) (int, error) {
+func (r *repository) Decide(ctx context.Context, status model.Status, now time.Time) (int, error) {
 	n := 0
-	for last := int64(0); ; {
-		var ids []int64
-		if err := undecided(tx).Where("o.id > ?", last).Order("o.id").Limit(page).Pluck("o.id", &ids).Error; err != nil || len(ids) == 0 {
-			return n, err
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		for last := int64(0); ; {
+			var ids []int64
+			if err := undecided(tx).Where("o.id > ?", last).Order("o.id").Limit(page).Pluck("o.id", &ids).Error; err != nil || len(ids) == 0 {
+				return err
+			}
+			rows := make([]model.Subscription, len(ids))
+			for i, id := range ids {
+				rows[i] = model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, Status: status}
+			}
+			// Another admin's answer that came first stands.
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+			if res.Error != nil {
+				return res.Error
+			}
+			n, last = n+int(res.RowsAffected), ids[len(ids)-1]
 		}
-		rows := make([]model.Subscription, len(ids))
-		for i, id := range ids {
-			rows[i] = model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, Status: status}
-		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
-		if res.Error != nil {
-			return n, res.Error
-		}
-		n, last = n+int(res.RowsAffected), ids[len(ids)-1]
+	})
+	if err != nil {
+		return 0, err
 	}
+	return n, nil
 }
 
 // Made gives an organization made just now, in tx, the status none: it may

@@ -79,6 +79,9 @@ func TestSubscription(t *testing.T) {
 		"one that runs beside a newer one that ended": {
 			[]sub{{ID: "c", Status: "incomplete", Seats: 9}, {ID: "b", Status: "canceled", Seats: 2, Ended: 5}, {ID: "a", Status: "active", Seats: 1, Trial: true}},
 			Subscription{ID: "a", Status: StatusActive, Seats: 1, TrialUsed: true}, false},
+		"an unpaid one beside a newer one that ended": {
+			[]sub{{ID: "b", Status: "canceled", Seats: 1, Ended: 5}, {ID: "a", Status: "unpaid", Seats: 1}},
+			Subscription{ID: "a", Status: StatusUnpaid, Seats: 1}, false},
 		"the newest of two that ended": {
 			[]sub{{ID: "b", Status: "canceled", Seats: 2, Ended: ended.Unix()}, {ID: "a", Status: "canceled", Seats: 1, Ended: 5}},
 			Subscription{ID: "b", Status: StatusEnded, Seats: 2, EndedAt: ended}, false},

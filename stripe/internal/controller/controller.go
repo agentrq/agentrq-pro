@@ -34,10 +34,7 @@ type (
 	Params struct {
 		Repository repository.Repository
 		Service    service.Service
-		// Ready runs once the first start is done: from then on an
-		// organization that comes has no plan.
-		Ready func()
-		Now   func() time.Time
+		Now        func() time.Time
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -56,50 +53,20 @@ type (
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
-		// Start makes the organizations Free that are there at the first
-		// start of all, then reads every subscription once a day until ctx
-		// ends. Where the first fails, nobody is closed and it is tried again.
-		// Stop waits for the reading in progress.
+		// Start reads every subscription once a day until ctx ends, and Stop
+		// waits for the reading in progress.
 		Start(ctx context.Context) error
 		Stop(ctx context.Context) error
 	}
 
 	controller struct {
 		Params
-		// ready is whether the first start is done; only Start, then the run
-		// it starts, use it.
-		ready bool
-		done  chan struct{}
+		done chan struct{}
 	}
 )
 
 // New is a Controller on p.
 func New(p Params) Controller { return &controller{Params: p, done: make(chan struct{})} }
-
-// prepare does what a start has to do before anybody can be closed.
-func (c *controller) prepare(ctx context.Context) error {
-	if c.ready {
-		return nil
-	}
-	free, first, err := c.Repository.FirstStart(ctx, c.Now())
-	if err != nil {
-		return fmt.Errorf("make the organizations Free that are there at the first start: %w", err)
-	}
-	c.ready = true
-	c.Ready()
-	if first {
-		zlog.Info().Int("organizations", free).Msg("[stripe] the first start with the add-on on: every organization there is stays Free")
-		return nil
-	}
-	n, err := c.Repository.Undecided(ctx)
-	if err != nil {
-		zlog.Warn().Err(err).Msg("[stripe] the organizations that came while the add-on was off could not be counted")
-	}
-	if n > 0 {
-		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations came while the add-on was off: they stay open until an admin decides whether they are Free")
-	}
-	return nil
-}
 
 func (c *controller) Webhook(ctx context.Context, body []byte, signature string) error {
 	customer, err := c.Service.Customer(body, signature)
@@ -157,8 +124,11 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 }
 
 func (c *controller) Start(ctx context.Context) error {
-	// Before anybody new can come, where it can be done at once.
-	c.warn(ctx, c.prepare(ctx))
+	if n, err := c.Repository.Undecided(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
+	}
 	go func() {
 		defer close(c.done)
 		c.run(ctx)
@@ -181,21 +151,12 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
-		err := c.prepare(ctx)
-		if err == nil {
-			err = c.readDue(ctx)
+		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
-		c.warn(ctx, err)
 		if !wait(ctx, t.C) {
 			return
 		}
-	}
-}
-
-// warn says that a round failed, unless the server stops.
-func (c *controller) warn(ctx context.Context, err error) {
-	if err != nil && ctx.Err() == nil {
-		zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 	}
 }
 

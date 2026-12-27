@@ -36,7 +36,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Start{}},
+	Models:     []any{&model.Subscription{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountDeleted: repository.AccountDeleted},
 	Build:      build,
@@ -83,8 +83,10 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now,
-		Ready: func() { authn.OnNewOrganization(repository.Made) },
 		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second,
 	})
+	// From here on, whoever comes has no plan yet. Those who were there have no
+	// row, and stay open until an admin decides on them.
+	authn.OnNewOrganization(repository.Made)
 	return addon.Parts{Start: c.Start, Stop: c.Stop}, nil
 }

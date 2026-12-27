@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Start{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}))
 		run(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
@@ -91,52 +92,36 @@ func status(t testing.TB, r Repository, id int64) model.Status {
 	return row.Status
 }
 
-// Of several servers that start at once, one makes everybody Free, more than
-// one page of them. Whoever comes later is not Free, whatever starts.
-func TestFirstStart(t *testing.T) {
+// An admin decides on the organizations that were there, more than one page of
+// them, once: of several answers at the same time the first stands. Whoever
+// comes later has a row of their own.
+func TestDecide(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
 		for id := int64(1); id <= page+3; id++ {
 			organization(t, db, id)
 		}
+		organization(t, db, 9001)
+		must(t, db.Transaction(func(tx *gorm.DB) error { return errors.Join(Made(tx, 9001), Made(tx, 9001)) }))
+		if n, err := r.Undecided(ctx); err != nil || n != page+3 || status(t, r, 1) != 0 {
+			t.Errorf("undecided: %d, %v", n, err)
+		}
 		var (
-			wg           sync.WaitGroup
-			mu           sync.Mutex
-			firsts, made int
+			wg   sync.WaitGroup
+			made atomic.Int64
 		)
 		for range 4 {
 			wg.Go(func() {
-				free, first, err := r.FirstStart(ctx, now)
-				mu.Lock()
-				defer mu.Unlock()
-				if made += free; err != nil {
+				n, err := r.Decide(ctx, model.StatusFree, now)
+				// SQLite has one writer, and one that read before it may be sent away.
+				if made.Add(int64(n)); err != nil && db.Name() != "sqlite" {
 					t.Error(err)
-				}
-				if first {
-					firsts++
 				}
 			})
 		}
 		wg.Wait()
-		if firsts != 1 || made != page+3 || status(t, r, 1) != model.StatusFree || status(t, r, page+3) != model.StatusFree {
-			t.Errorf("%d were first and made %d Free", firsts, made)
-		}
-
-		organization(t, db, 9001, 9002)
-		must(t, db.Transaction(func(tx *gorm.DB) error { return errors.Join(Made(tx, 9002), Made(tx, 9002)) }))
-		if free, first, err := r.FirstStart(ctx, now); err != nil || first || free != 0 {
-			t.Errorf("a later start: %d, %v, %v", free, first, err)
-		}
-		if status(t, r, 9001) != 0 || status(t, r, 9002) != model.StatusNone {
-			t.Errorf("came later: %d and %d", status(t, r, 9001), status(t, r, 9002))
-		}
-
-		// The one nobody decided on is counted, then decided on.
-		if n, err := r.Undecided(ctx); err != nil || n != 1 {
-			t.Errorf("undecided: %d, %v", n, err)
-		}
-		if n, err := r.Decide(ctx, model.StatusFree, now); err != nil || n != 1 || status(t, r, 9001) != model.StatusFree || status(t, r, 9002) != model.StatusNone {
-			t.Errorf("decided on %d, %v", n, err)
+		if made.Load() != page+3 || status(t, r, 1) != model.StatusFree || status(t, r, page+3) != model.StatusFree || status(t, r, 9001) != model.StatusNone {
+			t.Errorf("decided on %d", made.Load())
 		}
 		if n, err := r.Undecided(ctx); err != nil || n != 0 {
 			t.Errorf("then undecided: %d, %v", n, err)
@@ -144,40 +129,24 @@ func TestFirstStart(t *testing.T) {
 	})
 }
 
-// A server without any organization has had its first start all the same.
-func TestFirstStartOfNobody(t *testing.T) {
+// An answer that stops in the middle leaves everybody undecided.
+func TestDecideThatStops(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		r := repo(db)
-		if free, first, err := r.FirstStart(ctx, now); err != nil || !first || free != 0 {
-			t.Errorf("%d, %v, %v", free, first, err)
+		for id := int64(1); id <= page+1; id++ {
+			organization(t, db, id)
 		}
-		organization(t, db, 1)
-		if _, first, err := r.FirstStart(ctx, now); err != nil || first || status(t, r, 1) != 0 {
-			t.Errorf("the second: %v, %v", first, err)
-		}
-	})
-}
-
-// One that stops in the middle leaves nothing: the next start is the first.
-func TestFirstStartThatStops(t *testing.T) {
-	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		organization(t, db, 1)
-		down := errors.New("down")
+		pages := 0
 		must(t, db.Callback().Create().Before("gorm:create").Register("fail", func(tx *gorm.DB) {
-			if tx.Statement.Table == "addon_stripe_subscriptions" {
-				_ = tx.AddError(down)
+			if pages++; pages == 2 {
+				_ = tx.AddError(errors.New("down"))
 			}
 		}))
 		r := repo(db)
-		if free, first, err := r.FirstStart(ctx, now); !errors.Is(err, down) || first || free != 0 {
-			t.Errorf("stopped: %d, %v, %v", free, first, err)
+		if n, err := r.Decide(ctx, model.StatusFree, now); err == nil || n != 0 || pages != 2 {
+			t.Errorf("%d, %v after %d pages", n, err, pages)
 		}
-		if n, err := r.Decide(ctx, model.StatusFree, now); !errors.Is(err, down) || n != 0 {
-			t.Errorf("deciding: %d, %v", n, err)
-		}
-		must(t, db.Callback().Create().Remove("fail"))
-		if free, first, err := r.FirstStart(ctx, now); err != nil || !first || free != 1 {
-			t.Errorf("again: %d, %v, %v", free, first, err)
+		if n, err := r.Undecided(ctx); err != nil || n != page+1 {
+			t.Errorf("undecided: %d, %v", n, err)
 		}
 	})
 }
@@ -187,7 +156,7 @@ func TestReadings(t *testing.T) {
 		r := repo(db)
 		one, two := "cus_1", "cus_2"
 		must(t, db.Create(&[]model.Subscription{
-			{OrganizationID: 1, CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5},
+			{OrganizationID: 1, CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
 			{OrganizationID: 2, CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
 			{OrganizationID: 3, Status: model.StatusFree}, {OrganizationID: 4, Status: model.StatusFree},
 		}).Error)
@@ -229,7 +198,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.ByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.CustomerID == nil || *row.CustomerID != one {
+			!row.EndedAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
@@ -260,7 +229,6 @@ func TestAway(t *testing.T) {
 		must(t, err, conns.Close())
 		r := repo(db)
 		calls := map[string]error{}
-		_, _, calls["FirstStart"] = r.FirstStart(ctx, now)
 		_, calls["Undecided"] = r.Undecided(ctx)
 		_, calls["Decide"] = r.Decide(ctx, model.StatusFree, now)
 		_, calls["ByOrganization"] = r.ByOrganization(ctx, 1)
