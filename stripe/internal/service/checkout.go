@@ -5,6 +5,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,9 +28,11 @@ func (s *service) CreateCustomer(ctx context.Context, c Customer) (string, error
 	if err := s.own(ctx); err != nil {
 		return "", err
 	}
-	made, err := s.client.V1Customers.Create(ctx, &stripe.CustomerCreateParams{
-		Email: stripe.String(c.Email), Metadata: map[string]string{organizationKey: strconv.FormatInt(c.OrganizationID, 10)},
-	})
+	params := &stripe.CustomerCreateParams{Metadata: map[string]string{organizationKey: strconv.FormatInt(c.OrganizationID, 10)}}
+	if c.Email != "" {
+		params.Email = stripe.String(c.Email)
+	}
+	made, err := s.client.V1Customers.Create(ctx, params)
 	if err != nil {
 		return "", refused(err)
 	}
@@ -68,8 +71,10 @@ func noCustomer(err error) bool {
 }
 
 // openCheckouts are the ids of the customer's that can still be paid, the
-// newest first.
-func (s *service) openCheckouts(ctx context.Context, customerID string) (ids []string, _ error) {
+// newest first. Stripe's times are whole seconds: of two made in the same one
+// every server takes the same for the newer.
+func (s *service) openCheckouts(ctx context.Context, customerID string) ([]string, error) {
+	var open []*stripe.CheckoutSession
 	params := &stripe.CheckoutSessionListParams{Customer: stripe.String(customerID), Status: stripe.String(stripe.CheckoutSessionStatusOpen)}
 	params.Limit = stripe.Int64(page)
 	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
@@ -79,10 +84,17 @@ func (s *service) openCheckouts(ctx context.Context, customerID string) (ids []s
 		if err != nil {
 			return nil, refused(err)
 		}
-		if len(ids) == most {
+		if len(open) == most {
 			return nil, fmt.Errorf("%w: a customer with more than %d open checkouts", ErrNoAnswer, most)
 		}
-		ids = append(ids, c.ID)
+		open = append(open, c)
+	}
+	slices.SortFunc(open, func(a, b *stripe.CheckoutSession) int {
+		return cmp.Or(cmp.Compare(b.Created, a.Created), cmp.Compare(b.ID, a.ID))
+	})
+	ids := make([]string, len(open))
+	for i, c := range open {
+		ids[i] = c.ID
 	}
 	return ids, nil
 }
@@ -94,12 +106,10 @@ func (s *service) EndCheckouts(ctx context.Context, customerID, before string) e
 			return err
 		}
 		if before != "" {
-			// The newer one ends these too.
-			at := slices.Index(open, before)
-			if at < 0 {
+			if len(open) == 0 || open[0] != before {
 				return ErrReplaced
 			}
-			open = open[at+1:]
+			open = open[1:]
 		}
 		if len(open) == 0 {
 			return nil
@@ -111,6 +121,11 @@ func (s *service) EndCheckouts(ctx context.Context, customerID, before string) e
 		}
 	}
 	return fmt.Errorf("%w: a checkout that stays open", ErrNoAnswer)
+}
+
+func (s *service) Drop(ctx context.Context, invoiceID string) error {
+	_, err := s.client.V1Invoices.VoidInvoice(ctx, invoiceID, nil)
+	return refused(err)
 }
 
 func (s *service) Cancel(ctx context.Context, subscriptionID string) error {

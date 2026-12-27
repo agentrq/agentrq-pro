@@ -57,6 +57,9 @@ type broken struct {
 	taken bool
 	// stale is a plan that somebody else saved since it was read.
 	stale bool
+	// moves has a plan be saved by somebody else after every look.
+	moves bool
+	looks int64
 }
 
 func (b *broken) fail(call string) error {
@@ -88,7 +91,12 @@ func (b *broken) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
 	if err := b.fail("GetPlan"); err != nil {
 		return model.Plan{}, err
 	}
-	return b.Repository.GetPlan(ctx, id)
+	row, err := b.Repository.GetPlan(ctx, id)
+	if b.moves {
+		row.Revision += b.looks
+		b.looks++
+	}
+	return row, err
 }
 
 func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {
@@ -133,11 +141,11 @@ func (b *broken) ListProducts(ctx context.Context, account string, id int16) ([]
 	return b.Repository.ListProducts(ctx, account, id)
 }
 
-func (b *broken) CreatePrice(ctx context.Context, p model.Price) error {
-	if err := b.fail("CreatePrice"); err != nil {
+func (b *broken) SavePrice(ctx context.Context, p model.Price) error {
+	if err := b.fail("SavePrice"); err != nil {
 		return err
 	}
-	return b.Repository.CreatePrice(ctx, p)
+	return b.Repository.SavePrice(ctx, p)
 }
 
 func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16) ([]model.Price, error) {
@@ -148,6 +156,9 @@ func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16)
 }
 
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
+	if err := b.fail("Transaction"); err != nil {
+		return err
+	}
 	return b.Repository.Transaction(ctx, func(r repository.Repository) error {
 		in := *b
 		in.Repository = r

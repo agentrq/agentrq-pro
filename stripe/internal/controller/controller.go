@@ -137,12 +137,17 @@ func unclear(err error) bool {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
-	return c.refresh(ctx, organizationID, time.Time{})
+	return c.refresh(ctx, organizationID, checkout{})
 }
 
-// refresh is Refresh, after a checkout was made that can be paid until payable,
-// or, with a zero one, as any other time.
-func (c *controller) refresh(ctx context.Context, organizationID int64, payable time.Time) (entity.Subscription, error) {
+// checkout is a page of Stripe's for a plan, which can be paid until a time.
+type checkout struct {
+	planID int16
+	until  time.Time
+}
+
+// refresh is Refresh, after made was made, or, with none, as any other time.
+func (c *controller) refresh(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -155,6 +160,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, payable 
 		if !c.readable(was) {
 			return was, nil
 		}
+		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
 			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
@@ -164,8 +170,11 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, payable 
 		if err != nil {
 			return was, err
 		}
-		if payable.After(was.PayableUntil) {
-			was.PayableUntil = payable
+		if asked.After(was.PayableUntil) {
+			was.CheckoutPlanID = entity.PlanNone
+		}
+		if made.planID != entity.PlanNone {
+			was.CheckoutPlanID, was.PayableUntil = made.planID, made.until
 		}
 		now := c.Now()
 		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)

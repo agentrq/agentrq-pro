@@ -18,9 +18,9 @@ func TestIdentityAndOrder(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	for body, want := range map[string]entity.Order{
-		`{"planId":2,"period":"year","seats":3}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3},
-		`{"planId":2,"period":"month"}`:          {PlanID: 2, Period: entity.PeriodMonth},
-		`{"planId":2,"period":"week"}`:           {PlanID: 2},
+		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"trialDays":7}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, TrialDays: 7},
+		`{"planId":2,"period":"month"}`:                                           {PlanID: 2, Period: entity.PeriodMonth},
+		`{"planId":2,"period":"week"}`:                                            {PlanID: 2},
 	} {
 		if got, ok := OrderRequestToEntity([]byte(body)); !ok || got != want {
 			t.Errorf("%s: %+v, %v", body, got, ok)
@@ -36,14 +36,14 @@ func TestBilling(t *testing.T) {
 	pro := entity.Plan{ID: 2, Name: "Pro", Description: "For work.", TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000, State: entity.PlanOnSale}
 	const offer = `{"id":2,"name":"Pro","description":"For work.","trialDays":7,"agentsIncluded":10,"agentsMost":500,"seatMonth":2000,"seatYear":20000,"agentMonth":100,"agentYear":1000}`
 	for want, b := range map[string]entity.Billing{
-		`{"status":"undecided","plan":null,"seats":0,"extraAgents":0,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"offers":[]}`: {},
-		`{"status":"trial","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
+		`{"status":"undecided","plan":null,"seats":0,"extraAgents":0,"people":0,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"offers":[]}`: {},
+		`{"status":"trial","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
 			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","offers":[` + offer + `]}`: {
 			Subscription: entity.Subscription{
 				Status: entity.StatusTrial, CustomerID: "cus_1", Seats: 2, ExtraAgents: 3, TrialUsed: true,
 				PaidUntil: at, EndsAt: at.AddDate(0, 0, 1), EndedAt: at.AddDate(0, 0, 2), FreeEndsAt: at.AddDate(0, 0, 3),
 			},
-			Plan: pro, Period: entity.PeriodYear, Offers: []entity.Plan{pro},
+			Plan: pro, Period: entity.PeriodYear, People: 4, Offers: []entity.Plan{pro},
 		},
 	} {
 		if got, err := json.Marshal(BillingToView(b)); err != nil || string(got) != want {

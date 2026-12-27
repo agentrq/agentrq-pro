@@ -70,8 +70,11 @@ type (
 		// EndCheckouts has nobody pay on the customer's pages any more that
 		// were made before the page before, or on any with "". One that is
 		// paid already is in Subscriptions from then on. It is ErrReplaced if
-		// before cannot be paid any more itself.
+		// before is not the newest, or cannot be paid any more itself.
 		EndCheckouts(ctx context.Context, customerID, before string) error
+		// Drop has the invoice not be paid any more. It does nothing to one that
+		// is paid.
+		Drop(ctx context.Context, invoiceID string) error
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
 		// Portal is the address of Stripe's page for the customer's card,
@@ -88,6 +91,8 @@ type (
 		owned   atomic.Bool // the key is of it
 	}
 )
+
+const sandbox = " sandbox"
 
 // CheckKey is whether key may be used: a sandbox's, or a live one if allowed.
 func CheckKey(key string, allowLive bool) (live bool, _ error) {
@@ -113,7 +118,7 @@ func New(p Params) (Service, error) {
 	if !strings.HasPrefix(p.Account, "acct_") {
 		return nil, ErrNoAccount
 	}
-	account := p.Account + " sandbox"
+	account := p.Account + sandbox
 	if live {
 		account = p.Account + " live"
 	}
@@ -132,6 +137,9 @@ func New(p Params) (Service, error) {
 		account: account, secret: p.WebhookSecret, live: live, id: p.Account,
 	}, nil
 }
+
+// Sandbox is whether account, as Account names it, is one where nobody pays.
+func Sandbox(account string) bool { return strings.HasSuffix(account, sandbox) }
 
 func (s *service) Account() string { return s.account }
 
@@ -201,6 +209,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt),
+	}
+	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
+		out.InvoiceID = sub.LatestInvoice.ID
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {

@@ -7,6 +7,7 @@
 package stripetest
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
@@ -58,7 +59,7 @@ type (
 	Customer struct{ ID, Email, Organization string }
 	Checkout struct {
 		ID, Customer, Status, Price, Done, Back string
-		Seats, TrialDays, Expires               int64
+		Seats, TrialDays, Expires, Made         int64
 		Managed                                 bool
 	}
 
@@ -70,6 +71,7 @@ type (
 	Price struct {
 		ID, Key, Product, Interval, Currency, Tax string
 		Amount                                    int64
+		Archived                                  bool
 	}
 
 	// Stripe is a pretend one.
@@ -94,9 +96,10 @@ type (
 		portals   []url.Values
 		// stubborn is one whose subscriptions and checkouts go on after they
 		// were ended.
-		stubborn bool
-		account  string          // the id of the key's
-		deleted  map[string]bool // the customers that were
+		stubborn   bool
+		sameSecond bool
+		account    string          // the id of the key's
+		deleted    map[string]bool // the customers that were
 	}
 
 	said struct {
@@ -162,6 +165,14 @@ func (s *Stripe) Held(customer string) []Subscription {
 	return slices.Clone(s.held[customer])
 }
 
+// SameSecond has every checkout that is made from now on be made in one
+// second, or not. Of two such, the list has the older one first.
+func (s *Stripe) SameSecond(is bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sameSecond = is
+}
+
 // Stubborn has what is ended go on.
 func (s *Stripe) Stubborn(is bool) {
 	s.mu.Lock()
@@ -208,6 +219,17 @@ func (s *Stripe) Prices() []Price {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.prices)
+}
+
+// Edit has somebody change the price id, as in Stripe's dashboard.
+func (s *Stripe) Edit(id string, change func(*Price)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.prices {
+		if s.prices[i].ID == id {
+			change(&s.prices[i])
+		}
+	}
 }
 
 // BeforeAnswer runs f once, after the next answer is made up and before it is
@@ -350,7 +372,10 @@ func (s *Stripe) pricesByKey(key string) (int, []byte) {
 	list := []map[string]any{}
 	for _, p := range s.prices {
 		if p.Key == key {
-			list = append(list, map[string]any{"object": "price", "id": p.ID})
+			list = append(list, map[string]any{
+				"object": "price", "id": p.ID, "active": !p.Archived, "product": p.Product, "unit_amount": p.Amount, "currency": p.Currency, "tax_behavior": p.Tax,
+				"billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
+			})
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list})
@@ -365,6 +390,9 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 	}
 	if id, is := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/checkout/sessions/"), "/expire"); is {
 		return s.expire(id)
+	}
+	if id, is := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/invoices/in_of_"), "/void"); is {
+		return s.void(id)
 	}
 	switch r.URL.Path {
 	case "/v1/customers":
@@ -402,6 +430,8 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 		product = Product{Name: r.Form.Get("name"), Description: r.Form.Get("description"), Unit: r.Form.Get("unit_label"), TaxCode: r.Form.Get("tax_code")}
 	case r.URL.Path == "/v1/prices":
 		return s.price(r)
+	case strings.HasPrefix(r.URL.Path, "/v1/prices/"):
+		return s.changePrice(strings.TrimPrefix(r.URL.Path, "/v1/prices/"), r.Form.Get("active") == "false")
 	default:
 		return wrong(http.StatusBadRequest, "not_pretended")
 	}
@@ -421,8 +451,13 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 		Interval: r.Form.Get("recurring[interval]"), Currency: r.Form.Get("currency"), Tax: r.Form.Get("tax_behavior"),
 	}
 	p.Amount, _ = strconv.ParseInt(r.Form.Get("unit_amount"), 10, 64)
-	if _, there := s.products[p.Product]; !there || slices.ContainsFunc(s.prices, func(o Price) bool { return o.Key == p.Key }) {
+	holds := slices.IndexFunc(s.prices, func(o Price) bool { return o.Key == p.Key })
+	moves := r.Form.Get("transfer_lookup_key") == "true"
+	if _, there := s.products[p.Product]; !there || holds >= 0 && !moves {
 		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	if holds >= 0 {
+		s.prices[holds].Key = ""
 	}
 	s.prices = append(s.prices, p)
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, p.ID)
@@ -447,6 +482,9 @@ func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 	if _, there := s.held[c.Customer]; !there || r.Form.Get("mode") != "subscription" || r.Form.Get("payment_method_collection") != "always" {
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
+	if c.Made = int64(len(s.checkouts) + 1); s.sameSecond && c.Made > 1 {
+		c.Made = s.checkouts[len(s.checkouts)-1].Made
+	}
 	s.checkouts = append(s.checkouts, c)
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"checkout.session","id":%q,"url":"https://checkout.example/%s"}`, c.ID, c.ID)
 }
@@ -457,15 +495,15 @@ func (s *Stripe) openCheckouts(customer, after string) (int, []byte) {
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
 	list, more, seen := []map[string]any{}, false, after == ""
-	for _, c := range slices.Backward(s.checkouts) {
-		if c.Customer != customer || c.Status != "open" {
-			continue
-		}
-		if seen {
+	all := slices.Clone(s.checkouts)
+	slices.SortStableFunc(all, func(a, b Checkout) int { return cmp.Compare(b.Made, a.Made) })
+	for _, c := range all {
+		// Its place in the list stays, whatever became of it.
+		if seen && c.Customer == customer && c.Status == "open" {
 			if more = len(list) == 2; more {
 				break
 			}
-			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID})
+			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made})
 		}
 		seen = seen || c.ID == after
 	}
@@ -482,6 +520,22 @@ func (s *Stripe) expire(id string) (int, []byte) {
 		s.checkouts[i].Status = "expired"
 	}
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"checkout.session","id":%q}`, id)
+}
+
+// void has the invoice of the subscription id not be paid any more, which is
+// refused for one that was.
+func (s *Stripe) void(id string) (int, []byte) {
+	for _, subs := range s.held {
+		for i := range subs {
+			if subs[i].ID == id && subs[i].Status == "incomplete" {
+				if !s.stubborn {
+					subs[i].Status, subs[i].Ended = "incomplete_expired", time.Now().Unix()
+				}
+				return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","id":"in_of_%s"}`, id)
+			}
+		}
+	}
+	return wrong(http.StatusBadRequest, "invoice_not_open")
 }
 
 func (s *Stripe) cancel(id string) (int, []byte) {
@@ -509,6 +563,15 @@ func (s *Stripe) configurations() (int, []byte) {
 	return http.StatusOK, body
 }
 
+func (s *Stripe) changePrice(id string, archived bool) (int, []byte) {
+	i := slices.IndexFunc(s.prices, func(p Price) bool { return p.ID == id })
+	if i < 0 {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	s.prices[i].Archived = archived
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"price","id":%q}`, id)
+}
+
 func (s Subscription) json() map[string]any {
 	item := func(price string, n int64) map[string]any {
 		return map[string]any{"object": "subscription_item", "quantity": n, "current_period_end": s.PaidUntil, "price": map[string]any{"object": "price", "id": price}}
@@ -525,6 +588,9 @@ func (s Subscription) json() map[string]any {
 		items = []map[string]any{{"object": "subscription_item", "quantity": 1}, item("price_foreign", 9)}
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
+	if s.Status == "incomplete" {
+		out["latest_invoice"] = "in_of_" + s.ID
+	}
 	if s.Trial {
 		out["trial_start"] = 1
 	}

@@ -91,6 +91,9 @@ func TestProductsAndPrices(t *testing.T) {
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 200, "price_1"},
 		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5", 400, "pretend_refusal"},
 		{"/v1/prices", "product=p2&lookup_key=l&unit_amount=5", 400, "pretend_refusal"},
+		{"/v1/prices", "product=p1&lookup_key=k&unit_amount=5&transfer_lookup_key=true", 200, "price_2"},
+		{"/v1/prices/price_1", "active=false", 200, "price_1"},
+		{"/v1/prices/price_9", "active=false", 404, "resource_missing"},
 		{"/v1/refunds", "", 400, "not_pretended"},
 	} {
 		if tc.form == "name=Pro" {
@@ -116,10 +119,11 @@ func TestProductsAndPrices(t *testing.T) {
 			t.Errorf("a repeated request: %d", res.StatusCode)
 		}
 	}
-	if p := s.Products()["p1"]; p.Name != "Team" || !p.Archived || len(s.Prices()) != 1 || s.Prices()[0].Amount != 5 {
+	if p := s.Products()["p1"]; p.Name != "Team" || !p.Archived || len(s.Prices()) != 2 || !s.Prices()[0].Archived || s.Prices()[1].Amount != 5 {
 		t.Errorf("made %v and %v", s.Products(), s.Prices())
 	}
-	for key, want := range map[string]string{"k": "price_1", "l": `"data":[]`} {
+	s.Edit("price_2", func(p *Price) { p.Amount = 6 })
+	for key, want := range map[string]string{"k": `"unit_amount":6`, "l": `"data":[]`} {
 		if _, body := send("GET", "/v1/prices?lookup_keys[0]="+key, ""); !strings.Contains(body, want) {
 			t.Errorf("by the key %s: %s", key, body)
 		}
@@ -155,7 +159,7 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=0", 400, "parameter_invalid_integer"},
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
-		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `[{"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
@@ -164,8 +168,9 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/billing_portal/sessions", "customer=cus_1", 200, "https://billing.example/2"},
 		{"GET", "/v1/billing_portal/configurations?active=true", "", 200, `"agentrq_portal":"1"`},
 		{"DELETE", "/v1/subscriptions/sub_1", "", 404, "resource_missing"},
+		{"POST", "/v1/invoices/in_of_sub_1/void", "", 400, "invoice_not_open"},
 	} {
-		if status, body := send(tc.method, tc.path, tc.form); status != tc.status || !strings.Contains(strings.ReplaceAll(body, `"id":"cs_1","object":"checkout.session"`, `"id":"cs_1"`), tc.says) {
+		if status, body := send(tc.method, tc.path, tc.form); status != tc.status || !strings.Contains(body, tc.says) {
 			t.Errorf("%d %s: %d %s", i, tc.path, status, body)
 		}
 	}
@@ -197,6 +202,48 @@ func TestCheckouts(t *testing.T) {
 }
 
 // What a deleted customer had is over, and it takes no requests.
+// Of those made in one second the list has the older one first.
+func TestSameSecond(t *testing.T) {
+	s := New(t)
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "incomplete"})
+	s.SameSecond(true)
+	post := func(path, form string) (int, string) {
+		t.Helper()
+		rq, _ := http.NewRequest("POST", s.URL+path, strings.NewReader(form))
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	for range 2 {
+		if status, body := post("/v1/checkout/sessions", "customer=cus_1&mode=subscription&payment_method_collection=always"); status != 200 {
+			t.Fatal(body)
+		}
+	}
+	if made := s.Checkouts(); made[0].Made != made[1].Made {
+		t.Errorf("%+v", made)
+	}
+	if _, body := s.openCheckouts("cus_1", ""); strings.Index(string(body), "cs_1") > strings.Index(string(body), "cs_2") {
+		t.Errorf("%s", body)
+	}
+	// An invoice that nobody paid can be voided, unless it goes on.
+	for _, stubborn := range []bool{true, false} {
+		s.Stubborn(stubborn)
+		status, body := post("/v1/invoices/in_of_sub_1/void", "")
+		if is := s.Held("cus_1")[0].Status; status != 200 || (is == "incomplete") != stubborn {
+			t.Errorf("%d %s: %s", status, body, is)
+		}
+	}
+	if s.Hold("cus_1", Subscription{ID: "sub_1", Status: "incomplete"}); s.Held("cus_1")[0].json()["latest_invoice"] != "in_of_sub_1" {
+		t.Errorf("%+v", s.Held("cus_1")[0].json())
+	}
+}
+
 func TestDelete(t *testing.T) {
 	s := New(t)
 	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active"})

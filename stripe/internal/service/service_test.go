@@ -79,7 +79,11 @@ func TestSubscriptions(t *testing.T) {
 		"past_due": StatusPastDue, "unpaid": StatusUnpaid, "paused": StatusUnpaid, "canceled": StatusEnded, "a new one": StatusOther,
 	} {
 		held = append(held, stripetest.Subscription{ID: name, Status: name, Seats: 2, Agents: 3})
-		want = append(want, Subscription{ID: name, Status: status, Items: paid(2, 3), Over: name == "canceled" || name == "incomplete_expired"})
+		sub := Subscription{ID: name, Status: status, Items: paid(2, 3), Over: name == "canceled" || name == "incomplete_expired"}
+		if name == "incomplete" {
+			sub.InvoiceID = "in_of_incomplete"
+		}
+		want = append(want, sub)
 	}
 	held = append(held, stripetest.Subscription{ID: "over", Status: "canceled", Seats: 1, Trial: true, Ended: ended.Unix()}, stripetest.Subscription{ID: "else", Status: "active", Foreign: true})
 	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid(1, 0), Trial: true, EndedAt: ended, Over: true},

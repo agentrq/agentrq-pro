@@ -232,7 +232,7 @@ func TestReadings(t *testing.T) {
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
-		read.PlanID, read.PriceID, read.UnknownPrice = 2, "price_1", true
+		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
 		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, now, 77, &now, &now, &now
 		older := rows[1]
 		older.Status = model.StatusActive
@@ -244,7 +244,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})

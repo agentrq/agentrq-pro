@@ -64,12 +64,23 @@ type Subscription struct {
 	// PayableUntil is until when the last checkout made can be paid: Stripe is
 	// asked again right after. Zero for none.
 	PayableUntil time.Time
+	// CheckoutPlanID is the plan that checkout is for, until Stripe was asked
+	// after it: somebody may have paid that nobody here knows of. PlanNone from
+	// then on.
+	CheckoutPlanID int16
+	// Unfinished is a subscription to a plan of ours whose first payment did
+	// not go through and still can. It is not stored.
+	Unfinished Unfinished
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is
 	// told by it.
 	Readings int64
 }
+
+// Unfinished is a subscription that begins once the invoice InvoiceID is paid;
+// empty for none.
+type Unfinished struct{ SubscriptionID, InvoiceID string }
 
 // Bought is one of a customer's subscriptions, as Stripe has it.
 type Bought struct {
@@ -86,6 +97,8 @@ type Bought struct {
 	PaidUntil, EndsAt time.Time
 	// Over is whether it can never run again.
 	Over bool
+	// InvoiceID is what has to be paid for it to begin; empty for any other.
+	InvoiceID string
 }
 
 // Paid is a price that is paid, and how often.
@@ -123,6 +136,10 @@ const (
 	ErrHasPlan err = "This organization already has a subscription. Reload to see it."
 	// ErrNotOffered is a plan, or a period of it, that nobody can buy now.
 	ErrNotOffered err = "This plan is not on sale any more. Reload to see the plans."
+	// ErrAmount is an order that costs something else than what was shown.
+	ErrAmount err = "The price changed meanwhile. Nothing was charged; look at it again."
+	// ErrElsewhere is one that may have paid in another Stripe account.
+	ErrElsewhere err = "It is not certain whether a payment that was begun earlier went through. Ask the admin of this server to look at it in Stripe, so that you do not pay twice."
 	// ErrNoCustomer is an organization that never bought anything.
 	ErrNoCustomer err = "There is no card and no invoice yet."
 	// ErrRefused is Stripe refusing the key, or its right to do a thing.
@@ -134,7 +151,7 @@ const (
 	// ErrChanged is a plan that somebody else saved since it was read.
 	ErrChanged err = "Changed by someone else: reload to see it. Nothing was saved."
 	// ErrInUse is a plan that cannot be deleted.
-	ErrInUse err = "Organizations have or had this plan. Take it off sale instead."
+	ErrInUse err = "Organizations have, had or are about to buy this plan. Take it off sale instead."
 	// ErrFreeStays is Free, which cannot be deleted.
 	ErrFreeStays err = "Free cannot be deleted."
 )

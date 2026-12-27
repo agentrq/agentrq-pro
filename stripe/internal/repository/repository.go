@@ -41,7 +41,8 @@ type (
 		// plan since p was read, and is whether it did.
 		SavePlan(ctx context.Context, p model.Plan) (bool, error)
 		// ListPlanCounts are how many organizations stand at one of statuses,
-		// by plan. CountOfPlan is how many have the plan id at any.
+		// by plan. CountOfPlan is how many have the plan id at any, or have a
+		// checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
 
@@ -49,9 +50,9 @@ type (
 		// their account, and ListProducts are a plan's in account.
 		CreateProducts(ctx context.Context, rows []model.Product) error
 		ListProducts(ctx context.Context, account string, planID int16) ([]model.Product, error)
-		// CreatePrice stores p, unless it is there, and ListPricesOfPlan are a
-		// plan's in account.
-		CreatePrice(ctx context.Context, p model.Price) error
+		// SavePrice stores p, or when it was offered last if it is there.
+		// ListPricesOfPlan are a plan's in account, those offered last first.
+		SavePrice(ctx context.Context, p model.Price) error
 		ListPricesOfPlan(ctx context.Context, account string, planID int16) ([]model.Price, error)
 		// ListPrices are the stored ones of ids.
 		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
@@ -171,7 +172,7 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 }
 
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
-	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ?", id).Count(&n).Error
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR checkout_plan_id = ?", id, id).Count(&n).Error
 	return n, err
 }
 
@@ -184,12 +185,12 @@ func (r *repository) ListProducts(ctx context.Context, account string, planID in
 	return out, err
 }
 
-func (r *repository) CreatePrice(ctx context.Context, p model.Price) error {
-	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p).Error
+func (r *repository) SavePrice(ctx context.Context, p model.Price) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"offered_at"})}).Create(&p).Error
 }
 
 func (r *repository) ListPricesOfPlan(ctx context.Context, account string, planID int16) (out []model.Price, err error) {
-	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("created_at, id").Find(&out).Error
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("offered_at DESC, id").Find(&out).Error
 	return out, err
 }
 
@@ -256,7 +257,7 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
-			"payable_until": s.PayableUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }

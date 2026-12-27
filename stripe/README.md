@@ -15,7 +15,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    | Variable | What it is |
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
-   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions and the Customer portal, and has to be allowed to read its own account. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions, Invoices and the Customer portal, and has to be allowed to read its own account. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
@@ -48,7 +48,7 @@ An admin makes the plans here, and the add-on makes them in Stripe, never the ot
 
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made, and who subscribed before goes on paying theirs.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
-- **A plan can be deleted** as long as no organization has it, or had it last. Take it off sale otherwise. Free cannot be deleted.
+- **A plan can be deleted** as long as no organization has it, had it last, or has Stripe's page open to buy it, which is an hour at most. Take it off sale otherwise. Free cannot be deleted.
 - **Products are in the tax category "Software as a service, business use"**, and tax comes on top of the prices, which are in US dollars.
 
 Every change is in the audit log, with what it was before.
@@ -67,6 +67,6 @@ What an organization bought is read from Stripe after each of its webhooks, and 
 
 **A key of another account than the one that is set** makes nothing and cancels nothing: the log says that they do not fit.
 
-**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
+**Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. Who had a page of a live account open just before cannot subscribe until that page was read with the first key, as they may have paid there; the log names them. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
 
 Turning the add-on off keeps what it knows, and nobody needs a plan while it is off. **Stripe goes on charging**: cancel the subscriptions there first.

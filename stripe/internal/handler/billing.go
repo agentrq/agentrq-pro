@@ -66,7 +66,7 @@ func (p Params) page(c fiber.Ctx, open func(context.Context, entity.Buyer) (stri
 // refusals are what a person is told, with its status.
 var refusals = map[error]int{
 	entity.ErrNotAdmin: http.StatusForbidden, entity.ErrUndecided: http.StatusConflict, entity.ErrHasPlan: http.StatusConflict,
-	entity.ErrNotOffered: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
+	entity.ErrNotOffered: http.StatusConflict, entity.ErrAmount: http.StatusConflict, entity.ErrElsewhere: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
 }
 
 func notBought(c fiber.Ctx, err error) error {

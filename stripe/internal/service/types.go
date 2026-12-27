@@ -37,6 +37,8 @@ type Subscription struct {
 	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
 	// when it ends because somebody cancelled it; zero for never.
 	PaidUntil, EndsAt time.Time
+	// InvoiceID is what has to be paid for one to begin; "" for any other.
+	InvoiceID string
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that

@@ -35,7 +35,11 @@
 - **A deleted plan is archived in Stripe after it is deleted here**, never
   before: a plan that stays would be on sale here and off sale there.
 - **A price in the table is never changed**: a new amount is a new row, as who
-  bought at the old one is recognized by it.
+  bought at the old one is recognized by it. Of two for the same the one offered
+  last (`offered_at`) is sold.
+- **A save asks Stripe for every price of the plan, and compares it** (`fits`):
+  a lookup key can be moved to another price in the dashboard, and an archived
+  price keeps it. Do not trust the key, or our row, for what is charged.
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
@@ -55,6 +59,17 @@
   Whatever fails before that needs no undoing: nobody knows the address.
   That the person is still an admin is asked last of all: a deleted account's
   row stays until `endGone` was there, so the row alone does not tell.
+- **A plan is sold for what the page showed alone** (`ErrAmount`): the order
+  says for how many people, the price of one and the days of the trial.
+- **Of two pages made in the same second the greater id is the newer one**
+  (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
+  two servers could each give out a page.
+- **`checkout_plan_id` stays until Stripe was read after the page was over**:
+  until then somebody may have paid that no row tells of. So its plan is not
+  deleted, and a customer of another live account is not replaced.
+- **An unfinished subscription is ended by voiding its invoice, not by
+  cancelling it**: Stripe refuses that once it is paid, and cancels one that
+  was paid this second.
 - **`endGone` goes on after the last one that failed**: beginning anew each
   time, two that always fail would keep all others paying.
 - **No reading is moved past the end of a page that can be paid**
