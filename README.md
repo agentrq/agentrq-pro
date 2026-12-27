@@ -202,8 +202,11 @@ licensed edition, agentrq's, and the agentrq commit, as
 ## License
 
 Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md):
-free for any noncommercial purpose. For commercial use, email
-hi@agentrq.com with the subject "Commercial License for <add-on> Add-on".
+free for any noncommercial purpose, and paid per user for commercial use. A
+server needs a license key either way: email
+[license@agentrq.com](mailto:license@agentrq.com) with the host name your
+server runs on, such as `agentrq.example.com`, and say whether the use is
+personal or commercial.
 
 AgentRQ itself, in `agentrq/`, stays under its own license.
 

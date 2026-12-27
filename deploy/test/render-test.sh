@@ -635,7 +635,7 @@ stops() {
 	rm -rf "$T/before"
 	cp -a "$dir" "$T/before"
 	refuses "$name" "$pat" "$SETUP" --render "$dir" --yes "$@"
-	check "$name: nothing changed" diff -r "$T/before" "$dir"
+	check "$name: nothing changed" diff -r -x rekey.lock "$T/before" "$dir"
 }
 K=0123456789abcdef0123456789abcdef
 printf 'JWT_SECRET=a-jwt-secret-of-more-than-32-characters\nWORKSPACE_TOKEN_KEY=%s\n' "$K" >"$T/k.env"
@@ -809,6 +809,826 @@ echo PROMOTED=yes >>"$S/deploy/setup.env"
 root2=$(kv "$S/deploy/pro.env" AGENTRQ_AUTH_ROOT_ACCESS_TOKEN)
 check "promoted, a blank root token: one made" test "${#root2}" = 40
 
+# ---- the encryption key changed (ctl.sh rekey)
+#
+# With a docker that stands in for the server: its database is a file holding
+# the key that everything in it is under, and its container gets pro.env at
+# "up". The same stand-in counts the commands that change something, to kill
+# ctl.sh before any of them (KILL_AT) or give it a full disk (FULL_AT).
+F=$T/fake
+mkdir -p "$F/bin"
+cat >"$F/bin/stand-in" <<'STUB'
+#!/usr/bin/env bash
+name=${0##*/}
+if [ -n "${KILL_AT:-}" ]; then
+	n=$(($(cat "$FAKE/steps" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$FAKE/steps"
+	[ "$n" != "$KILL_AT" ] || kill -9 0
+fi
+if [ "$name" = mktemp ] && [ -n "${FULL_AT:-}" ] && [ "$1" != -d ]; then
+	n=$(($(cat "$FAKE/temps" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$FAKE/temps"
+	if [ "$n" = "$FULL_AT" ]; then
+		full=${1/XXXXXX/nospce}
+		ln -s /dev/full "$full" && echo "$full"
+		exit
+	fi
+fi
+if [ "$name" != docker ]; then
+	PATH=${PATH#*:}
+	exec "$name" "$@"
+fi
+echo "$*" >>"$FAKE/argv"
+current() { sed -n "s/^$1=//p" "$FAKE/env" | tail -n1; }
+# The server as its container was made: it starts if it reads its database.
+starts() {
+	[ -e "$FAKE/env" ] && [ ! -e "$FAKE/broken" ] || return 1
+	local a b db
+	a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
+	[ -z "$a" ] || [ -z "$b" ] || [ "$a" = "$b" ] || return 1
+	for db in "$(cat "$FAKE/db")" "$(cat "$FAKE/settings2" 2>/dev/null || true)"; do
+		[ -z "$db" ] || [ "$db" = "${a:-$b}" ] || [ "$db" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] || return 1
+	done
+}
+# counts KEY OTHER: what rekey --check says of the database with these two.
+# Its settings are under one key, in the file db; settings2 and hooks, when
+# there, hold the key of 3 more settings and of 100 hook values, as a backup
+# made while a change was unfinished has.
+counts() {
+	local db cur=0 oth=0 none=5 bad k hcur=0 hoth=0
+	db=$(cat "$FAKE/db") bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
+	if [ "$db" = "$1" ]; then
+		cur=5 none=0
+	elif [ "$db" = "$2" ]; then
+		oth=5 none=0
+	fi
+	if [ -e "$FAKE/settings2" ]; then
+		k=$(cat "$FAKE/settings2")
+		if [ "$k" = "$1" ]; then cur=$((cur + 3)); elif [ "$k" = "$2" ]; then oth=$((oth + 3)); else none=$((none + 3)); fi
+	fi
+	if [ -e "$FAKE/hooks" ]; then
+		k=$(cat "$FAKE/hooks")
+		if [ "$k" = "$1" ]; then hcur=100; elif [ "$k" = "$2" ]; then hoth=100; else bad=$((bad + 100)); fi
+	fi
+	printf 'Table                Current key  Other key  Neither key\n'
+	printf '_app_configurations  %s            %s          %s\n' "$cur" "$oth" "$none"
+	printf 'hook_registrations   %s            %s          %s\n' "$hcur" "$hoth" "$bad"
+	printf 'Nothing is left under the other key.\n'
+}
+case $1 in
+create)
+	# Its name is taken until it is removed.
+	[ ! -e "$FAKE/probe" ] || exit 1
+	: >"$FAKE/probe"
+	if [ -e "$FAKE/old-image" ]; then
+		echo older
+	else
+		echo newer
+	fi
+	;;
+cp) case $2 in older:*) echo 'an older agentrq' ;; *) echo 'rekey takes --check and --skip-unreadable alone' ;; esac ;;
+rm) /bin/rm -f "$FAKE/probe" ;;
+inspect) case $3 in *.Image*) echo sha256:running ;; *) cat "$FAKE/env" ;; esac ;;
+image) if [ -e "$FAKE/newer-pulled" ]; then echo sha256:newer; else echo sha256:running; fi ;;
+compose)
+	dir=$3
+	shift 3
+	case $1 in
+	up)
+		cp "$dir/pro.env" "$FAKE/env"
+		# Every service, not the app alone.
+		[ "${3:-}" != --remove-orphans ] || : >"$FAKE/all-up"
+		[ ! -e "$FAKE/break-next" ] || touch "$FAKE/broken"
+		;;
+	ps) [ "${2:-}" != -q ] || [ ! -e "$FAKE/env" ] || echo fake-app ;;
+	run)
+		# A container of its own, made from pro.env as it is now.
+		[ "$*" = 'run --rm -T -e AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY --entrypoint /agentrq app rekey --check' ] || exit 9
+		counts "$(sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_KEY=//p' "$dir/pro.env")" "${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY-unset}"
+		;;
+	exec)
+		shift 3
+		# A follower's database, for promote.
+		case "$*" in pg_isready*) exit 0 ;; psql*) echo t && exit 0 ;; esac
+		starts || exit 1
+		[ "$1" != /agentrq-rp ] || exit 0
+		[ "$2" = rekey ] || exit 9
+		a=$(current AGENTRQ_SECRETS_ENCRYPTION_KEY) b=$(current AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
+		key=${a:-$b} bad=$(cat "$FAKE/unreadable" 2>/dev/null || echo 0)
+		if [ "${3:-}" = --check ]; then
+			counts "$key" "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)"
+		else
+			[ -n "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ] && [ ! -e "$FAKE/rekey-fails" ] || exit 1
+			[ "$bad" = 0 ] || [ "${3:-}" = --skip-unreadable ] || exit 1
+			if [ -e "$FAKE/hooks" ]; then
+				h=$(cat "$FAKE/hooks")
+				if [ "$h" = "$key" ] || [ "$h" = "$(current AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)" ]; then
+					printf '%s\n' "$key" >"$FAKE/hooks"
+				else
+					[ "${3:-}" = --skip-unreadable ] || exit 1
+				fi
+			fi
+			[ ! -e "$FAKE/settings2" ] || printf '%s\n' "$key" >"$FAKE/settings2"
+			printf '%s\n' "$key" >"$FAKE/db"
+			# An editor's hand on secrets.env, while this runs.
+			[ ! -e "$FAKE/edit-during" ] || sed -i "s/^AGENTRQ_SECRETS_ENCRYPTION_KEY=.*/AGENTRQ_SECRETS_ENCRYPTION_KEY=$(cat "$FAKE/edit-during")/" "$dir/secrets.env"
+		fi
+		;;
+	esac
+	;;
+esac
+STUB
+chmod +x "$F/bin/stand-in"
+for c in docker mv rm sync mktemp; do ln -s stand-in "$F/bin/$c"; done
+
+# fresh NAME [FROM]: a copy of server FROM ($T/kept) as $R, running, its
+# database under its key.
+fresh() {
+	R=$T/rekey-$1 D=$T/rekey-$1/deploy FAKE=$T/rekey-$1/fake
+	cp -a "${2:-$T/kept}" "$R"
+	mkdir -p "$FAKE"
+	cp "$D/pro.env" "$FAKE/env"
+	printf '%s\n' "$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY || kv "$D/secrets.env" WORKSPACE_TOKEN_KEY)" >"$FAKE/db"
+}
+# ctl ARGS: $D's ctl.sh with the stand-ins, in a session of its own for the
+# kill to end. Its output is added to $FAKE/log.
+ctl() {
+	rm -f "$FAKE/steps" "$FAKE/temps"
+	# The braces take bash's own word about a killed command.
+	{ FAKE=$FAKE REKEY_WAIT=2 PATH=$F/bin:$PATH setsid -w "$D/ctl.sh" "$@" >>"$FAKE/log" 2>&1; } 2>/dev/null
+}
+# envfile FILE: its key, under any name, and the second one.
+file_key() { sed -n 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY\|WORKSPACE_TOKEN_KEY\)=//p' "$1" | sort -u; }
+file_other() { sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=//p' "$1"; }
+# readable: a server made from pro.env now, or from secrets.env by setup.sh,
+# has one key and reads the database.
+readable() {
+	local db f
+	db=$(cat "$FAKE/db")
+	for f in "$D/pro.env" "$D/secrets.env"; do
+		[ "$(file_key "$f" | grep -c .)" = 1 ] || return 1
+		[ "$db" = "$(file_key "$f")" ] || [ "$db" = "$(file_other "$f")" ] || return 1
+	done
+}
+# changed FIRST: the change of the key FIRST is finished, and FIRST is kept.
+changed() {
+	local new
+	new=$(cat "$FAKE/db")
+	[ "$new" != "$1" ] && [ "${#new}" = 32 ] &&
+		[ "$(file_key "$D/pro.env")" = "$new" ] && [ "$(file_key "$D/secrets.env")" = "$new" ] &&
+		both_names "$D" "$new" &&
+		[ -z "$(file_other "$D/pro.env")$(file_other "$D/secrets.env")" ] &&
+		[ ! -e "$D/rekey.state" ] && ! compgen -G "$D/*.tmp.*" >/dev/null &&
+		[ "$(file_key "$D/old-keys.env")" = "$1" ] && mode "$D/old-keys.env" 600 &&
+		mode "$D/secrets.env" 600 && mode "$D/pro.env" 600 &&
+		[ "$(file_key "$FAKE/env")" = "$new" ] && [ -z "$(file_other "$FAKE/env")" ] &&
+		[ ! -e "$FAKE/probe" ]
+}
+# silent: neither what ctl.sh said nor what it ran has a key in it.
+silent() {
+	local k
+	for k in "$1" "$(cat "$FAKE/db")"; do
+		! grep -qF -- "$k" "$FAKE/log" "$FAKE/argv" || return 1
+	done
+}
+first=$(kv "$T/kept/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+
+fresh plain
+ctl rekey || fail "rekey: it failed: $(cat "$FAKE/log")"
+check "rekey: the key is changed, the old one kept" changed "$first"
+check "rekey: no key in its output or a command line" silent "$first"
+check "rekey: says where the old key is" has "$FAKE/log" "opens only with the key before, kept in $D/old-keys.env"
+check "rekey: compose gives the app the new one" app_keys "$D" "$(cat "$FAKE/db")"
+check "rekey: compose reads it" compose_ok "$D"
+second=$(cat "$FAKE/db")
+ctl rekey || fail "rekey: a second change failed: $(cat "$FAKE/log")"
+check "rekey: a second change keeps both earlier keys" test "$(file_key "$D/old-keys.env" | grep -c .)" = 2
+check "rekey: the second key is another" test "$(cat "$FAKE/db")" != "$second"
+
+# Killed before each command that changes something, and with the disk full at
+# each file written: nothing is unreadable, and running it again finishes it.
+# interrupted HOW N: everything after stopping it at place N. 2: it has no
+# such place; 3: it stops by itself, so there is no more to try.
+interrupted() {
+	local at=steps
+	fresh "$1-$2"
+	if [ "$1" = killed ]; then
+		! KILL_AT=$2 ctl rekey || return 2
+	else
+		at=temps
+		! FULL_AT=$2 ctl rekey || return 2
+	fi
+	[ "$(cat "$FAKE/$at" 2>/dev/null || echo 0)" -ge "$2" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
+	readable || { echo "unreadable after the stop"; return 1; }
+	# setup.sh run there keeps it readable: once for each way the two files
+	# can stand.
+	local here=$R sig
+	sig=$(cat "$D/pro.env" "$D/secrets.env" | sed -n "s/^\([A-Z_]*KEY\)=$first\$/\1 old/p; t; s/^\([A-Z_]*\(ENCRYPTION\|TOKEN\)[A-Z_]*KEY\)=.*/\1 new/p" | tr '\n' ,)
+	if ! grep -qxF "$sig" "$T/rekey-setups" 2>/dev/null; then
+		cp -a "$R" "$R.setup"
+		D=$here.setup/deploy
+		"$SETUP" --render "$here.setup" --yes </dev/null >"$here.setup/setup.log" 2>&1 || { cat "$here.setup/setup.log"; return 1; }
+		readable || { echo "unreadable after setup.sh"; return 1; }
+		echo "$sig" >>"$T/rekey-setups"
+	fi
+	D=$here/deploy
+	ctl rekey || { cat "$FAKE/log"; return 1; }
+	changed "$first" || { echo "not finished"; return 1; }
+	silent "$first" || { echo "a key shown"; return 1; }
+}
+for how in killed full; do
+	n=1 bad=""
+	while :; do
+		rc=0
+		why=$(interrupted "$how" "$n" 2>&1) || rc=$?
+		[ "$rc" != 2 ] || break
+		[ "$rc" = 0 ] || bad+=" $n ($why)"
+		[ "$rc" != 3 ] || break
+		rm -rf "$T/rekey-$how-$n" "$T/rekey-$how-$n.setup"
+		n=$((n + 1))
+	done
+	check "rekey, $how at each of $((n - 1)) places: read by all and finished by a second run$bad" test -z "$bad" -a "$n" -gt 5
+done
+
+# A key put in pro.env by another hand while a change is unfinished stays.
+for at in rekey-fails break-next; do
+	fresh "other-$at"
+	touch "$FAKE/$at"
+	ctl rekey || true
+	rm -f "$FAKE/broken" "$FAKE/break-next" "$FAKE/rekey-fails"
+	sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/pro.env"
+	if ctl rekey; then fail "rekey, another key in pro.env ($at): it did not refuse"; fi
+	check "rekey, another key in pro.env ($at): refused, and left" bash -c "grep -q 'neither the old nor the new one' '$FAKE/log' && grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$other' '$D/pro.env'"
+done
+
+# A server that does not start with its new keys, and a rekey that fails:
+# both keys stay, and a second run finishes.
+for why in break-next rekey-fails; do
+	fresh "$why"
+	touch "$FAKE/$why"
+	if ctl rekey; then fail "rekey, $why: it did not stop"; fi
+	check "rekey, $why: everything still read" readable
+	rm -f "$FAKE/broken" "$FAKE/break-next" "$FAKE/rekey-fails"
+	ctl rekey || fail "rekey, $why: a second run failed: $(cat "$FAKE/log")"
+	check "rekey, $why: finished by a second run" changed "$first"
+done
+
+# What it refuses before changing anything.
+untouched() { cmp "$D/pro.env" "$T/kept/deploy/pro.env" && cmp "$D/secrets.env" "$T/kept/deploy/secrets.env" && [ ! -e "$D/rekey.state" ] && ! grep -q '/agentrq rekey$\|up -d' "$FAKE/argv"; }
+not_begun() { # not_begun NAME PATTERN [ARGS]
+	local name=$1 pat=$2
+	shift 2
+	if ctl rekey "$@"; then fail "rekey, $name: it did not refuse"; return; fi
+	check "rekey, $name: refused" has "$FAKE/log" "$pat"
+	check "rekey, $name: nothing changed" untouched
+}
+fresh old-image
+touch "$FAKE/old-image"
+not_begun "an image without it" "needs agentrq-pro v0.7.0 or later"
+check "rekey, an image without it: never asked to run it" hasnt "$FAKE/argv" 'exec'
+# Another image pulled, the server still on the one before: whatever it can do,
+# rekey asks nothing of it and moves it to no other.
+fresh newer-pulled
+touch "$FAKE/newer-pulled"
+not_begun "a server not on the image in .env" "restart it on that one"
+check "rekey, a server not on the image in .env: never asked to run it" hasnt "$FAKE/argv" '/agentrq rekey'
+# What setup.sh asks on a standby before it gives a code.
+fresh can
+check "can-rekey: the image in .env" ctl can-rekey
+touch "$FAKE/old-image"
+if ctl can-rekey; then fail "can-rekey: yes for an older image"; else pass "can-rekey: no for an older image"; fi
+fresh down
+touch "$FAKE/broken"
+not_begun "a server that does not answer" "does not answer now"
+fresh stale
+sed -i "s/^\(AGENTRQ_[A-Z_]*_KEY\)=.*/\1=$other/" "$FAKE/env"
+printf '%s\n' "$other" >"$FAKE/db"
+not_begun "a server with another key than pro.env" "does not have the key that is in pro.env"
+fresh unreadable
+echo 2 >"$FAKE/unreadable"
+not_begun "values no key opens" "2 stored values cannot be read"
+ctl rekey --skip-unreadable || fail "rekey --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --skip-unreadable: the rest changed" changed "$first"
+# A change stopped before it reached the server is not finished by way of an
+# upgrade either.
+fresh resumed-upgrade "$T/kept"
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+touch "$FAKE/newer-pulled"
+if ctl rekey; then fail "rekey resumed, a server not on the image in .env: it did not refuse"; fi
+check "rekey resumed, a server not on the image in .env: refused" has "$FAKE/log" "restart it on that one"
+rm "$FAKE/newer-pulled"
+ctl rekey || fail "rekey resumed on its image failed: $(cat "$FAKE/log")"
+check "rekey resumed on its image: finished" changed "$first"
+# The helper in the AWS guide fails when its task did, or when there was none:
+# the old key comes off the server on its word.
+sed -n '/^rekey_task() {$/,/^}$/p' "$HERE/aws/README.md" >"$T/rekey_task.sh"
+# No comment on a line of it: zsh, pasted into, takes one for more arguments.
+check "AWS guide: the helper pastes into zsh too" hasnt "$T/rekey_task.sh" '[[:space:]]#'
+# aws_task CODE FAILS: one call that goes well, then one whose task ends with
+# CODE, or whose aws subcommand FAILS.
+aws_task() {
+	# shellcheck disable=SC2016
+	bash -c 'aws() { case $2 in run-task) echo arn:task/abc ;; describe-tasks) [ "$2" = "$fails_at" ] || echo "$code_is" ;; esac; [ "$2" != "$fails_at" ]; }
+		. "$0"; code_is=0 fails_at=; rekey_task x >/dev/null || exit 9
+		code_is=$1 fails_at=$2; rekey_task x >/dev/null; [ $? = 0 ]' "$T/rekey_task.sh" "$1" "$2"
+}
+check "AWS guide: a task that ended well" aws_task 0 ""
+for at in "1 " "0 run-task" "0 wait" "0 describe-tasks"; do
+	rc=0
+	aws_task "${at% *}" "${at#* }" || rc=$?
+	check "AWS guide: exit code ${at% *}, ${at#* }: the helper fails" test "$rc" = 1
+done
+# A task still running after the waiter gave up: its log is shown.
+# shellcheck disable=SC2016 # expanded by the bash it is given to
+check "AWS guide: the log is shown when the wait gives up" bash -c 'aws() { case $1-$2 in ecs-run-task) echo arn:task/abc ;; ecs-wait) return 255 ;; logs-tail) echo THE-LOG ;; esac; }
+	. "$0"; out=$(rekey_task x); [ $? = 1 ] && grep -q THE-LOG <<<"$out"' "$T/rekey_task.sh"
+# Before the new key is made: the copy is of the key in use. A key_changes not
+# raised keeps an older copy, and the guide's step 4 would then change nothing.
+for f in digest same_key; do sed -n "/^$f() {\$/,/^}\$/p" "$HERE/aws/README.md"; done >"$T/same_key.sh"
+# aws_same KEY EARLIER [FAILS]: same_key with those in the two secrets.
+aws_same() {
+	# Names same_key does not use: bash shows a caller's locals to the stub.
+	bash -c 'aws() { [ "$4" != "$fails" ] || return 254; case $4 in key) echo "$in_key" ;; *) echo "$in_copy" ;; esac; }
+		. "$0"; in_key=$1 in_copy=$2 fails=${3:-none} key=key earlier=earlier; same_key' "$T/same_key.sh" "$@"
+}
+check "AWS guide: a copy of the key in use" aws_same one one
+for at in "one two" "one one key" "one one earlier"; do
+	rc=0
+	# shellcheck disable=SC2086
+	aws_same $at || rc=$?
+	check "AWS guide: $at: not the key in use" test "$rc" != 0
+done
+check "AWS guide: step 3 asks for it" grep -q 'same_key && echo "the copy is of the key in use"' "$HERE/aws/README.md"
+# --skip-unreadable stays with a change that stopped.
+fresh skip-kept
+echo 2 >"$FAKE/unreadable"
+touch "$FAKE/rekey-fails"
+ctl rekey --skip-unreadable || true
+rm "$FAKE/rekey-fails"
+ctl rekey || fail "rekey resumed without --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --skip-unreadable, resumed without it: finished" changed "$first"
+# And one given only on the second run too.
+fresh skip-later
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --skip-unreadable || fail "rekey resumed with --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey resumed with --skip-unreadable: finished" changed "$first"
+fresh disagree
+sed -i "s/^\(AGENTRQ_[A-Z_]*_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
+if ctl rekey; then fail "rekey, two files with two keys: it did not refuse"; fi
+check "rekey, two files with two keys: refused" has "$FAKE/log" "do not have the same encryption key"
+fresh locked
+one_at_a_time() (
+	flock -n 9 || exit 1
+	echo 'agentrq-rp-pro rekey (process 1)' >"$D/rekey.lock"
+	! ctl rekey && has "$FAKE/log" "rekey (process 1) is working on this server's files"
+) 9>>"$D/rekey.lock"
+check "rekey: one at a time" one_at_a_time
+# The lock goes with its process, whatever the file still says.
+ctl rekey || fail "rekey after a lock left behind failed: $(cat "$FAKE/log")"
+check "rekey: a lock left behind does not block" changed "$first"
+fresh bad-option
+not_begun "an unknown option" "rekey takes --skip-unreadable" --force
+
+# A server from before the key's new name, its files as that kit wrote them.
+fresh older-names
+as_older_kit "$D"
+cp "$D/pro.env" "$FAKE/env"
+ctl rekey || fail "rekey on an older kit's files failed: $(cat "$FAKE/log")"
+check "rekey on an older kit's files: changed, under both names" changed "$first"
+
+# Unfinished, status says so.
+fresh reminder
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+ctl status || true
+check "status: an unfinished change" has "$FAKE/log" "change of the encryption key is not finished"
+for cmd in up update; do
+	: >"$FAKE/log"
+	ctl "$cmd" || fail "$cmd during a change failed: $(cat "$FAKE/log")"
+	check "$cmd: an unfinished change" has "$FAKE/log" "change of the encryption key is not finished"
+done
+# Resumed on an image that cannot change a key, it says what to get.
+touch "$FAKE/old-image"
+if ctl rekey; then fail "rekey resumed on an older image: it did not refuse"; fi
+check "rekey resumed on an older image: refused" has "$FAKE/log" "go to agentrq-pro v0.7.0 or later"
+rm "$FAKE/old-image"
+echo garbage >"$D/rekey.state"
+if ctl rekey; then fail "rekey, a damaged state file: it did not refuse"; fi
+check "rekey, a damaged state file: says where the keys are" has "$FAKE/log" "is damaged. The keys are in secrets.env"
+# As root every folder can be written.
+if [ "$(id -u)" != 0 ]; then
+	fresh not-root
+	chmod a-w "$D"
+	if ctl rekey; then fail "rekey without the right to write: it did not refuse"; fi
+	check "rekey without the right to write: says to use sudo" has "$FAKE/log" "run it as root"
+	chmod u+w "$D"
+fi
+
+# ---- setup.sh and rekey take turns: the one to write last would otherwise put
+# back the key the other replaced, and leave the new one nowhere.
+# setup_here: setup.sh again on $R.
+setup_here() { "$SETUP" --render "$R" --yes </dev/null >"$R/setup.log" 2>&1; }
+same_files() { cmp "$D/pro.env" "$T/kept/deploy/pro.env" && cmp "$D/secrets.env" "$T/kept/deploy/secrets.env"; }
+fresh setup-waits
+setup_waits() (
+	flock -n 9 || exit 1
+	echo 'agentrq-rp-pro rekey (process 1)' >"$D/rekey.lock"
+	! setup_here && has "$R/setup.log" "rekey (process 1) is working on this server's files" && same_files
+) 9>>"$D/rekey.lock"
+check "setup.sh: waits for a rekey, and changes nothing" setup_waits
+check "setup.sh: runs once the rekey has ended" setup_here
+# A server whose volume is closed has no file to see until setup.sh opens it,
+# which --render never does: seen before that, every key would be "new".
+# shellcheck disable=SC2016 # awk's, on setup.sh's text
+check "setup.sh: looks at the keys only once the volume is open" \
+	awk '/"\$VOLUME_BIN" open/ && !opened {opened = NR} /^seen=\$\(keys_now\)$/ {seen = NR} END {exit !(opened && seen > opened)}' "$SETUP"
+# mkdir_does NAME SCRIPT: setup.sh on a copy, with SCRIPT run just before it
+# writes the first file, after all it read and asked.
+mkdir_does() {
+	fresh "$1"
+	mkdir -p "$R/bin"
+	# shellcheck disable=SC2016 # the stub's, expanded there
+	printf '#!/bin/sh\nD=%s R=%s\ncase "$*" in *"-p $D $D/pg"*)\n%s\n;; esac\nPATH=${PATH#*:} exec mkdir "$@"\n' "$D" "$R" "$2" >"$R/bin/mkdir"
+	chmod +x "$R/bin/mkdir"
+	PATH=$R/bin:$PATH setup_here
+}
+# shellcheck disable=SC2016 # the stub's, expanded there
+mkdir_does setup-holds 'flock -n "$D/rekey.lock" true || touch "$R/held"' || fail "setup-holds: setup.sh failed: $(cat "$R/setup.log")"
+check "setup.sh: holds the lock while it runs" test -e "$R/held"
+# Without a lock, as an older kit's rekey or an editor has none.
+if mkdir_does setup-changed "sed -i 's/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\\1=$other/' \"\$D/secrets.env\""; then
+	fail "setup.sh: it wrote over a secrets.env changed while it ran"
+fi
+check "setup.sh: secrets.env changed while it ran, refused" has "$R/setup.log" "changed while this ran"
+check "setup.sh: and left as it was changed" bash -c "[ \"\$(sed -n 's/^AGENTRQ_SECRETS_ENCRYPTION_KEY=//p' '$D/secrets.env')\" = '$other' ] && cmp '$D/pro.env' '$T/kept/deploy/pro.env'"
+# A change stopped between its two files, and an imported key that is neither
+# of its two: only secrets.env says which pro.env may give up.
+fresh half-import
+sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
+echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$first" >>"$D/secrets.env"
+printf 'JWT_SECRET=%s\nAGENTRQ_SECRETS_ENCRYPTION_KEY=%s\n' "$(kv "$D/secrets.env" JWT_SECRET)" abcdefabcdefabcdefabcdefabcdefab >"$R/import.env"
+if "$SETUP" --render "$R" --yes --import-secrets "$R/import.env" </dev/null >"$R/setup.log" 2>&1; then
+	fail "setup.sh: it took an imported key during a change"
+fi
+check "setup.sh: an imported key during a change, refused" has "$R/setup.log" "is not the one this server runs with"
+check "setup.sh: and pro.env left" cmp "$D/pro.env" "$T/kept/deploy/pro.env"
+# A key put in secrets.env by hand, between two runs or during one, stays.
+fresh hand-between
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+sed -i "s/^AGENTRQ_SECRETS_ENCRYPTION_KEY=.*/AGENTRQ_SECRETS_ENCRYPTION_KEY=$other/" "$D/secrets.env"
+if ctl rekey; then fail "rekey, another key in secrets.env: it did not refuse"; fi
+check "rekey, another key in secrets.env: refused" has "$FAKE/log" "secrets.env has a key that is neither the old nor the new one"
+check "rekey, another key in secrets.env: left there" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$other" "$D/secrets.env"
+fresh hand-during
+echo "$other" >"$FAKE/edit-during"
+if ctl rekey; then fail "rekey, secrets.env edited while it ran: it did not stop"; fi
+check "rekey, secrets.env edited while it ran: stopped" has "$FAKE/log" "secrets.env has a key that is neither the old nor the new one"
+check "rekey, secrets.env edited while it ran: left there" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$other" "$D/secrets.env"
+check "rekey: says to run no other release's setup.sh meanwhile" has "$FAKE/log" "run no other release's setup.sh"
+fresh full-says
+FULL_AT=2 ctl rekey || true
+check "rekey, a full disk: says to run it again" has "$FAKE/log" "Put that right, and run the command again"
+
+# ---- the key changed on a leader with a standby
+lead=$T/rekey-lead
+"$SETUP" --render "$lead" "${common[@]}" --follower-addr 10.0.0.32 --addr 10.0.0.31 </dev/null >/dev/null 2>&1 || fail "rekey-lead: setup.sh failed"
+fresh leader "$lead"
+ld=$D lf=$FAKE
+first=$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+# bundle_to STANDBY: a bundle of the leader's, joined there.
+bundle_to() {
+	FAKE=$lf PATH=$F/bin:$PATH "$ld/ctl.sh" follower-bundle 2>/dev/null >"$T/rekey.bundle" &&
+		"$SETUP" --render "$1" --yes --join-bundle-file "$T/rekey.bundle" --addr 10.0.0.32 </dev/null >"$1.log" 2>&1
+}
+sb=$T/rekey-standby
+bundle_to "$sb" || fail "rekey-standby: setup.sh failed"
+cp -a "$sb" "$T/standby-before"
+cp "$T/rekey.bundle" "$T/bundle.before"
+stopped=0
+ctl rekey || stopped=$?
+check "rekey with a standby: stops first" test "$stopped" = 3
+check "rekey with a standby: says what to do there" has "$FAKE/log" 'join-bundle-file /dev/shm/bundle'
+check "rekey with a standby: the server unchanged" bash -c "cmp '$D/pro.env' '$lead/deploy/pro.env' && cmp '$D/secrets.env' '$lead/deploy/secrets.env'"
+ctl rekey || true
+check "rekey with a standby: not finished without it" test "$(cat "$FAKE/db")" = "$first"
+bundle_to "$sb" || fail "rekey-standby: the change's bundle failed"
+next=$(sed -n 's/^NEW=//p' "$ld/rekey.state")
+check "rekey, the standby: the new key, and the old one beside it" bash -c "[ '$(file_key "$sb/deploy/pro.env")' = '$next' ] && [ '$(file_other "$sb/deploy/pro.env")' = '$first' ] && [ '$(file_key "$sb/deploy/secrets.env")' = '$next' ]"
+code=$(sed -n 's/.*--standby-ready \([0-9a-f]\{8\}\)$/\1/p' "$sb.log")
+check "rekey, the standby: a code to take back" test "${#code}" = 8
+check "rekey, the standby: no key printed" bash -c "! grep -qF -e '$next' -e '$first' '$sb.log'"
+if ctl rekey --standby-ready 00000000; then fail "rekey: a wrong code taken"; fi
+check "rekey: a wrong code refused" has "$FAKE/log" 'is not the code of this change'
+ctl rekey --standby-ready "$code" || fail "rekey --standby-ready failed: $(cat "$FAKE/log")"
+check "rekey with a standby: changed" changed "$first"
+# The same line from the shell's history, once the change is done.
+if ctl rekey --standby-ready "$code"; then fail "rekey --standby-ready with no change under way: it did not refuse"; fi
+check "rekey --standby-ready again: refused" has "$FAKE/log" "no change of the key is under way"
+check "rekey --standby-ready again: no other change begun" changed "$first"
+# A standby given a bundle from before the change keeps the newer key on disk:
+# its database may be under it already.
+stale=$T/rekey-oldbundle
+cp -a "$sb" "$stale"
+FAKE=$T/rekey-leader/fake
+"$SETUP" --render "$stale" --yes --join-bundle-file "$T/bundle.before" --addr 10.0.0.32 </dev/null >"$stale.log" 2>&1 || fail "a bundle from before the change: setup.sh failed: $(cat "$stale.log")"
+check "a standby given an older bundle: the newer key is kept" bash -c "grep -qx 'AGENTRQ_SECRETS_ENCRYPTION_KEY=$next' '$stale/deploy/old-keys.env' && grep -q 'kept in' '$stale.log'"
+check "a standby given an older bundle: for its owner alone" mode "$stale/deploy/old-keys.env" 600
+# With unreadable values, the flag of the first run holds after the standby's
+# code.
+fresh skip-standby "$lead"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --skip-unreadable || true
+code=$(printf '%s' "$(sed -n 's/^NEW=//p' "$D/rekey.state")" | sha256sum | cut -c1-8)
+ctl rekey --standby-ready "$code" || fail "rekey --standby-ready after --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --skip-unreadable with a standby: finished" changed "$(kv "$lead/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)"
+# promote and follower-bundle take their turn too.
+fresh promote-waits "$sb"
+promote_waits() (
+	flock -n 9 || exit 1
+	echo 'setup.sh (process 1)' >"$D/rekey.lock"
+	! ctl promote && has "$FAKE/log" "setup.sh (process 1) is working" && ! grep -q PROMOTED=yes "$D/setup.env"
+) 9>>"$D/rekey.lock"
+check "promote: waits for setup.sh, and changes nothing" promote_waits
+fresh bundle-waits "$lead"
+bundle_waits() (
+	flock -n 9 || exit 1
+	echo 'setup.sh (process 1)' >"$D/rekey.lock"
+	! ctl follower-bundle && has "$FAKE/log" "setup.sh (process 1) is working"
+) 9>>"$D/rekey.lock"
+check "follower-bundle: waits for setup.sh" bundle_waits
+# The standby as it is now promoted: its database a copy, and the change there
+# to be finished.
+fresh promoted "$sb"
+printf '%s\n' "$first" >"$FAKE/db"
+ctl promote || fail "promote during a change failed: $(cat "$FAKE/log")"
+check "promote during a change: made the leader" bash -c "grep -qx PROMOTED=yes '$D/setup.env' && grep -qx COMPOSE_PROFILES=follower,app '$D/.env'"
+check "promote during a change: says to finish it" has "$FAKE/log" 'agentrq-rp-pro rekey finishes it'
+check "a standby promoted during a change: reads its database" readable
+ctl rekey --no-standby || fail "rekey on a promoted standby failed: $(cat "$FAKE/log")"
+check "a standby promoted during a change: rekey finishes it" bash -c "[ \"\$(cat '$FAKE/db')\" = '$next' ] && ! grep -q OTHER_KEY '$D/pro.env' '$D/secrets.env'"
+# A bundle after the change takes the old key off the standby.
+D=$ld FAKE=$lf
+bundle_to "$sb" || fail "rekey-standby: a bundle after the change failed"
+check "a bundle after the change: the old key gone from the standby" bash -c "! grep -q OTHER_KEY '$sb/deploy/pro.env' '$sb/deploy/secrets.env'"
+# A standby is changed from its leader.
+fresh on-standby "$T/standby-before"
+if ctl rekey; then fail "rekey on a standby: it did not refuse"; fi
+check "rekey on a standby: says to run it on the leader" has "$FAKE/log" "changed from the leader"
+fresh no-standby "$lead"
+ctl rekey --no-standby || fail "rekey --no-standby failed: $(cat "$FAKE/log")"
+check "rekey --no-standby: changed" changed "$first"
+check "rekey --no-standby: says what that standby needs" has "$FAKE/log" "set it up again from a new follower bundle"
+
+# ---- a database from before a change put back (ctl.sh rekey --restored)
+first=$(kv "$T/kept/deploy/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+# restore KEY: the database is now one under KEY. What ctl.sh says and runs is
+# counted from here.
+restore() {
+	printf '%s\n' "$1" >"$FAKE/db"
+	: >"$FAKE/log"
+	: >"$FAKE/argv"
+	rm -f "$FAKE/all-up"
+}
+# recovered PRESENT BACKUPS: everything is under PRESENT, which the server had
+# and keeps, and BACKUPS, the restored database's key, is still kept.
+recovered() {
+	[ "$(cat "$FAKE/db")" = "$1" ] &&
+		[ "$(file_key "$D/pro.env")" = "$1" ] && [ "$(file_key "$D/secrets.env")" = "$1" ] &&
+		both_names "$D" "$1" &&
+		[ -z "$(file_other "$D/pro.env")$(file_other "$D/secrets.env")" ] &&
+		[ ! -e "$D/rekey.state" ] && ! compgen -G "$D/*.tmp.*" >/dev/null &&
+		grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$2" "$D/old-keys.env" && mode "$D/old-keys.env" 600 &&
+		! grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$1" "$D/old-keys.env" &&
+		[ "$(file_key "$FAKE/env")" = "$1" ] && [ -z "$(file_other "$FAKE/env")" ] &&
+		[ ! -e "$FAKE/probe" ] && [ -e "$FAKE/all-up" ]
+}
+# changed_once NAME: a copy of $T/kept, its key changed once: $second.
+changed_once() {
+	fresh "$1"
+	ctl rekey || fail "$1: the change failed: $(cat "$FAKE/log")"
+	second=$(cat "$FAKE/db")
+}
+
+changed_once restored
+restore "$first"
+# The restore stops the server.
+rm "$FAKE/env"
+ctl rekey --restored || fail "rekey --restored failed: $(cat "$FAKE/log")"
+check "rekey --restored: under the key the server had, the backup's still kept" recovered "$second" "$first"
+check "rekey --restored: no key in its output or a command line" bash -c "! grep -qF -e '$first' -e '$second' '$FAKE/log' '$FAKE/argv'"
+check "rekey --restored: says the key did not change" has "$FAKE/log" "which did not change"
+check "rekey --restored: and nothing of a new one" hasnt "$FAKE/log" "with a new encryption key"
+
+# From before two changes: the key of then, not the one before the last.
+changed_once restored-twice
+ctl rekey || fail "restored-twice: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$first"
+ctl rekey --restored || fail "rekey --restored of an older backup failed: $(cat "$FAKE/log")"
+check "rekey --restored, from before two changes: recovered" recovered "$third" "$first"
+
+changed_once restored-needless
+cp "$D/pro.env" "$R/pro.before"
+restore "$second"
+ctl rekey --restored || fail "rekey --restored with nothing to do failed: $(cat "$FAKE/log")"
+check "rekey --restored, the server's key opens it: says so" has "$FAKE/log" "nothing to encrypt again"
+check "rekey --restored, the server's key opens it: nothing encrypted or written" bash -c "cmp '$D/pro.env' '$R/pro.before' && [ ! -e '$D/rekey.state' ] && ! grep -q '/agentrq rekey$' '$FAKE/argv'"
+check "rekey --restored, the server's key opens it: everything started" test -e "$FAKE/all-up"
+echo 2 >"$FAKE/unreadable"
+: >"$FAKE/log"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable with nothing to move failed: $(cat "$FAKE/log")"
+check "rekey --restored, nothing to move and damaged values: says they are left" has "$FAKE/log" "2 stored values open with no key kept here"
+
+fresh restored-no-key
+restore "$other"
+if ctl rekey --restored; then fail "rekey --restored with no key that opens it: it did not refuse"; fi
+check "rekey --restored, no key that opens it: refused" has "$FAKE/log" "opens the server's settings"
+check "rekey --restored, no key that opens it: nothing changed" untouched
+if ctl rekey --restored --skip-unreadable; then fail "rekey --restored --skip-unreadable without the settings' key: it did not refuse"; fi
+check "rekey --restored --skip-unreadable without the settings' key: nothing changed" untouched
+
+changed_once restored-damaged
+restore "$first"
+echo 2 >"$FAKE/unreadable"
+if ctl rekey --restored; then fail "rekey --restored with damaged values: it did not refuse"; fi
+check "rekey --restored, damaged values: refused" has "$FAKE/log" "2 stored values open with neither"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --restored --skip-unreadable: the rest recovered" recovered "$second" "$first"
+
+# Stopped after it encrypted, and run again without the flag it had.
+changed_once restored-skip-again
+printf 'OLD=%s\nNEW=%s\nSTAGE=made\nSTANDBY=restored\nSKIP=--skip-unreadable\n' "$first" "$second" >"$D/rekey.state"
+restore "$second"
+echo 2 >"$FAKE/unreadable"
+ctl rekey --restored || fail "rekey --restored run again without --skip-unreadable failed: $(cat "$FAKE/log")"
+check "rekey --restored run again without --skip-unreadable: finished" recovered "$second" "$first"
+check "rekey --restored run again without --skip-unreadable: says it still leaves them" has "$FAKE/log" "as the run that was stopped here was told to"
+
+# A backup made while a change was unfinished: the settings under one key, many
+# more other values under an earlier one. The settings' key goes first, and a
+# second run takes the other.
+changed_once restored-two-keys
+ctl rekey || fail "restored-two-keys: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$second"
+echo "$first" >"$FAKE/hooks"
+if ctl rekey --restored; then fail "rekey --restored, values under two keys: it did not refuse"; fi
+check "rekey --restored, values under two keys: says to run it twice" has "$FAKE/log" "rekey --restored --skip-unreadable, and when it has ended"
+check "rekey --restored, values under two keys: nothing changed" test "$(file_key "$D/secrets.env")" = "$third" -a "$(cat "$FAKE/db")" = "$second" -a ! -e "$D/rekey.state"
+ctl rekey --restored --skip-unreadable || fail "rekey --restored --skip-unreadable, values under two keys, failed: $(cat "$FAKE/log")"
+check "rekey --restored, values under two keys: the one that opens the settings is taken" test "$(cat "$FAKE/db")" = "$third" -a "$(cat "$FAKE/hooks")" = "$first"
+check "rekey --restored, values under two keys: says to run it once more" has "$FAKE/log" "Run agentrq-rp-pro rekey --restored once more"
+ctl rekey --restored || fail "rekey --restored, the second run for two keys, failed: $(cat "$FAKE/log")"
+check "rekey --restored, values under two keys: the second run recovers the rest" test "$(cat "$FAKE/hooks")" = "$third"
+check "rekey --restored, values under two keys: and the server's key stays" recovered "$third" "$first"
+# The settings themselves under two keys: no run of this can open them.
+changed_once restored-split-settings
+ctl rekey || fail "restored-split-settings: the second change failed"
+third=$(cat "$FAKE/db")
+restore "$second"
+echo "$first" >"$FAKE/settings2"
+if ctl rekey --restored --skip-unreadable; then fail "rekey --restored, settings under two keys: it did not refuse"; fi
+check "rekey --restored, settings under two keys: says so" has "$FAKE/log" "are under more than one key"
+check "rekey --restored, settings under two keys: nothing changed" test "$(file_key "$D/secrets.env")" = "$third" -a "$(cat "$FAKE/db")" = "$second" -a ! -e "$D/rekey.state"
+
+# A key that is only beside the server's in its files is tried, and kept.
+fresh restored-second-line
+echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+restore "$other"
+ctl rekey --restored || fail "rekey --restored with the key as the second one failed: $(cat "$FAKE/log")"
+check "rekey --restored, the key beside the server's: recovered" recovered "$first" "$other"
+
+# A change whose last restart failed: rekey would take the old key off again,
+# and the restored database needs it.
+changed_once restored-after-changed
+printf 'OLD=%s\nNEW=%s\nSTAGE=changed\nSTANDBY=\nSKIP=\n' "$first" "$second" >"$D/rekey.state"
+restore "$first"
+if ctl rekey; then fail "rekey after a restore, a change half ended: it did not stop"; fi
+check "rekey after a restore, a change half ended: says what to run" has "$FAKE/log" "rekey --restored"
+ctl rekey --restored || fail "rekey --restored over a change half ended failed: $(cat "$FAKE/log")"
+check "rekey --restored over a change half ended: recovered" recovered "$second" "$first"
+
+# A change that failed, and then a backup from before the one before it.
+changed_once restored-mid-change
+touch "$FAKE/rekey-fails"
+ctl rekey || true
+rm "$FAKE/rekey-fails"
+third=$(sed -n 's/^NEW=//p' "$D/rekey.state")
+restore "$first"
+ctl rekey --restored || fail "rekey --restored in the middle of a change failed: $(cat "$FAKE/log")"
+check "rekey --restored in the middle of a change: recovered, under its new key" recovered "$third" "$first"
+check "rekey --restored in the middle of a change: that change's old key kept too" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$second" "$D/old-keys.env"
+
+# Stopped before each command that changes something, and with the disk full:
+# the server's key stays, the backup's is kept, and running it again finishes.
+restore_stopped() {
+	local at=steps
+	changed_once "restored-$1-$2"
+	restore "$first"
+	if [ "$1" = killed ]; then
+		! KILL_AT=$2 ctl rekey --restored || return 2
+	else
+		at=temps
+		! FULL_AT=$2 ctl rekey --restored || return 2
+	fi
+	[ "$(cat "$FAKE/$at" 2>/dev/null || echo 0)" -ge "$2" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
+	[ "$(file_key "$D/secrets.env")" = "$second" ] || { echo "secrets.env lost the server's key"; return 1; }
+	grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$first" "$D/old-keys.env" || { echo "the backup's key is not kept"; return 1; }
+	ctl rekey --restored || { cat "$FAKE/log"; return 1; }
+	recovered "$second" "$first" || { echo "not finished"; return 1; }
+}
+for how in killed full; do
+	n=1 bad=""
+	while :; do
+		rc=0
+		why=$(restore_stopped "$how" "$n" 2>&1) || rc=$?
+		[ "$rc" != 2 ] || break
+		[ "$rc" = 0 ] || bad+=" $n ($why)"
+		[ "$rc" != 3 ] || break
+		rm -rf "$T/rekey-restored-$how-$n"
+		n=$((n + 1))
+	done
+	check "rekey --restored, $how at each of $((n - 1)) places: nothing lost, finished by a second run$bad" test -z "$bad" -a "$n" -gt 5
+done
+
+# A third key left beside the server's by an earlier change: stopped anywhere
+# before the server is restarted, the plain rekey that status names is never
+# stuck on it.
+leftover_stopped() {
+	changed_once "leftover-$1"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/pro.env"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$other" >>"$D/secrets.env"
+	restore "$first"
+	! KILL_AT=$1 ctl rekey --restored || return 2
+	[ "$(cat "$FAKE/steps" 2>/dev/null || echo 0)" -ge "$1" ] || { echo "it stopped by itself: $(tail -n3 "$FAKE/log")"; return 3; }
+	# From the restart on, the files have this change's two keys alone.
+	! grep -q 'up -d app$' "$FAKE/argv" || return 2
+	if [ -e "$D/rekey.state" ]; then
+		ctl rekey || true
+		hasnt "$FAKE/log" "neither the old nor the new one" || { echo "a plain rekey is stuck"; return 1; }
+	fi
+	ctl rekey --restored || { cat "$FAKE/log"; return 1; }
+	recovered "$second" "$first" || { echo "not finished"; return 1; }
+}
+n=1 bad=""
+while :; do
+	rc=0
+	why=$(leftover_stopped "$n" 2>&1) || rc=$?
+	[ "$rc" != 2 ] || break
+	[ "$rc" = 0 ] || bad+=" $n ($why)"
+	[ "$rc" != 3 ] || break
+	rm -rf "$T/rekey-leftover-$n"
+	n=$((n + 1))
+done
+check "rekey --restored with a third key, killed at each of $((n - 1)) places: a plain rekey is never stuck$bad" test -z "$bad" -a "$n" -gt 5
+
+fresh restored-leader "$lead"
+leads=$(kv "$D/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY)
+ctl rekey --no-standby || fail "restored-leader: the change failed: $(cat "$FAKE/log")"
+second=$(cat "$FAKE/db")
+restore "$leads"
+ctl rekey --restored || fail "rekey --restored on a leader with a standby failed: $(cat "$FAKE/log")"
+check "rekey --restored with a standby: recovered without waiting for it" recovered "$second" "$leads"
+check "rekey --restored with a standby: says what one with an older key needs" has "$FAKE/log" "set it up again from a new follower bundle"
+# A change waiting for its standby: the server's key opens the restored
+# database, so the server starts, and the change goes on waiting.
+fresh restored-waiting "$lead"
+ctl rekey || true
+restore "$leads"
+waited=0
+ctl rekey --restored || waited=$?
+check "rekey --restored, a change waiting and nothing to move: still waits" test "$waited" = 3 -a -e "$D/rekey.state"
+check "rekey --restored, a change waiting and nothing to move: everything started" test -e "$FAKE/all-up"
+# The same with a backup from before an earlier change: the waiting one has
+# not reached the server, and is dropped, in words.
+fresh restored-dropped "$lead"
+ctl rekey --no-standby || fail "restored-dropped: the change failed: $(cat "$FAKE/log")"
+second=$(cat "$FAKE/db")
+ctl rekey || true
+restore "$leads"
+ctl rekey --restored || fail "rekey --restored over a waiting change failed: $(cat "$FAKE/log")"
+# Its key was saved as one kept when that change began, so it is in that file.
+check "rekey --restored over a waiting change: under the server's key" test "$(cat "$FAKE/db")" = "$second" -a "$(file_key "$D/secrets.env")" = "$second" -a ! -e "$D/rekey.state"
+check "rekey --restored over a waiting change: the backup's key kept" grep -qx "AGENTRQ_SECRETS_ENCRYPTION_KEY=$leads" "$D/old-keys.env"
+check "rekey --restored over a waiting change: says it is dropped" has "$FAKE/log" "is dropped"
+
+fresh restored-two-files
+sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\|WORKSPACE_TOKEN_KEY\)=.*/\1=$other/" "$D/secrets.env"
+if ctl rekey --restored; then fail "rekey --restored, two files with two keys: it did not refuse"; fi
+check "rekey --restored, two files with two keys: refused" has "$FAKE/log" "one and the same encryption key"
+fresh restored-older-image
+touch "$FAKE/old-image"
+if ctl rekey --restored; then fail "rekey --restored on an older image: it did not refuse"; fi
+check "rekey --restored on an older image: refused" has "$FAKE/log" "v0.7.0 or later"
+check "rekey --restored on an older image: never asked to run it" hasnt "$FAKE/argv" 'rekey --check'
+
 # ---- what it refuses
 refuses "sign-in neither yes nor no" "is not yes or no" "$SETUP" --render "$T/x15" "${common[@]}" --sign-in maybe
 refuses "no domain with --yes" "--domain is needed" "$SETUP" --render "$T/x1" --yes
@@ -830,6 +1650,9 @@ refuses "not as root, without --render" "run it as root" env -u SUDO_USER "$SETU
 echo
 # sudo can read the lines pasted after it, and they are then never run: a block
 # in the upgrade guide holds one sudo line, or one command with them all inside.
+awk '/^### Or restore the backup/{f=1;next} /^##/{f=0} f' "$HERE/../docs/SIGN-IN-UPGRADE.md" >"$T/restore-section"
+check "upgrade guide: restoring names the server's message after a change of the key" has "$T/restore-section" "cannot decrypt it with auth.secretsEncryptionKey"
+check "upgrade guide: restoring names the command for it" has "$T/restore-section" "^sudo agentrq-rp-pro rekey --restored$"
 check "upgrade guide: no block of two sudo lines" awk '/^```/{n = 0} /^sudo /{if (++n > 1) bad = 1} END{exit bad}' "$HERE/../docs/SIGN-IN-UPGRADE.md"
 
 if [ "$fails" -gt 0 ]; then
