@@ -23,6 +23,12 @@ describe('the sign-in add-on', () => {
     ])
   })
 
+  it('says of Google and GitHub alike what no client ID means', () => {
+    const { help } = addOn.adminConfig
+    expect(help['authn.google.clientId'].empty).toBe('None, no button on the login page')
+    expect(help['authn.github.clientId'].empty).toBe(help['authn.google.clientId'].empty)
+  })
+
   it('is called by its name on the config page, its providers in the order of the login page', () => {
     expect(addOn.adminConfig.titles).toEqual({ authn: 'Sign-in' })
     expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers'] })
@@ -51,7 +57,8 @@ describe('the sign-in add-on', () => {
     const { help, more } = addOn.adminConfig.help['authn.enabled']
     // In sight, not behind More.
     expect(help).toContain('Back up the database')
-    expect(more).toContain('While it is off, or on without a valid license key, only the root access token signs in.')
+    expect(help).toContain('While it is off, only the root access token signs in.')
+    expect(more).toContain('The same goes while it is on without a valid license key.')
     expect(more).toContain('AGENTRQ_AUTHN_ENABLED')
   })
 

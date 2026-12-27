@@ -10,9 +10,9 @@ export const adminConfig = {
   order: { authn: ['google', 'github', 'oauth2Providers'] },
   help: {
     authn: { help: 'Signs people in with Google, GitHub and other OAuth2 or OpenID Connect providers.', more: 'Any valid AgentRQ Pro license key runs it. It starts with the providers this server had before, and their callback URLs stay the same.' },
-    'authn.enabled': { help: 'Back up the database before you first turn this on: that start moves the accounts here.', more: 'While it is off, or on without a valid license key, only the root access token signs in. It is always on while AGENTRQ_AUTHN_ENABLED is true.' },
+    'authn.enabled': { help: 'Back up the database before you first turn this on: that start moves the accounts here. While it is off, only the root access token signs in.', more: 'The same goes while it is on without a valid license key. It is always on while AGENTRQ_AUTHN_ENABLED is true.' },
     'authn.google': 'Sign in with a Google account.',
-    'authn.google.clientId': 'The OAuth client ID from the Google Cloud console.',
+    'authn.google.clientId': { help: 'The OAuth client ID from the Google Cloud console.', empty: 'None, no button on the login page' },
     'authn.google.clientSecret': 'Belongs to that client ID.',
     'authn.github': 'Sign in with a GitHub account.',
     'authn.github.clientId': { help: 'The client ID of the GitHub OAuth app.', empty: 'None, no button on the login page' },

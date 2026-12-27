@@ -151,7 +151,7 @@ Register these callback URLs at the provider, on the address people open the ser
 | GitHub | `https://<server>/api/v1/auth/github/callback` |
 | Any other | `https://<server>/api/v1/auth/oauth2/<id>/callback` |
 
-With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md), a sign-in finishes at the address it started at, so every provider needs a callback URL at each region's host, and the home region's a second one at the app's own, such as `https://us.app.example.com/...`, `https://app.example.com/...` and `https://eu.app.example.com/...`. One Google client holds them all; a GitHub OAuth app takes up to ten, or make one per region. Each region stores its own settings, so add the provider on each region's `/admin/config`: the **Authn** block there shows that region's callback URLs.
+With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md), a sign-in finishes at the address it started at, so every provider needs a callback URL at each region's host, and the home region's a second one at the app's own, such as `https://us.app.example.com/...`, `https://app.example.com/...` and `https://eu.app.example.com/...`. One Google client holds them all; a GitHub OAuth app takes up to ten, or make one per region. Each region stores its own settings, so add the provider on each region's `/admin/config`: the **Sign-in** block there shows that region's callback URLs.
 
 ## Organizations
 
