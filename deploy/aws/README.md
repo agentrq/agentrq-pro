@@ -402,8 +402,10 @@ event was about may have changed or gone since.
 **Multi-AZ** (`DbMultiAz`, `db_multi_az`) is on by default and costs about
 twice as much as a single instance. Without it, the zone the database is in is
 a single point of failure however many tasks run. With it, a failover still
-takes a minute or two, and a database away for longer than about 25 s takes
-every task down: ECS starts them again once it is back.
+takes a minute or two. After about 25 s without the database every task
+answers 503, and goes on by itself once it is back. Away for longer than about
+5 minutes, the tasks fail their health checks and ECS replaces them. A new
+task is ready only once the database is back.
 
 **Connections.** `DbConnectionsPerTask` (`db_connections_per_task`, 50) is
 the most each task opens (`AGENTRQ_POSTGRES_MAX_OPEN_CONNS`). Each task also

@@ -44,6 +44,9 @@ test('switching between Me and a team keeps the page, else returns to the last o
   const toMe = () => page.getByTestId('switch-me').click()
   const open = async (path) => {
     await page.goto(path)
+    // The switch reads the app's route, which is still / while the page's own
+    // files load. The address bar has the path already.
+    await expect.poll(() => page.evaluate(() => document.querySelector('#app')?.__vue_app__?.config.globalProperties.$route.path)).toBe(path)
     await openSidebar(page)
   }
   const at = (path) => expect.poll(() => {
