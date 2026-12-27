@@ -13,7 +13,8 @@ import (
 // The names are the API's: never change one.
 func TestPlansAndRolesAreNamed(t *testing.T) {
 	for got, want := range map[string]string{
-		PlanFree.String(): "free", PlanUnknown.String(): "unknown",
+		PlanFree.String(): "free", PlanLicensed.String(): "licensed", PlanUnknown.String(): "unknown",
+		LicenseCommercial.String(): "commercial", LicenseNoncommercial.String(): "noncommercial", LicenseUnknown.String(): "",
 		RoleAdmin.String(): "admin", RoleMember.String(): "member", Role(9).String(): "unknown",
 	} {
 		if got != want {

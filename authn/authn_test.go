@@ -5,6 +5,8 @@
 package authn
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"reflect"
 	"slices"
@@ -14,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -104,8 +107,8 @@ func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
 		"Webhooks'":    licenseHost("other", yamlConfig{"teams": "licenseKey: other", "webhooks": "licenseKey: good"}),
 	} {
 		tried := fakeCover(t, good)
-		if ended, err := licensed(h); err != nil || ended {
-			t.Errorf("%s: ended %v, %v", name, ended, err)
+		if of, ended, err := licensed(h); err != nil || ended || of != entity.LicenseCommercial {
+			t.Errorf("%s: a %q license, ended %v, %v", name, of, ended, err)
 		}
 		if last := (*tried)[len(*tried)-1]; last != "commercial good agentrq.example" {
 			t.Errorf("%s: tried %q", name, *tried)
@@ -119,13 +122,28 @@ func TestLicensedByAnyKeyTheServerHas(t *testing.T) {
 	}
 }
 
+// The type is the signed key's, not the edition an admin chose: a commercial
+// key runs a noncommercial server too.
+func TestLicenseTypeIsTheKeys(t *testing.T) {
+	pub, private, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	t.Cleanup(license.Trust(pub))
+	key, err := license.Sign(private, "agentrq.example", time.Time{})
+	must(t, err)
+	h := licenseHost(key, nil)
+	h.LicenseEdition = license.NonCommercial
+	if of, _, err := licensed(h); err != nil || of != entity.LicenseCommercial {
+		t.Errorf("a %q license, %v", of, err)
+	}
+}
+
 func TestLicensedSaysWhenTheKeyEnds(t *testing.T) {
 	log := logtest.Of(t, "[authn]")
 	for want, ends := range map[string]time.Time{
 		`"until":`: time.Now().Add(time.Hour), "only root can sign in from the first start after its grace": time.Now().Add(-time.Hour),
 	} {
 		fakeCover(t, map[string]license.License{"good": {ExpiresAt: ends}})
-		ended, err := licensed(licenseHost("good", nil))
+		_, ended, err := licensed(licenseHost("good", nil))
 		if got := log.Next(); err != nil || ended != ends.Before(time.Now()) || !strings.Contains(got, want) {
 			t.Errorf("ended %v, %v; logged %s, want %s", ended, err, got, want)
 		}
@@ -141,7 +159,7 @@ func TestLicensedPrefersAKeyThatIsValid(t *testing.T) {
 		"good": {ServerName: "good"}, "old": {ServerName: "old", ExpiresAt: time.Now().Add(-2 * day)}, "older": {ServerName: "older", ExpiresAt: time.Now().Add(-3 * day)},
 	})
 	for keys, want := range map[[2]string]string{{"old", "good"}: "good", {"older", "old"}: "old", {"old", "older"}: "old"} {
-		ended, err := licensed(licenseHost(keys[0], yamlConfig{"teams": "licenseKey: " + keys[1]}))
+		_, ended, err := licensed(licenseHost(keys[0], yamlConfig{"teams": "licenseKey: " + keys[1]}))
 		if got := log.Next(); err != nil || ended != (want == "old") || strings.Contains(got, "\n") || !strings.Contains(got, `"server":"`+want+`"`) {
 			t.Errorf("%v: ended %v, %v; logged %s", keys, ended, err, got)
 		}
@@ -153,14 +171,14 @@ func TestLicensedPrefersAKeyThatIsValid(t *testing.T) {
 func TestNotLicensed(t *testing.T) {
 	log := logtest.Of(t, "[authn]")
 	fakeCover(t, map[string]license.License{})
-	_, err := licensed(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
+	_, _, err := licensed(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
 	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") {
 		t.Errorf("err = %v", err)
 	}
 	if got := log.Next(); !strings.Contains(got, `"accepted":["agentrq.example"]`) || strings.Contains(got+err.Error(), "another-servers-key") {
 		t.Errorf("logged %s; err = %v", got, err)
 	}
-	if _, err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
+	if _, _, err := licensed(licenseHost(" ", nil)); !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNoKey) {
 		t.Errorf("no key: %v", err)
 	}
 }
