@@ -49,6 +49,13 @@ func BillingToView(b entity.Billing) view.Billing {
 		plan := offerToView(b.Plan)
 		out.Plan = &plan
 	}
+	if out.SeatAmount = b.SeatAmount; !b.Next.From.IsZero() {
+		out.Next = &view.Next{From: b.Next.From, Period: periodNames[b.NextPeriod], Seats: b.Next.Seats, ExtraAgents: b.Next.ExtraAgents}
+		if b.NextPlan.ID != entity.PlanNone {
+			plan := offerToView(b.NextPlan)
+			out.Next.Plan = &plan
+		}
+	}
 	for i, p := range b.Offers {
 		out.Offers[i] = offerToView(p)
 	}
@@ -68,4 +75,20 @@ func CustomerToModel(s entity.Subscription, at time.Time) model.Subscription {
 	return model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: at, StripeAccount: s.StripeAccount, CustomerID: &s.CustomerID, NextSyncAt: at.Unix(), Readings: s.Readings,
 	}
+}
+
+// ChangeRequestToEntity is the body of a request about a change, with the quote
+// it was shown with, and false for one that is no JSON.
+func ChangeRequestToEntity(body []byte) (entity.Change, entity.Quote, bool) {
+	var v view.Change
+	if json.Unmarshal(body, &v) != nil {
+		return entity.Change{}, entity.Quote{}, false
+	}
+	return entity.Change{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, ExtraAgents: v.ExtraAgents},
+		entity.Quote{AtOnce: v.Quote.AtOnce, Due: v.Quote.Due, At: v.Quote.At, Recurring: v.Quote.Recurring, From: v.Quote.From}, true
+}
+
+// QuoteToView is what a change costs, as shown.
+func QuoteToView(q entity.Quote) view.Quote {
+	return view.Quote{AtOnce: q.AtOnce, Due: q.Due, At: q.At, Recurring: q.Recurring, From: q.From}
 }

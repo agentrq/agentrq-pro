@@ -52,15 +52,15 @@ func runs(status entity.Status) bool {
 }
 
 // apply is s after Stripe's answer at the time at, prices being those that
-// were made here. ErrNoAnswer when it is not clear, and then nothing is known
+// were made here, and the one of bought that counts. ErrNoAnswer when it is not clear, and then nothing is known
 // better than before.
-func apply(s entity.Subscription, bought []entity.Bought, prices map[string]entity.Price, at time.Time) (entity.Subscription, error) {
+func apply(s entity.Subscription, bought []entity.Bought, prices map[string]entity.Price, at time.Time) (entity.Subscription, entity.Bought, error) {
 	b := counts(bought, prices)
 	if b.Status == entity.StatusUnknown {
-		return s, fmt.Errorf("%w: a subscription with a status that this release does not know", entity.ErrNoAnswer)
+		return s, b, fmt.Errorf("%w: a subscription with a status that this release does not know", entity.ErrNoAnswer)
 	}
 	if b.Status == entity.StatusEnded && b.EndedAt.IsZero() {
-		return s, fmt.Errorf("%w: a subscription that ended at no time", entity.ErrNoAnswer)
+		return s, b, fmt.Errorf("%w: a subscription that ended at no time", entity.ErrNoAnswer)
 	}
 	s.SyncedAt, s.UnknownPrice = at, false
 	for _, one := range bought {
@@ -69,21 +69,26 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	}
 	if b.Status == entity.StatusNone {
 		// Nothing bought yet: a Free organization stays Free.
-		return s, nil
+		return s, b, nil
 	}
 	has, known := whatFor(b.Items, prices)
 	if !known {
 		s.UnknownPrice = true
-		return s, nil
+		return s, b, nil
 	}
 	if byAdmin := s.Status == entity.StatusFree || s.Status == entity.StatusFreeEnded; byAdmin && b.ID == s.SubscriptionID && !runs(b.Status) {
 		// An admin decided after this subscription was over.
-		return s, nil
+		return s, b, nil
 	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
-	s.PaidUntil, s.EndsAt = b.PaidUntil, b.EndsAt
+	s.PaidUntil, s.EndsAt, s.Next = b.PaidUntil, b.EndsAt, entity.Next{}
+	if !b.NextFrom.IsZero() {
+		// One at a price that was not made here is of no plan.
+		next, _ := whatFor(b.Next, prices)
+		s.Next = entity.Next{From: b.NextFrom, PlanID: next.PlanID, PriceID: next.PriceID, Seats: next.Seats, ExtraAgents: next.ExtraAgents}
+	}
 	s.PlanID, s.PriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.Seats, has.ExtraAgents
-	return s, nil
+	return s, b, nil
 }
 
 // whatFor is what is paid for with items, and false unless it is people, with
@@ -108,7 +113,7 @@ func whatFor(items []entity.Paid, prices map[string]entity.Price) (has entity.Su
 func priceIDs(bought []entity.Bought) []string {
 	var out []string
 	for _, b := range bought {
-		for _, item := range b.Items {
+		for _, item := range slices.Concat(b.Items, b.Next) {
 			out = append(out, item.PriceID)
 		}
 	}

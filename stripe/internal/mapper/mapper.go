@@ -61,6 +61,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
 		PlanID: m.PlanID, PriceID: m.PriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
+		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
 		FreeEndsAt: timeToEntity(m.FreeEndsAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
@@ -77,6 +78,7 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
 		PlanID: s.PlanID, PriceID: s.PriceID, UnknownPrice: s.UnknownPrice,
 		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
+		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
 		SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
 	}
 }
@@ -102,12 +104,27 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	out := make([]entity.Bought, len(subs))
 	for i, s := range subs {
 		out[i] = entity.Bought{
-			ID: s.ID, Status: bought[s.Status], Items: make([]entity.Paid, len(s.Items)), Trial: s.Trial,
+			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
 			EndedAt: s.EndedAt, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
+			ScheduleID: s.ScheduleID, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 		}
-		for j, item := range s.Items {
-			out[i].Items[j] = entity.Paid{PriceID: item.PriceID, Quantity: item.Quantity}
-		}
+	}
+	return out
+}
+
+func paidToEntity(items []service.Item) []entity.Paid {
+	out := make([]entity.Paid, len(items))
+	for i, item := range items {
+		out[i] = entity.Paid{ItemID: item.ID, PriceID: item.PriceID, Quantity: item.Quantity}
+	}
+	return out
+}
+
+// PaidToService are the items that a subscription is to have.
+func PaidToService(paid []entity.Paid) []service.Item {
+	out := make([]service.Item, len(paid))
+	for i, p := range paid {
+		out[i] = service.Item{ID: p.ItemID, PriceID: p.PriceID, Quantity: p.Quantity}
 	}
 	return out
 }

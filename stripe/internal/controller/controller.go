@@ -66,6 +66,16 @@ type (
 		// Portal the one for the card, the invoices and cancelling.
 		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
 		Portal(ctx context.Context, who entity.Buyer) (string, error)
+		// Quote is what a change of the subscription costs, and Change makes it
+		// at that price. payURL is Stripe's page for a payment that did not go
+		// through: the change is made once it is paid there. TakeBack has a
+		// change that waits not be made.
+		Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error)
+		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
+		TakeBack(ctx context.Context, who entity.Buyer) error
+		// NextPayment is what is paid at PaidUntil, in cents and with the tax;
+		// 0 for nothing.
+		NextPayment(ctx context.Context, who entity.Buyer) (int64, error)
 		// Undecided is how many organizations no admin has decided on: they
 		// were there before the add-on was turned on.
 		Undecided(ctx context.Context) (int64, error)
@@ -121,40 +131,42 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
-	return c.refresh(ctx, organizationID, nightly)
+	s, _, err := c.refresh(ctx, organizationID, nightly)
+	return s, err
 }
 
-// refresh is Refresh, and has the next reading be after next.
-func (c *controller) refresh(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, error) {
+// refresh is Refresh, and has the next reading be after next. It is also the
+// subscription in Stripe that counts, if there is one.
+func (c *controller) refresh(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, entity.Bought, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
-			return entity.Subscription{}, entity.ErrNotFound
+			return entity.Subscription{}, entity.Bought{}, entity.ErrNotFound
 		}
 		if err != nil {
-			return entity.Subscription{}, err
+			return entity.Subscription{}, entity.Bought{}, err
 		}
 		was := mapper.SubscriptionToEntity(row)
 		if !c.readable(was) {
-			return was, nil
+			return was, entity.Bought{}, nil
 		}
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
-			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
 		bought := mapper.BoughtToEntity(subs)
 		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		now := c.Now()
-		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(next)))
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		if saved {
 			if is.UnknownPrice {
@@ -164,11 +176,11 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, next tim
 				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
 			}
 			is.Readings++
-			return is, nil
+			return is, b, nil
 		}
 		// Another reading was saved since: this answer may be the older one.
 	}
-	return entity.Subscription{}, entity.ErrBusy
+	return entity.Subscription{}, entity.Bought{}, entity.ErrBusy
 }
 
 // readable is whether Stripe can be asked about s: it has a customer, of the

@@ -51,6 +51,13 @@ type Subscription struct {
 	// EndsAt when a cancelled one ends.
 	PaidUntil *time.Time
 	EndsAt    *time.Time
+	// NextFrom is when what was bought changes to the plan, the price, the
+	// people and the agents beside it; null when it stays.
+	NextFrom        *time.Time
+	NextPlanID      int16  `gorm:"not null;default:0"`
+	NextPriceID     string `gorm:"type:varchar(255);not null;default:''"`
+	NextSeats       int64  `gorm:"not null;default:0"`
+	NextExtraAgents int64  `gorm:"not null;default:0"`
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
 	SyncedAt   *time.Time

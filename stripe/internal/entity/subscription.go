@@ -59,6 +59,9 @@ type Subscription struct {
 	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
 	// when it ends as somebody cancelled it; zero for never.
 	PaidUntil, EndsAt time.Time
+	// Next is what it becomes once the paid period is over; Next.From is zero
+	// when it stays as it is.
+	Next Next
 	// FreeEndsAt is when an admin has the Free plan end; zero for never.
 	FreeEndsAt time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
@@ -83,10 +86,26 @@ type Bought struct {
 	PaidUntil, EndsAt time.Time
 	// Over is whether it can never run again.
 	Over bool
+	// ScheduleID is Stripe's of its changes to come, and Next what is paid from
+	// NextFrom on; NextFrom is zero for no change.
+	ScheduleID string
+	Next       []Paid
+	NextFrom   time.Time
+}
+
+// Next is what a subscription becomes at a time to come. PlanID is PlanNone for
+// one that was not planned here.
+type Next struct {
+	From               time.Time
+	PlanID             int16
+	PriceID            string
+	Seats, ExtraAgents int64
 }
 
 // Paid is a price that is paid, and how often.
 type Paid struct {
+	// ItemID is Stripe's of the item in its subscription.
+	ItemID   string
 	PriceID  string
 	Quantity int64
 }
@@ -120,6 +139,20 @@ const (
 	ErrHasPlan err = "This organization already has a subscription. Reload to see it."
 	// ErrNotOffered is a plan, or a period of it, that nobody can buy now.
 	ErrNotOffered err = "This plan is not on sale any more. Reload to see the plans."
+	// ErrNoSubscription is an organization with nothing to change.
+	ErrNoSubscription err = "There is no subscription to change. Reload to see the plans."
+	// ErrPayFirst is a change while a payment is open.
+	ErrPayFirst err = "The last payment did not go through. Check the card first, under Card and invoices."
+	// ErrEnding is a change of a subscription that was cancelled.
+	ErrEnding err = "The subscription is cancelled. Renew it first, under Card and invoices."
+	// ErrPlanned is a change while another waits.
+	ErrPlanned err = "A change is planned already. Take it back first."
+	// ErrNotOurs is a subscription that was made or changed in Stripe.
+	ErrNotOurs err = "This subscription was changed in Stripe and cannot be changed here."
+	// ErrSame is a change that changes nothing.
+	ErrSame err = "This is what you have."
+	// ErrAmount is a change that costs something else than what was shown.
+	ErrAmount err = "The price changed meanwhile. Nothing was charged; look at it again."
 	// ErrNoCustomer is an organization that never bought anything.
 	ErrNoCustomer err = "There is no card and no invoice yet."
 	// ErrRefused is Stripe refusing the key, or its right to do a thing.

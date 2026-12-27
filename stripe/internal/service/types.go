@@ -37,11 +37,18 @@ type Subscription struct {
 	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
 	// when it ends because somebody cancelled it; zero for never.
 	PaidUntil, EndsAt time.Time
+	// ScheduleID is the plan that Stripe has for its changes to come; "" for
+	// none. Next are the items from NextFrom on; NextFrom is zero for none.
+	ScheduleID string
+	Next       []Item
+	NextFrom   time.Time
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that
 // Stripe names no price for.
 type Item struct {
+	// ID is Stripe's of an item that is there; "" for one to add.
+	ID       string
 	PriceID  string
 	Quantity int64
 }
@@ -82,6 +89,16 @@ type Checkout struct {
 	// DoneURL is where they come back to after it, and BackURL without it.
 	DoneURL, BackURL string
 	ExpiresAt        time.Time
+}
+
+// Change is what a subscription becomes: all its items as they are to be. One
+// that is there and has none any more goes.
+type Change struct {
+	SubscriptionID string
+	Items          []Item
+	// At is the moment that the rest of the paid period is reckoned from. The
+	// same At costs the same.
+	At time.Time
 }
 
 // CheckoutPage is a page of Stripe's to subscribe on.

@@ -68,6 +68,22 @@ type (
 		// were made before the page before, or on any with "". One that is
 		// paid already is in Subscriptions from then on.
 		EndCheckouts(ctx context.Context, customerID, before string) error
+		// Due is what a change costs now, in cents and with the tax: not to be
+		// asked in a trial, where Stripe names the first payment. Recurring is
+		// what the subscription costs from then on for each period.
+		Due(ctx context.Context, c Change) (int64, error)
+		Recurring(ctx context.Context, c Change) (int64, error)
+		// ChangeNow makes a change and has it paid at once. Where the payment
+		// does not go through, nothing changes, and payURL is Stripe's page to
+		// pay or confirm it on, which makes the change after all.
+		ChangeNow(ctx context.Context, c Change) (payURL string, _ error)
+		// ChangeLater makes a change once the paid period is over. scheduleID
+		// is one that is there already, or "". TakeBack has the changes to
+		// come not be made.
+		ChangeLater(ctx context.Context, c Change, scheduleID string, yearly bool) error
+		TakeBack(ctx context.Context, scheduleID string) error
+		// NextPayment is what is paid next, in cents and with the tax.
+		NextPayment(ctx context.Context, subscriptionID string) (int64, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
 		// Portal is the address of Stripe's page for the customer's card,
@@ -132,6 +148,7 @@ func (s *service) Account() string { return s.account }
 func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
 	params.Limit = stripe.Int64(page)
+	params.AddExpand("data.schedule")
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if err != nil {
@@ -168,7 +185,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
-			paid := Item{Quantity: item.Quantity}
+			paid := Item{ID: item.ID, Quantity: item.Quantity}
 			// They all end together: one subscription is by the month or year.
 			out.PaidUntil = unix(item.CurrentPeriodEnd)
 			if item.Price != nil {
@@ -179,6 +196,21 @@ func subscription(sub *stripe.Subscription) Subscription {
 	}
 	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
 		out.EndsAt = out.PaidUntil
+	}
+	if sub.Schedule != nil {
+		out.ScheduleID = sub.Schedule.ID
+		for _, phase := range sub.Schedule.Phases {
+			if from := unix(phase.StartDate); !out.PaidUntil.IsZero() && !from.Before(out.PaidUntil) && out.NextFrom.IsZero() {
+				out.NextFrom = from
+				for _, item := range phase.Items {
+					next := Item{Quantity: item.Quantity}
+					if item.Price != nil {
+						next.PriceID = item.Price.ID
+					}
+					out.Next = append(out.Next, next)
+				}
+			}
+		}
 	}
 	return out
 }

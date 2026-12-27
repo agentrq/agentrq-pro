@@ -1,0 +1,433 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+)
+
+// studio is a bigger plan than Pro.
+const studio int16 = 3
+
+// subscribed has Ada's organization on Pro by period, paid and with no trial
+// left, and Studio on sale too.
+func subscribed(t *testing.T, period entity.Period) *world {
+	t.Helper()
+	w := selling(t)
+	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Studio", AgentsIncluded: 50, AgentsMost: 500, SeatMonth: 6000, SeatYear: 60000, AgentMonth: 100, AgentYear: 1000}), w.change(t, studio, onSale))
+	w.pay(t, w.buy(t, entity.Order{PlanID: entity.PlanPro, Period: period}))
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "active" })
+	return w
+}
+
+// hold changes what Stripe holds of Ada's.
+func (w *world) hold(t *testing.T, do func(s *stripetest.Subscription)) {
+	t.Helper()
+	customer := w.stripe.Customers()[0].ID
+	held := w.stripe.Held(customer)
+	do(&held[0])
+	w.stripe.Hold(customer, held...)
+}
+
+func (w *world) held() stripetest.Subscription { return w.stripe.Held(w.stripe.Customers()[0].ID)[0] }
+
+// make asks what ch costs, and has it made.
+func (w *world) make(t *testing.T, ch entity.Change) (entity.Quote, entity.Billing) {
+	t.Helper()
+	q, err := w.Quote(ctx, ada, ch)
+	must(t, err)
+	url, err := w.Change(ctx, ada, ch, q)
+	must(t, err)
+	if url != "" {
+		t.Errorf("sent to %q to pay", url)
+	}
+	b, err := w.Billing(ctx, ada)
+	must(t, err)
+	return q, b
+}
+
+func pro(agents int64) entity.Change {
+	return entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, ExtraAgents: agents}
+}
+
+// More counts at once, and costs what Stripe says, with the tax.
+func TestMoreAtOnce(t *testing.T) {
+	log := logged(t)
+	w := subscribed(t, entity.PeriodMonth)
+	w.stripe.Tax(7)
+	q, b := w.make(t, pro(5))
+	if !q.AtOnce || q.Due != 5*100+7 || q.Recurring != 2000+5*100+7 || !q.From.Equal(b.PaidUntil) || !q.At.Equal(now) {
+		t.Errorf("agents cost %+v", q)
+	}
+	if b.ExtraAgents != 5 || b.Seats != 1 || b.SeatAmount != 2000 {
+		t.Errorf("then %+v", b)
+	}
+	// The agents stay as many: Stripe takes a price without a number for 1.
+	q, b = w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 5})
+	if !q.AtOnce || q.Due != 4000+7 || b.Plan.ID != studio || b.ExtraAgents != 5 {
+		t.Errorf("Studio: %+v, %+v", q, b)
+	}
+	// Fewer bought, and still more than before: nothing is taken away.
+	w = subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	if q, b := w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !q.AtOnce || b.Plan.ID != studio || b.ExtraAgents != 0 || w.held().Agents != 0 {
+		t.Errorf("Studio alone: %+v, %+v", q, b)
+	}
+	// From the month to the year the new period begins now.
+	q, b = w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodYear, Seats: 2})
+	if !q.AtOnce || !q.From.Equal(now.AddDate(1, 0, 0)) || q.Recurring != 120000 || b.Period != entity.PeriodYear || b.Seats != 2 {
+		t.Errorf("by the year: %+v, %+v", q, b)
+	}
+	if n := strings.Count(log.String(), `"action":"`+string(AuditChange)+`"`); n != 5 {
+		t.Errorf("%d audit lines", n)
+	}
+}
+
+// Less counts once the paid period is over, and can be taken back until then.
+func TestLessLater(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from   entity.Period
+		before func(w *world)
+		ch     entity.Change
+		costs  int64
+	}{
+		"fewer agents": {entity.PeriodMonth, func(w *world) { w.make(t, pro(5)) }, pro(2), 2200},
+		"no agents":    {entity.PeriodMonth, func(w *world) { w.make(t, pro(5)) }, pro(0), 2000},
+		"fewer people": {entity.PeriodMonth, func(w *world) { w.hold(t, func(s *stripetest.Subscription) { s.Seats = 3 }) },
+			entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, ExtraAgents: 30}, 5000},
+		"a smaller plan": {entity.PeriodMonth, func(w *world) { w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth}) }, pro(45), 6500},
+		"by the month":   {entity.PeriodYear, func(*world) {}, pro(0), 2000},
+		"a bigger plan by the month": {entity.PeriodYear, func(*world) {},
+			entity.Change{PlanID: studio, Period: entity.PeriodMonth}, 6000},
+	} {
+		w := subscribed(t, tc.from)
+		tc.before(w)
+		was := w.held()
+		q, b := w.make(t, tc.ch)
+		if q.AtOnce || q.Due != 0 || q.Recurring != tc.costs || !q.From.Equal(b.PaidUntil) {
+			t.Errorf("%s: costs %+v", name, q)
+		}
+		if b.Next.From.Unix() != was.PaidUntil || b.Next.PlanID != tc.ch.PlanID || b.Next.Seats != 1 || b.Next.ExtraAgents != tc.ch.ExtraAgents || b.NextPlan.ID != tc.ch.PlanID || b.NextPeriod != tc.ch.Period {
+			t.Errorf("%s: then %+v", name, b)
+		}
+		if is := w.held(); is.Seats != was.Seats || is.Agents != was.Agents || is.Price != was.Price || is.Next.ID != map[entity.Period]string{entity.PeriodMonth: "month", entity.PeriodYear: "year"}[tc.ch.Period] {
+			t.Errorf("%s: something changed at once: %+v", name, is)
+		}
+		// One at a time.
+		if _, err := w.Quote(ctx, ada, pro(9)); !errors.Is(err, entity.ErrPlanned) {
+			t.Errorf("%s: a second one: %v", name, err)
+		}
+		for range 2 { // the second time nothing waits
+			must(t, w.TakeBack(ctx, ada))
+		}
+		if b, err := w.Billing(ctx, ada); err != nil || b.Next != (entity.Next{}) || w.held().Schedule != "" {
+			t.Errorf("%s: taken back: %+v, %v", name, b, err)
+		}
+	}
+}
+
+// Nothing is paid in a trial: every change counts at once, and the trial stays.
+func TestChangeInATrial(t *testing.T) {
+	w := subscribed(t, entity.PeriodYear)
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "trialing"; s.Agents = 4; s.AgentsAt = "price_agent" })
+	q, b := w.make(t, pro(0))
+	if !q.AtOnce || q.Due != 0 || !q.From.Equal(b.PaidUntil) || b.Period != entity.PeriodMonth || b.Status != entity.StatusTrial || b.ExtraAgents != 0 {
+		t.Errorf("%+v, %+v", q, b)
+	}
+}
+
+// Who stays on a plan pays the price they have, whatever it costs others now.
+func TestAnOldPriceStays(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(1))
+	was := w.held()
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth, p.AgentMonth, p.State = 9900, 900, entity.PlanOffSale }))
+	if q, b := w.make(t, pro(3)); q.Due != 200 || b.SeatAmount != 2000 || w.held().Price != was.Price || w.held().AgentsAt != was.AgentsAt {
+		t.Errorf("%+v, %+v", q, b)
+	}
+	// Agents that were never bought, of a plan that is not on sale and has none
+	// at the price of today in Stripe.
+	w.hold(t, func(s *stripetest.Subscription) { s.Agents, s.AgentsAt = 0, "" })
+	if _, err := w.Quote(ctx, ada, pro(3)); !errors.Is(err, entity.ErrNotOffered) {
+		t.Errorf("agents: %v", err)
+	}
+}
+
+func TestChangesThatCannotBeMade(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Solo", AgentsIncluded: 1, AgentsMost: 1, SeatMonth: 500}), w.change(t, 4, onSale))
+	var wrong entity.WrongError
+	for name, ch := range map[string]entity.Change{
+		"fewer than none": pro(-1), "too many": pro(491), "a plan without": {PlanID: 4, Period: entity.PeriodMonth, ExtraAgents: 1},
+	} {
+		if _, err := w.Quote(ctx, ada, ch); !errors.As(err, &wrong) || wrong.Field != "extraAgents" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	must(t, w.change(t, 4, func(p *entity.Plan) { p.AgentsMost = 5 }))
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: 4, Period: entity.PeriodMonth, ExtraAgents: 1}); !errors.As(err, &wrong) || !strings.Contains(wrong.Text, "Solo") {
+		t.Errorf("agents that have no price: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		ch   entity.Change
+		want error
+	}{
+		"the same":       {pro(0), entity.ErrSame},
+		"no such plan":   {entity.Change{PlanID: 9, Period: entity.PeriodMonth}, entity.ErrNotOffered},
+		"no such period": {entity.Change{PlanID: 4, Period: entity.PeriodYear}, entity.ErrNotOffered},
+	} {
+		if _, err := w.Quote(ctx, ada, tc.ch); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	member := entity.Buyer{OrganizationID: 1, UserID: 8}
+	_, quoted := w.Quote(ctx, member, pro(1))
+	_, changed := w.Change(ctx, member, pro(1), entity.Quote{At: now})
+	_, next := w.NextPayment(ctx, member)
+	for _, err := range []error{quoted, changed, next, w.TakeBack(ctx, member)} {
+		if !errors.Is(err, entity.ErrNotAdmin) {
+			t.Errorf("by a member: %v", err)
+		}
+	}
+	for want, do := range map[error]func(s *stripetest.Subscription){
+		entity.ErrPayFirst: func(s *stripetest.Subscription) { s.Status = "past_due" }, entity.ErrEnding: func(s *stripetest.Subscription) { s.AtPeriodEnd = true },
+		entity.ErrNotOurs: func(s *stripetest.Subscription) { s.Foreign = true }, entity.ErrNoSubscription: func(s *stripetest.Subscription) { s.Status, s.Ended = "canceled", now.Unix() },
+	} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.hold(t, do)
+		if _, err := w.Quote(ctx, ada, pro(1)); !errors.Is(err, want) {
+			t.Errorf("want %q: %v", want, err)
+		}
+	}
+	w.organizations(t, 2)
+	w.member(t, 2, 7, 1)
+	undecided := entity.Buyer{OrganizationID: 2, UserID: 7}
+	if _, err := w.Quote(ctx, undecided, pro(1)); !errors.Is(err, entity.ErrNoSubscription) {
+		t.Errorf("undecided: %v", err)
+	}
+	if err := w.TakeBack(ctx, undecided); !errors.Is(err, entity.ErrNoSubscription) {
+		t.Errorf("undecided: %v", err)
+	}
+}
+
+// What is charged is what was shown, or nothing.
+func TestTheAmountShown(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	q, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	for name, do := range map[string]func(q *entity.Quote){
+		"another amount": func(q *entity.Quote) { q.Due-- }, "another next one": func(q *entity.Quote) { q.Recurring++ },
+		"later": func(q *entity.Quote) { q.AtOnce = false }, "too old": func(q *entity.Quote) { q.At = now.Add(-31 * time.Minute) },
+		"of tomorrow": func(q *entity.Quote) { q.At = now.Add(time.Minute) }, "never shown": func(q *entity.Quote) { *q = entity.Quote{} },
+	} {
+		shown := q
+		do(&shown)
+		if _, err := w.Change(ctx, ada, pro(5), shown); !errors.Is(err, entity.ErrAmount) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	w.stripe.Tax(3)
+	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("the tax came: %v", err)
+	}
+	if w.held().Agents != 0 {
+		t.Fatal("something was changed")
+	}
+	w.stripe.Tax(0)
+	// Some minutes later it costs the same, as it is reckoned from the same moment.
+	w.Now = func() time.Time { return now.Add(10 * time.Minute) }
+	if _, err := w.Change(ctx, ada, pro(5), q); err != nil || w.held().Agents != 5 {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+	previews := w.stripe.Previews()
+	if last := previews[len(previews)-2]; last.Get("subscription_details[proration_date]") != fmt.Sprint(now.Unix()) {
+		t.Errorf("reckoned from %v", last)
+	}
+	// Twice at once: the second finds it done.
+	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrSame) {
+		t.Errorf("again: %v", err)
+	}
+}
+
+// Where the payment does not go through, nothing changes, and they are sent to
+// Stripe's page to pay it.
+func TestADeclinedCard(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	q, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.stripe.Decline(true)
+	if url, err := w.Change(ctx, ada, pro(5), q); err != nil || url != "https://invoice.example/1" {
+		t.Errorf("%q, %v", url, err)
+	}
+	if b, err := w.Billing(ctx, ada); err != nil || b.ExtraAgents != 0 {
+		t.Errorf("%+v, %v", b, err)
+	}
+}
+
+func TestChangeBreaksOff(t *testing.T) {
+	for _, fails := range []string{"IsAdmin", "GetByOrganization", "ListPrices", "GetPlan", "CountPeople", "ListPricesOfPlan"} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.repo.fails = fails
+		if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !errors.Is(err, down) {
+			t.Errorf("without %s: %v", fails, err)
+		}
+		if _, err := w.Change(ctx, ada, pro(1), entity.Quote{At: now}); !errors.Is(err, down) {
+			t.Errorf("without %s: %v", fails, err)
+		}
+	}
+	once := subscribed(t, entity.PeriodMonth)
+	once.repo.fails, once.repo.spares = "ListPrices", new(int)
+	*once.repo.spares = 1 // the reading
+	if _, err := once.Quote(ctx, ada, pro(1)); !errors.Is(err, down) {
+		t.Errorf("without its prices: %v", err)
+	}
+	w := subscribed(t, entity.PeriodMonth)
+	later := entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth}
+	w.make(t, pro(5))
+	more, err := w.Quote(ctx, ada, pro(6))
+	must(t, err)
+	fewer, err := w.Quote(ctx, ada, later)
+	must(t, err)
+	for path, do := range map[string]func() error{
+		"/v1/invoices":           func() error { _, err := w.Quote(ctx, ada, pro(6)); return err },
+		"/v1/invoices/create":    func() error { _, err := w.Quote(ctx, ada, later); return err },
+		"/v1/invoices/create_":   func() error { _, err := w.Change(ctx, ada, pro(6), more); return err },
+		"/v1/subscriptions/":     func() error { _, err := w.Change(ctx, ada, pro(6), more); return err },
+		"/v1/subscription_sched": func() error { _, err := w.Change(ctx, ada, later, fewer); return err },
+		"/v1/invoices/create_p":  func() error { _, err := w.NextPayment(ctx, ada); return err },
+	} {
+		w.stripe.Break(path, http.StatusInternalServerError, false)
+		if err := do(); !errors.Is(err, entity.ErrNoAnswer) {
+			t.Errorf("without %s: %v", path, err)
+		}
+		if is := w.held(); is.Agents != 5 || is.Next != nil {
+			t.Fatalf("without %s: %+v", path, is)
+		}
+	}
+	// The schedule was made and not filled in: nobody can cancel with one, so
+	// the portal takes it back, and a new try fills it in.
+	for name, then := range map[string]func(){
+		"the portal": func() {
+			w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
+			if _, err := w.Portal(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || w.held().Schedule == "" {
+				t.Errorf("%v, %+v", err, w.held())
+			}
+			if _, err := w.Portal(ctx, ada); err != nil || w.held().Schedule != "" {
+				t.Errorf("%v, %+v", err, w.held())
+			}
+		},
+		"a new try": func() {
+			if _, b := w.make(t, later); b.Next.From.IsZero() || w.held().Next == nil {
+				t.Errorf("%+v", b)
+			}
+			w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
+			if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) || w.held().Next == nil {
+				t.Errorf("%v", err)
+			}
+			must(t, w.TakeBack(ctx, ada))
+		},
+	} {
+		w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
+		if _, err := w.Change(ctx, ada, later, fewer); !errors.Is(err, entity.ErrNoAnswer) || w.held().Schedule == "" {
+			t.Fatalf("%s: %v, %+v", name, err, w.held())
+		}
+		then()
+	}
+	// What was changed is changed, also when it cannot be read again.
+	log := logged(t)
+	w.stripe.BeforeAnswer(nil)
+	more, err = w.Quote(ctx, ada, pro(6))
+	must(t, err)
+	asked := 0
+	var count func()
+	count = func() {
+		if asked++; w.held().Agents == 6 {
+			w.repo.fails = "SaveReading"
+			return
+		}
+		w.stripe.BeforeAnswer(count)
+	}
+	w.stripe.BeforeAnswer(count)
+	if _, err := w.Change(ctx, ada, pro(6), more); err != nil || !strings.Contains(log.String(), "could not be read yet") {
+		t.Errorf("%v after %d answers", err, asked)
+	}
+	w.repo.fails = "SaveReading"
+	if err := w.TakeBack(ctx, ada); !errors.Is(err, down) {
+		t.Errorf("%v", err)
+	}
+}
+
+// What is made of a subscription that has more than one item of a kind.
+func TestItems(t *testing.T) {
+	prices := map[string]entity.Price{"seat": {Item: entity.ItemSeat}, "agent": {Item: entity.ItemAgent}}
+	got := items([]entity.Paid{{ItemID: "a", PriceID: "agent", Quantity: 1}, {ItemID: "b", PriceID: "seat", Quantity: 1}, {ItemID: "c", PriceID: "seat", Quantity: 2}, {ItemID: "d", PriceID: "agent", Quantity: 3}},
+		prices, entity.Paid{PriceID: "new", Quantity: 3}, entity.Paid{})
+	want := []entity.Paid{{ItemID: "c", PriceID: "seat"}, {ItemID: "d", PriceID: "agent"}, {ItemID: "b", PriceID: "new", Quantity: 3}, {ItemID: "a"}}
+	if len(got) != len(want) {
+		t.Fatalf("%+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%d: %+v", i, got[i])
+		}
+	}
+}
+
+// A plan that is not sold by the period of the other is compared by the one
+// they have.
+func TestLess(t *testing.T) {
+	was := entity.Plan{ID: 2, SeatMonth: 2000, AgentsIncluded: 10}
+	is := entity.Plan{ID: 3, SeatMonth: 1000, SeatYear: 10000, AgentsIncluded: 10}
+	s := entity.Subscription{Seats: 1}
+	for period, want := range map[entity.Period]bool{entity.PeriodMonth: true, entity.PeriodYear: false} {
+		if got := less(was, is, entity.PeriodMonth, entity.Change{Period: period, Seats: 1}, s); got != want {
+			t.Errorf("%d: %v", period, got)
+		}
+	}
+}
+
+func TestNextPayment(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	if _, err := w.RefreshBilling(ctx, ada); err != nil {
+		t.Fatal(err)
+	}
+	want := func(amount int64, what string) {
+		t.Helper()
+		if got, err := w.NextPayment(ctx, ada); err != nil || got != amount {
+			t.Errorf("%s: %d, %v", what, got, err)
+		}
+	}
+	want(2000, "as it is")
+	w.make(t, pro(5))
+	w.make(t, pro(1))
+	want(2100, "with a change that waits")
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET ends_at = ?", now).Error)
+	want(0, "cancelled")
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET ends_at = NULL, stripe_account = 'acct_old'").Error)
+	want(0, "in another account")
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusFree).Error)
+	want(0, "with none")
+}
+
+// A change that somebody made in Stripe is told, and is of no plan here.
+func TestAChangeMadeInStripe(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) {
+		s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+	})
+	b, err := w.RefreshBilling(ctx, ada)
+	if err != nil || b.Next.From.IsZero() || b.Next.PlanID != entity.PlanNone || b.NextPlan.ID != 0 || b.UnknownPrice {
+		t.Errorf("%+v, %v", b, err)
+	}
+}

@@ -55,6 +55,17 @@
   Whatever fails before that needs no undoing: nobody knows the address.
 - **Never write the address of a checkout or of the portal to the log**: whoever
   has it can pay, or cancel.
+- **A price is always sent with its quantity**: Stripe takes a new price without
+  one for 1, and the bought agents would be gone.
+- **What is charged is what was shown** (`Change`): the change is reckoned again
+  from the moment of the quote, with which Stripe comes to the same amount, and
+  any other amount is shown again. In a trial `Due` is never asked: where a
+  change makes no invoice, Stripe previews the next regular one.
+- **A change for less is a subscription schedule in Stripe**, so it comes also
+  while this server is away. While there is one, Stripe lets nobody cancel, so
+  one that was not filled in is taken back when the portal is opened.
+- **Two changes at once charge once**: a second item at the same price is
+  refused by Stripe, and a repeated one costs nothing.
 - **The portal cannot change people, agents or the plan**: Stripe knows none of
   their rules. A change of what it allows needs a new `portalVersion`.
 - **What an admin decided stands against a subscription that was over before**
@@ -65,7 +76,7 @@
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
   made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
-  (`billing.go`). The repository is storage with small steps, the service
+  (`billing.go`), and what a change is (`change.go`). The repository is storage with small steps, the service
   only asks Stripe, and the mapper only maps.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes

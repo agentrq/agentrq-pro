@@ -75,7 +75,7 @@ func TestAnAdminsAnswerStands(t *testing.T) {
 			{"old", entity.StatusEnded, true}, {"old", entity.StatusUnpaid, true}, {"old", entity.StatusActive, false},
 			{"new", entity.StatusEnded, false}, {"new", entity.StatusTrial, false},
 		} {
-			got, err := apply(s, []entity.Bought{{ID: tc.id, Status: tc.status, EndedAt: at, Items: []entity.Paid{{PriceID: "seat", Quantity: 1}}}}, prices, at)
+			got, _, err := apply(s, []entity.Bought{{ID: tc.id, Status: tc.status, EndedAt: at, Items: []entity.Paid{{PriceID: "seat", Quantity: 1}}}}, prices, at)
 			if want := map[bool]entity.Status{true: decided, false: tc.status}[tc.stands]; err != nil || got.Status != want || got.SyncedAt != at {
 				t.Errorf("%d, then the %s one at %d: %+v, %v", decided, tc.id, tc.status, got, err)
 			}
@@ -96,7 +96,7 @@ func TestApply(t *testing.T) {
 
 	for _, status := range []entity.Status{entity.StatusTrial, entity.StatusActive, entity.StatusPastDue, entity.StatusUnpaid} {
 		// The trial was an earlier one's.
-		got, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true}), prices, at)
+		got, _, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true}), prices, at)
 		if err != nil || got != (entity.Subscription{
 			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: status, PlanID: 2, PriceID: "seat", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
 		}) {
@@ -106,7 +106,7 @@ func TestApply(t *testing.T) {
 
 	read, marked := free, free
 	read.SyncedAt, marked.UnknownPrice = at, true
-	if got, err := apply(marked, nil, prices, at); err != nil || got != read {
+	if got, _, err := apply(marked, nil, prices, at); err != nil || got != read {
 		t.Errorf("nothing bought: %+v, %v", got, err)
 	}
 	// There is no guess what is at another's price, of two plans, or nobody's.
@@ -117,26 +117,26 @@ func TestApply(t *testing.T) {
 		"for nobody":           {{PriceID: "seat"}, {PriceID: "agent", Quantity: 1}},
 		"no items":             nil,
 	} {
-		if got, err := apply(free, one(entity.StatusActive, items), prices, at); err != nil || got != read {
+		if got, _, err := apply(free, one(entity.StatusActive, items), prices, at); err != nil || got != read {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
 	// Nothing changes without a clear answer.
 	for name, s := range map[string]entity.Status{"a status of tomorrow": entity.StatusUnknown, "ended at no time": entity.StatusEnded} {
-		if got, err := apply(marked, one(s, items), prices, at); !errors.Is(err, entity.ErrNoAnswer) || got != marked {
+		if got, _, err := apply(marked, one(s, items), prices, at); !errors.Is(err, entity.ErrNoAnswer) || got != marked {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
 
 	bought := one(entity.StatusEnded, items)
 	bought[0].EndedAt = over
-	ended, err := apply(free, bought, prices, at)
+	ended, _, err := apply(free, bought, prices, at)
 	if err != nil || ended.Status != entity.StatusEnded || ended.EndedAt != over || ended.PlanID != 2 {
 		t.Errorf("ended: %+v, %v", ended, err)
 	}
 	// Subscribing again takes the end back, and the trial stays used.
 	ended.TrialUsed = true
-	if again, err := apply(ended, one(entity.StatusActive, items), prices, at); err != nil || !again.EndedAt.IsZero() || !again.TrialUsed || again.Status != entity.StatusActive {
+	if again, _, err := apply(ended, one(entity.StatusActive, items), prices, at); err != nil || !again.EndedAt.IsZero() || !again.TrialUsed || again.Status != entity.StatusActive {
 		t.Errorf("again: %+v, %v", again, err)
 	}
 }

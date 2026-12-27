@@ -65,15 +65,19 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		if p.ID == out.PlanID {
 			out.Plan = p
 		}
+		if p.ID == out.Next.PlanID {
+			out.NextPlan = p
+		}
 		if p.State == entity.PlanOnSale {
 			out.Offers = append(out.Offers, p)
 		}
 	}
-	prices, err := c.Repository.ListPrices(ctx, []string{out.PriceID})
+	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out.Period = mapper.PricesToEntity(prices)[out.PriceID].Period
+	prices := mapper.PricesToEntity(rows)
+	out.Period, out.SeatAmount, out.NextPeriod = prices[out.PriceID].Period, prices[out.PriceID].Amount, prices[out.Next.PriceID].Period
 	return out, nil
 }
 
@@ -142,7 +146,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 // canSubscribe asks Stripe where the organization stands, and refuses one that
 // cannot buy a plan.
 func (c *controller) canSubscribe(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, error) {
-	s, err := c.refresh(ctx, organizationID, next)
+	s, _, err := c.refresh(ctx, organizationID, next)
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		return s, entity.ErrUndecided
@@ -164,22 +168,31 @@ func (c *controller) offer(ctx context.Context, o entity.Order) (p entity.Plan, 
 	if p.State != entity.PlanOnSale || o.Period == 0 || p.Price(entity.ItemSeat, o.Period) == 0 {
 		return p, "", entity.ErrNotOffered
 	}
-	if id, err := c.seatPrice(ctx, p, o.Period); err != nil || id != "" {
-		return p, id, err
-	}
-	if err := c.saveInStripe(ctx, p); err != nil {
-		return p, "", err
-	}
-	id, err := c.seatPrice(ctx, p, o.Period)
+	id, err := c.price(ctx, p, entity.ItemSeat, o.Period)
 	return p, id, err
 }
 
-// seatPrice is Stripe's id of what a person costs with p; "" for one that the
-// account that is asked now lacks.
-func (c *controller) seatPrice(ctx context.Context, p entity.Plan, period entity.Period) (string, error) {
+// price is Stripe's id of what item costs with p, which is made if the account
+// in Stripe lacks it.
+func (c *controller) price(ctx context.Context, p entity.Plan, item entity.Item, period entity.Period) (string, error) {
+	if id, err := c.madePrice(ctx, p, item, period); err != nil || id != "" {
+		return id, err
+	}
+	if err := c.saveInStripe(ctx, p); err != nil {
+		return "", err
+	}
+	id, err := c.madePrice(ctx, p, item, period)
+	if err == nil && id == "" {
+		err = entity.ErrNotOffered // of a plan that is not on sale
+	}
+	return id, err
+}
+
+// madePrice is price, and "" for one that is not made.
+func (c *controller) madePrice(ctx context.Context, p entity.Plan, item entity.Item, period entity.Period) (string, error) {
 	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
 	for id, price := range mapper.PricesToEntity(rows) {
-		if price.Item == entity.ItemSeat && price.Period == period && price.Amount == p.Price(entity.ItemSeat, period) {
+		if price.Item == item && price.Period == period && price.Amount == p.Price(item, period) {
 			return id, nil
 		}
 	}
@@ -212,13 +225,18 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if err := c.admin(ctx, who); err != nil {
 		return "", err
 	}
-	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+	s, b, err := c.refresh(ctx, who.OrganizationID, nightly)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return "", err
 	}
-	s := mapper.SubscriptionToEntity(row)
 	if s.CustomerID == "" || s.StripeAccount != c.Service.Account() {
 		return "", entity.ErrNoCustomer
+	}
+	if b.ScheduleID != "" && b.NextFrom.IsZero() {
+		// Left by a change that broke off. With one, nobody can cancel there.
+		if err := c.Service.TakeBack(ctx, b.ScheduleID); err != nil {
+			return "", noAnswer(err)
+		}
 	}
 	url, err := c.Service.Portal(ctx, s.CustomerID, c.Origin+billingPath+"&checkout=portal")
 	if err != nil {

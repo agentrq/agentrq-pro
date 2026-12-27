@@ -234,6 +234,7 @@ func TestReadings(t *testing.T) {
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
 		read.PlanID, read.PriceID, read.UnknownPrice = 2, "price_1", true
 		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt = &now, &now, now, 77, &now, &now
+		read.NextFrom, read.NextPlanID, read.NextPriceID, read.NextSeats, read.NextExtraAgents = &now, 3, "price_2", 4, 5
 		older := rows[1]
 		older.Status = model.StatusActive
 		if ok, err := r.SaveReading(ctx, read); err != nil || !ok {
@@ -244,7 +245,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})

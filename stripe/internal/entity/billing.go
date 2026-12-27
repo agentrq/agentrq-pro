@@ -4,6 +4,8 @@
 
 package entity
 
+import "time"
+
 // Buyer is a signed-in person and the organization they work in.
 type Buyer struct {
 	OrganizationID, UserID int64
@@ -27,6 +29,12 @@ type Billing struct {
 	// both zero for none.
 	Plan   Plan
 	Period Period
+	// SeatAmount is what they pay for a person each period, in cents. It may be
+	// an older price than the plan's.
+	SeatAmount int64
+	// NextPlan and NextPeriod are what Next is of.
+	NextPlan   Plan
+	NextPeriod Period
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
 }
@@ -39,4 +47,27 @@ func (s Subscription) CanSubscribe() bool {
 		return !s.UnknownPrice
 	}
 	return false
+}
+
+// Change is what an organization wants its subscription to be.
+type Change struct {
+	PlanID int16
+	Period Period
+	// Seats are the people to pay for; 0 is as many as now. ExtraAgents are
+	// those on top of what the plan brings.
+	Seats, ExtraAgents int64
+}
+
+// Quote is what a change costs, as Stripe reckons it, with the tax and in
+// cents.
+type Quote struct {
+	// AtOnce is whether it counts at once, and Due is what is charged for it
+	// then. Any other counts from From on, and nothing is charged before.
+	AtOnce bool
+	Due    int64
+	// At is when it was reckoned.
+	At time.Time
+	// Recurring is what each payment is from From on.
+	Recurring int64
+	From      time.Time
 }
