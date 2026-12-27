@@ -47,6 +47,11 @@ func New(db func(ctx context.Context) *gorm.DB, deps Deps) *Repo {
 
 func (r *Repo) conn(ctx context.Context) *gorm.DB { return r.db(ctx) }
 
+// OnContext is db with each connection bound to the context it is asked for.
+func OnContext(db func(ctx context.Context) *gorm.DB) func(ctx context.Context) *gorm.DB {
+	return func(ctx context.Context) *gorm.DB { return db(ctx).WithContext(ctx) }
+}
+
 // change runs fn in a transaction whose hooks may queue work with
 // addon.AfterCommit: it runs once the transaction commits, never if it rolls
 // back.

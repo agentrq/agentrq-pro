@@ -124,6 +124,7 @@ linters:
             - "**/authn/internal/controller/**"
             - "**/authz/internal/controller/**"
             - "**/limits/internal/controller/**"
+            - "**/teams/internal/upkeep/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -143,6 +144,10 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/limits/internal/view
               desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq-pro/teams$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamapi
+              desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/webhookmcp
@@ -161,6 +166,7 @@ linters:
             - "**/authz/internal/mapper/**"
             - "**/limits/internal/mapper/**"
             - "**/projects/internal/projectmapper/**"
+            - "**/teams/teammapper/**"
             - "**/webhook/internal/mapper/**"
             - "!$test"
           deny:
@@ -193,6 +199,22 @@ linters:
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/teamtools
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/workspacetools
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/upkeep
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/team$
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamgit
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamlive
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamparts
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamrepo
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamskill
+              desc: "a mapper calls no other layer"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamview
               desc: "a mapper calls no other layer"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a mapper calls no other layer"
@@ -311,6 +333,18 @@ linters:
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamview
               desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/upkeep
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamgit
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamlive
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teamparts
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/teams/teammapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/teams/internal/license
+              desc: "a repository never calls a service"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/controller
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/entity
@@ -328,13 +362,12 @@ linters:
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         roots:
-          # Not Teams, whose api.go queries and which still chooses its license
-          # key at the top, older than these rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
             - "**/limits/*.go"
             - "**/projects/*.go"
+            - "**/teams/*.go"
             - "**/webhook/*.go"
             - "!$test"
           deny:
@@ -356,6 +389,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz|limits|projects|webhook)/[^/]+\.go$
+        path-except: ^(authn|authz|limits|projects|teams|webhook)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go
