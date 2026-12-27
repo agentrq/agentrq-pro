@@ -17,7 +17,8 @@ no server to log in to. You get the same deployment from either:
 ```mermaid
 flowchart LR
   C[Clients] -->|443, 80| NLB[Network Load Balancer<br/>TCP, client IP kept]
-  NLB -->|8080, 8081| T[ECS Fargate: one task<br/>agentrq-rp-pro]
+  NLB -->|8080, 8081| T[ECS Fargate: two tasks<br/>agentrq-rp-pro, two zones]
+  T <-->|9191, 9192| T
   T -->|TLS verify-full| RDS[(RDS PostgreSQL<br/>Multi-AZ)]
   T -->|task role| S3[(S3, private)]
   T -.->|at start| SM[Secrets Manager]
@@ -28,29 +29,67 @@ flowchart LR
 
 | Part | What | Why |
 |---|---|---|
-| ECS on Fargate | **One** task: the proxy, with agentrq-pro beside it on loopback | No host to patch or log in to; ECS restarts a task that fails. ARM64 (Graviton) by default. |
+| ECS on Fargate | **Two** tasks or more, spread over the zones, each the proxy with agentrq-pro beside it | One serves while another is updated or has failed. No host to patch or log in to. ARM64 (Graviton) by default. |
 | Network Load Balancer | TCP 443 → 8080, TCP 80 → 8081, client IP preservation on | The proxy serves TLS itself, and limits each client by its address: the load balancer passes bytes and keeps the address. |
-| RDS for PostgreSQL | Multi-AZ, encrypted, TLS required, 35 days of backups, deletion protection | agentrq-pro reaches it with `verify-full`, against AWS's RDS CAs, which the image carries. |
+| RDS for PostgreSQL | Multi-AZ unless you turn it off, encrypted, TLS required, 35 days of backups, deletion protection | agentrq-pro reaches it with `verify-full`, against AWS's RDS CAs, which the image carries. |
 | S3 | One private bucket: Block Public Access, SSE-KMS, versioning, TLS only | Skills, artifacts, Pano files, hooks, pictures, and the proxy's certificate. Every file link is the server's, which redirects to a link signed for the moment. |
 | Secrets Manager | The licence keys, the database password, and agentrq-pro's own secrets | Given to the task as environment variables at its start; never in the task definition or a log. |
 | IAM | A task role for the bucket alone; an execution role for the image, the logs and the secrets | No access key anywhere. |
 | KMS | One key, rotated yearly | The bucket, the database, the secrets and the logs. |
 | CloudWatch Logs | Encrypted, kept a year by default | The proxy's and agentrq-pro's logs, the audit lines (`"audit": 1`) included. |
 
-**Why one task.** The image runs one agentrq-pro. A second task on the same
-database is an agentrq-pro its proxy cannot reach, and neither is ready
-while both are up. So an update stops the old task before it starts the new
-one: about a minute without service. Several agentrq-pro behind one
-agentrq-rp is a different layout.
+**Several tasks.** The tasks find each other through the database and pass
+each other's requests on: port 9192 (the proxies, over mutual TLS) and 9191
+(signed internal calls), open among the tasks and to nobody else. They share
+a secret the stack makes, `ClusterSecret`: **whoever holds it can act as any
+account**, so keep it as you keep the database's password. agentrq-pro's own
+port, 3000, is never opened.
 
 **The certificate** is Let's Encrypt's, obtained and renewed by the proxy
 over HTTP-01 and kept in the bucket: no ACM certificate and no DNS token.
 DNS must point at the load balancer before it can be issued.
 
+## Update a deployment from an earlier template
+
+> **Stop the old task before the new one starts.** An image or template from
+> before this one runs a task that cannot share its database. A new task beside
+> it takes the whole service down. So the first update is **`Rollout=stop-first`**
+> (`rollout = "stop-first"`), and only the second is `rolling`.
+
+`Rollout` has no default, so this update cannot be made without choosing.
+`stop-first` also runs **one task, whatever `TaskCount` says**: ECS counts
+running tasks against 100% of the count, so a count that rose in the same
+update would let a new task start beside the old one.
+
+1. Take an RDS snapshot.
+2. **Update the template and the image together, with `stop-first`.** The
+   image must be one with cluster mode (below), and the template needs it: an
+   earlier image refuses to start on its settings, and ECS rolls back.
+
+   ```sh
+   aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
+     --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
+     --parameter-overrides \
+       Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> Rollout=stop-first
+   ```
+
+   With Terraform, set the module's new `ref`, the `image` and
+   `rollout = "stop-first"`, then apply. The service is down from the old
+   task's stop to the new one's first healthy check.
+3. Wait until the service is steady and `https://app.<domain>` answers.
+4. **Then set `Rollout=rolling`** (`rollout = "rolling"`), changing nothing
+   else. The other task starts beside the first, without an outage.
+
+If you deploy step 2 with `rolling` by mistake, the service goes down each
+time ECS tries a new task. Cancel the update (`aws cloudformation
+cancel-update-stack --stack-name agentrq`; with Terraform, apply again) and
+start again at step 2.
+
 ## What you need
 
-- An **agentrq-rp-pro image built from agentrq v0.27.17 and agentrq-rp
-  v0.6.5 or later**: earlier ones need S3 keys and a mounted database CA.
+- An **agentrq-rp-pro image with cluster mode**: one whose agentrq-rp release
+  is newer than v0.7.0. An earlier one refuses to start with
+  `AGENTRQ_RP_CLUSTER`, which these templates set.
 - A **VPC**, with two or more public subnets for the load balancer and two
   or more private subnets with a route out (NAT) for the task and the
   database. The task reaches Let's Encrypt, the image's registry, S3 and
@@ -96,7 +135,7 @@ aws cloudformation deploy \
     Domain=agentrq.example.com AdminEmail=admin@example.com \
     Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> \
     RpLicenseKey="$(cat agentrq-rp.key)" \
-    SignInEnabled=true \
+    SignInEnabled=true Rollout=rolling \
     VpcId=vpc-... PublicSubnetIds=subnet-a,subnet-b PrivateSubnetIds=subnet-c,subnet-d \
     HostedZoneId=Z...
 ```
@@ -115,7 +154,8 @@ module "agentrq" {
   image          = "docker.io/agentrq/agentrq-rp-pro@sha256:<digest>"
   rp_licence_key = var.rp_licence_key # ephemeral
 
-  sign_in_enabled = true # an existing deployment: see "The sign-in setting"
+  sign_in_enabled = true      # an existing deployment: see "The sign-in setting"
+  rollout         = "rolling" # an earlier module's deployment: "stop-first" first
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]
@@ -132,7 +172,7 @@ Keep the state in an encrypted backend all the same.
 
 ## After the first deploy
 
-1. Wait for the service's task to be healthy: the first start runs
+1. Wait for the service's tasks to be healthy: the first start runs
    agentrq's migrations. The certificate is issued within a minute of DNS
    pointing at the load balancer.
 2. Open `https://app.<domain>/admin/login` and sign in with the root access
@@ -153,9 +193,21 @@ Keep the state in an encrypted backend all the same.
 
 ## Updating
 
-Set the new image digest and deploy (the `Image` parameter, or `image`).
-ECS stops the old task and starts the new one; if the new one never becomes
-healthy, it rolls back. A task's logs are in the log group the stack names.
+Set the new image digest and deploy (the `Image` parameter, or `image`), with
+`Rollout=rolling`. ECS starts new tasks, waits until the load balancer finds
+them healthy, then stops the old ones; if the new ones never become healthy,
+it rolls back. A task's logs are in the log group the stack names.
+
+Use `stop-first` instead, then `rolling` in a second deploy, for:
+
+- the first update from an earlier template ([above](#update-a-deployment-from-an-earlier-template));
+- **going back to an older image**;
+- turning [Sign-in](../../docs/SIGN-IN-UPGRADE.md) on;
+- changing the database's address ([Run on a restored database](#run-on-a-restored-database)).
+
+**An image from before cluster mode needs the template from before it too.**
+Deploy this template with `stop-first` and the same image, so that one task
+runs, then deploy the earlier template or module with the older image.
 
 The task gets the encryption key under two names, from the one secret:
 `AGENTRQ_SECRETS_ENCRYPTION_KEY`, its current name, and
@@ -173,7 +225,7 @@ turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
 no Authn, and from that one on only root can sign in while it is off.
 
-To go back to an older image after that, follow the order in the [upgrade
+To go back to an older image after Authn is on, follow the order in the [upgrade
 guide](../../docs/SIGN-IN-UPGRADE.md#going-back): deploying the older image
 while the count is 0 starts the newer one first. [Put the accounts
 back](../../authn/README.md#going-back-to-an-older-release) first. If
@@ -186,6 +238,117 @@ its container has ended with exit code 0, point the service at the older image
 with the count still 0 (step 3 in the guide), then deploy that image, with
 `SignInEnabled=false` (`sign_in_enabled = false`): left `true`, the next update
 would move the accounts in the same deploy as its new image.
+
+## How an update or a failed task goes unnoticed
+
+| Setting | Value |
+|---|---|
+| Load balancer check, 443 | `GET /readyz` on 9090: the task's agentrq-pro answers and the others list it |
+| Load balancer check, 80 | `GET /healthz` on 9090: never `/readyz`, or a new deployment could not get its certificate |
+| Checks | every 10 s, out after 3 failures, back after 2 |
+| Deregistration delay | 60 s before a stopping task gets its signal |
+| Stop timeout | 70 s: the drain delay (5 s), agentrq-pro handing its accounts over (about 15 s), the proxy's shutdown (30 s at most) |
+| Health check grace | 180 s with `rolling`, 360 s with `stop-first`, for a first start that moves accounts |
+| Deployment | minimum healthy 100%, maximum 200%, circuit breaker with rollback; `stop-first`: 0% and 100% |
+
+A task that dies leaves its accounts' requests held until the others drop it
+from their list, and then they are served elsewhere. Clients reconnect their
+event streams by themselves. Each task keeps its own count for the per-address
+limits, so a client that reaches two tasks gets up to twice each limit.
+
+## The database
+
+**Multi-AZ** (`DbMultiAz`, `db_multi_az`) is on by default and costs about
+twice as much as a single instance. Without it, the zone the database is in is
+a single point of failure however many tasks run. With it, a failover still
+takes a minute or two, and a database away for longer than about 25 s takes
+every task down: ECS starts them again once it is back.
+
+**Connections.** Each task opens up to `DbConnectionsPerTask`
+(`db_connections_per_task`, 80), and a rolling update runs twice as many tasks.
+Count:
+
+> connections per task × task count × 2, and some 20 to spare, within the
+> database's `max_connections`
+
+RDS derives `max_connections` from the instance's memory
+(`LEAST({DBInstanceClassMemory/9531392}, 5000)`): at most about 110 on
+db.t4g.micro, 225 on db.t4g.small and 450 on db.t4g.medium, a little less in
+practice. Two tasks at 80 need 320 during an update, so keep db.t4g.medium or
+larger, or lower the number. The setting is `AGENTRQ_POSTGRES_MAX_OPEN_CONNS`;
+a release without it ignores it and opens up to 100. Watch the
+`DatabaseConnections` metric.
+
+## Run on a restored database
+
+The stack makes and keeps its own database. To run on another one, restored
+from a snapshot or to a point in time, restore it beside that database, then
+give its address to the stack. What was written after the restore point is not
+in it. Files in the bucket are not rolled back.
+
+**This has not been run on AWS.**
+
+**1. Name what you have.** For CloudFormation:
+
+```sh
+out() { aws cloudformation describe-stacks --stack-name agentrq \
+  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+db=$(out DatabaseIdentifier) subnets=$(out DbSubnetGroupName)
+params=$(out DbParameterGroupName) sg=$(out DatabaseSecurityGroupId)
+```
+
+For Terraform, pass the module's `database` output out of your configuration,
+as the example does:
+
+```sh
+out() { terraform output -json database | jq -r ".$1"; }
+db=$(out identifier) subnets=$(out subnet_group)
+params=$(out parameter_group) sg=$(out security_group_id)
+```
+
+**2. Restore** into the same subnets, security group and parameter group:
+
+```sh
+aws rds restore-db-instance-from-db-snapshot \
+  --db-instance-identifier agentrq-restored --db-snapshot-identifier <snapshot> \
+  --db-instance-class db.t4g.medium --multi-az --no-publicly-accessible \
+  --db-subnet-group-name "$subnets" --vpc-security-group-ids "$sg" \
+  --db-parameter-group-name "$params" --copy-tags-to-snapshot \
+  --deletion-protection --enable-cloudwatch-logs-exports postgresql
+aws rds wait db-instance-available --db-instance-identifier agentrq-restored
+aws rds modify-db-instance --db-instance-identifier agentrq-restored \
+  --backup-retention-period 35 --apply-immediately
+aws rds describe-db-instances --db-instance-identifier agentrq-restored \
+  --query 'DBInstances[0].Endpoint.Address' --output text
+```
+
+For a point in time, start with `aws rds
+restore-db-instance-to-point-in-time --source-db-instance-identifier "$db"
+--target-db-instance-identifier agentrq-restored --restore-time <UTC time>`
+and the same network options.
+
+**3. Point the deployment at it**, with `stop-first`: a task on the old
+database beside one on the new would split your data.
+
+```sh
+aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
+  --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
+  --parameter-overrides Rollout=stop-first DatabaseAddress=<address>
+```
+
+```hcl
+# Terraform, in the module block: then terraform apply
+rollout          = "stop-first"
+database_address = "<address>"
+```
+
+**4. Check**, then deploy `Rollout=rolling` (`rollout = "rolling"`).
+
+The stack keeps its first database, which you still pay for and which is
+protected against deletion. It never changes or deletes the restored one: its
+backups, size and upgrades are yours to manage. If the snapshot is from before
+a change of the encryption key, give the key too, [as
+below](#restore-a-database-from-before-a-change-of-the-key).
 
 ## Change the encryption key
 
@@ -310,11 +473,19 @@ LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 32 |
 
 On a second run it says the version exists already: the new key is in, go on.
 
-**5. Restart the service**, so that it writes with the new key and reads with
-both.
+**5. Stop every task, then start them again**, so that all write with the new
+key and read with both. A rolling restart would not do: a task still running
+could not read what a new one wrote. This is a minute or so without service.
 
 ```sh
-aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment >/dev/null && steady
+count=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+  --query 'services[0].desiredCount' --output text)
+old=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
+  --query 'taskArns[]' --output text)
+aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
+  aws ecs wait tasks-stopped --cluster "$cluster" --tasks $(echo "$old") &&
+  aws ecs update-service --cluster "$cluster" --service "$service" \
+    --desired-count "$count" --force-new-deployment >/dev/null && steady
 ```
 
 **6. Encrypt everything again, and check.**
@@ -374,29 +545,28 @@ aws secretsmanager list-secrets --output text --query \
   "SecretList[?starts_with(Name, '<name>/earlier-key-')].[CreatedDate, Name]"
 ```
 
-**2. Restore** the snapshot, and make the deployment's database the restored one
-([upgrade guide](../../docs/SIGN-IN-UPGRADE.md#or-restore-the-backup)). Keep the
-image the deployment has: to go back a release as well, do that after step 5,
-as under [Going back](../../docs/SIGN-IN-UPGRADE.md#going-back). The
-templates have no setting for the database's address: the server and the
-`rekey` task both use the stack's own, and a task definition edited by hand is
-put back by step 3. So the restored instance has to take the old one's address,
-by taking its identifier, and Terraform, which still tracks the old instance,
-has to import it. On its own key, the server does not start on such a database:
-the log says `cannot decrypt it with auth.secretsEncryptionKey`.
+**2. Restore** the snapshot to a new instance, steps 1 and 2 of [Run on a
+restored database](#run-on-a-restored-database). Keep the image the deployment
+has: to go back a release as well, do that after step 5, as under [Going
+back](../../docs/SIGN-IN-UPGRADE.md#going-back). On its own key, the server
+does not start on such a database: the log says `cannot decrypt it with
+auth.secretsEncryptionKey`.
 
-**3. Give the deployment the key**, and wait until the service is steady, with a
-desired count of 1.
+**3. Give the deployment the restored database and its key**, and wait until
+the service is steady.
 
 ```sh
 aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
   --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
-  --parameter-overrides KeyChange=no RestoredKeySecretArn=<its ARN>
+  --parameter-overrides Rollout=stop-first DatabaseAddress=<address> \
+    KeyChange=no RestoredKeySecretArn=<its ARN>
 ```
 
 ```hcl
 # Terraform, in the module block: then terraform apply
-restored_key = 1 # the <number> in its name
+rollout          = "stop-first"
+database_address = "<address>"
+restored_key     = 1 # the <number> in its name
 ```
 
 With the wrong secret, the new task does not start either, and nothing is
@@ -425,8 +595,9 @@ rekey_task '["rekey"]' && rekey_task '["rekey","--check"]'
 
 The second must show 0 under **Other key**.
 
-**5. End.** Only when it does: deploy `RestoredKeySecretArn=` (Terraform:
-`restored_key = 0`). The server has its own key alone. The earlier key's secret
+**5. End.** Only when it does: deploy `RestoredKeySecretArn= Rollout=rolling`
+(Terraform: `restored_key = 0`, `rollout = "rolling"`). The server has its own
+key alone. The earlier key's secret
 stays, as the snapshot still needs it.
 
 ## For an audit
@@ -449,10 +620,12 @@ stays, as the snapshot still needs it.
 
 ## Limits
 
-- One task: an update or a task's failure is about a minute without
-  service. The database is Multi-AZ; the task starts again in another zone.
+- A `stop-first` update, step 5 of a key change and a database failover are
+  each a short time without service.
 - A Network Load Balancer cannot carry AWS WAF. Put CloudFront or Global
   Accelerator in front of it if you need one; that is outside this template.
 - The database password does not rotate by itself: agentrq-pro reads it at
-  start. Rotating it is a change to the secret and the database, then a new
-  task.
+  start. Rotating it is a change to the secret and the database, then new
+  tasks.
+- The cluster secret is made once. To change it, see agentrq-rp's README: it
+  takes three updates, and these templates have no setting for the earlier one.

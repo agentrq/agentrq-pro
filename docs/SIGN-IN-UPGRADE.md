@@ -154,8 +154,9 @@ instance before it stops the old one. Stop first, then start:
 - `docker`: `docker stop` the old container before `docker run`.
 - The deploy kit: `docker compose` stops the old container before it starts
   the new one. A standby runs no agentrq-pro.
-- The AWS templates: the service stops the old task before it starts the new
-  one.
+- The AWS templates: deploy with `Rollout=stop-first`
+  (`rollout = "stop-first"`), then `rolling` once it serves. Templates from
+  before that setting always stop the old task first.
 - Kubernetes: the `Recreate` strategy, not `RollingUpdate`.
 - [Cluster mode](CLUSTER-MODE.md#upgrading-with-it-on): stop all instances,
   start one, wait until it serves, then start the others.
@@ -388,7 +389,10 @@ both names.
    ```
 
 4. Deploy the older image with `SignInEnabled=false` or
-   `sign_in_enabled = false`, and check that the desired count is 1 again.
+   `sign_in_enabled = false`, and check that the tasks run again. With a
+   template that has `Rollout`, add `stop-first`; an image from before cluster
+   mode needs the [template from before
+   it](../deploy/aws/README.md#updating).
    - **CloudFormation:** a failed deploy now stops at `UPDATE_ROLLBACK_FAILED`
      with nothing newer started. Run `aws cloudformation
      continue-update-rollback --stack-name <stack> --resources-to-skip Service`,
@@ -460,5 +464,5 @@ the server has started, the `setup.sh` line above is not enough by itself.
 > which moves the accounts of the restored database again.
 
 On AWS, set the desired count to 0, restore the snapshot to a new instance and
-point the server at it, then do steps 3 and 4 of the AWS list in [Going
+[point the server at it](../deploy/aws/README.md#run-on-a-restored-database), then do steps 3 and 4 of the AWS list in [Going
 back](#going-back). On SQLite, put the copy of `_storage` back.
