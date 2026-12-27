@@ -100,7 +100,7 @@ start again at step 2.
 - The **agentrq-rp licence key**, and agentrq-pro's own with its edition if
   you have one. **With the sign-in setting `true`, people other than root need
   it to sign in**: give it here for a new deployment. For one that has started
-  before, set it on the admin's License tab and start a new task: a key given
+  before, set it on the admin's License tab and force a new deployment: a key given
   here is no longer read.
 
 **Verify the image** before you deploy it, and deploy it by digest, so the
@@ -167,7 +167,9 @@ module "agentrq" {
 It needs Terraform 1.11 or later. Every secret goes to Secrets Manager as a
 write-only value, so none is in the state or a plan; the licence keys are
 ephemeral variables (`TF_VAR_rp_licence_key`). To install new licence keys,
-raise `licence_version` and apply, then let the service start a new task.
+raise `licence_version` and apply, then force a new deployment, which
+replaces every task (`aws ecs update-service --cluster <cluster> --service
+<service> --force-new-deployment`).
 Keep the state in an encrypted backend all the same.
 
 ## After the first deploy
@@ -188,8 +190,11 @@ Keep the state in an encrypted backend all the same.
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
-   **Authn** on `/admin/config`, then let the service start a new task (see
-   [Sign-in](../../authn/README.md)).
+   **Authn**: tasks with it and without it must not run together. Deploy with
+   `Rollout=stop-first`, turn it on on `/admin/config`, force a new deployment
+   (`aws ecs update-service --cluster <cluster> --service <service>
+   --force-new-deployment`; changing `Rollout` alone starts no new task), and
+   once it serves deploy `rolling` (see [Sign-in](../../authn/README.md)).
 
 ## Updating
 
@@ -221,7 +226,8 @@ never with it.** Its first start moves the accounts to where an older release
 does not look. If that start then failed, ECS would bring the older image back
 on its own, and everyone would get a new, empty account there. Update first
 with Authn off, wait until the service is steady, snapshot the database, then
-turn Authn on and let a new task start. **Do that on a release from v0.5.0 to
+turn Authn on, as step 4 of [After the first deploy](#after-the-first-deploy)
+says. **Do that on a release from v0.5.0 to
 v0.6.1, before an image built on agentrq v0.31.0 or later**: earlier ones have
 no Authn, and from that one on only root can sign in while it is off.
 
@@ -264,9 +270,10 @@ a single point of failure however many tasks run. With it, a failover still
 takes a minute or two, and a database away for longer than about 25 s takes
 every task down: ECS starts them again once it is back.
 
-**Connections.** Each task opens up to `DbConnectionsPerTask`
-(`db_connections_per_task`, 80), and a rolling update runs twice as many tasks.
-Count:
+**Connections.** Each task opens up to 100, and a rolling update runs twice as
+many tasks. `DbConnectionsPerTask` (`db_connections_per_task`, 80) lowers that
+in a release that reads `AGENTRQ_POSTGRES_MAX_OPEN_CONNS`. **No release does
+yet**: until then count 100 for each task. Count:
 
 > connections per task × task count × 2, and some 20 to spare, within the
 > database's `max_connections`
@@ -274,10 +281,8 @@ Count:
 RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`): at most about 110 on
 db.t4g.micro, 225 on db.t4g.small and 450 on db.t4g.medium, a little less in
-practice. Two tasks at 80 need 320 during an update, so keep db.t4g.medium or
-larger, or lower the number. The setting is `AGENTRQ_POSTGRES_MAX_OPEN_CONNS`;
-a release without it ignores it and opens up to 100. Watch the
-`DatabaseConnections` metric.
+practice. Two tasks can need 400 during an update today, so keep db.t4g.medium
+or larger. Watch the `DatabaseConnections` metric.
 
 ## Run on a restored database
 
@@ -306,7 +311,8 @@ db=$(out identifier) subnets=$(out subnet_group)
 params=$(out parameter_group) sg=$(out security_group_id)
 ```
 
-**2. Restore** into the same subnets, security group and parameter group:
+**2. Restore** into the same subnets, security group and parameter group, with
+your own `DbInstanceClass`, and `--no-multi-az` if `DbMultiAz` is off:
 
 ```sh
 aws rds restore-db-instance-from-db-snapshot \
@@ -343,6 +349,10 @@ database_address = "<address>"
 ```
 
 **4. Check**, then deploy `Rollout=rolling` (`rollout = "rolling"`).
+
+**While `DatabaseAddress` is set, do not deploy an earlier template.** It has
+no such setting, and would put the tasks back on the stack's first database.
+Go back only to images with cluster mode.
 
 The stack keeps its first database, which you still pay for and which is
 protected against deletion. It never changes or deletes the restored one: its
@@ -478,12 +488,11 @@ key and read with both. A rolling restart would not do: a task still running
 could not read what a new one wrote. This is a minute or so without service.
 
 ```sh
-count=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
-  --query 'services[0].desiredCount' --output text)
+count=2 # your TaskCount
 old=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
   --query 'taskArns[]' --output text)
 aws ecs update-service --cluster "$cluster" --service "$service" --desired-count 0 >/dev/null &&
-  aws ecs wait tasks-stopped --cluster "$cluster" --tasks $(echo "$old") &&
+  { [ -z "$old" ] || aws ecs wait tasks-stopped --cluster "$cluster" --tasks $(echo "$old"); } &&
   aws ecs update-service --cluster "$cluster" --service "$service" \
     --desired-count "$count" --force-new-deployment >/dev/null && steady
 ```

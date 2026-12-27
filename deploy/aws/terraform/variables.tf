@@ -187,7 +187,7 @@ variable "db_multi_az" {
 }
 
 variable "db_connections_per_task" {
-  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS). Keep this times twice task_count (an update runs both sets) some 20 under the database's max_connections, at most about 450 on db.t4g.medium. A release without the setting ignores it and opens up to 100."
+  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS), in a release that reads it. No release does yet: each task opens up to 100. Keep the number times twice task_count (an update runs both sets) some 20 under the database's max_connections, at most about 450 on db.t4g.medium."
   type        = number
   default     = 80
   nullable    = false

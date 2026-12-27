@@ -197,7 +197,8 @@ itself, after the accounts may have moved.
 1. Deploy v0.5.0's template or module, and its image, with
    `SignInEnabled=false` (CloudFormation) or `sign_in_enabled = false`
    (Terraform). Wait until the service is steady.
-2. Take the RDS snapshot, then deploy again with `true`.
+2. Take the RDS snapshot, then deploy again with `true`. With a template that
+   has `Rollout`, deploy this with `stop-first`, then `rolling` once it serves.
 
 Neither setting has a default, so a deployment from an earlier template is
 never turned on unasked.
@@ -208,7 +209,9 @@ deploy v0.6.1 in step 1. Once the add-on is on, a newer image is one deploy,
 with the setting left `true`.
 
 **The admin page**: turn on **Enabled** in the Authn block, then restart the
-new version.
+new version. With several instances, stop them all first; on the AWS templates
+with `Rollout`, see [After the first
+deploy](../deploy/aws/README.md#after-the-first-deploy).
 
 ## What happens at the first start
 
@@ -463,6 +466,10 @@ the server has started, the `setup.sh` line above is not enough by itself.
 > **Warning: on AWS, deploying an older image can start the newer version**,
 > which moves the accounts of the restored database again.
 
-On AWS, set the desired count to 0, restore the snapshot to a new instance and
-[point the server at it](../deploy/aws/README.md#run-on-a-restored-database), then do steps 3 and 4 of the AWS list in [Going
-back](#going-back). On SQLite, put the copy of `_storage` back.
+On AWS, set the desired count to 0 and restore the snapshot to a new instance
+([steps 1 and 2](../deploy/aws/README.md#run-on-a-restored-database)); deploy
+nothing yet. Then do steps 3 and 4 of the AWS list in [Going
+back](#going-back), with the new instance's address as
+`AGENTRQ_POSTGRES_HOST` in the revisions of step 3, and as `DatabaseAddress`
+(`database_address`) in step 4's deploy. That needs an image with cluster
+mode: an earlier template has no such setting. On SQLite, put the copy of `_storage` back.
