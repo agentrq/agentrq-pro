@@ -99,6 +99,7 @@ func TestAProjectIsCreatedUnderTheTeamsLock(t *testing.T) {
 		issueKey, teamKey string
 		status            projectmodel.ProjectStatus
 		lead              int64
+		leadErr           error // what looking the lead up answers
 		workspace         bool
 		projects, active  int64
 		fail              string
@@ -114,6 +115,8 @@ func TestAProjectIsCreatedUnderTheTeamsLock(t *testing.T) {
 		"a lead":           {teamKey: "ENG", status: closed, lead: 8, calls: "team member key count member add place read"},
 		"archived":         {teamKey: "ENG", status: archived, calls: "team member key count add read"},
 		"with a workspace": {teamKey: "ENG", status: closed, workspace: true, calls: "team member key count add team member workspace hold shared lock on countOn put on place read"},
+		"a lead outside":   {teamKey: "ENG", status: closed, lead: 8, leadErr: coredb.ErrNotFound, calls: "team member key count member", err: projectrepo.ErrLeadNotMember},
+		"a failing lead":   {teamKey: "ENG", status: closed, lead: 8, leadErr: errDB, calls: "team member key count member", err: errDB},
 		"no key":           {status: closed, calls: "team member key", err: projectrepo.ErrNoIssueKey},
 		"full":             {teamKey: "ENG", status: closed, projects: 3, calls: "team member key count", cap: projectrepo.CapProjects, limit: 3},
 		"full of active":   {teamKey: "ENG", status: ongoing, active: 2, calls: "team member key count countActive", cap: projectrepo.CapActiveProjects, limit: 2},
@@ -127,7 +130,7 @@ func TestAProjectIsCreatedUnderTheTeamsLock(t *testing.T) {
 		"no workspace":     {teamKey: "ENG", status: closed, workspace: true, fail: "workspace", calls: "team member key count add team member workspace", err: errDB},
 		"no place":         {teamKey: "ENG", status: closed, fail: "place", calls: "team member key count add place", err: errDB},
 	} {
-		tx := &newStore{capStore: capStore{has: c.active, fail: c.fail}, key: c.teamKey, projects: c.projects}
+		tx := &newStore{capStore: capStore{has: c.active, fail: c.fail, lead: c.leadErr}, key: c.teamKey, projects: c.projects}
 		ctrl := inTransaction(t, tx, caps)
 		var pw *projectmodel.ProjectWorkspace
 		if c.workspace {
