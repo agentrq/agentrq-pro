@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -157,7 +158,7 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 	s, says, next := stepFree(was, now, mail)
 	if s.Status == entity.StatusFreeEnded && was.CheckoutPlanID != entity.PlanNone {
 		// Somebody may have paid on Stripe's page, or still can.
-		read, err := c.Refresh(ctx, was.OrganizationID)
+		read, err := c.readCheckout(ctx, was.OrganizationID)
 		if err != nil {
 			return err
 		}
@@ -186,6 +187,24 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 		audit.SuccessFromContext(ctx, AuditFreeEnded).Str("organization_id", mapper.IDToView(s.OrganizationID)).Msg("the Free plan of an organization ended")
 	}
 	return nil
+}
+
+// readCheckout reads whether an organization paid for the checkout it opened,
+// which is gone from what it returns once nobody can have. One that can never be
+// read again would keep Free for good.
+func (c *controller) readCheckout(ctx context.Context, organizationID int64) (entity.Subscription, error) {
+	s, err := c.Refresh(ctx, organizationID)
+	elsewhere := s.CustomerID != "" && s.StripeAccount != c.Service.Account()
+	switch {
+	case err != nil && !errors.Is(err, service.ErrGone):
+		return s, err
+	case err == nil && elsewhere && !service.Sandbox(s.StripeAccount):
+		// It may have paid there, and can buy nothing here until that is known.
+		return s, entity.ErrElsewhere
+	case (err != nil || elsewhere || s.CustomerID == "") && c.Now().After(s.PayableUntil):
+		s.CheckoutPlanID = entity.PlanNone
+	}
+	return s, nil
 }
 
 // keepTold keeps what was told, also by a server that stops: it would be told

@@ -578,6 +578,9 @@ func TestFreeWithEmailTurnedOn(t *testing.T) {
 // Who paid on Stripe's page just before the end, or still can, does not lose
 // the plan to it.
 func TestFreeEndsBesideACheckout(t *testing.T) {
+	of := func(w *world, account string, customer any, payable time.Duration) {
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = ?, customer_id = ?, payable_until = ?", account, customer, now.Add(payable)).Error)
+	}
 	for name, c := range map[string]struct {
 		does func(w *world)
 		want model.Status
@@ -588,6 +591,13 @@ func TestFreeEndsBesideACheckout(t *testing.T) {
 		}, model.StatusFree},
 		"nobody paid": {func(*world) {}, model.StatusFreeEnded},
 		"no answer":   {func(w *world) { w.stripe.Hold("cus_1", sub("a status of tomorrow")) }, model.StatusFree},
+		// What can never be read again does not keep Free for good.
+		"a customer that is gone":  {func(w *world) { of(w, stripetest.Account+" sandbox", "cus_9", 7*day) }, model.StatusFreeEnded},
+		"another sandbox":          {func(w *world) { of(w, "acct_other sandbox", "cus_1", 7*day) }, model.StatusFreeEnded},
+		"another sandbox, payable": {func(w *world) { of(w, "acct_other sandbox", "cus_1", 9*day) }, model.StatusFree},
+		"no customer":              {func(w *world) { of(w, "", nil, 7*day) }, model.StatusFreeEnded},
+		// It may have paid there, and could buy nothing here.
+		"another live account": {func(w *world) { of(w, "acct_other", "cus_1", 7*day) }, model.StatusFree},
 	} {
 		w := onFree(t, 1)
 		w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
