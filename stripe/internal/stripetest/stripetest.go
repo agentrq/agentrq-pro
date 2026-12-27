@@ -47,20 +47,38 @@ type (
 		// Live is one of the live mode, and Foreign one with prices that
 		// were not made here.
 		Live, Foreign bool
-		// Price is what a person is paid at; "" for SeatPrice.
-		Price string
-		// PaidUntil is when the next payment is due, CancelAt when it ends,
-		// and AtPeriodEnd whether it ends then.
-		PaidUntil, CancelAt int64
-		AtPeriodEnd         bool
+		// Price is what a person is paid at; "" for SeatPrice. AgentsAt is
+		// the same for agents, "" for AgentPrice.
+		Price, AgentsAt string
+		// Next is what it becomes at PaidUntil, and Schedule the id of the
+		// schedule that has it so; one without Next was not filled in. Marked
+		// is whether it has metadata, and Ends what it does at its end, ""
+		// for "release".
+		// Made is when the schedule was made, and NextAt when Next begins if
+		// that is not PaidUntil.
+		Schedule     string
+		Next         *Subscription
+		Made, NextAt int64
+		Marked       bool
+		Ends         string
+		// Released is a schedule that no longer does anything.
+		Released bool
+		// Discount is the id of one it has.
+		Discount string
+		// Pending is until when a change waits for its payment.
+		Pending int64
+		// PaidUntil is when the next payment is due, PaidFrom when that period
+		// began, CancelAt when it ends, and AtPeriodEnd whether it ends then.
+		PaidFrom, PaidUntil, CancelAt int64
+		AtPeriodEnd                   bool
 	}
 
 	// Customer is one that was made, and Checkout a page to subscribe on.
 	Customer struct{ ID, Email, Organization string }
 	Checkout struct {
-		ID, Customer, Status, Price, Done, Back string
-		Seats, TrialDays, Expires, Made         int64
-		Managed                                 bool
+		ID, Customer, Status, Price, Done, Back, Only string
+		Seats, TrialDays, Expires, Made               int64
+		Managed                                       bool
 	}
 
 	// Product and Price are what it was asked to make.
@@ -94,6 +112,14 @@ type (
 		customers []Customer
 		checkouts []Checkout
 		portals   []url.Values
+		// previews are what was asked for the price of, declined is whether
+		// the next payment does not go through, and tax what every invoice has
+		// on top, in cents.
+		previews []url.Values
+		declined bool
+		tax      int64
+		credit   int64
+		currency string
 		// stubborn is one whose subscriptions and checkouts go on after they
 		// were ended.
 		stubborn   bool
@@ -117,7 +143,7 @@ type (
 
 // New is a Stripe with nobody in it, until t ends.
 func New(t testing.TB) *Stripe {
-	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}, account: Account, deleted: map[string]bool{}}
+	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}, account: Account, deleted: map[string]bool{}, currency: "usd"}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -173,11 +199,45 @@ func (s *Stripe) SameSecond(is bool) {
 	s.sameSecond = is
 }
 
+// Currency has every invoice from now on be in another one than US dollars.
+func (s *Stripe) Currency(is string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.currency = is
+}
+
 // Stubborn has what is ended go on.
 func (s *Stripe) Stubborn(is bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stubborn = is
+}
+
+// Previews are what was asked for the price of, the first first.
+func (s *Stripe) Previews() []url.Values {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.previews)
+}
+
+// Decline has no payment for a change go through, Tax puts an amount on top
+// of every invoice, and Credit is what the customers have, which is taken first.
+func (s *Stripe) Decline(is bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.declined = is
+}
+
+func (s *Stripe) Credit(cents int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.credit = cents
+}
+
+func (s *Stripe) Tax(cents int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tax = cents
 }
 
 // Pay has the customer of an open checkout subscribe on it, and is whether it
@@ -391,10 +451,18 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 	if id, is := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/checkout/sessions/"), "/expire"); is {
 		return s.expire(id)
 	}
+	if id, is := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); is {
+		return s.update(id, r.Form)
+	}
+	if id, is := strings.CutPrefix(r.URL.Path, "/v1/subscription_schedules"); is {
+		return s.schedule(strings.TrimPrefix(id, "/"), r.Form)
+	}
 	if id, is := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/invoices/in_of_"), "/void"); is {
 		return s.void(id)
 	}
 	switch r.URL.Path {
+	case "/v1/invoices/create_preview":
+		return s.preview(r.Form)
 	case "/v1/customers":
 		c := Customer{fmt.Sprintf("cus_new_%d", len(s.customers)+1), r.Form.Get("email"), r.Form.Get("metadata[agentrq_organization]")}
 		s.customers = append(s.customers, c)
@@ -466,7 +534,7 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 	c := Checkout{
 		ID: fmt.Sprintf("cs_%d", len(s.checkouts)+1), Customer: r.Form.Get("customer"), Status: "open", Price: r.Form.Get("line_items[0][price]"),
-		Done: r.Form.Get("success_url"), Back: r.Form.Get("cancel_url"), Managed: r.Form.Get("managed_payments[enabled]") == "true",
+		Only: r.Form.Get("allowed_payment_method_types[0]"), Done: r.Form.Get("success_url"), Back: r.Form.Get("cancel_url"), Managed: r.Form.Get("managed_payments[enabled]") == "true",
 	}
 	c.Seats, _ = strconv.ParseInt(r.Form.Get("line_items[0][quantity]"), 10, 64)
 	c.Expires, _ = strconv.ParseInt(r.Form.Get("expires_at"), 10, 64)
@@ -522,20 +590,19 @@ func (s *Stripe) expire(id string) (int, []byte) {
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"checkout.session","id":%q}`, id)
 }
 
-// void has the invoice of the subscription id not be paid any more, which is
-// refused for one that was.
+// void has the invoice of the subscription id not be paid any more, nor the
+// change that waits for it be made. It is refused for one that was paid.
 func (s *Stripe) void(id string) (int, []byte) {
-	for _, subs := range s.held {
-		for i := range subs {
-			if subs[i].ID == id && subs[i].Status == "incomplete" {
-				if !s.stubborn {
-					subs[i].Status, subs[i].Ended = "incomplete_expired", time.Now().Unix()
-				}
-				return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","id":"in_of_%s"}`, id)
-			}
+	sub := s.find(func(o *Subscription) bool { return o.ID == id && (o.Status == "incomplete" || o.Pending > 0) })
+	if sub == nil {
+		return wrong(http.StatusBadRequest, "invoice_not_open")
+	}
+	if !s.stubborn {
+		if sub.Pending = 0; sub.Status == "incomplete" {
+			sub.Status, sub.Ended = "incomplete_expired", time.Now().Unix()
 		}
 	}
-	return wrong(http.StatusBadRequest, "invoice_not_open")
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","id":"in_of_%s"}`, id)
 }
 
 func (s *Stripe) cancel(id string) (int, []byte) {
@@ -563,6 +630,202 @@ func (s *Stripe) configurations() (int, []byte) {
 	return http.StatusOK, body
 }
 
+// find is the subscription that is so; nil for none.
+func (s *Stripe) find(is func(*Subscription) bool) *Subscription {
+	for _, subs := range s.held {
+		for i := range subs {
+			if is(&subs[i]) {
+				return &subs[i]
+			}
+		}
+	}
+	return nil
+}
+
+// amount is what a price costs; those that every subscription starts with cost
+// 2000 and 100.
+func (s *Stripe) amount(price string) int64 {
+	for _, p := range s.prices {
+		if p.ID == price {
+			return p.Amount
+		}
+	}
+	return map[string]int64{SeatPrice: 2000, AgentPrice: 100}[price]
+}
+
+func (s *Stripe) costs(sub Subscription) int64 {
+	return s.tax + sub.Seats*s.amount(sub.seatPrice()) + sub.Agents*s.amount(sub.agentPrice())
+}
+
+func (s Subscription) seatPrice() string {
+	if s.Price == "" {
+		return SeatPrice
+	}
+	return s.Price
+}
+
+func (s Subscription) agentPrice() string {
+	if s.AgentsAt == "" {
+		return AgentPrice
+	}
+	return s.AgentsAt
+}
+
+// changed is sub with the items that a form has under prefix, as Stripe takes
+// them: one without a quantity is for 1, and one with a new id is added. false
+// for a form that Stripe refuses.
+func (s *Stripe) changed(sub Subscription, form url.Values, prefix string) (Subscription, bool) {
+	for i := 0; form.Has(fmt.Sprintf("%s[%d][id]", prefix, i)) || form.Has(fmt.Sprintf("%s[%d][price]", prefix, i)); i++ {
+		at := func(field string) string { return form.Get(fmt.Sprintf("%s[%d][%s]", prefix, i, field)) }
+		quantity := int64(1)
+		if at("quantity") != "" {
+			quantity, _ = strconv.ParseInt(at("quantity"), 10, 64)
+		}
+		if at("deleted") == "true" {
+			quantity = 0
+		}
+		switch id := at("id"); {
+		case id == sub.ID+"_seat":
+			sub.Seats, sub.Price = quantity, at("price")
+		case id == sub.ID+"_agent":
+			if sub.Agents, sub.AgentsAt = quantity, at("price"); quantity == 0 {
+				sub.AgentsAt = "gone"
+			}
+		case id != "" || sub.Agents > 0:
+			return sub, false // none such, or a second one at that price
+		default:
+			sub.Agents, sub.AgentsAt = quantity, at("price")
+		}
+	}
+	return sub, true
+}
+
+// preview costs the difference, with no thought of the time: what matters is
+// that it is what is charged.
+func (s *Stripe) preview(form url.Values) (int, []byte) {
+	s.previews = append(s.previews, form)
+	sub := s.find(func(o *Subscription) bool { return o.ID == form.Get("subscription") })
+	if sub == nil {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	next, ok := s.changed(*sub, form, "subscription_details[items]")
+	if !ok {
+		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	if at, _ := strconv.ParseInt(form.Get("subscription_details[proration_date]"), 10, 64); at > 0 && at < sub.PaidFrom {
+		return wrong(http.StatusBadRequest, "pretend_refusal") // before the period that is paid
+	}
+	due := s.costs(next)
+	if form.Get("subscription_details[proration_behavior]") == "always_invoice" {
+		due = s.due(*sub, next)
+	} else if form.Get("preview_mode") == "" && sub.Next != nil {
+		due = s.costs(*sub.Next)
+	}
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d}`, s.currency, due, max(due-s.credit, 0))
+}
+
+func (s *Stripe) due(was, is Subscription) int64 {
+	if was.Status == "trialing" {
+		// Nothing is charged, and what is previewed is the first payment.
+		return s.costs(is)
+	}
+	return s.tax + s.costs(is) - s.costs(was)
+}
+
+func (s *Stripe) update(id string, form url.Values) (int, []byte) {
+	sub := s.find(func(o *Subscription) bool { return o.ID == id })
+	if sub == nil {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	next, ok := s.changed(*sub, form, "items")
+	if !ok || form.Get("proration_behavior") != "always_invoice" || form.Get("payment_behavior") != "pending_if_incomplete" || form.Get("proration_date") == "" {
+		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	if sub.Schedule != "" {
+		return wrong(http.StatusBadRequest, "pretend_refusal") // it would go on by its own dates
+	}
+	if s.declined {
+		sub.Pending = time.Now().Add(23 * time.Hour).Unix()
+		page := fmt.Sprintf(`{"object":"invoice","id":"in_of_%s","hosted_invoice_url":"https://invoice.example/1"}`, id)
+		if s.stubborn {
+			page = "null"
+		}
+		return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription","id":%q,"pending_update":{"expires_at":1},"latest_invoice":%s}`, id, page)
+	}
+	*sub = next
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription","id":%q}`, id)
+}
+
+// schedule makes one for a subscription, fills in what comes next, or lets it go.
+func (s *Stripe) schedule(id string, form url.Values) (int, []byte) {
+	if id == "" {
+		sub := s.find(func(o *Subscription) bool { return o.ID == form.Get("from_subscription") })
+		if sub == nil || sub.Schedule != "" || sub.AtPeriodEnd {
+			return wrong(http.StatusBadRequest, "pretend_refusal")
+		}
+		sub.Schedule, sub.Made = "sub_sched_"+sub.ID, time.Now().Unix()
+		return http.StatusOK, sub.scheduleBody()
+	}
+	id, release := strings.CutSuffix(id, "/release")
+	sub := s.find(func(o *Subscription) bool { return o.Schedule == id })
+	if sub == nil {
+		return wrong(http.StatusNotFound, "resource_missing")
+	}
+	if release {
+		sub.Schedule, sub.Next, sub.Marked, sub.Ends = "", nil, false, ""
+		return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription_schedule","id":%q}`, id)
+	}
+	seats, _ := strconv.ParseInt(form.Get("phases[1][items][0][quantity]"), 10, 64)
+	agents, _ := strconv.ParseInt(form.Get("phases[1][items][1][quantity]"), 10, 64)
+	// What runs now has to be told again as it is.
+	if form.Get("phases[0][items][0][price]") != sub.seatPrice() || form.Get("phases[0][items][0][quantity]") != fmt.Sprint(sub.Seats) ||
+		form.Get("phases[0][end_date]") != fmt.Sprint(sub.PaidUntil) || form.Get("phases[1][start_date]") != fmt.Sprint(sub.PaidUntil) || form.Get("end_behavior") != "release" ||
+		form.Get("phases[0][discounts][0][discount]") != sub.Discount || form.Get("phases[1][discounts][0][discount]") != sub.Discount {
+		return wrong(http.StatusBadRequest, "pretend_refusal")
+	}
+	sub.Marked = form.Get("metadata[agentrq_change]") != ""
+	sub.Next = &Subscription{ID: form.Get("phases[1][duration][interval]"), Seats: seats, Price: form.Get("phases[1][items][0][price]"), Agents: agents, AgentsAt: form.Get("phases[1][items][1][price]")}
+	return http.StatusOK, sub.scheduleBody()
+}
+
+func (s Subscription) scheduleBody() []byte {
+	body, _ := json.Marshal(s.scheduleJSON())
+	return body
+}
+
+func (s Subscription) scheduleJSON() map[string]any {
+	phase := func(o Subscription, start, end int64) map[string]any {
+		items := []map[string]any{{"price": o.seatPrice(), "quantity": o.Seats}}
+		if o.Agents > 0 {
+			items = append(items, map[string]any{"price": o.agentPrice(), "quantity": o.Agents})
+		}
+		out := map[string]any{"start_date": start, "end_date": end, "items": items}
+		if s.Discount != "" {
+			out["discounts"] = []any{map[string]any{"discount": s.Discount}}
+		}
+		return out
+	}
+	until := s.PaidUntil
+	if s.NextAt > 0 {
+		until = s.NextAt
+	}
+	phases := []map[string]any{phase(s, 1, until)}
+	if s.Next != nil {
+		phases = append(phases, phase(*s.Next, until, until+1))
+	}
+	out := map[string]any{"object": "subscription_schedule", "id": s.Schedule, "phases": phases, "created": s.Made, "current_phase": map[string]int64{"start_date": 1, "end_date": until}, "status": "active", "end_behavior": "release", "metadata": map[string]string{}}
+	if s.Released {
+		out["status"] = "released"
+	}
+	if s.Ends != "" {
+		out["end_behavior"] = s.Ends
+	}
+	if s.Marked {
+		out["metadata"] = map[string]string{"agentrq_change": "1"}
+	}
+	return out
+}
+
 func (s *Stripe) changePrice(id string, archived bool) (int, []byte) {
 	i := slices.IndexFunc(s.prices, func(p Price) bool { return p.ID == id })
 	if i < 0 {
@@ -574,15 +837,15 @@ func (s *Stripe) changePrice(id string, archived bool) (int, []byte) {
 
 func (s Subscription) json() map[string]any {
 	item := func(price string, n int64) map[string]any {
-		return map[string]any{"object": "subscription_item", "quantity": n, "current_period_end": s.PaidUntil, "price": map[string]any{"object": "price", "id": price}}
+		id := s.ID + "_seat"
+		if price == s.agentPrice() {
+			id = s.ID + "_agent"
+		}
+		return map[string]any{"object": "subscription_item", "id": id, "quantity": n, "current_period_start": s.PaidFrom, "current_period_end": s.PaidUntil, "price": map[string]any{"object": "price", "id": price}}
 	}
-	seat := SeatPrice
-	if s.Price != "" {
-		seat = s.Price
-	}
-	items := []map[string]any{item(seat, s.Seats)}
+	items := []map[string]any{item(s.seatPrice(), s.Seats)}
 	if s.Agents > 0 || s.Price == "" {
-		items = append(items, item(AgentPrice, s.Agents))
+		items = append(items, item(s.agentPrice(), s.Agents))
 	}
 	if s.Foreign {
 		items = []map[string]any{{"object": "subscription_item", "quantity": 1}, item("price_foreign", 9)}
@@ -593,6 +856,12 @@ func (s Subscription) json() map[string]any {
 	}
 	if s.Trial {
 		out["trial_start"] = 1
+	}
+	if s.Schedule != "" {
+		out["schedule"] = s.scheduleJSON()
+	}
+	if s.Pending > 0 {
+		out["pending_update"], out["latest_invoice"] = map[string]any{"expires_at": s.Pending}, "in_of_"+s.ID
 	}
 	if s.Ended != 0 {
 		out["ended_at"] = s.Ended

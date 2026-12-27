@@ -72,9 +72,26 @@ type (
 		// paid already is in Subscriptions from then on. It is ErrReplaced if
 		// before is not the newest, or cannot be paid any more itself.
 		EndCheckouts(ctx context.Context, customerID, before string) error
-		// Drop has the invoice not be paid any more. It does nothing to one that
-		// is paid.
+		// Due is what a change costs now, in cents and with the tax: not to be
+		// asked in a trial, where Stripe names the first payment. Recurring is
+		// what the subscription costs from then on for each period, whatever
+		// credit the customer has.
+		Due(ctx context.Context, c Change) (int64, error)
+		Recurring(ctx context.Context, c Change) (int64, error)
+		// ChangeNow makes a change and has it paid at once. Where the payment
+		// does not go through, nothing changes, and payURL is Stripe's page to
+		// pay or confirm it on, which makes the change after all.
+		ChangeNow(ctx context.Context, c Change) (payURL string, _ error)
+		// ChangeLater makes a change once the paid period is over, for a
+		// subscription without a schedule. It is ErrMoved if that is not at
+		// c.From, and ErrEnds if the subscription ends then. TakeBack has the changes to come not
+		// be made, and Drop the one, or the subscription, that waits for the payment of
+		// an invoice: it does nothing to one that is paid.
+		ChangeLater(ctx context.Context, c Change, yearly bool) error
+		TakeBack(ctx context.Context, scheduleID string) error
 		Drop(ctx context.Context, invoiceID string) error
+		// NextPayment is what is paid next, in cents and with the tax.
+		NextPayment(ctx context.Context, subscriptionID string) (int64, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
 		// Portal is the address of Stripe's page for the customer's card,
@@ -173,6 +190,7 @@ func (s *service) gone(ctx context.Context) error {
 func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
 	params.Limit = stripe.Int64(page)
+	params.AddExpand("data.schedule")
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if is(err, stripe.ErrorCodeResourceMissing) {
@@ -215,9 +233,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
-			paid := Item{Quantity: item.Quantity}
+			paid := Item{ID: item.ID, Quantity: item.Quantity}
 			// They all end together: one subscription is by the month or year.
-			out.PaidUntil = unix(item.CurrentPeriodEnd)
+			out.PaidFrom, out.PaidUntil = unix(item.CurrentPeriodStart), unix(item.CurrentPeriodEnd)
 			if item.Price != nil {
 				paid.PriceID = item.Price.ID
 			}
@@ -227,7 +245,41 @@ func subscription(sub *stripe.Subscription) Subscription {
 	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
 		out.EndsAt = out.PaidUntil
 	}
+	if sub.PendingUpdate != nil && sub.LatestInvoice != nil {
+		out.PendingUntil, out.InvoiceID = unix(sub.PendingUpdate.ExpiresAt), sub.LatestInvoice.ID
+	}
+	if !out.Over {
+		scheduled(&out, sub.Schedule)
+	}
 	return out
+}
+
+// scheduled has out be what schedule makes of it, if it is one that still does.
+func scheduled(out *Subscription, schedule *stripe.SubscriptionSchedule) {
+	if schedule == nil || schedule.Status != stripe.SubscriptionScheduleStatusActive && schedule.Status != stripe.SubscriptionScheduleStatusNotStarted {
+		return
+	}
+	out.ScheduleID, out.ScheduleMade = schedule.ID, unix(schedule.Created)
+	var now int64 // the end of the phase that runs; 0 while none does yet
+	if schedule.CurrentPhase != nil {
+		now = schedule.CurrentPhase.EndDate
+	}
+	for _, phase := range schedule.Phases {
+		if from := unix(phase.StartDate); phase.StartDate >= now && out.NextFrom.IsZero() {
+			out.NextFrom = from
+			for _, item := range phase.Items {
+				next := Item{Quantity: item.Quantity}
+				if item.Price != nil {
+					next.PriceID = item.Price.ID
+				}
+				out.Next = append(out.Next, next)
+			}
+		}
+		if schedule.EndBehavior == stripe.SubscriptionScheduleEndBehaviorCancel && out.EndsAt.IsZero() {
+			out.EndsAt = unix(schedule.Phases[len(schedule.Phases)-1].EndDate)
+		}
+	}
+	out.Ours = schedule.Metadata[changeKey] != "" || out.NextFrom.IsZero() && schedule.EndBehavior == stripe.SubscriptionScheduleEndBehaviorRelease
 }
 
 // noAnswer is ErrNoAnswer, or ErrAway, with what may be said of why.
@@ -239,12 +291,16 @@ func noAnswer(err error) error {
 		case code == http.StatusUnauthorized, code == http.StatusForbidden, code == http.StatusTooManyRequests, code >= http.StatusInternalServerError:
 			why = ErrAway
 		}
-		return fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+		err := fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+		if said.HTTPStatusCode >= http.StatusInternalServerError || said.HTTPStatusCode == http.StatusConflict {
+			err = fmt.Errorf("%w, %w", err, ErrUnsure)
+		}
+		return err
 	}
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("%w: %w", ErrAway, context.Canceled)
+		return fmt.Errorf("%w: %w, %w", ErrAway, context.Canceled, ErrUnsure)
 	}
-	return fmt.Errorf("%w: no connection", ErrAway)
+	return fmt.Errorf("%w: no connection, %w", ErrAway, ErrUnsure)
 }
 
 func (s *service) Customer(body []byte, signature string) (string, error) {

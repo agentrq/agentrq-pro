@@ -155,6 +155,20 @@ func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16)
 	return b.Repository.ListPricesOfPlan(ctx, account, id)
 }
 
+func (b *broken) HoldChange(ctx context.Context, id int64, now, until time.Time) (bool, error) {
+	if err := b.fail("HoldChange"); err != nil {
+		return false, err
+	}
+	return b.Repository.HoldChange(ctx, id, now, until)
+}
+
+func (b *broken) EndHold(ctx context.Context, id int64, until time.Time) error {
+	if err := b.fail("EndHold"); err != nil {
+		return err
+	}
+	return b.Repository.EndHold(ctx, id, until)
+}
+
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
 	if err := b.fail("Transaction"); err != nil {
 		return err

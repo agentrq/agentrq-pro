@@ -25,7 +25,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 
 **A live key is refused**, as it charges real money, unless **allowLiveKey** is on in the block.
 
-**Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to.
+**Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once.
 
 ## Who has which plan
 
@@ -60,7 +60,11 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **The trial** is as long as the plan says, and once for each organization. Stripe asks for a card at its start and charges it at its end.
 - **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.
 - **Every person in the organization is paid for.**
-- **The card, the invoices and cancelling** are on Stripe's customer portal. Whoever cancels keeps the plan until the paid time ends.
+- **More counts at once**: a bigger plan, more agents, or by the year instead of by the month. Stripe charges the rest of the paid period, and the price is shown before with the tax. If it is another one by the time somebody confirms, nothing is charged and it is shown again. If the payment does not go through, nothing changes, until it is paid on Stripe's page within a day or taken back.
+- **Less counts from the next payment on**, as it is paid for until then: a smaller plan, fewer agents, or by the month instead of by the year. Until then it can be taken back. One change can wait at a time.
+- **In a trial every change counts at once** and costs nothing.
+- **Who stays on a plan keeps their price**, also when they buy more agents.
+- **The card, the invoices and cancelling** are on Stripe's customer portal. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
 - **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.

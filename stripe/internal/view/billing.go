@@ -39,6 +39,10 @@ type Billing struct {
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
+	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
+	SeatAmount   int64      `json:"seatAmount"`
+	AgentAmount  int64      `json:"agentAmount"`
+	Next         *Next      `json:"next,omitempty"`
 	Offers       []Offer    `json:"offers"`
 }
 
@@ -54,4 +58,45 @@ type Offer struct {
 	SeatYear       int64  `json:"seatYear"`
 	AgentMonth     int64  `json:"agentMonth"`
 	AgentYear      int64  `json:"agentYear"`
+}
+
+// Next is what a subscription becomes at From. Plan is null for a change that
+// was not made here.
+type Next struct {
+	From        time.Time `json:"from"`
+	Plan        *Offer    `json:"plan"`
+	Period      string    `json:"period,omitempty"`
+	Seats       int64     `json:"seats"`
+	ExtraAgents int64     `json:"extraAgents"`
+}
+
+// Change is the request to change a subscription, and for what it costs. Seats
+// is 0 for as many as now. Quote is the answer it was shown with.
+type Change struct {
+	PlanID      int16  `json:"planId"`
+	Period      string `json:"period"`
+	Seats       int64  `json:"seats"`
+	ExtraAgents int64  `json:"extraAgents"`
+	Quote       Quote  `json:"quote"`
+}
+
+// Quote is what a change costs, with the tax, in cents of a US dollar.
+type Quote struct {
+	AtOnce    bool      `json:"atOnce"`
+	Due       int64     `json:"due"`
+	At        time.Time `json:"at"`
+	Recurring int64     `json:"recurring"`
+	From      time.Time `json:"from"`
+	Revision  int64     `json:"revision"`
+}
+
+// Changed is a change that was made, or that waits for a payment on Stripe's
+// page.
+type Changed struct {
+	PayURL string `json:"payUrl,omitempty"`
+}
+
+// Payment is what is paid next, with the tax, in cents of a US dollar.
+type Payment struct {
+	Amount int64 `json:"amount"`
 }

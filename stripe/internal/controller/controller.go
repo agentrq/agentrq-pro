@@ -23,6 +23,8 @@ const (
 	// nightly is how long a reading stands before Stripe is asked again,
 	// and later when after one that failed.
 	nightly, later = 24 * time.Hour, time.Hour
+	// soon is when it is asked again while a payment is waited for.
+	soon = 5 * time.Minute
 	// tries is how often a reading that another one overtook is done again.
 	tries = 3
 )
@@ -68,6 +70,16 @@ type (
 		// Portal the one for the card, the invoices and cancelling.
 		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
 		Portal(ctx context.Context, who entity.Buyer) (string, error)
+		// Quote is what a change of the subscription costs, and Change makes it
+		// at that price. payURL is Stripe's page for a payment that did not go
+		// through: the change is made once it is paid there. TakeBack has a
+		// change that waits not be made.
+		Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error)
+		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
+		TakeBack(ctx context.Context, who entity.Buyer) error
+		// NextPayment is what is paid at PaidUntil, in cents and with the tax;
+		// 0 for nothing.
+		NextPayment(ctx context.Context, who entity.Buyer) (int64, error)
 		// Undecided is how many organizations no admin has decided on: they
 		// were there before the add-on was turned on.
 		Undecided(ctx context.Context) (int64, error)
@@ -137,7 +149,8 @@ func unclear(err error) bool {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
-	return c.refresh(ctx, organizationID, checkout{})
+	s, _, err := c.refresh(ctx, organizationID, checkout{})
+	return s, err
 }
 
 // checkout is a page of Stripe's for a plan, which can be paid until a time.
@@ -146,29 +159,30 @@ type checkout struct {
 	until  time.Time
 }
 
-// refresh is Refresh, after made was made, or, with none, as any other time.
-func (c *controller) refresh(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, error) {
+// refresh is Refresh, after made was made, or, with none, as any other time. It
+// is also the subscription in Stripe that counts, if there is one.
+func (c *controller) refresh(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, entity.Bought, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
-			return entity.Subscription{}, entity.ErrNotFound
+			return entity.Subscription{}, entity.Bought{}, entity.ErrNotFound
 		}
 		if err != nil {
-			return entity.Subscription{}, err
+			return entity.Subscription{}, entity.Bought{}, err
 		}
 		was := mapper.SubscriptionToEntity(row)
 		if !c.readable(was) {
-			return was, nil
+			return was, entity.Bought{}, nil
 		}
 		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
-			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
 		bought := mapper.BoughtToEntity(subs)
 		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		if asked.After(was.PayableUntil) {
 			was.CheckoutPlanID = entity.PlanNone
@@ -177,13 +191,13 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			was.CheckoutPlanID, was.PayableUntil = made.planID, made.until
 		}
 		now := c.Now()
-		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, nextReading(is, now)))
 		if err != nil {
-			return was, err
+			return was, entity.Bought{}, err
 		}
 		if saved {
 			if is.UnknownPrice {
@@ -193,11 +207,11 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
 			}
 			is.Readings++
-			return is, nil
+			return is, b, nil
 		}
 		// Another reading was saved since: this answer may be the older one.
 	}
-	return entity.Subscription{}, entity.ErrBusy
+	return entity.Subscription{}, entity.Bought{}, entity.ErrBusy
 }
 
 // readable is whether Stripe can be asked about s: it has a customer, of the
@@ -279,9 +293,17 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 
 // nextReading is when Stripe is asked again after a reading at the time at: a
 // day later, or right after the checkout that is open can no longer be paid,
-// for who pays there and does not come back.
+// for who pays there and does not come back. So it is while a change waits for
+// its payment.
 func nextReading(s entity.Subscription, at time.Time) time.Time {
 	next := at.Add(nightly)
+	if s.PendingUntil.After(at) {
+		next = at.Add(soon)
+	}
+	// A planned change comes by itself.
+	if made := s.Next.From.Add(time.Minute); made.After(at) && made.Before(next) {
+		next = made
+	}
 	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
 		return after
 	}

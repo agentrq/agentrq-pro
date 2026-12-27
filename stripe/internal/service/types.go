@@ -34,18 +34,37 @@ type Subscription struct {
 	EndedAt time.Time
 	// Over is whether it can never run again.
 	Over bool
-	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
-	// when it ends because somebody cancelled it; zero for never.
-	PaidUntil, EndsAt time.Time
-	// InvoiceID is what has to be paid for one to begin; "" for any other.
-	InvoiceID string
+	// PaidUntil is when the next payment is due, or the trial ends, PaidFrom
+	// when that period or the trial began, and EndsAt when it ends because
+	// somebody cancelled it; zero for never.
+	PaidFrom, PaidUntil, EndsAt time.Time
+	// ScheduleID is the plan that Stripe has for its changes to come; "" for
+	// none, and ScheduleMade when it was made. Next are the items from
+	// NextFrom on; NextFrom is zero for none. Ours is whether nothing of
+	// anybody else's is lost with the schedule: it was made here, or has
+	// nothing to come.
+	ScheduleID   string
+	ScheduleMade time.Time
+	Ours         bool
+	Next         []Item
+	NextFrom     time.Time
+	// PendingUntil is until when a change waits for its payment; zero for none
+	// that waits. InvoiceID is what has to be paid for it, or for the
+	// subscription to begin; "" for neither.
+	PendingUntil time.Time
+	InvoiceID    string
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that
 // Stripe names no price for.
 type Item struct {
+	// ID is Stripe's of an item that is there; "" for one to add.
+	ID       string
 	PriceID  string
 	Quantity int64
+	// WasPriceID is the price that a change has it in the place of; "" for
+	// none.
+	WasPriceID string
 }
 
 // Product is what prices are for.
@@ -86,6 +105,18 @@ type Checkout struct {
 	ExpiresAt        time.Time
 }
 
+// Change is what a subscription becomes: all its items as they are to be. One
+// that is there and has none any more goes.
+type Change struct {
+	SubscriptionID string
+	Items          []Item
+	// At is the moment that the rest of the paid period is reckoned from. The
+	// same At costs the same.
+	At time.Time
+	// From is when the paid period ends, which a change for later counts from.
+	From time.Time
+}
+
 // CheckoutPage is a page of Stripe's to subscribe on.
 type CheckoutPage struct{ ID, URL string }
 
@@ -107,6 +138,13 @@ const (
 	// ErrAway is the ErrNoAnswer that says nothing of who was asked about:
 	// Stripe could not be asked, and the next one would fare the same.
 	ErrAway err = "it could not be asked"
+	// ErrUnsure is beside an ErrNoAnswer where what was asked for may have been
+	// done all the same.
+	ErrUnsure err = "it may have been done"
+	// ErrMoved is a change for later, once the paid period ends at another time
+	// than was thought, and ErrEnds one of a subscription that ends then.
+	ErrMoved err = "the paid period ends at another time"
+	ErrEnds  err = "the subscription ends with the paid period"
 	// ErrOtherAccount is an ErrAway for a key of another account than the one
 	// that is set: it knows none of the customers.
 	ErrOtherAccount err = "the key is of another Stripe account than the one that is set"

@@ -138,6 +138,18 @@ func TestSandbox(t *testing.T) {
 	}
 }
 
+// A change is paid at once, which only a card can be sure to do. Where Stripe
+// sells, it sees to that.
+func TestCardsOnly(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	pretend.Hold("cus_1")
+	open(t, s, "cus_1", 0)
+	if _, err := s.CreateCheckout(ctx, Checkout{CustomerID: "cus_1", ExpiresAt: expires}); err != nil || pretend.Checkouts()[0].Only != "" || pretend.Checkouts()[1].Only != "card" {
+		t.Errorf("%v, %+v", err, pretend.Checkouts())
+	}
+}
+
 func TestVeryManyCheckouts(t *testing.T) {
 	pretend, s := selling(t)
 	pretend.Hold("cus_1")

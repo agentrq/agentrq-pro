@@ -25,6 +25,10 @@ func Billing(p Params) func(fiber.Router) {
 		r.Post("/billing/refresh", p.billing(p.Controller.RefreshBilling)).Name("billing:refresh")
 		r.Post("/billing/checkout", p.checkout).Name("billing_checkout:create")
 		r.Post("/billing/portal", p.portal).Name("billing_portal:create")
+		r.Get("/billing/payment", p.payment).Name("billing_payment:read")
+		r.Post("/billing/quote", p.quote).Name("billing_change:preview")
+		r.Post("/billing/change", p.change).Name("billing_change:create")
+		r.Delete("/billing/change", p.takeBack).Name("billing_change:delete")
 	}
 }
 
@@ -52,6 +56,53 @@ func (p Params) checkout(c fiber.Ctx) error {
 
 func (p Params) portal(c fiber.Ctx) error { return p.page(c, p.Controller.Portal) }
 
+func (p Params) payment(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	amount, err := p.Controller.NextPayment(ctx, mapper.IdentityToEntity(p.Identity(c)))
+	if err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(view.Payment{Amount: amount})
+}
+
+func (p Params) quote(c fiber.Ctx) error {
+	change, _, ok := mapper.ChangeRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	q, err := p.Controller.Quote(ctx, mapper.IdentityToEntity(p.Identity(c)), change)
+	if err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(mapper.QuoteToView(q))
+}
+
+func (p Params) change(c fiber.Ctx) error {
+	change, shown, ok := mapper.ChangeRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	payURL, err := p.Controller.Change(ctx, mapper.IdentityToEntity(p.Identity(c)), change, shown)
+	if err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(view.Changed{PayURL: payURL})
+}
+
+func (p Params) takeBack(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Controller.TakeBack(ctx, mapper.IdentityToEntity(p.Identity(c))); err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(view.Changed{})
+}
+
 // page answers with the address of a page of Stripe's.
 func (p Params) page(c fiber.Ctx, open func(context.Context, entity.Buyer) (string, error)) error {
 	ctx, cancel := p.Request(c)
@@ -66,14 +117,23 @@ func (p Params) page(c fiber.Ctx, open func(context.Context, entity.Buyer) (stri
 // refusals are what a person is told, with its status.
 var refusals = map[error]int{
 	entity.ErrNotAdmin: http.StatusForbidden, entity.ErrUndecided: http.StatusConflict, entity.ErrHasPlan: http.StatusConflict,
-	entity.ErrNotOffered: http.StatusConflict, entity.ErrAmount: http.StatusConflict, entity.ErrElsewhere: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
+	entity.ErrNotOffered: http.StatusConflict, entity.ErrElsewhere: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
+	entity.ErrNoSubscription: http.StatusConflict, entity.ErrPayFirst: http.StatusConflict, entity.ErrEnding: http.StatusConflict,
+	entity.ErrPlanned: http.StatusConflict, entity.ErrChanging: http.StatusConflict, entity.ErrNotTaken: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrNothingWaits: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict,
 }
 
 func notBought(c fiber.Ctx, err error) error {
+	var wrong entity.WrongError
+	if errors.As(err, &wrong) {
+		return refused(c, http.StatusBadRequest, wrong.Text, wrong.Field)
+	}
 	for refusal, status := range refusals {
 		if errors.Is(err, refusal) {
 			return refused(c, status, refusal.Error(), "")
 		}
+	}
+	if errors.Is(err, entity.ErrUnclear) {
+		return refused(c, http.StatusFailedDependency, entity.ErrUnclear.Error(), "")
 	}
 	for _, away := range []error{entity.ErrNoAnswer, entity.ErrBusy, entity.ErrRefused, entity.ErrNotSaved} {
 		if errors.Is(err, away) {

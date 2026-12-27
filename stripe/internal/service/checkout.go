@@ -47,6 +47,11 @@ func (s *service) CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage,
 		SuccessURL:              stripe.String(c.DoneURL), CancelURL: stripe.String(c.BackURL), ExpiresAt: stripe.Int64(c.ExpiresAt.Unix()),
 		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{Enabled: stripe.Bool(c.Managed)},
 	}
+	if !c.Managed {
+		// A change is paid at once or not made, which Stripe does with no bank
+		// debit.
+		params.AllowedPaymentMethodTypes = []*string{stripe.String("card")}
+	}
 	for _, item := range c.Items {
 		params.LineItems = append(params.LineItems, &stripe.CheckoutSessionCreateLineItemParams{Price: stripe.String(item.PriceID), Quantity: stripe.Int64(item.Quantity)})
 	}

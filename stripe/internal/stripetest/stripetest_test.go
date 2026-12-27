@@ -201,6 +201,106 @@ func TestCheckouts(t *testing.T) {
 	}
 }
 
+func TestChanges(t *testing.T) {
+	s := New(t)
+	send := func(method, path, form string) (int, string) {
+		t.Helper()
+		rq, _ := http.NewRequest(method, s.URL+path, strings.NewReader(form))
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	const (
+		atOnce  = "&proration_behavior=always_invoice&payment_behavior=pending_if_incomplete&proration_date=1"
+		preview = "subscription=sub_1&subscription_details[proration_behavior]=always_invoice&"
+		phases  = "end_behavior=release&phases[0][end_date]=9&phases[1][start_date]=9&phases[0][items][0][quantity]=3&phases[1][items][0][price]=price_1&phases[1][items][0][quantity]=1&phases[0][items][0][price]="
+	)
+	send("POST", "/v1/products", "id=p1&name=Pro")
+	send("POST", "/v1/prices", "product=p1&lookup_key=k&unit_amount=500")
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: SeatPrice, PaidUntil: 9})
+	s.Tax(1)
+	for i, tc := range []struct {
+		method, path, form string
+		status             int
+		says               string
+	}{
+		{"POST", "/v1/invoices/create_preview", "subscription=sub_2", 404, "resource_missing"},
+		{"POST", "/v1/invoices/create_preview", preview + "subscription_details[items][0][id]=si_9", 400, "pretend_refusal"},
+		{"POST", "/v1/invoices/create_preview", preview + "subscription_details[items][0][price]=price_agent&subscription_details[items][0][quantity]=3", 200, `"amount_due":301`},
+		{"POST", "/v1/invoices/create_preview", "subscription=sub_1", 200, `"amount_due":2001`},
+		{"POST", "/v1/subscriptions/sub_2", "", 404, "resource_missing"},
+		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_seat&items[0][quantity]=2", 400, "pretend_refusal"},
+		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_seat&items[0][price]=price_seat&items[0][quantity]=3&items[1][price]=price_agent" + atOnce, 200, "sub_1"},
+		{"POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent" + atOnce, 400, "pretend_refusal"},
+		{"POST", "/v1/subscription_schedules", "from_subscription=sub_2", 400, "pretend_refusal"},
+		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", "", 404, "resource_missing"},
+		{"POST", "/v1/subscription_schedules", "from_subscription=sub_1", 200, `"status":"active"`},
+		{"POST", "/v1/subscription_schedules", "from_subscription=sub_1", 400, "pretend_refusal"},
+		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", phases + "price_9", 400, "pretend_refusal"},
+		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", phases + SeatPrice, 200, "price_1"},
+		{"GET", "/v1/subscriptions?status=all&customer=cus_1", "", 200, `"schedule":{`},
+		{"POST", "/v1/invoices/create_preview", "subscription=sub_1", 200, `"amount_due":501`},
+		{"POST", "/v1/subscription_schedules/sub_sched_sub_1/release", "", 200, "sub_sched_sub_1"},
+		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_agent&items[0][deleted]=true" + atOnce, 200, "sub_1"},
+	} {
+		if status, body := send(tc.method, tc.path, tc.form); status != tc.status || !strings.Contains(body, tc.says) {
+			t.Errorf("%d %s %s: %d %s", i, tc.path, tc.form, status, body)
+		}
+	}
+	if held := s.Held("cus_1")[0]; held.Seats != 3 || held.Agents != 0 || held.Schedule != "" || held.Next != nil {
+		t.Errorf("%+v", held)
+	}
+	s.Decline(true)
+	if _, body := send("POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent"+atOnce); !strings.Contains(body, "pending_update") || !strings.Contains(body, "invoice.example") {
+		t.Errorf("declined: %s", body)
+	}
+	s.Stubborn(true)
+	if _, body := send("POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent"+atOnce); !strings.Contains(body, `"latest_invoice":null`) {
+		t.Errorf("declined with no page: %s", body)
+	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", PaidFrom: 9})
+	if status, _ := send("POST", "/v1/invoices/create_preview", "subscription=sub_1&subscription_details[proration_date]=8"); status != 400 {
+		t.Errorf("reckoned before the period: %d", status)
+	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "trialing"})
+	if _, body := send("POST", "/v1/invoices/create_preview", preview+"subscription_details[items][0][id]=sub_1_seat&subscription_details[items][0][price]=price_1"); !strings.Contains(body, `"amount_due":501`) {
+		t.Errorf("in a trial: %s", body)
+	}
+	if n := len(s.Previews()); n != 7 {
+		t.Errorf("%d previews", n)
+	}
+	s.Credit(500)
+	if _, body := send("POST", "/v1/invoices/create_preview", "subscription=sub_1"); !strings.Contains(body, `"total":1,"amount_due":0`) {
+		t.Errorf("with credit: %s", body)
+	}
+	s.Currency("eur")
+	if _, body := send("POST", "/v1/invoices/create_preview", "subscription=sub_1"); !strings.Contains(body, `"currency":"eur"`) {
+		t.Errorf("in another currency: %s", body)
+	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Schedule: "sub_sched_1", Marked: true, Released: true, Ends: "cancel", Discount: "di_1", Pending: 7, Next: &Subscription{Agents: 2}, NextAt: 77})
+	_, body := send("GET", "/v1/subscriptions?status=all&customer=cus_1", "")
+	for _, says := range []string{AgentPrice, `"agentrq_change":"1"`, `"status":"released"`, `"current_phase":{"end_date":77,"start_date":1}`, `"end_behavior":"cancel"`, `"discount":"di_1"`, `"pending_update":{"expires_at":7}`, `"latest_invoice":"in_of_sub_1"`} {
+		if !strings.Contains(body, says) {
+			t.Errorf("no %s in %s", says, body)
+		}
+	}
+	if status, _ := send("POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent&items[0][quantity]=1"+atOnce); status != 400 {
+		t.Errorf("changed beside its schedule: %d", status)
+	}
+	s.Stubborn(false)
+	for _, want := range []int{200, 400} { // the second time nothing waits
+		if status, _ := send("POST", "/v1/invoices/in_of_sub_1/void", ""); status != want {
+			t.Errorf("dropped: %d, want %d", status, want)
+		}
+	}
+}
+
 // What a deleted customer had is over, and it takes no requests.
 // Of those made in one second the list has the older one first.
 func TestSameSecond(t *testing.T) {

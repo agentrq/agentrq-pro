@@ -62,9 +62,9 @@ func pretend(t *testing.T) (*stripetest.Stripe, Service) {
 	return pretended, s
 }
 
-// paid are the items of a pretend subscription.
-func paid(seats, agents int64) []Item {
-	return []Item{{PriceID: stripetest.SeatPrice, Quantity: seats}, {PriceID: stripetest.AgentPrice, Quantity: agents}}
+// paid are the items of the pretend subscription id.
+func paid(id string, seats, agents int64) []Item {
+	return []Item{{ID: id + "_seat", PriceID: stripetest.SeatPrice, Quantity: seats}, {ID: id + "_agent", PriceID: stripetest.AgentPrice, Quantity: agents}}
 }
 
 // They come as Stripe has them, the newest first; which one counts is not
@@ -79,19 +79,19 @@ func TestSubscriptions(t *testing.T) {
 		"past_due": StatusPastDue, "unpaid": StatusUnpaid, "paused": StatusUnpaid, "canceled": StatusEnded, "a new one": StatusOther,
 	} {
 		held = append(held, stripetest.Subscription{ID: name, Status: name, Seats: 2, Agents: 3})
-		sub := Subscription{ID: name, Status: status, Items: paid(2, 3), Over: name == "canceled" || name == "incomplete_expired"}
+		sub := Subscription{ID: name, Status: status, Items: paid(name, 2, 3), Over: name == "canceled" || name == "incomplete_expired"}
 		if name == "incomplete" {
 			sub.InvoiceID = "in_of_incomplete"
 		}
 		want = append(want, sub)
 	}
 	held = append(held, stripetest.Subscription{ID: "over", Status: "canceled", Seats: 1, Trial: true, Ended: ended.Unix()}, stripetest.Subscription{ID: "else", Status: "active", Foreign: true})
-	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid(1, 0), Trial: true, EndedAt: ended, Over: true},
-		Subscription{ID: "else", Status: StatusActive, Items: []Item{{Quantity: 1}, {PriceID: "price_foreign", Quantity: 9}}})
+	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid("over", 1, 0), Trial: true, EndedAt: ended, Over: true},
+		Subscription{ID: "else", Status: StatusActive, Items: []Item{{Quantity: 1}, {ID: "else_seat", PriceID: "price_foreign", Quantity: 9}}})
 	held = append(held, stripetest.Subscription{ID: "to end", Status: "active", Seats: 1, PaidUntil: ended.Unix(), AtPeriodEnd: true},
 		stripetest.Subscription{ID: "to end sooner", Status: "active", Seats: 1, PaidUntil: ended.Unix(), CancelAt: ended.Unix() - 60})
-	want = append(want, Subscription{ID: "to end", Status: StatusActive, Items: paid(1, 0), PaidUntil: ended, EndsAt: ended},
-		Subscription{ID: "to end sooner", Status: StatusActive, Items: paid(1, 0), PaidUntil: ended, EndsAt: ended.Add(-time.Minute)})
+	want = append(want, Subscription{ID: "to end", Status: StatusActive, Items: paid("to end", 1, 0), PaidUntil: ended, EndsAt: ended},
+		Subscription{ID: "to end sooner", Status: StatusActive, Items: paid("to end sooner", 1, 0), PaidUntil: ended, EndsAt: ended.Add(-time.Minute)})
 	pretended.Hold("cus_1", held...)
 	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v, %v, want %+v", got, err, want)
