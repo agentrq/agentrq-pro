@@ -146,7 +146,7 @@ func TestTeamsRegisters(t *testing.T) {
 		t.Fatal("teams is not registered")
 	}
 	a := addon.Registered()[i]
-	if a.Block != "teams" || a.FilesLike != "skills" || a.Check == nil || a.Build == nil {
+	if a.Block != "teams" || a.FilesLike != "skills" || a.Check == nil || a.Build == nil || a.LicenseEmail != "license@agentrq.com" {
 		t.Errorf("registered as %+v", a)
 	}
 	if len(a.Models) != len(teammodel.Models()) || a.Hooks.WorkspaceDeleted == nil || a.Hooks.WorkspaceIDReset == nil || a.Hooks.PanoDocDeleted == nil ||
