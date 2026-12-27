@@ -56,7 +56,7 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   pushed back.** fq gives a job up when it is popped, and a retry can wait
   10 hours: in memory only, a crash would lose it, and pushing it back on a
   stop would put it behind later jobs in a queue read as due in order.
-- **Each server on the folder has a place of its own** (`internal/slots`),
+- **Each server on the folder has a place of its own** (`internal/repository/slots`),
   with its own queue and held files: fq is for one process, and a start
   removes what is half written. The first place is the folder itself, where
   a server alone keeps them as before; the others are `server-<n>` in it.

@@ -1,0 +1,27 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import "context"
+
+// The server calls these in a transaction of its own, which r is in. They run
+// whether the add-on is on or off, so they need no controller.
+
+// AccountDeleted deletes a deleted account's webhooks: their endpoints,
+// secrets and logs are the person's.
+func AccountDeleted(ctx context.Context, r Repository, userID int64) error {
+	return r.DeleteAccountWebhooks(ctx, userID)
+}
+
+// AccountIDReset moves an account's webhooks, and what waits to be sent for
+// it, to its new id.
+func AccountIDReset(ctx context.Context, r Repository, oldID, newID int64) error {
+	return r.SaveAccountID(ctx, oldID, newID)
+}
+
+// WorkspaceIDReset moves a workspace's webhooks to its new id.
+func WorkspaceIDReset(ctx context.Context, r Repository, oldID, newID int64) error {
+	return r.MoveWorkspaceWebhooks(ctx, oldID, newID)
+}

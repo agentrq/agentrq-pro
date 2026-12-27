@@ -229,6 +229,12 @@ func DeleteAccountWebhooks(tx *gorm.DB, userID int64) error {
 		Delete(&model.WebhookDelivery{}).Error
 }
 
+// DeleteAccountWebhooks is the function of this name, in the repository's own
+// connection.
+func (r *repository) DeleteAccountWebhooks(ctx context.Context, userID int64) error {
+	return DeleteAccountWebhooks(r.conn(ctx), userID)
+}
+
 // deleteWebhooks deletes the webhooks whose column is id, their logs first.
 func deleteWebhooks(tx *gorm.DB, where string, id int64) error {
 	ids := tx.Model(&model.Webhook{}).Select("id").Where(where, id)

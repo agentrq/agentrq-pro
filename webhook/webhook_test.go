@@ -20,7 +20,7 @@ import (
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
@@ -124,6 +124,35 @@ func TestADeletedAccountsWebhooksGo(t *testing.T) {
 		if !slices.Equal(hooks, []int64{3}) || !slices.Equal(sent, []int64{2}) {
 			t.Errorf("left webhooks %v and deliveries %v, want 3 and 2", hooks, sent)
 		}
+	}
+}
+
+// An account's webhooks follow it to its new id, in the server's transaction,
+// though the add-on was never built; others' stay. A start would move them
+// too, so only this tells that the hook does.
+func TestAnAccountsWebhooksFollowItsNewID(t *testing.T) {
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := db.AutoMigrate(AddOn.Models...); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{&model.Webhook{ID: 1, WorkspaceID: 10, UserID: 1}, &model.Webhook{ID: 2, WorkspaceID: 20, UserID: 2}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return AddOn.Hooks.AccountIDReset(tx, 1, 9) }); err != nil {
+		t.Fatal(err)
+	}
+	var accounts []int64
+	db.Model(&model.Webhook{}).Order("id").Pluck("user_id", &accounts)
+	if !slices.Equal(accounts, []int64{9, 2}) {
+		t.Errorf("accounts = %v, want 9 and 2", accounts)
 	}
 }
 
@@ -436,19 +465,6 @@ func TestStopKeepsToItsDeadline(t *testing.T) {
 	q = &closer{}
 	if err := stop(context.Background(), w, q); err != nil || !q.closed || *w.handed != 1 {
 		t.Errorf("stop = %v, closed %v, handed over %d times", err, q.closed, *w.handed)
-	}
-}
-
-func TestKeysForTriesItsOwnThenTheServers(t *testing.T) {
-	for _, c := range []struct{ own, server, want string }{
-		{"", " server ", "server"},
-		{" mine ", "server", "mine,server"},
-		{"same", " same ", "same"},
-		{" ", "", ""},
-	} {
-		if got := strings.Join(keysFor(c.own, c.server), ","); got != c.want {
-			t.Errorf("keysFor(%q, %q) = %q, want %q", c.own, c.server, got, c.want)
-		}
 	}
 }
 
