@@ -131,8 +131,8 @@ What somebody did in a second account stays in the database, under that account'
 | Setting | Env var | |
 |---|---|---|
 | `enabled` | `AGENTRQ_AUTHN_ENABLED` | Off by default. Read at every start. |
-| `google.clientId`, `google.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
-| `github.clientId`, `github.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
+| `google.clientId`, `google.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
+| `github.clientId`, `github.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
 | `oauth2Providers` | none | Any other providers, each with a button. |
 
 Each entry of `oauth2Providers` has:

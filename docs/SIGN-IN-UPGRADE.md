@@ -44,9 +44,7 @@ stay, and agents and tokens go on working.
 
 - The callback URLs are the same: `/api/v1/auth/google/callback`,
   `/api/v1/auth/github/callback` and `/api/v1/auth/oauth2/<id>/callback`.
-- The settings keep their names, and so do the env vars
-  (`AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` and the rest). The add-on
-  takes the providers over from the Auth block by itself.
+- The add-on takes the providers and their settings over by itself.
 - People keep their accounts, workspaces and sessions.
 
 One thing is refused now: a token or userinfo address that answers with a
