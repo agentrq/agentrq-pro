@@ -18,6 +18,7 @@
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ about }}</p>
         </div>
         <PageActionButton v-if="answer && !plan" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
+        <button v-else-if="plan?.state === 'given' && !ending && plan.organizations" type="button" data-test="plan-end-free" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" class="shrink-0" @click="router.push({ query: { plan: plan.id, ending: 1 } })">End {{ plan.name }}</button>
         <div v-else-if="plan?.id && plan.state !== 'given'" class="flex gap-2 shrink-0">
           <button v-if="!plan.organizations" type="button" data-test="plan-delete" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
           <button type="button" data-test="plan-copy" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="copy(toForm(plan, limits))">Copy plan</button>
@@ -31,6 +32,7 @@
         <LoadingState v-if="loading" class="py-8" :label="waiting ? SERVER_AWAY : undefined" />
         <div v-else-if="!answer"><button type="button" data-test="plans-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button></div>
 
+        <FreeEnding v-else-if="ending" :plan="plan" @close="open(plan.id)" @signed-out="signedOut" />
         <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits"
           @saved="saved" @saving="saving = $event" @copy="copy" @close="open()" @reload="load" @signed-out="signedOut" />
 
@@ -103,6 +105,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, DANGER_BUTTON, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchDefaults } from '../../../limits/frontend/api'
 import { decide, deletePlan, fetchPlans } from '../adminApi'
+import FreeEnding from '../components/FreeEnding.vue'
 import PlanForm from '../components/PlanForm.vue'
 import { plural } from '../money'
 import { copyOf, deletesFrom, freeKeeps, fromTomorrow, NEW, prices, STATES, toForm } from '../plans'
@@ -135,6 +138,8 @@ const plan = computed(() => {
   if (!answer.value || !route.query.plan) return null
   return route.query.plan === 'new' ? NEW : answer.value.plans.find((p) => String(p.id) === route.query.plan) ?? null
 })
+// Whether it is about the end of the Free plan.
+const ending = computed(() => plan.value?.state === 'given' && !!route.query.ending)
 const title = computed(() => (plan.value ? plan.value.name || 'New plan' : 'Plans'))
 const about = computed(() => {
   const p = plan.value

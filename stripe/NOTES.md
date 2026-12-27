@@ -44,6 +44,13 @@
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
   a status each, as data is deleted only after the second.
+- **Whoever sees to the end of a Free plan claims its row first**
+  (`free_notice_at`), and saves only while the claim is theirs: of two servers
+  one writes the emails, and a date moved meanwhile is not written over.
+- **The first email comes before the end, not only before the date**: with email
+  on, `stepFree` ends nothing that nobody was told of.
+- **An organization's id of 0 in a request is refused**, never read as none: no
+  id means all of them.
 - **The keys are read from the environment in `Build`, never named in
   `Defaults`**: the server stores a block's settings, placeholders filled in,
   and shows them to admins.

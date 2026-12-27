@@ -79,7 +79,7 @@ func EndFreeRequestToEntity(body []byte) (entity.EndFree, bool) {
 	out := entity.EndFree{EndsAt: timeToEntity(v.EndsAt), Was: timeToEntity(v.Was)}
 	if v.OrganizationID != "" {
 		out.OrganizationID = monoflake.IDFromBase62(v.OrganizationID).Int64()
-		return out, IDToView(out.OrganizationID) == v.OrganizationID
+		return out, out.OrganizationID > 0 && IDToView(out.OrganizationID) == v.OrganizationID
 	}
 	return out, true
 }

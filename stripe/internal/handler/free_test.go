@@ -56,6 +56,8 @@ func TestFree(t *testing.T) {
 		{"PUT", "/free", `{"organizationId":"00000000002","was":"2023-11-14T22:13:20Z"}`, "", nil, 200, "end 2 at 0 was 1700000000", `"changed":2`},
 		{"PUT", "/free", `{"organizationId":"00000000005"}`, "", nil, 500, "end 5 at 0 was 0", `"code":500`},
 		{"PUT", "/free", `{"organizationId":"nobody!"}`, "", nil, 400, "", `not valid JSON`},
+		// No organization has the id 0, which is not "all of them".
+		{"PUT", "/free", `{"organizationId":"00000000000"}`, "", nil, 400, "", `not valid JSON`},
 		{"PUT", "/free", `{`, "", nil, 400, "", `not valid JSON`},
 		{"PUT", "/free", `{}`, "", entity.WrongError{Field: "endsAt", Text: "Later."}, 400, "end 0 at 0 was 0", `"field":"endsAt"`},
 		{"POST", "/free/find", `{"email":"ada@example.com"}`, "", nil, 200, "find ada@example.com", found},
