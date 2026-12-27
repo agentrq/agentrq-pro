@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	projectctrl "github.com/agentrq/agentrq-pro/projects/internal/project"
@@ -40,7 +41,7 @@ func (noEvents) Publish(context.Context, projectevent.Event) {}
 // shared with it, and her doc 7 is not.
 func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "p.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "p.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
 		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)

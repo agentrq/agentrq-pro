@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -180,7 +181,7 @@ func TestMust(t *testing.T) {
 // A reset moves the server's own rows, logs itself and runs the hooks, or
 // does nothing at all.
 func TestResetAccount(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	must(t, err)
 	sqlDB, err := db.DB()
 	must(t, err)
@@ -228,7 +229,7 @@ func TestResetAccount(t *testing.T) {
 
 // Rows and Diff tell every change of a row, and nothing else.
 func TestDiff(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+t.TempDir()+"/d.db"), &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(sqlite.Open("file:"+t.TempDir()+"/d.db"), &gorm.Config{Logger: logger.Discard})
 	must(t, err)
 	must(t, db.AutoMigrate(&thing{}))
 	must(t, db.Create(&[]thing{{ID: 1, UserID: 42}, {ID: 2, UserID: 7}}).Error)

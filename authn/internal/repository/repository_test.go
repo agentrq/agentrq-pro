@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 )
 
@@ -46,7 +47,7 @@ type store struct {
 
 func storeOn(t *testing.T, open func() gorm.Dialector) *store {
 	t.Helper()
-	db, err := gorm.Open(open(), &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(open(), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestMain(m *testing.M) {
 			}
 		}
 		migrate := func(d gorm.Dialector) {
-			db, err := gorm.Open(d, &gorm.Config{Logger: logger.Discard})
+			db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(peopletest.Migrate(db))
 			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}))
@@ -95,7 +96,7 @@ func TestMain(m *testing.M) {
 		migratedSQLite, err = os.ReadFile(file)
 		check(err)
 		if postgresDSN != "" {
-			postgresAdmin, err = gorm.Open(postgres.Open(postgresDSN), &gorm.Config{})
+			postgresAdmin, err = columnstest.Open(postgres.Open(postgresDSN), &gorm.Config{})
 			check(err)
 			migratedPostgres = fmt.Sprintf("authn_%d", time.Now().UnixNano())
 			check(postgresAdmin.Exec("CREATE DATABASE " + migratedPostgres).Error)

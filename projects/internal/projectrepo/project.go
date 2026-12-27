@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -120,7 +121,7 @@ func lockProject(tx *gorm.DB, teamID, projectID int64) error {
 
 // projectRows selects projects.
 func projectRows(tx *gorm.DB) *gorm.DB {
-	return tx.Model(&projectmodel.Project{}).Select("addon_projects_projects.*")
+	return tx.Model(&projectmodel.Project{}).Select(columns.Of(tx, &projectmodel.Project{}, "addon_projects_projects"))
 }
 
 // countProjects counts the team's projects, and those in statuses when
@@ -764,7 +765,7 @@ func (r *repository) RemoveProjectLink(ctx context.Context, ch ProjectChange) er
 // their team workspace and owner.
 func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectWorkspace{}).
-		Select("addon_projects_project_workspaces.*, workspaces.name, workspace_shares.team_workspace_id, "+
+		Select(columns.Of(tx, &projectmodel.ProjectWorkspace{}, "addon_projects_project_workspaces")+", workspaces.name, workspace_shares.team_workspace_id, "+
 			"COALESCE(team_workspaces.name, '') AS shared_name").
 		Joins("JOIN workspaces ON workspaces.id = addon_projects_project_workspaces.workspace_id").
 		Joins("JOIN (?) AS workspace_shares ON workspace_shares.team_id = addon_projects_project_workspaces.team_id AND workspace_shares.workspace_id = addon_projects_project_workspaces.workspace_id",
@@ -860,7 +861,7 @@ func (r *repository) ListWorkspaceProjects(ctx context.Context, workspaceID, use
 		Select("CASE WHEN fork_of_id <> 0 THEN fork_of_id ELSE id END").
 		Where("id = ? AND user_id = ?", workspaceID, userID)
 	err := r.conn(ctx).Model(&projectmodel.Project{}).
-		Select("addon_projects_projects.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key").
+		Select(columns.Of(r.conn(ctx), &projectmodel.Project{}, "addon_projects_projects")+", COALESCE(addon_projects_team_keys.issue_key, '') AS team_key").
 		Joins("JOIN addon_projects_project_workspaces ON addon_projects_project_workspaces.project_id = addon_projects_projects.id").
 		Joins("LEFT JOIN addon_projects_team_keys ON addon_projects_team_keys.team_id = addon_projects_projects.team_id").
 		Where("addon_projects_project_workspaces.workspace_id IN (?) AND addon_projects_project_workspaces.user_id = ?", on, userID).

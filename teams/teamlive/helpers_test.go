@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamtest"
@@ -126,7 +127,7 @@ func teamStreamDBs(t *testing.T) map[string]*gorm.DB {
 
 func openDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Discard})
+	db, err := columnstest.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Discard})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

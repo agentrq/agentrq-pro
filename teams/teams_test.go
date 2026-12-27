@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamlive"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -128,7 +129,7 @@ func testHost(db *gorm.DB, c addon.Config) (addon.Host, *heard) {
 // migrates them.
 func teamDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "teams.db")), &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "teams.db")), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}

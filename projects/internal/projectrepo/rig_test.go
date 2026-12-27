@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -385,7 +386,7 @@ var teamT0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 
 func openTeamDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := columnstest.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
@@ -422,7 +423,7 @@ func templateFile(t *testing.T) string {
 			return
 		}
 		template.path = filepath.Join(dir, "template.db")
-		db, err := gorm.Open(sqlite.Open("file:"+template.path), &gorm.Config{Logger: logger.Discard})
+		db, err := columnstest.Open(sqlite.Open("file:"+template.path), &gorm.Config{Logger: logger.Discard})
 		if err != nil {
 			template.err = err
 			return
@@ -473,7 +474,7 @@ func (f *seededFile[T]) db(t *testing.T, seed func(t *testing.T, db *gorm.DB) T)
 		f.err = fmt.Errorf("seeding %s failed", f.name)
 		path := filepath.Join(filepath.Dir(templateFile(t)), f.name+".db")
 		migratedFile(t, path)
-		db, err := gorm.Open(sqlite.Open("file:"+path+"?_pragma=busy_timeout(5000)"), &gorm.Config{TranslateError: true, Logger: logger.Discard})
+		db, err := columnstest.Open(sqlite.Open("file:"+path+"?_pragma=busy_timeout(5000)"), &gorm.Config{TranslateError: true, Logger: logger.Discard})
 		if err != nil {
 			t.Fatal(err)
 		}

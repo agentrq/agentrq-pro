@@ -363,12 +363,13 @@ func bothTables(tx *gorm.DB, people int64) error {
 // checkColumns is ErrColumns when the server's table has a column no release
 // made, which would be lost with it.
 func checkColumns(tx *gorm.DB) error {
-	rows, err := tx.Raw("SELECT * FROM " + addon.AccountsTable + " WHERE 1 = 0").Rows()
-	if err != nil {
-		return err
+	// Asked of the database's own catalog: no statement here answers *.
+	query := "SELECT name FROM pragma_table_xinfo(?)"
+	if tx.Name() == "postgres" {
+		query = "SELECT column_name FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND table_name = ? ORDER BY ordinal_position"
 	}
-	defer rows.Close()
-	columns, err := rows.Columns()
+	var columns []string
+	err := tx.Raw(query, addon.AccountsTable).Scan(&columns).Error
 	known := strings.Split(model.AccountColumns, ", ")
 	columns = slices.DeleteFunc(columns, func(c string) bool { return slices.Contains(known, c) })
 	if len(columns) > 0 {

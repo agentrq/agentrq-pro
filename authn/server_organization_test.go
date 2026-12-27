@@ -28,6 +28,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -57,7 +58,7 @@ func onEachDatabase(t *testing.T, run func(s *starts)) {
 		if dsn == "" {
 			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
 		}
-		admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Discard})
+		admin, err := columnstest.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Discard})
 		must(t, err)
 		name := fmt.Sprintf("authn_server_%d", time.Now().UnixNano())
 		must(t, admin.Exec("CREATE DATABASE "+name).Error)

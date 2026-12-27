@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -226,7 +227,7 @@ const shareOfWorkspace = "workspace_shares.team_id = addon_projects_issues.team_
 // issueRows selects issues with what their rows show.
 func issueRows(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&projectmodel.Issue{}).
-		Select("addon_projects_issues.*, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key, addon_projects_projects.name AS project_name, addon_projects_projects.status AS project_status, "+
+		Select(columns.Of(tx, &projectmodel.Issue{}, "addon_projects_issues")+", COALESCE(addon_projects_team_keys.issue_key, '') AS team_key, addon_projects_projects.name AS project_name, addon_projects_projects.status AS project_status, "+
 			"COALESCE(addon_projects_project_milestones.name, '') AS milestone_name, "+
 			"COALESCE(agents.name, '') AS agent_name, "+
 			"COALESCE(cur.workspace_id, 0) AS task_workspace_id, COALESCE(cur.status, '') AS task_status, "+
@@ -522,7 +523,7 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 	linked, unlinked := projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked
 	db := r.conn(ctx)
 	err := db.Model(&projectmodel.IssueActivity{}).
-		Select("addon_projects_issue_activities.*, "+
+		Select(columns.Of(db, &projectmodel.IssueActivity{}, "addon_projects_issue_activities")+", "+
 			"COALESCE(agents.name, '') AS agent_name, "+
 			"COALESCE(fp.name, fm.name, '') AS from_name, COALESCE(tp.name, tm.name, '') AS to_name, "+
 			"COALESCE(fi.number, 0) AS from_number, COALESCE(ti.number, 0) AS to_number, "+

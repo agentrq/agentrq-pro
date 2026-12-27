@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -52,7 +53,7 @@ func must(t testing.TB, errs ...error) {
 func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 	quiet := &gorm.Config{Logger: logger.Discard, TranslateError: true}
 	start := func(t *testing.T, d gorm.Dialector) {
-		db, err := gorm.Open(d, quiet)
+		db, err := columnstest.Open(d, quiet)
 		must(t, err)
 		conns, err := db.DB()
 		must(t, err)
@@ -74,7 +75,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		if dsn == "" {
 			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
 		}
-		admin, err := gorm.Open(postgres.Open(dsn), quiet)
+		admin, err := columnstest.Open(postgres.Open(dsn), quiet)
 		must(t, err)
 		name := fmt.Sprintf("limits_repo_%d", time.Now().UnixNano())
 		must(t, admin.Exec("CREATE DATABASE "+name).Error)
