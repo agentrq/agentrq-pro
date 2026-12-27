@@ -68,6 +68,7 @@ linters:
             - "**/webhook/internal/license/**"
             - "**/webhook/internal/repository/slots/**"
             - "**/internal/people/people.go"
+            - "**/internal/recovered/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq-pro
