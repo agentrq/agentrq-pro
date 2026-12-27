@@ -197,6 +197,17 @@ update of its own:
 - **A service with no load balancer and no container health check** counts a
   task as healthy once it runs, not once it serves. Go by the log line.
 
+### One image, several tasks
+
+The **agentrq-rp-pro** image, the cluster proxy with agentrq-pro beside it,
+runs cluster mode across containers with two settings: `AGENTRQ_RP_CLUSTER=true`
+and the same `AGENTRQ_CLUSTER_SECRET` in each. It sets the instance's env vars
+above itself, and agentrq-pro trusts `127.0.0.1` only. A server that ran
+before keeps its stored trusted proxies: `127.0.0.1` must be among them.
+
+The [AWS templates](../deploy/aws/README.md) run it this way, and say what the
+first update of an earlier deployment needs.
+
 ## Upgrading with it off
 
 Nothing changes. Cluster mode is off by default, and an upgrade does not
