@@ -13,6 +13,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
@@ -39,6 +40,12 @@ type (
 		NewID func() string
 		// Origin is the web app's address, where Stripe's pages lead back to.
 		Origin string
+		// Allowed is what a plan allows of each kind of limit, by its key: -1
+		// for all there are, and nothing at all while nothing is limited.
+		// ActiveAgents is how many agents of a person's run or start, -1 where
+		// nothing counts them.
+		Allowed      func(ctx context.Context, plan int16) (map[string]int64, error)
+		ActiveAgents func(ctx context.Context, userID int64) (int64, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
 		// Every is how often a server looks for readings that are due, and
@@ -53,6 +60,8 @@ type (
 
 	// Controller keeps what the organizations bought as Stripe has it.
 	Controller interface {
+		// LimitedPlans are the plans that limits can be set for.
+		LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error)
 		// Webhook reads the subscription anew that a webhook tells of. The
 		// webhook's own words are not used: they come late, twice and in any
 		// order. ErrForged for one that Stripe did not sign; after any other
@@ -92,11 +101,12 @@ type (
 		// plan, and has Stripe make the product and the prices of one on sale:
 		// a new price is for new customers, who bought keeps theirs.
 		// Where Stripe does not do its part, nothing is saved. DeletePlan
-		// deletes one that no organization has or had last. WrongError says
+		// deletes one that no organization has or had last, as it was at
+		// revision: ErrChanged for one saved since. WrongError says
 		// which field cannot be saved so.
 		CreatePlan(ctx context.Context, p entity.Plan) error
 		SavePlan(ctx context.Context, p entity.Plan) error
-		DeletePlan(ctx context.Context, id int16) error
+		DeletePlan(ctx context.Context, id int16, revision int64) error
 		// Start makes the first plans where there are none yet. Then, until ctx
 		// ends, it reads every subscription once a day, and ends what the
 		// organizations that are gone bought. Stop waits for the step in
@@ -292,20 +302,19 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 }
 
 // nextReading is when Stripe is asked again after a reading at the time at: a
-// day later, or right after the checkout that is open can no longer be paid,
-// for who pays there and does not come back. So it is while a change waits for
-// its payment.
+// day later, or right after what changes by itself: an end, a planned change, a
+// checkout that can no longer be paid, for who pays there and does not come
+// back, and a change being made, for one that cannot be read when it is. While a
+// change waits for its payment, or what was to come is late, it is asked soon.
 func nextReading(s entity.Subscription, at time.Time) time.Time {
 	next := at.Add(nightly)
-	if s.PendingUntil.After(at) {
+	if s.PendingUntil.After(at) || cameSince(s, at) {
 		next = at.Add(soon)
 	}
-	// A planned change comes by itself.
-	if made := s.Next.From.Add(time.Minute); made.After(at) && made.Before(next) {
-		next = made
-	}
-	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
-		return after
+	for _, comes := range []time.Time{s.Next.From, s.EndsAt, s.PayableUntil, s.ChangingUntil} {
+		if after := comes.Add(time.Minute); after.After(at) && after.Before(next) {
+			next = after
+		}
 	}
 	return next
 }

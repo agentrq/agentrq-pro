@@ -38,6 +38,7 @@
           <div class="min-w-0 flex-1 basis-64">
             <h2 id="billing-plan" class="text-base/7 font-semibold text-ink break-words">{{ confirming ? 'Almost there' : head.title }}</h2>
             <p class="text-sm/6 text-quiet text-pretty">{{ confirming ? 'Nothing else is needed from you.' : head.says }}</p>
+            <p v-if="subscribed(billing)" data-test="billing-another-card" class="mt-1 text-xs/5 text-quiet text-pretty">{{ ANOTHER_CARD }}</p>
           </div>
           <button v-if="billing.hasCustomer && !confirming" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Card and invoices</button>
         </div>
@@ -88,7 +89,7 @@ import NumberField from '../../../agentrq/frontend/src/components/NumberField.vu
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, subscribed, time, trial, waitingOf } from '../billing'
+import { ANOTHER_CARD, by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, subscribed, time, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'

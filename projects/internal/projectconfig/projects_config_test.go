@@ -11,9 +11,6 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/agentrq/agentrq-pro/projects/internal/issue"
-	"github.com/agentrq/agentrq-pro/projects/internal/project"
 )
 
 // yamlConfig is a config whose projects block is yaml, or a failure.
@@ -176,18 +173,5 @@ func TestLoadRefusesABlockThatIsNotOne(t *testing.T) {
 	}
 	if got, err := Load(yamlConfig{yaml: "projects:\n  maxPerTeam: 3\n"}); err != nil || got.MaxPerTeam != 3 {
 		t.Errorf("Load = %+v, %v", got, err)
-	}
-}
-
-// Every setting reaches the controller that meets it, under its own name.
-func TestProjectsCapsReachTheControllers(t *testing.T) {
-	c := ProjectsConfig{MaxPerTeam: 1, MaxActivePerTeam: 2, MaxIssuesPerProject: 3, MaxMilestonesPerProject: 4,
-		MaxLinksPerProject: 5, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9, MaxCreatesPerMinute: 8}
-	if got, want := ProjectCaps(c), (project.Caps{MaxProjectsPerTeam: 1, MaxActiveProjectsPerTeam: 2,
-		MaxIssuesPerProject: 3, MaxMilestonesPerProject: 4, MaxLinksPerProject: 5, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9}); got != want {
-		t.Errorf("ProjectCaps = %+v, want %+v", got, want)
-	}
-	if got, want := IssueCaps(c), (issue.Caps{MaxIssuesPerProject: 3, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9}); got != want {
-		t.Errorf("IssueCaps = %+v, want %+v", got, want)
 	}
 }

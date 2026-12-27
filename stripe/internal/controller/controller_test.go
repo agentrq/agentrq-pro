@@ -99,6 +99,13 @@ func (b *broken) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
 	return row, err
 }
 
+func (b *broken) CountOfUnknownPrice(ctx context.Context) (int64, error) {
+	if err := b.fail("CountOfUnknownPrice"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountOfUnknownPrice(ctx)
+}
+
 func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {
 	if err := b.fail("ListPlanCounts"); err != nil {
 		return nil, err
@@ -302,9 +309,13 @@ func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next ti
 
 type world struct {
 	*controller
+	// agents are how many each plan allows an organization; -1 for no limit.
+	agents map[int16]int64
 	db     *gorm.DB
 	stripe *stripetest.Stripe
 	repo   *broken
+	// limits and count fail what is asked of the limits.
+	limits, count error
 }
 
 func start(t *testing.T) *world {
@@ -324,6 +335,14 @@ func start(t *testing.T) *world {
 	w.controller = New(Params{
 		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
+		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {
+			values := map[string]int64{"data": int64(plan) * 100, "machines": -1}
+			if n, set := w.agents[plan]; set {
+				values["agents"] = n
+			}
+			return values, w.limits
+		},
+		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
 	}).(*controller)
 	return w
 }

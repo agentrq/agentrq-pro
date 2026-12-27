@@ -312,7 +312,7 @@ func TestADeclinedCard(t *testing.T) {
 	// They may pay it and not come back.
 	var row model.Subscription
 	must(t, w.db.Take(&row, 1).Error)
-	if got := time.Unix(row.NextSyncAt, 0).Sub(now); got != soon {
+	if got := time.Unix(row.NextSyncAt, 0).Sub(now); got != held+time.Minute {
 		t.Errorf("read again after %v", got)
 	}
 	// Until it is paid or dropped nothing else is changed.
@@ -435,6 +435,8 @@ func TestChangeBreaksOff(t *testing.T) {
 	if _, err := w.Change(ctx, ada, pro(6), more); err != nil || !strings.Contains(log.String(), "could not be read yet") {
 		t.Errorf("%v after %d answers", err, asked)
 	}
+	// Until it is, nothing else is changed.
+	w.runOut(t)
 	w.repo.fails = "SaveReading"
 	if err := w.takesBack(ada); !errors.Is(err, down) {
 		t.Errorf("%v", err)
@@ -477,7 +479,7 @@ func TestLess(t *testing.T) {
 		"the same plan, by the year from now":  {pro, pro, month(2000), entity.PeriodYear, false},
 		"the same plan, by the month from now": {pro, pro, entity.Price{Period: entity.PeriodYear, Amount: 20000}, entity.PeriodMonth, true},
 	} {
-		if got := less(tc.was, tc.is, tc.paid, entity.Change{Period: tc.period, Seats: 1}, entity.Subscription{Seats: 1}); got != tc.want {
+		if got := less(tc.was, tc.is, tc.paid, entity.Change{Period: tc.period, Seats: 1}, entity.Subscription{Seats: 1}, 10, 10); got != tc.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -617,7 +619,7 @@ func TestDeletedPlans(t *testing.T) {
 	w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth})
 	w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth})
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
-	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+	if err := w.remove(entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
 		t.Errorf("they are about to have it: %v", err)
 	}
 	must(t, w.takesBack(ada), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOnSale }),
@@ -772,5 +774,61 @@ func TestRootChanges(t *testing.T) {
 	}
 	if strings.Contains(log.String(), `"organization_id":0`) {
 		t.Errorf("%s", log)
+	}
+}
+
+// A plan that says no number of agents has the system default, and is compared
+// by it: less than what they have counts from the next payment on, more at once.
+func TestLessByWhatIsAllowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agents map[int16]int64
+		atOnce bool
+	}{
+		"no limit":                 {map[int16]int64{studio: -1}, true},
+		"nothing is limited":       {nil, true},
+		"more than they have":      {map[int16]int64{studio: 12}, true},
+		"fewer than they have now": {map[int16]int64{studio: 11}, false},
+	} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.make(t, pro(2)) // 12 with them
+		must(t, w.change(t, studio, func(p *entity.Plan) { p.AgentsIncluded = 0 }))
+		w.agents = tc.agents
+		if q, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); err != nil || q.AtOnce != tc.atOnce {
+			t.Errorf("%s: %+v, %v", name, q, err)
+		}
+	}
+	w := subscribed(t, entity.PeriodMonth)
+	must(t, w.change(t, studio, func(p *entity.Plan) { p.AgentsIncluded = 0 }))
+	w.limits = down
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !errors.Is(err, down) {
+		t.Errorf("what it allows is not known: %v", err)
+	}
+	w.limits, w.agents = nil, map[int16]int64{studio: 100}
+	w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth})
+	w.limits = down
+	if _, err := w.Quote(ctx, ada, pro(0)); !errors.Is(err, down) {
+		t.Errorf("what they have is not known: %v", err)
+	}
+}
+
+// Extra agents allow nothing more where there is no limit: none are sold, and
+// who has some can give them up.
+func TestNoExtraAgentsWithoutALimit(t *testing.T) {
+	var wrong entity.WrongError
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	must(t, w.change(t, studio, func(p *entity.Plan) { p.AgentsIncluded = 0 }))
+	w.agents = map[int16]int64{studio: -1}
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 5}); !errors.As(err, &wrong) || wrong.Text != "Studio has no limit of agents, so there are no extra ones to buy." {
+		t.Errorf("taken along: %v", err)
+	}
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentsIncluded = 0 }))
+	w.agents[entity.PlanPro] = -1
+	if _, err := w.Quote(ctx, ada, pro(6)); !errors.As(err, &wrong) || wrong.Field != "extraAgents" {
+		t.Errorf("one more: %v", err)
+	}
+	// They are paid until then.
+	if q, b := w.make(t, pro(3)); q.AtOnce || b.Next.ExtraAgents != 3 {
+		t.Errorf("fewer: %+v, %+v", q, b)
 	}
 }

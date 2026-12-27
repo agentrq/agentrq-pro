@@ -41,6 +41,9 @@ func ValueToEntity(s string) entity.Value {
 
 // ValueToView is how the API writes v.
 func ValueToView(v entity.Value) string {
+	if v == entity.Default {
+		return defaultOfKinds
+	}
 	if v < 0 {
 		return unlimited
 	}
@@ -72,16 +75,10 @@ func SaveAllRequestToEntity(body []byte) ([]entity.Change, bool) {
 	return out, true
 }
 
-// ChangeToModel is a change as the repository makes it, l being its row when
-// it has none.
-func ChangeToModel(c entity.Change, l model.Limit) model.Change {
+// ChangeToModel is the row a change stores, l being what it has of its own.
+func ChangeToModel(c entity.Change, l model.Limit) model.Limit {
 	l.Kind, l.Value = c.Kind, ValueToModel(c.Value)
-	out := model.Change{Limit: l}
-	if c.Was != nil {
-		was := ValueToModel(*c.Was)
-		out.Was = &was
-	}
-	return out
+	return l
 }
 
 // ValueToModel is how v is stored.
@@ -92,13 +89,17 @@ func ValueToModel(v entity.Value) int64 {
 	return int64(v)
 }
 
-// ValueToEntityFromModel is the system default a row holds. One that is no
-// number limits nothing, whatever a later release means by it.
-func ValueToEntityFromModel(v int64) entity.Value {
-	if v < 0 {
+// ValueToEntityFromModel is the limit a row holds. One that is no number limits
+// nothing, whatever a later release means by it, but for a plan's that follows
+// the system's.
+func ValueToEntityFromModel(l model.Limit) entity.Value {
+	switch {
+	case l.Plan != model.SystemDefault && l.Value == model.Default:
+		return entity.Default
+	case l.Value < 0:
 		return entity.Unlimited
 	}
-	return entity.Value(v)
+	return entity.Value(l.Value)
 }
 
 // KindToEntity is a kind without its count.
@@ -108,17 +109,53 @@ func KindToEntity(k limit.Kind) entity.Kind {
 
 // LimitsToView is the system defaults as the API answers them.
 func LimitsToView(l entity.Limits) view.DefaultsResponse {
-	out := view.DefaultsResponse{Defaults: make([]view.Limit, len(l.Set)), Kinds: make([]view.Kind, len(l.Kinds))}
-	for i, s := range l.Set {
-		out.Defaults[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value), DeletesFrom: s.DeletesFrom}
-	}
-	for i, k := range l.Kinds {
-		out.Kinds[i] = view.Kind{Key: k.Key, Label: k.Label, Help: k.Help, Unit: k.Unit, Category: view.Category(k.Category), Least: int64(k.Least), Deletes: k.Deletes}
+	out := view.DefaultsResponse{Defaults: limitsToView(l.Set), Kinds: kindsToView(l.Kinds), PlansAway: l.PlansAway}
+	for _, p := range l.Plans {
+		out.Plans = append(out.Plans, view.Plan{ID: p.ID, Name: p.Name, AgentsIncluded: p.Agents, Limits: limitsToView(p.Set)})
 	}
 	return out
 }
 
+// PlanLimitsToView is a plan's own limits as the API answers them.
+func PlanLimitsToView(l entity.Limits) view.PlanLimitsResponse {
+	return view.PlanLimitsResponse{Limits: limitsToView(l.Set), Kinds: kindsToView(l.Kinds)}
+}
+
+func limitsToView(set []entity.Limit) []view.Limit {
+	out := make([]view.Limit, len(set))
+	for i, s := range set {
+		out[i] = view.Limit{Kind: s.Kind.Key, Value: ValueToView(s.Value), DeletesFrom: s.DeletesFrom}
+	}
+	return out
+}
+
+func kindsToView(kinds []entity.Kind) []view.Kind {
+	out := make([]view.Kind, len(kinds))
+	for i, k := range kinds {
+		out[i] = view.Kind{Key: k.Key, Label: k.Label, Help: k.Help, Unit: k.Unit, Category: view.Category(k.Category), Least: int64(k.Least), Deletes: k.Deletes}
+	}
+	return out
+}
+
+// PlanToEntity is the plan a path names, if it names one.
+func PlanToEntity(s string) (int16, bool) {
+	n, err := strconv.ParseInt(s, 10, 16)
+	return int16(n), err == nil && n > 0
+}
+
+// ValuesToEntity are the values of a query, by their kinds.
+func ValuesToEntity(query map[string]string) map[string]entity.Value {
+	out := make(map[string]entity.Value, len(query))
+	for kind, v := range query {
+		out[kind] = ValueToEntity(v)
+	}
+	return out
+}
+
+// ImpactToView is the answer that says what numbers would mean.
+func ImpactToView(i entity.Impact) view.ImpactResponse { return view.ImpactResponse(i) }
+
 // PreviewToView is the answer that says what a number of days would delete.
 func PreviewToView(p entity.Preview) view.PreviewResponse {
-	return view.PreviewResponse{Shorter: p.Shorter, Tasks: p.Tasks, All: p.All}
+	return view.PreviewResponse{Shorter: p.Shorter, Days: p.Days, Tasks: p.Tasks, All: p.All, PlansAway: p.PlansAway}
 }

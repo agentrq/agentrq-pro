@@ -21,6 +21,16 @@ output "root_access_token_secret_arn" {
   value       = aws_secretsmanager_secret.this["root-access-token"].arn
 }
 
+# What "Run on a restored database" in ../README.md needs.
+output "database" {
+  value = {
+    identifier        = aws_db_instance.this.identifier
+    subnet_group      = aws_db_subnet_group.this.name
+    parameter_group   = aws_db_parameter_group.this.name
+    security_group_id = aws_security_group.database.id
+  }
+}
+
 output "bucket" {
   value = aws_s3_bucket.this.id
 }

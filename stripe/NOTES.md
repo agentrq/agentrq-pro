@@ -142,6 +142,27 @@
   made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
   (`billing.go`), and what a change is (`change.go`). The repository is storage with small steps, the service
   only asks Stripe, and the mapper only maps.
+- **The limits ask for an organization's plan in the transaction that takes a
+  place** (`PlanOf`), so it reads the row here and never asks Stripe.
+- **Only a plan that runs has limits.** Whoever has none any more, or a price
+  that is not known here, `KeepsData`: how old data goes is not the limits' to
+  decide then.
+- **So does one that may have another plan by now** (`unsure`): a checkout
+  that was not read after, a payment that waits, a change whose answer was lost,
+  or a plan that runs and was not read for two days. The row may say a plan that
+  keeps data for less long than the one paid for, and a deleted task stays
+  deleted.
+- **What was to come counts as come at its time** (`cameSince`): a subscription
+  that was cancelled deletes nothing from its end on, read or not.
+- **A change that was made and not read keeps its hold** (`alone`), and each
+  reading during a hold plans one right after it. Ended early, the old plan's
+  number of days would go on deleting.
+- **Two plans are compared by what they allow the organization** (`agents`), not
+  by the number on the plan: 0 there is the system default, and may be no limit.
+- **`plan_since` is set when a subscription begins to give a plan, not only when
+  the plan is another**: who comes back to a plan with fewer days than their
+  data is old has a day to see it. A price that is known again counts as a
+  new plan too: nothing was deleted while it was not.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
   for an add-on so far.
@@ -155,6 +176,20 @@
   ends the first, which is the page that is opening.
 - **The amount on the button is the server's quote**, and goes back with the
   change. Never add one up in the page.
+- **On the Plans page the plan is saved first, and its limits after it**: Stripe
+  may refuse the plan. When only the limits fail, the page says so, and the next
+  save makes no second plan.
+- **A form is compared with the stored plan read back as a form** (`stored`):
+  the two differ where a number is empty, and Save would be on at once.
+- **What a save sends is taken before its first request**, and the fields are
+  disabled meanwhile (`save`): a limit typed while Stripe thinks would be stored
+  without the question.
+- **A number of agents per person is never compared with the system default**
+  (`lowered`): that is for the whole organization, so the server's count tells.
+- **A new card in the portal's wallet is not charged, although it says
+  "Default" there**: the subscription has its own, which a checkout sets. With
+  Managed Payments the API may not change it, only the customer, at the plan in
+  the portal. So the page says how (`ANOTHER_CARD`).
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.

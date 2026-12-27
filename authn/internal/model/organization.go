@@ -60,12 +60,8 @@ type Personal struct {
 	Member       Member
 }
 
-// Counts are what a start compared, the accounts with their Personal
-// organizations and the admins of those, and how many organizations it
-// Created.
+// Counts are the accounts, those that are the admin of their own Personal
+// organization, and those organizations.
 type Counts struct {
-	Accounts      int64
-	Members       int64
-	Organizations int64
-	Created       int64 `gorm:"-"`
+	Accounts, Members, Organizations int64
 }

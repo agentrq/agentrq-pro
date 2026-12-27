@@ -49,6 +49,8 @@ type Billing struct {
 	AgentAmount  int64   `json:"agentAmount"`
 	Next         *Next   `json:"next,omitempty"`
 	Offers       []Offer `json:"offers"`
+	// ActiveAgents is how many of theirs run or start, if that is known.
+	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }
 
 // Offer is a plan as whoever buys it sees it.
@@ -63,6 +65,9 @@ type Offer struct {
 	SeatYear       int64  `json:"seatYear"`
 	AgentMonth     int64  `json:"agentMonth"`
 	AgentYear      int64  `json:"agentYear"`
+	// Limits are what it allows of each kind, a number or "unlimited", while
+	// anything is limited.
+	Limits map[string]string `json:"limits,omitempty"`
 }
 
 // Next is what a subscription becomes at From. Plan is null for a change that

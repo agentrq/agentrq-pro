@@ -9,13 +9,8 @@ package projects
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
-
-	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -25,7 +20,6 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectapi"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectlive"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -84,71 +78,13 @@ var (
 var errTeamsOff = fmt.Errorf("projects: the Teams add-on is off; turn Teams on (teams.enabled), with a license that covers it, for projects: %w", addon.ErrDependencyOff)
 
 // check refuses a block an admin may not save: a negative cap, or a license
-// key that is set and is not genuine, or not for this add-on. AgentRQ runs
-// it at every start too, so a key that has merely ended passes: it must not
-// stop the server, and the start logs it.
+// key that may not be (license.CheckSaved).
 func check(c addon.Config) error {
 	cfg, err := projectconfig.Load(c)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(cfg.LicenseKey) == "" {
-		return nil
-	}
-	_, err = checkLicense(cfg.LicenseKey, now())
-	if errors.Is(err, license.ErrNotCurrent) {
-		return nil
-	}
-	return err
-}
-
-// licensed is nil when the server's license covers the add-on, and logs the
-// license; otherwise it is addon.ErrNotLicensed, with the reason, and the
-// server starts without the add-on. Its own key is tried first, then the
-// server's.
-func licensed(h addon.Host, own string) error {
-	names := h.LicenseNames
-	var errs []error
-	for _, key := range keysFor(own, h.LicenseKey) {
-		l, err := cover(h.LicenseEdition, key, names, now())
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !l.ExpiresAt.IsZero() && l.ExpiresAt.Before(now()) {
-			zlog.Warn().Str("server", l.ServerName).Time("ended", l.ExpiresAt).Time("off after", l.ExpiresAt.Add(license.Grace)).Str("public_key", license.PublicKey()).
-				Msg("[projects] the license key has ended: renew it, or the add-on is off at the first start after its grace")
-			return nil
-		}
-		ev := zlog.Info().Str("server", l.ServerName).Str("type", l.Type).Str("public_key", license.PublicKey())
-		if !l.ExpiresAt.IsZero() {
-			ev = ev.Time("until", l.ExpiresAt)
-		}
-		ev.Msg("[projects] licensed")
-		return nil
-	}
-	if len(errs) == 0 {
-		errs = append(errs, license.ErrNoKey)
-	}
-	err := errors.Join(errs...)
-	if errors.Is(err, license.ErrNotThisServer) {
-		zlog.Warn().Err(err).Strs("accepted", names).
-			Msg("[projects] off: the license key names another server; a key must name one of the names this server's own license accepts")
-	}
-	return fmt.Errorf("projects: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
-}
-
-// keysFor are the keys an add-on tries, its own and then the server's, each
-// once: one key from Contextual, Inc. may license the server and its
-// add-ons together.
-func keysFor(own, server string) []string {
-	var keys []string
-	for _, k := range []string{strings.TrimSpace(own), strings.TrimSpace(server)} {
-		if k != "" && !slices.Contains(keys, k) {
-			keys = append(keys, k)
-		}
-	}
-	return keys
+	return license.CheckSaved(cfg.LicenseKey, now(), checkLicense)
 }
 
 // build makes the add-on's parts once Teams is built and the license
@@ -198,41 +134,19 @@ type createLimits struct{ projects, issues *ratelimit.Budget }
 func (l createLimits) AllowProject(userID int64) bool { return l.projects.Allow(userID) }
 func (l createLimits) AllowIssue(userID int64) bool   { return l.issues.Allow(userID) }
 
-// triggerChecker refuses a trigger into a project its owner may not make
-// issues in.
-type triggerChecker interface {
-	CheckTrigger(ctx context.Context, userID, projectID int64) error
-	DeleteTrigger(ctx context.Context, triggerID int64) error
-}
-
-// errArchived refuses a trigger into an archived project.
-var errArchived = &projectentity.TeamError{Kind: projectentity.TeamConflict, Message: "the project is archived: unarchive it first"}
-
 // triggerTarget lets an event's trigger create an issue in a team's
 // project, as its owner, with the event's id as its trigger id, as a
 // triggered task has. An archived project, or one whose team the owner
 // left, is refused; an event lists the issues it created as "issues".
-func triggerTarget(repo triggerChecker, issues issue.Triggers) *addon.TriggerTarget {
+func triggerTarget(repo issue.TriggerRepository, issues issue.Triggers) *addon.TriggerTarget {
 	return &addon.TriggerTarget{
 		Kind: "project",
 		Key:  "issues",
 		Check: func(ctx context.Context, t addon.Trigger) error {
-			err := repo.CheckTrigger(ctx, t.UserID, t.TargetID)
-			if errors.Is(err, projectrepo.ErrProjectArchived) {
-				return errArchived
-			}
-			return err
+			return issue.CheckTrigger(ctx, repo, t.UserID, t.TargetID)
 		},
 		Fire: func(ctx context.Context, t addon.Trigger, title, body string) error {
-			_, err := issues.CreateTriggeredIssue(ctx, projectentity.TriggeredIssueRequest{
-				UserID: t.UserID, ProjectID: t.TargetID, TriggerID: t.EventID, EventTriggerID: t.ID, Title: title, Description: body,
-			})
-			if errors.Is(err, projectentity.ErrNotFound) {
-				// Its project went, or its owner left the team, since it was
-				// checked: it fires into nothing from now on.
-				return repo.DeleteTrigger(ctx, t.ID)
-			}
-			return err
+			return issue.FireTrigger(ctx, repo, issues, projectmapper.FromTriggerToTriggeredIssueRequestEntity(t, title, body))
 		},
 		Made: func(ctx context.Context, userID, eventID int64) (any, error) {
 			rows, err := issues.ListEventIssues(ctx, userID, eventID)

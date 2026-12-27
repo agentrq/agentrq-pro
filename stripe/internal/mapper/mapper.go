@@ -67,7 +67,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	out := entity.Subscription{
 		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
-		PlanID: m.PlanID, PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
+		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
 		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
@@ -84,7 +84,7 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	return model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
-		PlanID: s.PlanID, PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
+		PlanID: s.PlanID, PlanSince: timeToModel(s.PlanSince), PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
 		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
 		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
 		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
@@ -153,6 +153,9 @@ func NewToModel(ids []int64, status entity.Status, plan int16, at time.Time) []m
 	out := make([]model.Subscription, len(ids))
 	for i, id := range ids {
 		out[i] = model.Subscription{OrganizationID: id, CreatedAt: at, UpdatedAt: at, Status: StatusToModel(status), PlanID: plan}
+		if plan != entity.PlanNone {
+			out[i].PlanSince = &at
+		}
 	}
 	return out
 }

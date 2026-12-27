@@ -6,8 +6,10 @@ package mapper
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -54,6 +56,17 @@ func PlanToEntity(m model.Plan) entity.Plan {
 		Position: m.Position, TrialDays: m.TrialDays, AgentsIncluded: m.AgentsIncluded, AgentsMost: m.AgentsMost,
 		SeatMonth: m.SeatMonth, SeatYear: m.SeatYear, AgentMonth: m.AgentMonth, AgentYear: m.AgentYear, Revision: m.Revision,
 	}
+}
+
+// PlanToLimit is p as the limits see it, for people of an organization that
+// stands as s says.
+func PlanToLimit(p entity.Plan, s entity.Subscription, people int64) limit.Plan {
+	return limit.Plan{ID: p.ID, Agents: p.AgentsIncluded, People: people, Extra: s.ExtraAgents, Since: s.PlanSince, KeepsData: s.UnknownPrice}
+}
+
+// PlanToNamed is p as the limits list it.
+func PlanToNamed(p entity.Plan) limit.NamedPlan {
+	return limit.NamedPlan{ID: p.ID, Name: p.Name, Agents: p.AgentsIncluded}
 }
 
 // PlanCountsToEntity are how many organizations are on each plan, by its id.
@@ -126,9 +139,31 @@ func PlanRequestToEntity(body []byte) (entity.Plan, bool) {
 	}, true
 }
 
+// RevisionToEntity is the revision of a plan that a request names, and whether
+// it names one.
+func RevisionToEntity(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil
+}
+
+// DecideRequestToEntity is whether those that no admin has decided on get
+// Free, and whether the request says so.
+func DecideRequestToEntity(body []byte) (isFree, ok bool) {
+	var v view.DecideRequest
+	if json.Unmarshal(body, &v) != nil || v.Free == nil {
+		return false, false
+	}
+	return *v.Free, true
+}
+
+// DecidedToView are the plans after a decision on so many organizations.
+func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
+	return view.DecideResponse{PlansResponse: PlansToView(p), Decided: decided}
+}
+
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
-	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided}
+	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, UnknownPrice: p.UnknownPrice}
 	for i, plan := range p.Plans {
 		state := stateNames[plan.State]
 		if plan.Kind == entity.PlanGiven {

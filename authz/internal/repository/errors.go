@@ -4,21 +4,22 @@
 
 package repository
 
+import "errors"
+
 type err string
 
 func (e err) Error() string { return string(e) }
 
 const (
-	// ErrNoRelation is an object no organization is known for.
-	ErrNoRelation err = "the object has no organization"
-	// ErrNoObject is an object that is not there, or is nobody's, as a
-	// built-in hook is.
-	ErrNoObject err = "no such object"
+	// ErrNotFound is a row that is not there.
+	ErrNotFound err = "not found"
 	// ErrObjectType is a kind of object this add-on does not know.
 	ErrObjectType err = "no such type of object"
-	// ErrCounts is a CatchUp after which some object has no organization, or
-	// one its owner is not in.
-	ErrCounts err = "not every object has its organization"
-	// ErrFillUnread is a CatchUp that cannot know whether it is the first.
-	ErrFillUnread err = "read whether the objects were ever given their organizations"
 )
+
+// WrittenMeanwhile is whether err is another transaction's doing, which a new
+// one gets past.
+func WrittenMeanwhile(err error) bool {
+	var pg interface{ SQLState() string }
+	return errors.As(err, &pg) && (pg.SQLState() == "40001" || pg.SQLState() == "40P01") // serialization failure, deadlock
+}

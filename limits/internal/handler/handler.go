@@ -22,7 +22,7 @@ import (
 type Params struct {
 	Controller controller.Controller
 	// Preview is how much a value would delete.
-	Preview func(ctx context.Context, kind string, v entity.Value) (entity.Preview, error)
+	Preview func(ctx context.Context, plan int16, kind string, v entity.Value) (entity.Preview, error)
 	// Request is the context a request runs in.
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
@@ -36,6 +36,10 @@ func Routes(p Params) func(r fiber.Router) {
 		r.Put("/defaults/:kind", p.save)
 		r.Delete("/defaults/:kind", p.remove)
 		r.Get("/defaults/:kind/preview", p.preview)
+		r.Get("/plans/:plan", p.plan)
+		r.Put("/plans/:plan", p.savePlan)
+		r.Get("/plans/:plan/impact", p.impact)
+		r.Get("/plans/:plan/:kind/preview", p.preview)
 	}
 }
 
@@ -72,11 +76,61 @@ func (p Params) remove(c fiber.Ctx) error {
 func (p Params) preview(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	out, err := p.Preview(ctx, c.Params("kind"), mapper.ValueToEntity(c.Query("value")))
+	// Without a plan in the path it is the system default's.
+	plan, ok := mapper.PlanToEntity(c.Params("plan"))
+	if !ok && c.Params("plan") != "" {
+		return failed(c, controller.ErrNoPlan)
+	}
+	out, err := p.Preview(ctx, plan, c.Params("kind"), mapper.ValueToEntity(c.Query("value")))
 	if err != nil {
 		return failed(c, err)
 	}
 	return c.JSON(mapper.PreviewToView(out))
+}
+
+// plan answers with one plan's own limits.
+func (p Params) plan(c fiber.Ctx) error {
+	return p.answerPlan(c, func(context.Context, int16) error { return nil })
+}
+
+func (p Params) savePlan(c fiber.Ctx) error {
+	changes, ok := mapper.SaveAllRequestToEntity(c.Body())
+	if !ok {
+		return refused(c, fiber.StatusBadRequest, "The request is not valid JSON.")
+	}
+	return p.answerPlan(c, func(ctx context.Context, plan int16) error { return p.Controller.SavePlan(ctx, plan, changes...) })
+}
+
+func (p Params) answerPlan(c fiber.Ctx, do func(ctx context.Context, plan int16) error) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	plan, ok := mapper.PlanToEntity(c.Params("plan"))
+	if !ok {
+		return failed(c, controller.ErrNoPlan)
+	}
+	if err := do(ctx, plan); err != nil {
+		return failed(c, err)
+	}
+	limits, err := p.Controller.PlanLimits(ctx, plan)
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.PlanLimitsToView(limits))
+}
+
+// impact answers what the numbers in the query, by their kinds, would mean.
+func (p Params) impact(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	plan, ok := mapper.PlanToEntity(c.Params("plan"))
+	if !ok {
+		return failed(c, controller.ErrNoPlan)
+	}
+	out, err := p.Controller.Impact(ctx, plan, mapper.ValuesToEntity(c.Queries()))
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.ImpactToView(out))
 }
 
 // answer does what is asked, and answers the defaults.
@@ -99,9 +153,9 @@ func failed(c fiber.Ctx, err error) error {
 	switch {
 	case errors.As(err, &changed):
 		return c.Status(fiber.StatusConflict).JSON(view.ErrorResponse{Error: view.Error{Message: err.Error(), Code: fiber.StatusConflict}, Conflict: true, Kinds: changed.Kinds})
-	case errors.Is(err, controller.ErrNoKind):
+	case errors.Is(err, controller.ErrNoKind), errors.Is(err, controller.ErrNoPlan):
 		return refused(c, fiber.StatusNotFound, err.Error())
-	case errors.Is(err, controller.ErrValue), errors.Is(err, controller.ErrLeast), errors.Is(err, controller.ErrDefault), errors.Is(err, controller.ErrTwice):
+	case errors.Is(err, controller.ErrValue), errors.Is(err, controller.ErrLeast), errors.Is(err, controller.ErrDefault), errors.Is(err, controller.ErrTwice), errors.Is(err, controller.ErrPlansAgents):
 		return refused(c, fiber.StatusBadRequest, err.Error())
 	}
 	zlog.Error().Err(err).Msg("[limits] an admin's request failed")

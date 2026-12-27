@@ -83,7 +83,7 @@ describe('the Billing tab', () => {
     await open()
     expect(text('billing-offer')[0]).toMatch(/Pro.*For work.*10 active agents per person.*More agents for \$1 a month each.*\$20.*or \$200 per person a year/s)
     expect(text('billing-take')).toEqual(['Try it for 7 days'])
-    expect(one('billing-portal')).toBeUndefined()
+    expect([one('billing-portal'), one('billing-another-card')]).toEqual([undefined, undefined])
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
@@ -171,6 +171,7 @@ describe('the Billing tab', () => {
   it('shows what is paid, and leads to the card and the invoices', async () => {
     await open(active)
     expect(text('billing-line')).toEqual(['Next payment$26.75 on January 27, 2027Tax included.', 'People1 person for $20 a month', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month'])
+    expect(text('billing-another-card')[0]).toContain('choose Change payment method, and save.')
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
   })

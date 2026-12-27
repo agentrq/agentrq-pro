@@ -9,6 +9,7 @@
 package limits
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -29,7 +30,7 @@ var AddOn = addon.AddOn{
 	EnabledEnv: "AGENTRQ_LIMITS_ENABLED",
 	Models:     []any{&model.Limit{}, &model.Job{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      repository.Hooks,
+	Hooks:      hooks,
 	Build:      build,
 	License:    "PolyForm Noncommercial License 1.0.0",
 	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
@@ -40,9 +41,9 @@ var AddOn = addon.AddOn{
 
 func init() {
 	addon.Register(AddOn)
-	limit.Register(repository.Agents)
-	limit.Register(repository.Machines)
-	limit.Register(repository.Data)
+	limit.Register(agents)
+	limit.Register(machines)
+	limit.Register(controller.DataKept)
 }
 
 // authnBuilt is whether the sign-in add-on was built in this start; tests
@@ -56,16 +57,25 @@ var errAuthnOff = fmt.Errorf("limits: the Sign-in add-on does not run, and it ha
 
 func build(h addon.Host) (addon.Parts, error) {
 	limit.Keep(nil)
+	limit.HaveValues(nil)
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
 	repo := repository.New(h.DB)
-	c := controller.New(controller.Params{Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now})
+	planOf := func(ctx context.Context, account int64) (limit.Plan, error) { return limit.PlanOf(h.DB(ctx), account) }
+	plansAway := func(ctx context.Context) (bool, error) { return limit.PlansAway(h.DB(ctx)) }
+	c := controller.New(controller.Params{
+		Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now, Plans: limit.AllPlans, PlanOf: planOf, PlansAway: plansAway, Patience: 5 * time.Second,
+		Count: func(ctx context.Context, key string, account int64) (int64, error) {
+			return limit.Count(h.DB(ctx), key, account)
+		},
+	})
 	data := controller.NewData(controller.DataParams{
-		Repository: repo, Count: h.CountFinishedTasks, Delete: h.DeleteFinishedTasks, NextID: h.NextID, Now: time.Now,
+		Repository: repo, Count: h.CountFinishedTasks, Delete: h.DeleteFinishedTasks, PlanOf: planOf, PlansAway: plansAway, NextID: h.NextID, Now: time.Now,
 		Every: 5 * time.Minute, Pause: 200 * time.Millisecond, Patience: 5 * time.Second, Grace: 5 * time.Second,
 	})
-	limit.Keep(repository.Place)
+	limit.Keep(place)
+	limit.HaveValues(c.Allowed)
 	return addon.Parts{
 		AdminRoutes: handler.Routes(handler.Params{Controller: c, Preview: data.Preview, Request: h.Request}),
 		Start:       data.Start,

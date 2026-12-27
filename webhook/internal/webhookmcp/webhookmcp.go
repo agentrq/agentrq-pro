@@ -34,8 +34,8 @@ type Webhooks interface {
 }
 
 const (
-	defaultDeliveries = 25
-	maxDeliveries     = 100
+	defaultDeliveries = entity.DefaultDeliveryPage
+	maxDeliveries     = entity.MaxDeliveryPage
 )
 
 type (

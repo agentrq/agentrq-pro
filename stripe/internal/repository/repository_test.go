@@ -191,11 +191,17 @@ func TestReadings(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
 		one, two := "cus_1", "cus_2"
+		if any, err := r.HasSubscriptions(ctx); err != nil || any {
+			t.Errorf("before the first: %v, %v", any, err)
+		}
 		must(t, db.Create(&[]model.Subscription{
 			{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
 			{OrganizationID: 2, StripeAccount: "acct_1", CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
 			{OrganizationID: 3, Status: model.StatusFree}, {OrganizationID: 4, Status: model.StatusFree},
 		}).Error)
+		if any, err := r.HasSubscriptions(ctx); err != nil || !any {
+			t.Errorf("with some: %v, %v", any, err)
+		}
 		// One of another account in Stripe is not due here, only counted.
 		if due, err := r.ListDue(ctx, "acct_2", time.Unix(5, 0), 9); err != nil || len(due) != 0 {
 			t.Errorf("due in another account: %+v, %v", due, err)
@@ -258,7 +264,7 @@ func TestReadings(t *testing.T) {
 		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
 		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, now, 77, &now, &now, &now
 		read.NextFrom, read.NextPlanID, read.NextPriceID, read.NextSeats, read.NextExtraAgents = &now, 3, "price_2", 4, 5
-		read.PendingUntil, read.AgentPriceID = &now, "price_a"
+		read.PendingUntil, read.AgentPriceID, read.PlanSince = &now, "price_a", &now
 		older := rows[1]
 		older.Status = model.StatusActive
 		if ok, err := r.SaveReading(ctx, read); err != nil || !ok {
@@ -269,7 +275,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})

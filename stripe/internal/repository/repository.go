@@ -45,6 +45,11 @@ type (
 		// to, or have a checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
+		// CountOfUnknownPrice is how many pay a price that is not known here,
+		// also those that had no plan before.
+		CountOfUnknownPrice(ctx context.Context) (int64, error)
+		// HasSubscriptions is whether there is a row of any organization.
+		HasSubscriptions(ctx context.Context) (bool, error)
 
 		// CreateProducts stores those of rows whose plan and item have none in
 		// their account, and ListProducts are a plan's in account.
@@ -180,6 +185,17 @@ func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err er
 	return n, err
 }
 
+func (r *repository) CountOfUnknownPrice(ctx context.Context) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("unknown_price = ?", true).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) HasSubscriptions(ctx context.Context) (bool, error) {
+	var ids []int64
+	err := r.conn(ctx).Model(&model.Subscription{}).Select("organization_id").Limit(1).Find(&ids).Error
+	return len(ids) > 0, err
+}
+
 func (r *repository) CreateProducts(ctx context.Context, rows []model.Product) error {
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
@@ -258,7 +274,7 @@ func (r *repository) GetByCustomer(ctx context.Context, customerID string) (mode
 func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
 	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
 		UpdateColumns(map[string]any{
-			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "plan_since": s.PlanSince, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,

@@ -47,8 +47,12 @@ const (
 // limit is more servers than one folder is shared by; tests lower it.
 var limit = 1024
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // errLocked is a lock another running server holds.
-var errLocked = errors.New("locked")
+const errLocked err = "locked"
 
 // tryLock locks an open file without waiting, and openFile opens a lock file;
 // tests replace them.

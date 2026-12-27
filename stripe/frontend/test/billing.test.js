@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it } from 'vitest'
-import { changeSays, changeTo, changeable, headline, lines, mostExtra, mostNow, nextSays, notice, subscribed, waitingOf } from '../billing'
+import { changeSays, changeTo, changeable, features, headline, lines, mostExtra, mostNow, nextSays, notice, subscribed, waitingOf } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -48,6 +48,44 @@ describe('where an organization stands', () => {
   })
 })
 
+describe('what a plan allows', () => {
+  const says = (plan, more) => lines({ ...active, plan: { ...pro, ...plan }, ...more }, 0).slice(2)
+  it('says how many agents run of those there may be, and how long finished tasks are kept', () => {
+    expect(says({ limits: { agents: '3', data: '365' } }, { activeAgents: 7 })).toEqual([
+      { label: 'Active agents', value: '7 of 15 active', under: '10 included, 5 extra agents for $5 a month' },
+      { label: 'Finished tasks', value: 'Kept for 365 days' },
+    ])
+  })
+  it("has the server's number of agents where it says none, whatever the people", () => {
+    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { activeAgents: 0, seats: 4 })).toEqual([{ label: 'Active agents', value: '0 of 8 active', under: '3 included, 5 extra agents for $5 a month' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited', data: 'unlimited' } }, { activeAgents: 7 })).toEqual([
+      { label: 'Active agents', value: '7 active', under: 'No limit, and 5 extra agents for $5 a month' }, { label: 'Finished tasks', value: 'Kept with no time limit' },
+    ])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agents', value: 'No limit', under: '5 extra agents for $5 a month' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } }, { activeAgents: 7, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '7 active', under: 'There is no limit.' }])
+  })
+  it('says nothing of a plan that does not count while it is not paid', () => {
+    const b = { ...active, status: 'unpaid', activeAgents: 1, plan: { ...pro, limits: { agents: '3', data: '30' } } }
+    // After the people, as no payment comes by itself.
+    expect(lines(b, 0).slice(1)).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+  })
+  it('keeps the extra agents that are paid for in sight while nothing is limited', () => {
+    expect(says({ agentsIncluded: 0 })).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+    expect(says({ agentsIncluded: 0 }, { extraAgents: 0 })).toEqual([])
+  })
+  it('shows Free without a payment', () => {
+    expect(lines({ status: 'free', plan: { name: 'Free', agentsIncluded: 2, limits: { data: '1' } }, seats: 1, extraAgents: 0, activeAgents: 1 }, 0)).toEqual([
+      { label: 'Active agents', value: '1 of 2 active', under: '' }, { label: 'Finished tasks', value: 'Kept for 1 day' },
+    ])
+  })
+  it.each([
+    [{ limits: { agents: '3', data: '365' } }, ['10 active agents per person', 'More agents for $1 a month each', 'Finished tasks are kept for 365 days']],
+    [{ agentsIncluded: 0, agentMonth: 0, limits: { agents: '1' } }, ['Up to 1 active agent']],
+    [{ agentsIncluded: 0, limits: { agents: 'unlimited' } }, ['As many active agents as you want']],
+    [{ agentsIncluded: 0, agentMonth: 0 }, []],
+  ])('is offered with it: %j', (plan, says) => expect(features({ ...pro, ...plan }, 'month')).toEqual(says))
+})
+
 describe('what is paid', () => {
   it('lists the next payment, the people and the agents', () => {
     expect(lines(active, 2675)).toEqual([
@@ -60,13 +98,14 @@ describe('what is paid', () => {
     expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, 0)).toEqual([
       { label: 'First payment', value: 'On January 27, 2027', under: '' },
       { label: 'People', value: '2 people for $40 a month' },
-      { label: 'Active agents', value: 'Up to 20', under: '20 included' },
+      { label: 'Active agents', value: 'Up to 20', under: '' },
     ])
   })
   it('names no payment that does not come', () => {
     expect(lines({ ...active, endsAt: later }, 0)[0].label).toBe('Next payment')
-    for (const none of [{ endsAt: at }, { status: 'unpaid' }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, 0).map((l) => l.label)).toEqual(['People', 'Active agents'])
-    for (const nothing of [{ status: 'free' }, { plan: null }, { unknownPrice: true }]) expect(lines({ ...active, ...nothing }, 0)).toEqual([])
+    for (const none of [{ endsAt: at }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, 0).map((l) => l.label)).toEqual(['People', 'Active agents'])
+    expect(lines({ ...active, status: 'unpaid' }, 0).map((l) => l.label)).toEqual(['People', 'Extra agents'])
+    for (const nothing of [{ status: 'none' }, { plan: null }, { unknownPrice: true }]) expect(lines({ ...active, ...nothing }, 0)).toEqual([])
   })
 })
 
@@ -84,6 +123,15 @@ describe('a change', () => {
     const grown = { ...active, people: 3, plan: { ...pro, agentsMost: 12 } }
     expect(changeTo(grown, { ...pro, id: 3, agentsMost: 11 }, 'month').extraAgents).toBe(3)
     expect([mostNow(grown), mostNow({ ...grown, people: 1 }), mostNow({ ...grown, seats: 4 })]).toEqual([6, 5, 8])
+  })
+  it('takes no extra agents to a plan without a limit, and sells none there', () => {
+    for (const limits of [{ agents: 'unlimited' }, undefined]) {
+      const free = { ...pro, id: 3, agentsIncluded: 0, limits }
+      expect([mostExtra(free, 'month', 2), changeTo(active, free, 'month').extraAgents]).toEqual([0, 0])
+      // Who has some can give them up.
+      expect([mostNow({ ...active, plan: free }), mostNow({ ...active, plan: free, extraAgents: 0 })]).toEqual([5, 0])
+    }
+    expect(mostExtra({ ...pro, agentsIncluded: 0, limits: { agents: '3' } }, 'month', 1)).toBe(500)
   })
   it('is taken back by what is shown of it', () => {
     expect(waitingOf({ pendingUntil: at })).toEqual({ pendingUntil: at })
