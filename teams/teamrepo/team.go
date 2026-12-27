@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -230,7 +231,7 @@ func Record(tx *gorm.DB, act teammodel.TeamManagementActivity) error {
 
 // CreateTeam stores a team at version 1, its first member and the activity.
 // ErrTeamCapReached when that member is already in maxTeams teams (0 is no
-// cap).
+// cap); an *addon.Refusal when its organization has no place for one more.
 func (r *Repo) CreateTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, maxTeams int64, act teammodel.TeamManagementActivity) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := r.roomForTeam(tx, first.UserID, maxTeams); err != nil {
@@ -241,6 +242,9 @@ func (r *Repo) CreateTeam(ctx context.Context, team teammodel.Team, first teammo
 			return err
 		}
 		if err := tx.Create(&first).Error; err != nil {
+			return err
+		}
+		if err := limit.Take(tx, first.UserID, Teams); err != nil {
 			return err
 		}
 		act.TeamID, act.Action = team.ID, teammodel.TeamActivityTeamCreated
@@ -606,7 +610,8 @@ func (r *Repo) DeclineTeamInvitation(ctx context.Context, teamID, id int64, act 
 // ErrInvitationNotPending when the invitation was accepted, revoked or
 // expired at now, by another accept meanwhile too, or its inviter is no
 // longer in the team. ErrTeamCapReached when the member, not yet in the
-// team, is already in maxTeams teams (0 is no cap).
+// team, is already in maxTeams teams (0 is no cap); an *addon.Refusal when
+// their organization has no place for one more. The invitation stays then.
 func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.TeamMember, now time.Time, maxTeams int64, act teammodel.TeamManagementActivity) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := bumpTeam(tx, m.TeamID, now); err != nil {
@@ -640,8 +645,14 @@ func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.T
 		if err != nil {
 			return err
 		}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&m).Error; err != nil {
-			return err
+		joined := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&m)
+		if joined.Error != nil {
+			return joined.Error
+		}
+		if joined.RowsAffected == 1 { // not in it already
+			if err := limit.Take(tx, m.UserID, Teams); err != nil {
+				return err
+			}
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetEmail = m.TeamID, m.UserID, teammodel.TeamActivityInvitationAccepted, &inv.Email
 		return Record(tx, act)

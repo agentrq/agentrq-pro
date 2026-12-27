@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 )
 
@@ -29,7 +30,7 @@ const (
 // the add-on is off, they may still name root by the id it had
 // (MoveAccountID). Another workspace's rows stay.
 func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "r.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "r.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestResetWorkspaceIDMovesTheAgentsRows(t *testing.T) {
 
 // A reset whose update fails is refused.
 func TestResetWorkspaceIDRefusesAFailedUpdate(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "r.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "r.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

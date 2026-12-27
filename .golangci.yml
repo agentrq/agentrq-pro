@@ -31,6 +31,9 @@ linters:
             - "**/authn/internal/model/**"
             - "**/authz/internal/entity/**"
             - "**/authz/internal/model/**"
+            - "**/limits/internal/entity/**"
+            - "**/limits/internal/model/**"
+            - "**/limits/internal/view/**"
             - "**/projects/internal/projectentity/**"
             - "**/projects/internal/projectview/**"
             - "**/projects/internal/projectmodel/**"
@@ -68,6 +71,7 @@ linters:
           files:
             - "**/authn/internal/handler/**"
             - "**/authz/internal/handler/**"
+            - "**/limits/internal/handler/**"
             - "**/projects/internal/projectapi/**"
             - "**/teams/teamapi/**"
             - "**/webhook/internal/handler/**"
@@ -82,6 +86,10 @@ linters:
             - pkg: github.com/agentrq/agentrq-pro/authz/internal/repository
               desc: "a handler calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/authz/internal/model
+              desc: "a handler works on views and entities"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/repository
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/model
               desc: "a handler works on views and entities"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectrepo
               desc: "a handler calls a controller"
@@ -103,6 +111,7 @@ linters:
           files:
             - "**/authn/internal/controller/**"
             - "**/authz/internal/controller/**"
+            - "**/limits/internal/controller/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -116,6 +125,12 @@ linters:
               desc: "a controller never reaches into the wiring"
             - pkg: github.com/agentrq/agentrq-pro/authz/internal/handler
               desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/limits$
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/view
+              desc: "a controller works on entities"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/handler
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/webhook/internal/view
@@ -155,6 +170,7 @@ linters:
           files:
             - "**/authn/internal/repository/**"
             - "**/authz/internal/repository/**"
+            - "**/limits/internal/repository/**"
             - "**/projects/internal/projectrepo/**"
             - "**/teams/teamrepo/**"
             - "**/webhook/internal/repository/**"
@@ -182,6 +198,16 @@ linters:
               desc: "a repository never calls a handler"
             - pkg: github.com/agentrq/agentrq-pro/authz/internal/mapper
               desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/entity
+              desc: "a repository works on models"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/mapper
+              desc: "a controller maps, before it calls a repository"
+            - pkg: github.com/agentrq/agentrq-pro/limits/internal/view
+              desc: "a repository works on models"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/issue$
               desc: "a repository never calls a controller"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/project$
@@ -215,12 +241,13 @@ linters:
             - pkg: github.com/gofiber/fiber
               desc: "a request is a handler's"
         roots:
-          # authn and authz alone: Teams' api.go queries, and Teams, Projects
+          # authn, authz and limits alone: Teams' api.go queries, and Teams, Projects
           # and Webhooks choose their license key at the top, older than these
           # rules.
           files:
             - "**/authn/*.go"
             - "**/authz/*.go"
+            - "**/limits/*.go"
             - "!$test"
           deny:
             - pkg: database/sql
@@ -241,6 +268,6 @@ linters:
   exclusions:
     rules:
       - linters: [forbidigo]
-        path-except: ^(authn|authz)/[^/]+\.go$
+        path-except: ^(authn|authz|limits)/[^/]+\.go$
       - linters: [forbidigo]
         path: _test\.go

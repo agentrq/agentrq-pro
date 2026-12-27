@@ -191,8 +191,10 @@ async function submit() {
     // A teammate set another key meanwhile: it is read again, and the form
     // keeps what was typed for another try.
     if (fields.issueKey && err.status === 409) {
-      await loadIssueKey(props.teamId).catch(() => {});
-      error.value = 'Someone set the team\'s issue key meanwhile: check it, then create the project again.';
+      const read = await loadIssueKey(props.teamId).then(() => true, () => false);
+      // Still none: it was refused for something else that happened meanwhile.
+      error.value = read && !teamKey.value ? projectProblem(err)
+        : 'Someone set the team\'s issue key meanwhile: check it, then create the project again.';
     } else if (fields.issueKey && /issue key/i.test(err.message)) {
       keyServerError.value = projectProblem(err);
     } else {

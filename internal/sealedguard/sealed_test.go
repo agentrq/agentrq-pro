@@ -27,6 +27,7 @@ import (
 	// Every add-on, as scripts/link.sh builds them into the server.
 	_ "github.com/agentrq/agentrq-pro/authn"
 	_ "github.com/agentrq/agentrq-pro/authz"
+	_ "github.com/agentrq/agentrq-pro/limits"
 	_ "github.com/agentrq/agentrq-pro/projects"
 	_ "github.com/agentrq/agentrq-pro/teams"
 	_ "github.com/agentrq/agentrq-pro/webhook"

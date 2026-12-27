@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -55,7 +56,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "hi@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "license@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}
@@ -94,7 +95,7 @@ func fakeLicense(t *testing.T, until time.Time) {
 // A deleted account's webhooks go with their logs, though the add-on was
 // never built; others' stay.
 func TestADeletedAccountsWebhooksGo(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
+	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

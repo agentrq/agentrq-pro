@@ -1,0 +1,65 @@
+# Limits: notes for maintainers
+
+> Read before changing how a place is taken, the table or the hooks.
+
+- **An add-on asks through `internal/limit`, never through this package**:
+  `limit.Register` from its `init`, `limit.Take` once the thing is saved, in
+  the same transaction. Without Limits `Take` always says yes, so nothing
+  depends on this add-on.
+- **`Take` comes after the save, not before.** It holds the organization's
+  row, then counts with the new one in. Counting first lets two requests
+  through for one last place.
+- **The organization's row is held by a write that changes nothing**
+  (`authn.HoldOrganization`). It works on SQLite too, and for every instance on
+  the database. A lock in memory would not.
+- **A thing that counts for others too holds their organizations as well**
+  (`Take`'s `others`), always in the order of the accounts and after every
+  other lock. Any other order deadlocks.
+- **With REPEATABLE READ as the database's default, who waited for that row is
+  asked to try again** (`limit.ErrMeanwhile`, a 409): Postgres ends their
+  transaction, and it is the server's, so it cannot be started over here.
+- **Everything is counted by the account that owns it**, the one whose
+  Personal organization it is. Do not count by the members: a member's own
+  things are in their own organization.
+- **An agent that is `away` is not counted, and comes back without a hook.**
+  It waits to be started again, or its machine has been silent for half an
+  hour. No page shows such an agent and nobody can stop it, and it stays for 7 days:
+  counted, it locks out a person whose laptop is asleep. The price is that an
+  organization is over its limit once that machine is back.
+- **The limits are read from the table each time**, never kept in memory: an
+  admin's change counts at once on every instance.
+- **Only rows with `plan` 0 are read and written here.** A later release may
+  write others: they must stay as they are, and limit nothing here.
+- **`value` below 0 is no number.** -1 is unlimited and -2 the system default;
+  any other is a later release's, and is taken for unlimited.
+- **One Save is one request and one transaction**, each change with the value
+  it was made over (`was`): where that is another by now, nothing is written.
+  Saved one by one, or without `was`, an admin overwrites another unseen.
+- **A change to what is there already is not refused**, whatever its `was`: a
+  save whose answer was lost is sent again.
+- **A reload after a refusal keeps a typed field's old `was`.** Given the new
+  one, the next Save would overwrite a change the admin never saw.
+- **A kind's words, category and order are the server's** (`limit.Kind`), so a
+  new kind needs no change to the page. Register one only once it is enforced:
+  the page shows every kind there is.
+- **The hooks run while the add-on is off.** `build` sets the keeper, so they
+  give every place then.
+- **`model.Session` and `model.Machine` are the server's tables.** The tests
+  run on the server's own migration, so a renamed column fails there.
+- **A number of days is looked at only once it is a day old**, by the row's
+  `updated_at`: what it deletes cannot be brought back, and a typed 3 for 365
+  can be corrected until then. A changed number waits for a day again.
+- **A number no server looked at for a day counts as set now**: the add-on
+  was off, the servers were down or the clock moved on, and nobody could see or
+  change it on the way. Saving what is there already is no change, or a script
+  that saves daily would keep it from ever deleting.
+- **A server that stops waits for the few tasks it is deleting, not for a
+  step.** Not one by one: the server lists the tasks anew each time, which on
+  Postgres reads the whole table.
+- **The job is a row in `addon_limits_jobs`, given to one run at a time** by a
+  conditional update. A run that says nothing for 10 minutes loses it. Two at
+  once would do no harm: a task is deleted once.
+- **The number is read again before every step**, so that an admin can stop it.
+- **What counts as finished and untouched is the server's to say**
+  (`Host.CountFinishedTasks`, `DeleteFinishedTasks`), and so is the audit line
+  of each task. Never delete a task's rows from here.

@@ -62,7 +62,7 @@ var AddOn = addon.AddOn{
 	License:    "PolyForm Noncommercial License 1.0.0",
 	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
 	// Whom to ask for a commercial license.
-	LicenseEmail:   "hi@agentrq.com",
+	LicenseEmail:   "license@agentrq.com",
 	LicenseSubject: "Commercial License for Webhooks Add-on",
 }
 
@@ -141,7 +141,7 @@ func licensed(h addon.Host, own string) error {
 		zlog.Warn().Err(err).Strs("accepted", names).
 			Msg("[webhook] off: the license key names another server; a key must name one of the names this server's own license accepts")
 	}
-	return fmt.Errorf("webhook: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
+	return fmt.Errorf("webhook: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
 }
 
 // keysFor are the keys an add-on tries, its own and then the server's, each

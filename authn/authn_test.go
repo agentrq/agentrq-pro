@@ -25,7 +25,7 @@ func TestItRegisters(t *testing.T) {
 		t.Fatal("the authn add-on is not registered")
 	}
 	a := addon.Registered()[i]
-	if a.Block != "authn" || !a.SignsIn || a.EnabledEnv != "AGENTRQ_AUTHN_ENABLED" || a.License != "PolyForm Noncommercial License 1.0.0" || a.LicenseURL == "" || a.LicenseEmail != "hi@agentrq.com" || a.LicenseSubject == "" {
+	if a.Block != "authn" || !a.SignsIn || a.EnabledEnv != "AGENTRQ_AUTHN_ENABLED" || a.License != "PolyForm Noncommercial License 1.0.0" || a.LicenseURL == "" || a.LicenseEmail != "license@agentrq.com" || a.LicenseSubject == "" {
 		t.Errorf("registered as %+v", a)
 	}
 	var def map[string]any
@@ -154,7 +154,7 @@ func TestNotLicensed(t *testing.T) {
 	log := logtest.Of(t, "[authn]")
 	fakeCover(t, map[string]license.License{})
 	_, err := licensed(licenseHost("another-servers-key", yamlConfig{"authn": providersYAML}))
-	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email hi@agentrq.com") {
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") {
 		t.Errorf("err = %v", err)
 	}
 	if got := log.Next(); !strings.Contains(got, `"accepted":["agentrq.example"]`) || strings.Contains(got+err.Error(), "another-servers-key") {

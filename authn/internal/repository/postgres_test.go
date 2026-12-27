@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -31,7 +32,7 @@ func (saysPostgres) Name() string { return "postgres" }
 // database, and SQLite refuse the queries.
 func openSaysPostgres(t *testing.T, answer func(asked string, vars []any) error) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(saysPostgres{sqlite.Open(filepath.Join(t.TempDir(), "x.db"))}, &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(saysPostgres{sqlite.Open(filepath.Join(t.TempDir(), "x.db"))}, &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}

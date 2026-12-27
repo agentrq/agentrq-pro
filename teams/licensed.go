@@ -75,7 +75,7 @@ func licensed(h addon.Host, own string) error {
 		zlog.Warn().Err(err).Strs("accepted", h.LicenseNames).
 			Msg("[teams] off: the license key names another server; a key must name one of the names this server's own license accepts")
 	}
-	return fmt.Errorf("teams: %w; for a license, email hi@agentrq.com: %w", err, addon.ErrNotLicensed)
+	return fmt.Errorf("teams: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
 }
 
 // keysFor are the keys to try, in order, each once: one key from Contextual,

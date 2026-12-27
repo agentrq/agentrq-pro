@@ -11,12 +11,14 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 )
 
 // Every table is the add-on's own, addon_projects_<table>, as AgentRQ
 // registers it, and migrates.
 func TestModels(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{Logger: logger.Discard})
+	db, err := columnstest.Open(sqlite.Open("file::memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
