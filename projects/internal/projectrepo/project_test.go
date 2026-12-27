@@ -301,37 +301,37 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 		ctx := context.Background()
 		open := newProject(t, r, "Open", projectmodel.ProjectStatusOngoing)
 		done := newProject(t, r, "Done", projectmodel.ProjectStatusCompleted)
-		p, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 1), map[string]any{"name": "Opened", "lead_user_id": pjBob}, 1)
+		p, err := updateProject(ctx, r, projectChange(open.ID, 0, 1), map[string]any{"name": "Opened", "lead_user_id": pjBob}, 1)
 		if err != nil || p.Version != 2 || p.Name != "Opened" || p.LeadUserID != pjBob || !p.UpdatedAt.Equal(teamT0.Add(time.Minute)) {
 			t.Fatalf("UpdateProject = %+v, %v", p, err)
 		}
 		var vc *coredb.TeamVersionConflict
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 1), map[string]any{"name": "x"}, 1); !errors.As(err, &vc) || vc.Current != 2 || vc.Of != "project" {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 1), map[string]any{"name": "x"}, 1); !errors.As(err, &vc) || vc.Current != 2 || vc.Of != "project" {
 			t.Errorf("a stale update returned %v, want a project conflict at 2", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(999, 0, 1), map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := updateProject(ctx, r, projectChange(999, 0, 1), map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("updating a project that is not there returned %v", err)
 		}
 		stranger := projectChange(open.ID, 0, 2)
 		stranger.UserID = pjCarol
-		if _, err := r.UpdateProject(ctx, stranger, map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := updateProject(ctx, r, stranger, map[string]any{"name": "x"}, 1); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger's update returned %v", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 2), map[string]any{"lead_user_id": pjCarol}, 1); !errors.Is(err, ErrLeadNotMember) {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 2), map[string]any{"lead_user_id": pjCarol}, 1); !errors.Is(err, ErrLeadNotMember) {
 			t.Errorf("a lead from outside returned %v, want ErrLeadNotMember", err)
 		}
 		// Reopening the done one would make two active, past the cap of 1;
 		// a status change of the active one is not reopening.
-		if _, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 1); !capReached(err, CapActiveProjects, 1) {
+		if _, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 1); !capReached(err, CapActiveProjects, 1) {
 			t.Errorf("reopening past the cap returned %v", err)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(open.ID, 0, 2), map[string]any{"status": projectmodel.ProjectStatusBlocked, "lead_user_id": int64(0)}, 1); err != nil {
+		if _, err := updateProject(ctx, r, projectChange(open.ID, 0, 2), map[string]any{"status": projectmodel.ProjectStatusBlocked, "lead_user_id": int64(0)}, 1); err != nil {
 			t.Errorf("moving an active project between active statuses returned %v", err)
 		}
 		if p, _ := r.GetProject(ctx, pjAlice, 1, open.ID); p.LeadUserID != 0 {
 			t.Errorf("the lead was not cleared: %+v", p)
 		}
-		if _, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 0); err != nil {
+		if _, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 0); err != nil {
 			t.Errorf("reopening with no active cap returned %v", err)
 		}
 
@@ -597,7 +597,7 @@ func projectWithParts(t *testing.T, r testRepo) ProjectRow {
 	t.Helper()
 	ctx := context.Background()
 	p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
-	p, err := r.UpdateProject(ctx, projectChange(p.ID, 0, 1), map[string]any{"lead_user_id": pjBob}, 0)
+	p, err := updateProject(ctx, r, projectChange(p.ID, 0, 1), map[string]any{"lead_user_id": pjBob}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -884,7 +884,7 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 			{"addon_projects_projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusArchived), create(3, 0), CapProjects, 3},
 			{"active projects", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), create(9, 2), CapActiveProjects, 2},
 			{"active projects, reopening", "addon_teams_teams", 1, project(projectmodel.ProjectStatusOngoing), func() error {
-				_, err := r.UpdateProject(ctx, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 3)
+				_, err := updateProject(ctx, r, projectChange(done.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing}, 3)
 				return err
 			}, CapActiveProjects, 3},
 			{"milestones", "addon_projects_projects", p.ID, &projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, func() error {
@@ -1016,7 +1016,7 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 				return err
 			},
 			"their project changed": func() error {
-				_, err := r.UpdateProject(ctx, projectChange(ops.ID, 0, 1), map[string]any{"name": "mine"}, 0)
+				_, err := updateProject(ctx, r, projectChange(ops.ID, 0, 1), map[string]any{"name": "mine"}, 0)
 				return err
 			},
 			"their project deleted": func() error { return r.DeleteProject(ctx, projectChange(ops.ID, 0, 1)) },
@@ -1215,12 +1215,12 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		"reopen": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			o := newProject(t, r, "Other", projectmodel.ProjectStatusCompleted)
 			arm()
-			_, err := r.UpdateProject(ctx, projectChange(o.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": pjBob}, 9)
+			_, err := updateProject(ctx, r, projectChange(o.ID, 0, 1), map[string]any{"status": projectmodel.ProjectStatusOngoing, "lead_user_id": pjBob}, 9)
 			return err
 		},
 		"update a stale version": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			_, err := r.UpdateProject(ctx, projectChange(p.ID, 0, 1), map[string]any{"name": "x"}, 0)
+			_, err := updateProject(ctx, r, projectChange(p.ID, 0, 1), map[string]any{"name": "x"}, 0)
 			if isConflict(err, p.Version) {
 				return nil
 			}
@@ -1579,4 +1579,55 @@ func addLink(ctx context.Context, r Repository, l projectmodel.ProjectLink, max 
 		return ProjectLinkRow{}, false, err
 	}
 	return out, shared, nil
+}
+
+// updateProject writes a project as the project controller does: a member,
+// under the team's lock when it reopens or names a lead, counted against
+// maxActive (0 is no cap), with a place taken for one leaving the archive.
+func updateProject(ctx context.Context, r Repository, ch ProjectChange, columns map[string]any, maxActive int64) (out ProjectRow, err error) {
+	status, setsStatus := columns["status"].(projectmodel.ProjectStatus)
+	reopens := setsStatus && activeProject(status)
+	lead, setsLead := columns["lead_user_id"].(int64)
+	err = r.Transaction(ctx, func(tx Repository) error {
+		if reopens || setsLead && lead != 0 {
+			if err := tx.LockTeam(ctx, ch.TeamID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.GetTeamMember(ctx, ch.TeamID, ch.UserID); err != nil {
+			return err
+		}
+		cur, err := tx.GetTeamProject(ctx, ch.TeamID, ch.ProjectID)
+		if err != nil {
+			return err
+		}
+		if maxActive > 0 && reopens && !activeProject(cur.Status) {
+			n, err := tx.CountProjects(ctx, ch.TeamID, projectmodel.ActiveProjectStatuses)
+			if err != nil {
+				return err
+			}
+			if n >= maxActive {
+				return &ProjectCapReached{Cap: CapActiveProjects, Limit: maxActive}
+			}
+		}
+		if lead != 0 {
+			if _, err := tx.GetTeamMember(ctx, ch.TeamID, lead); err != nil {
+				if errors.Is(err, coredb.ErrNotFound) {
+					return ErrLeadNotMember
+				}
+				return err
+			}
+		}
+		if err := tx.WriteProject(ctx, ch, columns); err != nil {
+			return err
+		}
+		if archived := projectmodel.ProjectStatusArchived; setsStatus && status != archived && cur.Status == archived {
+			if err := tx.TakeProjectPlace(ctx, ch.UserID, ch.TeamID); err != nil {
+				return err
+			}
+		}
+		out, err = tx.GetProjectRow(ctx, ch.ProjectID)
+		return err
+	})
+	return out, err
 }
