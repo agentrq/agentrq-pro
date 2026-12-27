@@ -13,106 +13,11 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // teamSync is a git sync of the team workspace tw, set by user.
 func teamSync(id, teamID, tw, user int64, repo string) teammodel.TeamWorkspaceGitSync {
 	return teammodel.TeamWorkspaceGitSync{ID: id, CreatedAt: teamT0, UpdatedAt: teamT0, TeamID: teamID, TeamWorkspaceID: tw, UserID: user, Provider: "github", Repo: repo, Branch: "agentrq"}
-}
-
-// Any member sets, reads and stops a team workspace's sync, from the team's
-// version, and each change is in the team's log; nobody outside reaches it.
-func TestATeamWorkspacesGitSync(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-		seedTeamSkills(t, db)
-		ctx := context.Background()
-
-		if row, err := r.GetTeamWorkspaceGitSync(ctx, tsBob, 1, tsBackend); err != nil || row != nil {
-			t.Fatalf("backend before a sync reads %+v (%v), want none", row, err)
-		}
-		if _, err := r.GetTeamWorkspaceGitSync(ctx, tsCarol, 1, tsBackend); !errors.Is(err, addon.ErrNotFound) {
-			t.Errorf("Carol, in another team, reads backend's sync: %v", err)
-		}
-
-		a := act()
-		next, err := r.SaveTeamWorkspaceGitSync(ctx, teamSync(1, 1, tsBackend, tsAlice, "acme/skills"), 1, a)
-		if err != nil || next != 2 {
-			t.Fatalf("Alice saving backend's sync answered %d (%v)", next, err)
-		}
-		var logged teammodel.TeamManagementActivity
-		db.Where("id = ?", a.ID).First(&logged)
-		if logged.Action != teammodel.TeamActivityTeamWorkspaceGitSync || logged.ActorUserID != tsAlice ||
-			logged.Details != `{"branch":"agentrq","name":"backend","provider":"github","repo":"acme/skills"}` {
-			t.Errorf("the change was recorded as %+v", logged)
-		}
-		if _, err := r.SaveTeamWorkspaceGitSync(ctx, teamSync(2, 1, tsBackend, tsBob, "bob/skills"), 1, act()); !isConflict(err, 2) {
-			t.Errorf("a save from a replaced version answered %v", err)
-		}
-
-		// A push's record, then Bob's save replaces the target and forgets it.
-		row, _ := r.GetTeamWorkspaceGitSync(ctx, tsBob, 1, tsBackend)
-		row.Digest, row.LastCommit, row.LastError = "d1", "c1", "boom"
-		if err := r.RecordTeamWorkspaceGitSync(ctx, *row); err != nil {
-			t.Fatal(err)
-		}
-		if got, _ := r.GetTeamWorkspaceGitSync(ctx, tsAlice, 1, tsBackend); got.Digest != "d1" || got.LastCommit != "c1" || got.LastError != "boom" {
-			t.Errorf("the push was recorded as %+v", got)
-		}
-		if next, err = r.SaveTeamWorkspaceGitSync(ctx, teamSync(3, 1, tsBackend, tsBob, "bob/skills"), 2, act()); err != nil || next != 3 {
-			t.Fatalf("Bob's save answered %d (%v)", next, err)
-		}
-		got, _ := r.GetTeamWorkspaceGitSync(ctx, tsAlice, 1, tsBackend)
-		if got.UserID != tsBob || got.Repo != "bob/skills" || got.Digest != "" || got.LastError != "" || got.LastCommit != "" {
-			t.Errorf("after Bob's save backend's sync is %+v", got)
-		}
-		if n := countTeamRows(db, &teammodel.TeamWorkspaceGitSync{}, "team_workspace_id = ?", tsBackend); n != 1 {
-			t.Errorf("backend has %d syncs, want one", n)
-		}
-
-		for what, c := range map[string]struct{ user, team, tw int64 }{
-			"Carol, in another team":                {tsCarol, 1, tsBackend},
-			"another team's workspace through mine": {tsAlice, 1, tsInfra},
-		} {
-			if _, err := r.SaveTeamWorkspaceGitSync(ctx, teamSync(9, c.team, c.tw, c.user, "x/y"), 3, act()); !errors.Is(err, addon.ErrNotFound) {
-				t.Errorf("%s saving answered %v, want not found", what, err)
-			}
-			if _, err := r.DeleteTeamWorkspaceGitSync(ctx, c.user, c.team, c.tw, 3, act()); !errors.Is(err, addon.ErrNotFound) {
-				t.Errorf("%s stopping answered %v, want not found", what, err)
-			}
-		}
-
-		// The syncs a change reaches are those of the changer's teams.
-		if _, err := r.SaveTeamWorkspaceGitSync(ctx, teamSync(4, 2, tsInfra, tsCarol, "ops/skills"), 1, act()); err != nil {
-			t.Fatal(err)
-		}
-		for who, want := range map[int64]string{tsAlice: "[bob/skills]", tsCarol: "[ops/skills]", 99: "[]"} {
-			rows, err := r.ListTeamWorkspaceGitSyncs(ctx, who)
-			repos := []string{}
-			for _, s := range rows {
-				repos = append(repos, s.Repo)
-			}
-			if err != nil || fmt.Sprint(repos) != want {
-				t.Errorf("%d's change reaches %v (%v), want %s", who, repos, err, want)
-			}
-		}
-
-		if _, err := r.DeleteTeamWorkspaceGitSync(ctx, tsAlice, 1, tsBackend, 2, act()); !isConflict(err, 3) {
-			t.Errorf("a stop from a replaced version answered %v", err)
-		}
-		a = act()
-		if next, err = r.DeleteTeamWorkspaceGitSync(ctx, tsAlice, 1, tsBackend, 3, a); err != nil || next != 4 {
-			t.Fatalf("Alice stopping backend's sync answered %d (%v)", next, err)
-		}
-		var stopped teammodel.TeamManagementActivity
-		db.Where("id = ?", a.ID).First(&stopped)
-		if stopped.Action != teammodel.TeamActivityTeamWorkspaceGitSync || stopped.Details != `{"branch":"","name":"backend","provider":"","repo":""}` {
-			t.Errorf("the stop was recorded as %+v", stopped)
-		}
-		if _, err := r.DeleteTeamWorkspaceGitSync(ctx, tsAlice, 1, tsBackend, 4, act()); !errors.Is(err, addon.ErrNotFound) || teamVersion(db, 1) != 4 {
-			t.Errorf("stopping a stopped sync answered %v at version %d, want not found at 4", err, teamVersion(db, 1))
-		}
-	})
 }
 
 // A restart tries again each account whose last push failed, a team
@@ -146,61 +51,63 @@ func TestFailedGitSyncAccountsIncludeTeamWorkspaces(t *testing.T) {
 	})
 }
 
-// Each statement failing fails the read or change, and a failed change
-// leaves the team's version, the sync and the log as they were.
-func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
-	for _, c := range []struct{ kind, table string }{
-		{"create", "addon_teams_workspace_git_syncs"}, {"create", "addon_teams_management_activities"},
-	} {
-		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-			seedTeamSkills(t, db)
-			failTeamStatement(t, db, c.kind, c.table, 0)
-			if _, err := r.SaveTeamWorkspaceGitSync(context.Background(), teamSync(1, 1, tsBackend, tsAlice, "acme/skills"), 1, act()); !errors.Is(err, errTeamDB) {
-				t.Errorf("%s %s failing a save answered %v", c.kind, c.table, err)
+// The store's own reads and writes: a team workspace has one sync at most,
+// none reads as nil, and a transaction keeps all of its writes or none.
+func TestTheGitSyncStore(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedTeamSkills(t, db)
+		ctx := context.Background()
+		if row, err := r.GetGitSync(ctx, tsBackend); err != nil || row != nil {
+			t.Fatalf("none yet: %+v (%v)", row, err)
+		}
+		if found, err := r.DeleteGitSync(ctx, tsBackend); err != nil || found {
+			t.Errorf("removing none: %v (%v)", found, err)
+		}
+		boom := errors.New("boom")
+		if err := r.Transaction(ctx, func(tx Repository) error {
+			if next, err := tx.ChangeTeam(ctx, 1, tsAlice, 1, teamT0); err != nil || next != 2 {
+				t.Errorf("moved to %d (%v)", next, err)
 			}
-			if teamVersion(db, 1) != 1 || countTeamRows(db, &teammodel.TeamWorkspaceGitSync{}, "1 = 1") != 0 {
-				t.Errorf("a failed save left version %d and a sync", teamVersion(db, 1))
+			if err := tx.SaveGitSync(ctx, teamSync(1, 1, tsBackend, tsAlice, "acme/skills")); err != nil {
+				t.Error(err)
 			}
-		})
-	}
-	for _, c := range []struct{ kind, table string }{
-		{"delete", "addon_teams_workspace_git_syncs"}, {"create", "addon_teams_management_activities"},
-	} {
-		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-			seedTeamSkills(t, db)
-			db.Create(&teammodel.TeamWorkspaceGitSync{ID: 1, TeamID: 1, TeamWorkspaceID: tsBackend, UserID: tsAlice})
-			failTeamStatement(t, db, c.kind, c.table, 0)
-			if _, err := r.DeleteTeamWorkspaceGitSync(context.Background(), tsAlice, 1, tsBackend, 1, act()); !errors.Is(err, errTeamDB) {
-				t.Errorf("%s %s failing a stop answered %v", c.kind, c.table, err)
+			if err := tx.Record(ctx, act()); err != nil {
+				t.Error(err)
 			}
-			if teamVersion(db, 1) != 1 || countTeamRows(db, &teammodel.TeamWorkspaceGitSync{}, "1 = 1") != 1 {
-				t.Errorf("a failed stop left version %d, or took the sync", teamVersion(db, 1))
+			return boom
+		}); !errors.Is(err, boom) || teamVersion(db, 1) != 1 || countTeamRows(db, &teammodel.TeamWorkspaceGitSync{}, "1 = 1") != 0 {
+			t.Errorf("a failed transaction: %v, version %d", err, teamVersion(db, 1))
+		}
+		for _, repo := range []string{"acme/skills", "acme/other"} {
+			if err := r.SaveGitSync(ctx, teamSync(2, 1, tsBackend, tsAlice, repo)); err != nil {
+				t.Fatal(err)
 			}
-		})
-	}
-	for _, c := range []struct {
-		table string
-		read  func(r *Repo) error
-	}{
-		{"addon_teams_workspace_git_syncs", func(r *Repo) error {
-			_, err := r.GetTeamWorkspaceGitSync(context.Background(), tsAlice, 1, tsBackend)
-			return err
-		}},
-		{"addon_teams_workspace_git_syncs", func(r *Repo) error {
-			_, err := r.ListFailedTeamGitSyncAccounts(context.Background())
-			return err
-		}},
-		{"addon_teams_workspace_git_syncs", func(r *Repo) error {
-			_, err := r.HasFailedTeamGitSync(context.Background(), tsAlice)
-			return err
-		}},
-	} {
-		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
-			seedTeamSkills(t, db)
-			failTeamStatement(t, db, "query", c.table, 0)
-			if err := c.read(r); !errors.Is(err, errTeamDB) {
-				t.Errorf("a %s query failing answered %v", c.table, err)
-			}
-		})
-	}
+		}
+		if row, err := r.GetGitSync(ctx, tsBackend); err != nil || row == nil || row.Repo != "acme/other" {
+			t.Fatalf("saved twice: %+v (%v)", row, err)
+		}
+		if found, err := r.DeleteGitSync(ctx, tsBackend); err != nil || !found {
+			t.Errorf("removing it: %v (%v)", found, err)
+		}
+		// A change reaches the syncs of the changer's teams; a push's outcome
+		// is stored on its sync.
+		row := teamSync(3, 1, tsBackend, tsAlice, "acme/skills")
+		if err := r.SaveGitSync(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		row.Digest, row.LastError = "d1", "boom"
+		if err := r.RecordTeamWorkspaceGitSync(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := r.ListTeamWorkspaceGitSyncs(ctx, tsBob); err != nil || len(rows) != 1 || rows[0].Digest != "d1" || rows[0].LastError != "boom" {
+			t.Errorf("Bob's team's syncs: %+v (%v)", rows, err)
+		}
+		failTeamStatement(t, db, "query", "addon_teams_workspace_git_syncs", 0)
+		if _, err := r.GetGitSync(ctx, tsBackend); !errors.Is(err, errTeamDB) {
+			t.Errorf("a failed read: %v", err)
+		}
+		if _, err := r.HasFailedTeamGitSync(ctx, tsAlice); !errors.Is(err, errTeamDB) {
+			t.Errorf("a failed check: %v", err)
+		}
+	})
 }

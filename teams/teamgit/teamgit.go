@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammapper"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -37,9 +38,11 @@ type Controller interface {
 
 // Store is what a team workspace's git sync reads and changes: teamrepo's.
 type Store interface {
-	GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID int64) (*teammodel.TeamWorkspaceGitSync, error)
-	SaveTeamWorkspaceGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync, version int64, act teammodel.TeamManagementActivity) (int64, error)
-	DeleteTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID, version int64, act teammodel.TeamManagementActivity) (int64, error)
+	Transaction(ctx context.Context, fn func(teamrepo.Repository) error) error
+	// GetTeamWorkspace is addon.ErrNotFound unless the user is in the team
+	// and the team workspace is the team's.
+	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error)
+	GetGitSync(ctx context.Context, teamWorkspaceID int64) (*teammodel.TeamWorkspaceGitSync, error)
 }
 
 // Params is what the controller is made of; the functions are the
@@ -59,13 +62,16 @@ type controller struct{ p Params }
 func New(p Params) Controller { return &controller{p: p} }
 
 func (c *controller) GetTeamGitSync(ctx context.Context, req teamentity.TeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
-	row, err := c.p.Store.GetTeamWorkspaceGitSync(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID)
+	if _, err := c.p.Store.GetTeamWorkspace(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID); err != nil {
+		return nil, err
+	}
+	row, err := c.p.Store.GetGitSync(ctx, req.TeamWorkspaceID)
 	if err != nil {
 		return nil, err
 	}
 	out := &teamentity.TeamGitSync{}
 	if row != nil {
-		out = syncOf(*row)
+		out = teammapper.FromTeamGitSyncModelToEntity(*row)
 	}
 	// A member pushes with their own connection, so the list is theirs.
 	if req.Repositories {
@@ -80,11 +86,23 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 		return nil, err
 	}
 	now := time.Now()
-	row := teammodel.TeamWorkspaceGitSync{
-		ID: c.p.NextID(), CreatedAt: now, UpdatedAt: now, TeamID: req.TeamID, TeamWorkspaceID: req.TeamWorkspaceID,
-		UserID: req.UserID, Provider: req.Provider, Repo: repo, Branch: branch,
-	}
-	next, err := c.p.Store.SaveTeamWorkspaceGitSync(ctx, row, req.Version, teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: now})
+	row := teammapper.FromSaveTeamGitSyncEntityToModel(req, c.p.NextID(), repo, branch, now)
+	act := teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: now}
+	var next int64
+	err = c.p.Store.Transaction(ctx, func(tx teamrepo.Repository) error {
+		var err error
+		if next, err = tx.ChangeTeam(ctx, row.TeamID, row.UserID, req.Version, now); err != nil {
+			return err
+		}
+		tw, err := tx.GetTeamWorkspace(ctx, row.UserID, row.TeamID, row.TeamWorkspaceID)
+		if err != nil {
+			return err
+		}
+		if err := tx.SaveGitSync(ctx, row); err != nil {
+			return err
+		}
+		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(act, row.TeamID, row.UserID, tw.Name, row.Provider, row.Repo, row.Branch))
+	})
 	if err != nil {
 		return nil, changeErr(err)
 	}
@@ -92,27 +110,38 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Str("provider", row.Provider).Msg("team git sync set")
 	c.p.Count(ctx, addon.Count{Action: teamentity.CountTeamGitSyncSave, UserID: req.UserID, Actor: "human"})
 	c.p.GitSyncChanged(ctx, req.UserID)
-	out := syncOf(row)
+	out := teammapper.FromTeamGitSyncModelToEntity(row)
 	out.Version = next
 	return out, nil
 }
 
 func (c *controller) DeleteTeamGitSync(ctx context.Context, req teamentity.TeamGitSyncRequest) (int64, error) {
-	next, err := c.p.Store.DeleteTeamWorkspaceGitSync(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID, req.Version,
-		teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: time.Now()})
+	act := teammodel.TeamManagementActivity{ID: c.p.NextID(), CreatedAt: time.Now()}
+	var next int64
+	err := c.p.Store.Transaction(ctx, func(tx teamrepo.Repository) error {
+		var err error
+		if next, err = tx.ChangeTeam(ctx, req.TeamID, req.UserID, req.Version, act.CreatedAt); err != nil {
+			return err
+		}
+		tw, err := tx.GetTeamWorkspace(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID)
+		if err != nil {
+			return err
+		}
+		found, err := tx.DeleteGitSync(ctx, req.TeamWorkspaceID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return addon.ErrNotFound
+		}
+		return tx.Record(ctx, teammapper.ToTeamGitSyncActivityModel(act, req.TeamID, req.UserID, tw.Name, "", "", ""))
+	})
 	if err != nil {
 		return next, changeErr(err)
 	}
 	auditedFor(ctx, teamentity.AuditTeamWorkspaceGitSyncDelete, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
 		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Msg("team git sync removed")
 	return next, nil
-}
-
-func syncOf(t teammodel.TeamWorkspaceGitSync) *teamentity.TeamGitSync {
-	return &teamentity.TeamGitSync{
-		Enabled: true, Provider: t.Provider, Repo: t.Repo, Branch: t.Branch,
-		LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
-	}
 }
 
 // changeErr is a change refused on the team's version answered as the team

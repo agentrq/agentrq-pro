@@ -124,6 +124,7 @@ linters:
             - "**/authz/internal/controller/**"
             - "**/limits/internal/controller/**"
             - "**/teams/internal/upkeep/**"
+            - "**/teams/teamgit/**"
             - "**/webhook/internal/controller/**"
             - "!$test"
           deny:
@@ -234,7 +235,6 @@ linters:
             - "**/projects/internal/project/**"
             - "**/projects/internal/projectlive/**"
             - "**/teams/team/**"
-            - "**/teams/teamgit/**"
             - "**/teams/teamskill/**"
             - "**/teams/teamview/**"
             - "!$test"
