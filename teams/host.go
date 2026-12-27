@@ -7,14 +7,10 @@ package teams
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"slices"
 
-	"github.com/mustafaturan/monoflake"
-
-	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teamgit"
 	"github.com/agentrq/agentrq-pro/teams/teamlive"
+	"github.com/agentrq/agentrq-pro/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -78,75 +74,23 @@ type nextID func() int64
 
 func (f nextID) NextID() int64 { return f() }
 
-// constError is an error that is a constant.
-type constError string
-
-func (e constError) Error() string { return string(e) }
-
 // errInvalidRequest refuses a workspace request that names no account or no
 // workspace.
-const errInvalidRequest constError = "invalid request"
+const errInvalidRequest = teamskill.ErrInvalidRequest
 
-// skillOwner resolves a workspace request for its team skills, as the
-// server's own skill routes resolve one: the account, by the check the
-// server's routes make, and the workspace whose skills it uses, its parent
-// for a fork. A workspace the caller does not own is addon.ErrNotFound, not
-// a refusal: answering otherwise would tell them it is there.
+// skillOwner is teamskill.Owner over the server's reads.
 func skillOwner(h addon.Host) func(ctx context.Context, workspaceID int64, userID string) (int64, int64, error) {
-	return func(ctx context.Context, workspaceID int64, userID string) (int64, int64, error) {
-		uid := monoflake.IDFromBase62(userID).Int64()
-		if uid == 0 || workspaceID == 0 {
-			return 0, 0, errInvalidRequest
-		}
-		if err := h.CanOpenWorkspace(ctx, userID, workspaceID); err != nil {
-			if errors.Is(err, addon.ErrNotFound) {
-				return 0, 0, addon.ErrNotFound
-			}
-			return 0, 0, fmt.Errorf("check workspace access: %w", err)
-		}
-		w, err := h.Workspace(ctx, workspaceID)
-		if err != nil {
-			return 0, 0, fmt.Errorf("resolve workspace: %w", err)
-		}
-		if w.UserID != uid {
-			return 0, 0, fmt.Errorf("resolve workspace: %w", addon.ErrNotFound)
-		}
-		if w.ForkOfID != 0 {
-			return uid, w.ForkOfID, nil
-		}
-		return uid, w.ID, nil
-	}
+	return teamskill.Owner(h.CanOpenWorkspace, h.Workspace)
 }
 
-// mcpOrigin is the Caller origin of a change an agent makes over MCP.
-const mcpOrigin = "mcp"
-
-// skillChanged tells of a change to a team skill: it counts action, one of
-// the team skill counts, by the person who made it, and tells the team's
-// open pages, in the background so a slow read never holds up the change.
-// An agent's change, over MCP, is not counted: the skills tool call that
-// made it is counted already. An action it does not name is not told.
+// skillChanged is teamskill.Changed, telling the team's open pages.
 func skillChanged(h addon.Host, store teamlive.Repository, live teamlive.Live) func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
-	return func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
-		if !slices.Contains(teamentity.Telemetry, action) {
-			return
-		}
-		if h.Caller(ctx).Origin != mcpOrigin {
-			h.Count(ctx, addon.Count{Action: action, UserID: userID, WorkspaceID: workspaceID, Actor: "human"})
-		}
+	return teamskill.Changed(h.Caller, h.Count, func(action string, teamID, skillID int64) {
 		go teamlive.SkillChanged(context.Background(), store, live, action, teamID, skillID)
-	}
+	})
 }
 
-// gitSyncPushed counts a push of a team workspace's own Git Sync, by the
-// member who set the sync, as an agent, under its outcome: a failed one on
-// Prometheus only, so a stored push is always one that happened.
+// gitSyncPushed is teamgit.Pushed.
 func gitSyncPushed(h addon.Host) func(ctx context.Context, userID, teamID int64, outcome string) {
-	return func(ctx context.Context, userID, _ int64, outcome string) {
-		if outcome != addon.GitPushFailed {
-			outcome = addon.GitPushSuccess
-		}
-		h.Count(ctx, addon.Count{Action: teamentity.CountTeamGitSyncPush, UserID: userID, Actor: "agent",
-			Outcome: outcome, NotStored: outcome == addon.GitPushFailed})
-	}
+	return teamgit.Pushed(h.Count)
 }

@@ -294,3 +294,14 @@ func TestCardTexts(t *testing.T) {
 		})
 	}
 }
+
+// A message is saved before its links are copied: a panic there does not
+// reach whoever saved it.
+func TestFromMessageKeepsAPanicToItself(t *testing.T) {
+	repo := onIssue()
+	c := New(Params{Repository: repo, Caller: caller, NextID: func() int64 { panic("no ids now") }, Origin: origin, MaxLinksPerIssue: 5})
+	c.FromMessage(context.Background(), message(addon.Message{Text: "https://x.io/page"}))
+	if len(repo.calls) != 0 {
+		t.Errorf("copied %v", repo.calls)
+	}
+}

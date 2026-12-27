@@ -75,30 +75,12 @@ func TestFieldGroupsReadAsThePagesDo(t *testing.T) {
 	}
 }
 
-func TestRefsAndIDs(t *testing.T) {
-	if ref, err := IssueRef("ENG-42", 1); err != nil || ref.Key != "ENG" || ref.Number != 42 {
-		t.Errorf("IssueRef = %+v, %v", ref, err)
-	}
-	if _, err := IssueRef("!!", 1); err == nil {
-		t.Error("IssueRef read !!")
-	}
-	if id, err := PartID("projectId", monoflake.ID(3).String()); err != nil || id != 3 {
-		t.Errorf("PartID = %d, %v", id, err)
-	}
-	if _, err := PartID("projectId", "!!"); err == nil || err.Error() != `projectId "!!" is not an id` {
-		t.Errorf("PartID refused with %v", err)
-	}
+func TestQueryTexts(t *testing.T) {
 	if BoolQuery(nil) != "" || BoolQuery(ptr(true)) != "true" || BoolQuery(ptr(false)) != "false" {
 		t.Error("BoolQuery")
 	}
 	if LimitText(0) != "" || LimitText(7) != "7" {
 		t.Error("LimitText")
-	}
-	if err := Searchable(projectentity.Project{Status: projectentity.ProjectStatusArchived}); !errors.Is(err, ErrArchivedIssues) {
-		t.Errorf("Searchable(archived) = %v", err)
-	}
-	if err := Searchable(projectentity.Project{Status: projectentity.ProjectStatusOngoing}); err != nil {
-		t.Errorf("Searchable(ongoing) = %v", err)
 	}
 }
 

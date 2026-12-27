@@ -338,10 +338,10 @@ func TestProjectUpdateAndDelete(t *testing.T) {
 		// A delete takes its milestones, links and workspaces, and nothing of
 		// another project.
 		for _, id := range []int64{open.ID, done.ID} {
-			if _, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: id, Name: "m", CreatedAt: teamT0}, pjAlice, 0); err != nil {
+			if _, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: id, Name: "m", CreatedAt: teamT0}, pjAlice, 0); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: id, Kind: projectmodel.LinkKindExternal, URL: "https://x.io", KeyHash: 1, UserID: pjAlice, CreatedAt: teamT0}, 0, teammodel.PanoDocShare{}, act(), teamT0); err != nil {
+			if _, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: id, Kind: projectmodel.LinkKindExternal, URL: "https://x.io", KeyHash: 1, UserID: pjAlice, CreatedAt: teamT0}, 0, teammodel.PanoDocShare{}, act(), teamT0); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := r.AddProjectWorkspace(ctx, projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: id, WorkspaceID: pjBackend, UserID: pjAlice, CreatedAt: teamT0}, 0); err != nil {
@@ -378,7 +378,7 @@ func TestProjectMilestones(t *testing.T) {
 		ctx := context.Background()
 		p := newProject(t, r, "P", projectmodel.ProjectStatusOngoing)
 		add := func(name string, userID, max int64) (projectmodel.ProjectMilestone, error) {
-			return r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: name, CreatedAt: teamT0, UpdatedAt: teamT0}, userID, max)
+			return addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: name, CreatedAt: teamT0, UpdatedAt: teamT0}, userID, max)
 		}
 		beta, err := add("Beta", pjAlice, 2)
 		if err != nil || beta.Version != 1 || beta.SortOrder != 1 {
@@ -394,7 +394,7 @@ func TestProjectMilestones(t *testing.T) {
 		if _, err := add("RC", pjCarol, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger's milestone returned %v", err)
 		}
-		if _, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: 999, Name: "x"}, pjAlice, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if _, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: 999, Name: "x"}, pjAlice, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a milestone of a project that is not there returned %v", err)
 		}
 		m, err := r.UpdateProjectMilestone(ctx, projectChange(p.ID, beta.ID, 1), map[string]any{"name": "Beta 2", "sort_order": 3.0})
@@ -443,7 +443,7 @@ func TestProjectLinks(t *testing.T) {
 			if kind != projectmodel.LinkKindPano {
 				l.URL, l.Title, l.Provider = "https://github.com/o/r/pull/1", "o/r#1", projectmodel.LinkProviderGitHub
 			}
-			return r.AddProjectLink(ctx, l, max, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+			return addLink(ctx, r, l, max, teammodel.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
 		}
 		pr, shared, err := link(p.ID, pjAlice, projectmodel.LinkKindPullRequest, 0, 1, 3)
 		if err != nil || shared || pr.Title != "o/r#1" || pr.UserID != pjAlice || pr.SortOrder != 1 {
@@ -609,7 +609,7 @@ func projectWithParts(t *testing.T, r testRepo) ProjectRow {
 	}
 	for _, doc := range []int64{pjPlan, pjSpec} {
 		l := projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: doc, KeyHash: doc, UserID: pjAlice}
-		if _, _, err := r.AddProjectLink(ctx, l, 0, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0); err != nil {
+		if _, _, err := addLink(ctx, r, l, 0, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -715,7 +715,7 @@ func TestProjectsGoWithTheTeam(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r testRepo) {
 		projectSeed(t, db, "ENG")
 		p := projectWithParts(t, r)
-		if _, err := r.CreateProjectMilestone(context.Background(), projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
+		if _, err := addMilestone(context.Background(), r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
 			t.Fatal(err)
 		}
 		other, _, err := r.CreateProject(context.Background(), projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "ops", CreatedByUserID: pjCarol}, "", 9, 0)
@@ -888,11 +888,11 @@ func TestProjectCapsAreCountedUnderTheirLock(t *testing.T) {
 				return err
 			}, CapActiveProjects, 3},
 			{"milestones", "addon_projects_projects", p.ID, &projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, func() error {
-				_, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "n"}, pjAlice, 1)
+				_, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "n"}, pjAlice, 1)
 				return err
 			}, CapProjectMilestones, 1},
 			{"links", "addon_projects_projects", p.ID, &projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 1}, func() error {
-				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 2, UserID: pjAlice}, 1, teammodel.PanoDocShare{}, act(), teamT0)
+				_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 2, UserID: pjAlice}, 1, teammodel.PanoDocShare{}, act(), teamT0)
 				return err
 			}, CapProjectLinks, 1},
 			{"workspaces", "addon_projects_projects", p.ID, &projectmodel.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjBobs, UserID: pjBob}, func() error {
@@ -922,13 +922,13 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 		"a doc deleted": {"pano_docs", pjSpec, func(tx *gorm.DB) error {
 			return tx.Delete(&coremodel.PanoDoc{}, pjSpec).Error
 		}, func(r testRepo, projectID int64) error {
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		}},
 		"a doc unshared": {"addon_teams_teams", 1, func(tx *gorm.DB) error {
 			return tx.Where("team_id = 1 AND doc_id = ?", pjSpec).Delete(&teammodel.PanoDocShare{}).Error
 		}, func(r testRepo, projectID int64) error {
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		}},
 		"a workspace archived": {"workspaces", pjBackend, func(tx *gorm.DB) error {
@@ -990,11 +990,11 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Name: "m"}, pjCarol, 0)
+		m, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Name: "m"}, pjCarol, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 5, UserID: pjCarol}, 0, teammodel.PanoDocShare{}, act(), teamT0)
+		l, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 5, UserID: pjCarol}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1004,11 +1004,11 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 		}
 		for name, call := range map[string]func() error{
 			"a milestone on their project": func() error {
-				_, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Name: "x"}, pjAlice, 0)
+				_, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Name: "x"}, pjAlice, 0)
 				return err
 			},
 			"a link on their project": func() error {
-				_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 6, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
+				_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Kind: projectmodel.LinkKindExternal, KeyHash: 6, UserID: pjAlice}, 0, teammodel.PanoDocShare{}, act(), teamT0)
 				return err
 			},
 			"a workspace on their project": func() error {
@@ -1240,7 +1240,7 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		},
 		"add a milestone": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			_, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 9)
+			_, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 9)
 			return err
 		},
 		"a milestone listed, changed and deleted": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
@@ -1264,13 +1264,13 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 			db.Where("doc_id = ?", pjPlan).Delete(&teammodel.PanoDocShare{})
 			db.Where("target_id = ?", pjPlan).Delete(&projectmodel.ProjectLink{})
 			arm()
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjPlan, KeyHash: pjPlan, UserID: pjAlice}, 9, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
+			_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjPlan, KeyHash: pjPlan, UserID: pjAlice}, 9, teammodel.PanoDocShare{ID: testIDs()}, act(), teamT0)
 			return err
 		},
 		"link a shared doc": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			db.Where("target_id = ?", pjSpec).Delete(&projectmodel.ProjectLink{})
 			arm()
-			_, _, err := r.AddProjectLink(ctx, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 9, teammodel.PanoDocShare{}, act(), teamT0)
+			_, _, err := addLink(ctx, r, projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: projectmodel.LinkKindPano, TargetID: pjSpec, KeyHash: pjSpec, UserID: pjAlice}, 9, teammodel.PanoDocShare{}, act(), teamT0)
 			return err
 		},
 		"links listed and removed": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
@@ -1376,7 +1376,7 @@ func TestProjectCleanUpFailuresFailTheChange(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, r, p := freshProjectRig(t)
-			if _, err := r.CreateProjectMilestone(ctx, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
+			if _, err := addMilestone(ctx, r, projectmodel.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
 				t.Fatal(err)
 			}
 			before := teamVersion(db, 1)
@@ -1498,7 +1498,7 @@ func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
 			il := links[name]
 			l := projectmodel.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Kind: il.Kind, Provider: il.Provider, URL: il.URL, TargetID: il.TargetID,
 				KeyHash: il.KeyHash, Title: il.Title, UserID: pjAlice, CreatedAt: teamT0}
-			row, _, err := r.AddProjectLink(ctx, l, 0, teammodel.PanoDocShare{}, teammodel.TeamManagementActivity{}, teamT0)
+			row, _, err := addLink(ctx, r, l, 0, teammodel.PanoDocShare{}, teammodel.TeamManagementActivity{}, teamT0)
 			if want := map[string]string{"fork": "fork", "hidden": il.Title}[name]; err != nil || row.Title != want {
 				t.Errorf("%s: %q, %v; want %q", name, row.Title, err, want)
 			}
@@ -1508,4 +1508,75 @@ func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
 			t.Errorf("listed %+v, %v", rows, err)
 		}
 	})
+}
+
+// addMilestone adds a milestone as the project controller does: as a member,
+// under the project's lock, counted against max (0 is no cap).
+func addMilestone(ctx context.Context, r Repository, m projectmodel.ProjectMilestone, userID, max int64) (projectmodel.ProjectMilestone, error) {
+	err := r.Transaction(ctx, func(tx Repository) error {
+		if _, err := tx.GetTeamMember(ctx, m.TeamID, userID); err != nil {
+			return err
+		}
+		if err := tx.LockProject(ctx, m.TeamID, m.ProjectID); err != nil {
+			return err
+		}
+		if max > 0 {
+			n, err := tx.CountProjectMilestones(ctx, m.ProjectID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &ProjectCapReached{Cap: CapProjectMilestones, Limit: max}
+			}
+		}
+		var err error
+		m, err = tx.AddProjectMilestone(ctx, m)
+		return err
+	})
+	return m, err
+}
+
+// addLink adds a link as the project controller does: a member's, a Pano doc
+// readied first, under the project's lock, once, counted against max (0 is no
+// cap). shared reports a doc the change shared with the team.
+func addLink(ctx context.Context, r Repository, l projectmodel.ProjectLink, max int64, share teammodel.PanoDocShare, shareAct teammodel.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
+	err = r.Transaction(ctx, func(tx Repository) error {
+		if l.Kind == projectmodel.LinkKindPano {
+			title, made, err := tx.LinkPanoDoc(ctx, l.TeamID, l.UserID, l.TargetID, now, share, shareAct)
+			if err != nil {
+				return err
+			}
+			if l.Title == "" {
+				l.Title = title
+			}
+			shared = made
+		} else if _, err := tx.GetTeamMember(ctx, l.TeamID, l.UserID); err != nil {
+			return err
+		}
+		if err := tx.LockProject(ctx, l.TeamID, l.ProjectID); err != nil {
+			return err
+		}
+		has, err := tx.ProjectHasLink(ctx, l.ProjectID, l.KeyHash)
+		if err != nil {
+			return err
+		}
+		if has {
+			return ErrProjectLinkExists
+		}
+		if max > 0 {
+			n, err := tx.CountProjectLinks(ctx, l.ProjectID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &ProjectCapReached{Cap: CapProjectLinks, Limit: max}
+			}
+		}
+		out, err = tx.AddProjectLink(ctx, l, now)
+		return err
+	})
+	if err != nil {
+		return ProjectLinkRow{}, false, err
+	}
+	return out, shared, nil
 }

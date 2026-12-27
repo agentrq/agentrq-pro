@@ -9,59 +9,44 @@ package workspacetools
 import (
 	"context"
 	_ "embed"
-	"errors"
-	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq-pro/projects/internal/teamtools"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // The project and issue tools: a workspace's agent works on the projects the
-// workspace is on (its parent's, for a fork), and their issues, as the
-// workspace's owner, through the controllers the pages use. Every call reads
-// which projects those are again, from the mapping rows and whether the team
-// may still read the workspace's tasks: any other project, or its issue, is
-// not found, as for someone outside the team. There are no deletes, and no
-// archiving.
+// workspace is on, and their issues, as the workspace's owner. A tool reads
+// the call's payload, has the reach controller say what the call may read or
+// change, and runs the project or issue controller the pages use. There are
+// no deletes, and no archiving.
 
-// TeamProjects are the project controller's methods the project tool runs.
+// TeamProjects are the project controller's methods the project tool runs,
+// with those a workspace's calls are reached through.
 type TeamProjects interface {
+	reach.WorkspaceProjects
 	GetProject(ctx context.Context, ref projectentity.ProjectRef) (projectentity.ProjectDetail, error)
-	CreateProject(ctx context.Context, req projectentity.CreateProjectRequest) (projectentity.ProjectDetail, error)
 	UpdateProject(ctx context.Context, req projectentity.UpdateProjectRequest) (projectentity.Project, error)
 	CreateMilestone(ctx context.Context, ref projectentity.ProjectRef, f projectentity.MilestoneFields) (projectentity.ProjectMilestone, error)
 	UpdateMilestone(ctx context.Context, ref projectentity.ProjectRef, f projectentity.MilestoneFields) (projectentity.ProjectMilestone, error)
-	WorkspaceProjects(ctx context.Context, userID, workspaceID int64, milestones bool) ([]projectentity.WorkspaceProject, error)
 }
 
 // TeamIssues are the issue controller's methods the issue tool runs.
 type TeamIssues interface {
-	SearchIssues(ctx context.Context, req projectentity.SearchIssuesRequest) (projectentity.IssuePage, error)
-	GetIssue(ctx context.Context, ref projectentity.IssueRef) (projectentity.IssueDetail, error)
 	CreateIssue(ctx context.Context, req projectentity.CreateIssueRequest) (projectentity.IssueDetail, error)
 	UpdateIssue(ctx context.Context, req projectentity.UpdateIssueRequest) (projectentity.Issue, error)
 }
 
-// TeamShares lists the teams an owner's workspace is shared with and the
-// teams the owner is in, and names the issue a task works on, 0 for none.
-type TeamShares interface {
-	ListWorkspaceShares(ctx context.Context, userID, workspaceID int64) ([]projectrepo.ShareRow, error)
-	ListUserTeams(ctx context.Context, userID int64) ([]projectrepo.TeamRow, error)
-	TaskIssue(ctx context.Context, taskID int64) (int64, error)
-}
-
-// TeamParts are what the project and issue tools run on.
+// TeamParts are what the project and issue tools run on: the project and
+// issue controllers, and the controller of what a workspace's call reaches.
 type TeamParts struct {
-	Projects TeamProjects
-	Issues   TeamIssues
-	Shares   TeamShares
+	Projects  TeamProjects
+	Issues    TeamIssues
+	Workspace *reach.Workspace
 }
 
 // workspaceTools are the project and issue tools of the workspace a call
@@ -173,17 +158,6 @@ func withAction(a addon.ToolAction, details, example string, reads bool) addon.T
 	return a
 }
 
-var (
-	// errNoProjects is a workspace on no project and shared with no team.
-	errNoProjects = errors.New("this workspace is on no project and shared with no team: share it with a team, with its tasks visible, from its settings; then create a project here, or add it from a project's page")
-	// errNoProject is a workspace on no project yet.
-	errNoProject = errors.New("this workspace is on no project: create one with project create, or ask for it to be added from a project's page")
-	errArchiving = errors.New("archiving a project is left to people, on its page, as deleting is: set another status")
-	// errArchived is a change to an archived project, which would bring
-	// it back or work on it under the people who put it away.
-	errArchived = errors.New("this project is archived: changing it, or bringing it back, is left to people, on its page")
-)
-
 // answer is a call's answer: body as text, or the refusal as the agent is
 // told it.
 func answer(body []byte, err error) (string, error) {
@@ -193,87 +167,37 @@ func answer(body []byte, err error) (string, error) {
 	return string(body), nil
 }
 
-// reach is the projects this workspace works on now, archived ones
-// included; none at all is told how to get one.
-func (ps *workspaceTools) reach(ctx context.Context, call addon.ToolCall) ([]projectentity.WorkspaceProject, error) {
-	return ps.teamParts.Projects.WorkspaceProjects(ctx, call.UserID, call.WorkspaceID, false)
+// caller is who calls, as the reach controller takes it.
+func caller(call addon.ToolCall) projectentity.AgentCall {
+	return projectmapper.FromToolCallToAgentCallEntity(call)
 }
 
-// noProject is the refusal for a workspace that reaches no project: how to
-// get one, depending on whether it is shared with a team at all.
-func (ps *workspaceTools) noProject(ctx context.Context, call addon.ToolCall) error {
-	shares, err := ps.taskShares(ctx, call)
-	if err != nil {
-		return err
-	}
-	if len(shares) == 0 {
-		return errNoProjects
-	}
-	return errNoProject
-}
-
-// notReached is the answer for a project or an issue asked for by id when
-// the workspace reaches none: not found, and how to get one.
-func (ps *workspaceTools) notReached(ctx context.Context, call addon.ToolCall) error {
-	hint := ps.noProject(ctx, call)
-	if hint == errNoProjects || hint == errNoProject {
-		return fmt.Errorf("%w: %w", projectentity.ErrNotFound, hint)
-	}
-	return hint
-}
-
-// taskShares are the teams this workspace is shared with, its tasks visible.
-func (ps *workspaceTools) taskShares(ctx context.Context, call addon.ToolCall) ([]projectrepo.ShareRow, error) {
-	shares, err := ps.teamParts.Shares.ListWorkspaceShares(ctx, call.UserID, call.ContentID)
-	return slices.DeleteFunc(shares, func(s projectrepo.ShareRow) bool { return s.HideTasks }), err
-}
-
-// project is one of the projects this workspace works on, by its id, and
-// the ref a call on it takes; any other is not found.
+// project is the ref of the project a call names by its id.
 func (ps *workspaceTools) project(ctx context.Context, call addon.ToolCall, projectID string) (projectentity.ProjectRef, error) {
-	ref, _, err := ps.projectOf(ctx, call, projectID)
-	return ref, err
+	id, err := projectmapper.FromToolIDToID("projectId", projectID)
+	if err != nil {
+		return projectentity.ProjectRef{}, err
+	}
+	return ps.teamParts.Workspace.Project(ctx, caller(call), id)
 }
 
-// openProject is project for a write: an archived project is refused.
+// openProject is project for a write.
 func (ps *workspaceTools) openProject(ctx context.Context, call addon.ToolCall, projectID string) (projectentity.ProjectRef, error) {
-	ref, p, err := ps.projectOf(ctx, call, projectID)
-	if err == nil && p.Status == projectentity.ProjectStatusArchived {
-		err = errArchived
+	id, err := projectmapper.FromToolIDToID("projectId", projectID)
+	if err != nil {
+		return projectentity.ProjectRef{}, err
 	}
-	return ref, err
+	return ps.teamParts.Workspace.OpenProject(ctx, caller(call), id)
 }
 
-// projectOf is project, with the project as the workspace's list has it.
-func (ps *workspaceTools) projectOf(ctx context.Context, call addon.ToolCall, projectID string) (projectentity.ProjectRef, projectentity.Project, error) {
-	if _, err := teamtools.PartID("projectId", projectID); err != nil {
-		return projectentity.ProjectRef{}, projectentity.Project{}, err
-	}
-	projects, err := ps.reach(ctx, call)
+// issue is the issue a call names, by its id or its identifier, with its ref
+// by id.
+func (ps *workspaceTools) issue(ctx context.Context, call addon.ToolCall, issue string) (projectentity.IssueRef, projectentity.IssueDetail, error) {
+	ref, err := projectmapper.FromToolIssueToIssueRefEntity(issue, call.UserID)
 	if err != nil {
-		return projectentity.ProjectRef{}, projectentity.Project{}, err
+		return projectentity.IssueRef{}, projectentity.IssueDetail{}, err
 	}
-	return ps.projectIn(ctx, call, projects, projectID)
-}
-
-// projectIn is the project of projects, as reach read them, by its id, and
-// the ref a call on it takes; any other is not found. Looking it up in the
-// list already read, rather than reading again, keeps one call's answer to
-// one list.
-func (ps *workspaceTools) projectIn(ctx context.Context, call addon.ToolCall, projects []projectentity.WorkspaceProject, projectID string) (projectentity.ProjectRef, projectentity.Project, error) {
-	id, err := teamtools.PartID("projectId", projectID)
-	if err != nil {
-		return projectentity.ProjectRef{}, projectentity.Project{}, err
-	}
-	for _, p := range projects {
-		if p.Project.ID == id {
-			return projectentity.ProjectRef{UserID: call.UserID, TeamID: p.Project.TeamID, ProjectID: id}, p.Project, nil
-		}
-	}
-	if len(projects) == 0 {
-		return projectentity.ProjectRef{}, projectentity.Project{}, ps.notReached(ctx, call)
-	}
-	return projectentity.ProjectRef{}, projectentity.Project{}, projectentity.ErrNotFound
+	return ps.teamParts.Workspace.Issue(ctx, caller(call), *ref)
 }
 
 func (ps *workspaceTools) handleGetProject(ctx context.Context, call addon.ToolCall, args WorkspaceGetProjectParams) (string, error) {
@@ -285,82 +209,25 @@ func (ps *workspaceTools) handleGetProject(ctx context.Context, call addon.ToolC
 	return answer(projectmapper.FromProjectDetailEntityToHTTPResponse(d), err)
 }
 
-// createTeam is the team a project is created in: one this workspace is
-// shared with, its tasks visible, which teamId names when there is more
-// than one.
-func (ps *workspaceTools) createTeam(ctx context.Context, call addon.ToolCall, named string) (int64, error) {
-	shares, err := ps.taskShares(ctx, call)
-	if err != nil {
-		return 0, err
-	}
-	if named != "" {
-		id, err := teamtools.PartID("teamId", named)
-		if err != nil {
-			return 0, err
-		}
-		for _, s := range shares {
-			if s.TeamID == id {
-				return id, nil
-			}
-		}
-		return 0, projectentity.ErrNotFound
-	}
-	switch len(shares) {
-	case 0:
-		return 0, errors.New("this workspace is shared with no team with its tasks visible: share it from its settings first")
-	case 1:
-		return shares[0].TeamID, nil
-	}
-	names := make([]string, len(shares))
-	for i, s := range shares {
-		names[i] = fmt.Sprintf("%s (%s)", s.TeamName, monoflake.ID(s.TeamID).String())
-	}
-	return 0, fmt.Errorf("this workspace is shared with %d teams: send teamId, one of %s", len(shares), strings.Join(names, ", "))
-}
-
 func (ps *workspaceTools) handleCreateProject(ctx context.Context, call addon.ToolCall, args WorkspaceCreateProjectParams) (string, error) {
-	if args.Status != nil && projectentity.ParseProjectStatus(*args.Status) == projectentity.ProjectStatusArchived {
-		return answer(nil, errArchiving)
+	if err := ps.teamParts.Workspace.MayStatus(projectmapper.FromToolStatusToProjectStatusEntity(args.Status)); err != nil {
+		return answer(nil, err)
 	}
 	f := args.NewProject.Fields()
 	if f == nil {
 		return answer(nil, teamtools.ErrLeadID)
 	}
-	teamID, err := ps.createTeam(ctx, call, args.TeamID)
+	teamID, err := projectmapper.FromNamedToolIDToID("teamId", args.TeamID)
 	if err != nil {
 		return answer(nil, err)
 	}
-	if f.LeadUserID == nil {
-		owner := call.UserID
-		f.LeadUserID = &owner
-	}
-	d, err := ps.teamParts.Projects.CreateProject(ctx, projectentity.CreateProjectRequest{UserID: call.UserID, TeamID: teamID,
-		Fields: *f, IssueKey: args.IssueKey, WorkspaceID: call.WorkspaceID})
-	if err != nil {
-		return answer(nil, ps.keyHint(ctx, call, teamID, err))
-	}
-	return answer(projectmapper.FromProjectDetailEntityToHTTPResponse(d), nil)
-}
-
-// keyHint adds to a refusal to create a team's project what its first one
-// needs while the team has no issue key. Any other refusal is answered as
-// it is.
-func (ps *workspaceTools) keyHint(ctx context.Context, call addon.ToolCall, teamID int64, err error) error {
-	teams, lerr := ps.teamParts.Shares.ListUserTeams(ctx, call.UserID)
-	if lerr != nil {
-		return err
-	}
-	for _, t := range teams {
-		if t.ID == teamID && t.IssueKey == "" {
-			return fmt.Errorf("%w. The team has no issue key yet: send issueKey, 3 capital letters set once for good", err)
-		}
-	}
-	return err
+	d, err := ps.teamParts.Workspace.CreateProject(ctx, caller(call), teamID, *f, args.IssueKey)
+	return answer(projectmapper.FromProjectDetailEntityToHTTPResponse(d), err)
 }
 
 func (ps *workspaceTools) handleUpdateProject(ctx context.Context, call addon.ToolCall, args WorkspaceUpdateProjectParams) (string, error) {
-	if args.Status != nil && projectentity.ParseProjectStatus(*args.Status) == projectentity.ProjectStatusArchived {
-		return answer(nil, errArchiving)
+	if err := ps.teamParts.Workspace.MayStatus(projectmapper.FromToolStatusToProjectStatusEntity(args.Status)); err != nil {
+		return answer(nil, err)
 	}
 	f := teamtools.ProjectChanges(args.ProjectEdit, args.Status, args.ProjectPlanEdit, nil)
 	if f == nil {
@@ -396,140 +263,31 @@ func (ps *workspaceTools) handleUpdateMilestone(ctx context.Context, call addon.
 	return answer(projectmapper.FromProjectMilestoneEntityToHTTPResponse(m), err)
 }
 
-// openProjects are the projects of reach that are not archived.
-func openProjects(reach []projectentity.WorkspaceProject) []projectentity.WorkspaceProject {
-	return slices.DeleteFunc(slices.Clone(reach), func(p projectentity.WorkspaceProject) bool {
-		return p.Project.Status == projectentity.ProjectStatusArchived
-	})
-}
-
-// teamsOf are the teams of projects, each once, in their order.
-func teamsOf(projects []projectentity.WorkspaceProject) []int64 {
-	var teams []int64
-	for _, p := range projects {
-		if !slices.Contains(teams, p.Project.TeamID) {
-			teams = append(teams, p.Project.TeamID)
-		}
-	}
-	return teams
-}
-
-// projectNames names projects for a refusal: each name with its id.
-func projectNames(projects []projectentity.WorkspaceProject) string {
-	names := make([]string, len(projects))
-	for i, p := range projects {
-		names[i] = fmt.Sprintf("%s (%s)", p.Project.Name, monoflake.ID(p.Project.ID).String())
-	}
-	return strings.Join(names, ", ")
-}
-
-// keyed are the projects of the team whose issue key is key; an error when
-// two of the workspace's teams use it.
-func keyed(projects []projectentity.WorkspaceProject, key string) ([]projectentity.WorkspaceProject, error) {
-	out := slices.DeleteFunc(slices.Clone(projects), func(p projectentity.WorkspaceProject) bool { return p.TeamKey != key })
-	if len(teamsOf(out)) > 1 {
-		return nil, fmt.Errorf("the key %s is used by more than one team this workspace works with: send the issue's id", key)
-	}
-	return out, nil
-}
-
-// issue is an issue of a project this workspace works on, by its id or its
-// identifier, with its ref by id; any other is not found.
-func (ps *workspaceTools) issue(ctx context.Context, call addon.ToolCall, issue string) (projectentity.IssueRef, projectentity.IssueDetail, error) {
-	ref, err := teamtools.IssueRef(issue, call.UserID)
-	if err != nil {
-		return projectentity.IssueRef{}, projectentity.IssueDetail{}, err
-	}
-	projects, err := ps.reach(ctx, call)
-	if err != nil {
-		return projectentity.IssueRef{}, projectentity.IssueDetail{}, err
-	}
-	if len(projects) == 0 {
-		return projectentity.IssueRef{}, projectentity.IssueDetail{}, ps.notReached(ctx, call)
-	}
-	if ref.Key != "" {
-		if projects, err = keyed(projects, ref.Key); err != nil {
-			return projectentity.IssueRef{}, projectentity.IssueDetail{}, err
-		}
-	}
-	for _, team := range teamsOf(projects) {
-		ref.TeamID = team
-		d, err := ps.teamParts.Issues.GetIssue(ctx, *ref)
-		if errors.Is(err, projectentity.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return projectentity.IssueRef{}, projectentity.IssueDetail{}, err
-		}
-		if inReach(projects, d.Issue.ProjectID) {
-			d.BlockedBy, d.Blocks = titledInReach(projects, d.BlockedBy), titledInReach(projects, d.Blocks)
-			return projectentity.IssueRef{UserID: call.UserID, TeamID: team, IssueID: d.Issue.ID}, d, nil
-		}
-	}
-	return projectentity.IssueRef{}, projectentity.IssueDetail{}, projectentity.ErrNotFound
-}
-
-// inReach is whether project is one of projects.
-func inReach(projects []projectentity.WorkspaceProject, project int64) bool {
-	return slices.ContainsFunc(projects, func(p projectentity.WorkspaceProject) bool { return p.Project.ID == project })
-}
-
-// titledInReach are an issue's blockers, or the issues it blocks, with the
-// title of each in a project the workspace is not on left out: the agent
-// sees that it waits, and on what, but reads no more of another project
-// than a search row's openBlockers gives.
-func titledInReach(projects []projectentity.WorkspaceProject, edges []projectentity.IssueBlocker) []projectentity.IssueBlocker {
-	for i := range edges {
-		if !inReach(projects, edges[i].ProjectID) {
-			edges[i].Title = ""
-		}
-	}
-	return edges
-}
-
 func (ps *workspaceTools) handleSearchIssues(ctx context.Context, call addon.ToolCall, args WorkspaceSearchIssuesParams) (string, error) {
-	reach, err := ps.reach(ctx, call)
+	reached, err := ps.teamParts.Workspace.SearchReach(ctx, caller(call))
 	if err != nil {
 		return answer(nil, err)
 	}
-	if len(reach) == 0 {
-		return answer(nil, ps.noProject(ctx, call))
+	projectID, err := projectmapper.FromNamedToolIDToID("projectId", args.ProjectID)
+	if err != nil {
+		return answer(nil, err)
 	}
-	in := openProjects(reach)
-	if args.ProjectID != "" {
-		_, p, err := ps.projectIn(ctx, call, reach, args.ProjectID)
-		if err != nil {
-			return answer(nil, err)
-		}
-		if err := teamtools.Searchable(p); err != nil {
-			return answer(nil, err)
-		}
-		in = []projectentity.WorkspaceProject{{Project: p}}
-	} else if ref, _ := teamtools.IssueRef(args.Q, call.UserID); ref != nil && ref.Key != "" {
-		if in, err = keyed(in, ref.Key); err != nil {
-			return answer(nil, err)
-		}
-		if len(in) == 0 {
-			return answer(projectmapper.FromIssuePageEntityToHTTPResponse(projectentity.IssuePage{Issues: []projectentity.Issue{}}), nil)
-		}
+	var key string
+	if ref := projectmapper.FromPathToIssueRefEntity(args.Q, call.UserID, 0, true); ref != nil {
+		key = ref.Key
 	}
-	teams := teamsOf(in)
-	switch {
-	case len(teams) == 0:
-		return answer(nil, errors.New("every project of this workspace is archived: get an issue by its id or identifier"))
-	case len(teams) > 1:
-		return answer(nil, fmt.Errorf("this workspace works on projects of %d teams: send projectId, one of %s", len(teams), projectNames(in)))
+	scope, err := reached.Scope(projectID, key)
+	if err != nil {
+		return answer(nil, err)
 	}
-	rq := args.IssueFilter.Request(call.UserID, teams[0])
+	if scope.TeamID == 0 {
+		return answer(projectmapper.FromIssuePageEntityToHTTPResponse(projectentity.IssuePage{Issues: []projectentity.Issue{}}), nil)
+	}
+	rq := args.IssueFilter.Request(call.UserID, scope.TeamID)
 	if rq == nil {
 		return answer(nil, teamtools.ErrIssueFilter)
 	}
-	if rq.ProjectID == 0 {
-		for _, p := range in {
-			rq.ProjectIDs = append(rq.ProjectIDs, p.Project.ID)
-		}
-	}
-	page, err := ps.teamParts.Issues.SearchIssues(ctx, *rq)
+	page, err := ps.teamParts.Workspace.SearchIssues(ctx, scope, *rq)
 	return answer(projectmapper.FromIssuePageEntityToHTTPResponse(page), err)
 }
 
@@ -541,48 +299,12 @@ func (ps *workspaceTools) handleGetIssue(ctx context.Context, call addon.ToolCal
 	return answer(projectmapper.FromIssueDetailEntityToHTTPResponse(d), nil)
 }
 
-// issueProject is the project an issue is filed in when the call names
-// none: the project of the issue the calling task is on, else the
-// workspace's only project that is not archived.
-func (ps *workspaceTools) issueProject(ctx context.Context, call addon.ToolCall) (projectentity.ProjectRef, error) {
-	if call.TaskID != 0 {
-		issueID, err := ps.teamParts.Shares.TaskIssue(ctx, call.TaskID)
-		if err != nil {
-			return projectentity.ProjectRef{}, err
-		}
-		if issueID != 0 {
-			_, d, err := ps.issue(ctx, call, monoflake.ID(issueID).String())
-			if err != nil {
-				return projectentity.ProjectRef{}, err
-			}
-			return projectentity.ProjectRef{UserID: call.UserID, TeamID: d.Issue.TeamID, ProjectID: d.Issue.ProjectID}, nil
-		}
-	}
-	reach, err := ps.reach(ctx, call)
-	if err != nil {
-		return projectentity.ProjectRef{}, err
-	}
-	in := openProjects(reach)
-	switch len(in) {
-	case 0:
-		if len(reach) == 0 {
-			return projectentity.ProjectRef{}, ps.noProject(ctx, call)
-		}
-		return projectentity.ProjectRef{}, errors.New("every project of this workspace is archived: an issue goes in one that is not")
-	case 1:
-		return projectentity.ProjectRef{UserID: call.UserID, TeamID: in[0].Project.TeamID, ProjectID: in[0].Project.ID}, nil
-	}
-	return projectentity.ProjectRef{}, fmt.Errorf("this workspace works on %d projects: send projectId, one of %s", len(in), projectNames(in))
-}
-
 func (ps *workspaceTools) handleCreateIssue(ctx context.Context, call addon.ToolCall, args WorkspaceCreateIssueParams) (string, error) {
-	var ref projectentity.ProjectRef
-	var err error
-	if args.ProjectID != "" {
-		ref, err = ps.project(ctx, call, args.ProjectID)
-	} else {
-		ref, err = ps.issueProject(ctx, call)
+	projectID, err := projectmapper.FromNamedToolIDToID("projectId", args.ProjectID)
+	if err != nil {
+		return answer(nil, err)
 	}
+	ref, err := ps.teamParts.Workspace.IssueProject(ctx, caller(call), projectID)
 	if err != nil {
 		return answer(nil, err)
 	}
@@ -612,11 +334,8 @@ func (ps *workspaceTools) handleUpdateIssue(ctx context.Context, call addon.Tool
 // workspace works on that are not archived, with their milestones, or
 // nothing when there are none or they cannot be read.
 func (ps *workspaceTools) workspaceProjects(ctx context.Context, call addon.ToolCall) (string, error) {
-	projects, err := ps.teamParts.Projects.WorkspaceProjects(ctx, call.UserID, call.WorkspaceID, true)
-	if err != nil {
-		return "", nil
-	}
-	if projects = openProjects(projects); len(projects) == 0 {
+	projects := ps.teamParts.Workspace.Listed(ctx, caller(call))
+	if len(projects) == 0 {
 		return "", nil
 	}
 	return "\n\nProjects (the project and issue tools work on these):\n" + string(projectmapper.FromWorkspaceProjectEntitiesToHTTPResponse(projects)), nil
