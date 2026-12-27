@@ -58,6 +58,7 @@ describe('Teams on the server\'s config page', () => {
     await nextTick()
     expect(el.querySelector('[data-test="panel-help"]').textContent).toContain('Teams let accounts read')
     expect(el.querySelector('[data-test="config-teams.enabled"]')).not.toBeNull()
+    expect(el.textContent).toContain('Gives accounts teams to share workspaces with.')
   })
 
   it('says that 0 turns invitations off, where an empty field is no cap elsewhere', async () => {

@@ -61,6 +61,7 @@ export default {
   adminConfig: {
     help: {
       teams: { help: 'Teams let accounts read the workspaces their members share with them.', more: 'Limits here are counted across all instances.' },
+      'teams.enabled': { help: 'Gives accounts teams to share workspaces with.', more: 'Off, nobody sees a team, and nothing stored is deleted.' },
       'teams.licenseKey': { help: 'A license key for this add-on, which the page checks.', more: "Without one, Teams runs on the server's own key or the one Projects has: a key that names Projects covers Teams too. With none that covers it, Teams stays off and its data is kept.", empty: "None, the server's or Projects' key" },
       // 0 is said in sight, and an emptied field is not saved as 0: here it is no cap, but off.
       'teams.maxInvitesPerDay': { help: 'The invitations one team may create in any 24 hours. 0 turns invitations off.', more: 'Revoked ones count too.', unit: 'a day' },
