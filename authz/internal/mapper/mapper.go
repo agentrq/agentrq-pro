@@ -7,6 +7,8 @@
 package mapper
 
 import (
+	"time"
+
 	"github.com/agentrq/agentrq-pro/authz/internal/entity"
 	"github.com/agentrq/agentrq-pro/authz/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -40,4 +42,14 @@ func ObjectTypeToModel(t entity.ObjectType) model.ObjectType {
 		return model.ObjectHookRegistration
 	}
 	return 0
+}
+
+// CountsToEntity are the counts of one type's objects.
+func CountsToEntity(c model.Counts) entity.Counts {
+	return entity.Counts{Objects: c.Objects, Related: c.Related}
+}
+
+// FillToModel is the row that says the first fill was complete at at.
+func FillToModel(at time.Time) model.Fill {
+	return model.Fill{ID: model.FillID, CreatedAt: at}
 }

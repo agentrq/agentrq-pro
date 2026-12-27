@@ -20,6 +20,20 @@ const (
 	ObjectHookRegistration ObjectType = "hookRegistration"
 )
 
+// ObjectTypes are every type there is, in the order they are worked through. A
+// test fails on one of the server's left out.
+var ObjectTypes = []ObjectType{
+	ObjectWorkspace, ObjectMachine, ObjectPano, ObjectSkill, ObjectEvent, ObjectWorkflow, ObjectHook, ObjectHookRegistration,
+}
+
+// Counts are the objects a RelateAll compared, those with a relation that
+// counts, and the relations it Created and Deleted.
+type Counts struct {
+	Objects, Related, Created, Deleted int64
+	// First is whether no RelateAll was ever completed before this one.
+	First bool
+}
+
 // Request asks whether the person UserID may do what Scope, a route's name,
 // says with an object. ObjectType is empty when it names none.
 type Request struct {

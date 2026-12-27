@@ -4,21 +4,22 @@
 
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  agentrq-rp-pro on AWS, as is: one ECS Fargate task behind a Network Load
+  agentrq-rp-pro on AWS, as is: ECS Fargate tasks behind a Network Load
   Balancer, RDS for PostgreSQL, a private S3 bucket and Secrets Manager. No
-  host to log in to. deploy/aws/README.md says what each part is for.
+  host to log in to. deploy/aws/README.md says what each part is for, and what
+  to set when a stack from an earlier template is updated.
 
 Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Deployment }
-        Parameters: [Domain, AdminEmail, Image, RpLicenseKey, ProLicenseKey, ProLicenseEdition, SignInEnabled]
+        Parameters: [Domain, AdminEmail, Image, Rollout, TaskCount, RpLicenseKey, ProLicenseKey, ProLicenseEdition, SignInEnabled]
       - Label: { default: Network }
         Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId]
       - Label: { default: Sizes }
-        Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
+        Parameters: [CpuArchitecture, TaskCpu, TaskMemory, DbInstanceClass, DbMultiAz, DbConnectionsPerTask, DbAllocatedStorage, DbMaxAllocatedStorage, DbEngineVersion, LogRetentionDays]
       - Label: { default: Advanced }
-        Parameters: [AcmeDirectory, KeyChange, RestoredKeySecretArn]
+        Parameters: [AcmeDirectory, DatabaseAddress, KeyChange, RestoredKeySecretArn]
 
 Parameters:
   Domain:
@@ -35,6 +36,25 @@ Parameters:
       The agentrq-rp-pro image, best by digest (docker.io/agentrq/agentrq-rp-pro@sha256:...),
       or your own ECR copy of it. Verify it with cosign first (deploy/aws/README.md).
     Default: docker.io/agentrq/agentrq-rp-pro:latest
+  # No default: an update of a stack from an earlier template has to answer it.
+  Rollout:
+    Type: String
+    AllowedValues: [rolling, stop-first]
+    Description: >-
+      How this create or update replaces tasks. stop-first stops every task
+      before it starts one, a few minutes without service: REQUIRED for the
+      first update of a stack from an earlier template, to go back to an older
+      image, and to change DatabaseAddress. It runs one task, whatever TaskCount
+      says, until the next update with rolling. rolling starts new tasks beside
+      the old ones: for a new stack and every other update.
+  TaskCount:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    Description: >-
+      How many tasks run with Rollout rolling. Two or more, so that an update or
+      a failed task does not stop the service. See DbConnectionsPerTask before
+      you raise it.
   RpLicenseKey:
     Type: String
     NoEcho: true
@@ -74,7 +94,7 @@ Parameters:
   HostedZoneId:
     Type: String
     Default: ""
-    Description: A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Empty to point DNS at the load balancer yourself.
+    Description: A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Empty to point DNS at the load balancer yourself, while the stack is being made (deploy/aws/README.md, "After the first deploy").
   CpuArchitecture:
     Type: String
     Default: ARM64
@@ -90,6 +110,26 @@ Parameters:
   DbInstanceClass:
     Type: String
     Default: db.t4g.medium
+  DbMultiAz:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      A standby of the database in a second zone, at about twice the database's
+      price. With false, one zone failing stops the whole service, however many
+      tasks run.
+  DbConnectionsPerTask:
+    Type: Number
+    Default: 50
+    AllowedValues: [10, 20, 30, 50, 80, 100]
+    Description: >-
+      The most connections each task opens to the database
+      (AGENTRQ_POSTGRES_MAX_OPEN_CONNS). Each also holds 5 outside that pool.
+      (The number + 5) times twice TaskCount (an update runs both sets), and 20
+      to spare, must fit the database's max_connections: about 80 on a
+      db.t4g.micro, 180 on a small, 400 on a medium and 850 on a large. The
+      stack refuses what does not fit a db.t3 or db.t4g class up to large. An
+      older image ignores this and opens up to 100.
   DbAllocatedStorage:
     Type: Number
     Default: 50
@@ -111,15 +151,27 @@ Parameters:
     Type: String
     Default: https://acme-v02.api.letsencrypt.org/directory
     Description: The CA's ACME directory. Let's Encrypt's staging one to try the stack.
+  DatabaseAddress:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([a-z0-9][a-z0-9.-]*)?$"
+    Description: >-
+      Empty for the stack's own database. Else the address of the database to
+      use instead, such as an instance restored from a snapshot, on the same
+      port and with the same password. Change it only with Rollout stop-first
+      (deploy/aws/README.md, "Run on a restored database").
   KeyChange:
     Type: String
     Default: "no"
-    AllowedValues: ["no", "yes"]
+    AllowedValues: ["no", "new", "swap", "yes"]
     Description: >-
-      yes only while the encryption key is being changed, in the order of
-      deploy/aws/README.md ("Change the encryption key"). The stack then copies
-      the key into a secret of its own, which it keeps, before you make the new
-      one. Needs agentrq-pro v0.7.0 or later.
+      no, except while the encryption key is being changed, in the order of
+      deploy/aws/README.md ("Change the encryption key"). Without stopping, new
+      then swap: the new key, which you put in the key's secret under the label
+      NEXT, is first only read with, then written with. Stopping every task,
+      yes. Any of the three copies the key into a secret of its own, which the
+      stack keeps.
+      Needs agentrq-pro v0.7.0 or later.
   RestoredKeySecretArn:
     Type: String
     Default: ""
@@ -136,13 +188,126 @@ Rules:
     Assertions:
       - Assert: !Equals [!Ref KeyChange, "no"]
         AssertDescription: Set KeyChange to no, or RestoredKeySecretArn to nothing. The server has one second key.
+  # (DbConnectionsPerTask + 5) x TaskCount x 2 + 20 within the class's
+  # max_connections: 80, 180, 400, 850. A rule cannot count, so each pool size
+  # lists the TaskCounts that fit. stop-first runs one task, never two sets:
+  # only on a micro does a pool then not fit.
+  DbMicroHoldsOneTask:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, stop-first]
+      - !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Contains [["10", "20", "30", "50"], !Ref DbConnectionsPerTask]
+        AssertDescription: >-
+          One task with that many DbConnectionsPerTask does not fit a micro
+          DbInstanceClass. Lower it, or take a larger class (deploy/aws/README.md,
+          "The database").
+  DbMicroHoldsTheTasks:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, rolling]
+      - !Contains [[db.t3.micro, db.t4g.micro], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Or
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "10"]
+              - !Contains [["1", "2"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "20"]
+              - !Contains [["1"], !Ref TaskCount]
+        AssertDescription: >-
+          TaskCount tasks with DbConnectionsPerTask connections each do not fit
+          this DbInstanceClass during an update. Take a larger class, or lower
+          one of the two (deploy/aws/README.md, "The database").
+  DbSmallHoldsTheTasks:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, rolling]
+      - !Contains [[db.t3.small, db.t4g.small], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Or
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "10"]
+              - !Contains [["1", "2", "3", "4", "5"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "20"]
+              - !Contains [["1", "2", "3"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "30"]
+              - !Contains [["1", "2"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "50"]
+              - !Contains [["1"], !Ref TaskCount]
+        AssertDescription: >-
+          TaskCount tasks with DbConnectionsPerTask connections each do not fit
+          this DbInstanceClass during an update. Take a larger class, or lower
+          one of the two (deploy/aws/README.md, "The database").
+  DbMediumHoldsTheTasks:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, rolling]
+      - !Contains [[db.t3.medium, db.t4g.medium], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Or
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "10"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "20"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "30"]
+              - !Contains [["1", "2", "3", "4", "5"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "50"]
+              - !Contains [["1", "2", "3"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "80"]
+              - !Contains [["1", "2"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "100"]
+              - !Contains [["1"], !Ref TaskCount]
+        AssertDescription: >-
+          TaskCount tasks with DbConnectionsPerTask connections each do not fit
+          this DbInstanceClass during an update. Take a larger class, or lower
+          one of the two (deploy/aws/README.md, "The database").
+  DbLargeHoldsTheTasks:
+    RuleCondition: !And
+      - !Equals [!Ref Rollout, rolling]
+      - !Contains [[db.t3.large, db.t4g.large], !Ref DbInstanceClass]
+    Assertions:
+      - Assert: !Or
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "10"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "20"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "30"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "50"]
+              - !Contains [["1", "2", "3", "4", "5", "6", "7"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "80"]
+              - !Contains [["1", "2", "3", "4"], !Ref TaskCount]
+            - !And
+              - !Equals [!Ref DbConnectionsPerTask, "100"]
+              - !Contains [["1", "2", "3"], !Ref TaskCount]
+        AssertDescription: >-
+          TaskCount tasks with DbConnectionsPerTask connections each do not fit
+          this DbInstanceClass during an update. Take a larger class, or lower
+          one of the two (deploy/aws/README.md, "The database").
 
 Conditions:
   HasProLicense: !Not [!Equals [!Ref ProLicenseKey, ""]]
   HasProEdition: !Not [!Equals [!Ref ProLicenseEdition, ""]]
   HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
-  KeyChanging: !Equals [!Ref KeyChange, "yes"]
+  StopsFirst: !Equals [!Ref Rollout, stop-first]
+  OtherDatabase: !Not [!Equals [!Ref DatabaseAddress, ""]]
+  KeyChanging: !Not [!Equals [!Ref KeyChange, "no"]]
+  # The two rollouts of a change without stopping.
+  KeyComing: !Equals [!Ref KeyChange, new]
+  KeySwapped: !Equals [!Ref KeyChange, swap]
   Restoring: !Not [!Equals [!Ref RestoredKeySecretArn, ""]]
   # The server reads with a second key, and there is a rekey task.
   TwoKeys: !Or [!Condition KeyChanging, !Condition Restoring]
@@ -288,6 +453,14 @@ Resources:
       KmsKeyId: !Ref Key
       GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
 
+  # What the tasks know each other by: whoever holds it can act as any account.
+  ClusterSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: The secret the tasks share to reach each other.
+      KmsKeyId: !Ref Key
+      GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true }
+
   # Exactly 32 characters: the proxy refuses another length.
   PrometheusTokenSecret:
     Type: AWS::SecretsManager::Secret
@@ -364,6 +537,18 @@ Resources:
       SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
       Description: "health checks from the load balancer; never clients"
 
+  # The tasks reach each other: 9192 the other proxies' requests, over mutual
+  # TLS, and 9191 the signed internal calls. Nobody else, and never 3000.
+  TaskFromTasks:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: 9191
+      ToPort: 9192
+      SourceSecurityGroupId: !Ref TaskSecurityGroup
+      Description: the other tasks
+
   # ---- the database
   DbSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
@@ -394,7 +579,7 @@ Resources:
       DBParameterGroupName: !Ref DbParameterGroup
       VPCSecurityGroups: [!Ref DatabaseSecurityGroup]
       PubliclyAccessible: false
-      MultiAZ: true
+      MultiAZ: !Ref DbMultiAz
       StorageType: gp3
       AllocatedStorage: !Ref DbAllocatedStorage
       MaxAllocatedStorage: !Ref DbMaxAllocatedStorage
@@ -451,6 +636,7 @@ Resources:
                   - !If [Restoring, !Ref RestoredKeySecretArn, !Ref RpLicenseSecret]
                   - !Ref RootAccessTokenSecret
                   - !Ref PrometheusTokenSecret
+                  - !Ref ClusterSecret
               - Effect: Allow
                 Action: kms:Decrypt
                 Resource: !GetAtt Key.Arn
@@ -497,12 +683,15 @@ Resources:
         - Name: agentrq
           Image: !Ref Image
           Essential: true
-          # The proxy drains (about 35 s), then agentrq-pro stops (about 15 s).
-          StopTimeout: 120
+          # The drain delay (5 s), agentrq-pro leaving the others (about 15 s),
+          # then the proxy's shutdown (30 s at most).
+          StopTimeout: 70
           PortMappings:
             - { ContainerPort: 8080, Protocol: tcp, Name: https }
             - { ContainerPort: 8081, Protocol: tcp, Name: http }
             - { ContainerPort: 9090, Protocol: tcp, Name: probes }
+            - { ContainerPort: 9191, Protocol: tcp, Name: internal }
+            - { ContainerPort: 9192, Protocol: tcp, Name: peers }
           HealthCheck:
             Command: [CMD, /agentrq-rp, health]
             Interval: 10
@@ -532,6 +721,7 @@ Resources:
             - { Name: AGENTRQ_RP_S3_REGION, Value: !Ref AWS::Region }
             - { Name: AGENTRQ_RP_ACME_EMAIL, Value: !Ref AdminEmail }
             - { Name: AGENTRQ_RP_ACME_DIRECTORY, Value: !Ref AcmeDirectory }
+            - { Name: AGENTRQ_RP_CLUSTER, Value: "true" }
             # agentrq-pro: the proxy sets its port, cluster mode, SSL off and
             # the trusted proxy itself.
             - { Name: ENV, Value: production }
@@ -542,12 +732,13 @@ Resources:
             - { Name: AGENTRQ_PROMETHEUS_ENABLED, Value: "true" }
             - { Name: AGENTRQ_SQLITE_ENABLED, Value: "false" }
             - { Name: AGENTRQ_POSTGRES_ENABLED, Value: "true" }
-            - { Name: AGENTRQ_POSTGRES_HOST, Value: !GetAtt Database.Endpoint.Address }
+            - { Name: AGENTRQ_POSTGRES_HOST, Value: !If [OtherDatabase, !Ref DatabaseAddress, !GetAtt Database.Endpoint.Address] }
             - { Name: AGENTRQ_POSTGRES_PORT, Value: !GetAtt Database.Endpoint.Port }
             - { Name: AGENTRQ_POSTGRES_USER, Value: agentrq }
             - { Name: AGENTRQ_POSTGRES_DBNAME, Value: agentrq }
             - { Name: AGENTRQ_POSTGRES_SSL_MODE, Value: verify-full }
             - { Name: AGENTRQ_POSTGRES_SSL_ROOT_CERT, Value: /etc/ssl/certs/aws-rds-global-bundle.pem }
+            - { Name: AGENTRQ_POSTGRES_MAX_OPEN_CONNS, Value: !Ref DbConnectionsPerTask }
             # S3 at AWS's own endpoint, with the task role's credentials.
             - { Name: AGENTRQ_S3_REGION, Value: !Ref AWS::Region }
             - { Name: AGENTRQ_S3_BUCKET, Value: !Ref Bucket }
@@ -573,18 +764,23 @@ Resources:
             - { Name: AGENTRQ_AUTH_JWT_SECRET, ValueFrom: !Ref JwtSecret }
             # The settings' encryption key, under its name and, for agentrq-pro
             # v0.4.4 and older, its old one: one secret, so one value.
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            # Only read with: what the change has not reached yet.
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            - { Name: AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            # Only read with: the new key before it is written with, or what
+            # the change has not reached yet.
             - !If
-              - KeyChanging
-              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+              - KeyComing
+              - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Sub "${WorkspaceTokenKeySecret}::NEXT:" }
               - !If
-                - Restoring
-                - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }
-                - !Ref AWS::NoValue
+                - KeyChanging
+                - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref EarlierKeySecret }
+                - !If
+                  - Restoring
+                  - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !Ref RestoredKeySecretArn }
+                  - !Ref AWS::NoValue
             - { Name: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN, ValueFrom: !Ref RootAccessTokenSecret }
             - { Name: AGENTRQ_PROMETHEUS_TOKEN, ValueFrom: !Ref PrometheusTokenSecret }
+            - { Name: AGENTRQ_CLUSTER_SECRET, ValueFrom: !Ref ClusterSecret }
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -616,16 +812,17 @@ Resources:
             - { Name: ENV, Value: production }
             - { Name: AGENTRQ_SQLITE_ENABLED, Value: "false" }
             - { Name: AGENTRQ_POSTGRES_ENABLED, Value: "true" }
-            - { Name: AGENTRQ_POSTGRES_HOST, Value: !GetAtt Database.Endpoint.Address }
+            - { Name: AGENTRQ_POSTGRES_HOST, Value: !If [OtherDatabase, !Ref DatabaseAddress, !GetAtt Database.Endpoint.Address] }
             - { Name: AGENTRQ_POSTGRES_PORT, Value: !GetAtt Database.Endpoint.Port }
             - { Name: AGENTRQ_POSTGRES_USER, Value: agentrq }
             - { Name: AGENTRQ_POSTGRES_DBNAME, Value: agentrq }
             - { Name: AGENTRQ_POSTGRES_SSL_MODE, Value: verify-full }
             - { Name: AGENTRQ_POSTGRES_SSL_ROOT_CERT, Value: /etc/ssl/certs/aws-rds-global-bundle.pem }
+            - { Name: AGENTRQ_POSTGRES_MAX_OPEN_CONNS, Value: !Ref DbConnectionsPerTask }
           Secrets:
             - { Name: AGENTRQ_POSTGRES_PASSWORD, ValueFrom: !Ref DbPasswordSecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !Ref WorkspaceTokenKeySecret }
-            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_KEY, ValueFrom: !If [KeySwapped, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !Ref WorkspaceTokenKeySecret] }
+            - { Name: AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, ValueFrom: !If [KeyComing, !Sub "${WorkspaceTokenKeySecret}::NEXT:", !If [KeyChanging, !Ref EarlierKeySecret, !Ref RestoredKeySecretArn]] }
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -653,10 +850,11 @@ Resources:
       VpcId: !Ref VpcId
       HealthCheckProtocol: HTTP
       HealthCheckPort: "9090"
+      # Ready: its own agentrq-pro answers and the others list it.
       HealthCheckPath: /readyz
       HealthCheckIntervalSeconds: 10
       HealthyThresholdCount: 2
-      UnhealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
       TargetGroupAttributes:
         - { Key: preserve_client_ip.enabled, Value: "true" }
         - { Key: deregistration_delay.timeout_seconds, Value: "60" }
@@ -670,10 +868,12 @@ Resources:
       VpcId: !Ref VpcId
       HealthCheckProtocol: HTTP
       HealthCheckPort: "9090"
-      HealthCheckPath: /readyz
+      # Alive, never ready: a task is ready only once it has a certificate,
+      # and the CA's challenge for one comes in here.
+      HealthCheckPath: /healthz
       HealthCheckIntervalSeconds: 10
       HealthyThresholdCount: 2
-      UnhealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
       TargetGroupAttributes:
         - { Key: preserve_client_ip.enabled, Value: "true" }
         - { Key: deregistration_delay.timeout_seconds, Value: "60" }
@@ -694,23 +894,30 @@ Resources:
       Port: 80
       DefaultActions: [{ Type: forward, TargetGroupArn: !Ref HttpTargets }]
 
-  # One task, never two: a second agentrq-pro on the database is one its
-  # proxy cannot reach, and neither is ready. An update stops the old task
-  # before it starts the new one.
+  # With rolling, new tasks are ready before old ones stop. With stop-first,
+  # one task, and nothing beside it: ECS counts the tasks that run against 100%
+  # of the count, so the count must not rise in the same update.
   Service:
     Type: AWS::ECS::Service
-    DependsOn: [HttpsListener, HttpListener]
+    DependsOn: [HttpsListener, HttpListener, TaskFromTasks]
     Properties:
       Cluster: !Ref Cluster
       TaskDefinition: !Ref TaskDefinition
       LaunchType: FARGATE
       PlatformVersion: LATEST
-      DesiredCount: 1
+      DesiredCount: !If [StopsFirst, 1, !Ref TaskCount]
       DeploymentConfiguration:
-        MinimumHealthyPercent: 0
-        MaximumPercent: 100
+        MinimumHealthyPercent: !If [StopsFirst, 0, 100]
+        MaximumPercent: !If [StopsFirst, 100, 200]
         DeploymentCircuitBreaker: { Enable: true, Rollback: true }
-      HealthCheckGracePeriodSeconds: 360
+      # Tasks are spread over the subnets' zones, and brought back to that
+      # after a zone returns. ECS refuses it with a maximum of 100%.
+      AvailabilityZoneRebalancing: !If [StopsFirst, DISABLED, ENABLED]
+      # A first start that moves accounts must not be killed, and turning
+      # Sign-in on is a stop-first update. Without a hosted zone a task is
+      # ready only once somebody has pointed the names, and the proxy has its
+      # certificate.
+      HealthCheckGracePeriodSeconds: !If [HasZone, !If [StopsFirst, 360, 180], 1800]
       EnableExecuteCommand: false
       PropagateTags: SERVICE
       NetworkConfiguration:
@@ -761,6 +968,15 @@ Outputs:
     Value: !Ref Bucket
   LogGroup:
     Value: !Ref LogGroup
+  # What "Run on a restored database" in deploy/aws/README.md needs.
+  DatabaseIdentifier:
+    Value: !Ref Database
+  DbSubnetGroupName:
+    Value: !Ref DbSubnetGroup
+  DbParameterGroupName:
+    Value: !Ref DbParameterGroup
+  DatabaseSecurityGroupId:
+    Value: !Ref DatabaseSecurityGroup
   # What "Change the encryption key" and "Restore a database from before a
   # change of the key" in deploy/aws/README.md need.
   ClusterName:

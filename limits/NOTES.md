@@ -2,6 +2,10 @@
 
 > Read before changing how a place is taken, the table or the hooks.
 
+- **Every decision is the controller's; the repository is storage**, one read or
+  write a method, joined by its `Transaction`. What the server calls in a
+  transaction of its own gets the repository `Within` it (`hooks.go`). The
+  tests of what the add-on does with a database are at the top folder.
 - **An add-on asks through `internal/limit`, never through this package**:
   `limit.Register` from its `init`, `limit.Take` once the thing is saved, in
   the same transaction. Without Limits `Take` always says yes, so nothing
