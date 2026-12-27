@@ -87,7 +87,7 @@ func checkProjects(c ProjectsConfig) error {
 // ProjectCapSettings are the admin's projects settings the projects
 // controller meets: each cap's 0 is no cap. MaxIssuesPerProject,
 // MaxLinksPerIssue and MaxBlockersPerIssue are enforced by issues, and shown
-// there.
+// by projects.
 type ProjectCapSettings struct {
 	MaxProjectsPerTeam       int
 	MaxActiveProjectsPerTeam int

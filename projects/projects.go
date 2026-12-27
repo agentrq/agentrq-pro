@@ -134,9 +134,6 @@ type createLimits struct{ projects, issues *ratelimit.Budget }
 func (l createLimits) AllowProject(userID int64) bool { return l.projects.Allow(userID) }
 func (l createLimits) AllowIssue(userID int64) bool   { return l.issues.Allow(userID) }
 
-// errArchived refuses a trigger into an archived project.
-var errArchived = issue.ErrTriggerArchived
-
 // triggerTarget lets an event's trigger create an issue in a team's
 // project, as its owner, with the event's id as its trigger id, as a
 // triggered task has. An archived project, or one whose team the owner
