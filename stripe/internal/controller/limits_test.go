@@ -47,8 +47,8 @@ func TestPlanOf(t *testing.T) {
 		"one a later release writes of": {99, entity.PlanPro, false, limit.Plan{KeepsData: true}},
 	} {
 		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
-			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status, PlanID: c.plan, PlanSince: &since, Seats: 3, ExtraAgents: 4, UnknownPrice: c.unknown}).Error)
-		got, err := PlanOf(ctx, w.repo, 7)
+			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status, PlanID: c.plan, PlanSince: &since, SyncedAt: &since, Seats: 3, ExtraAgents: 4, UnknownPrice: c.unknown}).Error)
+		got, err := PlanOf(ctx, w.repo, 7, now)
 		if got.Since.Equal(c.want.Since) {
 			got.Since = c.want.Since
 		}
@@ -57,21 +57,30 @@ func TestPlanOf(t *testing.T) {
 		}
 	}
 	for name, account := range map[string]int64{"undecided": 9, "nobody's": 99} {
-		if got, err := PlanOf(ctx, w.repo, account); err != nil || got != (limit.Plan{}) {
+		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != (limit.Plan{}) {
 			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	// A plan that runs, and that nobody could read for days, may be over or
+	// another one by now.
+	must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
+		w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: model.StatusActive, PlanID: entity.PlanPro, PlanSince: &since, SyncedAt: &since, Seats: 3}).Error)
+	for after, want := range map[time.Duration]bool{2 * 24 * time.Hour: false, 2*24*time.Hour + time.Second: true} {
+		if got, err := PlanOf(ctx, w.repo, 7, since.Add(after)); err != nil || got.KeepsData != want {
+			t.Errorf("unread for %v: %+v, %v", after, got, err)
 		}
 	}
 	// And what cannot be read is no answer.
 	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusFree, "plan_id": entity.PlanFree}).Error)
 	for _, table := range []string{"addon_stripe_plans", "addon_stripe_subscriptions", "addon_authn_members"} {
 		must(t, w.db.Migrator().RenameTable(table, "away"))
-		if got, err := PlanOf(ctx, w.repo, 7); err == nil || got != (limit.Plan{}) {
+		if got, err := PlanOf(ctx, w.repo, 7, now); err == nil || got != (limit.Plan{}) {
 			t.Errorf("without %s: %+v, %v", table, got, err)
 		}
 		must(t, w.db.Migrator().RenameTable("away", table))
 	}
 	w.repo.fails = "CountPeople"
-	if _, err := PlanOf(ctx, w.repo, 7); !errors.Is(err, down) {
+	if _, err := PlanOf(ctx, w.repo, 7, now); !errors.Is(err, down) {
 		t.Errorf("the people cannot be counted: %v", err)
 	}
 }

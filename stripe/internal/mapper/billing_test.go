@@ -85,3 +85,18 @@ func TestCustomerToModel(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestWaiting(t *testing.T) {
+	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	for body, want := range map[string]entity.Waiting{
+		`{"pendingUntil":"2027-01-02T03:04:05Z"}`:                                              {PendingUntil: at},
+		`{"from":"2027-01-02T03:04:05Z","planId":2,"period":"year","seats":3,"extraAgents":4}`: {Period: entity.PeriodYear, Next: entity.Next{From: at, PlanID: 2, Seats: 3, ExtraAgents: 4}},
+	} {
+		if got, ok := WaitingRequestToEntity([]byte(body)); !ok || got != want {
+			t.Errorf("%s: %+v, %v", body, got, ok)
+		}
+	}
+	if _, ok := WaitingRequestToEntity([]byte("{")); ok {
+		t.Error("read what is no JSON")
+	}
+}

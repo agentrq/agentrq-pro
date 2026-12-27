@@ -166,7 +166,7 @@ func organizationMade(tx *gorm.DB, id int64) error {
 // planOf is the plan whose limits count for what account makes.
 func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
 	ctx, r := repository.In(tx)
-	return controller.PlanOf(ctx, r, account)
+	return controller.PlanOf(ctx, r, account, time.Now())
 }
 
 // hadPlans is whether any organization's plan is known here, also while the

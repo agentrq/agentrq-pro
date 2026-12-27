@@ -105,18 +105,20 @@ export function features(plan, period) {
   return [agents, sells && !endless && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
 }
 
-/** How many agents may run, and what for: { value, under }, or null while nothing limits them. */
-function agentsLine(b) {
-  const included = b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')
-  if (included === undefined) return null
+/** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
+function agentsLine(b, counts) {
+  const included = counts ? (b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')) : undefined
   const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period) : ''
+  if (included === undefined) return extra ? { label: 'Extra agents', value: extra, under: '' } : null
+  const label = 'Active agents'
   if (included === Infinity) {
     // Extra ones are paid for all the same.
-    if (b.activeAgents === undefined) return { value: 'No limit', under: extra }
-    return { value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
+    if (b.activeAgents === undefined) return { label, value: 'No limit', under: extra }
+    return { label, value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
   }
   const most = (included + b.extraAgents).toLocaleString('en-US')
   return {
+    label,
     value: b.activeAgents === undefined ? `Up to ${most}` : `${b.activeAgents.toLocaleString('en-US')} of ${most} active`,
     under: extra && `${included.toLocaleString('en-US')} included, ${extra}`,
   }
@@ -132,8 +134,10 @@ export function lines(b, payment) {
     out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${money(payment)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: payment ? 'Tax included.' : '' })
   }
   if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period) })
-  const agents = agentsLine(b), kept = keptFor(b.plan)
-  if (agents) out.push({ label: 'Active agents', ...agents })
+  // While it is not paid the server's own limits count, and nothing is deleted.
+  const counts = b.status !== 'unpaid'
+  const agents = agentsLine(b, counts), kept = counts && keptFor(b.plan)
+  if (agents) out.push(agents)
   if (kept) out.push({ label: 'Finished tasks', value: `Kept ${kept}` })
   return out
 }
