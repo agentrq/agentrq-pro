@@ -19,7 +19,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
-	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/reach"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -36,18 +37,18 @@ const (
 func id62(id int64) string { return monoflake.ID(id).String() }
 
 var (
-	coreRow = projectrepo.TeamRow{ID: core, Name: "core", IssueKey: "ENG"}
-	webRow  = projectrepo.TeamRow{ID: web, Name: "web", IssueKey: "WEB"}
-	opsRow  = projectrepo.TeamRow{ID: ops, Name: "ops", IssueKey: "ENG"}
+	coreRow = projectmodel.TeamRow{ID: core, Name: "core", IssueKey: "ENG"}
+	webRow  = projectmodel.TeamRow{ID: web, Name: "web", IssueKey: "WEB"}
+	opsRow  = projectmodel.TeamRow{ID: ops, Name: "ops", IssueKey: "ENG"}
 )
 
 // fakeTeams lists each account's teams, or fails with err.
 type fakeTeams struct {
-	of  map[int64][]projectrepo.TeamRow
+	of  map[int64][]projectmodel.TeamRow
 	err error
 }
 
-func (f *fakeTeams) ListUserTeams(_ context.Context, userID int64) ([]projectrepo.TeamRow, error) {
+func (f *fakeTeams) ListUserTeams(_ context.Context, userID int64) ([]projectmodel.TeamRow, error) {
 	return f.of[userID], f.err
 }
 
@@ -180,8 +181,8 @@ type rig struct {
 
 func newRig() *rig {
 	g := &rig{projects: &fakeProjects{}, issues: &fakeIssues{},
-		teams: &fakeTeams{of: map[int64][]projectrepo.TeamRow{alice: {coreRow, webRow}, bob: {coreRow}}}}
-	g.tools = Tools(Parts{Projects: g.projects, Issues: g.issues, Teams: g.teams})
+		teams: &fakeTeams{of: map[int64][]projectmodel.TeamRow{alice: {coreRow, webRow}, bob: {coreRow}}}}
+	g.tools = Tools(Parts{Projects: g.projects, Issues: g.issues, Account: reach.NewAccount(g.projects, g.issues, g.teams)})
 	return g
 }
 
@@ -360,17 +361,17 @@ func TestProjects(t *testing.T) {
 // A team's first project needs its issue key, which the refusal asks for.
 func TestFirstProjectOfATeamWithoutAKey(t *testing.T) {
 	g := newRig()
-	g.teams.of[bob] = []projectrepo.TeamRow{{ID: core, Name: "core"}}
+	g.teams.of[bob] = []projectmodel.TeamRow{{ID: core, Name: "core"}}
 	g.projects.err = &projectentity.TeamError{Kind: projectentity.TeamInvalid, Message: "set the team's issue key first: 3 capital letters, like ENG"}
 	g.refused(t, bob, "project", "create", map[string]any{"name": "Site"},
 		"set the team's issue key first: 3 capital letters, like ENG. The team has no issue key yet: send issueKey, 3 capital letters set once for good")
 	// A team with its key is refused as it is, and so is one whose teams
 	// cannot be read.
-	g.teams.of[bob] = []projectrepo.TeamRow{coreRow}
+	g.teams.of[bob] = []projectmodel.TeamRow{coreRow}
 	if _, err := g.call(t, bob, "project", "create", map[string]any{"name": "Site"}); err == nil || strings.Contains(err.Error(), "no issue key") {
 		t.Errorf("a team with its key: %v", err)
 	}
-	g.teams.of[bob] = []projectrepo.TeamRow{{ID: core, Name: "core"}}
+	g.teams.of[bob] = []projectmodel.TeamRow{{ID: core, Name: "core"}}
 	g.teams.err = errors.New("down")
 	if _, err := g.call(t, bob, "project", "create", map[string]any{"teamId": id62(core), "name": "Site"}); err == nil || strings.Contains(err.Error(), "no issue key") {
 		t.Errorf("teams unreadable: %v", err)
@@ -526,7 +527,7 @@ func (g *rig) blockerOK(t *testing.T, action string) {
 // both; teamId says which.
 func TestAKeyTwoTeamsUse(t *testing.T) {
 	g := newRig()
-	g.teams.of[alice] = []projectrepo.TeamRow{coreRow, opsRow}
+	g.teams.of[alice] = []projectmodel.TeamRow{coreRow, opsRow}
 	both := "core (" + id62(core) + "), ops (" + id62(ops) + ")"
 	g.refused(t, alice, "issue", "get", map[string]any{"issueId": "ENG-1"}, "the key ENG is used by more than one of this account's teams, "+both)
 	g.refused(t, alice, "issue", "search", map[string]any{"q": "ENG-1"}, both)
@@ -571,5 +572,13 @@ func TestPluginsCopyTheReferences(t *testing.T) {
 	}
 	if found != want {
 		t.Errorf("%d of the %d references are copied into the supervisor skills", found, want)
+	}
+}
+
+// A team id that is not one is refused before any team is read.
+func TestATeamIDThatIsNotOne(t *testing.T) {
+	g := newRig()
+	for _, action := range []string{"search", "get"} {
+		g.refused(t, alice, "issue", action, map[string]any{"issueId": "ENG-8", "teamId": "!"}, `teamId "!" is not an id`)
 	}
 }
