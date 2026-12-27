@@ -105,6 +105,10 @@ linters:
               desc: "a handler works on views and entities"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectrepo
               desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/coredb
+              desc: "a handler calls a controller"
+            - pkg: github.com/agentrq/agentrq-pro/projects/internal/coremodel
+              desc: "a handler works on views and entities"
             - pkg: github.com/agentrq/agentrq-pro/projects/internal/projectmodel
               desc: "a handler works on views and entities"
             - pkg: github.com/agentrq/agentrq-pro/teams/teamrepo
