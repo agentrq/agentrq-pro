@@ -173,13 +173,21 @@ done
 # numbers, for every pool size that is allowed.
 pools=$(sed -n 's/^ *AllowedValues: \[\(.*\)\]$/\1/p' "$work/cfn-conns" | tr -d ' ' | tr ',' ' ')
 [ -n "$pools" ] || { echo "parity: DbConnectionsPerTask has no AllowedValues" >&2; failed=1; }
-must "$tf" '(var.db_connections_per_task + 5) * (local.stops_first ? 1 : var.task_count * 2) + 20 <= local.db_max_connections' "Terraform's pool check"
-# stop-first runs one task: the pool sizes that fit a micro (80) then.
-fit=
-for c in $pools; do
-	[ $((c + 5 + 20)) -gt 80 ] || fit="$fit\"$c\", "
-done
-must "$cfn" "!Contains [[${fit%, }], !Ref DbConnectionsPerTask]" "CloudFormation's micro with one task"
+must "$tf" '(var.db_connections_per_task + 5) * var.task_count * 2 + 20 <= local.db_max_connections' "Terraform's pool check"
+# Neither asks less of stop-first: its one task keeps its connections while the
+# rolling update after it starts others beside it.
+if sed -n '/^Rules:/,/^Conditions:/p' "$cfn" | grep -q '!Ref Rollout'; then
+	echo "parity: the pool rules of $cfn must hold with stop-first as with rolling" >&2
+	failed=1
+fi
+# A change of class is done before tasks count on it. CloudFormation does both
+# by itself: it changes the database at once, and the tasks after it.
+must "$tf" 'apply_immediately = true' "Terraform changes the class at once"
+must "$tf" 'data.aws_db_instance.now.db_instance_class == var.db_instance_class' "Terraform reads the class the database runs"
+if grep -q 'ApplyImmediately: false' "$cfn"; then
+	echo "parity: $cfn must change the database at once" >&2
+	failed=1
+fi
 for class in Micro:micro:80 Small:small:180 Medium:medium:400 Large:large:850; do
 	name=Db${class%%:*}HoldsTheTasks limit=${class##*:} size=${class#*:}
 	size=${size%:*}
@@ -231,6 +239,13 @@ fi
 # refuse an em dash.
 if grep -n '—' "$cfn" terraform/*.tf >&2; then
 	echo "parity: an em dash in a template" >&2
+	failed=1
+fi
+
+# The guide's commands are pasted into a terminal, and an interactive zsh, a
+# Mac's, runs a comment as a command: the words go above the block.
+if awk '/^ *```sh$/ { f = 1; next } /^ *```/ { f = 0 } f && /(^|[ 	;&|])#/' README.md | grep . >&2; then
+	echo "parity: a comment in a command block of README.md" >&2
 	failed=1
 fi
 
