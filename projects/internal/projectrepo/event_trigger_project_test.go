@@ -109,7 +109,7 @@ func TestProjectEventTriggersGoWithTheirProjectAndTheirOwner(t *testing.T) {
 		alicesQ := g.mustTrigger(t, pjAlice, q.ID)
 		bobsP := g.mustTrigger(t, pjBob, g.p.ID)
 		bobsWorkspace := g.workspaceTrigger(t, pjBob, pjBobs)
-		ops, _, err := g.r.CreateProject(ctx, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "Ops", NameKey: "ops",
+		ops, _, err := storeProject(ctx, g.r, projectmodel.Project{ID: testIDs(), TeamID: 2, Name: "Ops", NameKey: "ops",
 			Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjCarol, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 100, 0)
 		if err != nil {
 			t.Fatal(err)

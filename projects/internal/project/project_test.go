@@ -676,13 +676,13 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			return err
 		}},
 		"create": {func(r *MockRepository) {
-			r.EXPECT().CreateProject(any, any, any, any, any).Return(projectrepo.ProjectRow{}, false, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error {
 			_, err := c.CreateProject(ctx, projectentity.CreateProjectRequest{Fields: projectentity.ProjectFields{Name: ptr("P")}})
 			return err
 		}},
 		"create, reading it back": {func(r *MockRepository) {
-			r.EXPECT().CreateProject(any, any, any, any, any).Return(row, false, nil)
+			r.EXPECT().Transaction(any, any).Return(nil)
 			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
 			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
@@ -731,7 +731,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().RemoveProjectLink(any, any).Return(errDB)
 		}, func(c Controller) error { return c.RemoveLink(ctx, ref) }},
 		"add a workspace": {func(r *MockRepository) {
-			r.EXPECT().AddProjectWorkspace(any, any, any).Return(projectrepo.ProjectWorkspaceRow{}, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error { _, err := c.AddWorkspace(ctx, ref); return err }},
 		"remove a workspace": {func(r *MockRepository) {
 			r.EXPECT().RemoveProjectWorkspace(any, any).Return(errDB)
@@ -749,7 +749,7 @@ func TestProjectRepositoryFailures(t *testing.T) {
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.WorkspaceProjects(ctx, alice, backend, true); return err }},
 		"create with a workspace": {func(r *MockRepository) {
-			r.EXPECT().CreateProjectWithWorkspace(any, any, any, any, any, any, any).Return(projectrepo.ProjectRow{}, false, errDB)
+			r.EXPECT().Transaction(any, any).Return(errDB)
 		}, func(c Controller) error {
 			_, err := c.CreateProject(ctx, projectentity.CreateProjectRequest{UserID: alice, TeamID: 1, WorkspaceID: backend, Fields: projectentity.ProjectFields{Name: ptr("P")}})
 			return err
