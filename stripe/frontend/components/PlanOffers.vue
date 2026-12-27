@@ -62,8 +62,10 @@ const periods = computed(() => {
   const same = off.size === 1 ? [...off][0] : ''
   return [{ value: 'month', label: 'Monthly' }, { value: 'year', label: same ? `Yearly, ${same}` : 'Yearly' }]
 })
+// From the plan's own limit; without one, tasks are not deleted by age.
+const kept = (o) => `Finished tasks are kept ${o.keptDays ? `for ${plural(o.keptDays, 'day')}` : 'as long as you subscribe'}`
 const features = (o) => {
   const agent = yearly.value ? o.agentYear : o.agentMonth
-  return [`${plural(o.agentsIncluded, 'active agent')} per person`, ...(agent ? [`More agents for ${money(agent)} ${yearly.value ? 'a year' : 'a month'} each`] : []), ...o.limits]
+  return [`${plural(o.agentsIncluded, 'active agent')} per person`, ...(agent ? [`More agents for ${money(agent)} ${yearly.value ? 'a year' : 'a month'} each`] : []), kept(o)]
 }
 </script>

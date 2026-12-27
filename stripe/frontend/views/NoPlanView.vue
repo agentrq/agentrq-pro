@@ -27,15 +27,12 @@
         <section :class="FORM_CARD" class="p-5 sm:px-8 sm:py-6" aria-labelledby="no-plan-else">
           <h2 id="no-plan-else" class="text-sm/6 font-bold text-ink">Without a plan</h2>
           <ul class="mt-2">
-            <li class="py-3 border-b border-line flex flex-wrap items-center justify-between gap-3">
+            <li class="py-3 flex flex-wrap items-center justify-between gap-3">
               <p class="min-w-0 flex-1 basis-60 text-sm/6 text-quiet">Take a copy of your data with you.</p>
               <button type="button" :class="SECONDARY_BUTTON">Export my data</button>
             </li>
-            <li class="pt-3 flex flex-wrap items-center justify-between gap-3">
-              <p class="min-w-0 flex-1 basis-60 text-sm/6 text-quiet">Delete your account and everything in it.</p>
-              <button type="button" :class="DANGER_BUTTON">Delete my account</button>
-            </li>
           </ul>
+          <button type="button" data-test="no-plan-delete" class="min-h-11 text-xs/5 text-quiet underline underline-offset-2 hover:text-ink">Delete my account</button>
         </section>
       </template>
     </main>
@@ -45,7 +42,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
-import { COMPACT_SECONDARY_BUTTON, DANGER_BUTTON, FORM_CARD, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { COMPACT_SECONDARY_BUTTON, FORM_CARD, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling } from '../api'
 import { takeLabel } from '../offer'
 import PlanOffers from '../components/PlanOffers.vue'
