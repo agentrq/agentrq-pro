@@ -25,8 +25,8 @@ type fake struct {
 	err             error
 }
 
-func (f *fake) Webhook(_ context.Context, body []byte, signature string) error {
-	f.body, f.signature = string(body), signature
+func (f *fake) Webhook(_ context.Context, w entity.Webhook) error {
+	f.body, f.signature = string(w.Body), w.Signature
 	return f.err
 }
 

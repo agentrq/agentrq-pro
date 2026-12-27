@@ -7,14 +7,15 @@
 package stripetest
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
-
-	"github.com/stripe/stripe-go/v87"
+	"time"
 )
 
 const (
@@ -153,9 +154,13 @@ func Event(object string, live bool) (body []byte, signature string) {
 	return Sign(fmt.Appendf(nil, `{"id":"evt_1","object":"event","type":"pretend","api_version":"2025-03-31.basil","livemode":%v,"data":{"object":%s}}`, live, object), Secret)
 }
 
-// Sign is body with the signature that secret makes of it now.
+// Sign is body with the signature that secret makes of it now, as Stripe's
+// documentation has it.
 func Sign(body []byte, secret string) ([]byte, string) {
-	return body, stripe.GenerateTestSignedPayload(&stripe.UnsignedPayload{Payload: body, Secret: secret}).Header
+	at := time.Now().Unix()
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%d.%s", at, body)
+	return body, fmt.Sprintf("t=%d,v1=%x", at, mac.Sum(nil))
 }
 
 // Changed is a webhook that says that a subscription of customer changed.

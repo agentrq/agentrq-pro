@@ -116,3 +116,9 @@ func TestPlans(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestWebhook(t *testing.T) {
+	if got := WebhookToEntity([]byte("{}"), "signed"); string(got.Body) != "{}" || got.Signature != "signed" {
+		t.Errorf("%+v", got)
+	}
+}

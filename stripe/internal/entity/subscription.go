@@ -68,6 +68,13 @@ type Subscription struct {
 	Readings int64
 }
 
+// Webhook is a request that says it is Stripe's: its body as it was sent, and
+// its signature.
+type Webhook struct {
+	Body      []byte
+	Signature string
+}
+
 type err string
 
 func (e err) Error() string { return string(e) }

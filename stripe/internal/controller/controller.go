@@ -49,7 +49,7 @@ type (
 		// webhook's own words are not used: they come late, twice and in any
 		// order. ErrForged for one that Stripe did not sign; after any other
 		// error, Stripe is to send it again.
-		Webhook(ctx context.Context, body []byte, signature string) error
+		Webhook(ctx context.Context, w entity.Webhook) error
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
@@ -68,8 +68,8 @@ type (
 // New is a Controller on p.
 func New(p Params) Controller { return &controller{Params: p, done: make(chan struct{})} }
 
-func (c *controller) Webhook(ctx context.Context, body []byte, signature string) error {
-	customer, err := c.Service.Customer(body, signature)
+func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
+	customer, err := c.Service.Customer(w.Body, w.Signature)
 	if err != nil {
 		return entity.ErrForged
 	}

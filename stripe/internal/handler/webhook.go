@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 )
 
 const (
@@ -47,7 +48,7 @@ func (p Params) webhook(c fiber.Ctx) error {
 	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	err := p.Controller.Webhook(ctx, body, c.Get("Stripe-Signature"))
+	err := p.Controller.Webhook(ctx, mapper.WebhookToEntity(body, c.Get("Stripe-Signature")))
 	switch {
 	case err == nil:
 		return c.SendStatus(http.StatusNoContent)

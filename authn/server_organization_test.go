@@ -510,3 +510,24 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		})
 	})
 }
+
+// A start forgets who was to be told of new organizations, so an add-on that
+// was turned off is told of none; who asks after it is told.
+func TestOnNewOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		told := 0
+		tell := func(*gorm.DB, int64) error { told++; return nil }
+		OnNewOrganization(tell)
+		t.Cleanup(func() { OnNewOrganization(nil) })
+		st.start("on", true, func(t *testing.T, s *site) {
+			for i, want := range []int{0, 1} {
+				id := int64(7 + i)
+				s.AddUser(id, "Ada"+strings.Repeat("a", i))
+				if status, body := s.Call(id, "GET", "/organization", ""); status != http.StatusOK || told != want {
+					t.Errorf("%d: %d %s, told of %d, want %d", id, status, body, told, want)
+				}
+				OnNewOrganization(tell)
+			}
+		})
+	})
+}

@@ -179,7 +179,7 @@ func sub(status string) stripetest.Subscription {
 func (w *world) webhook(t *testing.T, customer string) error {
 	t.Helper()
 	body, signature := stripetest.Changed(customer)
-	return w.Webhook(ctx, body, signature)
+	return w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature})
 }
 
 // Webhooks come twice and in any order: what counts is what Stripe has now.
@@ -203,8 +203,8 @@ func TestWebhook(t *testing.T) {
 	asked := w.stripe.Asked()
 	must(t, w.webhook(t, "cus_of_another_app"))
 	body, signature := stripetest.Event(`{"id":"price_1","object":"price"}`, false)
-	must(t, w.Webhook(ctx, body, signature))
-	if err := w.Webhook(ctx, body, "t=1,v1=00"); err != entity.ErrForged {
+	must(t, w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature}))
+	if err := w.Webhook(ctx, entity.Webhook{Body: body, Signature: "t=1,v1=00"}); err != entity.ErrForged {
 		t.Errorf("forged: %v", err)
 	}
 	if w.stripe.Asked() != asked {

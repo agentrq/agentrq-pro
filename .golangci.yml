@@ -271,7 +271,6 @@ linters:
           files:
             - "**/stripe/**"
             - "!**/stripe/internal/service/**"
-            - "!**/stripe/internal/stripetest/**"
           deny:
             - pkg: github.com/stripe/stripe-go
               desc: "only the service knows Stripe's types"

@@ -79,6 +79,11 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	}
 }
 
+// WebhookToEntity is a request to the webhook's address.
+func WebhookToEntity(body []byte, signature string) entity.Webhook {
+	return entity.Webhook{Body: body, Signature: signature}
+}
+
 // PriceIDs are the prices that a is paid at.
 func PriceIDs(a service.Subscription) []string {
 	out := make([]string, len(a.Items))
