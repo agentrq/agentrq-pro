@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
-	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -74,11 +73,11 @@ func createMissing(ctx context.Context, tx repository.Repository, personal func(
 		return c, err
 	}
 	if len(missing) > 0 {
-		organizations, members := make([]model.Organization, len(missing)), make([]model.Member, len(missing))
+		personals := make([]entity.Organization, len(missing))
 		for i, userID := range missing {
-			p := mapper.PersonalToModel(personal(userID))
-			organizations[i], members[i] = p.Organization, p.Member
+			personals[i] = personal(userID)
 		}
+		organizations, members := mapper.PersonalsToModel(personals)
 		// A membership another instance stores meanwhile fails this one on
 		// Postgres, by the snapshot, as a conflict to start over from.
 		if err := tx.CreateMembers(ctx, members); err != nil {

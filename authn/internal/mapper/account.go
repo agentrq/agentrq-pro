@@ -57,3 +57,12 @@ func CopiedToEntity(c model.Copied) entity.Moved {
 func RootToModel(id int64, email, name string, made time.Time) model.ServerAccount {
 	return model.ServerAccount{ID: id, CreatedAt: made, UpdatedAt: made, Email: email, Name: name}
 }
+
+// ViewsToEntity maps the views of a database.
+func ViewsToEntity(views []model.View) []entity.View {
+	out := make([]entity.View, len(views))
+	for i, v := range views {
+		out[i] = entity.View{Name: v.Name, Uses: v.Uses}
+	}
+	return out
+}

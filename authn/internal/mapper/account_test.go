@@ -52,3 +52,14 @@ func TestCountsCopiedAndRoot(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestViewsAndPersonals(t *testing.T) {
+	if got := ViewsToEntity([]model.View{{Name: "people", Uses: true}, {Name: "other"}}); !slices.Equal(got, []entity.View{{Name: "people", Uses: true}, {Name: "other"}}) {
+		t.Errorf("%+v", got)
+	}
+	a, b := entity.NewPersonal(70, 7, time.Now()), entity.NewPersonal(80, 8, time.Now())
+	organizations, members := PersonalsToModel([]entity.Organization{a, b})
+	if len(organizations) != 2 || organizations[1] != PersonalToModel(b).Organization || members[0] != PersonalToModel(a).Member {
+		t.Errorf("%+v, %+v", organizations, members)
+	}
+}

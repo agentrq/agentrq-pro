@@ -199,11 +199,11 @@ func moveRows(ctx context.Context, tx repository.Tables, from, to string) (entit
 // compare is ErrNotTheSame unless to has every account from has but root's,
 // each column the same, and no other.
 func compare(ctx context.Context, tx repository.Tables, from, to string) (entity.Moved, error) {
-	was, err := tx.CountCopied(ctx, from)
+	was, err := copied(ctx, tx, from)
 	if err != nil {
 		return entity.Moved{}, err
 	}
-	is, err := tx.CountCopied(ctx, to)
+	is, err := copied(ctx, tx, to)
 	if err != nil {
 		return entity.Moved{}, err
 	}
@@ -215,7 +215,13 @@ func compare(ctx context.Context, tx repository.Tables, from, to string) (entity
 		return entity.Moved{}, fmt.Errorf("%w: %d accounts, %d of them deleted, became %d and %d; the first ids that differ: %v",
 			ErrNotTheSame, was.Accounts, was.Deleted, is.Accounts, is.Deleted, ids)
 	}
-	return mapper.CopiedToEntity(is), nil
+	return is, nil
+}
+
+// copied counts the accounts of a table that a move is of.
+func copied(ctx context.Context, tx repository.Tables, table string) (entity.Moved, error) {
+	c, err := tx.CountCopied(ctx, table)
+	return mapper.CopiedToEntity(c), err
 }
 
 // drop drops a table that nothing of the operator's uses, and is
@@ -227,13 +233,13 @@ func drop(ctx context.Context, tx repository.Tables, table string) error {
 	if err != nil {
 		return err
 	}
-	views, err := tx.ListViews(ctx, table)
+	rows, err := tx.ListViews(ctx, table)
 	if err != nil {
 		return err
 	}
 	// A view that can't be read now, as with a function only its owner's own
 	// tool has, is told by its text; the others by reading them again after.
-	views = slices.DeleteFunc(views, func(v model.View) bool {
+	views := slices.DeleteFunc(mapper.ViewsToEntity(rows), func(v entity.View) bool {
 		if tx.ViewReadable(ctx, v.Name) {
 			return false
 		}

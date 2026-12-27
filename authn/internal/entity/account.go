@@ -28,3 +28,10 @@ type Moved struct {
 type Counts struct {
 	Accounts, Members, Organizations, Created int64
 }
+
+// View is a view of the database: Uses is whether its text names the table
+// that is to be dropped.
+type View struct {
+	Name string
+	Uses bool
+}
