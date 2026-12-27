@@ -232,6 +232,13 @@ func (b *broken) SaveCustomer(ctx context.Context, s model.Subscription) (bool, 
 	return b.Repository.SaveCustomer(ctx, s)
 }
 
+func (b *broken) PersonalOrganization(ctx context.Context, userID int64) (int64, error) {
+	if err := b.fail("PersonalOrganization"); err != nil {
+		return 0, err
+	}
+	return b.Repository.PersonalOrganization(ctx, userID)
+}
+
 func (b *broken) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
 	if err := b.fail("IsAdmin"); err != nil {
 		return false, err
@@ -619,5 +626,27 @@ func TestRun(t *testing.T) {
 	w.run(running)
 	if rounds.Load() < 5 {
 		t.Errorf("%d rounds", rounds.Load())
+	}
+}
+
+// Nobody who deletes their account waits for a long round to end.
+func TestDeletedDuringARound(t *testing.T) {
+	w := start(t)
+	deleted := make(chan struct{}, 1)
+	w.Deleted = deleted
+	w.organizations(t, 2, 3)
+	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2", 3: "cus_3"} {
+		w.customer(t, id, customer, model.StatusActive)
+		theirs := sub("active")
+		theirs.ID = "sub_of_" + customer
+		w.stripe.Hold(customer, theirs)
+	}
+	deleted <- struct{}{}
+	w.repo.fails = "SaveNextSync" // the round ends at its first
+	if err := w.readDue(ctx); !errors.Is(err, down) {
+		t.Fatal(err)
+	}
+	if is := w.stripe.Held("cus_1")[0].Status; is != "canceled" || len(w.rows(t)) != 2 {
+		t.Errorf("%s, %v", is, w.rows(t))
 	}
 }

@@ -18,6 +18,9 @@ import (
 const taxCode = "txcd_10103001"
 
 func (s *service) SaveProduct(ctx context.Context, p Product) error {
+	if err := s.own(ctx); err != nil {
+		return err
+	}
 	_, err := s.client.V1Products.Update(ctx, p.ID, &stripe.ProductUpdateParams{
 		Active: stripe.Bool(true), Name: stripe.String(p.Name), Description: stripe.String(p.Description),
 		TaxCode: stripe.String(taxCode), UnitLabel: stripe.String(p.Unit),

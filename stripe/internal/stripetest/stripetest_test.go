@@ -195,3 +195,48 @@ func TestCheckouts(t *testing.T) {
 		t.Errorf("%v, %v", s.Customers(), s.Portals())
 	}
 }
+
+// What a deleted customer had is over, and it takes no requests.
+func TestDelete(t *testing.T) {
+	s := New(t)
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active"})
+	s.Delete("cus_1")
+	if is := s.Held("cus_1"); len(is) != 1 || is[0].Status != "canceled" || is[0].Ended == 0 {
+		t.Errorf("%+v", is)
+	}
+	r, _ := http.NewRequest(http.MethodGet, s.URL+"/v1/checkout/sessions?status=open&customer=cus_1", nil)
+	r.Header.Set("Authorization", "Bearer "+Key)
+	if res, err := http.DefaultClient.Do(r); err != nil || res.StatusCode != http.StatusBadRequest {
+		t.Errorf("its checkouts: %v, %v", res, err)
+	}
+	for _, other := range []bool{true, false} {
+		s.OtherAccount(other)
+		r, _ := http.NewRequest(http.MethodGet, s.URL+"/v1/account", nil)
+		r.Header.Set("Authorization", "Bearer "+Key)
+		s.BeforeAnswer(func() { t.Error("the account's answer is late") })
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if strings.Contains(string(body), Account) == other {
+			t.Errorf("another account's %v: %s", other, body)
+		}
+	}
+	s.BeforeAnswer(nil)
+	for _, path := range []string{"/v1/checkout/sessions", "/v1/billing_portal/sessions"} {
+		r, _ := http.NewRequest(http.MethodPost, s.URL+path, strings.NewReader("customer=cus_1"))
+		r.Header.Set("Authorization", "Bearer "+Key)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `"param":"customer"`) {
+			t.Errorf("%s: %d %s", path, res.StatusCode, body)
+		}
+	}
+}

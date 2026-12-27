@@ -15,7 +15,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    | Variable | What it is |
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
-   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions and the Customer portal. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions and the Customer portal, and has to be allowed to read its own account. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
@@ -64,6 +64,8 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
+
+**A key of another account than the one that is set** makes nothing and cancels nothing: the log says that they do not fit.
 
 **Changing to another Stripe account, or from a sandbox to the live mode:** who subscribed in the first keeps the last known state, as the new key does not know them. The log says at the start how many they are. The plans on sale have to be saved once more, which makes them in the new account; the log names them, and the plans' API marks them as `missing`.
 

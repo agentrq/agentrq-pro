@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -23,6 +24,9 @@ const (
 )
 
 func (s *service) CreateCustomer(ctx context.Context, c Customer) (string, error) {
+	if err := s.own(ctx); err != nil {
+		return "", err
+	}
 	made, err := s.client.V1Customers.Create(ctx, &stripe.CustomerCreateParams{
 		Email: stripe.String(c.Email), Metadata: map[string]string{organizationKey: strconv.FormatInt(c.OrganizationID, 10)},
 	})
@@ -47,10 +51,20 @@ func (s *service) CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage,
 		params.SubscriptionData = &stripe.CheckoutSessionCreateSubscriptionDataParams{TrialPeriodDays: stripe.Int64(int64(c.TrialDays))}
 	}
 	made, err := s.client.V1CheckoutSessions.Create(ctx, params)
+	if noCustomer(err) {
+		return CheckoutPage{}, s.gone(ctx)
+	}
 	if err != nil {
 		return CheckoutPage{}, refused(err)
 	}
 	return CheckoutPage{ID: made.ID, URL: made.URL}, nil
+}
+
+// noCustomer is whether err is that the customer was deleted, and not that
+// something else is missing. Stripe goes on listing nothing for one.
+func noCustomer(err error) bool {
+	var said *stripe.Error
+	return errors.As(err, &said) && said.Code == stripe.ErrorCodeResourceMissing && said.Param == "customer"
 }
 
 // openCheckouts are the ids of the customer's that can still be paid, the
@@ -60,7 +74,7 @@ func (s *service) openCheckouts(ctx context.Context, customerID string) (ids []s
 	params.Limit = stripe.Int64(page)
 	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
 		if is(err, stripe.ErrorCodeResourceMissing) {
-			return nil, ErrGone
+			return nil, s.gone(ctx)
 		}
 		if err != nil {
 			return nil, refused(err)
@@ -80,11 +94,10 @@ func (s *service) EndCheckouts(ctx context.Context, customerID, before string) e
 			return err
 		}
 		if before != "" {
-			// One that is not there was ended by a newer one, which ends
-			// these too.
+			// The newer one ends these too.
 			at := slices.Index(open, before)
 			if at < 0 {
-				return nil
+				return ErrReplaced
 			}
 			open = open[at+1:]
 		}
@@ -116,6 +129,9 @@ func (s *service) Portal(ctx context.Context, customerID, returnURL string) (str
 	made, err := s.client.V1BillingPortalSessions.Create(ctx, &stripe.BillingPortalSessionCreateParams{
 		Configuration: stripe.String(configuration), Customer: stripe.String(customerID), ReturnURL: stripe.String(returnURL),
 	})
+	if noCustomer(err) {
+		return "", s.gone(ctx)
+	}
 	if err != nil {
 		return "", refused(err)
 	}

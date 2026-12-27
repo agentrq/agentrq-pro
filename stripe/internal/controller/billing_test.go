@@ -447,3 +447,64 @@ func TestEndGone(t *testing.T) {
 		t.Errorf("%s", log)
 	}
 }
+
+// Root's session names no organization: it is the one they have.
+func TestRoot(t *testing.T) {
+	w := selling(t)
+	root := entity.Buyer{UserID: ada.UserID, Email: ada.Email}
+	must(t, w.db.Exec("UPDATE addon_authn_members SET id = ? WHERE user_id = ?", ada.UserID, ada.UserID).Error)
+	if b, err := w.Billing(ctx, root); err != nil || len(b.Offers) != 1 {
+		t.Errorf("%+v, %v", b, err)
+	}
+	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" {
+		t.Errorf("%q, %v, %+v", url, err, w.stripe.Customers())
+	}
+	w.repo.fails = "PersonalOrganization"
+	if _, err := w.Billing(ctx, root); !errors.Is(err, down) {
+		t.Error(err)
+	}
+}
+
+// Somebody deleted the customer in Stripe: who comes back is made a new one.
+func TestADeletedCustomer(t *testing.T) {
+	w := selling(t)
+	was := w.pay(t, w.buy(t, monthly)).CustomerID
+	w.stripe.Delete(was)
+	if b, err := w.RefreshBilling(ctx, ada); err != nil || !b.CanSubscribe() {
+		t.Fatalf("%+v, %v", b, err)
+	}
+	if _, err := w.Portal(ctx, ada); !errors.Is(err, entity.ErrNoCustomer) {
+		t.Errorf("the portal: %v", err)
+	}
+	w.repo.fails = "SaveCustomer"
+	if _, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) {
+		t.Errorf("not saved: %v", err)
+	}
+	w.repo.fails = ""
+	if b := w.pay(t, w.buy(t, monthly)); b.CustomerID == was || b.Status != entity.StatusActive {
+		t.Errorf("%+v", b)
+	}
+}
+
+// Of two checkouts at once the older one's address is not given out.
+func TestAnOlderCheckout(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	var newer func()
+	newer = func() {
+		if len(w.stripe.Checkouts()) < 2 {
+			w.stripe.BeforeAnswer(newer)
+			return
+		}
+		if _, err := w.Checkout(ctx, ada, monthly); err != nil {
+			t.Error(err)
+		}
+	}
+	w.stripe.BeforeAnswer(newer)
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrBusy) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	if all := w.stripe.Checkouts(); len(all) != 3 || all[2].Status != "open" {
+		t.Errorf("%+v", all)
+	}
+}

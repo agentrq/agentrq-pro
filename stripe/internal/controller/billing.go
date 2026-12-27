@@ -36,8 +36,16 @@ const (
 	billingPath = "/settings?tab=addon-stripe-billing"
 )
 
-// admin refuses whoever is no admin of the organization.
-func (c *controller) admin(ctx context.Context, who entity.Buyer) error {
+// admin refuses whoever is no admin of the organization. The server names none
+// for root, who has their own as everybody has.
+func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
+	if who.OrganizationID == 0 {
+		id, err := c.Repository.PersonalOrganization(ctx, who.UserID)
+		if err != nil {
+			return err
+		}
+		who.OrganizationID = id
+	}
 	is, err := c.Repository.IsAdmin(ctx, who.OrganizationID, who.UserID)
 	if err == nil && !is {
 		err = entity.ErrNotAdmin
@@ -46,7 +54,7 @@ func (c *controller) admin(ctx context.Context, who entity.Buyer) error {
 }
 
 func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
@@ -79,7 +87,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 }
 
 func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
 	if _, err := c.Refresh(ctx, who.OrganizationID); err != nil && !errors.Is(err, entity.ErrNotFound) {
@@ -92,7 +100,7 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 // twice at once: the newest page alone can be paid, and its address is given
 // out only once nothing was bought on an older one.
 func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error) {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, time.Time{})
@@ -116,14 +124,25 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		trial = 0
 	}
 	seats, until := max(o.Seats, people, 1), c.Now().Add(open)
-	page, err := c.Service.CreateCheckout(ctx, service.Checkout{
+	order := service.Checkout{
 		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: seats}}, TrialDays: trial, Managed: c.Managed,
 		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: until,
-	})
+	}
+	page, err := c.Service.CreateCheckout(ctx, order)
+	if errors.Is(err, service.ErrGone) {
+		// Somebody deleted the customer in Stripe, with all that it had.
+		s.CustomerID = ""
+		if order.CustomerID, err = c.customer(ctx, who, s); err != nil {
+			return "", err
+		}
+		page, err = c.Service.CreateCheckout(ctx, order)
+	}
 	if err != nil {
 		return "", noAnswer(err)
 	}
-	if err := c.Service.EndCheckouts(ctx, customer, page.ID); err != nil {
+	if err := c.Service.EndCheckouts(ctx, order.CustomerID, page.ID); errors.Is(err, service.ErrReplaced) {
+		return "", entity.ErrBusy
+	} else if err != nil {
 		return "", noAnswer(err)
 	}
 	// Read again once the page is over, for whom neither the page nor a
@@ -137,7 +156,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// An account deleted since has its row until endGone was there. One that is
 	// deleted from here on has this page ended by it.
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", seats).Int("trial_days", trial).
@@ -215,7 +234,7 @@ func (c *controller) customer(ctx context.Context, who entity.Buyer, s entity.Su
 }
 
 func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, error) {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
@@ -227,6 +246,9 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 		return "", entity.ErrNoCustomer
 	}
 	url, err := c.Service.Portal(ctx, s.CustomerID, c.Origin+billingPath+"&checkout=portal")
+	if errors.Is(err, service.ErrGone) {
+		return "", entity.ErrNoCustomer
+	}
 	if err != nil {
 		return "", noAnswer(err)
 	}

@@ -73,6 +73,15 @@
 - **A customer and a price are of one Stripe account**, sandbox or live
   (`stripe_account`). Another account's are never asked for or closed: that a
   key does not know them says nothing of them.
+- **Whose the key is, is asked before the first thing is made in Stripe and
+  before a customer is taken for gone** (`own`). A key of another account knows
+  no customer either: a deleted account's row would go, and its subscription
+  would be charged on.
+- **Of a customer deleted in Stripe, its ended subscriptions are still listed**,
+  and only a new checkout or the portal is refused. So `Checkout` makes a new
+  one then.
+- **Root's session names no organization** (`admin`): it is found by the
+  account.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
   made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
