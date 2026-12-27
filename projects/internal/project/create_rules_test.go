@@ -7,6 +7,8 @@ package project
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,13 +53,23 @@ func (s *newStore) GetOwnWorkspace(_ context.Context, id, _ int64) (coremodel.Wo
 	return coremodel.Workspace{ID: id, ForkOfID: s.forkOf}, s.step("workspace")
 }
 
-func (s *newStore) LockOwnWorkspace(context.Context, int64, int64) error { return s.step("hold") }
+func (s *newStore) LockOwnWorkspace(_ context.Context, workspaceID, userID int64) error {
+	s.about("hold ", workspaceID, " ", userID)
+	return s.step("hold")
+}
 
-func (s *newStore) WorkspaceSharedWithTasks(context.Context, int64, int64, int64) (bool, error) {
+func (s *newStore) WorkspaceSharedWithTasks(_ context.Context, teamID, workspaceID, userID int64) (bool, error) {
+	s.about("shared ", teamID, " ", workspaceID, " ", userID)
 	return !s.hidden, s.step("shared")
 }
 
-func (s *newStore) GetProjectWorkspace(context.Context, int64, int64) (projectrepo.ProjectWorkspaceRow, error) {
+func (s *newStore) LockProject(_ context.Context, teamID, projectID int64) error {
+	s.about("lock ", teamID, " ", projectID)
+	return s.step("lock")
+}
+
+func (s *newStore) GetProjectWorkspace(_ context.Context, projectID, workspaceID int64) (projectrepo.ProjectWorkspaceRow, error) {
+	s.about("on ", projectID, " ", workspaceID)
 	if err := s.step("on"); err != nil {
 		return projectrepo.ProjectWorkspaceRow{}, err
 	}
@@ -198,6 +210,16 @@ func TestAWorkspaceIsPutOnAProjectUnderItsLocks(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, c.err)
 		case c.workspace != 0 && row.WorkspaceID != c.workspace:
 			t.Errorf("%s: put workspace %d, want %d", name, row.WorkspaceID, c.workspace)
+		}
+		// The one held, asked about and put there is the parent of a fork,
+		// and everything is the workspace owner's, in the project's team.
+		if c.workspace != 0 {
+			w := c.workspace
+			want := []string{"member 1 7", fmt.Sprint("hold ", w, " ", 7), fmt.Sprint("shared ", 1, " ", w, " ", 7), "lock 1 5",
+				fmt.Sprint("on ", 5, " ", w), fmt.Sprint("on ", 5, " ", w)}
+			if !slices.Equal(tx.asked, want) {
+				t.Errorf("%s: asked about %q, want %q", name, tx.asked, want)
+			}
 		}
 		if got := strings.Join(tx.calls, " "); got != c.calls {
 			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
