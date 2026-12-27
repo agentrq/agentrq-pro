@@ -17,15 +17,19 @@ change that add-on**.
 
 `authn/internal` is the split to copy. The lint has traps:
 
-- A new package is checked only once its path is in a rule of `.golangci.yml`.
-- Of the top files, only those of `authn`, `authz` and `limits` are checked. Teams,
-  Projects and Webhooks still choose their license key there, and Teams'
+- A new package is checked only once its path is in a rule of `.golangci.yml`;
+  `go test ./internal/layers` fails until it is.
+- Of the top files, only those of `authn`, `authz`, `limits`, `projects` and
+  `webhook` are checked. Teams still chooses its license key there, and its
   `api.go` builds queries. Don't copy that.
 - It sees direct imports only, not what a package brings in through another.
 - A repository may take the types of `backend/addon`: the server calls its
   hooks and accounts in its own transaction.
 - Some controllers of Teams and Projects are older and take a `*gorm.DB`.
   Don't copy them.
+- **A transaction:** the repository has `Transaction(ctx, func(Repository) error)`,
+  and `In(tx)`, with its context, for a hook the server calls in its own. A controller never sees a
+  `*gorm.DB`.
 
 ## AgentRQ is a pinned submodule
 
@@ -46,6 +50,12 @@ change that add-on**.
 - **Every signed-in route needs a scope name**:
   `r.Get("/notes", list).Name("note:list")`. The server does not start with a
   route that has none.
+
+## Goroutines
+
+The server recovers no goroutine of an add-on's, so a panic in one ends it.
+New background work defers `internal/recovered.Log`, around each item so the
+next still runs; most older goroutines have none yet.
 
 ## Tests
 

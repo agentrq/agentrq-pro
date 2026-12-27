@@ -28,7 +28,7 @@ var AddOn = addon.AddOn{
 	EnabledEnv: "AGENTRQ_AUTHZ_ENABLED",
 	Models:     []any{&model.Relation{}, &model.Fill{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      repository.Hooks,
+	Hooks:      hooks,
 	Authorizes: true,
 	Build:      build,
 	Telemetry:  controller.Telemetry,

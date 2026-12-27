@@ -19,7 +19,8 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
-	"github.com/agentrq/agentrq-pro/webhook/internal/slots"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
+	"github.com/agentrq/agentrq-pro/webhook/internal/repository/slots"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
@@ -78,32 +79,7 @@ type Controller interface {
 }
 
 // Repository is what the controller reads and writes.
-type Repository interface {
-	CreateWebhook(ctx context.Context, w model.Webhook) error
-	CountWebhooks(ctx context.Context, workspaceID int64) (int64, error)
-	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
-	GetWebhookByID(ctx context.Context, id int64) (model.Webhook, error)
-	ListWebhooks(ctx context.Context, workspaceID int64) ([]model.Webhook, error)
-	// UpdateWebhook and RotateWebhookSecret change a webhook only as it was
-	// read, and return ErrConflict otherwise.
-	UpdateWebhook(ctx context.Context, id, workspaceID int64, ch model.WebhookChange) error
-	RotateWebhookSecret(ctx context.Context, id, workspaceID int64, from, to string, until, at time.Time) error
-	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
-	// RecordWebhookAttempt notes an attempt's outcome on its webhook, and
-	// reports whether a failure turned it off: once, however many
-	// instances fail it at the same time.
-	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore, staleBefore time.Time) (bool, error)
-	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16, done bool) error
-	WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error)
-	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
-	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
-	QuietWorkspaces(ctx context.Context, quietSince time.Time) ([]int64, error)
-	DeleteWorkspaceWebhooks(ctx context.Context, workspaceID int64) error
-	// WebhookWorkspaces lists the workspaces that have a webhook.
-	WebhookWorkspaces(ctx context.Context) ([]int64, error)
-	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error
-}
+type Repository = repository.Repository
 
 // The add-on's telemetry actions: a person's changes are stored, and the
 // deliveries, too many to store, are counted on Prometheus only.
@@ -163,6 +139,8 @@ type controller struct {
 	openQueue func(dir string) (fq.FileQueue, error)
 	// failed are the places that could not be taken over, once logged.
 	failed sync.Map
+	// unread is how many times in a row each delivery could not be read.
+	unread sync.Map
 	// lanes are the webhooks with deliveries waiting to be sent, and sends
 	// a slot for each attempt being made, server-wide.
 	lanesMu sync.Mutex
@@ -356,7 +334,7 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 		ch.Enabled = &w.Enabled
 	}
 	if err := c.repo.UpdateWebhook(ctx, w.ID, w.WorkspaceID, ch); err != nil {
-		return entity.Webhook{}, err
+		return entity.Webhook{}, changeError(err)
 	}
 	// Read again: it says what the server did meanwhile, such as turn it off.
 	if w, err = c.repo.GetWebhook(ctx, w.ID, w.WorkspaceID); err != nil {
@@ -366,6 +344,14 @@ func (c *controller) Update(ctx context.Context, userID, workspaceID, id int64, 
 	c.count(ctx, ActionUpdate, w, "human")
 	audited(ctx, audits.Update, w).Msg("webhook changed")
 	return toEntity(w), nil
+}
+
+// changeError is a change's error as the add-on's callers know it.
+func changeError(err error) error {
+	if errors.Is(err, repository.ErrConflict) {
+		return entity.ErrConflict
+	}
+	return err
 }
 
 // apply checks and sets the fields req sets.
@@ -486,7 +472,7 @@ func (c *controller) RotateSecret(ctx context.Context, userID, workspaceID, id i
 	now := c.now()
 	until := now.Add(rotationOverlap)
 	if err := c.repo.RotateWebhookSecret(ctx, w.ID, w.WorkspaceID, w.Secret, sealed, until, now); err != nil {
-		return entity.Webhook{}, err
+		return entity.Webhook{}, changeError(err)
 	}
 	w.PrevSecret, w.PrevSecretUntil, w.Secret, w.UpdatedAt = w.Secret, &until, sealed, now
 	c.count(ctx, ActionUpdate, w, "human")

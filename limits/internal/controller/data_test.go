@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
 
 // old are old finished tasks by their owner, each a number, and what was done
@@ -50,33 +51,39 @@ func (o *old) did(op string) error {
 	return o.fail[op]
 }
 
-func (o *old) Accounts(_ context.Context, after int64, most int) ([]int64, error) {
+// Transaction keeps the steps on o, whose job and accounts these are.
+func (o *old) Transaction(_ context.Context, steps func(repository.Repository) error) error {
+	return steps(o)
+}
+
+func (o *old) ListAccounts(_ context.Context, after int64, most int) ([]int64, error) {
 	all := []int64{7, 8, 9}
 	i, _ := slices.BinarySearch(all, after+1)
 	return all[i:min(len(all), i+most)], o.fail["accounts"]
 }
 
-func (o *old) StartJob(_ context.Context, name string, by int64, now, until time.Time) (bool, error) {
+func (o *old) CreateJob(context.Context, string, time.Time) error { return o.fail["watch"] }
+
+func (o *old) SaveStaleJobSeen(_ context.Context, name string, before, now time.Time) (bool, error) {
+	if name != "data" || now.Sub(before) != away {
+		return false, errors.New("watched as another")
+	}
+	return o.unseen, nil
+}
+
+func (o *old) SaveDefaultTime(ctx context.Context, kind string, least int64, now time.Time) (bool, error) {
+	if kind != "data" || least != 0 {
+		return false, errors.New("watched as another")
+	}
+	o.unseen = false
+	return o.fake.SaveDefaultTime(ctx, kind, least, now)
+}
+
+func (o *old) HoldDueJob(_ context.Context, name string, by int64, now, until time.Time) (bool, error) {
 	if until.Sub(now) != held || name != "data" {
 		return false, errors.New("held for another time")
 	}
 	return !o.taken && !now.Before(o.next), o.did("start")
-}
-
-func (o *old) WatchJob(_ context.Context, name, kind string, now time.Time, unseen time.Duration) (bool, error) {
-	if name != "data" || kind != "data" || unseen != away {
-		return false, errors.New("watched as another")
-	}
-	if !o.unseen {
-		return false, o.fail["watch"]
-	}
-	o.unseen = false
-	for i := range o.rows {
-		if o.rows[i].Kind == kind {
-			o.rows[i].UpdatedAt = now
-		}
-	}
-	return true, nil
 }
 
 func (o *old) HoldJob(_ context.Context, _ string, by int64, now, until time.Time) (bool, error) {
@@ -86,7 +93,7 @@ func (o *old) HoldJob(_ context.Context, _ string, by int64, now, until time.Tim
 	return !o.taken, o.did("hold")
 }
 
-func (o *old) EndJob(_ context.Context, _ string, by int64, next time.Time) error {
+func (o *old) SaveJobEnd(_ context.Context, _ string, by int64, next time.Time) error {
 	o.next = next
 	return o.did("end")
 }
@@ -415,5 +422,24 @@ func TestPreview(t *testing.T) {
 	o.err = down
 	if _, err := o.data().Preview(ctx, "data", 90); !errors.Is(err, down) {
 		t.Errorf("the time now is not read: %v", err)
+	}
+}
+
+// The server recovers no goroutine of an add-on's: a panic in the job ends
+// that try alone.
+func TestRunGoesOnAfterAPanic(t *testing.T) {
+	o := newOld()
+	until, stop := context.WithCancel(ctx)
+	d := o.data()
+	tries := 0
+	d.NextID = func() int64 {
+		if tries++; tries == 1 {
+			panic("no ids now")
+		}
+		stop()
+		return 5
+	}
+	if line := logged(t, func() { d.Run(until) }); !strings.Contains(line, `"panic":"no ids now"`) || tries != 2 {
+		t.Errorf("tried %d times, logged %s", tries, line)
 	}
 }

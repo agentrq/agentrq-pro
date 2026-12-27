@@ -1,0 +1,180 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// Attempts is how many times a start tries again when another instance writes
+// the same rows meanwhile.
+const Attempts = 10
+
+// CreatePersonal stores p, a Personal organization, and reports whether it
+// did: not when the person has one already. repository.ErrNotFound when there
+// is no such account.
+func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organization) (bool, error) {
+	row := mapper.PersonalToModel(p)
+	created := false
+	err := r.Transaction(ctx, func(tx repository.Repository) error {
+		// The membership first: of two at once the second waits here for the
+		// first, then finds its row.
+		made, err := tx.CreateMember(ctx, row.Member)
+		if err != nil || !made {
+			return err
+		}
+		there, err := tx.CountAccounts(ctx, row.Member.UserID)
+		if err != nil {
+			return err
+		}
+		if there == 0 {
+			return repository.ErrNotFound
+		}
+		created = true
+		return tx.CreateOrganization(ctx, row.Organization)
+	})
+	return created && err == nil, err
+}
+
+// CreateMissingPersonal stores what personal gives for each account without a
+// Personal organization, all of them or, when any account would still not have
+// one, none: ErrCounts.
+func CreateMissingPersonal(ctx context.Context, r repository.Repository, personal func(userID int64) entity.Organization) (entity.Counts, error) {
+	for attempt := 1; ; attempt++ {
+		var c entity.Counts
+		// Of one moment, so that an account signing up meanwhile is in all of
+		// the counts or in none.
+		err := r.SnapshotTransaction(ctx, func(tx repository.Repository) (err error) {
+			if err := tx.HoldWrites(ctx); err != nil {
+				return err
+			}
+			c, err = createMissing(ctx, tx, personal)
+			return err
+		})
+		if !repository.WrittenMeanwhile(err) || attempt == Attempts {
+			return c, err
+		}
+	}
+}
+
+func createMissing(ctx context.Context, tx repository.Repository, personal func(userID int64) entity.Organization) (entity.Counts, error) {
+	var c entity.Counts
+	missing, err := tx.ListAccountsWithoutPersonal(ctx)
+	if err != nil {
+		return c, err
+	}
+	if len(missing) > 0 {
+		personals := make([]entity.Organization, len(missing))
+		for i, userID := range missing {
+			personals[i] = personal(userID)
+		}
+		organizations, members := mapper.PersonalsToModel(personals)
+		// A membership another instance stores meanwhile fails this one on
+		// Postgres, by the snapshot, as a conflict to start over from.
+		if err := tx.CreateMembers(ctx, members); err != nil {
+			return c, err
+		}
+		if err := tx.CreateOrganizations(ctx, organizations); err != nil {
+			return c, err
+		}
+	}
+	counted, err := tx.CountPersonal(ctx)
+	c = mapper.CountsToEntity(counted)
+	if err != nil {
+		return c, err
+	}
+	if c.Members != c.Accounts || c.Organizations != c.Accounts {
+		return c, fmt.Errorf("%w: %d accounts, %d admins of their own, %d organizations", ErrCounts, c.Accounts, c.Members, c.Organizations)
+	}
+	c.Created = int64(len(missing))
+	return c, nil
+}
+
+// MoveAccounts is MoveAccount for each, in turn, all or none.
+func MoveAccounts(ctx context.Context, r repository.Repository, moves []entity.Move) error {
+	return r.Transaction(ctx, func(tx repository.Repository) error {
+		if err := tx.HoldWrites(ctx); err != nil {
+			return err
+		}
+		for _, m := range moves {
+			if err := MoveAccount(ctx, tx, m.OldID, m.NewID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MoveAccount moves the memberships of the account oldID to newID, in the
+// transaction r is on, the Personal one's own id with it. Again, it finds
+// nothing to move. When newID has a Personal organization already, that one
+// stays and oldID's goes: a person has one.
+func MoveAccount(ctx context.Context, r repository.Repository, oldID, newID int64) error {
+	if oldID == 0 || oldID == newID {
+		return nil
+	}
+	taken, err := r.CountMembers(ctx, newID)
+	if err != nil {
+		return err
+	}
+	if taken > 0 {
+		if err := deletePersonal(ctx, r, oldID); err != nil {
+			return err
+		}
+	}
+	if err := r.SaveMemberID(ctx, oldID, newID); err != nil {
+		return err
+	}
+	return r.SaveMemberUser(ctx, oldID, newID)
+}
+
+// DeleteAccount deletes a deleted account's Personal organization and every
+// membership of theirs, in the transaction r is on. Again, it finds nothing to
+// delete.
+func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) error {
+	if err := deletePersonal(ctx, r, userID); err != nil {
+		return err
+	}
+	return r.DeleteMemberships(ctx, userID)
+}
+
+// deletePersonal deletes a person's Personal organization with everyone's
+// membership of it.
+func deletePersonal(ctx context.Context, r repository.Repository, userID int64) error {
+	id, err := r.GetPersonalID(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := r.DeleteMembersOf(ctx, id); err != nil {
+		return err
+	}
+	return r.DeleteOrganization(ctx, id)
+}
+
+// CheckNew refuses the new account id, as ErrAccountsElsewhere, when it is not
+// in the add-on's table while others are: a person who has an account there
+// would get a second one.
+func CheckNew(ctx context.Context, r repository.Repository, id int64) error {
+	if id == addon.RootAccountID {
+		return nil
+	}
+	if itself, err := r.HasAccount(ctx, id); err != nil || itself {
+		return err
+	}
+	if others, err := r.HasAccounts(ctx); err != nil || !others {
+		return err
+	}
+	return ErrAccountsElsewhere
+}

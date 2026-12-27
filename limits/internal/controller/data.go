@@ -13,6 +13,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
@@ -104,9 +105,12 @@ func (d *Data) Run(ctx context.Context) {
 	t := time.NewTicker(d.Every)
 	defer t.Stop()
 	for {
-		if err := d.once(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[limits] deleting old finished tasks failed; trying again later")
-		}
+		func() {
+			defer recovered.Log("limits: deleting old finished tasks")
+			if err := d.once(ctx); err != nil && ctx.Err() == nil {
+				zlog.Warn().Err(err).Msg("[limits] deleting old finished tasks failed; trying again later")
+			}
+		}()
 		select {
 		case <-ctx.Done():
 			return
@@ -121,9 +125,9 @@ func deletesFrom(r model.Limit) time.Time { return r.UpdatedAt.Add(day) }
 
 // days is how many days are kept, and whether that counts yet.
 func (d *Data) days(ctx context.Context) (int64, bool, error) {
-	rows, err := d.Repository.Defaults(ctx)
+	rows, err := d.Repository.ListDefaults(ctx)
 	for _, r := range rows {
-		if r.Kind == repository.Data.Key && r.Value >= repository.Data.Least {
+		if r.Kind == DataKept.Key && r.Value >= DataKept.Least {
 			return r.Value, !d.Now().Before(deletesFrom(r)), err
 		}
 	}
@@ -136,7 +140,7 @@ func (d *Data) before(days int64) time.Time {
 
 // once does the job if it is due and no other server does it.
 func (d *Data) once(ctx context.Context) error {
-	again, err := d.Repository.WatchJob(ctx, jobData, repository.Data.Key, d.Now(), away)
+	again, err := WatchJob(ctx, d.Repository, jobData, DataKept.Key, d.Now(), away)
 	if err != nil {
 		return err
 	}
@@ -149,7 +153,7 @@ func (d *Data) once(ctx context.Context) error {
 	}
 	began := d.Now()
 	r := &run{Data: d, me: d.NextID(), heldAt: began, days: days, before: d.before(days)}
-	if mine, err := d.Repository.StartJob(ctx, jobData, r.me, began, began.Add(held)); err != nil || !mine {
+	if mine, err := StartJob(ctx, d.Repository, jobData, r.me, began, began.Add(held)); err != nil || !mine {
 		return err
 	}
 	var todo []account
@@ -179,7 +183,7 @@ func (d *Data) once(ctx context.Context) error {
 	if total > 0 {
 		zlog.Info().Int("tasks", deleted).Msg("[limits] deleted old finished tasks")
 	}
-	return d.Repository.EndJob(ctx, jobData, r.me, began.Add(day))
+	return d.Repository.SaveJobEnd(ctx, jobData, r.me, began.Add(day))
 }
 
 // passOver says that the account's tasks are left for the next day.
@@ -193,7 +197,7 @@ func (r *run) passOver(id int64, err error) {
 func (d *Data) count(ctx context.Context, before time.Time, do func(account, error) (bool, error)) (int64, bool, error) {
 	var total, last int64
 	for {
-		ids, err := d.Repository.Accounts(ctx, last, page)
+		ids, err := d.Repository.ListAccounts(ctx, last, page)
 		if err != nil || len(ids) == 0 {
 			return total, err == nil, err
 		}
@@ -236,7 +240,7 @@ func (r *run) delete(ctx context.Context, id int64) (deleted int, _ bool, _ erro
 		}
 		if !due || now != r.days {
 			// Not done for today: the new number is looked at next time.
-			return deleted, false, r.Repository.EndJob(ctx, jobData, r.me, r.Now())
+			return deleted, false, r.Repository.SaveJobEnd(ctx, jobData, r.me, r.Now())
 		}
 		if mine, err := r.hold(ctx); err != nil || !mine {
 			return deleted, false, err
@@ -273,10 +277,10 @@ func (r *run) delete(ctx context.Context, id int64) (deleted int, _ bool, _ erro
 // the one now deletes nothing more, so nothing is counted. It counts as long
 // as an admin waits for it.
 func (d *Data) Preview(ctx context.Context, kind string, v entity.Value) (entity.Preview, error) {
-	if kind != repository.Data.Key {
+	if kind != DataKept.Key {
 		return entity.Preview{}, ErrNoKind
 	}
-	if err := valid(repository.Data, v); err != nil || v == entity.Unlimited {
+	if err := valid(DataKept, v); err != nil || v == entity.Unlimited {
 		return entity.Preview{}, err
 	}
 	// One that does not count yet has deleted nothing: what corrects it is asked

@@ -31,6 +31,9 @@ module "agentrq" {
   admin_email    = "admin@example.com"
   image          = "docker.io/agentrq/agentrq-rp-pro:latest"
   rp_licence_key = var.rp_licence_key
+  # stop-first for the first apply over an earlier module's deployment, to go
+  # back to an older image, and to change database_address (../../README.md).
+  rollout = "rolling"
   # true for a new deployment; an existing one: docs/SIGN-IN-UPGRADE.md first.
   sign_in_enabled = true
 
@@ -44,6 +47,10 @@ module "agentrq" {
 # as deploy/aws/README.md says, and pass this out.
 output "key_change" {
   value = module.agentrq.key_change
+}
+
+output "database" {
+  value = module.agentrq.database
 }
 
 output "admin_console" {

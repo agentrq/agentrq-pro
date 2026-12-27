@@ -11,7 +11,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -26,10 +26,10 @@ const (
 
 type (
 	// Mover moves the server's accounts between its own table and the
-	// add-on's, as repository.Mover does.
+	// add-on's, as NewMover's does.
 	Mover interface {
-		TakeUnless(refuse error) (model.Moved, error)
-		GiveBack() (model.Moved, error)
+		TakeUnless(refuse error) (entity.Moved, error)
+		GiveBack() (entity.Moved, error)
 		HaveMoved() (bool, error)
 		Close()
 	}
