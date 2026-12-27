@@ -153,6 +153,14 @@ type IssueActivityRow struct {
 	LinkURL           string
 }
 
+// linkID is the added or removed link's id, on such a row.
+func (a IssueActivityRow) linkID() int64 {
+	if a.Action == projectmodel.IssueActionLinkRemoved {
+		return a.FromValue
+	}
+	return a.ToValue
+}
+
 // ProjectIssueCount is how many of a project's issues are in a status.
 type ProjectIssueCount struct {
 	ProjectID int64
@@ -517,8 +525,9 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 // ListIssueActivities returns up to limit rows of an issue's history,
 // oldest first, after the row After. A task's title is read only while the
 // task still works on the issue: one taken off it, as its share ended or
-// hid its tasks or its owner left, is no longer the team's to read.
-func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error) {
+// hid its tasks or its owner left, is no longer the team's to read. A linked
+// task's title is as ListIssueLinks gives it to readerID.
+func (r *repository) ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]IssueActivityRow, error) {
 	rows := []IssueActivityRow{}
 	linked, unlinked := projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked
 	db := r.conn(ctx)
@@ -548,7 +557,10 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(db)).
 		Where("addon_projects_issue_activities.issue_id = ? AND addon_projects_issue_activities.id > ?", issueID, after).
 		Order("addon_projects_issue_activities.id ASC").Limit(limit).Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return rows, err
+	}
+	return rows, titleTaskLinks(db, rows, readerID)
 }
 
 // issueValueActions are the history actions whose values are issues.

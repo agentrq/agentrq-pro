@@ -491,13 +491,13 @@ const projectLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_project
 
 // projectLinkRows selects a project's links with who added them, a Pano
 // doc's title as the doc has it now, a linked task's title for taskTitled,
-// and no doc that is gone or expired.
-func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
+// as readerID reads it (linkTaskTitle), and no doc that is gone or expired.
+func projectLinkRows(tx *gorm.DB, readerID int64, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.ProjectLink{}).
 		Select("addon_projects_project_links.id, addon_projects_project_links.team_id, addon_projects_project_links.project_id, addon_projects_project_links.kind, addon_projects_project_links.provider, "+
 			"addon_projects_project_links.url, addon_projects_project_links.target_id, addon_projects_project_links.key_hash, "+
 			"COALESCE(pano_docs.title, addon_projects_project_links.title) AS title, "+linkTaskTitle+", addon_projects_project_links.user_id, addon_projects_project_links.by_workspace_id, "+
-			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at").
+			"addon_projects_project_links.sort_order, addon_projects_project_links.created_at", readerID).
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_project_links.target_id AND addon_projects_project_links.kind = ?", projectmodel.LinkKindPano).
 		Joins(projectLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
 		Where("(addon_projects_project_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
@@ -554,8 +554,8 @@ func (r *repository) CountProjectLinks(ctx context.Context, projectID int64) (in
 }
 
 // AddProjectLink stores l as its project's last link and reads it back as it
-// is listed at now.
-func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, now time.Time) (ProjectLinkRow, error) {
+// is listed to readerID at now.
+func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectLink, readerID int64, now time.Time) (ProjectLinkRow, error) {
 	db := r.conn(ctx)
 	var err error
 	if l.SortOrder, err = nextSortOrder(db.Model(&projectmodel.ProjectLink{}).Where("project_id = ?", l.ProjectID)); err != nil {
@@ -564,16 +564,16 @@ func (r *repository) AddProjectLink(ctx context.Context, l projectmodel.ProjectL
 	if err := db.Create(&l).Error; err != nil {
 		return ProjectLinkRow{}, err
 	}
-	out, err := coredb.First[ProjectLinkRow](projectLinkRows(db, now).Where("addon_projects_project_links.id = ?", l.ID))
+	out, err := coredb.First[ProjectLinkRow](projectLinkRows(db, readerID, now).Where("addon_projects_project_links.id = ?", l.ID))
 	out.titled()
 	return out, err
 }
 
-// ListProjectLinks is a project's links, in their order, without docs gone
-// or expired by now.
-func (r *repository) ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error) {
+// ListProjectLinks is a project's links as readerID reads them (0 for the
+// team alone), in their order, without docs gone or expired by now.
+func (r *repository) ListProjectLinks(ctx context.Context, projectID, readerID int64, now time.Time) ([]ProjectLinkRow, error) {
 	rows := []ProjectLinkRow{}
-	err := projectLinkRows(r.conn(ctx), now).Where("addon_projects_project_links.project_id = ?", projectID).
+	err := projectLinkRows(r.conn(ctx), readerID, now).Where("addon_projects_project_links.project_id = ?", projectID).
 		Order("addon_projects_project_links.sort_order ASC, addon_projects_project_links.id ASC").Scan(&rows).Error
 	for i := range rows {
 		rows[i].titled()
