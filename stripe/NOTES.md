@@ -104,7 +104,8 @@
 - **One change at a time has the row** (`alone`, `changing_until`), from the
   reading to the last write: each sends all that the subscription is to have,
   and would undo another that was paid in between. The hold has an end, as its
-  server may die.
+  server may die, and is left to run out after `ErrUnclear`: Stripe may still
+  be at work.
 - **"Nothing was charged" is said for Stripe's own refusal alone**
   (`ErrUnsure`): after a lost connection, a 409 or a 5xx it may have been.
 - **A schedule names no card**: the subscription's is charged when the change
