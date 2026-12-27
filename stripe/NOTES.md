@@ -40,7 +40,8 @@
 - **A person's price says what an extra agent cost with it** (`AgentAmount`),
   so another price of the agents makes another price for people too. That is how
   who subscribed before gets the first extra agent at their old price
-  (`BoughtAt`), however the plan came to them: later, or after a payment.
+  (`BoughtAt`), however the plan came to them: later, or after a payment. The
+  price in Stripe says it too, in its metadata, as two of them cost the same.
 - **A save asks Stripe for every price of the plan, and compares it** (`fits`):
   a lookup key can be moved to another price in the dashboard, and an archived
   price keeps it. Do not trust the key, or our row, for what is charged.

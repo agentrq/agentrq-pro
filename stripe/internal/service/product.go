@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/stripe/stripe-go/v87"
 )
@@ -16,6 +17,9 @@ import (
 // taxCode is what Stripe reckons the tax of a product by: software as a
 // service, for business use.
 const taxCode = "txcd_10103001"
+
+// agentAmount is what a price in Stripe says its extra agents cost under.
+const agentAmount = "agentrq_agent_amount"
 
 func (s *service) SaveProduct(ctx context.Context, p Product) error {
 	if err := s.own(ctx); err != nil {
@@ -64,7 +68,7 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 	// The library makes one for each call, for its own retries.
 	key := fmt.Sprintf("%s_%s_%d", p.ProductID, interval, p.Amount)
 	if p.AgentAmount > 0 {
-		key += fmt.Sprintf("_%d", p.AgentAmount)
+		key += "_" + agents(p)
 	}
 	held, err := s.priceByKey(ctx, key)
 	if err != nil {
@@ -84,6 +88,9 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 		// Tax comes on top.
 		TaxBehavior: stripe.String(stripe.PriceTaxBehaviorExclusive),
 	}
+	if p.AgentAmount > 0 {
+		params.AddMetadata(agentAmount, agents(p))
+	}
 	if held != nil {
 		// Somebody gave the key to another price in Stripe.
 		params.TransferLookupKey = stripe.Bool(true)
@@ -99,11 +106,20 @@ func (s *service) Price(ctx context.Context, p Price) (string, error) {
 	return "", refused(err)
 }
 
-// fits is whether held charges what p says, whoever made it.
+// agents is what p says of its extra agents in Stripe; "" for none.
+func agents(p Price) string {
+	if p.AgentAmount == 0 {
+		return ""
+	}
+	return strconv.FormatInt(p.AgentAmount, 10)
+}
+
+// fits is whether held charges what p says, and is of the same extra agents,
+// whoever made it.
 func fits(held *stripe.Price, p Price, interval stripe.PriceRecurringInterval) bool {
 	every := held.Recurring
 	return held.UnitAmount == p.Amount && held.Currency == stripe.CurrencyUSD && held.BillingScheme == stripe.PriceBillingSchemePerUnit &&
-		held.TransformQuantity == nil && held.TaxBehavior == stripe.PriceTaxBehaviorExclusive && held.Product != nil && held.Product.ID == p.ProductID &&
+		held.Metadata[agentAmount] == agents(p) && held.TransformQuantity == nil && held.TaxBehavior == stripe.PriceTaxBehaviorExclusive && held.Product != nil && held.Product.ID == p.ProductID &&
 		every != nil && every.Interval == interval && every.IntervalCount == 1 && every.UsageType == stripe.PriceRecurringUsageTypeLicensed
 }
 

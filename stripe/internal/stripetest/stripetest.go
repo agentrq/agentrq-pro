@@ -88,8 +88,10 @@ type (
 	}
 	Price struct {
 		ID, Key, Product, Interval, Currency, Tax string
-		Amount                                    int64
-		Archived                                  bool
+		// AgentAmount is what it says of the extra agents, in its metadata.
+		AgentAmount string
+		Amount      int64
+		Archived    bool
 	}
 
 	// Stripe is a pretend one.
@@ -440,7 +442,7 @@ func (s *Stripe) pricesByKey(key string) (int, []byte) {
 		if p.Key == key {
 			list = append(list, map[string]any{
 				"object": "price", "id": p.ID, "active": !p.Archived, "product": p.Product, "unit_amount": p.Amount, "currency": p.Currency, "tax_behavior": p.Tax,
-				"billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
+				"metadata": map[string]string{"agentrq_agent_amount": p.AgentAmount}, "billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
 			})
 		}
 	}
@@ -526,6 +528,7 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 	p := Price{
 		ID: fmt.Sprintf("price_%d", len(s.prices)+1), Key: r.Form.Get("lookup_key"), Product: r.Form.Get("product"),
 		Interval: r.Form.Get("recurring[interval]"), Currency: r.Form.Get("currency"), Tax: r.Form.Get("tax_behavior"),
+		AgentAmount: r.Form.Get("metadata[agentrq_agent_amount]"),
 	}
 	p.Amount, _ = strconv.ParseInt(r.Form.Get("unit_amount"), 10, 64)
 	holds := slices.IndexFunc(s.prices, func(o Price) bool { return o.Key == p.Key })

@@ -226,6 +226,36 @@ func TestAnOldPriceComesLater(t *testing.T) {
 	}
 }
 
+// A price that was made before one said what an extra agent cost with it: who
+// pays it goes on, nobody is sold it any more, and the plan can be bought.
+func TestAPriceWithoutItsAgents(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	must(t, w.db.Exec("UPDATE addon_stripe_prices SET agent_amount = 0").Error)
+	was := w.held().Price
+	w.stripe.Edit(was, func(p *stripetest.Price) { p.Key = strings.TrimSuffix(p.Key, "_100") })
+	b, err := w.RefreshBilling(ctx, ada)
+	must(t, err)
+	if b.UnknownPrice || b.Status != entity.StatusActive || b.PlanID != entity.PlanPro || b.SeatAmount != 2000 || b.AgentAmount != 100 {
+		t.Errorf("who pays it: %+v", b)
+	}
+	if _, b := w.make(t, pro(2)); b.AgentAmount != 100 || w.held().Price != was {
+		t.Errorf("with agents: %+v", b)
+	}
+	if !w.get(t, entity.PlanPro).Missing {
+		t.Error("the list does not ask for a save")
+	}
+	p, id, err := w.offer(ctx, monthly)
+	must(t, err)
+	if id == "" || id == was || p.ID != entity.PlanPro || w.held().Price != was {
+		t.Errorf("sold at %q, after %q", id, was)
+	}
+	// Nothing is sold at no price, where what is stored of one is not so.
+	must(t, w.db.Exec("UPDATE addon_stripe_prices SET agent_amount = 1").Error)
+	if _, id, err := w.offer(ctx, monthly); !errors.Is(err, entity.ErrNotOffered) {
+		t.Errorf("sold at %q: %v", id, err)
+	}
+}
+
 // Who bought while there were no extra agents to buy has no old price for them.
 func TestAgentsThatWereNotSoldThen(t *testing.T) {
 	w := selling(t)

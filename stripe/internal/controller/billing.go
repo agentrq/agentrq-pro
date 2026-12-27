@@ -272,7 +272,12 @@ func (c *controller) price(ctx context.Context, p entity.Plan, item entity.Item,
 	if err := c.saveInStripe(ctx, p); err != nil {
 		return "", err
 	}
-	return c.madePrice(ctx, p, item, period)
+	id, err := c.madePrice(ctx, p, item, period)
+	if err == nil && id == "" {
+		// What is stored of it says something else: nothing is sold without a price.
+		err = entity.ErrNotOffered
+	}
+	return id, err
 }
 
 // madePrice is price, and "" for one that is not made.
