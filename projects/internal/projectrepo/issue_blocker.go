@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/teams"
 	"gorm.io/gorm"
 )
 
@@ -130,82 +129,65 @@ func shortestPath(edges []projectmodel.IssueBlocker, from, to int64) []int64 {
 	return nil
 }
 
-// lockEdge holds an edge's two issues, in id order, and the team's counter
-// row, as a member of the issue's team: ErrNotFound for an issue not in
-// it, ErrIssueBlockerTeam for a blocker not in it.
-func lockEdge(tx *gorm.DB, ch IssueChange, blockerID int64) (map[int64]projectmodel.Issue, error) {
-	if _, err := teams.Member(tx, ch.TeamID, ch.UserID); err != nil {
+// LockIssues holds the issues, in id order, until the transaction ends, and
+// returns those there are by id.
+func (r *repository) LockIssues(ctx context.Context, ids []int64) (map[int64]projectmodel.Issue, error) {
+	return lockIssues(r.conn(ctx), ids)
+}
+
+// LockIssueCounter holds the team's issue counter row, as lockIssueCounter
+// does.
+func (r *repository) LockIssueCounter(ctx context.Context, teamID int64) error {
+	return lockIssueCounter(r.conn(ctx), teamID)
+}
+
+// HasIssueBlocker reports whether the issue waits on the blocker itself.
+func (r *repository) HasIssueBlocker(ctx context.Context, issueID, blockerID int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.IssueBlocker{}).Where("issue_id = ? AND blocker_id = ?", issueID, blockerID).Count(&n).Error
+	return n > 0, err
+}
+
+// CountIssueBlockers is how many issues the issue waits on itself.
+func (r *repository) CountIssueBlockers(ctx context.Context, issueID int64) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&projectmodel.IssueBlocker{}).Where("issue_id = ?", issueID).Count(&n).Error
+	return n, err
+}
+
+// IssueBlockerPath is the shortest chain by which from waits on to, as issue
+// numbers from from's to to's; nil when it does not.
+func (r *repository) IssueBlockerPath(ctx context.Context, from, to int64) ([]int64, error) {
+	db := r.conn(ctx)
+	path, err := blockerPath(db, from, to)
+	if err != nil || path == nil {
 		return nil, err
 	}
-	if ch.IssueID == blockerID {
-		return nil, ErrIssueBlockerSelf
-	}
-	locked, err := lockIssues(tx, slices.Sorted(slices.Values([]int64{ch.IssueID, blockerID})))
+	numbers, err := issueNumbers(db, path)
 	if err != nil {
 		return nil, err
 	}
-	if iss, ok := locked[ch.IssueID]; !ok || iss.TeamID != ch.TeamID {
-		return nil, coredb.ErrNotFound
+	out := make([]int64, len(path))
+	for i, id := range path {
+		out[i] = numbers[id]
 	}
-	if b, ok := locked[blockerID]; !ok || b.TeamID != ch.TeamID {
-		return nil, ErrIssueBlockerTeam
-	}
-	return locked, lockIssueCounter(tx, ch.TeamID)
+	return out, nil
 }
 
-// AddIssueBlocker makes a team's issue, ch.IssueID, wait on blockerID, an
-// issue of the same team, as a member. The two issues' rows are held in id
-// order, then the team's counter row, which every edge write takes: the
-// edge is refused when it exists (ErrIssueBlockerExists), when the issue
-// waits on max blockers already (0 is no cap), and when the blocker waits
-// on the issue, directly or through others (IssueBlockerCycle). A history
-// row goes on each issue. No version changes, so no one's edit conflicts.
-func (r *repository) AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		locked, err := lockEdge(tx, ch, blockerID)
-		if err != nil {
-			return err
-		}
-		var n int64
-		if err := tx.Model(&projectmodel.IssueBlocker{}).Where("issue_id = ? AND blocker_id = ?", ch.IssueID, blockerID).Count(&n).Error; err != nil {
-			return err
-		}
-		if n > 0 {
-			return ErrIssueBlockerExists
-		}
-		if max > 0 {
-			if err := tx.Model(&projectmodel.IssueBlocker{}).Where("issue_id = ?", ch.IssueID).Count(&n).Error; err != nil {
-				return err
-			}
-			if n >= max {
-				return &ProjectCapReached{Cap: CapIssueBlockers, Limit: max}
-			}
-		}
-		path, err := blockerPath(tx, blockerID, ch.IssueID)
-		if err != nil {
-			return err
-		}
-		if path != nil {
-			cycle := &IssueBlockerCycle{Path: make([]int64, len(path))}
-			numbers, err := issueNumbers(tx, path)
-			if err != nil {
-				return err
-			}
-			for i, id := range path {
-				cycle.Path[i] = numbers[id]
-			}
-			return cycle
-		}
-		if err := tx.Create(&projectmodel.IssueBlocker{IssueID: ch.IssueID, BlockerID: blockerID, TeamID: ch.TeamID,
-			CreatedByUserID: ch.UserID, CreatedByWorkspaceID: ch.ByWorkspaceID, CreatedAt: ch.At}).Error; err != nil {
-			return err
-		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: r.caller(ctx).AgentID, At: ch.At}
-		if err := writeIssueActivity(tx, locked[ch.IssueID], who, projectmodel.IssueActionBlockedByAdded, 0, blockerID); err != nil {
-			return err
-		}
-		return writeIssueActivity(tx, locked[blockerID], who, projectmodel.IssueActionBlocksAdded, 0, ch.IssueID)
-	})
+// CreateIssueBlocker stores an edge.
+func (r *repository) CreateIssueBlocker(ctx context.Context, b projectmodel.IssueBlocker) error {
+	return r.conn(ctx).Create(&b).Error
+}
+
+// DeleteIssueBlocker takes the edge away, and reports whether there was one.
+func (r *repository) DeleteIssueBlocker(ctx context.Context, issueID, blockerID int64) (bool, error) {
+	res := r.conn(ctx).Where("issue_id = ? AND blocker_id = ?", issueID, blockerID).Delete(&projectmodel.IssueBlocker{})
+	return res.RowsAffected > 0, res.Error
+}
+
+// AddIssueActivity adds a row to an issue's history.
+func (r *repository) AddIssueActivity(ctx context.Context, a projectmodel.IssueActivity) error {
+	return r.conn(ctx).Create(&a).Error
 }
 
 // issueNumbers are the issues' numbers, by id.
@@ -219,30 +201,6 @@ func issueNumbers(tx *gorm.DB, ids []int64) (map[int64]int64, error) {
 		out[row.ID] = row.Number
 	}
 	return out, nil
-}
-
-// RemoveIssueBlocker stops a team's issue, ch.IssueID, waiting on
-// blockerID, as a member, under the same locks as AddIssueBlocker, with a
-// history row on each. ErrNotFound when it does not wait on it.
-func (r *repository) RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		locked, err := lockEdge(tx, ch, blockerID)
-		if err != nil {
-			return err
-		}
-		res := tx.Where("issue_id = ? AND blocker_id = ?", ch.IssueID, blockerID).Delete(&projectmodel.IssueBlocker{})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return coredb.ErrNotFound
-		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: r.caller(ctx).AgentID, At: ch.At}
-		if err := writeIssueActivity(tx, locked[ch.IssueID], who, projectmodel.IssueActionBlockedByRemoved, blockerID, 0); err != nil {
-			return err
-		}
-		return writeIssueActivity(tx, locked[blockerID], who, projectmodel.IssueActionBlocksRemoved, ch.IssueID, 0)
-	})
 }
 
 // ListIssueBlockers is what an issue waits on (blockedBy) and the issues

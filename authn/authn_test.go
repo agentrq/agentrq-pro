@@ -32,7 +32,7 @@ func TestItRegisters(t *testing.T) {
 	if err := yaml.Unmarshal(a.Defaults, &def); err != nil {
 		t.Fatal(err)
 	}
-	// The names servers set their providers with today.
+	// With none of the variables set, those are the older ones.
 	client := func(name string) map[string]any {
 		return map[string]any{"clientId": "${AGENTRQ_ACCOUNTS_OAUTH2_CLI_" + name + "_CLIENT_ID}", "clientSecret": "${AGENTRQ_ACCOUNTS_OAUTH2_CLI_" + name + "_CLIENT_SECRET}"}
 	}
