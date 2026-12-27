@@ -191,6 +191,13 @@ func TestAgents(t *testing.T) {
 		if err := startAgent(db, 22, ada); !refused(err) || err.Error() != why || count(t, db, "sessions") != before {
 			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
 		}
+		// With no place at all, removing a machine would help nobody, and its
+		// running agent would be out of reach.
+		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 0).Error)
+		if err := startAgent(db, 22, ada); !refused(err) || strings.Contains(err.Error(), "machine") || !strings.Contains(err.Error(), "limit of active agents (0).") {
+			t.Errorf("a limit of zero: %v", err)
+		}
+		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 2).Error)
 		if err := startAgent(db, 23, bob); !refused(err) {
 			t.Errorf("Bob, who has two: %v", err)
 		}
