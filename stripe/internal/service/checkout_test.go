@@ -59,7 +59,7 @@ func TestCheckout(t *testing.T) {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
 	// A newer one ended it.
-	if err := s.EndCheckouts(ctx, id, first); err != nil || states(pretend)[3] != "open" {
+	if err := s.EndCheckouts(ctx, id, first); err != ErrReplaced || states(pretend)[3] != "open" {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
 	pretend.Stubborn(true)
@@ -153,5 +153,64 @@ func TestBuyingWithoutStripe(t *testing.T) {
 	}
 	if err := s.EndCheckouts(ctx, "cus_1", ""); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("the list: %v", err)
+	}
+}
+
+// With a key of another account nothing is made, and nobody is taken for gone.
+func TestAKeyOfAnotherAccount(t *testing.T) {
+	pretended, s := pretend(t)
+	pretended.Hold("cus_1")
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"a product":     func() error { return s.SaveProduct(ctx, Product{ID: "p", Name: "Pro"}) },
+		"a customer":    func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err },
+		"subscriptions": func() error { _, err := s.Subscriptions(ctx, "cus_9"); return err },
+		"checkouts":     func() error { return s.EndCheckouts(ctx, "cus_9", "") },
+	}
+	refused := func(why error) {
+		t.Helper()
+		for name, call := range calls {
+			if err := call(); !errors.Is(err, why) || errors.Is(err, ErrGone) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+	pretended.OtherAccount(true)
+	refused(ErrOtherAccount)
+	refused(ErrAway) // it says nothing of who was asked about
+	refused(ErrNoAnswer)
+	if len(pretended.Customers()) != 0 || len(pretended.Products()) != 0 {
+		t.Error("something was made in the other account")
+	}
+	pretended.OtherAccount(false)
+	pretended.Fail(http.StatusForbidden)
+	if err := s.SaveProduct(ctx, Product{ID: "p"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("a key that may not say: %v", err)
+	}
+	pretended.Fail(0)
+	for _, want := range []int{2, 1} { // the second time the account is known
+		asked := pretended.Asked()
+		if _, err := s.Subscriptions(ctx, "cus_9"); err != ErrGone || pretended.Asked()-asked != want {
+			t.Errorf("%v after %d", err, pretended.Asked()-asked)
+		}
+	}
+}
+
+func TestADeletedCustomer(t *testing.T) {
+	pretended, s := pretend(t)
+	pretended.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active"})
+	pretended.Delete("cus_1")
+	ctx := context.Background()
+	if subs, err := s.Subscriptions(ctx, "cus_1"); err != nil || len(subs) != 1 || !subs[0].Over {
+		t.Errorf("%v, %v", subs, err)
+	}
+	if _, err := s.CreateCheckout(ctx, Checkout{CustomerID: "cus_1"}); err != ErrGone {
+		t.Errorf("a checkout: %v", err)
+	}
+	if _, err := s.Portal(ctx, "cus_1", ""); err != ErrGone {
+		t.Errorf("the portal: %v", err)
+	}
+	if err := s.EndCheckouts(ctx, "cus_1", ""); err != ErrGone {
+		t.Errorf("its checkouts: %v", err)
 	}
 }

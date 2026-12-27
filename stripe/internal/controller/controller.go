@@ -251,15 +251,19 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
-		if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] what deleted accounts bought could not be cancelled yet; it is tried again")
-		}
+		c.endAll(ctx)
 		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
 		if !c.rest(ctx, t.C) {
 			return
 		}
+	}
+}
+
+func (c *controller) endAll(ctx context.Context) {
+	if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] what deleted accounts bought could not be cancelled yet; it is tried again")
 	}
 }
 
@@ -273,9 +277,7 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 		case <-tick:
 			return true
 		case <-c.Deleted:
-			if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
-				zlog.Warn().Err(err).Msg("[stripe] what a deleted account bought could not be cancelled yet; it is tried again")
-			}
+			c.endAll(ctx)
 		}
 	}
 }
@@ -319,6 +321,13 @@ func (c *controller) readDue(ctx context.Context) error {
 			return err
 		}
 		for _, row := range rows {
+			// A round can take long, and a deleted account must not be charged
+			// meanwhile.
+			select {
+			case <-c.Deleted:
+				c.endAll(ctx)
+			default:
+			}
 			// The server that moves it is the one that reads it.
 			mine, err := c.Repository.SaveNextSync(ctx, row, c.Now().Add(later))
 			if err != nil {

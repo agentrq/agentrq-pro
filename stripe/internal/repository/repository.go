@@ -81,6 +81,9 @@ type (
 		// IsAdmin is whether a person is an admin of an organization, and
 		// CountPeople how many are in it.
 		IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error)
+		// PersonalOrganization is the organization that what the person makes
+		// belongs to, 0 for none.
+		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
@@ -272,6 +275,11 @@ func (r *repository) IsAdmin(ctx context.Context, organizationID, userID int64) 
 	var n int64
 	err := authn.Admins(r.conn(ctx)).Where("organization_id = ? AND user_id = ?", organizationID, userID).Count(&n).Error
 	return n > 0, err
+}
+
+func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
+	return id, err
 }
 
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
