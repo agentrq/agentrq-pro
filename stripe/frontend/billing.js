@@ -4,7 +4,7 @@
 
 // What the Billing tab says of an organization's plan, from the server's answer.
 import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
-import { agentPrice, money, plural } from './money'
+import { agentPrice, money, plural, seatPrice } from './money'
 
 const DAY = { year: 'numeric', month: 'long', day: 'numeric' }
 export const day = (at) => new Date(at).toLocaleDateString('en-US', DAY)
@@ -20,6 +20,12 @@ export const subscribed = (b) => ['trial', 'active', 'pastDue', 'unpaid'].includ
 
 /** Whether it can be changed here now; `notice` or `next` says why not. */
 export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil
+
+/** For how many days nothing is paid: one trial for all time. */
+export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
+
+/** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
+export const orderOf = (b, offer, period) => ({ planId: offer.id, period, seats: b.people, seatAmount: seatPrice(offer, period), trialDays: trial(b, offer) })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 

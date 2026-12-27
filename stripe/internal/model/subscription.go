@@ -66,10 +66,16 @@ type Subscription struct {
 	FreeEndsAt *time.Time
 	// PayableUntil is until when the last checkout made can be paid.
 	PayableUntil *time.Time
-	SyncedAt     *time.Time
+	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0
+	// from then on.
+	CheckoutPlanID int16 `gorm:"not null"`
+	SyncedAt       *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.
 	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`
+	// ChangingUntil is until when, in seconds, whoever changes the subscription
+	// holds it: nobody else changes it before.
+	ChangingUntil int64 `gorm:"not null"`
 	// Readings goes up with each save.
 	Readings int64 `gorm:"not null"`
 }

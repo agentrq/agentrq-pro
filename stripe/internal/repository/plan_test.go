@@ -54,7 +54,7 @@ func TestPlans(t *testing.T) {
 			t.Errorf("saved as %+v", got)
 		}
 
-		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}} {
+		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}, {CheckoutPlanID: 2, Status: model.StatusNone}} {
 			s.OrganizationID = int64(i + 1)
 			must(t, db.Create(&s).Error)
 		}
@@ -62,8 +62,8 @@ func TestPlans(t *testing.T) {
 		if err != nil || !slices.Equal(counts, []model.PlanCount{{PlanID: 2, Organizations: 2}}) {
 			t.Errorf("counted %v: %v", counts, err)
 		}
-		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 3 {
-			t.Errorf("%d have or had it: %v", n, err)
+		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 4 {
+			t.Errorf("%d have, had or buy it: %v", n, err)
 		}
 	})
 }
@@ -111,11 +111,18 @@ func TestProductsAndPrices(t *testing.T) {
 			t.Errorf("products %+v: %v", products, err)
 		}
 		for _, p := range []model.Price{{ID: "1", StripeAccount: "a", PlanID: 2, Amount: 5}, {ID: "1", StripeAccount: "a", PlanID: 2, Amount: 6}, {ID: "2", StripeAccount: "b", PlanID: 2}, {ID: "3", StripeAccount: "a", PlanID: 3}} {
-			must(t, r.CreatePrice(ctx, p))
+			must(t, r.SavePrice(ctx, p))
 		}
 		prices, err := r.ListPricesOfPlan(ctx, "a", 2)
 		if err != nil || len(prices) != 1 || prices[0].ID != "1" || prices[0].Amount != 5 {
 			t.Errorf("prices %+v: %v", prices, err)
+		}
+		// The one offered last is the first, also when it was there before.
+		for i, id := range []string{"1", "4", "1"} {
+			must(t, r.SavePrice(ctx, model.Price{ID: id, StripeAccount: "a", CreatedAt: time.Unix(int64(i), 0), OfferedAt: time.Unix(int64(i), 0), PlanID: 2, Amount: 5}))
+			if prices, err := r.ListPricesOfPlan(ctx, "a", 2); err != nil || prices[0].ID != id || prices[0].CreatedAt.Unix() == 2 {
+				t.Errorf("%d: %+v, %v", i, prices, err)
+			}
 		}
 	})
 }

@@ -32,7 +32,8 @@ export const refreshBilling = () => ask('/refresh', 'POST', null, 'Your plan cou
 
 // The address of Stripe's page to subscribe on, and of the one for the card,
 // the invoices and cancelling.
-export const openCheckout = (planId, period) => ask('/checkout', 'POST', { planId, period }, FAILED).then((page) => page.url)
+// The page to subscribe on is for `order`, with what was shown (orderOf).
+export const openCheckout = (order) => ask('/checkout', 'POST', order, FAILED).then((page) => page.url)
 export const openPortal = () => ask('/portal', 'POST', null, FAILED).then((page) => page.url)
 
 // What is paid next, with the tax, in cents; 0 for nothing.

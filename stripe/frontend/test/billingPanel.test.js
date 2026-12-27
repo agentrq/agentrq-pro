@@ -11,7 +11,7 @@ import addOn from '../index.js'
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
-const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
+const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, at, recurring: 2700, from: at, seats: 1 }
 const planned = { from: at, plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -87,7 +87,7 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year' }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, trialDays: 7 }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -105,6 +105,16 @@ describe('the Billing tab', () => {
     }
     expect(one('billing-take').disabled).toBe(false)
     expect(went).toBe('')
+  })
+
+  it('says what everybody costs together, and asks for just that', async () => {
+    await open({ ...none, people: 3, trialUsed: true })
+    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for your 3 people/s)
+    server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
+    server['GET '] = { ...none, people: 4, trialUsed: true }
+    await click('billing-take')
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, trialDays: 0 })
+    expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
   it('asks once for two clicks', async () => {

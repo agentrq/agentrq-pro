@@ -82,7 +82,7 @@ func TestProductAndPrice(t *testing.T) {
 	}
 	price := entity.Price{ID: "price_1", PlanID: 5, Item: entity.ItemAgent, Period: entity.PeriodYear, Amount: 4}
 	row := PriceToModel(price, "acct_1 live", at)
-	if row != (model.Price{ID: "price_1", StripeAccount: "acct_1 live", CreatedAt: at, PlanID: 5, Item: model.ItemAgent, Period: model.PeriodYear, Amount: 4}) || PriceToEntity(row) != price {
+	if row != (model.Price{ID: "price_1", StripeAccount: "acct_1 live", CreatedAt: at, OfferedAt: at, PlanID: 5, Item: model.ItemAgent, Period: model.PeriodYear, Amount: 4}) || PriceToEntity(row) != price {
 		t.Errorf("stored as %+v", row)
 	}
 	if got := PriceToService(price, "agentrq_1"); got != (service.Price{ProductID: "agentrq_1", Yearly: true, Amount: 4}) {

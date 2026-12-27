@@ -48,8 +48,9 @@ type Subscription struct {
 	Ours         bool
 	Next         []Item
 	NextFrom     time.Time
-	// PendingUntil is until when a change waits for its payment, on the
-	// invoice InvoiceID; zero for none that waits.
+	// PendingUntil is until when a change waits for its payment; zero for none
+	// that waits. InvoiceID is what has to be paid for it, or for the
+	// subscription to begin; "" for neither.
 	PendingUntil time.Time
 	InvoiceID    string
 }
@@ -112,6 +113,8 @@ type Change struct {
 	// At is the moment that the rest of the paid period is reckoned from. The
 	// same At costs the same.
 	At time.Time
+	// From is when the paid period ends, which a change for later counts from.
+	From time.Time
 }
 
 // CheckoutPage is a page of Stripe's to subscribe on.
@@ -135,6 +138,13 @@ const (
 	// ErrAway is the ErrNoAnswer that says nothing of who was asked about:
 	// Stripe could not be asked, and the next one would fare the same.
 	ErrAway err = "it could not be asked"
+	// ErrUnsure is beside an ErrNoAnswer where what was asked for may have been
+	// done all the same.
+	ErrUnsure err = "it may have been done"
+	// ErrMoved is a change for later, once the paid period ends at another time
+	// than was thought, and ErrEnds one of a subscription that ends then.
+	ErrMoved err = "the paid period ends at another time"
+	ErrEnds  err = "the subscription ends with the paid period"
 	// ErrOtherAccount is an ErrAway for a key of another account than the one
 	// that is set: it knows none of the customers.
 	ErrOtherAccount err = "the key is of another Stripe account than the one that is set"

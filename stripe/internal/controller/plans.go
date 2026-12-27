@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	zlog "github.com/rs/zerolog/log"
@@ -33,6 +35,8 @@ const (
 	// longestTrial is Stripe's, as is highestPrice, in cents.
 	longestTrial, highestPrice = 730, 99_999_999
 	mostAgents                 = 1_000_000
+	// patience is how long Stripe has to take back what was not saved.
+	patience = 15 * time.Second
 )
 
 // onPlan are where an organization that is on its plan stands.
@@ -232,6 +236,7 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		return err
 	}
 	if err := c.saveInStripe(ctx, p); err != nil {
+		c.putBack(ctx, p.ID) // part of it may be done
 		return err
 	}
 	err = c.changePlans(ctx, func(r repository.Repository) error {
@@ -271,14 +276,28 @@ func changes(was, is entity.Plan) []string {
 }
 
 // putBack has Stripe hold the plan id as it is stored, after a save that Stripe
-// had done and that was not kept here.
+// had done, or a part of it, and that was not kept here.
 func (c *controller) putBack(ctx context.Context, id int16) {
+	// The save may have failed as its time was up.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
+	defer cancel()
 	row, err := c.Repository.GetPlan(ctx, id)
-	if err == nil {
+	for tries := 0; err == nil; tries++ {
 		if p := mapper.PlanToEntity(row); p.State == entity.PlanDeleted {
 			err = c.archive(ctx, id)
 		} else {
 			err = c.saveInStripe(ctx, p)
+		}
+		if err != nil {
+			break
+		}
+		// One that was saved meanwhile must not have its name undone by this.
+		wrote := row.Revision
+		if row, err = c.Repository.GetPlan(ctx, id); err == nil && row.Revision == wrote {
+			return
+		}
+		if tries == 2 {
+			err = entity.ErrChanged
 		}
 	}
 	if err != nil {
@@ -333,40 +352,42 @@ func (c *controller) products(ctx context.Context, p entity.Plan) (map[entity.It
 	return out, err
 }
 
-// prices has Stripe make the prices of p that it does not have. An earlier one
+// prices has Stripe make the prices of p that it does not have. It is asked for
+// each, whatever is stored: somebody may have changed one there. An earlier one
 // stays, for who bought at it.
 func (c *controller) prices(ctx context.Context, p entity.Plan, products map[entity.Item]string) error {
-	unmade, err := c.unmade(ctx, p)
-	if err != nil {
-		return err
-	}
-	for _, price := range unmade {
+	for _, price := range wanted(p) {
+		var err error
 		if price.ID, err = c.Service.Price(ctx, mapper.PriceToService(price, products[price.Item])); err != nil {
 			return notSaved(err)
 		}
-		if err := c.Repository.CreatePrice(ctx, mapper.PriceToModel(price, c.Service.Account(), c.Now())); err != nil {
+		if err := c.Repository.SavePrice(ctx, mapper.PriceToModel(price, c.Service.Account(), c.Now())); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// unmade are the prices of p that the account in Stripe does not have yet.
-func (c *controller) unmade(ctx context.Context, p entity.Plan) (out []entity.Price, _ error) {
+// wanted are the prices that p is sold at, without their ids.
+func wanted(p entity.Plan) (out []entity.Price) {
+	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
+		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
+			if amount := p.Price(item, period); amount > 0 {
+				out = append(out, entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: amount})
+			}
+		}
+	}
+	return out
+}
+
+// unmade are the prices of p that were never made in the account in Stripe.
+func (c *controller) unmade(ctx context.Context, p entity.Plan) ([]entity.Price, error) {
 	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
 	if err != nil {
 		return nil, err
 	}
 	have := mapper.PricesToEntity(rows)
-	for _, item := range []entity.Item{entity.ItemSeat, entity.ItemAgent} {
-		for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
-			price := entity.Price{PlanID: p.ID, Item: item, Period: period, Amount: p.Price(item, period)}
-			if price.Amount > 0 && !made(have, price) {
-				out = append(out, price)
-			}
-		}
-	}
-	return out, nil
+	return slices.DeleteFunc(wanted(p), func(price entity.Price) bool { return made(have, price) }), nil
 }
 
 // made is whether one of have is price, whatever its id.
