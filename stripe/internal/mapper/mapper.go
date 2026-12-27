@@ -70,7 +70,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
-		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID

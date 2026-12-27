@@ -36,6 +36,15 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 
 The admins' **Plans** page says how many organizations nothing is decided on, and gives all of them Free or no plan at once. It asks once, with the number.
 
+## The end of Free
+
+An admin can have Free end later, for all organizations or for one, which they find by the email address of one of its admins: **Plans → Free → End Free**. The date is at least 7 days ahead. Until it has come it can be moved and taken back.
+
+- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as it has none: nothing deletes it but its people, who can export it first. With a plan again, that plan's limits count, also for how long finished tasks are kept.
+- **Every admin of the organization gets an email** when the date is set, 7 days before and 1 day before, and one when it is taken back. As long as the first cannot be sent to any of them, as when none has an email address, the plan goes on: it ends 7 days after one was sent. It is tried again every hour, and the page says how many are not told yet.
+- **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
+- **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
+
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
 ## Plans

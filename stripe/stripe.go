@@ -10,6 +10,7 @@ package stripe
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/handler"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
@@ -118,6 +120,14 @@ func build(h addon.Host) (addon.Parts, error) {
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
+		Email: mailer(h), MailOn: h.MailOn,
+		UserByEmail: func(ctx context.Context, email string) (int64, error) {
+			u, err := h.UserByEmail(ctx, email)
+			if errors.Is(err, addon.ErrNotFound) {
+				return 0, entity.ErrNobody
+			}
+			return u.ID, err
+		},
 		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
@@ -131,6 +141,21 @@ func build(h addon.Host) (addon.Parts, error) {
 		Start:       c.Start,
 		Stop:        c.Stop,
 	}, nil
+}
+
+// mailer is h.Email, but for who has no address: it sends them nothing and says
+// nothing, and here that is ErrNoAddress.
+func mailer(h addon.Host) func(ctx context.Context, userID int64, subject, body string) error {
+	return func(ctx context.Context, userID int64, subject, body string) error {
+		users, err := h.Users(ctx, []int64{userID})
+		if err != nil {
+			return err
+		}
+		if users[userID].Email == "" {
+			return entity.ErrNoAddress
+		}
+		return h.Email(ctx, userID, subject, body)
+	}
 }
 
 // newID is an id for a product in Stripe. The random part keeps the products of

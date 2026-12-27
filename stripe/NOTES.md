@@ -43,7 +43,22 @@
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
-  a status each, as data is deleted only after the second.
+  a status each. After the first nothing is ever deleted, however long ago it
+  was: do not add a number of days.
+- **Whoever sees to the end of a Free plan claims its row first**
+  (`free_notice_at`), and saves only while the claim is theirs: of two servers
+  one writes the emails, and a date moved meanwhile is not written over.
+- **The first email comes before the end, not only before the date**: with email
+  on, `stepFree` ends nothing that nobody was told of.
+- **What was told is saved though a reading came between, the end is not**: the
+  email went, and would go again, but who subscribed meanwhile has no end.
+- **Do not wait for the mail server without a limit** (`send`): AgentRQ's sender
+  ignores its context, and one silent server would keep Free from ending. One
+  address that hangs is not the server: only the second stops a round.
+- **`Host.Email` answers nil for somebody without an address**: that is nobody
+  told, not somebody (`ErrNoAddress`).
+- **An organization's id of 0 in a request is refused**, never read as none: no
+  id means all of them.
 - **The keys are read from the environment in `Build`, never named in
   `Defaults`**: the server stores a block's settings, placeholders filled in,
   and shows them to admins.

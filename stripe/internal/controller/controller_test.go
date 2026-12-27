@@ -316,6 +316,14 @@ type world struct {
 	repo   *broken
 	// limits and count fail what is asked of the limits.
 	limits, count error
+	// mails are the emails that went, as "to: subject", bodies what they said,
+	// and noMail that the server sends none. An address in unreachable fails.
+	mails, bodies []string
+	noMail        bool
+	unreachable   map[int64]bool
+	// homeless have no address.
+	homeless map[int64]bool
+	at       time.Time
 }
 
 func start(t *testing.T) *world {
@@ -329,11 +337,11 @@ func start(t *testing.T) *world {
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
-	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}}
+	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}, at: now}
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
-		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
+		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
 		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {
 			values := map[string]int64{"data": int64(plan) * 100, "machines": -1}
@@ -343,6 +351,23 @@ func start(t *testing.T) *world {
 			return values, w.limits
 		},
 		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
+		MailOn:       func() bool { return !w.noMail },
+		Email: func(_ context.Context, userID int64, subject, body string) error {
+			if w.unreachable[userID] {
+				return down
+			}
+			if w.homeless[userID] {
+				return entity.ErrNoAddress
+			}
+			w.mails, w.bodies = append(w.mails, fmt.Sprintf("%d: %s", userID, subject)), append(w.bodies, body)
+			return nil
+		},
+		UserByEmail: func(_ context.Context, email string) (int64, error) {
+			if email != "ada@example.com" {
+				return 0, entity.ErrNobody
+			}
+			return ada.UserID, nil
+		},
 	}).(*controller)
 	return w
 }

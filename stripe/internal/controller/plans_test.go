@@ -254,6 +254,7 @@ func TestSavePlanRefused(t *testing.T) {
 
 func TestPlanThatCannotBeSaved(t *testing.T) {
 	w := planned(t)
+	w.organizations(t, 1) // or there is no Free plan any more
 	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Team"}))
 	for name, tc := range map[string]struct {
 		id    int16
@@ -518,6 +519,7 @@ func TestDraftAfterARefusal(t *testing.T) {
 func TestPlanOfAnotherAccount(t *testing.T) {
 	log := logged(t)
 	w := planned(t)
+	w.organizations(t, 1) // or there is no Free plan any more
 	must(t, w.change(t, 2, onSale))
 	must(t, w.warnOfMissing(ctx))
 	if w.get(t, 2).Missing || strings.Contains(log.String(), "not in this Stripe account") {

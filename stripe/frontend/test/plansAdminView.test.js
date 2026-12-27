@@ -375,6 +375,37 @@ describe('a plan', () => {
     expect(one('plans-back').disabled).toBe(false)
   })
 
+  it('goes back to the list when the last organization left Free meanwhile', async () => {
+    for (const leaves of [false, true]) {
+      server.plans = [FREE, PRO]
+      await open('?plan=1')
+      await type('description', 'For friends.')
+      let answered
+      over['PUT /stripe/plans/1'] = () => new Promise((r) => { answered = r })
+      await save()
+      if (leaves) {
+        await router.push('/admin/other')
+        await settled()
+      }
+      server.plans = [PRO]
+      answered(json(server))
+      await settled()
+      expect(toasts.value.at(-1).message).toBe('Free is saved. Nobody has it any more, so it is not listed.')
+      expect([at(), all('plan-row').length]).toEqual(leaves ? ['/admin/other', 0] : ['/admin/stripe', 1])
+      app.unmount()
+      page.remove()
+    }
+    // Its limits would count for nobody: they are not sent, and that is said.
+    server.plans = [FREE, PRO]
+    await open('?plan=1')
+    await type('description', 'For friends.')
+    await pick('Machines', 'Unlimited')
+    over['PUT /stripe/plans/1'] = () => { server.plans = [PRO]; return json(server) }
+    await save()
+    expect(toasts.value.at(-1)).toMatchObject({ message: 'Free is saved, but not its limits. Nobody has it any more, so it is not listed.', type: 'info' })
+    expect(sent('PUT').some(([c]) => c.includes('/limits/'))).toBe(false)
+  })
+
   it('says what became of a save when the page was left', async () => {
     const leaves = async (answer) => {
       await open('?plan=2')

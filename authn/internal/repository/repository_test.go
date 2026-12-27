@@ -290,6 +290,11 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		if len(ids) != 1 || ids[0] != p.Organization.ID {
 			t.Errorf("the organizations are %v", ids)
 		}
+		var named model.Organization
+		s.must(OrganizationNames(s.db).Scan(&named).Error)
+		if named.ID != p.Organization.ID || named.Name != p.Organization.Name || named.Name == "" {
+			t.Errorf("it is called %+v", named)
+		}
 		s.must(s.db.Create(&model.Member{ID: 9, OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember}).Error)
 		var admins []model.Member
 		s.must(Admins(s.db).Scan(&admins).Error)

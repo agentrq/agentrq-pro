@@ -19,7 +19,7 @@ import (
 )
 
 // Admin registers the admins' routes, which the server lets nobody else reach.
-// Each answers the plans as they are after it.
+// Each of those for a plan answers the plans as they are after it.
 func Admin(p Params) func(fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/plans", p.plans)
@@ -27,6 +27,9 @@ func Admin(p Params) func(fiber.Router) {
 		r.Put("/plans/:id", p.savePlan)
 		r.Delete("/plans/:id", p.deletePlan)
 		r.Post("/undecided", p.decide)
+		r.Get("/free", p.freePlan)
+		r.Put("/free", p.endFree)
+		r.Post("/free/find", p.findFree)
 	}
 }
 

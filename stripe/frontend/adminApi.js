@@ -37,3 +37,14 @@ export const deletePlan = (id, revision) => ask(`/plans/${id}?revision=${revisio
 // Gives the organizations that no admin has decided on Free, or no plan. Its
 // answer has `decided` too: how many they were.
 export const decide = (free) => ask('/undecided', 'POST', { free }, 'The server could not confirm it. Reload to see what is stored.')
+
+// Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
+// organizations, untold }], mail }. mail is whether the server sends email, and
+// untold how many no email went to so far.
+export const fetchFree = () => ask('/free', 'GET', null, 'Failed to load the end of Free')
+// Has it end at endsAt, or go on without one, for the organization, for those
+// that end at was, or for all. The answer has `changed` too: how many.
+export const endFree = ({ endsAt, organizationId, was }) => ask('/free', 'PUT', { endsAt, organizationId, was }, 'The server could not confirm it. Reload to see what is stored.')
+// The organizations on Free that whoever has the address is an admin of:
+// { organizations: [{ id, name, endsAt }] }.
+export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The server could not look for it. Try again.')

@@ -47,6 +47,9 @@ func HoldOrganization(tx *gorm.DB, account int64) (bool, error) {
 // alone, and to be set at each start: a start begins with none.
 func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOrganization(f) }
 
+// OrganizationNames selects every organization's id and name.
+func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
+
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
 	return repository.Organizations(db)

@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -345,4 +347,63 @@ func TestMissingSecret(t *testing.T) {
 	if says := missingSecret(stripetest.Secret); says != "" {
 		t.Errorf("with one: %q", says)
 	}
+}
+
+// An admin has the Free plan end for one person's organization, whom they find
+// by the email address.
+func TestMailer(t *testing.T) {
+	down := errors.New("down")
+	sent := 0
+	h := addon.Host{
+		Users: func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+			if ids[0] == 3 {
+				return nil, down
+			}
+			return map[int64]addon.User{ada: {Email: "ada@example.com"}, 2: {}}, nil
+		},
+		Email: func(context.Context, int64, string, string) error { sent++; return nil },
+	}
+	for id, want := range map[int64]error{ada: nil, 2: entity.ErrNoAddress, 4: entity.ErrNoAddress, 3: down} {
+		if err := mailer(h)(t.Context(), id, "", ""); !errors.Is(err, want) {
+			t.Errorf("to %d: %v, want %v", id, err, want)
+		}
+	}
+	if sent != 1 {
+		t.Errorf("sent %d", sent)
+	}
+}
+
+func TestEndOfFree(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, false, stripetest.Key)
+		comes(t, s, ada, "Ada")
+		s = start(t, config, true, stripetest.Key)
+		if status, body := s.CallAdmin("POST", "/addons/stripe/undecided", `{"free":true}`); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+		var found struct{ Organizations []struct{ ID string } }
+		status, body := s.CallAdmin("POST", "/addons/stripe/free/find", `{"email":"ada@example.com"}`)
+		if must(t, json.Unmarshal([]byte(body), &found)); status != 200 || len(found.Organizations) != 1 {
+			t.Fatalf("Ada: %d %s", status, body)
+		}
+		if status, body := s.CallAdmin("POST", "/addons/stripe/free/find", `{"email":"nobody@example.com"}`); status != 404 {
+			t.Errorf("nobody: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, "GET", "/addons/stripe/free", ""); status == 200 {
+			t.Errorf("who is no admin reads it: %s", body)
+		}
+		ends := time.Now().Add(20 * 24 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+		status, body = s.CallAdmin("PUT", "/addons/stripe/free", fmt.Sprintf(`{"endsAt":%q,"organizationId":%q}`, ends, found.Organizations[0].ID))
+		if status != 200 || !strings.Contains(body, `"changed":1`) || !strings.Contains(body, `"mail":false`) || !strings.Contains(body, ends) {
+			t.Errorf("set: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"freeEndsAt":"`+ends) {
+			t.Errorf("their page: %d %s", status, body)
+		}
+		// The date is there for those that end then, as the page sends it back.
+		status, body = s.CallAdmin("PUT", "/addons/stripe/free", fmt.Sprintf(`{"was":%q}`, ends))
+		if status != 200 || !strings.Contains(body, `"changed":1`) || !strings.Contains(body, `"endings":[]`) {
+			t.Errorf("taken back: %d %s", status, body)
+		}
+	})
 }

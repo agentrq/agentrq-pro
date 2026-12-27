@@ -208,7 +208,14 @@ async function store(plan, changes) {
     const answer = await (was.value.id ? savePlan(plan) : createPlan(plan))
     if (!answer) return signedOut()
     // A new one is known by its name, which no other has.
-    was.value = answer.plans.find((p) => (plan.id ? p.id === plan.id : p.name === plan.name))
+    const now = answer.plans.find((p) => (plan.id ? p.id === plan.id : p.name === plan.name))
+    if (!now) {
+      // Free, whose last organization left it meanwhile: it has no limits to
+      // set any more either.
+      addToast(`${plan.name} is saved${changes.length ? ', but not its limits' : ''}. Nobody has it any more, so it is not listed.`, changes.length ? 'info' : 'success')
+      return left || emit('close')
+    }
+    was.value = now
     wasForm.value = { ...toForm(was.value, props.limits), limits: wasForm.value.limits }
     Object.assign(form, { id: was.value.id, revision: was.value.revision, position: String(was.value.position || ''), state: was.value.state })
     emit('stored', answer)

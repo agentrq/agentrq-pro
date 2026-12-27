@@ -78,9 +78,22 @@ func (c *controller) LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error
 	if err != nil {
 		return nil, err
 	}
+	free, err := c.Repository.ListPlanCounts(ctx, mapper.StatusesToModel(entity.StatusFree))
+	if err != nil {
+		return nil, err
+	}
+	over := false
+	if len(free) == 0 {
+		// An admin gives it only to those that were there before.
+		undecided, err := c.Undecided(ctx)
+		if err != nil {
+			return nil, err
+		}
+		over = undecided == 0
+	}
 	var out []limit.NamedPlan
 	for _, row := range rows {
-		if p := mapper.PlanToEntity(row); p.State != entity.PlanDeleted {
+		if p := mapper.PlanToEntity(row); p.State != entity.PlanDeleted && (p.ID != entity.PlanFree || !over) {
 			out = append(out, mapper.PlanToNamed(p))
 		}
 	}

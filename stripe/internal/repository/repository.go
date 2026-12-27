@@ -103,6 +103,34 @@ type (
 		// is whether nobody else holds it at now. EndHold ends that hold.
 		HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error)
 		EndHold(ctx context.Context, organizationID int64, until time.Time) error
+
+		// ListFreeEndings are the dates that the Free plan of organizations
+		// ends at, the first one first, with null for those that keep it.
+		ListFreeEndings(ctx context.Context) ([]model.FreeEnding, error)
+		// ListFreeOf are the organizations on the Free plan that a person is an
+		// admin of.
+		ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrganization, error)
+		// SaveFreeEnd has the Free plan of those that which names end at
+		// endsAt, null for never, and is for how many that is new. It is seen to
+		// at now.
+		SaveFreeEnd(ctx context.Context, which model.FreeWhich, endsAt *time.Time, now time.Time) (int64, error)
+		// ListFreeDue are the rows whose Free plan is to be seen to at now, up
+		// to most, those that wait longest first. ClaimFree moves that of s to
+		// until, if nobody moved it since s was read, and is whether it did.
+		// SaveFreeUntoldDue has those whose date no admin was told of be seen to
+		// at now, where that is due only later than after.
+		SaveFreeUntoldDue(ctx context.Context, now, after time.Time) error
+		// SaveFreeTold writes what was told of a claimed one, also if a reading
+		// was saved meanwhile, unless the claim was overtaken. SaveFreeEnded
+		// writes its end, unless either was, and is whether it did.
+		ListFreeDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error)
+		SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error
+		SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error)
+		// ListAdmins are the accounts of an organization's admins, and
+		// OrganizationName what it is called.
+		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
+		OrganizationName(ctx context.Context, organizationID int64) (string, error)
 	}
 
 	repository struct {
