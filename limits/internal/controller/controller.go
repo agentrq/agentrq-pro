@@ -2,7 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package controller is what an admin can do with the limits.
+// Package controller decides what the limits add-on does: what an admin can
+// do, who gets a place, and which old tasks go.
 package controller
 
 import (
