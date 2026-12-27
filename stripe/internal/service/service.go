@@ -47,7 +47,8 @@ type (
 		// customer or a price of one is not known to another.
 		Account() string
 		// Subscriptions are the customer's, the newest first, also those that
-		// ended. ErrNoAnswer when Stripe did not say.
+		// ended. ErrNoAnswer when Stripe did not say, and ErrAway when it
+		// could not be asked at all.
 		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
 		// Customer is whose event a webhook tells of, once its signature is
 		// checked; "" for one that is about no customer. ErrForged for one
@@ -157,16 +158,21 @@ func subscription(sub *stripe.Subscription) Subscription {
 	return out
 }
 
-// noAnswer is ErrNoAnswer with what may be said of why.
+// noAnswer is ErrNoAnswer, or ErrAway, with what may be said of why.
 func noAnswer(err error) error {
 	var said *stripe.Error
 	if errors.As(err, &said) {
-		return fmt.Errorf("%w: status %d, type %s, code %s, request %s", ErrNoAnswer, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
+		why := ErrNoAnswer
+		switch code := said.HTTPStatusCode; {
+		case code == http.StatusUnauthorized, code == http.StatusForbidden, code == http.StatusTooManyRequests, code >= http.StatusInternalServerError:
+			why = ErrAway
+		}
+		return fmt.Errorf("%w: status %d, type %s, code %s, request %s", why, said.HTTPStatusCode, said.Type, said.Code, said.RequestID)
 	}
 	if errors.Is(err, context.Canceled) {
-		return fmt.Errorf("%w: %w", ErrNoAnswer, context.Canceled)
+		return fmt.Errorf("%w: %w", ErrAway, context.Canceled)
 	}
-	return fmt.Errorf("%w: it could not be reached", ErrNoAnswer)
+	return fmt.Errorf("%w: no connection", ErrAway)
 }
 
 func (s *service) Customer(body []byte, signature string) (string, error) {

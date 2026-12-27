@@ -16,7 +16,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
    | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. |
-   | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. |
+   | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
 3. Restart the server.
@@ -29,8 +29,8 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
 
 | Organization | What it has |
 |---|---|
-| Made while the add-on is on | No plan, until it subscribes. |
-| There before, or made while the add-on was off | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
+| Made while the add-on is on, for somebody who comes to the web app | No plan, until it subscribes. |
+| There before, made while the add-on was off, or made by a start of the server for an account without one | Nothing is decided: it stays as it is until an admin gives it the Free plan or no plan. |
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 

@@ -130,9 +130,15 @@ func TestNoAnswer(t *testing.T) {
 	}
 	ctx := context.Background()
 	check("a customer Stripe does not know", ctx, "cus_2")
-	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusInternalServerError} {
+	if _, err := s.Subscriptions(ctx, "cus_2"); errors.Is(err, ErrAway) {
+		t.Errorf("one customer is taken for all: %v", err)
+	}
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusInternalServerError} {
 		pretended.Fail(status)
 		check(http.StatusText(status), ctx, "cus_1")
+		if _, err := s.Subscriptions(ctx, "cus_1"); !errors.Is(err, ErrAway) {
+			t.Errorf("%d: %v", status, err)
+		}
 	}
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
