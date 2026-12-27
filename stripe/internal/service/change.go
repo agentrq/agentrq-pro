@@ -42,11 +42,20 @@ func (s *service) preview(ctx context.Context, c Change, mode string) (*stripe.I
 		}
 		details.Items = append(details.Items, p)
 	}
-	invoice, err := s.client.V1Invoices.CreatePreview(ctx, &stripe.InvoiceCreatePreviewParams{
+	return s.reckon(ctx, &stripe.InvoiceCreatePreviewParams{
 		Subscription: stripe.String(c.SubscriptionID), PreviewMode: stripe.String(mode), SubscriptionDetails: details,
 	})
+}
+
+// reckon is an invoice that would be made. Every amount is shown as US dollars,
+// so one in another currency is no answer.
+func (s *service) reckon(ctx context.Context, params *stripe.InvoiceCreatePreviewParams) (*stripe.Invoice, error) {
+	invoice, err := s.client.V1Invoices.CreatePreview(ctx, params)
 	if err != nil {
 		return nil, refused(err)
+	}
+	if invoice.Currency != stripe.CurrencyUSD {
+		return nil, fmt.Errorf("%w: an invoice in %q", ErrNoAnswer, invoice.Currency)
 	}
 	return invoice, nil
 }
@@ -70,9 +79,9 @@ func (s *service) Recurring(ctx context.Context, c Change) (int64, error) {
 }
 
 func (s *service) NextPayment(ctx context.Context, subscriptionID string) (int64, error) {
-	invoice, err := s.client.V1Invoices.CreatePreview(ctx, &stripe.InvoiceCreatePreviewParams{Subscription: stripe.String(subscriptionID)})
+	invoice, err := s.reckon(ctx, &stripe.InvoiceCreatePreviewParams{Subscription: stripe.String(subscriptionID)})
 	if err != nil {
-		return 0, refused(err)
+		return 0, err
 	}
 	return invoice.AmountDue, nil
 }
@@ -118,6 +127,16 @@ func (s *service) ChangeLater(ctx context.Context, c Change, yearly bool) error 
 		return fmt.Errorf("%w: a new schedule with %d phases", ErrNoAnswer, len(schedule.Phases))
 	}
 	is := schedule.Phases[0]
+	// It may have been renewed or cancelled since it was read: the change would
+	// come a period late, or undo the end.
+	if is.EndDate != c.From.Unix() {
+		s.letGo(ctx, schedule.ID)
+		return ErrMoved
+	}
+	if schedule.EndBehavior != stripe.SubscriptionScheduleEndBehaviorRelease {
+		s.letGo(ctx, schedule.ID)
+		return ErrEnds
+	}
 	now, next := phase(is), phase(is)
 	now.StartDate, now.EndDate = stripe.Int64(is.StartDate), stripe.Int64(is.EndDate)
 	for _, item := range is.Items {
@@ -145,17 +164,23 @@ func (s *service) ChangeLater(ctx context.Context, c Change, yearly bool) error 
 		Phases:            []*stripe.SubscriptionScheduleUpdatePhaseParams{now, next},
 		Metadata:          map[string]string{changeKey: "1"},
 	}); err != nil {
-		// An empty one that stays would have nobody cancel. If this fails too,
-		// it is let go before the next change.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
-		defer cancel()
-		_ = s.TakeBack(ctx, schedule.ID)
+		s.letGo(ctx, schedule.ID)
 	}
 	return refused(err)
 }
 
+// letGo has the schedule that was made just now go: an empty one that stays
+// would have nobody cancel. If this fails too, it goes before the next change.
+func (s *service) letGo(ctx context.Context, scheduleID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
+	defer cancel()
+	_ = s.TakeBack(ctx, scheduleID)
+}
+
 // phase is one with all but the items and the times of is. Stripe replaces the
-// phases with what it is sent: a discount that is left out is gone.
+// phases with what it is sent: a discount that is left out is gone. The card is
+// left out: the subscription's own is charged then, also one that is changed
+// while the change waits.
 func phase(is *stripe.SubscriptionSchedulePhase) *stripe.SubscriptionScheduleUpdatePhaseParams {
 	out := &stripe.SubscriptionScheduleUpdatePhaseParams{ProrationBehavior: stripe.String(noProration), Metadata: is.Metadata}
 	for _, d := range is.Discounts {
@@ -164,9 +189,6 @@ func phase(is *stripe.SubscriptionSchedulePhase) *stripe.SubscriptionScheduleUpd
 	}
 	for _, rate := range is.DefaultTaxRates {
 		out.DefaultTaxRates = append(out.DefaultTaxRates, stripe.String(rate.ID))
-	}
-	if is.DefaultPaymentMethod != nil {
-		out.DefaultPaymentMethod = stripe.String(is.DefaultPaymentMethod.ID)
 	}
 	if is.CollectionMethod != nil {
 		out.CollectionMethod = stripe.String(*is.CollectionMethod)
@@ -214,10 +236,5 @@ func reduced(coupon *stripe.Coupon, discount *stripe.Discount, code *stripe.Prom
 
 func (s *service) TakeBack(ctx context.Context, scheduleID string) error {
 	_, err := s.client.V1SubscriptionSchedules.Release(ctx, scheduleID, nil)
-	return refused(err)
-}
-
-func (s *service) Drop(ctx context.Context, invoiceID string) error {
-	_, err := s.client.V1Invoices.VoidInvoice(ctx, invoiceID, nil)
 	return refused(err)
 }

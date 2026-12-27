@@ -19,7 +19,7 @@ import (
 
 var (
 	ada     = entity.Buyer{OrganizationID: 1, UserID: 7, Email: "ada@example.com"}
-	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth}
+	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, TrialDays: 7}
 )
 
 // selling has Ada's organization, with no plan yet, and Pro on sale.
@@ -37,9 +37,23 @@ func (w *world) member(t *testing.T, organization, user, role int64) {
 	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", organization*100+user, now, organization, user, role).Error)
 }
 
+// shown is o as the page sends it, with what it shows.
+func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
+	t.Helper()
+	b, err := w.Billing(ctx, ada)
+	must(t, err)
+	for _, p := range b.Offers {
+		if p.ID == o.PlanID {
+			o.SeatAmount, o.TrialDays = p.Price(entity.ItemSeat, o.Period), b.Trial(p)
+		}
+	}
+	o.Seats = max(o.Seats, b.People)
+	return o
+}
+
 func (w *world) buy(t *testing.T, o entity.Order) stripetest.Checkout {
 	t.Helper()
-	url, err := w.Checkout(ctx, ada, o)
+	url, err := w.Checkout(ctx, ada, w.shown(t, o))
 	must(t, err)
 	made := w.stripe.Checkouts()
 	last := made[len(made)-1]
@@ -47,6 +61,17 @@ func (w *world) buy(t *testing.T, o entity.Order) stripetest.Checkout {
 		t.Errorf("sent to %q", url)
 	}
 	return last
+}
+
+// afterPage runs f once Stripe made the page n, before it says so.
+func (w *world) afterPage(n int, f func()) {
+	w.stripe.BeforeAnswer(func() {
+		if len(w.stripe.Checkouts()) < n {
+			w.afterPage(n, f)
+			return
+		}
+		f()
+	})
 }
 
 func (w *world) pay(t *testing.T, c stripetest.Checkout) entity.Billing {
@@ -114,12 +139,118 @@ func TestSubscribing(t *testing.T) {
 func TestSeats(t *testing.T) {
 	w := selling(t)
 	w.member(t, 1, 8, 2)
-	for asked, want := range map[int64]int64{0: 2, -5: 2, 1: 2, 5: 5} {
+	for _, asked := range []int64{2, 5} {
 		o := monthly
 		o.Seats = asked
-		if c := w.buy(t, o); c.Seats != want {
+		if c := w.buy(t, o); c.Seats != asked {
 			t.Errorf("%d asked for: %+v", asked, c)
 		}
+	}
+}
+
+// Nobody is sent to a page that charges something else than they were shown.
+func TestAnotherAmount(t *testing.T) {
+	w := selling(t)
+	w.member(t, 1, 8, 2)
+	two := w.shown(t, monthly)
+	for name, change := range map[string]func(*entity.Order){
+		"for one of two": func(o *entity.Order) { o.Seats = 1 }, "for nobody": func(o *entity.Order) { o.Seats = 0 }, "for less than nobody": func(o *entity.Order) { o.Seats = -5 },
+		"another price": func(o *entity.Order) { o.SeatAmount-- }, "a longer trial": func(o *entity.Order) { o.TrialDays++ }, "no amount": func(o *entity.Order) { o.SeatAmount = 0 },
+	} {
+		o := two
+		if change(&o); o == two {
+			t.Fatal(name)
+		}
+		if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrAmount) || url != "" {
+			t.Errorf("%s: %q, %v", name, url, err)
+		}
+	}
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth = 2500 }))
+	if _, err := w.Checkout(ctx, ada, two); !errors.Is(err, entity.ErrAmount) {
+		t.Errorf("a price that was raised: %v", err)
+	}
+	if n := len(w.stripe.Customers()) + len(w.stripe.Checkouts()); n != 0 {
+		t.Errorf("%d were made in Stripe", n)
+	}
+	// Of two prices of a plan the one it has now is sold, also when it had it
+	// before.
+	for _, amount := range []int64{2000, 2500, 2000} {
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth = amount }))
+		price := w.buy(t, monthly).Price
+		for _, p := range w.stripe.Prices() {
+			if p.ID == price && p.Amount != amount {
+				t.Errorf("%d is sold for %d", amount, p.Amount)
+			}
+		}
+	}
+	// So it is with two that cost the same.
+	must(t, w.db.Exec("UPDATE addon_stripe_prices SET offered_at = ? WHERE amount = 2000 AND item = ? AND period = ?", now.Add(-time.Hour), model.ItemSeat, model.PeriodMonth).Error,
+		w.db.Create(&model.Price{ID: "price_moved", StripeAccount: w.Service.Account(), PlanID: entity.PlanPro, Item: model.ItemSeat, Period: model.PeriodMonth, Amount: 2000, OfferedAt: now}).Error)
+	for range 5 {
+		if c := w.buy(t, monthly); c.Price != "price_moved" {
+			t.Errorf("sold at %s", c.Price)
+		}
+	}
+}
+
+// One whose first payment did not go through can still be paid, for a day: it
+// is ended before a second one can be bought.
+func TestAnUnfinishedOne(t *testing.T) {
+	w := selling(t)
+	first := w.buy(t, monthly)
+	unfinished := stripetest.Subscription{ID: "sub_1", Status: "incomplete", Seats: 1, Price: first.Price}
+	w.stripe.Hold(first.Customer, unfinished)
+	second := w.buy(t, monthly)
+	if got := w.stripe.Held(first.Customer)[0].Status; got != "incomplete_expired" {
+		t.Errorf("the first is %s", got)
+	}
+	if b := w.pay(t, second); b.Status != entity.StatusTrial {
+		t.Errorf("%+v", b)
+	}
+	// It stays: no second page.
+	w = selling(t)
+	page := w.buy(t, monthly)
+	w.stripe.Pay(page.ID)
+	w.stripe.Hold(page.Customer, unfinished)
+	w.stripe.Stubborn(true)
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrNoAnswer) || url != "" {
+		t.Errorf("one that stays: %q, %v", url, err)
+	}
+	// Another product's is none of ours.
+	w = selling(t)
+	foreign := unfinished
+	foreign.Foreign = true
+	w.stripe.Hold(w.buy(t, monthly).Customer, foreign)
+	if w.buy(t, monthly); w.stripe.Held(first.Customer)[0].Status != "incomplete" {
+		t.Error("another product's was ended")
+	}
+}
+
+// Paid just as it is about to be dropped: they have it, and need no second.
+func TestAnUnfinishedOneIsPaid(t *testing.T) {
+	w := selling(t)
+	first := w.buy(t, monthly)
+	unfinished := stripetest.Subscription{ID: "sub_1", Status: "incomplete", Seats: 1, Price: first.Price}
+	w.stripe.Hold(first.Customer, unfinished)
+	w.afterPage(2, func() {
+		// The page, the list of those open, the older one's end, the list again.
+		w.stripe.BeforeAnswer(func() {
+			w.stripe.BeforeAnswer(func() {
+				w.stripe.BeforeAnswer(func() {
+					w.stripe.BeforeAnswer(func() {
+						now := unfinished
+						now.Status = "active"
+						w.stripe.Hold(first.Customer, now)
+					})
+				})
+			})
+		})
+	})
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrHasPlan) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	if got := w.stripe.Held(first.Customer)[0].Status; got != "active" {
+		t.Errorf("what was paid is %s", got)
 	}
 }
 
@@ -212,8 +343,113 @@ func TestCheckoutInAnotherAccount(t *testing.T) {
 		t.Errorf("a portal there: %v", err)
 	}
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusEnded).Error)
+	log := logged(t)
 	if b := w.pay(t, w.buy(t, monthly)); b.Status != entity.StatusTrial || b.CustomerID == "cus_old" {
 		t.Errorf("%+v", b)
+	}
+	if !strings.Contains(log.String(), `"customer":"cus_old","stripe_account":"acct_old"`) {
+		t.Errorf("who the old customer was is lost: %s", log)
+	}
+}
+
+// Somebody may have paid on a page of the account that was set before: no
+// second one is sold until its key was there for a reading after the page.
+func TestAPageOfAnotherAccount(t *testing.T) {
+	w := selling(t)
+	page := w.buy(t, monthly)
+	account := w.Service.Account()
+	moved := func(to string) {
+		t.Helper()
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = ?", to).Error)
+	}
+	log := logged(t)
+	moved("acct_old live")
+	w.Now = func() time.Time { return now.Add(24 * time.Hour) }
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrElsewhere) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	if !strings.Contains(log.String(), page.Customer) || len(w.stripe.Customers()) != 1 {
+		t.Errorf("%s", log)
+	}
+	// Read with the old key, which says that nothing was paid.
+	moved(account)
+	must(t, w.readDue(ctx))
+	moved("acct_old live")
+	w.buy(t, monthly)
+	// In a sandbox nobody pays.
+	moved("acct_old sandbox")
+	w.buy(t, monthly)
+}
+
+// While the servers are restarted with another account's key, one of each
+// can sell a page: the first one's address is not given out.
+func TestTwoAccountsAtOnce(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	w.afterPage(2, func() {
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_new live', customer_id = 'cus_new'").Error)
+	})
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrBusy) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+}
+
+// A sandbox that was emptied knows none of its customers.
+func TestACustomerStripeNeverHeardOf(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	forgotten := func() {
+		t.Helper()
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET customer_id = 'cus_wiped'").Error)
+	}
+	forgotten()
+	if b := w.pay(t, w.buy(t, monthly)); b.Status != entity.StatusTrial || b.CustomerID == "cus_wiped" {
+		t.Errorf("%+v", b)
+	}
+	// Whoever has a plan keeps it: that is no clear answer.
+	forgotten()
+	if _, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrNoAnswer) || w.rows(t)[1][0] != int16(model.StatusTrial) {
+		t.Errorf("%v, %+v", err, w.rows(t))
+	}
+}
+
+// A plan somebody is about to pay for is not deleted, and one that was deleted
+// while the page was made is not sold.
+func TestAPlanDeletedDuringACheckout(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+		t.Errorf("while it can be paid: %v", err)
+	}
+	w.Now = func() time.Time { return now.Add(open) }
+	if _, err := w.RefreshBilling(ctx, ada); err != nil {
+		t.Error(err)
+	}
+	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+		t.Errorf("in its last second: %v", err)
+	}
+	w.Now = func() time.Time { return now.Add(open + time.Minute) }
+	must(t, w.readDue(ctx))
+	w.afterPage(2, func() { must(t, w.DeletePlan(ctx, entity.PlanPro)) })
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrNotOffered) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	w = selling(t)
+	w.buy(t, monthly)
+	w.repo.fails = "Transaction"
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" {
+		t.Errorf("not certain: %q, %v", url, err)
+	}
+}
+
+// One that somebody moved to another price in Stripe ends like any other.
+func TestOneThatEndedAtAnotherPrice(t *testing.T) {
+	w := selling(t)
+	was := w.pay(t, w.buy(t, monthly))
+	w.stripe.Hold(was.CustomerID, stripetest.Subscription{ID: was.SubscriptionID, Status: "canceled", Ended: 5, Foreign: true, Seats: 1})
+	b, err := w.RefreshBilling(ctx, ada)
+	if err != nil || b.Status != entity.StatusEnded || b.Plan.ID != entity.PlanPro || !b.EndedAt.Equal(time.Unix(5, 0)) || !b.CanSubscribe() {
+		t.Errorf("%+v, %v", b, err)
 	}
 }
 
@@ -253,7 +489,7 @@ func TestCheckoutBreaksOff(t *testing.T) {
 	if _, err := w.Portal(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the portal: %v", err)
 	}
-	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices"} {
+	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople"} {
 		w.repo.fails = fails
 		if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 			t.Errorf("read without %s: %v", fails, err)
@@ -451,12 +687,12 @@ func TestEndGone(t *testing.T) {
 // Root's session names no organization: it is the one they have.
 func TestRoot(t *testing.T) {
 	w := selling(t)
-	root := entity.Buyer{UserID: ada.UserID, Email: ada.Email}
+	root := entity.Buyer{UserID: ada.UserID, Email: "root@agentrq.local"}
 	must(t, w.db.Exec("UPDATE addon_authn_members SET id = ? WHERE user_id = ?", ada.UserID, ada.UserID).Error)
 	if b, err := w.Billing(ctx, root); err != nil || len(b.Offers) != 1 {
 		t.Errorf("%+v, %v", b, err)
 	}
-	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" {
+	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" || w.stripe.Customers()[0].Email != "" {
 		t.Errorf("%q, %v, %+v", url, err, w.stripe.Customers())
 	}
 	w.repo.fails = "PersonalOrganization"
@@ -477,7 +713,7 @@ func TestADeletedCustomer(t *testing.T) {
 		t.Errorf("the portal: %v", err)
 	}
 	w.repo.fails = "SaveCustomer"
-	if _, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) {
+	if _, err := w.Checkout(ctx, ada, w.shown(t, monthly)); !errors.Is(err, down) {
 		t.Errorf("not saved: %v", err)
 	}
 	w.repo.fails = ""
@@ -490,17 +726,11 @@ func TestADeletedCustomer(t *testing.T) {
 func TestAnOlderCheckout(t *testing.T) {
 	w := selling(t)
 	w.buy(t, monthly)
-	var newer func()
-	newer = func() {
-		if len(w.stripe.Checkouts()) < 2 {
-			w.stripe.BeforeAnswer(newer)
-			return
-		}
+	w.afterPage(2, func() {
 		if _, err := w.Checkout(ctx, ada, monthly); err != nil {
 			t.Error(err)
 		}
-	}
-	w.stripe.BeforeAnswer(newer)
+	})
 	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrBusy) || url != "" {
 		t.Errorf("%q, %v", url, err)
 	}

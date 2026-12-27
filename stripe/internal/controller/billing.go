@@ -40,6 +40,7 @@ const (
 // for root, who has their own as everybody has.
 func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
 	if who.OrganizationID == 0 {
+		who.Email = "" // root's is no address
 		id, err := c.Repository.PersonalOrganization(ctx, who.UserID)
 		if err != nil {
 			return err
@@ -65,6 +66,9 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		return entity.Billing{}, err
 	}
 	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row)}
+	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
+		return entity.Billing{}, err
+	}
 	plans, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return entity.Billing{}, err
@@ -103,6 +107,12 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 	return c.Billing(ctx, who)
 }
 
+// people are how many an organization pays for at least.
+func (c *controller) people(ctx context.Context, organizationID int64) (int64, error) {
+	n, err := c.Repository.CountPeople(ctx, organizationID)
+	return max(n, 1), err
+}
+
 // Checkout keeps an organization to one subscription, also when it is asked
 // twice at once: the newest page alone can be paid, and its address is given
 // out only once nothing was bought on an older one.
@@ -110,36 +120,41 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	s, err := c.canSubscribe(ctx, who.OrganizationID, time.Time{})
-	if err != nil {
+	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})
+	// A customer that Stripe never heard of, as after a sandbox was emptied,
+	// has bought nothing: a new one is made.
+	unheard := errors.Is(err, service.ErrGone) && s.CanSubscribe()
+	if err != nil && !unheard {
 		return "", err
 	}
 	p, price, err := c.offer(ctx, o)
 	if err != nil {
 		return "", err
 	}
-	people, err := c.Repository.CountPeople(ctx, who.OrganizationID)
+	people, err := c.people(ctx, who.OrganizationID)
 	if err != nil {
 		return "", err
 	}
-	customer, err := c.customer(ctx, who, s)
-	if err != nil {
-		return "", err
+	trial := s.Trial(p)
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.TrialDays != trial {
+		return "", entity.ErrAmount
 	}
-	trial := p.TrialDays
-	if s.TrialUsed {
-		trial = 0
+	account := c.Service.Account()
+	customer := s.CustomerID
+	if customer == "" || unheard || s.StripeAccount != account {
+		if customer, err = c.newCustomer(ctx, who, s); err != nil {
+			return "", err
+		}
 	}
-	seats, until := max(o.Seats, people, 1), c.Now().Add(open)
+	until := c.Now().Add(open)
 	order := service.Checkout{
-		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: seats}}, TrialDays: trial, Managed: c.Managed,
+		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: o.Seats}}, TrialDays: trial, Managed: c.Managed,
 		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: until,
 	}
 	page, err := c.Service.CreateCheckout(ctx, order)
 	if errors.Is(err, service.ErrGone) {
 		// Somebody deleted the customer in Stripe, with all that it had.
-		s.CustomerID = ""
-		if order.CustomerID, err = c.customer(ctx, who, s); err != nil {
+		if order.CustomerID, err = c.newCustomer(ctx, who, s); err != nil {
 			return "", err
 		}
 		page, err = c.Service.CreateCheckout(ctx, order)
@@ -154,27 +169,53 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	s, err = c.canSubscribe(ctx, who.OrganizationID, until)
+	s, err = c.canSubscribe(ctx, who.OrganizationID, checkout{p.ID, until})
 	if err != nil {
 		return "", err
 	}
-	if trial > 0 && s.TrialUsed {
+	// While the servers are restarted with a key of another account, one of
+	// each can sell a page.
+	if s.CustomerID != order.CustomerID || s.StripeAccount != account || trial > 0 && s.TrialUsed {
 		return "", entity.ErrBusy
+	}
+	if err := c.stillOffered(ctx, p.ID); err != nil {
+		return "", err
 	}
 	// An account deleted since has its row until endGone was there. One that is
 	// deleted from here on has this page ended by it.
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", seats).Int("trial_days", trial).
+	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
 }
 
+// stillOffered refuses a plan that is not on sale any more. It waits for who
+// changes a plan now: one that has a checkout is not deleted after it.
+func (c *controller) stillOffered(ctx context.Context, id int16) error {
+	return c.changePlans(ctx, func(r repository.Repository) error {
+		row, err := r.GetPlan(ctx, id)
+		if err == nil && mapper.PlanToEntity(row).State != entity.PlanOnSale {
+			err = entity.ErrNotOffered
+		}
+		return err
+	})
+}
+
 // canSubscribe asks Stripe where the organization stands, and refuses one that
-// cannot buy a plan.
-func (c *controller) canSubscribe(ctx context.Context, organizationID int64, payable time.Time) (entity.Subscription, error) {
-	s, _, err := c.refresh(ctx, organizationID, payable)
+// cannot buy a plan. Once made is there, no subscription that is unfinished can
+// be paid beside it.
+func (c *controller) canSubscribe(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, error) {
+	s, _, err := c.refresh(ctx, organizationID, made)
+	for range tries {
+		if err != nil || made.planID == entity.PlanNone || s.Unfinished.SubscriptionID == "" {
+			break
+		}
+		// One that was paid just now cannot be dropped: the next look tells.
+		_ = c.Service.Drop(ctx, s.Unfinished.InvoiceID)
+		s, _, err = c.refresh(ctx, organizationID, made)
+	}
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		return s, entity.ErrUndecided
@@ -182,6 +223,8 @@ func (c *controller) canSubscribe(ctx context.Context, organizationID int64, pay
 		return s, err
 	case !s.CanSubscribe():
 		return s, entity.ErrHasPlan
+	case made.planID != entity.PlanNone && s.Unfinished.SubscriptionID != "":
+		return s, fmt.Errorf("%w: an unfinished subscription that stays", entity.ErrNoAnswer)
 	}
 	return s, nil
 }
@@ -218,32 +261,42 @@ func (c *controller) price(ctx context.Context, p entity.Plan, item entity.Item,
 // madePrice is price, and "" for one that is not made.
 func (c *controller) madePrice(ctx context.Context, p entity.Plan, item entity.Item, period entity.Period) (string, error) {
 	rows, err := c.Repository.ListPricesOfPlan(ctx, c.Service.Account(), p.ID)
-	for id, price := range mapper.PricesToEntity(rows) {
+	// The one that was offered last comes first.
+	for _, row := range rows {
+		price := mapper.PriceToEntity(row)
 		if price.Item == item && price.Period == period && price.Amount == p.Price(item, period) {
-			return id, nil
+			return row.ID, nil
 		}
 	}
 	return "", err
 }
 
-// customer is whom the account in Stripe that is asked now knows the
-// organization as. It is made for the first checkout, and after a change of
-// the account.
-func (c *controller) customer(ctx context.Context, who entity.Buyer, s entity.Subscription) (string, error) {
+// newCustomer has the account in Stripe that is asked now know the
+// organization: for the first checkout, after a change of the account, and once
+// the one it had is gone.
+func (c *controller) newCustomer(ctx context.Context, who entity.Buyer, s entity.Subscription) (string, error) {
 	account := c.Service.Account()
-	if s.CustomerID != "" && s.StripeAccount == account {
-		return s.CustomerID, nil
+	if s.CheckoutPlanID != entity.PlanNone && s.StripeAccount != account && !service.Sandbox(s.StripeAccount) {
+		// Only the other account's key can tell whether that was paid.
+		zlog.Warn().Int64("organization_id", s.OrganizationID).Str("customer", s.CustomerID).Str("stripe_account", s.StripeAccount).
+			Msg("[stripe] an organization may have paid on a page of another Stripe account, which was not read since: it can buy nothing until that account's key is set once more for a reading")
+		return "", entity.ErrElsewhere
 	}
 	id, err := c.Service.CreateCustomer(ctx, service.Customer{OrganizationID: who.OrganizationID, Email: who.Email})
 	if err != nil {
 		return "", noAnswer(err)
 	}
+	was := s
 	s.StripeAccount, s.CustomerID = account, id
 	saved, err := c.Repository.SaveCustomer(ctx, mapper.CustomerToModel(s, c.Now()))
 	if err == nil && !saved {
 		// Another checkout made one first, or the account was deleted. The one
 		// made here has nothing.
 		err = entity.ErrBusy
+	}
+	if err == nil && was.CustomerID != "" {
+		zlog.Warn().Int64("organization_id", s.OrganizationID).Str("customer", was.CustomerID).Str("stripe_account", was.StripeAccount).
+			Msg("[stripe] an organization has a new customer in Stripe: the one it had is not read any more")
 	}
 	return id, err
 }
@@ -252,7 +305,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	s, b, err := c.refresh(ctx, who.OrganizationID, time.Time{})
+	s, b, err := c.refresh(ctx, who.OrganizationID, checkout{})
 	if errors.Is(err, entity.ErrBusy) || errors.Is(err, entity.ErrNoAnswer) {
 		// What cannot be read may be what they want to see to there.
 		row, stored := c.Repository.GetByOrganization(ctx, who.OrganizationID)
@@ -345,6 +398,17 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 				continue
 			}
 			left++
+			if b.InvoiceID != "" {
+				// It has a page of its own to pay it on, also once the
+				// subscription is cancelled. One that was just paid is refused,
+				// and read anew in the next round.
+				if err := c.Service.Drop(ctx, b.InvoiceID); err != nil {
+					return err
+				}
+				if b.Status == entity.StatusNone {
+					continue // it never begins now
+				}
+			}
 			if err := c.Service.Cancel(ctx, b.ID); err != nil {
 				return err
 			}

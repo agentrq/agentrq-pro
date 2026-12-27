@@ -34,13 +34,13 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if json.Unmarshal(body, &v) != nil {
 		return entity.Order{}, false
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats}, true
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, TrialDays: v.TrialDays}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
-		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents,
+		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People,
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "",
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
@@ -85,10 +85,10 @@ func ChangeRequestToEntity(body []byte) (entity.Change, entity.Quote, bool) {
 		return entity.Change{}, entity.Quote{}, false
 	}
 	return entity.Change{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, ExtraAgents: v.ExtraAgents},
-		entity.Quote{AtOnce: v.Quote.AtOnce, Due: v.Quote.Due, At: v.Quote.At, Recurring: v.Quote.Recurring, From: v.Quote.From}, true
+		entity.Quote{AtOnce: v.Quote.AtOnce, Due: v.Quote.Due, At: v.Quote.At, Recurring: v.Quote.Recurring, From: v.Quote.From, Revision: v.Quote.Revision}, true
 }
 
 // QuoteToView is what a change costs, as shown.
 func QuoteToView(q entity.Quote) view.Quote {
-	return view.Quote{AtOnce: q.AtOnce, Due: q.Due, At: q.At, Recurring: q.Recurring, From: q.From}
+	return view.Quote{AtOnce: q.AtOnce, Due: q.Due, At: q.At, Recurring: q.Recurring, From: q.From, Revision: q.Revision}
 }
