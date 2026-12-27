@@ -102,7 +102,7 @@ describe('the end of Free', () => {
     await setDate(d)
     await submit()
     expect(dialog()).toContain('End Free for all 3 organizations?')
-    expect(dialog()).toContain('Nothing is deleted.')
+    expect(dialog()).toContain('Nothing is deleted, then or later.')
     expect(dialog()).toContain('Every admin gets an email now.')
     expect(dialog()).not.toContain('replaces')
     expect(sent('PUT /free')).toEqual([])

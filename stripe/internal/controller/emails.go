@@ -26,10 +26,10 @@ type (
 func date(t time.Time) string { return t.UTC().Format("January 2, 2006, 15:04 UTC") }
 
 const afterwards = `
-After that, choose a plan to go on working:
+After that, your organization can't be used until it has a plan. Choose one here:
 %s
 
-Your data stays: nothing is deleted when the Free plan ends.
+Your data stays: nothing is deleted then or later. You can export it, or delete it yourself, in the settings of your account.
 `
 
 func endsFirst(l letter) (string, string) {

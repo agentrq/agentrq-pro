@@ -40,7 +40,7 @@ The admins' **Plans** page says how many organizations nothing is decided on, an
 
 An admin can have Free end later, for all organizations or for one, which they find by the email address of one of its admins: **Plans → Free → End Free**. The date is at least 7 days ahead. Until it has come it can be moved and taken back.
 
-- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays.
+- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as the account does: nothing deletes it but its people, who can export it first.
 - **Every admin of the organization gets an email** when the date is set, 7 days before and 1 day before, and one when it is taken back. As long as the first cannot be sent to any of them, the plan goes on: it ends 7 days after one was sent. It is tried again every hour.
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
