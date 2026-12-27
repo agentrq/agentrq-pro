@@ -42,7 +42,7 @@ Parameters:
     AllowedValues: [rolling, stop-first]
     Description: >-
       How this create or update replaces tasks. stop-first stops every task
-      before it starts one, about a minute without service: REQUIRED for the
+      before it starts one, a few minutes without service: REQUIRED for the
       first update of a stack from an earlier template, to go back to an older
       image, and to change DatabaseAddress. It runs one task, whatever TaskCount
       says, until the next update with rolling. rolling starts new tasks beside
@@ -125,9 +125,10 @@ Parameters:
     Description: >-
       The most connections each task opens to the database
       (AGENTRQ_POSTGRES_MAX_OPEN_CONNS), in a release that reads it. No release
-      does yet: each task opens up to 100. Keep the number times twice
-      TaskCount (an update runs both sets) some 20 under the database's
-      max_connections, at most about 450 on db.t4g.medium.
+      does yet: each task opens up to 100. Each also holds 5 outside that pool.
+      Keep (the number + 5) times twice TaskCount (an update runs both sets)
+      some 20 under the database's max_connections, at most about 450 on
+      db.t4g.medium.
   DbAllocatedStorage:
     Type: Number
     Default: 50

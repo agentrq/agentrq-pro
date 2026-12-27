@@ -151,6 +151,16 @@ if [ ! -s "$work/cfn-rollout" ] || [ ! -s "$work/tf-rollout" ] ||
 	echo "parity: Rollout and rollout must both be there, with no default" >&2
 	failed=1
 fi
+# What an operator plans by: how long stop-first is down, and the connections a
+# task holds outside its pool, the same in both.
+awk '/^  DbConnectionsPerTask:/ { f = 1; print; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-conns"
+awk '/^variable "db_connections_per_task"/ { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-conns"
+for f in "$work/cfn-rollout" "$work/tf-rollout"; do
+	must "$f" 'a few minutes without service' "how long stop-first is down"
+done
+for f in "$work/cfn-conns" "$work/tf-conns"; do
+	must "$f" 'Each also holds 5 outside that pool.' "the connections outside the pool"
+done
 for line in 'DesiredCount: !If [StopsFirst, 1, !Ref TaskCount]' \
 	'MinimumHealthyPercent: !If [StopsFirst, 0, 100]' \
 	'MaximumPercent: !If [StopsFirst, 100, 200]' \

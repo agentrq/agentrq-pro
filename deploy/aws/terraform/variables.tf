@@ -36,7 +36,7 @@ variable "image" {
 
 # No default: an apply over an earlier module's deployment has to answer it.
 variable "rollout" {
-  description = "How this apply replaces tasks. stop-first stops every task before it starts one, about a minute without service: REQUIRED for the first apply over a deployment from an earlier module, to go back to an older image, and to change database_address. It runs one task, whatever task_count says, until the next apply with rolling. rolling starts new tasks beside the old ones: for a new deployment and every other apply."
+  description = "How this apply replaces tasks. stop-first stops every task before it starts one, a few minutes without service: REQUIRED for the first apply over a deployment from an earlier module, to go back to an older image, and to change database_address. It runs one task, whatever task_count says, until the next apply with rolling. rolling starts new tasks beside the old ones: for a new deployment and every other apply."
   type        = string
   nullable    = false
 
@@ -204,7 +204,7 @@ variable "db_multi_az" {
 }
 
 variable "db_connections_per_task" {
-  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS), in a release that reads it. No release does yet: each task opens up to 100. Keep the number times twice task_count (an update runs both sets) some 20 under the database's max_connections, at most about 450 on db.t4g.medium."
+  description = "The most connections each task opens to the database (AGENTRQ_POSTGRES_MAX_OPEN_CONNS), in a release that reads it. No release does yet: each task opens up to 100. Each also holds 5 outside that pool. Keep (the number + 5) times twice task_count (an update runs both sets) some 20 under the database's max_connections, at most about 450 on db.t4g.medium."
   type        = number
   default     = 80
   nullable    = false
