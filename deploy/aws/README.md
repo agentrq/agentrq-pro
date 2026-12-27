@@ -84,7 +84,7 @@ update would let a new task start beside the old one.
 3. Wait until the service is steady and `https://app.<domain>` answers.
 4. **Then set `Rollout=rolling`** (`rollout = "rolling"`), changing nothing
    else. The other task starts beside the first, without an outage. On a class
-   below db.t4g.medium the defaults are refused: give `DbConnectionsPerTask`
+   below db.t4g.medium the defaults do not fit: give `DbConnectionsPerTask`
    too ([The database](#the-database)).
 
 If you deploy step 2 with `rolling` by mistake, the service goes down each
@@ -344,9 +344,19 @@ RDS derives `max_connections` from the instance's memory
 (`LEAST({DBInstanceClassMemory/9531392}, 5000)`), and its share of that memory
 is less than the class's: one db.t4g.micro gave 79. The templates count with
 80 on a `micro`, 180 on a `small`, 400 on a `medium` and 850 on a `large` of
-db.t3 and db.t4g, and refuse what does not fit. `stop-first` runs one task and
-never two sets, so there only 80 and 100 on a `micro` are refused. The most
-tasks with `rolling`:
+db.t3 and db.t4g. Terraform refuses what does not fit. The CloudFormation
+template has rules for it, and `create-stack` was seen to roll back before it
+made anything:
+
+> Parameter validation failed: assertion error: TaskCount tasks with
+> DbConnectionsPerTask connections each do not fit this DbInstanceClass during
+> an update. Take a larger class, or lower one of the two
+> (deploy/aws/README.md, "The database").. Rollback requested by user.
+
+**A change set is made all the same**, and whether executing one, as
+`aws cloudformation deploy` does, refuses too was not tried: check the table
+before you deploy. `stop-first` runs one task and never two sets, so there only
+80 and 100 on a `micro` do not fit. The most tasks with `rolling`:
 
 | Connections per task | micro | small | medium | large |
 |---|---|---|---|---|
