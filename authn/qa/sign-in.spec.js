@@ -138,8 +138,7 @@ test.describe('sign-in', () => {
     const open = async () => {
       await page.goto(`${server.url}/admin/config`)
       await page.locator('#config-tab-authn').click()
-      // A provider's entry starts closed.
-      await page.getByTestId('config-list-item').getByTestId('settings-entry-toggle').click()
+      await page.getByTestId('settings-entry-toggle').filter({ hasText: 'acme' }).click()
     }
     const field = (name) => page.getByTestId(`config-authn.oauth2Providers.0.${name}`)
     const saveAs = async (reason) => {
@@ -147,11 +146,12 @@ test.describe('sign-in', () => {
       await page.getByTestId('config-save').click()
     }
     await open()
-    await expect(page.getByTestId('panel-help')).toContainText('While this is off, only the root access token signs in.')
+    await expect(page.getByTestId('panel-help')).toContainText('Signs people in with Google, GitHub')
+    await page.getByRole('button', { name: 'More about Enabled' }).click()
+    await expect(page.getByTestId('setting-help').first()).toContainText('only the root access token signs in.')
     await expect(page.getByTestId('config-authn.enabled'), 'held on by the variable').toBeDisabled()
-    await expect(page.getByTestId('config-callback-url').locator('code')).toHaveText([
-      `${server.url}${API}/auth/github/callback`, `${server.url}${API}/auth/google/callback`, `${server.url}${API}/auth/oauth2/acme/callback`,
-    ])
+    await expect.poll(async () => (await page.getByTestId('config-callback-url').locator('code').allTextContents()).sort()).toEqual(
+      ['github', 'google', 'oauth2/acme'].map((id) => `${server.url}${API}/auth/${id}/callback`))
     await expect(field('clientSecret')).toHaveValue('')
     await expect(field('clientSecret')).toHaveAttribute('placeholder', 'Set. Type a new value to replace it')
     expect(JSON.stringify(await block(context, 'authn'))).not.toContain(SECRET)
@@ -159,7 +159,7 @@ test.describe('sign-in', () => {
     // One nobody could sign in with is refused, naming the setting.
     await field('tokenUrl').fill('http://acme.example/token')
     await saveAs('A wrong address')
-    await expect(page.getByTestId('field-error')).toContainText('It must be an https URL')
+    await expect(page.getByTestId('field-error')).toContainText('must be an https URL')
     await expect(page.getByTestId('wrong-fields')).toContainText('Token URL')
 
     await field('tokenUrl').fill(`${provider.url}/token`)

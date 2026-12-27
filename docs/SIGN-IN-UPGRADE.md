@@ -7,7 +7,7 @@ SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Upgrading to the new sign-in
 
 From agentrq-pro v0.5.0, which runs on agentrq v0.29.0, the **Sign-in** add-on
-(the **Authn** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
+(the **Sign-in** block on the admin config page) signs people in with Google, GitHub and your OAuth2 or
 OpenID Connect provider, in place of AgentRQ's own sign-in with them. Turning
 it on moves everyone's account into the add-on. It happens by itself, at the
 first start with the add-on on. Read this before that start. agentrq v0.31.0
@@ -20,7 +20,7 @@ It is on when either is true:
 - `AGENTRQ_AUTHN_ENABLED=true` is set. It turns the add-on on at every start,
   even over a block saved as off.
 - The variable is not set, and an admin has turned **Enabled** on in the
-  Authn block.
+  Sign-in block.
 
 `deploy/setup.sh` and the AWS templates set the variable for a new server.
 An existing server is left as it is until you say so.
@@ -208,7 +208,7 @@ the add-on off, that one signs in only root. From an image older than v0.5.0,
 deploy v0.6.1 in step 1. Once the add-on is on, a newer image is one deploy,
 with the setting left `true`.
 
-**The admin page**: turn on **Enabled** in the Authn block, then restart the
+**The admin page**: turn on **Enabled** in the Sign-in block, then restart the
 new version. With several instances, stop them all first; on the AWS templates
 with `Rollout`, see [After the first
 deploy](../deploy/aws/README.md#after-the-first-deploy).
@@ -219,7 +219,7 @@ Before it answers any request, the server:
 
 1. Moves root's account to id 1, if it has another one and no earlier upgrade
    has done it.
-2. Takes the providers over from the Auth block into the Authn block.
+2. Takes the providers over from the Auth block into the Sign-in block.
 3. Moves every account but root's from the `users` table to
    `addon_authn_users`, with the same ids, compares them row by row, and drops
    `users`. This is one transaction: on any difference nothing is moved, the
@@ -406,7 +406,7 @@ both names.
      ECS. A failed one goes back to step 3's revision.
 
 Take `AGENTRQ_AUTHN_ENABLED` out of an older version's settings too, and if the
-add-on was turned on on the admin page, turn **Enabled** off in the Authn block
+add-on was turned on on the admin page, turn **Enabled** off in the Sign-in block
 before you stop the server. A version without the add-on ignores both, but the
 next upgrade would move the accounts before you are ready.
 
