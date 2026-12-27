@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** So far it works through the API only: an admin of the server makes the plans, and an admin of an organization subscribes. There is no page yet, no organization is closed, and Stripe's webhooks have no address on the server.
+**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The plans themselves are still made through the API, with no page for it yet, no organization is closed, and Stripe's webhooks have no address on the server.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 

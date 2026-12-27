@@ -106,3 +106,7 @@
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
   for an add-on so far.
+- **After an unclear answer to a change the page does not offer it again**
+  (`ChangeDialog`): it may have been made, and paid. The person looks first.
+- **The amount on the button is the server's quote**, and goes back with the
+  change. Never add one up in the page.

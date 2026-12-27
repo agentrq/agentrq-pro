@@ -35,10 +35,12 @@ type Billing struct {
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
 	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
-	SeatAmount   int64      `json:"seatAmount"`
-	AgentAmount  int64      `json:"agentAmount"`
-	Next         *Next      `json:"next,omitempty"`
-	Offers       []Offer    `json:"offers"`
+	// UnknownPrice is a subscription in Stripe that is of no plan here.
+	UnknownPrice bool    `json:"unknownPrice"`
+	SeatAmount   int64   `json:"seatAmount"`
+	AgentAmount  int64   `json:"agentAmount"`
+	Next         *Next   `json:"next,omitempty"`
+	Offers       []Offer `json:"offers"`
 }
 
 // Offer is a plan as whoever buys it sees it.

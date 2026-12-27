@@ -1,0 +1,241 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+-->
+
+<!-- Billing, a tab of the account's settings: the organization's plan with what
+     it costs, and the plans it can take. Paying, the card and the invoices are
+     on Stripe's own pages, which lead back here with ?checkout=. -->
+<template>
+  <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
+
+    <div v-else-if="!billing" data-test="billing-failed" role="alert">
+      <p :class="failed.status === 403 ? 'text-sm/6 text-quiet' : ERROR">{{ failed.message }}</p>
+      <button v-if="failed.status !== 403" type="button" data-test="billing-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="load(fetchBilling)">Try again</button>
+    </div>
+
+    <template v-else>
+      <section aria-labelledby="billing-plan" class="space-y-4">
+        <div v-if="needs" role="alert" data-test="billing-notice"
+          class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ needs }}</p>
+          <button v-if="billing.pendingUntil" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="undo">Take it back</button>
+          <button v-else type="button" data-test="billing-card" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Update the card</button>
+        </div>
+        <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
+          <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
+        </div>
+
+        <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div class="min-w-0 flex-1 basis-64">
+            <h2 id="billing-plan" class="text-base/7 font-semibold text-ink break-words">{{ confirming ? 'Almost there' : head.title }}</h2>
+            <p class="text-sm/6 text-quiet text-pretty">{{ confirming ? 'Nothing else is needed from you.' : head.says }}</p>
+          </div>
+          <button v-if="billing.hasCustomer && !confirming" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Card and invoices</button>
+        </div>
+
+        <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
+
+        <div v-if="billing.next && !billing.unknownPrice" data-test="billing-next" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next) }}</p>
+          <button v-if="billing.next.plan" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="undo">Take it back</button>
+        </div>
+
+        <dl v-if="facts.length" class="border-t border-line">
+          <div v-for="l in facts" :key="l.label" data-test="billing-line" class="py-3 border-b border-line grid gap-x-6 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+            <dt class="text-sm/6 text-quiet">{{ l.label }}</dt>
+            <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}<span v-if="l.under" class="block text-xs/5 text-quiet">{{ l.under }}</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <form v-if="canChange && most" class="space-y-3" @submit.prevent="askAgents">
+        <div>
+          <label for="billing-extra" class="block text-sm/6 font-bold text-ink">Extra agents</label>
+          <p id="billing-extra-help" class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}, plus tax. {{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }}</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <NumberField id="billing-extra" v-model="extra" unit="agents" :invalid="!!wrong" :described-by="wrong ? 'billing-extra-help billing-extra-error' : 'billing-extra-help'" />
+          <button type="submit" data-test="billing-extra-save" :class="PRIMARY_BUTTON" :disabled="extra.trim() === String(billing.extraAgents)">Change</button>
+        </div>
+        <p v-if="wrong" id="billing-extra-error" role="alert" data-test="billing-extra-error" :class="ERROR">{{ wrong }}</p>
+      </form>
+
+      <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :busy="busy" @take="take">
+        <template v-if="canChange">Prices are without tax. You see what it costs before anything changes.</template>
+        <template v-else>Prices are without tax. You pay on Stripe's page, which adds any tax before you confirm and may show the price in your own currency. You can cancel at any time.</template>
+      </PlanOffers>
+      <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
+    </template>
+
+    <ChangeDialog v-if="change" :title="change.title" :billing="billing" :change="change.to" @close="closeChange" @changed="changed" />
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
+import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
+import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
+import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
+import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, takeBack } from '../api'
+import { by, changeTo, changeable, day, each, headline, lines, mostExtra, nextSays, notice, subscribed } from '../billing'
+import { money, plural } from '../money'
+import ChangeDialog from './ChangeDialog.vue'
+import PlanOffers from './PlanOffers.vue'
+
+// How often, and how many times, Stripe is asked for a subscription that was
+// just paid for.
+const EVERY = 2000
+const TIMES = 15
+
+// Shallow, so that it is the very answer that show compares with.
+const billing = shallowRef(null)
+const loading = ref(true)
+const failed = ref(null)
+const payment = ref(0)
+// { says, good }, of what the person has just done.
+const news = ref(null)
+const said = useTemplateRef('said')
+const error = ref('')
+// While something of theirs is on its way to the server.
+const busy = ref(false)
+const confirming = ref(false)
+const extra = ref('')
+const wrong = ref('')
+// The change that is asked about: { title, to }.
+const change = ref(null)
+
+const head = computed(() => headline(billing.value))
+const needs = computed(() => notice(billing.value))
+const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
+const canChange = computed(() => changeable(billing.value) && !!billing.value.plan)
+// Who has more than the plan allows by now keeps them.
+const most = computed(() => Math.max(mostExtra(billing.value.plan, billing.value.period, billing.value.seats), billing.value.extraAgents))
+const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || o.seatYear))
+
+function label(o, period) {
+  if (canChange.value) return o.id === billing.value.plan.id ? `Pay ${by(period)}` : `Change to ${o.name}`
+  return billing.value.trialUsed || !o.trialDays ? `Subscribe to ${o.name}` : `Try it for ${plural(o.trialDays, 'day')}`
+}
+
+const { read, waiting } = useServerWait()
+let left = false
+onUnmounted(() => { left = true })
+
+function show(b) {
+  billing.value = b
+  extra.value = String(b.extraAgents)
+  wrong.value = ''
+  payment.value = 0
+  if (!subscribed(b) || b.endsAt || b.status === 'unpaid') return
+  // The page does without it: the day alone is shown then.
+  fetchNextPayment().then((amount) => { if (billing.value === b) payment.value = amount }, () => {})
+}
+
+async function load(from) {
+  loading.value = true
+  failed.value = null
+  try {
+    show(await read(from))
+  } catch (e) {
+    failed.value = e
+  }
+  loading.value = false
+}
+
+// The first thing said to somebody who comes back. On a phone it would be below
+// all the tabs.
+async function greet(says) {
+  news.value = { says }
+  await nextTick()
+  said.value.scrollIntoView({ block: 'center' })
+}
+
+// Asks Stripe until it has what was just paid for, which takes it a moment.
+async function confirmed() {
+  confirming.value = true
+  await greet('Stripe is confirming your subscription. This page changes by itself, usually within a few seconds.')
+  for (let i = 0; i < TIMES && !left; i += 1) {
+    const b = await refreshBilling().catch(() => null)
+    if (b && subscribed(b)) {
+      show(b)
+      confirming.value = false
+      news.value = { good: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${day(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
+      return
+    }
+    await new Promise((resolve) => { setTimeout(resolve, EVERY) })
+  }
+  confirming.value = false
+  news.value = { says: 'Stripe has not confirmed your subscription yet. If you have paid, look here again in a few minutes. You need not pay again.' }
+}
+
+onMounted(async () => {
+  const here = new URL(window.location.href)
+  const back = here.searchParams.get('checkout')
+  if (back) {
+    // Said once: not again when the page is loaded anew.
+    here.searchParams.delete('checkout')
+    window.history.replaceState(window.history.state, '', here)
+  }
+  await load(fetchBilling)
+  if (!billing.value) return
+  if (back === 'done') return confirmed()
+  if (back === 'back' && billing.value.canSubscribe) return greet('Nothing was charged.')
+  // What they did there is not here yet.
+  if (back === 'portal') await refreshBilling().then(show, () => {})
+})
+
+// What the person does: once at a time, and with what went wrong.
+async function act(does) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  news.value = null
+  try {
+    await does()
+  } catch (e) {
+    error.value = e.message
+    // Something is another way than it is shown here.
+    if (e.status === 409) await refreshBilling().then(show, () => {})
+  }
+  busy.value = false
+}
+
+const leave = (open) => act(async () => window.location.assign(await open()))
+const undo = () => act(async () => {
+  await takeBack()
+  show(await fetchBilling())
+  news.value = { good: true, says: 'Taken back. Everything stays as it is.' }
+})
+
+function take(offer, period) {
+  if (!canChange.value) return leave(() => openCheckout(offer.id, period))
+  change.value = { title: offer.id === billing.value.plan.id ? `Pay for ${offer.name} ${by(period)}?` : `Change to ${offer.name}?`, to: changeTo(billing.value, offer, period) }
+}
+
+function askAgents() {
+  const n = /^\d+$/.test(extra.value.trim()) ? Number(extra.value) : -1
+  wrong.value = n < 0 || n > most.value ? `Give a whole number from 0 to ${most.value.toLocaleString('en-US')}.` : ''
+  if (wrong.value || n === billing.value.extraAgents) return
+  change.value = { title: n ? `Change to ${plural(n, 'extra agent')}?` : 'Go on without extra agents?', to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: n } }
+}
+
+function closeChange(old) {
+  change.value = null
+  if (old) act(async () => show(await refreshBilling()))
+}
+
+function changed({ payUrl }) {
+  change.value = null
+  act(async () => {
+    if (payUrl) return window.location.assign(payUrl)
+    show(await fetchBilling())
+    news.value = { good: true, says: billing.value.next ? 'Your change is planned.' : 'Your plan is changed.' }
+  })
+}
+</script>
