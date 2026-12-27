@@ -66,6 +66,9 @@ type Subscription struct {
 	// Next is what it becomes once the paid period is over; Next.From is zero
 	// when it stays as it is.
 	Next Next
+	// ChangingUntil is until when a change that is being made has the
+	// subscription to itself; it may be over.
+	ChangingUntil time.Time
 	// PendingUntil is until when a change waits for its payment on Stripe's
 	// page, after which it is not made; zero for none.
 	PendingUntil time.Time
@@ -81,9 +84,6 @@ type Subscription struct {
 	// Unfinished is a subscription to a plan of ours whose first payment did
 	// not go through and still can. It is not stored.
 	Unfinished Unfinished
-	// ChangingUntil is until when a change has the subscription to itself, and
-	// stays where the answer to it was lost; zero for none.
-	ChangingUntil time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is
@@ -190,6 +190,8 @@ const (
 	ErrPlanned err = "A change is planned already. Take it back first."
 	// ErrNothingWaits is no change that could be taken back.
 	ErrNothingWaits err = "No change is waiting any more: it was made, or taken back already."
+	// ErrNotShown is another change to take back than the one that was shown.
+	ErrNotShown err = "Another change is waiting by now. Look at it before you take it back."
 	// ErrNotOurs is a subscription that was made or changed in Stripe.
 	ErrNotOurs err = "This subscription was changed in Stripe and cannot be changed here."
 	// ErrSame is a change that changes nothing.

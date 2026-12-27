@@ -21,7 +21,7 @@
         <div v-if="needs" role="alert" data-test="billing-notice"
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ needs }}</p>
-          <button v-if="billing.pendingUntil" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="undo">Take it back</button>
+          <button v-if="billing.pendingUntil" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
           <button v-else type="button" data-test="billing-card" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Update the card</button>
         </div>
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
@@ -29,8 +29,8 @@
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
         </div>
 
-        <div v-if="stale" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
-          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ stale.says }}</p>
+        <div v-if="stale || billing.changing" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ stale?.says ?? CHANGING }}</p>
           <button type="button" data-test="billing-look" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
         </div>
 
@@ -47,7 +47,7 @@
 
         <div v-if="billing.next && !billing.unknownPrice" data-test="billing-next" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next) }}</p>
-          <button v-if="billing.next.plan" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="undo">Take it back</button>
+          <button v-if="billing.next.plan" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
         </div>
 
         <dl v-if="facts.length" class="border-t border-line">
@@ -88,8 +88,8 @@ import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.
 import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, takeBack } from '../api'
-import { ANOTHER_CARD, by, changeable, changeTo, day, each, headline, lines, mostExtra, nextSays, notice, orderOf, subscribed, trial } from '../billing'
+import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
+import { ANOTHER_CARD, by, changeable, changeTo, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, subscribed, time, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
@@ -124,8 +124,7 @@ const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const canChange = computed(() => changeable(billing.value) && !!billing.value.plan && !stale.value?.unsure)
-// Who has more than the plan allows by now keeps them.
-const most = computed(() => Math.max(mostExtra(billing.value.plan, billing.value.period, billing.value.seats), billing.value.extraAgents))
+const most = computed(() => mostNow(billing.value))
 const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || o.seatYear))
 
 function label(o, period) {
@@ -138,6 +137,7 @@ let left = false
 onUnmounted(() => {
   left = true
   window.removeEventListener('pageshow', returned)
+  window.removeEventListener('focus', focused)
 })
 
 function show(b) {
@@ -150,28 +150,37 @@ function show(b) {
 // The payment is asked for at Stripe: once for what stays on the page.
 function price() {
   const b = billing.value
-  if (!subscribed(b) || b.unknownPrice || b.endsAt || b.status === 'unpaid') return
+  if (!paysNext(b)) return
   // The page does without it: the day alone is shown then.
   fetchNextPayment().then((amount) => { if (billing.value === b) payment.value = amount }, () => {})
 }
 
-// Shows what Stripe has. Where it cannot be asked the page says so.
+// Shows what Stripe has. Where it cannot be asked the page says so. Of two that
+// are under way the later one counts, and what was unsure stays that until
+// Stripe has answered.
+let asked = 0
+let doubt = null
 async function fresh(says, unsure = false) {
-  try {
-    const b = await refreshBilling()
-    // What they are typing stays.
-    const typed = extra.value
-    const touched = typed !== String(billing.value.extraAgents)
-    show(b)
-    if (touched && !busy.value) extra.value = typed
-    stale.value = null
-  } catch {
-    stale.value = { says, unsure }
+  if (unsure || !doubt?.unsure) doubt = { says, unsure }
+  asked += 1
+  const mine = asked
+  const b = await refreshBilling().catch(() => null)
+  if (mine !== asked) return
+  if (!b) {
+    stale.value = doubt
+    return
   }
+  // What they are typing stays.
+  const typed = extra.value
+  const touched = typed !== String(billing.value.extraAgents)
+  show(b)
+  if (touched && !busy.value) extra.value = typed
+  stale.value = doubt = null
   price()
 }
 const OLD = 'Stripe could not be asked just now, so this may not be the newest.'
-const lookAgain = () => act(() => fresh(stale.value.says, stale.value.unsure))
+const CHANGING = 'A change is still being made. You can change something again once it is through, in a few minutes at most.'
+const lookAgain = () => act(() => fresh(OLD))
 
 // The first thing said to somebody who comes back. On a phone it would be below
 // all the tabs.
@@ -191,7 +200,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${day(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${time(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
@@ -214,21 +223,29 @@ async function start() {
   loading.value = false
   if (!billing.value) return
   if (back === 'done') return confirmed()
-  if (back === 'back' && billing.value.canSubscribe) greet('Nothing was charged.')
   // Whatever they did or paid at Stripe may not be here yet, however they came
   // back: nobody is told to pay what is paid.
   if (billing.value.hasCustomer) await fresh(OLD)
+  // They may have paid in another window.
+  if (back === 'back' && billing.value.canSubscribe && !stale.value) greet('Nothing was charged.')
 }
 
-// The browser shows the page as it was left when somebody goes back to it.
-function returned(e) {
-  if (!e.persisted || !busy.value) return
+// Whether they were sent to Stripe.
+let gone = false
+function again() {
+  gone = false
+  if (!busy.value) return
   busy.value = false
   fresh(OLD)
 }
+// The browser shows the page as it was left when somebody goes back to it.
+const returned = (e) => e.persisted && again()
+// The desktop app opens Stripe's page in the browser, and this one stays.
+const focused = () => gone && again()
 
 onMounted(() => {
   window.addEventListener('pageshow', returned)
+  window.addEventListener('focus', focused)
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
   if (back) {
@@ -262,13 +279,19 @@ const GONE = Symbol('gone')
 // Not for somebody who went elsewhere in the app meanwhile.
 function go(url) {
   if (left) return
+  gone = true
   window.location.assign(url)
   return GONE
 }
 const leave = (open) => act(async () => go(await open()))
 const NOT_YET = 'Stripe could not be asked again, so it may not show here yet.'
 const undo = () => act(async () => {
-  await takeBack()
+  try {
+    await takeBack(waitingOf(billing.value))
+  } catch (e) {
+    if (!refused(e)) await fresh('Stripe could not be asked yet. The change may have been taken back, or not.', true)
+    throw e
+  }
   news.value = { good: true, says: 'Taken back. Everything stays as it is.' }
   await fresh(NOT_YET, true)
 })
