@@ -32,6 +32,13 @@ type Subscription struct {
 	Trial bool
 	// EndedAt is when it ended; zero where Stripe names no time.
 	EndedAt time.Time
+	// Over is whether it can never run again.
+	Over bool
+	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
+	// when it ends because somebody cancelled it; zero for never.
+	PaidUntil, EndsAt time.Time
+	// InvoiceID is what has to be paid for one to begin; "" for any other.
+	InvoiceID string
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that
@@ -59,12 +66,37 @@ type Price struct {
 	Amount int64
 }
 
+// Customer is an organization, as Stripe is told of it.
+type Customer struct {
+	OrganizationID int64
+	// Email is where Stripe sends receipts.
+	Email string
+}
+
+// Checkout is what is bought on a page of Stripe's.
+type Checkout struct {
+	CustomerID string
+	Items      []Item
+	// TrialDays is how long nothing is paid; 0 for no trial.
+	TrialDays int
+	// Managed is whether Stripe is the seller, with Managed Payments.
+	Managed bool
+	// DoneURL is where they come back to after it, and BackURL without it.
+	DoneURL, BackURL string
+	ExpiresAt        time.Time
+}
+
+// CheckoutPage is a page of Stripe's to subscribe on.
+type CheckoutPage struct{ ID, URL string }
+
 type err string
 
 func (e err) Error() string { return string(e) }
 
-// Is has ErrAway be an ErrNoAnswer too.
-func (e err) Is(other error) bool { return e == ErrAway && other == ErrNoAnswer }
+// Is has ErrAway be an ErrNoAnswer too, and ErrOtherAccount both.
+func (e err) Is(other error) bool {
+	return e == ErrAway && other == ErrNoAnswer || e == ErrOtherAccount && (other == ErrAway || other == ErrNoAnswer)
+}
 
 const (
 	// ErrForged is a webhook that Stripe did not sign, or not for this key.
@@ -75,6 +107,11 @@ const (
 	// ErrAway is the ErrNoAnswer that says nothing of who was asked about:
 	// Stripe could not be asked, and the next one would fare the same.
 	ErrAway err = "it could not be asked"
+	// ErrOtherAccount is an ErrAway for a key of another account than the one
+	// that is set: it knows none of the customers.
+	ErrOtherAccount err = "the key is of another Stripe account than the one that is set"
+	// ErrReplaced is a checkout that a newer one took the place of.
+	ErrReplaced err = "a newer checkout was opened"
 	// ErrNoKey is no secret key.
 	ErrNoKey err = "there is no key"
 	// ErrLiveKey is a live key where only a sandbox's is allowed.
@@ -85,4 +122,6 @@ const (
 	ErrNotAKey err = "it is not a secret key"
 	// ErrRefused is a key that Stripe does not take, or not for this.
 	ErrRefused err = "Stripe refused the key"
+	// ErrGone is a customer that Stripe does not know: nothing of it runs.
+	ErrGone err = "Stripe knows no such customer"
 )

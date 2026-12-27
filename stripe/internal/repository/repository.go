@@ -41,7 +41,8 @@ type (
 		// plan since p was read, and is whether it did.
 		SavePlan(ctx context.Context, p model.Plan) (bool, error)
 		// ListPlanCounts are how many organizations stand at one of statuses,
-		// by plan. CountOfPlan is how many have the plan id at any.
+		// by plan. CountOfPlan is how many have the plan id at any, or have a
+		// checkout for it.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
 
@@ -60,7 +61,8 @@ type (
 		// ListOrganizationsWithoutRow the ids of the next of them after an id, up to most.
 		CountOrganizationsWithoutRow(ctx context.Context) (int64, error)
 		ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error)
-		// ListWithoutOrganization are the rows whose organization is gone.
+		// ListWithoutOrganization are the rows whose organization is gone, by its
+		// id.
 		ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error)
 		// Create stores those of rows whose organization has none, and is how
 		// many. Delete deletes the rows of the organizations ids.
@@ -73,6 +75,16 @@ type (
 		// SaveReading writes what was read from Stripe, if nobody saved a
 		// reading since s was read, and is whether it did.
 		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
+		// SaveCustomer writes whom Stripe knows the organization of s as, if
+		// nobody saved the row since s was read, and is whether it did.
+		SaveCustomer(ctx context.Context, s model.Subscription) (bool, error)
+		// IsAdmin is whether a person is an admin of an organization, and
+		// CountPeople how many are in it.
+		IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error)
+		// PersonalOrganization is the organization that what the person makes
+		// belongs to, 0 for none.
+		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
+		CountPeople(ctx context.Context, organizationID int64) (int64, error)
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
 		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
@@ -160,7 +172,7 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 }
 
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
-	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ?", id).Count(&n).Error
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR checkout_plan_id = ?", id, id).Count(&n).Error
 	return n, err
 }
 
@@ -206,7 +218,7 @@ func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.S
 	db := r.conn(ctx)
 	err = db.Where("NOT EXISTS (?)",
 		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
-		Find(&out).Error
+		Order("organization_id").Find(&out).Error
 	return out, err
 }
 
@@ -244,9 +256,34 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 		UpdateColumns(map[string]any{
 			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
-			"synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "stripe_account": s.StripeAccount, "customer_id": s.CustomerID, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
+	var n int64
+	err := authn.Admins(r.conn(ctx)).Where("organization_id = ? AND user_id = ?", organizationID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
+	return n, err
 }
 
 func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {

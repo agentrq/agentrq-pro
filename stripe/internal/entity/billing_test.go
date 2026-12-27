@@ -1,0 +1,29 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package entity
+
+import "testing"
+
+func TestCanSubscribe(t *testing.T) {
+	can := map[Status]bool{StatusNone: true, StatusFree: true, StatusFreeEnded: true, StatusEnded: true}
+	for s := StatusUnknown; s <= StatusFreeEnded; s++ {
+		if got := (Subscription{Status: s}).CanSubscribe(); got != can[s] {
+			t.Errorf("at %d: %v", s, got)
+		}
+		if (Subscription{Status: s, UnknownPrice: true}).CanSubscribe() {
+			t.Errorf("at %d beside a subscription at another price", s)
+		}
+	}
+}
+
+func TestTrial(t *testing.T) {
+	p := Plan{TrialDays: 7}
+	if n := (Subscription{}).Trial(p); n != 7 {
+		t.Errorf("the first: %d days", n)
+	}
+	if n := (Subscription{TrialUsed: true}).Trial(p); n != 0 {
+		t.Errorf("the second: %d days", n)
+	}
+}

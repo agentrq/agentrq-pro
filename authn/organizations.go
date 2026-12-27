@@ -30,6 +30,10 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// Admins selects who is an admin of which organization: organization_id and
+// user_id.
+func Admins(db *gorm.DB) *gorm.DB { return repository.Admins(db) }
+
 // HoldOrganization keeps everyone else who holds the organization that what
 // account makes belongs to waiting until tx ends, on every server on the
 // database. It is whether there is one.

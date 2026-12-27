@@ -68,14 +68,23 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		// takes it from nobody.
 		_, ours := whatFor(one.Items, prices)
 		s.TrialUsed = s.TrialUsed || one.Trial && ours
+		if ours && one.Status == entity.StatusNone && !one.Over {
+			s.Unfinished = entity.Unfinished{SubscriptionID: one.ID, InvoiceID: one.InvoiceID}
+		}
 	}
 	if b.Status == entity.StatusNone {
 		// Nothing bought yet: a Free organization stays Free.
 		return s, nil
 	}
 	has, known := whatFor(b.Items, prices)
+	if !known && b.Over && b.ID == s.SubscriptionID {
+		// The one they had, which somebody moved to another price in Stripe.
+		has, known = s, true
+	}
 	if !known {
-		s.UnknownPrice = true
+		// One that is over keeps nobody from buying a plan. It is no clear end
+		// of the one they have either.
+		s.UnknownPrice = !b.Over || runs(s.Status)
 		return s, nil
 	}
 	if byAdmin := s.Status == entity.StatusFree || s.Status == entity.StatusFreeEnded; byAdmin && b.ID == s.SubscriptionID && !runs(b.Status) {
@@ -83,6 +92,7 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		return s, nil
 	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
+	s.PaidUntil, s.EndsAt = b.PaidUntil, b.EndsAt
 	s.PlanID, s.PriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.Seats, has.ExtraAgents
 	return s, nil
 }

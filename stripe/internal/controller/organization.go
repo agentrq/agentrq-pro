@@ -25,9 +25,9 @@ func OrganizationMade(ctx context.Context, r repository.Repository, id int64, no
 
 // AccountDeleted is an account deleted just now, with its organization, in r's
 // transaction, whether the add-on is on or not. What is known of an
-// organization that is gone goes too, but for one with a customer: whatever is
-// known here, something of theirs may still run in Stripe, and has to be
-// cancelled first.
+// organization that is gone goes too, but for one with a customer: what it
+// bought, or is about to pay on an open page, has to be cancelled first, or
+// Stripe goes on charging. endGone does that.
 func AccountDeleted(ctx context.Context, r repository.Repository) error {
 	rows, err := r.ListWithoutOrganization(ctx)
 	if err != nil {

@@ -47,9 +47,18 @@ type Subscription struct {
 	ExtraAgents  int64 `gorm:"not null"`
 	TrialUsed    bool  `gorm:"not null"`
 	EndedAt      *time.Time
+	// PaidUntil is when the next payment is due, or the trial ends, and
+	// EndsAt when a cancelled one ends.
+	PaidUntil *time.Time
+	EndsAt    *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
-	SyncedAt   *time.Time
+	// PayableUntil is until when the last checkout made can be paid.
+	PayableUntil *time.Time
+	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0
+	// from then on.
+	CheckoutPlanID int16 `gorm:"not null"`
+	SyncedAt       *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.
 	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`

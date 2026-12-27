@@ -207,6 +207,61 @@ func TestPlansOfAnAdmin(t *testing.T) {
 	})
 }
 
+// Ada subscribes, and her account is deleted: she sees where she stands at each
+// step, and nobody goes on paying.
+func TestSubscribing(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	others := http.DefaultTransport
+	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
+	t.Cleanup(func() { stripeURL, http.DefaultTransport = "", others })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		had := len(pretend.Checkouts())
+		s := start(t, config, true, stripetest.Key)
+		comes(t, s, ada, "Ada")
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		call := func(method, path, body string) (int, map[string]any) {
+			t.Helper()
+			status, answer := s.Call(ada, method, path, body)
+			var got map[string]any
+			must(t, json.Unmarshal([]byte(answer), &got))
+			return status, got
+		}
+		if status, b := call("GET", "/billing", ""); status != 200 || b["status"] != "none" || len(b["offers"].([]any)) != 1 {
+			t.Fatalf("%d %v", status, b)
+		}
+		// Its prices are not in Stripe yet: they are made now.
+		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"trialDays":7}`)
+		if status != 200 || !strings.HasPrefix(page["url"].(string), "https://checkout.example/") {
+			t.Fatalf("%d %v", status, page)
+		}
+		made := pretend.Checkouts()[had:]
+		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done") {
+			t.Fatalf("%+v", made)
+		}
+		pretend.Pay(made[0].ID)
+		if status, b := call("POST", "/billing/refresh", ""); status != 200 || b["status"] != "trial" || b["period"] != "month" || b["plan"].(map[string]any)["name"] != "Pro" {
+			t.Errorf("%d %v", status, b)
+		}
+		if status, b := call("POST", "/billing/checkout", `{"planId":2,"period":"month"}`); status != 409 {
+			t.Errorf("a second one: %d %v", status, b)
+		}
+		if status, page := call("POST", "/billing/portal", ""); status != 200 || page["url"] == "" {
+			t.Errorf("%d %v", status, page)
+		}
+		// Long before the next round, which is every five minutes.
+		if status, answer := s.Call(ada, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status >= 300 {
+			t.Fatalf("%d %s", status, answer)
+		}
+		customer := made[0].Customer
+		for until := time.Now().Add(20 * time.Second); pretend.Held(customer)[0].Status != "canceled"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatal("she still pays")
+			}
+		}
+	})
+}
+
 type blocks map[string]string
 
 func (b blocks) Populate(block string, v any) error {

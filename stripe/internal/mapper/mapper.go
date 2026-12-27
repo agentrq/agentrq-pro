@@ -60,7 +60,8 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
 		PlanID: m.PlanID, PriceID: m.PriceID, UnknownPrice: m.UnknownPrice,
-		EndedAt: timeToEntity(m.EndedAt), FreeEndsAt: timeToEntity(m.FreeEndsAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
+		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID
@@ -75,7 +76,8 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
 		PlanID: s.PlanID, PriceID: s.PriceID, UnknownPrice: s.UnknownPrice,
-		EndedAt: timeToModel(s.EndedAt), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
+		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
+		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
 	}
 }
 
@@ -99,7 +101,10 @@ var bought = map[service.Status]entity.Status{
 func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	out := make([]entity.Bought, len(subs))
 	for i, s := range subs {
-		out[i] = entity.Bought{ID: s.ID, Status: bought[s.Status], Items: make([]entity.Paid, len(s.Items)), Trial: s.Trial, EndedAt: s.EndedAt}
+		out[i] = entity.Bought{
+			ID: s.ID, Status: bought[s.Status], Items: make([]entity.Paid, len(s.Items)), Trial: s.Trial,
+			EndedAt: s.EndedAt, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over, InvoiceID: s.InvoiceID,
+		}
 		for j, item := range s.Items {
 			out[i].Items[j] = entity.Paid{PriceID: item.PriceID, Quantity: item.Quantity}
 		}

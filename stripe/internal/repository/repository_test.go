@@ -232,8 +232,8 @@ func TestReadings(t *testing.T) {
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
-		read.PlanID, read.PriceID, read.UnknownPrice = 2, "price_1", true
-		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt = &now, &now, now, 77
+		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
+		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, now, 77, &now, &now, &now
 		older := rows[1]
 		older.Status = model.StatusActive
 		if ok, err := r.SaveReading(ctx, read); err != nil || !ok {
@@ -244,13 +244,54 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			!row.EndedAt.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
 }
 
 // Every call says that the database is away.
+func TestCustomerAndPeople(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		must(t, db.Create(&model.Subscription{OrganizationID: 1, Status: model.StatusNone}).Error)
+		row, err := r.GetByOrganization(ctx, 1)
+		must(t, err)
+		id := "cus_1"
+		row.StripeAccount, row.CustomerID, row.UpdatedAt, row.NextSyncAt, row.Status = "acct_1", &id, now, 9, model.StatusActive
+		first, err := r.SaveCustomer(ctx, row)
+		second, again := r.SaveCustomer(ctx, row)
+		if err != nil || again != nil || !first || second {
+			t.Errorf("saved %v and %v: %v, %v", first, second, err, again)
+		}
+		row, err = r.GetByCustomer(ctx, id)
+		if err != nil || row.StripeAccount != "acct_1" || row.NextSyncAt != 9 || row.Readings != 1 || row.Status != model.StatusNone {
+			t.Errorf("then %+v, %v", row, err)
+		}
+
+		organization(t, db, 1, 2)
+		for i, m := range [][3]int64{{1, 7, 1}, {1, 8, 2}, {2, 8, 1}} {
+			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", i+1, now, m[0], m[1], m[2]).Error)
+		}
+		for who, want := range map[[2]int64]bool{{1, 7}: true, {1, 8}: false, {2, 8}: true, {2, 7}: false, {0, 7}: false} {
+			if is, err := r.IsAdmin(ctx, who[0], who[1]); err != nil || is != want {
+				t.Errorf("%d an admin of %d: %v, %v", who[1], who[0], is, err)
+			}
+		}
+		// A membership has the account's id for its Personal organization.
+		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
+			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {
+				t.Errorf("of %d: %d, %v", user, id, err)
+			}
+		}
+		for id, want := range map[int64]int64{1: 2, 2: 1, 3: 0} {
+			if n, err := r.CountPeople(ctx, id); err != nil || n != want {
+				t.Errorf("people in %d: %d, %v", id, n, err)
+			}
+		}
+	})
+}
+
 func TestAway(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		conns, err := db.DB()

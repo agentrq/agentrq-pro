@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/stripe/stripe-go/v87"
@@ -61,6 +62,24 @@ type (
 		// Price is Stripe's id of p. It is made if it is not there; the same p
 		// is the same price, however often and whenever it is asked for.
 		Price(ctx context.Context, p Price) (string, error)
+		// CreateCustomer makes one, and is Stripe's id of it.
+		CreateCustomer(ctx context.Context, c Customer) (string, error)
+		// CreateCheckout makes a page of Stripe's to subscribe on. It is
+		// ErrGone for a customer that was deleted in Stripe, as Portal is.
+		CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error)
+		// EndCheckouts has nobody pay on the customer's pages any more that
+		// were made before the page before, or on any with "". One that is
+		// paid already is in Subscriptions from then on. It is ErrReplaced if
+		// before is not the newest, or cannot be paid any more itself.
+		EndCheckouts(ctx context.Context, customerID, before string) error
+		// Drop has the invoice not be paid any more. It does nothing to one that
+		// is paid.
+		Drop(ctx context.Context, invoiceID string) error
+		// Cancel ends a subscription at once, and pays nothing back.
+		Cancel(ctx context.Context, subscriptionID string) error
+		// Portal is the address of Stripe's page for the customer's card,
+		// invoices and cancelling.
+		Portal(ctx context.Context, customerID, returnURL string) (string, error)
 	}
 
 	service struct {
@@ -68,8 +87,12 @@ type (
 		account string
 		secret  string
 		live    bool
+		id      string      // the account's in Stripe
+		owned   atomic.Bool // the key is of it
 	}
 )
+
+const sandbox = " sandbox"
 
 // CheckKey is whether key may be used: a sandbox's, or a live one if allowed.
 func CheckKey(key string, allowLive bool) (live bool, _ error) {
@@ -95,7 +118,7 @@ func New(p Params) (Service, error) {
 	if !strings.HasPrefix(p.Account, "acct_") {
 		return nil, ErrNoAccount
 	}
-	account := p.Account + " sandbox"
+	account := p.Account + sandbox
 	if live {
 		account = p.Account + " live"
 	}
@@ -111,17 +134,50 @@ func New(p Params) (Service, error) {
 	}
 	return &service{
 		client:  stripe.NewClient(p.Key, stripe.WithBackends(stripe.NewBackendsWithConfig(config))),
-		account: account, secret: p.WebhookSecret, live: live,
+		account: account, secret: p.WebhookSecret, live: live, id: p.Account,
 	}, nil
 }
 
+// Sandbox is whether account, as Account names it, is one where nobody pays.
+func Sandbox(account string) bool { return strings.HasSuffix(account, sandbox) }
+
 func (s *service) Account() string { return s.account }
+
+// own refuses a key of another account than the one that is set. It is asked
+// before the first thing is made in Stripe, and before anybody is taken for
+// gone there.
+func (s *service) own(ctx context.Context) error {
+	if s.owned.Load() {
+		return nil
+	}
+	is, err := s.client.V1Accounts.Retrieve(ctx, nil)
+	if err != nil {
+		return refused(err)
+	}
+	if is.ID != s.id {
+		return ErrOtherAccount
+	}
+	s.owned.Store(true)
+	return nil
+}
+
+// gone is ErrGone for a customer that Stripe does not know, or why that says
+// nothing.
+func (s *service) gone(ctx context.Context) error {
+	if err := s.own(ctx); err != nil {
+		return err
+	}
+	return ErrGone
+}
 
 func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
 	params.Limit = stripe.Int64(page)
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if is(err, stripe.ErrorCodeResourceMissing) {
+			return nil, s.gone(ctx)
+		}
 		if err != nil {
 			return nil, noAnswer(err)
 		}
@@ -149,18 +205,27 @@ var statuses = map[stripe.SubscriptionStatus]Status{
 }
 
 func subscription(sub *stripe.Subscription) Subscription {
-	out := Subscription{ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0}
-	if sub.EndedAt > 0 {
-		out.EndedAt = time.Unix(sub.EndedAt, 0).UTC()
+	out := Subscription{
+		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, EndedAt: unix(sub.EndedAt),
+		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
+		EndsAt: unix(sub.CancelAt),
+	}
+	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
+		out.InvoiceID = sub.LatestInvoice.ID
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
 			paid := Item{Quantity: item.Quantity}
+			// They all end together: one subscription is by the month or year.
+			out.PaidUntil = unix(item.CurrentPeriodEnd)
 			if item.Price != nil {
 				paid.PriceID = item.Price.ID
 			}
 			out.Items = append(out.Items, paid)
 		}
+	}
+	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
+		out.EndsAt = out.PaidUntil
 	}
 	return out
 }

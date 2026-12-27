@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -155,6 +156,9 @@ func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16)
 }
 
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
+	if err := b.fail("Transaction"); err != nil {
+		return err
+	}
 	return b.Repository.Transaction(ctx, func(r repository.Repository) error {
 		in := *b
 		in.Repository = r
@@ -232,6 +236,34 @@ func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, e
 	return b.Repository.SaveReading(ctx, s)
 }
 
+func (b *broken) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {
+	if err := b.fail("SaveCustomer"); err != nil {
+		return false, err
+	}
+	return b.Repository.SaveCustomer(ctx, s)
+}
+
+func (b *broken) PersonalOrganization(ctx context.Context, userID int64) (int64, error) {
+	if err := b.fail("PersonalOrganization"); err != nil {
+		return 0, err
+	}
+	return b.Repository.PersonalOrganization(ctx, userID)
+}
+
+func (b *broken) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
+	if err := b.fail("IsAdmin"); err != nil {
+		return false, err
+	}
+	return b.Repository.IsAdmin(ctx, organizationID, userID)
+}
+
+func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("CountPeople"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountPeople(ctx, organizationID)
+}
+
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
 	if err := b.fail("CountOfOtherAccounts"); err != nil {
 		return 0, err
@@ -276,7 +308,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
-		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text,
+		Repository: w.repo, Service: asked, Now: func() time.Time { return now }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
 		Every: time.Hour, Grace: 5 * time.Second,
 	}).(*controller)
 	return w
@@ -523,6 +555,7 @@ func TestStart(t *testing.T) {
 		w := start(t)
 		w.repo.fails = fails
 		must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (1, ?, ?, 'Personal', 1)", now, now).Error)
+		w.organizations(t, 2, 3)
 		w.customer(t, 2, "cus_2", model.StatusFree)
 		w.customer(t, 3, "cus_3", model.StatusFree)
 		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old live' WHERE organization_id = 3").Error)
@@ -554,10 +587,44 @@ func TestStartWithoutPlans(t *testing.T) {
 	}
 }
 
+// What a deleted account bought is ended at once, between two rounds.
+func TestDeletedMeanwhile(t *testing.T) {
+	log := logged(t)
+	w := start(t)
+	deleted := make(chan struct{})
+	w.Deleted = deleted
+	w.customer(t, 1, "cus_1", model.StatusActive)
+	w.stripe.Hold("cus_1", sub("active"))
+	w.repo.fails = "ListWithoutOrganization"
+	running, stop := context.WithCancel(ctx)
+	ended := make(chan bool)
+	go func() { ended <- w.rest(running, nil) }()
+	deleted <- struct{}{}
+	deleted <- struct{}{} // it is through with the first
+	stop()
+	if <-ended {
+		t.Error("a tick that never came")
+	}
+	if !strings.Contains(log.String(), "could not be cancelled yet") || len(w.rows(t)) != 1 {
+		t.Errorf("no database: %s", log)
+	}
+	w.repo.fails = ""
+	tick := make(chan time.Time)
+	go func() { ended <- w.rest(ctx, tick) }()
+	deleted <- struct{}{}
+	tick <- now
+	if !<-ended || len(w.rows(t)) != 0 || w.stripe.Held("cus_1")[0].Status != "canceled" {
+		t.Errorf("left %v, %+v", w.rows(t), w.stripe.Held("cus_1"))
+	}
+}
+
 // The round is done again and again.
 func TestRun(t *testing.T) {
 	w := start(t)
 	w.repo.fails = "ListDue"
+	w.organizations(t, 2)
+	w.customer(t, 1, "cus_1", model.StatusActive) // deleted, and Stripe is away
+	w.stripe.Fail(http.StatusInternalServerError)
 	w.Every = time.Millisecond
 	running, stop := context.WithCancel(ctx)
 	var rounds atomic.Int32
@@ -570,5 +637,27 @@ func TestRun(t *testing.T) {
 	w.run(running)
 	if rounds.Load() < 5 {
 		t.Errorf("%d rounds", rounds.Load())
+	}
+}
+
+// Nobody who deletes their account waits for a long round to end.
+func TestDeletedDuringARound(t *testing.T) {
+	w := start(t)
+	deleted := make(chan struct{}, 1)
+	w.Deleted = deleted
+	w.organizations(t, 2, 3)
+	for id, customer := range map[int64]string{1: "cus_1", 2: "cus_2", 3: "cus_3"} {
+		w.customer(t, id, customer, model.StatusActive)
+		theirs := sub("active")
+		theirs.ID = "sub_of_" + customer
+		w.stripe.Hold(customer, theirs)
+	}
+	deleted <- struct{}{}
+	w.repo.fails = "SaveNextSync" // the round ends at its first
+	if err := w.readDue(ctx); !errors.Is(err, down) {
+		t.Fatal(err)
+	}
+	if is := w.stripe.Held("cus_1")[0].Status; is != "canceled" || len(w.rows(t)) != 2 {
+		t.Errorf("%s, %v", is, w.rows(t))
 	}
 }

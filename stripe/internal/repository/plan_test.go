@@ -54,7 +54,7 @@ func TestPlans(t *testing.T) {
 			t.Errorf("saved as %+v", got)
 		}
 
-		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}} {
+		for i, s := range []model.Subscription{{PlanID: 2, Status: model.StatusActive}, {PlanID: 2, Status: model.StatusTrial}, {PlanID: 2, Status: model.StatusEnded}, {PlanID: 1, Status: model.StatusFree}, {CheckoutPlanID: 2, Status: model.StatusNone}} {
 			s.OrganizationID = int64(i + 1)
 			must(t, db.Create(&s).Error)
 		}
@@ -62,8 +62,8 @@ func TestPlans(t *testing.T) {
 		if err != nil || !slices.Equal(counts, []model.PlanCount{{PlanID: 2, Organizations: 2}}) {
 			t.Errorf("counted %v: %v", counts, err)
 		}
-		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 3 {
-			t.Errorf("%d have or had it: %v", n, err)
+		if n, err := r.CountOfPlan(ctx, 2); err != nil || n != 4 {
+			t.Errorf("%d have, had or buy it: %v", n, err)
 		}
 	})
 }

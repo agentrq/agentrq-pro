@@ -35,10 +35,16 @@ type (
 		Now        func() time.Time
 		// NewID is an id for a product in Stripe that nobody else has.
 		NewID func() string
+		// Origin is the web app's address, where Stripe's pages lead back to.
+		Origin string
+		// Managed is whether Stripe is the seller, with Managed Payments.
+		Managed bool
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
 		Every, Pause time.Duration
+		// Deleted says that an account was deleted just now, and may be nil.
+		Deleted <-chan struct{}
 		// Grace is how long a server that stops waits for a reading.
 		Grace time.Duration
 	}
@@ -53,6 +59,15 @@ type (
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
+		// Billing is what an organization has and can buy, for an admin of it,
+		// and RefreshBilling the same once Stripe was asked: whoever comes
+		// back from Stripe waits for no webhook.
+		Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		// Checkout is the address of Stripe's page to subscribe on, and
+		// Portal the one for the card, the invoices and cancelling.
+		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
+		Portal(ctx context.Context, who entity.Buyer) (string, error)
 		// Undecided is how many organizations no admin has decided on: they
 		// were there before the add-on was turned on.
 		Undecided(ctx context.Context) (int64, error)
@@ -70,8 +85,10 @@ type (
 		CreatePlan(ctx context.Context, p entity.Plan) error
 		SavePlan(ctx context.Context, p entity.Plan) error
 		DeletePlan(ctx context.Context, id int16) error
-		// Start makes the first plans where there are none yet, then reads
-		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
+		// Start makes the first plans where there are none yet. Then, until ctx
+		// ends, it reads every subscription once a day, and ends what the
+		// organizations that are gone bought. Stop waits for the step in
+		// progress.
 		Start(ctx context.Context) error
 		Stop(ctx context.Context) error
 	}
@@ -79,6 +96,9 @@ type (
 	controller struct {
 		Params
 		done chan struct{}
+		// tried is the last organization that endGone could not end: it goes
+		// on after it.
+		tried int64
 	}
 )
 
@@ -117,6 +137,17 @@ func unclear(err error) bool {
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
+	return c.refresh(ctx, organizationID, checkout{})
+}
+
+// checkout is a page of Stripe's for a plan, which can be paid until a time.
+type checkout struct {
+	planID int16
+	until  time.Time
+}
+
+// refresh is Refresh, after made was made, or, with none, as any other time.
+func (c *controller) refresh(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, error) {
 	for range tries {
 		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -129,6 +160,7 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 		if !c.readable(was) {
 			return was, nil
 		}
+		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
 			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
@@ -138,12 +170,18 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 		if err != nil {
 			return was, err
 		}
+		if asked.After(was.PayableUntil) {
+			was.CheckoutPlanID = entity.PlanNone
+		}
+		if made.planID != entity.PlanNone {
+			was.CheckoutPlanID, was.PayableUntil = made.planID, made.until
+		}
 		now := c.Now()
 		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
 		if err != nil {
 			return was, err
 		}
-		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(nightly)))
+		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, nextReading(is, now)))
 		if err != nil {
 			return was, err
 		}
@@ -208,13 +246,46 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
+		c.endAll(ctx)
 		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
-		if !wait(ctx, t.C) {
+		if !c.rest(ctx, t.C) {
 			return
 		}
 	}
+}
+
+func (c *controller) endAll(ctx context.Context) {
+	if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] what deleted accounts bought could not be cancelled yet; it is tried again")
+	}
+}
+
+// rest waits for tick, and is false once ctx ends. What a deleted account
+// bought is ended meanwhile, at once.
+func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick:
+			return true
+		case <-c.Deleted:
+			c.endAll(ctx)
+		}
+	}
+}
+
+// nextReading is when Stripe is asked again after a reading at the time at: a
+// day later, or right after the checkout that is open can no longer be paid,
+// for who pays there and does not come back.
+func nextReading(s entity.Subscription, at time.Time) time.Time {
+	next := at.Add(nightly)
+	if after := s.PayableUntil.Add(time.Minute); after.After(at) && after.Before(next) {
+		return after
+	}
+	return next
 }
 
 func wait(ctx context.Context, c <-chan time.Time) bool {
@@ -237,6 +308,13 @@ func (c *controller) readDue(ctx context.Context) error {
 			return err
 		}
 		for _, row := range rows {
+			// A round can take long, and a deleted account must not be charged
+			// meanwhile.
+			select {
+			case <-c.Deleted:
+				c.endAll(ctx)
+			default:
+			}
 			// The server that moves it is the one that reads it.
 			mine, err := c.Repository.SaveNextSync(ctx, row, c.Now().Add(later))
 			if err != nil {

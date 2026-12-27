@@ -30,12 +30,12 @@ func TestSubscription(t *testing.T) {
 	ended, at, free, customer := time.Unix(5, 0), time.Unix(9, 0), time.Unix(7, 0), "cus_1"
 	row := model.Subscription{
 		OrganizationID: 1, UpdatedAt: at, StripeAccount: "acct_1", CustomerID: &customer, SubscriptionID: "sub_1", Status: model.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: &ended, FreeEndsAt: &free, SyncedAt: &at, NextSyncAt: 20, Readings: 4,
+		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, EndsAt: &at, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, NextSyncAt: 20, Readings: 4,
 	}
 	s := SubscriptionToEntity(row)
 	want := entity.Subscription{
 		OrganizationID: 1, StripeAccount: "acct_1", CustomerID: customer, SubscriptionID: "sub_1", Status: entity.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: ended, FreeEndsAt: free, SyncedAt: at, Readings: 4,
+		TrialUsed: true, EndedAt: ended, PaidUntil: free, EndsAt: at, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, Readings: 4,
 	}
 	if s != want {
 		t.Errorf("read %+v", s)
@@ -60,8 +60,8 @@ func TestBought(t *testing.T) {
 		service.StatusActive: entity.StatusActive, service.StatusPastDue: entity.StatusPastDue, service.StatusUnpaid: entity.StatusUnpaid,
 		service.StatusEnded: entity.StatusEnded, 99: entity.StatusUnknown,
 	} {
-		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended}})
-		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended}}) {
+		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidUntil: ended, EndsAt: ended, Over: true, InvoiceID: "in_1"}})
+		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidUntil: ended, EndsAt: ended, Over: true, InvoiceID: "in_1"}}) {
 			t.Errorf("%d: %+v", from, got)
 		}
 	}
