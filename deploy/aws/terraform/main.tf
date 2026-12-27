@@ -847,6 +847,7 @@ resource "aws_route53_record" "this" {
 resource "aws_sesv2_email_identity" "mail" {
   count          = var.mail_domain == "" ? 0 : 1
   email_identity = var.mail_domain
+  tags           = var.tags
 }
 
 resource "aws_sesv2_email_identity_mail_from_attributes" "mail" {
