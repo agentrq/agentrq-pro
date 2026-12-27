@@ -81,6 +81,9 @@ type Subscription struct {
 	// Unfinished is a subscription to a plan of ours whose first payment did
 	// not go through and still can. It is not stored.
 	Unfinished Unfinished
+	// ChangingUntil is until when a change has the subscription to itself, and
+	// stays where the answer to it was lost; zero for none.
+	ChangingUntil time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is

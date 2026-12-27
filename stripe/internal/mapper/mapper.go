@@ -67,6 +67,9 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID
 	}
+	if m.ChangingUntil != 0 {
+		out.ChangingUntil = time.Unix(m.ChangingUntil, 0)
+	}
 	return out
 }
 
