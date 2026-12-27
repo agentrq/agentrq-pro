@@ -679,3 +679,31 @@ func TestAChangeMadeInStripe(t *testing.T) {
 		t.Errorf("%+v, %v", b, err)
 	}
 }
+
+// Root's session names no organization, and a change is seen at once there too.
+func TestRootChanges(t *testing.T) {
+	log := logged(t)
+	w := subscribed(t, entity.PeriodMonth)
+	root := entity.Buyer{UserID: ada.UserID, Email: ada.Email}
+	must(t, w.db.Exec("UPDATE addon_authn_members SET id = ? WHERE user_id = ?", ada.UserID, ada.UserID).Error)
+	for _, agents := range []int64{5, 2} { // at once, and later
+		q, err := w.Quote(ctx, root, pro(agents))
+		must(t, err)
+		if url, err := w.Change(ctx, root, pro(agents), q); err != nil || url != "" {
+			t.Fatalf("%q, %v", url, err)
+		}
+	}
+	if b, err := w.Billing(ctx, root); err != nil || b.ExtraAgents != 5 || b.Next.ExtraAgents != 2 {
+		t.Errorf("%+v, %v", b, err)
+	}
+	if _, err := w.NextPayment(ctx, root); err != nil {
+		t.Error(err)
+	}
+	must(t, w.TakeBack(ctx, root))
+	if b, err := w.Billing(ctx, root); err != nil || !b.Next.From.IsZero() {
+		t.Errorf("%+v, %v", b, err)
+	}
+	if strings.Contains(log.String(), `"organization_id":0`) {
+		t.Errorf("%s", log)
+	}
+}
