@@ -113,8 +113,7 @@ func TestDecide(t *testing.T) {
 		for range 4 {
 			wg.Go(func() {
 				n, err := r.Decide(ctx, model.StatusFree, now)
-				// SQLite has one writer, and one that read before it may be sent away.
-				if made.Add(int64(n)); err != nil && db.Name() != "sqlite" {
+				if made.Add(int64(n)); err != nil {
 					t.Error(err)
 				}
 			})

@@ -1,0 +1,29 @@
+# Stripe: notes for maintainers
+
+> Read before changing the table, a reading or the webhook.
+
+- **No row means that no admin has decided, and is never closed.** Do not write
+  rows for organizations that are there already, at a start or anywhere else
+  but in an admin's answer: turning the add-on on would lock people out.
+- **An organization made while the add-on is on gets its row in the
+  transaction that makes it** (`authn.OnNewOrganization`). Those that Sign-in
+  makes at a start, for accounts already there, do not.
+- **A webhook only says whose subscription to read.** What it says of the
+  subscription is not used: webhooks come late, twice and in any order.
+- **A reading is saved only if no other was since it began** (`readings`).
+  Without that, a slow answer from before an end opens the organization again.
+- **Anything but a clear answer is `ErrNoAnswer`, and changes nothing**: a
+  status this release does not know, a customer Stripe does not know, a
+  subscription without a price of ours. Never take one for "ended".
+- **Free that an admin ended is not a subscription that ended.** The two have
+  a status each, as data is deleted only after the second.
+- **The keys are read from the environment in `Build`, never named in
+  `Defaults`**: the server stores a block's settings, placeholders filled in,
+  and shows them to admins.
+- **Never log an error of Stripe's library as it is**: its text can hold a part
+  of the key. `noAnswer` says what may be said.
+- **The row of an organization that is gone stays while it has a customer**:
+  Stripe charges on until the subscription is cancelled there.
+- **The library's own types stay in `internal/service`** (the lint checks it).
+- **`handler.Public` is not on the server yet**: AgentRQ has no public routes
+  for an add-on so far.

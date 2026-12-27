@@ -66,6 +66,11 @@ func (r *repository) Undecided(ctx context.Context) (n int64, _ error) {
 func (r *repository) Decide(ctx context.Context, status model.Status, now time.Time) (int, error) {
 	n := 0
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// A write of nothing first: SQLite then waits for another's write,
+		// where a transaction begun with a read fails with "database is locked".
+		if err := tx.Model(&model.Subscription{}).Where("organization_id = 0").UpdateColumn("readings", 0).Error; err != nil {
+			return err
+		}
 		for last := int64(0); ; {
 			var ids []int64
 			if err := undecided(tx).Where("o.id > ?", last).Order("o.id").Limit(page).Pluck("o.id", &ids).Error; err != nil || len(ids) == 0 {
