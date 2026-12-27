@@ -19,6 +19,8 @@ on:
       - '**/test/**'
       # The server deployment kit: scripts a server runs, never in the image.
       - 'deploy/**'
+      # What writes a release's notes, and its test: never in the image.
+      - 'scripts/release-mark*.sh'
   workflow_dispatch:
     inputs:
       bump:
@@ -44,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # The labels of the pull requests in a release (scripts/release-mark.sh).
+      pull-requests: read
     # For the agentrq-rp-pro job: the version released, and its image.
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -152,8 +156,11 @@ jobs:
             git push origin "refs/tags/$TAG"
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
-              --notes "AgentRQ $AGENTRQ with the add-ons built in: image \`agentrq-pro:$IMAGE\`."
+            notes="AgentRQ $AGENTRQ with the add-ons built in: image \`agentrq-pro:$IMAGE\`."
+            last=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | sort -V | tail -n 1)
+            mark=$(sh scripts/release-mark.sh "$last")
+            [ -z "$mark" ] || notes=$(printf '%s\n\n%s' "$notes" "$mark")
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --notes "$notes"
           fi
 
       # agentrq-desktop builds the add-ons' screens in, from the agentrq-pro

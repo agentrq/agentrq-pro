@@ -71,3 +71,6 @@ npm run test:coverage               # their web tests
 
 One that changes the image ships it at once, as `latest`; what does not is
 listed in `release.yml`. See [Releases](README.md#releases).
+
+Label a pull request `deploy:by-hand` when an update to it needs a stop first
+or a step by hand: servers that update by themselves then wait for a person.

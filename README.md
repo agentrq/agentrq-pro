@@ -178,6 +178,11 @@ in one `service.version`: this version when the server starts under a
 licensed edition, agentrq's, and the agentrq commit, as
 `v0.1.0-0.24.0-0302e84`.
 
+- **A release says whether a server may take it by itself.** Its notes carry
+  `Deploy: by hand` when a pull request in it is labelled `deploy:by-hand` (it
+  needs a stop first, or a step by hand), and `Deploy: rolling` when one is
+  labelled `deploy:rolling` and none `by-hand` (checked to run beside the
+  release before it). `scripts/release-mark.sh` writes the line.
 - **The `automerge` label merges a pull request once CI is green**
   (`automerge.yml`), squashed, and deletes its branch. Only mustafaturan can
   arm it; a label anybody else adds, or a push by anybody else, takes it off.
