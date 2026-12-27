@@ -122,6 +122,8 @@ describe('the Limits page', () => {
     expect(one('limits-plans').querySelector('a').getAttribute('href')).toBe('/admin/stripe')
     expect(cells()).toEqual([['Free Default', 'Pro 1,000 per person'], ['Free 1', 'Pro Unlimited'], ['Free Default', 'Pro 2,000'], ['Free 30 days', 'Pro Default']])
     expect(all('plan-names').map((n) => n.textContent)).toEqual(Array(3).fill('System defaultFreePro'))
+    // A long name of a plan wraps: cut off, only a mouse could read it.
+    for (const name of page.querySelectorAll('[data-test=plan-names] span, [data-test=plan-limit] dt')) expect(name.classList.contains('truncate')).toBe(false)
     expect(all('limits-panel')[0].textContent).toContain('These hold for every organization without a plan, and wherever a plan says Default,')
     expect(page.querySelectorAll('input')).toHaveLength(4)
     await type('machines', '0')
@@ -129,6 +131,17 @@ describe('the Limits page', () => {
     expect(one('limits-none').textContent).toContain('for every organization whose plan has no number of its own: Machines.')
     await click(button('Allow none'))
     expect(cells()[1]).toEqual(['Free 1', 'Pro Unlimited'])
+    // Who has a number of their own is not the default's.
+    await type('days', '30')
+    await save()
+    expect(one('limits-deletes').textContent).toContain('This is for organizations without a plan, and those whose plan says Default.')
+  })
+
+  it('says one day of a plan that keeps for one', async () => {
+    kinds = [...KINDS, days]
+    plans = [{ id: 1, name: 'Free', agentsIncluded: 0, limits: [{ kind: 'days', value: '1' }] }]
+    await open()
+    expect(all('limit-row').at(-1).querySelector('[data-test=plan-limit] dd').textContent).toBe('1 day')
   })
 
   it('saves only what changed, in one request: a number is set, an emptied field is no limit', async () => {

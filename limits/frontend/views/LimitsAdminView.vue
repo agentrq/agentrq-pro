@@ -42,7 +42,7 @@
               <div class="grid gap-x-8 grid-cols-[14rem_minmax(0,1fr)]">
                 <span>System default</span>
                 <div class="grid gap-x-4 grid-cols-[repeat(var(--plans),minmax(0,9rem))]" :style="{ '--plans': plans.length }">
-                  <span v-for="p in plans" :key="p.id" class="truncate" :title="p.name">{{ p.name }}</span>
+                  <span v-for="p in plans" :key="p.id" class="break-words min-w-0">{{ p.name }}</span>
                 </div>
               </div>
             </div>
@@ -86,6 +86,7 @@
               <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
               <template v-else>There are too many tasks to count how many that is now.</template>
             </p>
+            <p v-if="plans.length">This is for organizations without a plan, and those whose plan says Default.</p>
             <p class="mt-3">Change it until then, and nothing is lost. A deleted task cannot be brought back.</p>
           </div>
         </DeleteModal>
