@@ -195,11 +195,11 @@ func TestIssueBlockerRepositoryFailures(t *testing.T) {
 		}, blockerReq(5, projectentity.IssueRef{Key: "ENG", Number: 6})},
 		"the write": {func(m *MockRepository) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
-			m.EXPECT().AddIssueBlocker(any, any, any, any).Return(errDB)
+			m.EXPECT().Transaction(any, any).Return(errDB)
 		}, blockerReq(5, byID(6))},
 		"reading it again": {func(m *MockRepository) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
-			m.EXPECT().AddIssueBlocker(any, any, any, any).Return(nil)
+			m.EXPECT().Transaction(any, any).Return(nil)
 			m.EXPECT().GetIssue(any, any, any, any).Return(projectrepo.IssueRow{}, errDB)
 		}, blockerReq(5, byID(6))},
 	} {
