@@ -28,7 +28,7 @@ var Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines co
 }}
 
 // Data is how many days a finished task is kept that nobody touches.
-var Data = limit.Kind{Key: "data", Label: "Data kept", Unit: "days", Help: "Finished tasks that nobody touched for longer are deleted once a day, with their messages and files. Nothing else is.", Least: 1, Deletes: true,
+var Data = limit.Kind{Key: "data", Label: "Data kept", Unit: "days", Help: "Finished tasks that nobody touched for longer are deleted once a day, with their messages and files. Nothing else is. A task that a doc links to, or whose file a doc shows, stays; any other link to a deleted file stops working. Files on the server's own disk still go after 7 days, unless that setting was changed.", Least: 1, Deletes: true,
 	Category: limit.Category{Title: "Data", Help: "How long finished work is kept."}, Order: 50}
 
 // Hooks ask for a place for what the server makes, in its transaction. They
