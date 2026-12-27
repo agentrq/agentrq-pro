@@ -60,30 +60,43 @@ func (s *service) reckon(ctx context.Context, params *stripe.InvoiceCreatePrevie
 	return invoice, nil
 }
 
-func (s *service) Due(ctx context.Context, c Change) (int64, error) {
+func (s *service) Due(ctx context.Context, c Change) (Amount, error) {
 	invoice, err := s.preview(ctx, c, previewNext)
 	if err != nil {
-		return 0, err
+		return Amount{}, err
 	}
-	return invoice.AmountDue, nil
+	return withoutTax(invoice, invoice.AmountDue), nil
 }
 
-func (s *service) Recurring(ctx context.Context, c Change) (int64, error) {
+func (s *service) Recurring(ctx context.Context, c Change) (Amount, error) {
 	invoice, err := s.preview(ctx, c, previewLater)
 	if err != nil {
-		return 0, err
+		return Amount{}, err
 	}
 	// Not what is due, from which a customer's credit is taken off: that is
 	// gone after some payments.
-	return invoice.Total, nil
+	return withoutTax(invoice, invoice.Total), nil
 }
 
-func (s *service) NextPayment(ctx context.Context, subscriptionID string) (int64, error) {
+func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amount, error) {
 	invoice, err := s.reckon(ctx, &stripe.InvoiceCreatePreviewParams{Subscription: stripe.String(subscriptionID)})
 	if err != nil {
-		return 0, err
+		return Amount{}, err
 	}
-	return invoice.AmountDue, nil
+	return withoutTax(invoice, invoice.AmountDue), nil
+}
+
+// withoutTax is cents, an amount of invoice, without the tax that Stripe added.
+// With a credit that paid all but some of the tax, nothing but tax is left.
+func withoutTax(invoice *stripe.Invoice, cents int64) Amount {
+	tax := int64(0)
+	for _, t := range invoice.TotalTaxes {
+		if t.TaxBehavior == stripe.InvoiceTotalTaxTaxBehaviorExclusive {
+			tax += t.Amount
+		}
+	}
+	tax = max(tax, 0) // Less than none is some given back.
+	return Amount{Cents: max(cents-tax, 0), Taxed: tax > 0 && cents > 0, Total: cents}
 }
 
 func (s *service) ChangeNow(ctx context.Context, c Change) (string, error) {

@@ -91,6 +91,9 @@ type Price struct {
 	Period    Period    `gorm:"not null"`
 	// Amount is in cents.
 	Amount int64 `gorm:"not null"`
+	// AgentAmount is, for a person's price, what an extra agent cost with it;
+	// 0 for none.
+	AgentAmount int64 `gorm:"not null;default:0"`
 }
 
 // TableName is the plans' table.

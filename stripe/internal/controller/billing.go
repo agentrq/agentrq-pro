@@ -65,7 +65,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row)}
+	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
@@ -93,7 +93,7 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	prices := mapper.PricesToEntity(rows)
 	out.Period, out.SeatAmount, out.NextPeriod = prices[out.PriceID].Period, prices[out.PriceID].Amount, prices[out.Next.PriceID].Period
 	if out.AgentAmount = prices[out.AgentPriceID].Amount; out.AgentAmount == 0 {
-		out.AgentAmount = out.Plan.Price(entity.ItemAgent, out.Period)
+		out.AgentAmount = out.Plan.BoughtAt(prices[out.PriceID]).Price(entity.ItemAgent, out.Period)
 	}
 	out.Allowed = map[int16]map[string]int64{}
 	for _, p := range append([]entity.Plan{out.Plan, out.NextPlan}, out.Offers...) {
@@ -153,7 +153,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		return "", err
 	}
 	trial := s.Trial(p)
-	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.TrialDays != trial {
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
 		return "", entity.ErrAmount
 	}
 	account := c.Service.Account()
@@ -272,7 +272,12 @@ func (c *controller) price(ctx context.Context, p entity.Plan, item entity.Item,
 	if err := c.saveInStripe(ctx, p); err != nil {
 		return "", err
 	}
-	return c.madePrice(ctx, p, item, period)
+	id, err := c.madePrice(ctx, p, item, period)
+	if err == nil && id == "" {
+		// What is stored of it says something else: nothing is sold without a price.
+		err = entity.ErrNotOffered
+	}
+	return id, err
 }
 
 // madePrice is price, and "" for one that is not made.
@@ -281,7 +286,7 @@ func (c *controller) madePrice(ctx context.Context, p entity.Plan, item entity.I
 	// The one that was offered last comes first.
 	for _, row := range rows {
 		price := mapper.PriceToEntity(row)
-		if price.Item == item && price.Period == period && price.Amount == p.Price(item, period) {
+		if price.ID = ""; price == priceOf(p, item, period) {
 			return row.ID, nil
 		}
 	}
@@ -348,7 +353,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if err != nil {
 		return "", noAnswer(err)
 	}
-	audit.SuccessFromContext(ctx, AuditPortal).Int64("organization_id", who.OrganizationID).Msg("Stripe's page for the card and the invoices was opened")
+	audit.SuccessFromContext(ctx, AuditPortal).Int64("organization_id", who.OrganizationID).Msg("Stripe's page to manage a subscription was opened")
 	return url, nil
 }
 

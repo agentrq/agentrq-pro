@@ -77,12 +77,25 @@ type Product struct {
 	Unit string
 }
 
+// Amount is what is paid, in cents of a US dollar, without the tax, and whether
+// Stripe adds one to it.
+type Amount struct {
+	Cents int64
+	Taxed bool
+	// Total is what is charged, with the tax: to tell one amount from another,
+	// never to be shown.
+	Total int64
+}
+
 // Price is what one of a product costs, for a month or a year.
 type Price struct {
 	ProductID string
 	Yearly    bool
 	// Amount is in cents of a US dollar.
 	Amount int64
+	// AgentAmount is what an extra agent costs who buys at this price; 0 for
+	// none. It makes this another price, and nobody pays it.
+	AgentAmount int64
 }
 
 // Customer is an organization, as Stripe is told of it.

@@ -83,7 +83,8 @@ type (
 		Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error)
 		RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error)
 		// Checkout is the address of Stripe's page to subscribe on, and
-		// Portal the one for the card, the invoices and cancelling.
+		// Portal the one to manage the subscription: how it is paid, its
+		// invoices and cancelling.
 		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
 		Portal(ctx context.Context, who entity.Buyer) (string, error)
 		// Quote is what a change of the subscription costs, and Change makes it
@@ -93,9 +94,8 @@ type (
 		Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error)
 		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
 		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
-		// NextPayment is what is paid at PaidUntil, in cents and with the tax;
-		// 0 for nothing.
-		NextPayment(ctx context.Context, who entity.Buyer) (int64, error)
+		// NextPayment is what is paid at PaidUntil; 0 for nothing.
+		NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error)
 		// Undecided is how many organizations no admin has decided on: they
 		// were there before the add-on was turned on.
 		Undecided(ctx context.Context) (int64, error)

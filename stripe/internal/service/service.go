@@ -72,12 +72,12 @@ type (
 		// paid already is in Subscriptions from then on. It is ErrReplaced if
 		// before is not the newest, or cannot be paid any more itself.
 		EndCheckouts(ctx context.Context, customerID, before string) error
-		// Due is what a change costs now, in cents and with the tax: not to be
+		// Due is what a change costs now: not to be
 		// asked in a trial, where Stripe names the first payment. Recurring is
 		// what the subscription costs from then on for each period, whatever
 		// credit the customer has.
-		Due(ctx context.Context, c Change) (int64, error)
-		Recurring(ctx context.Context, c Change) (int64, error)
+		Due(ctx context.Context, c Change) (Amount, error)
+		Recurring(ctx context.Context, c Change) (Amount, error)
 		// ChangeNow makes a change and has it paid at once. Where the payment
 		// does not go through, nothing changes, and payURL is Stripe's page to
 		// pay or confirm it on, which makes the change after all.
@@ -90,12 +90,12 @@ type (
 		ChangeLater(ctx context.Context, c Change, yearly bool) error
 		TakeBack(ctx context.Context, scheduleID string) error
 		Drop(ctx context.Context, invoiceID string) error
-		// NextPayment is what is paid next, in cents and with the tax.
-		NextPayment(ctx context.Context, subscriptionID string) (int64, error)
+		// NextPayment is what is paid next.
+		NextPayment(ctx context.Context, subscriptionID string) (Amount, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
-		// Portal is the address of Stripe's page for the customer's card,
-		// invoices and cancelling.
+		// Portal is the address of Stripe's page to manage the customer's
+		// subscription: how it is paid, its invoices and cancelling.
 		Portal(ctx context.Context, customerID, returnURL string) (string, error)
 		// Endpoints are those that have the webhooks sent to url. CreateEndpoint
 		// makes one, and is with the secret that it signs with, which Stripe

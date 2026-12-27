@@ -83,9 +83,23 @@ func TestPrice(t *testing.T) {
 	if got := pretend.Prices()[1]; got != want {
 		t.Errorf("made %+v", got)
 	}
+	// With extra agents at a price it is another one, and one for each.
+	dear := Price{ProductID: "agentrq_1", Amount: 2000, AgentAmount: 200}
+	first, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000, AgentAmount: 100})
+	second, errSecond := s.Price(ctx, dear)
+	again, errAgain = s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2000, AgentAmount: 100})
+	if err := errors.Join(err, errSecond, errAgain); err != nil || first == month || first == second || again != first || pretend.Prices()[2].Key != "agentrq_1_month_2000_100" {
+		t.Errorf("%q, %q and again %q: %v", first, second, again, err)
+	}
+	// Somebody gave the key of one to the other in Stripe, which costs the same.
+	pretend.Edit(second, func(p *stripetest.Price) { p.Key = "" })
+	pretend.Edit(first, func(p *stripetest.Price) { p.Key = "agentrq_1_month_2000_200" })
+	if id, err := s.Price(ctx, dear); err != nil || id != "price_5" || pretend.Prices()[4].AgentAmount != "200" {
+		t.Errorf("the key is another's: %q, %v", id, err)
+	}
 	// It was made, but the answer was lost: it is found.
 	pretend.Break("/v1/prices", http.StatusInternalServerError, true)
-	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2500}); err != nil || id != "price_3" {
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 2500}); err != nil || id != "price_6" {
 		t.Errorf("a lost answer: %q, %v", id, err)
 	}
 	pretend.Break("/v1/prices", http.StatusInternalServerError, false)
@@ -93,7 +107,7 @@ func TestPrice(t *testing.T) {
 		t.Errorf("no answer: %q, %v", id, err)
 	}
 	// Stripe says nothing of that failure when it is asked again.
-	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 3000}); err != nil || id != "price_4" {
+	if id, err := s.Price(ctx, Price{ProductID: "agentrq_1", Amount: 3000}); err != nil || id != "price_7" {
 		t.Errorf("after no answer: %q, %v", id, err)
 	}
 	pretend.Fail(http.StatusUnauthorized)

@@ -112,17 +112,20 @@ func ProductToService(p entity.Product, name, description, unit string) service.
 
 // PriceToService is a price as Stripe is to have it for a product.
 func PriceToService(p entity.Price, productID string) service.Price {
-	return service.Price{ProductID: productID, Yearly: p.Period == entity.PeriodYear, Amount: p.Amount}
+	return service.Price{ProductID: productID, Yearly: p.Period == entity.PeriodYear, Amount: p.Amount, AgentAmount: p.AgentAmount}
 }
 
 // PriceToModel is a price in account that a plan is saved with at the time at.
 func PriceToModel(p entity.Price, account string, at time.Time) model.Price {
-	return model.Price{ID: p.ID, StripeAccount: account, CreatedAt: at, OfferedAt: at, PlanID: p.PlanID, Item: items[p.Item], Period: periods[p.Period], Amount: p.Amount}
+	return model.Price{
+		ID: p.ID, StripeAccount: account, CreatedAt: at, OfferedAt: at, PlanID: p.PlanID, Item: items[p.Item], Period: periods[p.Period],
+		Amount: p.Amount, AgentAmount: p.AgentAmount,
+	}
 }
 
 // PriceToEntity is a stored price.
 func PriceToEntity(p model.Price) entity.Price {
-	return entity.Price{ID: p.ID, PlanID: p.PlanID, Item: keyOf(items, p.Item), Period: keyOf(periods, p.Period), Amount: p.Amount}
+	return entity.Price{ID: p.ID, PlanID: p.PlanID, Item: keyOf(items, p.Item), Period: keyOf(periods, p.Period), Amount: p.Amount, AgentAmount: p.AgentAmount}
 }
 
 // PlanRequestToEntity is the plan in a request, and whether it was JSON. A
@@ -163,7 +166,7 @@ func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
 
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
-	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, UnknownPrice: p.UnknownPrice}
+	out := view.PlansResponse{Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, UnknownPrice: p.UnknownPrice, FreeEndsAt: timeToModel(p.FreeEnds.EndsAt), FreeEnding: p.FreeEnds.Organizations, FreeEndsForAll: p.FreeEndsForAll}
 	for i, plan := range p.Plans {
 		state := stateNames[plan.State]
 		if plan.Kind == entity.PlanGiven {

@@ -28,6 +28,9 @@ func one(t *testing.T, s Service) Subscription {
 	return subs[0]
 }
 
+// plain is an amount that no tax is added to.
+func plain(cents int64) Amount { return Amount{Cents: cents, Total: cents} }
+
 func TestChangeNow(t *testing.T) {
 	ctx := context.Background()
 	pretend, s := selling(t)
@@ -38,8 +41,8 @@ func TestChangeNow(t *testing.T) {
 	due, err := s.Due(ctx, c)
 	recurring, again := s.Recurring(ctx, c)
 	next, then := s.NextPayment(ctx, "sub_1")
-	if err != nil || again != nil || then != nil || due != 2500 || recurring != 4500 || next != 2000 {
-		t.Errorf("due %d, then %d, and next %d: %v, %v, %v", due, recurring, next, err, again, then)
+	if err != nil || again != nil || then != nil || due != plain(2500) || recurring != plain(4500) || next != plain(2000) {
+		t.Errorf("due %v, then %v, and next %v: %v, %v, %v", due, recurring, next, err, again, then)
 	}
 	if asked := pretend.Previews()[0]; asked.Get("subscription_details[proration_date]") != "1790000000" || asked.Get("preview_mode") != "next" {
 		t.Errorf("asked %v", asked)
@@ -56,8 +59,8 @@ func TestChangeNow(t *testing.T) {
 	}
 	// None any more is one that goes.
 	c.Items = []Item{want[0], {ID: "sub_1_agent"}}
-	if recurring, err := s.Recurring(ctx, c); err != nil || recurring != 4000 {
-		t.Errorf("without agents %d, %v", recurring, err)
+	if recurring, err := s.Recurring(ctx, c); err != nil || recurring != plain(4000) {
+		t.Errorf("without agents %v, %v", recurring, err)
 	}
 	if _, err := s.ChangeNow(ctx, c); err != nil || len(one(t, s).Items) != 1 {
 		t.Errorf("%+v, %v", one(t, s), err)
@@ -77,11 +80,11 @@ func TestChangeNow(t *testing.T) {
 	}
 	// An amount in another currency is not one in US dollars.
 	pretend.Currency("eur")
-	for i, asked := range []func() (int64, error){
-		func() (int64, error) { return s.Due(ctx, c) }, func() (int64, error) { return s.Recurring(ctx, c) }, func() (int64, error) { return s.NextPayment(ctx, "sub_1") },
+	for i, asked := range []func() (Amount, error){
+		func() (Amount, error) { return s.Due(ctx, c) }, func() (Amount, error) { return s.Recurring(ctx, c) }, func() (Amount, error) { return s.NextPayment(ctx, "sub_1") },
 	} {
-		if n, err := asked(); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrAway) || n != 0 {
-			t.Errorf("%d in euros: %d, %v", i, n, err)
+		if n, err := asked(); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrAway) || n != plain(0) {
+			t.Errorf("%d in euros: %v, %v", i, n, err)
 		}
 	}
 	pretend.Currency("usd")
@@ -94,8 +97,35 @@ func TestChangeNow(t *testing.T) {
 	c.Items[0].Quantity = 3
 	due, err = s.Due(ctx, c)
 	recurring, again = s.Recurring(ctx, c)
-	if err != nil || again != nil || due != 1000 || recurring != 6000 {
-		t.Errorf("with credit due %d, then %d: %v, %v", due, recurring, err, again)
+	if err != nil || again != nil || due != plain(1000) || recurring != plain(6000) {
+		t.Errorf("with credit due %v, then %v: %v, %v", due, recurring, err, again)
+	}
+	// Tax is told of, and not how much it is, also where a credit left nothing
+	// else. A credit that pays everything pays the tax too.
+	pretend.Tax(300)
+	recurring, again = s.Recurring(ctx, c)
+	due, err = s.Due(ctx, c)
+	if err != nil || again != nil || due != (Amount{Cents: 1000, Taxed: true, Total: 1300}) || recurring != (Amount{Cents: 6000, Taxed: true, Total: 6300}) {
+		t.Errorf("with tax due %v, then %v: %v, %v", due, recurring, err, again)
+	}
+	pretend.Credit(2100)
+	if due, err = s.Due(ctx, c); err != nil || due != (Amount{Taxed: true, Total: 200}) {
+		t.Errorf("with more credit due %v, %v", due, err)
+	}
+	pretend.Credit(2300)
+	if due, err = s.Due(ctx, c); err != nil || due != plain(0) {
+		t.Errorf("with credit for all of it due %v, %v", due, err)
+	}
+	// Tax that is given back is not one that is added: what is paid is told.
+	pretend.Credit(0)
+	pretend.Tax(-300)
+	recurring, again = s.Recurring(ctx, c)
+	if again != nil || recurring != plain(5700) {
+		t.Errorf("with tax given back %v, %v", recurring, again)
+	}
+	pretend.Credit(5000)
+	if due, err = s.Due(ctx, c); err != nil || due != plain(0) {
+		t.Errorf("with tax given back, and nothing to pay, due %v, %v", due, err)
 	}
 }
 

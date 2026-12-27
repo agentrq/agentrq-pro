@@ -7,6 +7,8 @@ package controller
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -60,6 +63,8 @@ type broken struct {
 	// moves has a plan be saved by somebody else after every look.
 	moves bool
 	looks int64
+	// between is what somebody else does right after the plans were counted.
+	between func()
 }
 
 func (b *broken) fail(call string) error {
@@ -109,6 +114,9 @@ func (b *broken) CountOfUnknownPrice(ctx context.Context) (int64, error) {
 func (b *broken) ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error) {
 	if err := b.fail("ListPlanCounts"); err != nil {
 		return nil, err
+	}
+	if b.between != nil {
+		defer b.between()
 	}
 	return b.Repository.ListPlanCounts(ctx, statuses)
 }
@@ -408,6 +416,77 @@ func (w *world) webhook(t *testing.T, customer string) error {
 	t.Helper()
 	body, signature := stripetest.Changed(customer)
 	return w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature})
+}
+
+// How somebody pays is Stripe's to know. It comes with webhooks, with what is
+// read after them and with a refusal, and none of it stays here: not in the
+// database, not in the log and not in what the page is told.
+func TestNothingOfThePayerIsKept(t *testing.T) {
+	log := logged(t)
+	w := subscribed(t, entity.PeriodMonth)
+	customer := w.stripe.Customers()[0].ID
+	for _, object := range []string{
+		`{"object":"payment_method","id":"pm_payer","customer":%q,"card":%s}`,
+		`{"object":"invoice","id":"in_1","customer":%q,"default_payment_method":%s}`,
+		`{"object":"charge","id":"ch_1","customer":%q,"payment_method_details":%s}`,
+		`{"object":"customer","id":%q,"invoice_settings":{"default_payment_method":%s}}`,
+		`{"object":"subscription","id":"sub_1","customer":%q,"default_payment_method":%s}`,
+	} {
+		body, signature := stripetest.Event(fmt.Sprintf(object, customer, stripetest.Payer), false)
+		must(t, w.Webhook(ctx, entity.Webhook{Body: body, Signature: signature}))
+		_ = w.Webhook(ctx, entity.Webhook{Body: body, Signature: "t=1,v1=00"})
+	}
+	_, b := w.make(t, pro(2))
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "past_due" })
+	late, err := w.RefreshBilling(ctx, ada)
+	must(t, err)
+	if late.Status != entity.StatusPastDue {
+		t.Errorf("%+v", late)
+	}
+	_, err = w.Portal(ctx, ada)
+	must(t, err)
+	w.stripe.Fail(http.StatusPaymentRequired)
+	_, refused := w.Portal(ctx, ada)
+	must(t, w.webhook(t, customer))
+	if refused == nil {
+		t.Error("nothing was refused")
+	}
+	shown, err := json.Marshal([]any{mapper.BillingToView(b), mapper.BillingToView(late), fmt.Sprint(refused)})
+	must(t, err)
+
+	// Every column of every table, whatever the models know of.
+	conns, err := w.db.DB()
+	must(t, err)
+	var tables []string
+	must(t, w.db.Table("sqlite_master").Where("type = ?", "table").Pluck("name", &tables).Error)
+	stored := ""
+	for _, table := range tables {
+		rows, err := conns.Query("SELECT * FROM " + table) //nolint:gosec // The database's own names.
+		must(t, err)
+		names, err := rows.Columns()
+		must(t, err)
+		for rows.Next() {
+			row := make([]any, len(names))
+			for i := range row {
+				row[i] = new(sql.RawBytes)
+			}
+			must(t, rows.Scan(row...))
+			for _, v := range row {
+				stored += string(*v.(*sql.RawBytes)) + "\n"
+			}
+		}
+		must(t, rows.Err(), rows.Close())
+	}
+	for where, text := range map[string]string{"the database": stored, "the log": log.String(), "the page": string(shown)} {
+		if !strings.Contains(text, "sub_of_cs_1") && where == "the database" || text == "" {
+			t.Errorf("nothing was read of %s", where)
+		}
+		for _, of := range stripetest.OfPayer {
+			if strings.Contains(text, of) {
+				t.Errorf("%s has %q of the payer", where, of)
+			}
+		}
+	}
 }
 
 // Webhooks come twice and in any order: what counts is what Stripe has now.

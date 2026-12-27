@@ -56,6 +56,7 @@
                   <span class="min-w-0">
                     <span class="block text-sm/6 font-semibold text-ink break-words">{{ p.name }}</span>
                     <span v-if="p.description" class="block text-xs/5 text-quiet break-words">{{ p.description }}</span>
+                    <span v-if="p.state === 'given' && answer.freeEndsAt" data-test="plan-ends" class="block text-xs/5 text-ink break-words">{{ freeEnds(answer) }}</span>
                     <span v-if="p.missing" data-test="plan-missing" class="block text-xs/5 text-ink break-words">Nobody can buy it: its prices are not in this Stripe account yet. Open it and save it.</span>
                   </span>
                   <span class="text-xs/5 text-quiet text-right md:text-left">{{ STATES[p.state] }}</span>
@@ -108,7 +109,7 @@ import { decide, deletePlan, fetchPlans } from '../adminApi'
 import FreeEnding from '../components/FreeEnding.vue'
 import PlanForm from '../components/PlanForm.vue'
 import { plural } from '../money'
-import { copyOf, deletesFrom, freeKeeps, fromTomorrow, NEW, prices, STATES, toForm } from '../plans'
+import { copyOf, deletesFrom, freeEnds, freeKeeps, fromTomorrow, NEW, prices, STATES, toForm } from '../plans'
 
 const BOX = 'bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm'
 const ROW = 'w-full py-3 min-h-11 text-left grid items-center gap-x-6 gap-y-0.5 grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_7rem_12rem_9rem] outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 rounded-sm'
@@ -117,7 +118,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, undecided, unknownPrice }, null until they are read.
+// { plans, undecided, unknownPrice, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)

@@ -64,7 +64,7 @@ func (p Params) payment(c fiber.Ctx) error {
 	if err != nil {
 		return notBought(c, err)
 	}
-	return c.JSON(view.Payment{Amount: amount})
+	return c.JSON(mapper.PaymentToView(amount))
 }
 
 func (p Params) quote(c fiber.Ctx) error {

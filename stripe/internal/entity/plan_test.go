@@ -22,3 +22,19 @@ func TestPlan(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+func TestBoughtAt(t *testing.T) {
+	now := Plan{Name: "Pro", SeatMonth: 2500, SeatYear: 25000, AgentMonth: 200, AgentYear: 2000}
+	month, year := now, now
+	month.AgentMonth, year.AgentYear = 100, 1000
+	for seat, want := range map[Price]Plan{
+		{Period: PeriodMonth, Amount: 2000, AgentAmount: 100}:  month,
+		{Period: PeriodYear, Amount: 20000, AgentAmount: 1000}: year,
+		{Period: PeriodMonth, Amount: 2000}:                    now, // no extra agents were sold then
+		{}:                                                     now,
+	} {
+		if got := now.BoughtAt(seat); got != want {
+			t.Errorf("%+v: %+v", seat, got)
+		}
+	}
+}

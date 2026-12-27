@@ -35,14 +35,15 @@ export const fetchBilling = () => ask('', 'GET', null, 'Your plan could not be l
 // page waits for nothing else.
 export const refreshBilling = () => ask('/refresh', 'POST', null, 'Your plan could not be loaded.')
 
-// The address of Stripe's page to subscribe on, and of the one for the card,
-// the invoices and cancelling.
+// The address of Stripe's page to subscribe on, and of the one to manage the
+// subscription: how it is paid, its invoices and cancelling.
 // The page to subscribe on is for `order`, with what was shown (orderOf).
 export const openCheckout = (order) => ask('/checkout', 'POST', order, FAILED).then((page) => page.url)
 export const openPortal = () => ask('/portal', 'POST', null, FAILED).then((page) => page.url)
 
-// What is paid next, with the tax, in cents; 0 for nothing.
-export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then((payment) => payment.amount)
+// What is paid next, { amount, taxed }: in cents without the tax, and whether
+// tax comes on top. null for nothing.
+export const fetchNextPayment = () => ask('/payment', 'GET', null, FAILED).then((payment) => (payment.amount || payment.taxed ? payment : null))
 
 // What a change { planId, period, extraAgents } costs, and the change itself at
 // that price: { payUrl } is Stripe's page where the payment did not go through.

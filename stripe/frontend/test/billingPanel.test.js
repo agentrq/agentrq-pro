@@ -13,7 +13,7 @@ const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, s
 const at = '2027-01-27T12:00:00Z'
 const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
-const quote = { atOnce: true, due: 155, at, recurring: 2700, from: at, seats: 1 }
+const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, plan: pro, period: 'month', seats: 1, extraAgents: 1 }
 
 const [tab] = addOn.accountSettingsTabs
@@ -29,7 +29,7 @@ describe('the Billing tab', () => {
   beforeEach(() => {
     asked = []
     went = ''
-    server = { 'GET ': none, 'GET /payment': { amount: 2675 }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'POST /change/undo': {} }
+    server = { 'GET ': none, 'GET /payment': { amount: 2500, taxed: true }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'POST /change/undo': {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
       const key = `${init.method} ${url.replace('/api/v1/billing', '')}`
       asked.push(init.body ? [key, JSON.parse(init.body)] : [key])
@@ -83,11 +83,11 @@ describe('the Billing tab', () => {
     await open()
     expect(text('billing-offer')[0]).toMatch(/Pro.*For work.*10 active agents per person.*More agents for \$1 a month each.*\$20.*or \$200 per person a year/s)
     expect(text('billing-take')).toEqual(['Try it for 7 days'])
-    expect([one('billing-portal'), one('billing-another-card')]).toEqual([undefined, undefined])
+    expect([one('billing-portal'), one('billing-details')]).toEqual([undefined, undefined])
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, trialDays: 7 }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7 }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -113,7 +113,7 @@ describe('the Billing tab', () => {
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, trialDays: 0 })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0 })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
@@ -168,10 +168,12 @@ describe('the Billing tab', () => {
     expect(text('billing-offer')[0]).toContain('$20')
   })
 
-  it('shows what is paid, and leads to the card and the invoices', async () => {
+  it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
-    expect(text('billing-line')).toEqual(['Next payment$26.75 on January 27, 2027Tax included.', 'People1 person for $20 a month', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month'])
-    expect(text('billing-another-card')[0]).toContain('choose Change payment method, and save.')
+    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'People1 person for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
+    expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
+    expect(page.textContent).not.toMatch(/\bcard\b/i)
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
   })
@@ -181,18 +183,26 @@ describe('the Billing tab', () => {
     await open(active)
     expect(text('billing-line')[0]).toBe('Next paymentOn January 27, 2027')
     expect(one('billing-error')).toBeUndefined()
+    app.unmount()
+    server['GET /payment'] = { amount: 0, taxed: false }
+    await open(active)
+    expect(text('billing-line')[0]).toBe('Next paymentOn January 27, 2027')
+    app.unmount()
+    server['GET /payment'] = { amount: 0, taxed: true }
+    await open(active)
+    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'People1 person for $20 a month + tax'])
   })
 
   it('does not write an amount beside a plan it is not of', async () => {
     let answer
     const real = fetch.getMockImplementation()
-    fetch.mockImplementation((url, init) => (url.endsWith('/payment') && !answer ? new Promise((resolve) => { answer = () => resolve({ ok: true, status: 200, json: async () => ({ amount: 99900 }) }) }) : real(url, init)))
+    fetch.mockImplementation((url, init) => (url.endsWith('/payment') && !answer ? new Promise((resolve) => { answer = () => resolve({ ok: true, status: 200, json: async () => ({ amount: 99900, taxed: false }) }) }) : real(url, init)))
     await open({ ...active, next: planned })
     server['GET '] = active
     await click('billing-take-back')
     answer()
     await settled()
-    expect(text('billing-line')[0]).toContain('$26.75')
+    expect(text('billing-line')[0]).toContain('$25.00 + tax')
   })
 
   it('has a failed payment seen to, and changes nothing until then', async () => {
@@ -201,7 +211,10 @@ describe('the Billing tab', () => {
     expect(text('billing-notice')[0]).toContain('did not go through')
     expect(document.getElementById('billing-extra')).toBeNull()
     expect(one('billing-offer')).toBeUndefined()
-    await click('billing-card')
+    // One button, beside what it is for.
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
+    expect(page.textContent).not.toMatch(/\bcard\b/i)
+    await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
   })
 
@@ -213,6 +226,22 @@ describe('the Billing tab', () => {
     server['POST /refresh'] = says(424)
     await open({ ...active, pendingUntil: at })
     expect(text('billing-notice')[0]).toContain('waits for its payment')
+  })
+
+  it('says once that tax may come on top, before anybody has bought', async () => {
+    await open({ ...none, addsTax: true, offers: [pro, studio] })
+    expect(page.textContent.match(/tax/g)).toHaveLength(1)
+    expect(page.textContent).toContain('All prices + tax where it applies.')
+    app.unmount()
+    await open(none)
+    expect(page.textContent).not.toContain('tax')
+  })
+
+  it.each([[true, 'All prices + tax. '], [false, '']])('goes by what Stripe says of the tax: %j', async (taxed, says) => {
+    server['GET /payment'] = { amount: 2500, taxed }
+    await open({ ...active, addsTax: true })
+    expect(page.textContent).toContain(`${says}You see what it costs before anything changes.`)
+    expect(page.textContent.includes('tax')).toBe(taxed)
   })
 
   it('asks for no amount where nothing is paid next', async () => {
@@ -230,8 +259,9 @@ describe('the Billing tab', () => {
       await type('7')
       server['GET '] = { ...active, extraAgents: 7 }
       await save()
-      expect(text('billing-change')[0]).toContain('you pay $1.55 now, tax included')
-      expect(text('billing-change-confirm')).toEqual(['Change and pay $1.55'])
+      expect(text('billing-change')[0]).toContain('you pay $1.55 + tax now')
+      expect(text('billing-change-confirm')).toEqual(['Change and pay $1.55 + tax'])
+      expect(document.body.textContent).not.toMatch(/1\.69|29\.36/) // no total with the tax
       await click('billing-change-confirm')
       expect(calls('POST /change')).toEqual([['POST /change', { planId: 2, period: 'month', extraAgents: 7, quote }]])
       expect(one('billing-change')).toBeUndefined()
@@ -253,7 +283,7 @@ describe('the Billing tab', () => {
     })
 
     it('plans one for less, and takes it back', async () => {
-      server['POST /quote'] = { ...quote, atOnce: false, due: 0 }
+      server['POST /quote'] = { ...quote, atOnce: false, due: 0, dueTaxed: false }
       await open(active)
       await type('0')
       server['GET '] = { ...active, next: planned }
@@ -327,7 +357,7 @@ describe('the Billing tab', () => {
       await save()
       await click('billing-change-confirm')
       expect(text('billing-change-error')).toEqual(['The price changed meanwhile.'])
-      expect(text('billing-change-confirm')).toEqual(['Change and pay $2'])
+      expect(text('billing-change-confirm')).toEqual(['Change and pay $2.00 + tax'])
     })
 
     it('reads the plan again when it cannot be changed any more', async () => {

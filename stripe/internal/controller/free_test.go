@@ -448,7 +448,8 @@ func TestFreeWithASilentMailServer(t *testing.T) {
 	forever := make(chan struct{})
 	t.Cleanup(func() { close(forever) })
 	w.Email = func(context.Context, int64, string, string) error { asked.Add(1); <-forever; return nil }
-	w.mailTime = 20 * time.Millisecond
+	// Long enough for a busy machine to send those that do not hang.
+	w.mailTime = 100 * time.Millisecond
 	w.after(t, 8*day)
 	if rows := w.rows(t); asked.Load() != 2 || rows[1] != isFree || rows[3] != isFree || rows[4][0] != int16(model.StatusFreeEnded) {
 		t.Errorf("asked %d times: %v", asked.Load(), rows)

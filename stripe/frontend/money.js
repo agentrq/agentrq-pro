@@ -5,6 +5,11 @@
 /** An amount in cents as a person reads it: 2000 is $20, 2050 is $20.50. */
 export const money = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: cents % 100 ? 2 : 0 })
 
+/** What is paid, always with its cents: 2000 is $20.00. */
+const exact = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+/** What is paid, and that tax comes on top where it does: "$20.00 + tax". How much that is, Stripe says. */
+export const pays = (cents, taxed, each = '') => `${exact(cents)}${each && ` ${each}`}${taxed ? ' + tax' : ''}`
+
 /** One thing or many: plural(1, 'person', 'people') is "1 person". */
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 

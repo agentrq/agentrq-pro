@@ -5,6 +5,8 @@
 // Package view is the Stripe add-on's part of the API.
 package view
 
+import "time"
+
 type (
 	// Plan is a plan as an admin reads and writes it. Prices are in cents of
 	// a US dollar, 0 for one that is not offered.
@@ -36,10 +38,15 @@ type (
 
 	// PlansResponse is every plan, how many organizations no admin has decided
 	// on, and how many pay a price that was made in Stripe, of no plan here.
+	// FreeEndsAt is the first date on which Free ends, for FreeEnding of them
+	// or for all.
 	PlansResponse struct {
-		Plans        []Plan `json:"plans"`
-		Undecided    int64  `json:"undecided"`
-		UnknownPrice int64  `json:"unknownPrice"`
+		Plans          []Plan     `json:"plans"`
+		Undecided      int64      `json:"undecided"`
+		UnknownPrice   int64      `json:"unknownPrice"`
+		FreeEndsAt     *time.Time `json:"freeEndsAt,omitempty"`
+		FreeEnding     int64      `json:"freeEnding,omitempty"`
+		FreeEndsForAll bool       `json:"freeEndsForAll,omitempty"`
 	}
 
 	// DecideResponse is the plans after a decision, and how many organizations

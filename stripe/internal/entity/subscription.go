@@ -181,7 +181,7 @@ const (
 	// ErrNoSubscription is an organization with nothing to change.
 	ErrNoSubscription err = "There is no subscription to change. Reload to see the plans."
 	// ErrPayFirst is a change while a payment is open.
-	ErrPayFirst err = "The last payment did not go through. Check the card first, under Card and invoices."
+	ErrPayFirst err = "The last payment did not go through. Pay it first, under Manage subscription."
 	// ErrUnclear is a change that Stripe may have made.
 	ErrUnclear err = "Stripe did not answer in time, and the change may have been made. Look here again in a few minutes before you try again."
 	// ErrNotTaken is a change that Stripe refused.
@@ -189,7 +189,7 @@ const (
 	// ErrChanging is a change while another one is being made.
 	ErrChanging err = "This subscription is still being changed. Look at it again in a few minutes."
 	// ErrEnding is a change of a subscription that was cancelled.
-	ErrEnding err = "The subscription is cancelled. Renew it first, under Card and invoices."
+	ErrEnding err = "The subscription is cancelled. Renew it first, under Manage subscription."
 	// ErrPlanned is a change while another waits.
 	ErrPlanned err = "A change is planned already. Take it back first."
 	// ErrNothingWaits is no change that could be taken back.
@@ -205,7 +205,7 @@ const (
 	// ErrElsewhere is one that may have paid in another Stripe account.
 	ErrElsewhere err = "It is not certain whether a payment that was begun earlier went through. Ask the admin of this server to look at it in Stripe, so that you do not pay twice."
 	// ErrNoCustomer is an organization that never bought anything.
-	ErrNoCustomer err = "There is no card and no invoice yet."
+	ErrNoCustomer err = "There is no subscription to manage yet."
 	// ErrRefused is Stripe refusing the key, or its right to do a thing.
 	ErrRefused err = "Stripe refused the key: it needs write access to Products and Prices. Nothing was saved."
 	// ErrNotSaved is a plan that Stripe gave no clear answer for.

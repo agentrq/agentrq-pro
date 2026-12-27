@@ -1,6 +1,7 @@
 # Stripe: notes for maintainers
 
 > Read before changing the table, a reading or the webhook.
+> The add-on was never released: there is no older page, server or row to care for.
 
 - **No row means that no admin has decided, and is never closed.** Do not write
   rows for organizations that are there already, at a start or anywhere else
@@ -22,7 +23,7 @@
   limits under it, as a smallint, where 0 is no plan's. So a deleted plan's row
   stays, as `PlanDeleted`.
 - **A product's id is ours, stored before Stripe is asked** (`products`), and a
-  price's lookup key is made of it, the period and the amount. That is what
+  price's lookup key is made of it, the period and the amounts. That is what
   makes a save that broke off safe to do again. Do not send an idempotency key
   of ours instead: Stripe forgets it after a day, and until then repeats its
   first answer, also when that was an error.
@@ -37,6 +38,11 @@
 - **A price in the table is never changed**: a new amount is a new row, as who
   bought at the old one is recognized by it. Of two for the same the one offered
   last (`offered_at`) is sold.
+- **A person's price says what an extra agent cost with it** (`AgentAmount`),
+  so another price of the agents makes another price for people too. That is how
+  who subscribed before gets the first extra agent at their old price
+  (`BoughtAt`), however the plan came to them: later, or after a payment. The
+  price in Stripe says it too, in its metadata, as two of them cost the same.
 - **A save asks Stripe for every price of the plan, and compares it** (`fits`):
   a lookup key can be moved to another price in the dashboard, and an archived
   price keeps it. Do not trust the key, or our row, for what is charged.
@@ -75,7 +81,8 @@
   That the person is still an admin is asked last of all: a deleted account's
   row stays until `endGone` was there, so the row alone does not tell.
 - **A plan is sold for what the page showed alone** (`ErrAmount`): the order
-  says for how many people, the price of one and the days of the trial.
+  says for how many people, the price of one, the price of an extra agent, which
+  they keep, and the days of the trial.
 - **Of two pages made in the same second the greater id is the newer one**
   (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
   two servers could each give out a page.
@@ -204,7 +211,17 @@
 - **A new card in the portal's wallet is not charged, although it says
   "Default" there**: the subscription has its own, which a checkout sets. With
   Managed Payments the API may not change it, only the customer, at the plan in
-  the portal. So the page says how (`ANOTHER_CARD`).
+  the portal. Stripe's direct link (`payment_method_update`) does not help: it
+  says "added successfully" and the old one is charged. So the button opens the
+  whole portal. Without Managed Payments the link would work.
+- **Nothing of how somebody pays is kept, logged or shown.**
+  `TestNothingOfThePayerIsKept` looks through every table.
+- **An amount is told without its tax, and that there is one** (`Amount`): the
+  tax may be another one by the day it is paid. Whether there is one is Stripe's
+  to say, of its preview: a subscription keeps its seller when the setting
+  changes, so the setting counts only where Stripe was not asked yet.
+- **`Amount.Total` is compared and never shown**: with a credit, "$0.00 + tax"
+  can be 1 dollar when it is shown and 3 when it is charged.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.

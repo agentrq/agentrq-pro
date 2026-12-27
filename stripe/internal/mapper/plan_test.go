@@ -47,8 +47,9 @@ func TestDecideRequest(t *testing.T) {
 }
 
 func TestPlanRequest(t *testing.T) {
-	seen := PlansToView(entity.Plans{Undecided: 8, UnknownPrice: 3, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
-	if seen.Undecided != 8 || seen.UnknownPrice != 3 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
+	ends := time.Unix(9, 0)
+	seen := PlansToView(entity.Plans{Undecided: 8, UnknownPrice: 3, FreeEnds: entity.FreeEnding{EndsAt: ends, Organizations: 4}, Plans: []entity.PlanInUse{{Plan: big, Organizations: 12}, {Plan: entity.Plan{ID: 1, Kind: entity.PlanGiven, State: entity.PlanOffSale}}}})
+	if seen.Undecided != 8 || seen.UnknownPrice != 3 || !seen.FreeEndsAt.Equal(ends) || seen.FreeEnding != 4 || seen.Plans[0].Organizations != 12 || seen.Plans[0].State != "onSale" || seen.Plans[1].State != "given" {
 		t.Errorf("shown as %+v", seen)
 	}
 	// What was read can be sent back. The path says which plan it is, and the
@@ -97,6 +98,10 @@ func TestProductAndPrice(t *testing.T) {
 	if got := PriceToService(price, "agentrq_1"); got != (service.Price{ProductID: "agentrq_1", Yearly: true, Amount: 4}) {
 		t.Errorf("asked for %+v", got)
 	}
+	price.Item, price.AgentAmount = entity.ItemSeat, 7
+	if row := PriceToModel(price, "acct_1 live", at); row.AgentAmount != 7 || PriceToEntity(row) != price || PriceToService(price, "").AgentAmount != 7 {
+		t.Errorf("with its agents stored as %+v", row)
+	}
 }
 
 func TestPlanToLimit(t *testing.T) {
@@ -123,7 +128,7 @@ func TestRevisionToEntity(t *testing.T) {
 
 func TestDecidedToView(t *testing.T) {
 	got := DecidedToView(entity.Plans{Undecided: 1, UnknownPrice: 2}, 3)
-	if got.Undecided != 1 || got.UnknownPrice != 2 || got.Decided != 3 || len(got.Plans) != 0 {
+	if got.Undecided != 1 || got.UnknownPrice != 2 || got.FreeEndsAt != nil || got.Decided != 3 || len(got.Plans) != 0 {
 		t.Errorf("%+v", got)
 	}
 }

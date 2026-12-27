@@ -7,14 +7,15 @@ package view
 import "time"
 
 // Order is the request for a checkout. Period is "month" or "year". SeatAmount,
-// in cents of a US dollar for a person, and TrialDays are as they were shown:
-// nothing is sold for anything else.
+// in cents of a US dollar for a person, AgentAmount, for an extra agent, and
+// TrialDays are as they were shown: nothing is sold for anything else.
 type Order struct {
-	PlanID     int16  `json:"planId"`
-	Period     string `json:"period"`
-	Seats      int64  `json:"seats"`
-	SeatAmount int64  `json:"seatAmount"`
-	TrialDays  int    `json:"trialDays"`
+	PlanID      int16  `json:"planId"`
+	Period      string `json:"period"`
+	Seats       int64  `json:"seats"`
+	SeatAmount  int64  `json:"seatAmount"`
+	AgentAmount int64  `json:"agentAmount"`
+	TrialDays   int    `json:"trialDays"`
 }
 
 // Page is the address of a page of Stripe's.
@@ -44,11 +45,13 @@ type Billing struct {
 	// there is no other.
 	Changing bool `json:"changing"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here.
-	UnknownPrice bool    `json:"unknownPrice"`
-	SeatAmount   int64   `json:"seatAmount"`
-	AgentAmount  int64   `json:"agentAmount"`
-	Next         *Next   `json:"next,omitempty"`
-	Offers       []Offer `json:"offers"`
+	UnknownPrice bool  `json:"unknownPrice"`
+	SeatAmount   int64 `json:"seatAmount"`
+	AgentAmount  int64 `json:"agentAmount"`
+	// AddsTax is whether tax may come on top of what is bought now.
+	AddsTax bool    `json:"addsTax"`
+	Next    *Next   `json:"next,omitempty"`
+	Offers  []Offer `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }
@@ -101,15 +104,21 @@ type Waiting struct {
 	ExtraAgents  int64     `json:"extraAgents"`
 }
 
-// Quote is what a change costs, with the tax, in cents of a US dollar.
+// Quote is what a change costs, in cents of a US dollar, without the tax, and
+// whether tax comes on top. The totals are with the tax: they come back with the
+// change, which is not made if Stripe charges another one, and are never shown.
 type Quote struct {
-	AtOnce    bool      `json:"atOnce"`
-	Due       int64     `json:"due"`
-	At        time.Time `json:"at"`
-	Recurring int64     `json:"recurring"`
-	From      time.Time `json:"from"`
-	Seats     int64     `json:"seats"`
-	Revision  int64     `json:"revision"`
+	AtOnce         bool      `json:"atOnce"`
+	Due            int64     `json:"due"`
+	DueTaxed       bool      `json:"dueTaxed"`
+	DueTotal       int64     `json:"dueTotal"`
+	At             time.Time `json:"at"`
+	Recurring      int64     `json:"recurring"`
+	RecurringTaxed bool      `json:"recurringTaxed"`
+	RecurringTotal int64     `json:"recurringTotal"`
+	From           time.Time `json:"from"`
+	Seats          int64     `json:"seats"`
+	Revision       int64     `json:"revision"`
 }
 
 // Changed is a change that was made, or that waits for a payment on Stripe's
@@ -118,7 +127,9 @@ type Changed struct {
 	PayURL string `json:"payUrl,omitempty"`
 }
 
-// Payment is what is paid next, with the tax, in cents of a US dollar.
+// Payment is what is paid next, in cents of a US dollar, without the tax, and
+// whether tax comes on top.
 type Payment struct {
 	Amount int64 `json:"amount"`
+	Taxed  bool  `json:"taxed"`
 }

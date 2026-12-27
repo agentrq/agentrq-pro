@@ -88,8 +88,10 @@ type (
 	}
 	Price struct {
 		ID, Key, Product, Interval, Currency, Tax string
-		Amount                                    int64
-		Archived                                  bool
+		// AgentAmount is what it says of the extra agents, in its metadata.
+		AgentAmount string
+		Amount      int64
+		Archived    bool
 	}
 
 	// Stripe is a pretend one.
@@ -406,7 +408,7 @@ func (s *Stripe) post(r *http.Request) (int, []byte) {
 }
 
 func wrong(status int, code string) (int, []byte) {
-	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s"}}`, code, Key)
+	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s","payment_method":%s}}`, code, Key, Payer)
 }
 
 func noCustomer() (int, []byte) {
@@ -440,7 +442,7 @@ func (s *Stripe) pricesByKey(key string) (int, []byte) {
 		if p.Key == key {
 			list = append(list, map[string]any{
 				"object": "price", "id": p.ID, "active": !p.Archived, "product": p.Product, "unit_amount": p.Amount, "currency": p.Currency, "tax_behavior": p.Tax,
-				"billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
+				"metadata": map[string]string{"agentrq_agent_amount": p.AgentAmount}, "billing_scheme": "per_unit", "recurring": map[string]any{"interval": p.Interval, "interval_count": 1, "usage_type": "licensed"},
 			})
 		}
 	}
@@ -526,6 +528,7 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 	p := Price{
 		ID: fmt.Sprintf("price_%d", len(s.prices)+1), Key: r.Form.Get("lookup_key"), Product: r.Form.Get("product"),
 		Interval: r.Form.Get("recurring[interval]"), Currency: r.Form.Get("currency"), Tax: r.Form.Get("tax_behavior"),
+		AgentAmount: r.Form.Get("metadata[agentrq_agent_amount]"),
 	}
 	p.Amount, _ = strconv.ParseInt(r.Form.Get("unit_amount"), 10, 64)
 	holds := slices.IndexFunc(s.prices, func(o Price) bool { return o.Key == p.Key })
@@ -730,7 +733,8 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	} else if form.Get("preview_mode") == "" && sub.Next != nil {
 		due = s.costs(*sub.Next)
 	}
-	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d}`, s.currency, due, max(due-s.credit, 0))
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}]}`,
+		s.currency, due, max(due-s.credit, 0), s.tax)
 }
 
 func (s *Stripe) due(was, is Subscription) int64 {
@@ -860,6 +864,7 @@ func (s Subscription) json() map[string]any {
 		items = []map[string]any{{"object": "subscription_item", "quantity": 1}, item("price_foreign", 9)}
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
+	out["default_payment_method"] = json.RawMessage(Payer)
 	if s.Status == "incomplete" {
 		out["latest_invoice"] = "in_of_" + s.ID
 	}
@@ -877,6 +882,15 @@ func (s Subscription) json() map[string]any {
 	}
 	return out
 }
+
+// Payer is how somebody pays, as Stripe tells it with a subscription, in a
+// webhook or with a refusal. Nothing of it may be kept or shown by the add-on.
+// Its values are such that no time or id can hold one by chance.
+const Payer = `{"id":"pm_payer","object":"payment_method","type":"card","billing_details":{"name":"Zebulon Payer","address":{"postal_code":"ZC-7731"}},` +
+	`"card":{"brand":"brand_of_payer","last4":"last_of_payer","exp_month":11,"exp_year":7731093209347,"fingerprint":"print_of_payer"}}`
+
+// OfPayer is what is told by nothing else than Payer.
+var OfPayer = []string{"pm_payer", "Zebulon", "ZC-7731", "brand_of_payer", "last_of_payer", "7731093209347", "print_of_payer"}
 
 // Event is a webhook about object, as JSON, with its signature.
 func Event(object string, live bool) (body []byte, signature string) {

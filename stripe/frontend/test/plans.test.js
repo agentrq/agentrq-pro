@@ -5,7 +5,7 @@
 /** The admins' plans without their page: a form from a plan and back, and what a change means. */
 
 import { describe, expect, it } from 'vitest'
-import { copyOf, defaultSays, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
+import { copyOf, defaultSays, freeEnds, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
 
 const KINDS = [
   { key: 'agents', label: 'Active agents', least: 0, deletes: false },
@@ -95,11 +95,19 @@ describe('a change', () => {
     expect([freeKeeps(null, [FREE]), freeKeeps({ ...limits, kinds: KINDS.slice(0, 2) }, [FREE])]).toEqual([0, 0])
   })
 
+  it('say when Free ends', () => {
+    const says = (freeEnding, freeEndsAt = '2027-02-10T12:00:00Z') => freeEnds({ freeEndsAt, freeEnding, freeEndsForAll: freeEnding === 3 })
+    expect([says(3), says(2), says(1), says(undefined, null)]).toEqual(['Ends on Feb 10, 2027.', 'Ends on Feb 10, 2027 for 2 organizations.', 'Ends on Feb 10, 2027 for 1 organization.', ''])
+  })
+
   it('says who keeps the old price, once there is a new one', () => {
-    expect(newPrice(PRO, PRO)).toBe('')
-    expect(newPrice({ ...PRO, seatMonth: 1 }, { ...PRO, organizations: 0 })).toBe('')
-    expect(newPrice({ ...PRO, agentYear: 1 }, PRO)).toBe('A new price is for new customers. 2 organizations on this plan keep their price.')
-    expect(newPrice({ ...PRO, seatYear: 1 }, { ...PRO, organizations: 1 })).toBe('A new price is for new customers. 1 organization on this plan keeps its price.')
+    expect(newPrice(PRO, PRO, 'seat')).toBe('')
+    expect(newPrice({ ...PRO, seatMonth: 1 }, { ...PRO, organizations: 0 }, 'seat')).toBe('')
+    // Beside the prices it is about, and not where there was none before.
+    expect([newPrice({ ...PRO, agentMonth: 1 }, PRO, 'seat'), newPrice({ ...PRO, agentYear: 1 }, { ...PRO, agentYear: 0 }, 'agent')]).toEqual(['', ''])
+    expect(newPrice({ ...PRO, agentMonth: 1 }, PRO, 'agent')).toBe('A new price is for new customers. Who subscribed at the old price keeps it.')
+    expect(newPrice({ ...PRO, seatMonth: 1 }, PRO, 'seat')).toBe('A new price is for new customers. 2 organizations on this plan keep their price.')
+    expect(newPrice({ ...PRO, seatYear: 1 }, { ...PRO, organizations: 1 }, 'seat')).toBe('A new price is for new customers. 1 organization on this plan keeps its price.')
   })
 
   it('says it when finished tasks are kept for less time than on Free', () => {
