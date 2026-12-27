@@ -53,14 +53,18 @@ type Plan struct {
 	SeatMonth, SeatYear, AgentMonth, AgentYear int64
 }
 
-// FirstPlans are the plans a server starts with. Pro waits for an admin to
-// put it on sale. From then on the plans are what the admins make of them.
-func FirstPlans() []Plan {
-	return []Plan{
-		{ID: PlanFree, Name: "Free", Kind: PlanGiven, State: PlanOffSale, Position: 1},
-		{
-			ID: PlanPro, Name: "Pro", Kind: PlanSold, State: PlanDraft, Position: 2, TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500,
-			SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000,
-		},
-	}
+// Item is what a price is paid for.
+type Item uint8
+
+const (
+	ItemSeat Item = iota + 1
+	ItemAgent
+)
+
+// Price is a price that was made in Stripe for a plan.
+type Price struct {
+	// ID is Stripe's.
+	ID     string
+	PlanID int16
+	Item   Item
 }

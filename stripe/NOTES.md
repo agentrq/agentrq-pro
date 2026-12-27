@@ -31,6 +31,10 @@
   of the key. `noAnswer` says what may be said.
 - **The row of an organization that is gone stays while it has a customer**:
   Stripe charges on until the subscription is cancelled there.
+- **What is decided is decided in `internal/controller`**: which subscription
+  counts (`reading.go`), who gets which row (`organization.go`), when a plan is
+  made (`plan.go`). The repository is storage with small steps, the service
+  only asks Stripe, and the mapper only maps.
 - **The library's own types stay in `internal/service`** (the lint checks it).
 - **`handler.Public` is not on the server yet**: AgentRQ has no public routes
   for an add-on so far.

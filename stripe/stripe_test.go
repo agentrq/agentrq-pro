@@ -116,9 +116,23 @@ func TestWhoHasARow(t *testing.T) {
 			comes(t, s, dan, "Dan")
 			wants(s, map[int64]model.Status{ada: 0, eve: model.StatusNone, dan: 0})
 		})
+		// Their row goes with them, also while the add-on is off.
+		t.Run("deleted", func(t *testing.T) {
+			s := start(t, config, false, "")
+			if status, body := s.Call(eve, "DELETE", "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != 204 {
+				t.Fatalf("%d %s", status, body)
+			}
+			// The server deletes the rest behind its answer.
+			for i, n := 0, int64(1); n > 0; i++ {
+				if must(t, s.DB().Table("addon_stripe_subscriptions").Count(&n).Error); i > 500 {
+					t.Fatalf("%d rows are left", n)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
 		t.Run("on again", func(t *testing.T) {
 			s := start(t, config, true, stripetest.Key)
-			wants(s, map[int64]model.Status{ada: 0, eve: model.StatusNone, dan: 0})
+			wants(s, map[int64]model.Status{ada: 0, eve: 0, dan: 0})
 		})
 	})
 }

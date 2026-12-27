@@ -46,6 +46,8 @@ type broken struct {
 	// overtaken is how many readings another one was saved before.
 	overtaken int
 	claimed   bool
+	// creates counts the calls of Create, whose first never fails.
+	creates int
 }
 
 func (b *broken) fail(call string) error {
@@ -55,39 +57,68 @@ func (b *broken) fail(call string) error {
 	return nil
 }
 
-func (b *broken) FirstPlans(ctx context.Context, plans []model.Plan) error {
-	if err := b.fail("FirstPlans"); err != nil {
-		return err
-	}
-	return b.Repository.FirstPlans(ctx, plans)
+func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
+	return b.Repository.Transaction(ctx, func(r repository.Repository) error {
+		in := *b
+		in.Repository = r
+		return steps(&in)
+	})
 }
 
-func (b *broken) Prices(ctx context.Context, ids []string) ([]model.Price, error) {
-	if err := b.fail("Prices"); err != nil {
+func (b *broken) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
+	if b.fails == "CreatePlan "+p.Name {
+		return false, down
+	}
+	return b.Repository.CreatePlan(ctx, p)
+}
+
+func (b *broken) ListPrices(ctx context.Context, ids []string) ([]model.Price, error) {
+	if err := b.fail("ListPrices"); err != nil {
 		return nil, err
 	}
-	return b.Repository.Prices(ctx, ids)
+	return b.Repository.ListPrices(ctx, ids)
 }
 
-func (b *broken) Undecided(ctx context.Context) (int64, error) {
-	if err := b.fail("Undecided"); err != nil {
+func (b *broken) CountOrganizationsWithoutRow(ctx context.Context) (int64, error) {
+	if err := b.fail("CountOrganizationsWithoutRow"); err != nil {
 		return 0, err
 	}
-	return b.Repository.Undecided(ctx)
+	return b.Repository.CountOrganizationsWithoutRow(ctx)
 }
 
-func (b *broken) ByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
-	if err := b.fail("ByOrganization"); err != nil {
-		return model.Subscription{}, err
+func (b *broken) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error) {
+	if err := b.fail("ListOrganizationsWithoutRow"); err != nil {
+		return nil, err
 	}
-	return b.Repository.ByOrganization(ctx, id)
+	return b.Repository.ListOrganizationsWithoutRow(ctx, after, most)
 }
 
-func (b *broken) ByCustomer(ctx context.Context, id string) (model.Subscription, error) {
-	if err := b.fail("ByCustomer"); err != nil {
+func (b *broken) ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error) {
+	if err := b.fail("ListWithoutOrganization"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListWithoutOrganization(ctx)
+}
+
+func (b *broken) Create(ctx context.Context, rows []model.Subscription) (int, error) {
+	if b.creates++; b.fail("Create") != nil && b.creates > 1 {
+		return 0, down
+	}
+	return b.Repository.Create(ctx, rows)
+}
+
+func (b *broken) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	if err := b.fail("GetByOrganization"); err != nil {
 		return model.Subscription{}, err
 	}
-	return b.Repository.ByCustomer(ctx, id)
+	return b.Repository.GetByOrganization(ctx, id)
+}
+
+func (b *broken) GetByCustomer(ctx context.Context, id string) (model.Subscription, error) {
+	if err := b.fail("GetByCustomer"); err != nil {
+		return model.Subscription{}, err
+	}
+	return b.Repository.GetByCustomer(ctx, id)
 }
 
 func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
@@ -101,18 +132,18 @@ func (b *broken) SaveReading(ctx context.Context, s model.Subscription) (bool, e
 	return b.Repository.SaveReading(ctx, s)
 }
 
-func (b *broken) Due(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
-	if err := b.fail("Due"); err != nil {
+func (b *broken) ListDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
+	if err := b.fail("ListDue"); err != nil {
 		return nil, err
 	}
-	return b.Repository.Due(ctx, now, most)
+	return b.Repository.ListDue(ctx, now, most)
 }
 
-func (b *broken) Claim(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
-	if err := b.fail("Claim"); err != nil {
+func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
+	if err := b.fail("SaveNextSync"); err != nil {
 		return false, err
 	}
-	mine, err := b.Repository.Claim(ctx, s, next)
+	mine, err := b.Repository.SaveNextSync(ctx, s, next)
 	return mine && !b.claimed, err
 }
 
@@ -216,7 +247,7 @@ func TestWebhook(t *testing.T) {
 	if err := w.webhook(t, "cus_1"); !errors.Is(err, entity.ErrNoAnswer) || w.status(t, 1) != entity.StatusEnded {
 		t.Errorf("no answer: %v, now %d", err, w.status(t, 1))
 	}
-	w.repo.fails = "ByCustomer"
+	w.repo.fails = "GetByCustomer"
 	if err := w.webhook(t, "cus_1"); !errors.Is(err, down) {
 		t.Errorf("no database: %v", err)
 	}
@@ -257,6 +288,10 @@ func TestRefresh(t *testing.T) {
 	if s, err := w.Refresh(ctx, 1); !errors.Is(err, entity.ErrNoAnswer) || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
 		t.Errorf("a customer Stripe does not know: %+v, %v", s, err)
 	}
+	w.stripe.Hold("cus_1", sub("a status of tomorrow"))
+	if s, err := w.Refresh(ctx, 1); !errors.Is(err, entity.ErrNoAnswer) || s.Status != entity.StatusActive || w.status(t, 1) != entity.StatusActive {
+		t.Errorf("a status of tomorrow: %+v, %v", s, err)
+	}
 	// So does a subscription at another's price. It is marked until it is
 	// clear again, and Stripe need not send its webhook again.
 	foreign := sub("canceled")
@@ -269,7 +304,7 @@ func TestRefresh(t *testing.T) {
 	if s, err := w.Refresh(ctx, 1); err != nil || s.UnknownPrice || s.PlanID != entity.PlanPro || s.Seats != 1 {
 		t.Errorf("clear again: %+v, %v", s, err)
 	}
-	for _, call := range []string{"ByOrganization", "Prices", "SaveReading"} {
+	for _, call := range []string{"GetByOrganization", "ListPrices", "SaveReading"} {
 		w.repo.fails = call
 		if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) {
 			t.Errorf("%s: %v", call, err)
@@ -313,7 +348,7 @@ func TestReadDue(t *testing.T) {
 		t.Errorf("Stripe away: %v, asked %d times", err, w.stripe.Asked()-asked)
 	}
 	w.stripe.Fail(0)
-	for _, call := range []string{"Due", "Claim"} {
+	for _, call := range []string{"ListDue", "SaveNextSync"} {
 		due()
 		w.repo.fails = call
 		if err := w.readDue(ctx); !errors.Is(err, down) {
@@ -340,7 +375,7 @@ func TestReadDue(t *testing.T) {
 // A start says how many no admin has decided on, or that it cannot tell, and
 // reads what is due.
 func TestStart(t *testing.T) {
-	for _, fails := range []string{"", "Undecided"} {
+	for _, fails := range []string{"", "CountOrganizationsWithoutRow"} {
 		w := start(t)
 		w.repo.fails = fails
 		must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (1, ?, ?, 'Personal', 1)", now, now).Error)
@@ -367,7 +402,7 @@ func TestStart(t *testing.T) {
 // Without its plans the add-on does not start.
 func TestStartWithoutPlans(t *testing.T) {
 	w := start(t)
-	w.repo.fails = "FirstPlans"
+	w.repo.fails = "CreatePlan Free"
 	if err := w.Start(ctx); !errors.Is(err, down) {
 		t.Errorf("started: %v", err)
 	}
@@ -376,7 +411,7 @@ func TestStartWithoutPlans(t *testing.T) {
 // The round is done again and again.
 func TestRun(t *testing.T) {
 	w := start(t)
-	w.repo.fails = "Due"
+	w.repo.fails = "ListDue"
 	w.Every = time.Millisecond
 	running, stop := context.WithCancel(ctx)
 	var rounds atomic.Int32

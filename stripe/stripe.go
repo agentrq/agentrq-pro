@@ -12,6 +12,8 @@ import (
 	"os"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
@@ -38,7 +40,7 @@ var AddOn = addon.AddOn{
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Price{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountDeleted: repository.AccountDeleted},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
 	Build:      build,
 	License:    "PolyForm Noncommercial License 1.0.0",
 	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
@@ -87,6 +89,18 @@ func build(h addon.Host) (addon.Parts, error) {
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
-	authn.OnNewOrganization(repository.Made)
+	authn.OnNewOrganization(organizationMade)
 	return addon.Parts{Start: c.Start, Stop: c.Stop}, nil
+}
+
+// The server calls these in a transaction of its own.
+
+func organizationMade(tx *gorm.DB, id int64) error {
+	ctx, r := repository.In(tx)
+	return controller.OrganizationMade(ctx, r, id, time.Now())
+}
+
+func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+	ctx, r := repository.In(tx)
+	return controller.AccountDeleted(ctx, r)
 }

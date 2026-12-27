@@ -84,17 +84,10 @@ func WebhookToEntity(body []byte, signature string) entity.Webhook {
 	return entity.Webhook{Body: body, Signature: signature}
 }
 
-// PriceIDs are the prices that a is paid at.
-func PriceIDs(a service.Subscription) []string {
-	out := make([]string, len(a.Items))
-	for i, item := range a.Items {
-		out[i] = item.PriceID
-	}
-	return out
-}
-
-// answered are the statuses of a subscription in Stripe that began.
-var answered = map[service.Status]entity.Status{
+// bought are the statuses of a subscription in Stripe; any other is
+// StatusUnknown.
+var bought = map[service.Status]entity.Status{
+	service.StatusNotBegun: entity.StatusNone,
 	service.StatusTrialing: entity.StatusTrial,
 	service.StatusActive:   entity.StatusActive,
 	service.StatusPastDue:  entity.StatusPastDue,
@@ -102,41 +95,37 @@ var answered = map[service.Status]entity.Status{
 	service.StatusEnded:    entity.StatusEnded,
 }
 
-// AnswerToEntity is s after Stripe's answer a at the time at, prices being
-// those of a that were made here. A customer who never had a subscription that
-// began stays what they are, and so does one whose subscription is not wholly
-// at the prices of one plan: there is no guess what they have.
-func AnswerToEntity(s entity.Subscription, a service.Subscription, prices []model.Price, at time.Time) entity.Subscription {
-	s.SyncedAt, s.TrialUsed, s.UnknownPrice = at, s.TrialUsed || a.TrialUsed, false
-	status, began := answered[a.Status]
-	if !began {
-		return s
+// BoughtToEntity are a customer's subscriptions, as Stripe has them.
+func BoughtToEntity(subs []service.Subscription) []entity.Bought {
+	out := make([]entity.Bought, len(subs))
+	for i, s := range subs {
+		out[i] = entity.Bought{ID: s.ID, Status: bought[s.Status], Items: make([]entity.Paid, len(s.Items)), Trial: s.Trial, EndedAt: s.EndedAt}
+		for j, item := range s.Items {
+			out[i].Items[j] = entity.Paid{PriceID: item.PriceID, Quantity: item.Quantity}
+		}
 	}
-	known := make(map[string]model.Price, len(prices))
+	return out
+}
+
+var items = map[model.Item]entity.Item{model.ItemSeat: entity.ItemSeat, model.ItemAgent: entity.ItemAgent}
+
+// PricesToEntity are stored prices, by Stripe's id.
+func PricesToEntity(prices []model.Price) map[string]entity.Price {
+	out := make(map[string]entity.Price, len(prices))
 	for _, p := range prices {
-		known[p.ID] = p
+		out[p.ID] = entity.Price{ID: p.ID, PlanID: p.PlanID, Item: items[p.Item]}
 	}
-	is := s
-	is.SubscriptionID, is.Status, is.EndedAt = a.ID, status, a.EndedAt
-	is.PlanID, is.PriceID, is.Seats, is.ExtraAgents = entity.PlanNone, "", 0, 0
-	for _, item := range a.Items {
-		p, ok := known[item.PriceID]
-		if !ok || is.PlanID != entity.PlanNone && is.PlanID != p.PlanID {
-			s.UnknownPrice = true
-			return s
-		}
-		is.PlanID = p.PlanID
-		if p.Item == model.ItemSeat {
-			is.PriceID, is.Seats = p.ID, is.Seats+item.Quantity
-		} else {
-			is.ExtraAgents += item.Quantity
-		}
+	return out
+}
+
+// NewToModel are new rows for the organizations ids, which stand at status
+// with plan, made at the time at.
+func NewToModel(ids []int64, status entity.Status, plan int16, at time.Time) []model.Subscription {
+	out := make([]model.Subscription, len(ids))
+	for i, id := range ids {
+		out[i] = model.Subscription{OrganizationID: id, CreatedAt: at, UpdatedAt: at, Status: StatusToModel(status), PlanID: plan}
 	}
-	if is.Seats < 1 {
-		s.UnknownPrice = true
-		return s
-	}
-	return is
+	return out
 }
 
 var (
@@ -144,15 +133,11 @@ var (
 	planStates = map[entity.PlanState]model.PlanState{entity.PlanDraft: model.PlanDraft, entity.PlanOnSale: model.PlanOnSale, entity.PlanOffSale: model.PlanOffSale}
 )
 
-// PlansToModel are new plans, made at the time at.
-func PlansToModel(plans []entity.Plan, at time.Time) []model.Plan {
-	out := make([]model.Plan, len(plans))
-	for i, p := range plans {
-		out[i] = model.Plan{
-			ID: p.ID, CreatedAt: at, UpdatedAt: at, Name: p.Name, Description: p.Description, Kind: planKinds[p.Kind], State: planStates[p.State],
-			Position: p.Position, TrialDays: p.TrialDays, AgentsIncluded: p.AgentsIncluded, AgentsMost: p.AgentsMost,
-			SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear,
-		}
+// PlanToModel is a new plan, made at the time at.
+func PlanToModel(p entity.Plan, at time.Time) model.Plan {
+	return model.Plan{
+		ID: p.ID, CreatedAt: at, UpdatedAt: at, Name: p.Name, Description: p.Description, Kind: planKinds[p.Kind], State: planStates[p.State],
+		Position: p.Position, TrialDays: p.TrialDays, AgentsIncluded: p.AgentsIncluded, AgentsMost: p.AgentsMost,
+		SeatMonth: p.SeatMonth, SeatYear: p.SeatYear, AgentMonth: p.AgentMonth, AgentYear: p.AgentYear,
 	}
-	return out
 }

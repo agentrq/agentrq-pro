@@ -20,8 +20,8 @@ func TestStatuses(t *testing.T) {
 			t.Errorf("status %d is stored as %d and read as %d", s, m, StatusToEntity(m))
 		}
 	}
-	// One of a later release closes nobody.
-	if s := StatusToEntity(99); s != entity.StatusUnknown || s.Closed() {
+	// One of a later release is unknown.
+	if s := StatusToEntity(99); s != entity.StatusUnknown {
 		t.Errorf("a later release's: %d", s)
 	}
 }
@@ -53,66 +53,43 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
-func TestAnswer(t *testing.T) {
-	at, ended := time.Unix(9, 0), time.Unix(5, 0)
-	prices := []model.Price{{ID: "seat", PlanID: 2, Item: model.ItemSeat}, {ID: "agent", PlanID: 2, Item: model.ItemAgent}, {ID: "other", PlanID: 3, Item: model.ItemAgent}}
-	items := []service.Item{{PriceID: "agent", Quantity: 1}, {PriceID: "seat", Quantity: 2}}
-	free := entity.Subscription{OrganizationID: 1, CustomerID: "cus_1", Status: entity.StatusFree, PlanID: entity.PlanFree}
-	for answer, want := range map[service.Status]entity.Status{
-		service.StatusTrialing: entity.StatusTrial, service.StatusActive: entity.StatusActive,
-		service.StatusPastDue: entity.StatusPastDue, service.StatusUnpaid: entity.StatusUnpaid,
+func TestBought(t *testing.T) {
+	ended := time.Unix(5, 0)
+	for from, want := range map[service.Status]entity.Status{
+		service.StatusOther: entity.StatusUnknown, service.StatusNotBegun: entity.StatusNone, service.StatusTrialing: entity.StatusTrial,
+		service.StatusActive: entity.StatusActive, service.StatusPastDue: entity.StatusPastDue, service.StatusUnpaid: entity.StatusUnpaid,
+		service.StatusEnded: entity.StatusEnded, 99: entity.StatusUnknown,
 	} {
-		got := AnswerToEntity(free, service.Subscription{ID: "sub_1", Status: answer, Items: items, TrialUsed: true}, prices, at)
-		if got != (entity.Subscription{
-			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: want, PlanID: 2, PriceID: "seat", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
-		}) {
-			t.Errorf("%d: %+v", answer, got)
+		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended}})
+		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended}}) {
+			t.Errorf("%d: %+v", from, got)
 		}
-	}
-	nothing := free
-	nothing.SyncedAt = at
-	marked := free
-	marked.UnknownPrice = true
-	if got := AnswerToEntity(marked, service.Subscription{}, nil, at); got != nothing {
-		t.Errorf("nothing bought: %+v", got)
-	}
-	// There is no guess what is at another's price, of two plans, or nobody's.
-	nothing.UnknownPrice = true
-	for name, items := range map[string][]service.Item{
-		"a price of another's": {{PriceID: "seat", Quantity: 1}, {PriceID: "else", Quantity: 1}},
-		"two plans":            {{PriceID: "seat", Quantity: 1}, {PriceID: "other", Quantity: 1}},
-		"for nobody":           {{PriceID: "seat"}, {PriceID: "agent", Quantity: 1}},
-		"no items":             nil,
-	} {
-		if got := AnswerToEntity(free, service.Subscription{ID: "sub_1", Status: service.StatusEnded, EndedAt: ended, Items: items}, prices, at); got != nothing {
-			t.Errorf("%s: %+v", name, got)
-		}
-	}
-	over := AnswerToEntity(free, service.Subscription{ID: "sub_1", Status: service.StatusEnded, EndedAt: ended, Items: items}, prices, at)
-	if over.Status != entity.StatusEnded || over.EndedAt != ended || over.TrialUsed || over.PlanID != 2 {
-		t.Errorf("ended: %+v", over)
-	}
-	// Subscribing again takes the end back, and the trial stays used.
-	over.TrialUsed = true
-	if again := AnswerToEntity(over, service.Subscription{ID: "sub_2", Status: service.StatusActive, Items: items}, prices, at); !again.EndedAt.IsZero() || !again.TrialUsed || again.SubscriptionID != "sub_2" {
-		t.Errorf("again: %+v", again)
-	}
-	if got := PriceIDs(service.Subscription{Items: items}); !reflect.DeepEqual(got, []string{"agent", "seat"}) {
-		t.Errorf("prices %v", got)
 	}
 }
 
-func TestPlans(t *testing.T) {
-	at := time.Unix(9, 0)
-	got := PlansToModel([]entity.Plan{
-		{ID: 5, Name: "Big", Description: "For many", Kind: entity.PlanSold, State: entity.PlanOnSale, Position: 3, TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4},
-		{ID: 6, Kind: entity.PlanGiven, State: entity.PlanOffSale}, {ID: 7, Kind: entity.PlanSold, State: entity.PlanDraft},
-	}, at)
-	want := []model.Plan{
-		{ID: 5, CreatedAt: at, UpdatedAt: at, Name: "Big", Description: "For many", Kind: model.PlanSold, State: model.PlanOnSale, Position: 3, TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4},
-		{ID: 6, CreatedAt: at, UpdatedAt: at, Kind: model.PlanGiven, State: model.PlanOffSale}, {ID: 7, CreatedAt: at, UpdatedAt: at, Kind: model.PlanSold, State: model.PlanDraft},
+func TestPrices(t *testing.T) {
+	got := PricesToEntity([]model.Price{{ID: "a", PlanID: 2, Item: model.ItemSeat}, {ID: "b", PlanID: 3, Item: model.ItemAgent}})
+	if !reflect.DeepEqual(got, map[string]entity.Price{"a": {ID: "a", PlanID: 2, Item: entity.ItemSeat}, "b": {ID: "b", PlanID: 3, Item: entity.ItemAgent}}) {
+		t.Errorf("%+v", got)
 	}
-	if !reflect.DeepEqual(got, want) {
+}
+
+func TestNew(t *testing.T) {
+	at := time.Unix(9, 0)
+	got := NewToModel([]int64{4, 5}, entity.StatusFree, 1, at)
+	if !reflect.DeepEqual(got, []model.Subscription{
+		{OrganizationID: 4, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1}, {OrganizationID: 5, CreatedAt: at, UpdatedAt: at, Status: model.StatusFree, PlanID: 1},
+	}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestPlan(t *testing.T) {
+	at := time.Unix(9, 0)
+	got := PlanToModel(entity.Plan{ID: 5, Name: "Big", Description: "For many", Kind: entity.PlanSold, State: entity.PlanOnSale, Position: 3, TrialDays: 7,
+		AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4}, at)
+	if got != (model.Plan{ID: 5, CreatedAt: at, UpdatedAt: at, Name: "Big", Description: "For many", Kind: model.PlanSold, State: model.PlanOnSale, Position: 3,
+		TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 1, SeatYear: 2, AgentMonth: 3, AgentYear: 4}) {
 		t.Errorf("%+v", got)
 	}
 }

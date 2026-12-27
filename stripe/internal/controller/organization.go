@@ -1,0 +1,77 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package controller
+
+import (
+	"context"
+	"time"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+)
+
+// page is how many rows are worked on at once.
+const page = 100
+
+// OrganizationMade is an organization made just now, while the add-on is on,
+// in r's transaction: it has no plan until it subscribes.
+func OrganizationMade(ctx context.Context, r repository.Repository, id int64, now time.Time) error {
+	_, err := r.Create(ctx, mapper.NewToModel([]int64{id}, entity.StatusNone, entity.PlanNone, now))
+	return err
+}
+
+// AccountDeleted is an account deleted just now, with its organization, in r's
+// transaction, whether the add-on is on or not. What is known of an
+// organization that is gone goes too, but for one with a customer: their
+// subscription has to be cancelled first, or Stripe goes on charging.
+func AccountDeleted(ctx context.Context, r repository.Repository) error {
+	rows, err := r.ListWithoutOrganization(ctx)
+	if err != nil {
+		return err
+	}
+	var gone []int64
+	for _, row := range rows {
+		if s := mapper.SubscriptionToEntity(row); s.CustomerID == "" {
+			gone = append(gone, s.OrganizationID)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	return r.Delete(ctx, gone)
+}
+
+// Undecided counts the organizations with no row. Only an admin's answer gives
+// them one.
+func (c *controller) Undecided(ctx context.Context) (int64, error) {
+	return c.Repository.CountOrganizationsWithoutRow(ctx)
+}
+
+func (c *controller) Decide(ctx context.Context, isFree bool) (int, error) {
+	status, plan := entity.StatusNone, entity.PlanNone
+	if isFree {
+		status, plan = entity.StatusFree, entity.PlanFree
+	}
+	decided := 0
+	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		for last := int64(0); ; {
+			ids, err := r.ListOrganizationsWithoutRow(ctx, last, page)
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			// Another admin's answer that came first stands.
+			n, err := r.Create(ctx, mapper.NewToModel(ids, status, plan, c.Now()))
+			if err != nil {
+				return err
+			}
+			decided, last = decided+n, ids[len(ids)-1]
+		}
+	})
+	if err != nil {
+		return 0, err
+	}
+	return decided, nil
+}

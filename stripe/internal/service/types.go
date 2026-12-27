@@ -10,8 +10,10 @@ import "time"
 type Status uint8
 
 const (
-	// StatusNothing is a customer who never had a subscription that began.
-	StatusNothing Status = iota
+	// StatusOther is one that this release does not know.
+	StatusOther Status = iota
+	// StatusNotBegun is one whose first payment never came.
+	StatusNotBegun
 	StatusTrialing
 	StatusActive
 	StatusPastDue
@@ -20,15 +22,15 @@ const (
 	StatusEnded
 )
 
-// Subscription is the one of a customer's subscriptions that counts.
+// Subscription is one of a customer's.
 type Subscription struct {
 	ID     string
 	Status Status
 	// Items are what is paid for.
 	Items []Item
-	// TrialUsed is whether any of the customer's began with a trial.
-	TrialUsed bool
-	// EndedAt is when it ended; zero for one that has not.
+	// Trial is whether it began with one.
+	Trial bool
+	// EndedAt is when it ended; zero where Stripe names no time.
 	EndedAt time.Time
 }
 

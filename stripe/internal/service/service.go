@@ -40,10 +40,9 @@ type (
 
 	// Service asks Stripe.
 	Service interface {
-		// Subscription is the subscription of the customer that counts: one
-		// that runs before one that ended, and the newest of those.
-		// ErrNoAnswer when Stripe did not say so clearly.
-		Subscription(ctx context.Context, customerID string) (Subscription, error)
+		// Subscriptions are the customer's, the newest first, also those that
+		// ended. ErrNoAnswer when Stripe did not say.
+		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
 		// Customer is whose event a webhook tells of, once its signature is
 		// checked; "" for one that is about no customer. ErrForged for one
 		// that Stripe did not sign, or that is not of this key's mode.
@@ -94,71 +93,40 @@ func New(p Params) (Service, error) {
 	}, nil
 }
 
-func (s *service) Subscription(ctx context.Context, customerID string) (Subscription, error) {
+func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subscription, error) {
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
 	params.Limit = stripe.Int64(most)
-	var best *stripe.Subscription
-	trial, read := false, 0
+	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if err != nil {
-			return Subscription{}, noAnswer(err)
+			return nil, noAnswer(err)
 		}
 		if sub.Livemode != s.live {
-			return Subscription{}, fmt.Errorf("%w: a subscription of the other mode", ErrNoAnswer)
+			return nil, fmt.Errorf("%w: a subscription of the other mode", ErrNoAnswer)
 		}
-		if sub.TrialStart > 0 {
-			trial = true
-		}
-		// The newest comes first, so the first of the best rank stays.
-		if best == nil || rank(sub.Status) > rank(best.Status) {
-			best = sub
-		}
-		if read++; read == most {
+		if out = append(out, subscription(sub)); len(out) == most {
 			break
 		}
 	}
-	if best == nil {
-		return Subscription{}, nil
-	}
-	return subscription(best, trial)
+	return out, nil
 }
 
-// rank orders a customer's subscriptions by what they say: one that runs,
-// then one that ended, then one whose first payment never came.
-func rank(s stripe.SubscriptionStatus) int {
-	switch s {
-	case stripe.SubscriptionStatusIncomplete, stripe.SubscriptionStatusIncompleteExpired:
-		return 0
-	case stripe.SubscriptionStatusCanceled:
-		return 1
-	case stripe.SubscriptionStatusUnpaid, stripe.SubscriptionStatusPaused:
-		return 2
-	}
-	// One that this release does not know too: it is no clear answer.
-	return 3
+// statuses are Stripe's that this release knows.
+var statuses = map[stripe.SubscriptionStatus]Status{
+	stripe.SubscriptionStatusIncomplete:        StatusNotBegun,
+	stripe.SubscriptionStatusIncompleteExpired: StatusNotBegun,
+	stripe.SubscriptionStatusTrialing:          StatusTrialing,
+	stripe.SubscriptionStatusActive:            StatusActive,
+	stripe.SubscriptionStatusPastDue:           StatusPastDue,
+	stripe.SubscriptionStatusUnpaid:            StatusUnpaid,
+	stripe.SubscriptionStatusPaused:            StatusUnpaid,
+	stripe.SubscriptionStatusCanceled:          StatusEnded,
 }
 
-// subscription is what sub says, and ErrNoAnswer when that is not clear.
-func subscription(sub *stripe.Subscription, trial bool) (Subscription, error) {
-	out := Subscription{ID: sub.ID, TrialUsed: trial}
-	switch sub.Status {
-	case stripe.SubscriptionStatusIncomplete, stripe.SubscriptionStatusIncompleteExpired:
-		return Subscription{TrialUsed: trial}, nil
-	case stripe.SubscriptionStatusTrialing:
-		out.Status = StatusTrialing
-	case stripe.SubscriptionStatusActive:
-		out.Status = StatusActive
-	case stripe.SubscriptionStatusPastDue:
-		out.Status = StatusPastDue
-	case stripe.SubscriptionStatusUnpaid, stripe.SubscriptionStatusPaused:
-		out.Status = StatusUnpaid
-	case stripe.SubscriptionStatusCanceled:
-		if sub.EndedAt <= 0 {
-			return Subscription{}, fmt.Errorf("%w: a subscription ended at no time", ErrNoAnswer)
-		}
-		out.Status, out.EndedAt = StatusEnded, time.Unix(sub.EndedAt, 0).UTC()
-	default:
-		return Subscription{}, fmt.Errorf("%w: a subscription with the status %q", ErrNoAnswer, sub.Status)
+func subscription(sub *stripe.Subscription) Subscription {
+	out := Subscription{ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0}
+	if sub.EndedAt > 0 {
+		out.EndedAt = time.Unix(sub.EndedAt, 0).UTC()
 	}
 	if sub.Items != nil {
 		for _, item := range sub.Items.Data {
@@ -169,7 +137,7 @@ func subscription(sub *stripe.Subscription, trial bool) (Subscription, error) {
 			out.Items = append(out.Items, paid)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // noAnswer is ErrNoAnswer with what may be said of why.

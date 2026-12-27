@@ -60,60 +60,43 @@ func paid(seats, agents int64) []Item {
 	return []Item{{PriceID: stripetest.SeatPrice, Quantity: seats}, {PriceID: stripetest.AgentPrice, Quantity: agents}}
 }
 
-func TestSubscription(t *testing.T) {
-	type sub = stripetest.Subscription
+// They come as Stripe has them, the newest first; which one counts is not
+// decided here.
+func TestSubscriptions(t *testing.T) {
+	pretended, s := pretend(t)
 	ended := time.Unix(1700000000, 0).UTC()
-	for name, tc := range map[string]struct {
-		held []sub
-		want Subscription
-		err  bool
-	}{
-		"nothing bought":            {nil, Subscription{}, false},
-		"a trial":                   {[]sub{{ID: "a", Status: "trialing", Seats: 1, Trial: true}}, Subscription{ID: "a", Status: StatusTrialing, Items: paid(1, 0), TrialUsed: true}, false},
-		"paid, with agents":         {[]sub{{ID: "a", Status: "active", Seats: 3, Agents: 5}}, Subscription{ID: "a", Status: StatusActive, Items: paid(3, 5)}, false},
-		"a payment is tried again":  {[]sub{{ID: "a", Status: "past_due", Seats: 1}}, Subscription{ID: "a", Status: StatusPastDue, Items: paid(1, 0)}, false},
-		"no longer collected":       {[]sub{{ID: "a", Status: "unpaid", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
-		"paused":                    {[]sub{{ID: "a", Status: "paused", Seats: 1}}, Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
-		"ended":                     {[]sub{{ID: "a", Status: "canceled", Seats: 1, Ended: ended.Unix()}}, Subscription{ID: "a", Status: StatusEnded, Items: paid(1, 0), EndedAt: ended}, false},
-		"ended at no time":          {[]sub{{ID: "a", Status: "canceled", Seats: 1}}, Subscription{}, true},
-		"the first payment open":    {[]sub{{ID: "a", Status: "incomplete", Seats: 1}}, Subscription{}, false},
-		"the first payment expired": {[]sub{{ID: "a", Status: "incomplete_expired", Seats: 1, Trial: true}}, Subscription{TrialUsed: true}, false},
-		"a status of tomorrow":      {[]sub{{ID: "a", Status: "resting", Seats: 1}}, Subscription{}, true},
-		"tomorrow's, and one ended": {[]sub{{ID: "b", Status: "canceled", Seats: 1, Ended: 5}, {ID: "a", Status: "resting", Seats: 1}}, Subscription{}, true},
-		"at prices of others":       {[]sub{{ID: "a", Status: "active", Foreign: true}}, Subscription{ID: "a", Status: StatusActive, Items: []Item{{Quantity: 1}, {PriceID: "price_foreign", Quantity: 9}}}, false},
-		"a live one":                {[]sub{{ID: "a", Status: "active", Seats: 1, Live: true}}, Subscription{}, true},
-		"one that runs beside a newer one that ended": {
-			[]sub{{ID: "c", Status: "incomplete", Seats: 9}, {ID: "b", Status: "canceled", Seats: 2, Ended: 5}, {ID: "a", Status: "active", Seats: 1, Trial: true}},
-			Subscription{ID: "a", Status: StatusActive, Items: paid(1, 0), TrialUsed: true}, false},
-		"an unpaid one beside a newer one that ended": {
-			[]sub{{ID: "b", Status: "canceled", Seats: 1, Ended: 5}, {ID: "a", Status: "unpaid", Seats: 1}},
-			Subscription{ID: "a", Status: StatusUnpaid, Items: paid(1, 0)}, false},
-		"the newest of two that ended": {
-			[]sub{{ID: "b", Status: "canceled", Seats: 2, Ended: ended.Unix()}, {ID: "a", Status: "canceled", Seats: 1, Ended: 5}},
-			Subscription{ID: "b", Status: StatusEnded, Items: paid(2, 0), EndedAt: ended}, false},
+	var held []stripetest.Subscription
+	var want []Subscription
+	for name, status := range map[string]Status{
+		"incomplete": StatusNotBegun, "incomplete_expired": StatusNotBegun, "trialing": StatusTrialing, "active": StatusActive,
+		"past_due": StatusPastDue, "unpaid": StatusUnpaid, "paused": StatusUnpaid, "canceled": StatusEnded, "a new one": StatusOther,
 	} {
-		t.Run(name, func(t *testing.T) {
-			pretended, s := pretend(t)
-			pretended.Hold("cus_1", tc.held...)
-			got, err := s.Subscription(context.Background(), "cus_1")
-			if !reflect.DeepEqual(got, tc.want) || errors.Is(err, ErrNoAnswer) != tc.err || (err != nil) != tc.err {
-				t.Errorf("%+v, %v", got, err)
-			}
-		})
+		held = append(held, stripetest.Subscription{ID: name, Status: name, Seats: 2, Agents: 3})
+		want = append(want, Subscription{ID: name, Status: status, Items: paid(2, 3)})
+	}
+	held = append(held, stripetest.Subscription{ID: "over", Status: "canceled", Seats: 1, Trial: true, Ended: ended.Unix()}, stripetest.Subscription{ID: "else", Status: "active", Foreign: true})
+	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid(1, 0), Trial: true, EndedAt: ended},
+		Subscription{ID: "else", Status: StatusActive, Items: []Item{{Quantity: 1}, {PriceID: "price_foreign", Quantity: 9}}})
+	pretended.Hold("cus_1", held...)
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, %v, want %+v", got, err, want)
+	}
+	pretended.Hold("cus_1")
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || len(got) != 0 {
+		t.Errorf("nothing bought: %+v, %v", got, err)
+	}
+	pretended.Hold("cus_1", stripetest.Subscription{ID: "a", Status: "active", Seats: 1, Live: true})
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); !errors.Is(err, ErrNoAnswer) || got != nil {
+		t.Errorf("a live one: %+v, %v", got, err)
 	}
 }
 
 // Of very many, the newest hundred are read, and no more are asked for.
-func TestSubscriptionOfVeryMany(t *testing.T) {
+func TestVeryManySubscriptions(t *testing.T) {
 	pretended, s := pretend(t)
-	held := make([]stripetest.Subscription, most+1)
-	for i := range held {
-		held[i] = stripetest.Subscription{ID: "old", Status: "canceled", Seats: 1, Ended: 5}
-	}
-	held[most] = stripetest.Subscription{ID: "older", Status: "active", Seats: 1}
-	pretended.Hold("cus_1", held...)
-	if got, err := s.Subscription(context.Background(), "cus_1"); err != nil || got.ID != "old" || pretended.Asked() != 1 {
-		t.Errorf("%+v, %v, asked %d times", got, err, pretended.Asked())
+	pretended.Hold("cus_1", make([]stripetest.Subscription, most+1)...)
+	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || len(got) != most || pretended.Asked() != 1 {
+		t.Errorf("%d, %v, asked %d times", len(got), err, pretended.Asked())
 	}
 }
 
@@ -124,8 +107,8 @@ func TestNoAnswer(t *testing.T) {
 	pretended.Hold("cus_1")
 	check := func(name string, ctx context.Context, customer string) {
 		t.Helper()
-		got, err := s.Subscription(ctx, customer)
-		if !reflect.DeepEqual(got, Subscription{}) || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "sk_test") {
+		got, err := s.Subscriptions(ctx, customer)
+		if got != nil || !errors.Is(err, ErrNoAnswer) || strings.Contains(err.Error(), "sk_test") {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
@@ -138,7 +121,7 @@ func TestNoAnswer(t *testing.T) {
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
 	check("the server stops", stopped, "cus_1")
-	if _, err := s.Subscription(stopped, "cus_1"); !errors.Is(err, context.Canceled) {
+	if _, err := s.Subscriptions(stopped, "cus_1"); !errors.Is(err, context.Canceled) {
 		t.Errorf("the server stops: %v", err)
 	}
 	away, err := New(Params{Key: stripetest.Key, URL: "http://127.0.0.1:1"})

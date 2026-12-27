@@ -32,12 +32,6 @@ const (
 	StatusFreeEnded
 )
 
-// Closed is whether the organization may only subscribe, export and leave. It
-// is never true for one that nobody decided on.
-func (s Status) Closed() bool {
-	return s == StatusNone || s == StatusUnpaid || s == StatusEnded || s == StatusFreeEnded
-}
-
 // Subscription is what an organization bought, as last read from Stripe.
 type Subscription struct {
 	OrganizationID int64
@@ -66,6 +60,25 @@ type Subscription struct {
 	// Readings counts what was saved: one that began before the last is
 	// told by it.
 	Readings int64
+}
+
+// Bought is one of a customer's subscriptions, as Stripe has it.
+type Bought struct {
+	ID string
+	// Status is StatusNone for one whose first payment never came, and
+	// StatusUnknown for one that Stripe says something new of.
+	Status Status
+	Items  []Paid
+	// Trial is whether it began with one.
+	Trial bool
+	// EndedAt is when it ended; zero for one that has not.
+	EndedAt time.Time
+}
+
+// Paid is a price that is paid, and how often.
+type Paid struct {
+	PriceID  string
+	Quantity int64
 }
 
 // Webhook is a request that says it is Stripe's: its body as it was sent, and

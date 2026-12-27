@@ -25,8 +25,6 @@ const (
 	nightly, later = 24 * time.Hour, time.Hour
 	// tries is how often a reading that another one overtook is done again.
 	tries = 3
-	// page is how many due organizations are read from the table at once.
-	page = 100
 )
 
 type (
@@ -53,6 +51,12 @@ type (
 		// Refresh reads an organization's subscription from Stripe and saves
 		// it. Without a clear answer nothing changes, and the error says so.
 		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
+		// Undecided is how many organizations no admin has decided on: they
+		// were there before the add-on was turned on.
+		Undecided(ctx context.Context) (int64, error)
+		// Decide gives each of those the Free plan, or no plan, and is how
+		// many. It is all of them or, with an error, none.
+		Decide(ctx context.Context, isFree bool) (int, error)
 		// Start makes the first plans where there are none yet, then reads
 		// every subscription once a day until ctx ends, and Stop waits for the reading in progress.
 		Start(ctx context.Context) error
@@ -76,7 +80,7 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 	if customer == "" {
 		return nil
 	}
-	row, err := c.Repository.ByCustomer(ctx, customer)
+	row, err := c.Repository.GetByCustomer(ctx, customer)
 	if errors.Is(err, repository.ErrNotFound) {
 		// Somebody else's in the same Stripe account.
 		return nil
@@ -90,7 +94,7 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
 	for range tries {
-		row, err := c.Repository.ByOrganization(ctx, organizationID)
+		row, err := c.Repository.GetByOrganization(ctx, organizationID)
 		if errors.Is(err, repository.ErrNotFound) {
 			return entity.Subscription{}, entity.ErrNotFound
 		}
@@ -101,16 +105,20 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 		if was.CustomerID == "" {
 			return was, nil
 		}
-		answer, err := c.Service.Subscription(ctx, was.CustomerID)
+		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
 			return was, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
-		prices, err := c.Repository.Prices(ctx, mapper.PriceIDs(answer))
+		bought := mapper.BoughtToEntity(subs)
+		prices, err := c.Repository.ListPrices(ctx, priceIDs(counts(bought)))
 		if err != nil {
 			return was, err
 		}
 		now := c.Now()
-		is := mapper.AnswerToEntity(was, answer, prices, now)
+		is, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		if err != nil {
+			return was, err
+		}
 		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, now.Add(nightly)))
 		if err != nil {
 			return was, err
@@ -131,10 +139,10 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 }
 
 func (c *controller) Start(ctx context.Context) error {
-	if err := c.Repository.FirstPlans(ctx, mapper.PlansToModel(entity.FirstPlans(), c.Now())); err != nil {
-		return fmt.Errorf("make the first plans: %w", err)
+	if err := c.firstPlans(ctx); err != nil {
+		return err
 	}
-	if n, err := c.Repository.Undecided(ctx); err != nil {
+	if n, err := c.Undecided(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
 	} else if n > 0 {
 		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations were there before the add-on was turned on: they stay open until an admin decides whether they are Free")
@@ -185,12 +193,13 @@ func wait(ctx context.Context, c <-chan time.Time) bool {
 func (c *controller) readDue(ctx context.Context) error {
 	failed := 0
 	for {
-		rows, err := c.Repository.Due(ctx, c.Now(), page)
+		rows, err := c.Repository.ListDue(ctx, c.Now(), page)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
 		for _, row := range rows {
-			mine, err := c.Repository.Claim(ctx, row, c.Now().Add(later))
+			// The server that moves it is the one that reads it.
+			mine, err := c.Repository.SaveNextSync(ctx, row, c.Now().Add(later))
 			if err != nil {
 				return err
 			}
