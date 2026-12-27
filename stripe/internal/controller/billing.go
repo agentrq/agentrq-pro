@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -72,12 +73,15 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 			out.Offers = append(out.Offers, p)
 		}
 	}
-	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.Next.PriceID})
+	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
 	}
 	prices := mapper.PricesToEntity(rows)
 	out.Period, out.SeatAmount, out.NextPeriod = prices[out.PriceID].Period, prices[out.PriceID].Amount, prices[out.Next.PriceID].Period
+	if out.AgentAmount = prices[out.AgentPriceID].Amount; out.AgentAmount == 0 {
+		out.AgentAmount = out.Plan.Price(entity.ItemAgent, out.Period)
+	}
 	return out, nil
 }
 
@@ -98,7 +102,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, who); err != nil {
 		return "", err
 	}
-	s, err := c.canSubscribe(ctx, who.OrganizationID, nightly)
+	s, err := c.canSubscribe(ctx, who.OrganizationID, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -118,10 +122,10 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if s.TrialUsed {
 		trial = 0
 	}
-	seats := max(o.Seats, people, 1)
+	seats, until := max(o.Seats, people, 1), c.Now().Add(open)
 	page, err := c.Service.CreateCheckout(ctx, service.Checkout{
 		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: seats}}, TrialDays: trial, Managed: c.Managed,
-		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: c.Now().Add(open),
+		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: until,
 	})
 	if err != nil {
 		return "", noAnswer(err)
@@ -131,12 +135,17 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	s, err = c.canSubscribe(ctx, who.OrganizationID, open+time.Minute)
+	s, err = c.canSubscribe(ctx, who.OrganizationID, until)
 	if err != nil {
 		return "", err
 	}
 	if trial > 0 && s.TrialUsed {
 		return "", entity.ErrBusy
+	}
+	// An account deleted since has its row until endGone was there. One that is
+	// deleted from here on has this page ended by it.
+	if err := c.admin(ctx, who); err != nil {
+		return "", err
 	}
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
@@ -145,8 +154,8 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 
 // canSubscribe asks Stripe where the organization stands, and refuses one that
 // cannot buy a plan.
-func (c *controller) canSubscribe(ctx context.Context, organizationID int64, next time.Duration) (entity.Subscription, error) {
-	s, _, err := c.refresh(ctx, organizationID, next)
+func (c *controller) canSubscribe(ctx context.Context, organizationID int64, payable time.Time) (entity.Subscription, error) {
+	s, _, err := c.refresh(ctx, organizationID, payable)
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		return s, entity.ErrUndecided
@@ -178,14 +187,13 @@ func (c *controller) price(ctx context.Context, p entity.Plan, item entity.Item,
 	if id, err := c.madePrice(ctx, p, item, period); err != nil || id != "" {
 		return id, err
 	}
+	if p.State != entity.PlanOnSale {
+		return "", entity.ErrNotOffered
+	}
 	if err := c.saveInStripe(ctx, p); err != nil {
 		return "", err
 	}
-	id, err := c.madePrice(ctx, p, item, period)
-	if err == nil && id == "" {
-		err = entity.ErrNotOffered // of a plan that is not on sale
-	}
-	return id, err
+	return c.madePrice(ctx, p, item, period)
 }
 
 // madePrice is price, and "" for one that is not made.
@@ -225,15 +233,21 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 	if err := c.admin(ctx, who); err != nil {
 		return "", err
 	}
-	s, b, err := c.refresh(ctx, who.OrganizationID, nightly)
+	s, b, err := c.refresh(ctx, who.OrganizationID, time.Time{})
+	if errors.Is(err, entity.ErrBusy) || errors.Is(err, entity.ErrNoAnswer) {
+		// What cannot be read may be what they want to see to there.
+		row, stored := c.Repository.GetByOrganization(ctx, who.OrganizationID)
+		s, err = mapper.SubscriptionToEntity(row), stored
+	}
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return "", err
 	}
 	if s.CustomerID == "" || s.StripeAccount != c.Service.Account() {
 		return "", entity.ErrNoCustomer
 	}
-	if b.ScheduleID != "" && b.NextFrom.IsZero() {
-		// Left by a change that broke off. With one, nobody can cancel there.
+	if b.Ours && b.NextFrom.IsZero() {
+		// Left by a change that broke off or that was made. With one, nobody
+		// can cancel there.
 		if err := c.Service.TakeBack(ctx, b.ScheduleID); err != nil {
 			return "", noAnswer(err)
 		}
@@ -260,6 +274,13 @@ func (c *controller) endGone(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Those after the last that failed come first, so that none that always
+	// fails keeps the others from being ended.
+	at := 0
+	for at < len(rows) && rows[at].OrganizationID <= c.tried {
+		at++
+	}
+	rows = slices.Concat(rows[at:], rows[:at])
 	var failed []error
 	for _, row := range rows {
 		s := mapper.SubscriptionToEntity(row)
@@ -268,6 +289,7 @@ func (c *controller) endGone(ctx context.Context) error {
 			continue
 		}
 		if err := c.end(ctx, s); err != nil {
+			c.tried = s.OrganizationID
 			failed = append(failed, fmt.Errorf("organization %d: %w", s.OrganizationID, err))
 			if len(failed) > 1 {
 				break // Stripe is likely away
@@ -283,7 +305,11 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 	if s.CustomerID == "" {
 		return c.Repository.Delete(ctx, []int64{s.OrganizationID})
 	}
-	if err := c.Service.EndCheckouts(ctx, s.CustomerID, ""); err != nil {
+	err := c.Service.EndCheckouts(ctx, s.CustomerID, "")
+	if errors.Is(err, service.ErrGone) {
+		return c.Repository.Delete(ctx, []int64{s.OrganizationID})
+	}
+	if err != nil {
 		return err
 	}
 	for range 2 {

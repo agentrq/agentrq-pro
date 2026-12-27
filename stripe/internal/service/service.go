@@ -70,18 +70,20 @@ type (
 		EndCheckouts(ctx context.Context, customerID, before string) error
 		// Due is what a change costs now, in cents and with the tax: not to be
 		// asked in a trial, where Stripe names the first payment. Recurring is
-		// what the subscription costs from then on for each period.
+		// what the subscription costs from then on for each period, whatever
+		// credit the customer has.
 		Due(ctx context.Context, c Change) (int64, error)
 		Recurring(ctx context.Context, c Change) (int64, error)
 		// ChangeNow makes a change and has it paid at once. Where the payment
 		// does not go through, nothing changes, and payURL is Stripe's page to
 		// pay or confirm it on, which makes the change after all.
 		ChangeNow(ctx context.Context, c Change) (payURL string, _ error)
-		// ChangeLater makes a change once the paid period is over. scheduleID
-		// is one that is there already, or "". TakeBack has the changes to
-		// come not be made.
-		ChangeLater(ctx context.Context, c Change, scheduleID string, yearly bool) error
+		// ChangeLater makes a change once the paid period is over, for a
+		// subscription without a schedule. TakeBack has the changes to come not
+		// be made, and Drop the one that waits for a payment.
+		ChangeLater(ctx context.Context, c Change, yearly bool) error
 		TakeBack(ctx context.Context, scheduleID string) error
+		Drop(ctx context.Context, invoiceID string) error
 		// NextPayment is what is paid next, in cents and with the tax.
 		NextPayment(ctx context.Context, subscriptionID string) (int64, error)
 		// Cancel ends a subscription at once, and pays nothing back.
@@ -151,6 +153,9 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 	params.AddExpand("data.schedule")
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if is(err, stripe.ErrorCodeResourceMissing) {
+			return nil, ErrGone
+		}
 		if err != nil {
 			return nil, noAnswer(err)
 		}
@@ -197,22 +202,37 @@ func subscription(sub *stripe.Subscription) Subscription {
 	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
 		out.EndsAt = out.PaidUntil
 	}
-	if sub.Schedule != nil {
-		out.ScheduleID = sub.Schedule.ID
-		for _, phase := range sub.Schedule.Phases {
-			if from := unix(phase.StartDate); !out.PaidUntil.IsZero() && !from.Before(out.PaidUntil) && out.NextFrom.IsZero() {
-				out.NextFrom = from
-				for _, item := range phase.Items {
-					next := Item{Quantity: item.Quantity}
-					if item.Price != nil {
-						next.PriceID = item.Price.ID
-					}
-					out.Next = append(out.Next, next)
-				}
-			}
-		}
+	if sub.PendingUpdate != nil && sub.LatestInvoice != nil {
+		out.PendingUntil, out.InvoiceID = unix(sub.PendingUpdate.ExpiresAt), sub.LatestInvoice.ID
+	}
+	if !out.Over {
+		scheduled(&out, sub.Schedule)
 	}
 	return out
+}
+
+// scheduled has out be what schedule makes of it, if it is one that still does.
+func scheduled(out *Subscription, schedule *stripe.SubscriptionSchedule) {
+	if schedule == nil || schedule.Status != stripe.SubscriptionScheduleStatusActive && schedule.Status != stripe.SubscriptionScheduleStatusNotStarted {
+		return
+	}
+	out.ScheduleID = schedule.ID
+	for _, phase := range schedule.Phases {
+		if from := unix(phase.StartDate); !out.PaidUntil.IsZero() && !from.Before(out.PaidUntil) && out.NextFrom.IsZero() {
+			out.NextFrom = from
+			for _, item := range phase.Items {
+				next := Item{Quantity: item.Quantity}
+				if item.Price != nil {
+					next.PriceID = item.Price.ID
+				}
+				out.Next = append(out.Next, next)
+			}
+		}
+		if schedule.EndBehavior == stripe.SubscriptionScheduleEndBehaviorCancel && out.EndsAt.IsZero() {
+			out.EndsAt = unix(schedule.Phases[len(schedule.Phases)-1].EndDate)
+		}
+	}
+	out.Ours = schedule.Metadata[changeKey] != "" || out.NextFrom.IsZero() && schedule.EndBehavior == stripe.SubscriptionScheduleEndBehaviorRelease
 }
 
 // noAnswer is ErrNoAnswer with what may be said of why.

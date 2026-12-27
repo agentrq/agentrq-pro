@@ -132,6 +132,9 @@ func notBought(c fiber.Ctx, err error) error {
 			return refused(c, status, refusal.Error(), "")
 		}
 	}
+	if errors.Is(err, entity.ErrUnclear) {
+		return refused(c, http.StatusFailedDependency, entity.ErrUnclear.Error(), "")
+	}
 	for _, away := range []error{entity.ErrNoAnswer, entity.ErrBusy, entity.ErrRefused, entity.ErrNotSaved} {
 		if errors.Is(err, away) {
 			return refused(c, http.StatusFailedDependency, "Stripe did not answer. Nothing changed; try again.", "")

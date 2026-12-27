@@ -90,6 +90,7 @@ func TestBilling(t *testing.T) {
 		{"POST", "/billing/change", `{"planId":3,"extraAgents":4,"quote":{"due":5}}`, nil, 200, "change to 3 with 4 at 5 for 7 of 1", `{"payUrl":"https://invoice.example/1"}`},
 		{"POST", "/billing/change", `{"planId":3,"quote":{"due":5}}`, nil, 200, "change to 3 with 0 at 5 for 7 of 1", `{}`},
 		{"POST", "/billing/change", `{"planId":3}`, entity.ErrAmount, 409, "change to 3 with 0 at 0 for 7 of 1", "The price changed meanwhile"},
+		{"POST", "/billing/change", `{"planId":3}`, fmt.Errorf("%w: away", entity.ErrUnclear), 424, "change to 3 with 0 at 0 for 7 of 1", "may have been made"},
 		{"POST", "/billing/change", "{", nil, 400, "", "not valid JSON"},
 		{"DELETE", "/billing/change", "", nil, 200, "take back for 7 of 1", `{}`},
 		{"DELETE", "/billing/change", "", entity.ErrNoSubscription, 409, "take back for 7 of 1", "no subscription"},

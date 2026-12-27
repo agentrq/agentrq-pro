@@ -40,6 +40,8 @@ type Subscription struct {
 	// price for a person that it was bought at.
 	PlanID  int16  `gorm:"not null;index:idx_addon_stripe_subscriptions_plan_id"`
 	PriceID string `gorm:"type:varchar(255);not null"`
+	// AgentPriceID is the same for an extra agent; '' for none.
+	AgentPriceID string `gorm:"type:varchar(255);not null;default:''"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here: the
 	// rest of the row is what was known before.
 	UnknownPrice bool  `gorm:"not null"`
@@ -58,9 +60,13 @@ type Subscription struct {
 	NextPriceID     string `gorm:"type:varchar(255);not null;default:''"`
 	NextSeats       int64  `gorm:"not null;default:0"`
 	NextExtraAgents int64  `gorm:"not null;default:0"`
+	// PendingUntil is until when a change waits for its payment.
+	PendingUntil *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
-	SyncedAt   *time.Time
+	// PayableUntil is until when the last checkout made can be paid.
+	PayableUntil *time.Time
+	SyncedAt     *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.
 	NextSyncAt int64 `gorm:"not null;index:idx_addon_stripe_subscriptions_next_sync_at"`

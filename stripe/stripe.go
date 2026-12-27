@@ -8,6 +8,7 @@
 package stripe
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"os"
@@ -104,7 +105,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
-		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second,
+		Every: 5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
@@ -129,7 +130,16 @@ func organizationMade(tx *gorm.DB, id int64) error {
 	return controller.OrganizationMade(ctx, r, id, time.Now())
 }
 
+// deleted says that an account is gone, to the add-on if it runs.
+var deleted = make(chan struct{}, 1)
+
 func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+	addon.AfterCommit(tx, func(context.Context) {
+		select {
+		case deleted <- struct{}{}:
+		default: // it is about to look anyway
+		}
+	})
 	ctx, r := repository.In(tx)
 	return controller.AccountDeleted(ctx, r)
 }

@@ -46,6 +46,8 @@ type Subscription struct {
 	// Stripe's price for a person that it was bought at.
 	PlanID  int16
 	PriceID string
+	// AgentPriceID is the same for an extra agent; "" for none.
+	AgentPriceID string
 	// UnknownPrice is a subscription in Stripe that is of no plan here: all
 	// else is what was known before.
 	UnknownPrice bool
@@ -62,8 +64,14 @@ type Subscription struct {
 	// Next is what it becomes once the paid period is over; Next.From is zero
 	// when it stays as it is.
 	Next Next
+	// PendingUntil is until when a change waits for its payment on Stripe's
+	// page, after which it is not made; zero for none.
+	PendingUntil time.Time
 	// FreeEndsAt is when an admin has the Free plan end; zero for never.
 	FreeEndsAt time.Time
+	// PayableUntil is until when the last checkout made can be paid: Stripe is
+	// asked again right after. Zero for none.
+	PayableUntil time.Time
 	// SyncedAt is when Stripe was last asked; zero for never.
 	SyncedAt time.Time
 	// Readings counts what was saved: one that began before the last is
@@ -87,10 +95,16 @@ type Bought struct {
 	// Over is whether it can never run again.
 	Over bool
 	// ScheduleID is Stripe's of its changes to come, and Next what is paid from
-	// NextFrom on; NextFrom is zero for no change.
+	// NextFrom on; NextFrom is zero for no change. Ours is whether nothing
+	// that was set up in Stripe by hand is lost with the schedule.
 	ScheduleID string
+	Ours       bool
 	Next       []Paid
 	NextFrom   time.Time
+	// PendingUntil is as a Subscription has it, and InvoiceID what is to be
+	// paid.
+	PendingUntil time.Time
+	InvoiceID    string
 }
 
 // Next is what a subscription becomes at a time to come. PlanID is PlanNone for
@@ -108,6 +122,8 @@ type Paid struct {
 	ItemID   string
 	PriceID  string
 	Quantity int64
+	// WasPriceID is the price that a change has it in the place of.
+	WasPriceID string
 }
 
 // Webhook is a request that says it is Stripe's: its body as it was sent, and
@@ -143,6 +159,8 @@ const (
 	ErrNoSubscription err = "There is no subscription to change. Reload to see the plans."
 	// ErrPayFirst is a change while a payment is open.
 	ErrPayFirst err = "The last payment did not go through. Check the card first, under Card and invoices."
+	// ErrUnclear is a change that Stripe may have made.
+	ErrUnclear err = "Stripe did not answer in time, and the change may have been made. Look here again in a few minutes before you try again."
 	// ErrEnding is a change of a subscription that was cancelled.
 	ErrEnding err = "The subscription is cancelled. Renew it first, under Card and invoices."
 	// ErrPlanned is a change while another waits.

@@ -59,6 +59,9 @@ func (s *service) openCheckouts(ctx context.Context, customerID string) (ids []s
 	params := &stripe.CheckoutSessionListParams{Customer: stripe.String(customerID), Status: stripe.String(stripe.CheckoutSessionStatusOpen)}
 	params.Limit = stripe.Int64(page)
 	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
+		if is(err, stripe.ErrorCodeResourceMissing) {
+			return nil, ErrGone
+		}
 		if err != nil {
 			return nil, refused(err)
 		}

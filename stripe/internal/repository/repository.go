@@ -41,7 +41,8 @@ type (
 		// plan since p was read, and is whether it did.
 		SavePlan(ctx context.Context, p model.Plan) (bool, error)
 		// ListPlanCounts are how many organizations stand at one of statuses,
-		// by plan. CountOfPlan is how many have the plan id at any.
+		// by plan. CountOfPlan is how many have the plan id at any,
+		// or are about to.
 		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
 		CountOfPlan(ctx context.Context, id int16) (int64, error)
 
@@ -60,7 +61,8 @@ type (
 		// ListOrganizationsWithoutRow the ids of the next of them after an id, up to most.
 		CountOrganizationsWithoutRow(ctx context.Context) (int64, error)
 		ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error)
-		// ListWithoutOrganization are the rows whose organization is gone.
+		// ListWithoutOrganization are the rows whose organization is gone, by its
+		// id.
 		ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error)
 		// Create stores those of rows whose organization has none, and is how
 		// many. Delete deletes the rows of the organizations ids.
@@ -167,7 +169,7 @@ func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status
 }
 
 func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
-	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ?", id).Count(&n).Error
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ?", id, id).Count(&n).Error
 	return n, err
 }
 
@@ -213,7 +215,7 @@ func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.S
 	db := r.conn(ctx)
 	err = db.Where("NOT EXISTS (?)",
 		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
-		Find(&out).Error
+		Order("organization_id").Find(&out).Error
 	return out, err
 }
 
@@ -249,11 +251,11 @@ func (r *repository) GetByCustomer(ctx context.Context, customerID string) (mode
 func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
 	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
 		UpdateColumns(map[string]any{
-			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "unknown_price": s.UnknownPrice,
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
-			"synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "pending_until": s.PendingUntil, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }

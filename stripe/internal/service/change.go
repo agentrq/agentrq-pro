@@ -19,10 +19,13 @@ const (
 	onlyIfPaid    = "pending_if_incomplete"
 	previewNext   = "next"
 	previewLater  = "recurring"
+
+	// changeKey marks a schedule that was made here.
+	changeKey = "agentrq_change"
 )
 
 // preview is the invoice that a change would make, in Stripe's mode.
-func (s *service) preview(ctx context.Context, c Change, mode string) (int64, error) {
+func (s *service) preview(ctx context.Context, c Change, mode string) (*stripe.Invoice, error) {
 	details := &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{}
 	if mode == previewNext {
 		details.ProrationBehavior, details.ProrationDate = stripe.String(invoiceAtOnce), stripe.Int64(c.At.Unix())
@@ -43,17 +46,27 @@ func (s *service) preview(ctx context.Context, c Change, mode string) (int64, er
 		Subscription: stripe.String(c.SubscriptionID), PreviewMode: stripe.String(mode), SubscriptionDetails: details,
 	})
 	if err != nil {
-		return 0, refused(err)
+		return nil, refused(err)
+	}
+	return invoice, nil
+}
+
+func (s *service) Due(ctx context.Context, c Change) (int64, error) {
+	invoice, err := s.preview(ctx, c, previewNext)
+	if err != nil {
+		return 0, err
 	}
 	return invoice.AmountDue, nil
 }
 
-func (s *service) Due(ctx context.Context, c Change) (int64, error) {
-	return s.preview(ctx, c, previewNext)
-}
-
 func (s *service) Recurring(ctx context.Context, c Change) (int64, error) {
-	return s.preview(ctx, c, previewLater)
+	invoice, err := s.preview(ctx, c, previewLater)
+	if err != nil {
+		return 0, err
+	}
+	// Not what is due, from which a customer's credit is taken off: that is
+	// gone after some payments.
+	return invoice.Total, nil
 }
 
 func (s *service) NextPayment(ctx context.Context, subscriptionID string) (int64, error) {
@@ -96,55 +109,100 @@ func (s *service) ChangeNow(ctx context.Context, c Change) (string, error) {
 	return sub.LatestInvoice.HostedInvoiceURL, nil
 }
 
-func (s *service) ChangeLater(ctx context.Context, c Change, scheduleID string, yearly bool) error {
-	var schedule *stripe.SubscriptionSchedule
-	var err error
-	if scheduleID == "" {
-		schedule, err = s.client.V1SubscriptionSchedules.Create(ctx, &stripe.SubscriptionScheduleCreateParams{FromSubscription: stripe.String(c.SubscriptionID)})
-	} else {
-		// One that was made and not filled in, as when the server was stopped.
-		schedule, err = s.client.V1SubscriptionSchedules.Retrieve(ctx, scheduleID, nil)
-	}
+func (s *service) ChangeLater(ctx context.Context, c Change, yearly bool) error {
+	schedule, err := s.client.V1SubscriptionSchedules.Create(ctx, &stripe.SubscriptionScheduleCreateParams{FromSubscription: stripe.String(c.SubscriptionID)})
 	if err != nil {
 		return refused(err)
 	}
-	at := -1
-	if schedule.CurrentPhase != nil {
-		at = slices.IndexFunc(schedule.Phases, func(p *stripe.SubscriptionSchedulePhase) bool { return p.StartDate == schedule.CurrentPhase.StartDate })
+	if len(schedule.Phases) != 1 {
+		return fmt.Errorf("%w: a new schedule with %d phases", ErrNoAnswer, len(schedule.Phases))
 	}
-	if at < 0 {
-		return fmt.Errorf("%w: a schedule without a current phase", ErrNoAnswer)
+	is := schedule.Phases[0]
+	now, next := phase(is), phase(is)
+	now.StartDate, now.EndDate = stripe.Int64(is.StartDate), stripe.Int64(is.EndDate)
+	for _, item := range is.Items {
+		now.Items = append(now.Items, phaseItem(item.Price.ID, item.Quantity, item))
 	}
-	interval := stripe.PriceRecurringIntervalMonth
+	next.StartDate = stripe.Int64(is.EndDate)
+	next.Duration = &stripe.SubscriptionScheduleUpdatePhaseDurationParams{Interval: stripe.String(stripe.PriceRecurringIntervalMonth), IntervalCount: stripe.Int64(1)}
 	if yearly {
-		interval = stripe.PriceRecurringIntervalYear
-	}
-	now := &stripe.SubscriptionScheduleUpdatePhaseParams{
-		StartDate: stripe.Int64(schedule.CurrentPhase.StartDate), EndDate: stripe.Int64(schedule.CurrentPhase.EndDate),
-		ProrationBehavior: stripe.String(noProration),
-	}
-	for _, item := range schedule.Phases[at].Items {
-		now.Items = append(now.Items, &stripe.SubscriptionScheduleUpdatePhaseItemParams{Price: stripe.String(item.Price.ID), Quantity: stripe.Int64(item.Quantity)})
-	}
-	next := &stripe.SubscriptionScheduleUpdatePhaseParams{
-		StartDate: stripe.Int64(schedule.CurrentPhase.EndDate), ProrationBehavior: stripe.String(noProration),
-		Duration: &stripe.SubscriptionScheduleUpdatePhaseDurationParams{Interval: stripe.String(interval), IntervalCount: stripe.Int64(1)},
+		next.Duration.Interval = stripe.String(stripe.PriceRecurringIntervalYear)
 	}
 	for _, item := range c.Items {
-		if item.Quantity > 0 {
-			next.Items = append(next.Items, &stripe.SubscriptionScheduleUpdatePhaseItemParams{Price: stripe.String(item.PriceID), Quantity: stripe.Int64(item.Quantity)})
+		if item.Quantity == 0 {
+			continue
 		}
+		var was *stripe.SubscriptionSchedulePhaseItem
+		if at := slices.IndexFunc(is.Items, func(o *stripe.SubscriptionSchedulePhaseItem) bool { return o.Price.ID == item.WasPriceID }); at >= 0 {
+			was = is.Items[at]
+		}
+		next.Items = append(next.Items, phaseItem(item.PriceID, item.Quantity, was))
 	}
 	_, err = s.client.V1SubscriptionSchedules.Update(ctx, schedule.ID, &stripe.SubscriptionScheduleUpdateParams{
 		// It goes on from there as any other.
 		EndBehavior:       stripe.String(stripe.SubscriptionScheduleEndBehaviorRelease),
 		ProrationBehavior: stripe.String(noProration),
 		Phases:            []*stripe.SubscriptionScheduleUpdatePhaseParams{now, next},
+		Metadata:          map[string]string{changeKey: "1"},
 	})
 	return refused(err)
 }
 
+// phase is one with all but the items and the times of is. Stripe replaces the
+// phases with what it is sent: a discount that is left out is gone.
+func phase(is *stripe.SubscriptionSchedulePhase) *stripe.SubscriptionScheduleUpdatePhaseParams {
+	out := &stripe.SubscriptionScheduleUpdatePhaseParams{ProrationBehavior: stripe.String(noProration), Metadata: is.Metadata}
+	for _, d := range is.Discounts {
+		coupon, discount, code := reduced(d.Coupon, d.Discount, d.PromotionCode)
+		out.Discounts = append(out.Discounts, &stripe.SubscriptionScheduleUpdatePhaseDiscountParams{Coupon: coupon, Discount: discount, PromotionCode: code})
+	}
+	for _, rate := range is.DefaultTaxRates {
+		out.DefaultTaxRates = append(out.DefaultTaxRates, stripe.String(rate.ID))
+	}
+	if is.AutomaticTax != nil {
+		out.AutomaticTax = &stripe.SubscriptionScheduleUpdatePhaseAutomaticTaxParams{Enabled: stripe.Bool(is.AutomaticTax.Enabled)}
+	}
+	return out
+}
+
+// phaseItem is an item at a price, with the discounts and taxes of the one it
+// is in the place of, if there is one.
+func phaseItem(priceID string, quantity int64, was *stripe.SubscriptionSchedulePhaseItem) *stripe.SubscriptionScheduleUpdatePhaseItemParams {
+	out := &stripe.SubscriptionScheduleUpdatePhaseItemParams{Price: stripe.String(priceID), Quantity: stripe.Int64(quantity)}
+	if was == nil {
+		return out
+	}
+	out.Metadata = was.Metadata
+	for _, d := range was.Discounts {
+		coupon, discount, code := reduced(d.Coupon, d.Discount, d.PromotionCode)
+		out.Discounts = append(out.Discounts, &stripe.SubscriptionScheduleUpdatePhaseItemDiscountParams{Coupon: coupon, Discount: discount, PromotionCode: code})
+	}
+	for _, rate := range was.TaxRates {
+		out.TaxRates = append(out.TaxRates, stripe.String(rate.ID))
+	}
+	return out
+}
+
+// reduced is what a discount in a schedule is known by, one of the three: one
+// that is there already goes on as it is, for as long as it was given.
+func reduced(coupon *stripe.Coupon, discount *stripe.Discount, code *stripe.PromotionCode) (couponID, discountID, codeID *string) {
+	switch {
+	case discount != nil:
+		return nil, stripe.String(discount.ID), nil
+	case code != nil:
+		return nil, nil, stripe.String(code.ID)
+	case coupon != nil:
+		return stripe.String(coupon.ID), nil, nil
+	}
+	return nil, nil, nil
+}
+
 func (s *service) TakeBack(ctx context.Context, scheduleID string) error {
 	_, err := s.client.V1SubscriptionSchedules.Release(ctx, scheduleID, nil)
+	return refused(err)
+}
+
+func (s *service) Drop(ctx context.Context, invoiceID string) error {
+	_, err := s.client.V1Invoices.VoidInvoice(ctx, invoiceID, nil)
 	return refused(err)
 }

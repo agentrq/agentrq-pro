@@ -53,6 +53,12 @@
   ended and the subscriptions read again (`Checkout`). In another order two tabs
   can buy two subscriptions, or somebody pays for an account just deleted.
   Whatever fails before that needs no undoing: nobody knows the address.
+  That the person is still an admin is asked last of all: a deleted account's
+  row stays until `endGone` was there, so the row alone does not tell.
+- **`endGone` goes on after the last one that failed**: beginning anew each
+  time, two that always fail would keep all others paying.
+- **No reading is moved past the end of a page that can be paid**
+  (`payable_until`): who pays there and closes the tab is known by it alone.
 - **Never write the address of a checkout or of the portal to the log**: whoever
   has it can pay, or cancel.
 - **A price is always sent with its quantity**: Stripe takes a new price without
@@ -62,8 +68,17 @@
   any other amount is shown again. In a trial `Due` is never asked: where a
   change makes no invoice, Stripe previews the next regular one.
 - **A change for less is a subscription schedule in Stripe**, so it comes also
-  while this server is away. While there is one, Stripe lets nobody cancel, so
-  one that was not filled in is taken back when the portal is opened.
+  while this server is away. Stripe replaces the phases with what it is sent:
+  whatever `phase` leaves out, such as a discount, is gone.
+- **A schedule stays for a period after its change came**, and while there is
+  one, Stripe lets nobody cancel and its dates are not those of what is bought
+  next. So one with nothing to come goes before a change and before the portal.
+- **A schedule that was made in Stripe by hand is left alone** (`Ours`): it may
+  end the subscription on a day.
+- **An error of a change does not say that nothing changed**: its answer may
+  have been lost after the card was charged. Stripe is read again first.
+- **Compare plans by what the organization pays**, not by what its plan costs
+  others today, and only by prices of one period (`smaller`).
 - **Two changes at once charge once**: a second item at the same price is
   refused by Stripe, and a repeated one costs nothing.
 - **The portal cannot change people, agents or the plan**: Stripe knows none of

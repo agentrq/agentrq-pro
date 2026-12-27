@@ -32,6 +32,9 @@ type Billing struct {
 	// SeatAmount is what they pay for a person each period, in cents. It may be
 	// an older price than the plan's.
 	SeatAmount int64
+	// AgentAmount is the same for an extra agent, whether they have one or
+	// not.
+	AgentAmount int64
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period

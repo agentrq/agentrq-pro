@@ -73,7 +73,9 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	}
 	has, known := whatFor(b.Items, prices)
 	if !known {
-		s.UnknownPrice = true
+		// One that is over keeps nobody from buying a plan. It is no clear end
+		// of the one they have either.
+		s.UnknownPrice = !b.Over || runs(s.Status)
 		return s, b, nil
 	}
 	if byAdmin := s.Status == entity.StatusFree || s.Status == entity.StatusFreeEnded; byAdmin && b.ID == s.SubscriptionID && !runs(b.Status) {
@@ -81,13 +83,13 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 		return s, b, nil
 	}
 	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
-	s.PaidUntil, s.EndsAt, s.Next = b.PaidUntil, b.EndsAt, entity.Next{}
+	s.PaidUntil, s.EndsAt, s.PendingUntil, s.Next = b.PaidUntil, b.EndsAt, b.PendingUntil, entity.Next{}
 	if !b.NextFrom.IsZero() {
 		// One at a price that was not made here is of no plan.
 		next, _ := whatFor(b.Next, prices)
 		s.Next = entity.Next{From: b.NextFrom, PlanID: next.PlanID, PriceID: next.PriceID, Seats: next.Seats, ExtraAgents: next.ExtraAgents}
 	}
-	s.PlanID, s.PriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.Seats, has.ExtraAgents
+	s.PlanID, s.PriceID, s.AgentPriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.AgentPriceID, has.Seats, has.ExtraAgents
 	return s, b, nil
 }
 
@@ -103,7 +105,7 @@ func whatFor(items []entity.Paid, prices map[string]entity.Price) (has entity.Su
 		if p.Item == entity.ItemSeat {
 			has.PriceID, has.Seats = p.ID, has.Seats+item.Quantity
 		} else {
-			has.ExtraAgents += item.Quantity
+			has.AgentPriceID, has.ExtraAgents = p.ID, has.ExtraAgents+item.Quantity
 		}
 	}
 	return has, has.Seats > 0

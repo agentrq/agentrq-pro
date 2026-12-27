@@ -128,6 +128,7 @@ func TestProductsAndPrices(t *testing.T) {
 
 func TestCheckouts(t *testing.T) {
 	s := New(t)
+	s.Hold("cus_2") // with nothing
 	send := func(method, path, form string) (int, string) {
 		t.Helper()
 		rq, _ := http.NewRequest(method, s.URL+path, strings.NewReader(form))
@@ -156,6 +157,7 @@ func TestCheckouts(t *testing.T) {
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `[{"id":"cs_1"`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
+		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 400, "not_open"},
 		{"POST", "/v1/billing_portal/configurations", "metadata[agentrq_portal]=1", 200, "bpc_1"},
@@ -232,9 +234,8 @@ func TestChanges(t *testing.T) {
 		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_seat&items[0][price]=price_seat&items[0][quantity]=3&items[1][price]=price_agent" + atOnce, 200, "sub_1"},
 		{"POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent" + atOnce, 400, "pretend_refusal"},
 		{"POST", "/v1/subscription_schedules", "from_subscription=sub_2", 400, "pretend_refusal"},
-		{"GET", "/v1/subscription_schedules/sub_sched_sub_1", "", 404, "resource_missing"},
 		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", "", 404, "resource_missing"},
-		{"POST", "/v1/subscription_schedules", "from_subscription=sub_1", 200, `"current_phase"`},
+		{"POST", "/v1/subscription_schedules", "from_subscription=sub_1", 200, `"status":"active"`},
 		{"POST", "/v1/subscription_schedules", "from_subscription=sub_1", 400, "pretend_refusal"},
 		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", phases + "price_9", 400, "pretend_refusal"},
 		{"POST", "/v1/subscription_schedules/sub_sched_sub_1", phases + SeatPrice, 200, "price_1"},
@@ -265,8 +266,23 @@ func TestChanges(t *testing.T) {
 	if n := len(s.Previews()); n != 6 {
 		t.Errorf("%d previews", n)
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Schedule: "sub_sched_1", Live: true, Next: &Subscription{Agents: 2}})
-	if _, body := send("GET", "/v1/subscription_schedules/sub_sched_1", ""); strings.Contains(body, "current_phase") || !strings.Contains(body, AgentPrice) {
-		t.Errorf("a live one: %s", body)
+	s.Credit(500)
+	if _, body := send("POST", "/v1/invoices/create_preview", "subscription=sub_1"); !strings.Contains(body, `"total":1,"amount_due":0`) {
+		t.Errorf("with credit: %s", body)
+	}
+	s.Hold("cus_1", Subscription{ID: "sub_1", Schedule: "sub_sched_1", Marked: true, Released: true, Ends: "cancel", Discount: "di_1", Pending: 7, Next: &Subscription{Agents: 2}})
+	_, body := send("GET", "/v1/subscriptions?status=all&customer=cus_1", "")
+	for _, says := range []string{AgentPrice, `"agentrq_change":"1"`, `"status":"released"`, `"end_behavior":"cancel"`, `"discount":"di_1"`, `"pending_update":{"expires_at":7}`, `"latest_invoice":"in_of_sub_1"`} {
+		if !strings.Contains(body, says) {
+			t.Errorf("no %s in %s", says, body)
+		}
+	}
+	if status, _ := send("POST", "/v1/subscriptions/sub_1", "items[0][price]=price_agent&items[0][quantity]=1"+atOnce); status != 400 {
+		t.Errorf("changed beside its schedule: %d", status)
+	}
+	for _, want := range []int{200, 400} { // the second time nothing waits
+		if status, _ := send("POST", "/v1/invoices/in_of_sub_1/void", ""); status != want {
+			t.Errorf("dropped: %d, want %d", status, want)
+		}
 	}
 }

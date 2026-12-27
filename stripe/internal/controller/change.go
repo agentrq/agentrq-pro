@@ -30,8 +30,9 @@ const (
 
 // move is a change worked out: what the subscription is and becomes.
 type move struct {
-	was    entity.Subscription
-	bought entity.Bought
+	was entity.Subscription
+	// is what it is to have: as entity.Next, without From.
+	is     entity.Next
 	to     service.Change
 	period entity.Period
 	// atOnce is whether it counts at once, and not from the next payment on.
@@ -55,7 +56,8 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 	}
 	prices := mapper.PricesToEntity(rows)
 	was, period := entity.Plan{}, prices[s.PriceID].Period
-	if was, err = c.plan(ctx, s.PlanID); err != nil {
+	// Who has a plan that was deleted keeps it, and can leave it.
+	if was, err = c.plan(ctx, s.PlanID); err != nil && !errors.Is(err, entity.ErrNoPlan) {
 		return m, err
 	}
 	people, err := c.Repository.CountPeople(ctx, who.OrganizationID)
@@ -68,16 +70,11 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 	ch.Seats = max(ch.Seats, people)
 
 	// Who stays on a plan goes on at the price they have, on sale or not.
-	is, seat, agent := was, s.PriceID, ""
+	is, seat, agent := was, s.PriceID, s.AgentPriceID
 	if stays := ch.PlanID == s.PlanID && ch.Period == period; !stays {
+		agent = ""
 		if is, seat, err = c.offer(ctx, entity.Order{PlanID: ch.PlanID, Period: ch.Period}); err != nil {
 			return m, err
-		}
-	} else {
-		for _, item := range b.Items {
-			if prices[item.PriceID].Item == entity.ItemAgent {
-				agent = item.PriceID
-			}
 		}
 	}
 	if err := checkAgents(is, ch); err != nil {
@@ -95,9 +92,10 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 		return m, entity.ErrSame
 	}
 	return move{
-		was: s, bought: b, period: ch.Period, turns: ch.Period != period,
+		was: s, period: ch.Period, turns: ch.Period != period,
+		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
-		atOnce: s.Status == entity.StatusTrial || !less(was, is, period, ch, s),
+		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s),
 		to: service.Change{SubscriptionID: b.ID, Items: mapper.PaidToService(items(b.Items, prices,
 			entity.Paid{PriceID: seat, Quantity: ch.Seats}, entity.Paid{PriceID: agent, Quantity: ch.ExtraAgents}))},
 	}, nil
@@ -106,14 +104,14 @@ func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Chang
 // changeable is the organization's subscription, as Stripe has it now, if it
 // can be changed.
 func (c *controller) changeable(ctx context.Context, organizationID int64) (entity.Subscription, entity.Bought, error) {
-	s, b, err := c.refresh(ctx, organizationID, nightly)
+	s, b, err := c.refresh(ctx, organizationID, time.Time{})
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		err = entity.ErrNoSubscription
 	case err != nil:
 	case s.UnknownPrice:
 		err = entity.ErrNotOurs
-	case s.Status == entity.StatusPastDue, s.Status == entity.StatusUnpaid:
+	case s.Status == entity.StatusPastDue, s.Status == entity.StatusUnpaid, !s.PendingUntil.IsZero():
 		err = entity.ErrPayFirst
 	case !runs(s.Status) || b.ID == "":
 		err = entity.ErrNoSubscription
@@ -121,6 +119,16 @@ func (c *controller) changeable(ctx context.Context, organizationID int64) (enti
 		err = entity.ErrEnding
 	case !s.Next.From.IsZero():
 		err = entity.ErrPlanned
+	case b.ScheduleID == "":
+	case !b.Ours:
+		err = entity.ErrNotOurs
+	default:
+		// One with nothing to come stays for a period after a change for less,
+		// and after one that broke off. Its dates are not those of what is
+		// bought next.
+		if err = c.Service.TakeBack(ctx, b.ScheduleID); err != nil {
+			err = noAnswer(err)
+		}
 	}
 	return s, b, err
 }
@@ -137,20 +145,28 @@ func checkAgents(p entity.Plan, ch entity.Change) error {
 	return nil
 }
 
-// less is whether an organization has less after ch than it paid for: it keeps
-// that until the paid period is over. A plan is the smaller one if a person
-// costs less with it.
-func less(was, is entity.Plan, period entity.Period, ch entity.Change, s entity.Subscription) bool {
-	costs := func(p entity.Plan) int64 {
-		if amount := p.Price(entity.ItemSeat, ch.Period); amount > 0 {
-			return amount
-		}
-		return p.Price(entity.ItemSeat, period)
-	}
+// less is whether an organization, which pays the price paid for a person, has
+// less after ch than it paid for: it keeps that until the paid period is over.
+func less(was, is entity.Plan, paid entity.Price, ch entity.Change, s entity.Subscription) bool {
 	return ch.Seats < s.Seats ||
-		period == entity.PeriodYear && ch.Period == entity.PeriodMonth ||
-		is.ID != was.ID && costs(is) < costs(was) ||
+		paid.Period == entity.PeriodYear && ch.Period == entity.PeriodMonth ||
+		is.ID != was.ID && smaller(was, is, paid) ||
 		is.AgentsIncluded*ch.Seats+ch.ExtraAgents < was.AgentsIncluded*s.Seats+s.ExtraAgents
+}
+
+// smaller is whether the plan is costs less for a person than what was is paid
+// at. Two prices of one period are compared, and what they pay goes before what
+// the plan costs others now.
+func smaller(was, is entity.Plan, paid entity.Price) bool {
+	if costs := is.Price(entity.ItemSeat, paid.Period); costs > 0 {
+		return costs < paid.Amount
+	}
+	// Paid by the month, and only sold by the year.
+	yearly := was.SeatYear
+	if yearly == 0 {
+		yearly = 12 * paid.Amount
+	}
+	return is.SeatYear < yearly
 }
 
 // items are those that a subscription is to have, in the place of what it has:
@@ -166,7 +182,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 			out = append(out, entity.Paid{ItemID: item.ItemID, PriceID: item.PriceID}) // one too many
 			continue
 		}
-		to.ItemID = item.ItemID
+		to.ItemID, to.WasPriceID = item.ItemID, item.PriceID
 	}
 	out = append(out, seat)
 	if agent.Quantity > 0 || agent.ItemID != "" {
@@ -219,7 +235,7 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if err != nil {
 		return "", err
 	}
-	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring {
+	if is.AtOnce != q.AtOnce || is.Due != q.Due || is.Recurring != q.Recurring || !is.From.Equal(q.From) {
 		return "", entity.ErrAmount
 	}
 	m.to.At = is.At
@@ -227,41 +243,65 @@ func (c *controller) Change(ctx context.Context, who entity.Buyer, ch entity.Cha
 	if m.atOnce {
 		payURL, err = c.Service.ChangeNow(ctx, m.to)
 	} else {
-		err = c.Service.ChangeLater(ctx, m.to, m.bought.ScheduleID, m.period == entity.PeriodYear)
+		err = c.Service.ChangeLater(ctx, m.to, m.period == entity.PeriodYear)
 	}
+	now, unread := c.Refresh(ctx, who.OrganizationID)
 	if err != nil {
-		return "", noAnswer(err)
+		err = noAnswer(err)
+		switch {
+		case unread != nil:
+			return "", fmt.Errorf("%w: %w", entity.ErrUnclear, err)
+		case !now.PendingUntil.IsZero():
+			return "", entity.ErrPayFirst
+		case !m.made(now):
+			return "", err
+		}
+		// It was made, and only the answer was lost.
+	} else if unread != nil {
+		// It is done in Stripe: the webhook or the night brings it.
+		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was made and could not be read yet")
 	}
 	audit.SuccessFromContext(ctx, AuditChange).Int64("organization_id", who.OrganizationID).Int16("plan", ch.PlanID).Int64("extra_agents", ch.ExtraAgents).
 		Bool("at_once", m.atOnce).Bool("waits_for_payment", payURL != "").Msg("a subscription was changed")
-	c.readAgain(ctx, who.OrganizationID)
 	return payURL, nil
 }
 
-// readAgain reads what was just changed. It is done in Stripe already, so an
-// answer that does not come is no failure: the webhook or the night brings it.
-func (c *controller) readAgain(ctx context.Context, organizationID int64) {
-	if _, err := c.Refresh(ctx, organizationID); err != nil {
-		zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] a change was made and could not be read yet")
+// made is whether s shows that m was made.
+func (m move) made(s entity.Subscription) bool {
+	is := entity.Next{PlanID: s.PlanID, PriceID: s.PriceID, Seats: s.Seats, ExtraAgents: s.ExtraAgents}
+	if !m.atOnce {
+		is = s.Next
+		is.From = time.Time{}
 	}
+	return is == m.is
 }
 
 func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
 	if err := c.admin(ctx, who); err != nil {
 		return err
 	}
-	_, b, err := c.refresh(ctx, who.OrganizationID, nightly)
-	if errors.Is(err, entity.ErrNotFound) {
+	s, b, err := c.refresh(ctx, who.OrganizationID, time.Time{})
+	switch {
+	case errors.Is(err, entity.ErrNotFound):
 		return entity.ErrNoSubscription
+	case err != nil:
+		return err
+	case !s.PendingUntil.IsZero():
+		err = c.Service.Drop(ctx, b.InvoiceID)
+	case b.ScheduleID == "":
+		return nil // nothing waits: it is as they want it
+	case !b.Ours:
+		return entity.ErrNotOurs
+	default:
+		err = c.Service.TakeBack(ctx, b.ScheduleID)
 	}
-	if err != nil || b.ScheduleID == "" {
-		return err // nothing waits: it is as they want it
-	}
-	if err := c.Service.TakeBack(ctx, b.ScheduleID); err != nil {
+	if err != nil {
 		return noAnswer(err)
 	}
 	audit.SuccessFromContext(ctx, AuditTakeBack).Int64("organization_id", who.OrganizationID).Msg("a change of a subscription was taken back")
-	c.readAgain(ctx, who.OrganizationID)
+	if _, err := c.Refresh(ctx, who.OrganizationID); err != nil {
+		zlog.Warn().Err(err).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was taken back and could not be read yet")
+	}
 	return nil
 }
 

@@ -39,9 +39,16 @@ type Subscription struct {
 	PaidUntil, EndsAt time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for
 	// none. Next are the items from NextFrom on; NextFrom is zero for none.
+	// Ours is whether nothing of anybody else's is lost with the schedule: it
+	// was made here, or has nothing to come.
 	ScheduleID string
+	Ours       bool
 	Next       []Item
 	NextFrom   time.Time
+	// PendingUntil is until when a change waits for its payment, on the
+	// invoice InvoiceID; zero for none that waits.
+	PendingUntil time.Time
+	InvoiceID    string
 }
 
 // Item is a price that is paid, and how often. PriceID is empty for one that
@@ -51,6 +58,9 @@ type Item struct {
 	ID       string
 	PriceID  string
 	Quantity int64
+	// WasPriceID is the price that a change has it in the place of; "" for
+	// none.
+	WasPriceID string
 }
 
 // Product is what prices are for.
@@ -124,4 +134,6 @@ const (
 	ErrNotAKey err = "it is not a secret key"
 	// ErrRefused is a key that Stripe does not take, or not for this.
 	ErrRefused err = "Stripe refused the key"
+	// ErrGone is a customer that Stripe does not know: nothing of it runs.
+	ErrGone err = "Stripe knows no such customer"
 )

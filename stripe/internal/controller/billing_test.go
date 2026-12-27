@@ -312,6 +312,11 @@ func TestAfterADeletedAccount(t *testing.T) {
 		t.Errorf("without Stripe: %v, %v", err, w.rows(t))
 	}
 	w.stripe.Fail(0)
+	w.stripe.BeforeAnswer(func() { w.stripe.Fail(http.StatusInternalServerError) })
+	if err := w.endGone(ctx); err == nil || len(w.rows(t)) != 1 {
+		t.Errorf("Stripe goes away meanwhile: %v, %v", err, w.rows(t))
+	}
+	w.stripe.Fail(0)
 	w.stripe.Break("/v1/subscriptions/", http.StatusInternalServerError, false)
 	if err := w.endGone(ctx); err == nil || len(w.rows(t)) != 1 {
 		t.Errorf("not cancelled: %v, %v", err, w.rows(t))
@@ -349,6 +354,62 @@ func TestDeletedDuringACheckout(t *testing.T) {
 	if url, err := w.Checkout(ctx, ada, monthly); err == nil || url != "" {
 		t.Errorf("%q, %v", url, err)
 	}
+	// So it is while nobody ended it yet.
+	w = selling(t)
+	w.buy(t, monthly)
+	w.stripe.BeforeAnswer(func() { w.delete(t) })
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrNotAdmin) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	must(t, w.endGone(ctx))
+	for _, c := range w.stripe.Checkouts() {
+		if w.stripe.Pay(c.ID) {
+			t.Errorf("%s can still be paid", c.ID)
+		}
+	}
+}
+
+// Who pays on a page and does not come back is read right after it is over,
+// whoever looked meanwhile.
+func TestReadAfterThePage(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	want := func(at time.Time, what string) {
+		t.Helper()
+		var row model.Subscription
+		must(t, w.db.Take(&row, 1).Error)
+		if got := time.Unix(row.NextSyncAt, 0); !got.Equal(at) {
+			t.Errorf("%s: read again at %v", what, got.Sub(now))
+		}
+	}
+	want(now.Add(open+time.Minute), "made")
+	_, err := w.RefreshBilling(ctx, ada)
+	must(t, err)
+	want(now.Add(open+time.Minute), "looked at")
+	over := now.Add(open + time.Minute)
+	w.Now = func() time.Time { return over }
+	must(t, w.readDue(ctx))
+	want(over.Add(nightly), "over")
+}
+
+// A subscription somebody made in Stripe by hand keeps nobody from a plan once
+// it is over.
+func TestAForeignOneThatEnded(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	customer := w.stripe.Customers()[0].ID
+	foreign := sub("active")
+	foreign.Foreign = true
+	w.stripe.Hold(customer, foreign)
+	if _, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, entity.ErrHasPlan) {
+		t.Errorf("while it runs: %v", err)
+	}
+	foreign.Status, foreign.Ended = "canceled", 5
+	w.stripe.Hold(customer, foreign)
+	if b, err := w.RefreshBilling(ctx, ada); err != nil || b.UnknownPrice || !b.CanSubscribe() {
+		t.Errorf("%+v, %v", b, err)
+	}
+	w.buy(t, monthly)
 }
 
 func TestEndGone(t *testing.T) {
@@ -359,17 +420,30 @@ func TestEndGone(t *testing.T) {
 		t.Errorf("no database: %v", err)
 	}
 	w.repo.fails = ""
-	// Another account's stays, and holds up nobody; two failures do.
+	// Another account's stays, and holds up nobody. Stripe knows cus_3 no more,
+	// so nothing of it runs.
 	w.customer(t, 1, "cus_1", model.StatusActive)
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_old'").Error)
 	must(t, w.db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusFree}).Error)
-	for id, customer := range map[int64]string{3: "cus_3", 4: "cus_4", 5: "cus_5"} {
+	for id, customer := range map[int64]string{3: "cus_3", 4: "cus_4", 5: "cus_5", 6: "cus_6"} {
 		w.customer(t, id, customer, model.StatusActive)
 	}
-	if err := w.endGone(ctx); err == nil || strings.Count(err.Error(), "organization ") != 2 {
-		t.Errorf("nobody knows them: %v", err)
+	// Two that always fail are left for later, and hold up nobody else.
+	for _, id := range []string{"sub_4", "sub_5", "sub_4", "sub_5"} {
+		w.stripe.Break("/v1/subscriptions/"+id, http.StatusBadRequest, false)
 	}
-	if rows := w.rows(t); len(rows) != 4 || rows[2] != [2]int16{} || !strings.Contains(log.String(), "another Stripe account") {
-		t.Errorf("left %v, %s", rows, log)
+	for id, customer := range map[string]string{"sub_4": "cus_4", "sub_5": "cus_5", "sub_6": "cus_6"} {
+		held := sub("active")
+		held.ID = id
+		w.stripe.Hold(customer, held)
+	}
+	if err := w.endGone(ctx); err == nil || strings.Count(err.Error(), "organization ") != 2 || len(w.rows(t)) != 4 {
+		t.Errorf("two that fail: %v, left %v", err, w.rows(t))
+	}
+	if err := w.endGone(ctx); err == nil || len(w.rows(t)) != 3 || w.stripe.Held("cus_6")[0].Status != "canceled" {
+		t.Errorf("the one after them: %v, left %v", err, w.rows(t))
+	}
+	if !strings.Contains(log.String(), "another Stripe account") {
+		t.Errorf("%s", log)
 	}
 }

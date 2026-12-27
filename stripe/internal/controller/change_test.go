@@ -270,8 +270,42 @@ func TestADeclinedCard(t *testing.T) {
 	if url, err := w.Change(ctx, ada, pro(5), q); err != nil || url != "https://invoice.example/1" {
 		t.Errorf("%q, %v", url, err)
 	}
-	if b, err := w.Billing(ctx, ada); err != nil || b.ExtraAgents != 0 {
+	b, err := w.Billing(ctx, ada)
+	if err != nil || b.ExtraAgents != 0 || b.PendingUntil.IsZero() {
 		t.Errorf("%+v, %v", b, err)
+	}
+	// They may pay it and not come back.
+	var row model.Subscription
+	must(t, w.db.Take(&row, 1).Error)
+	if got := time.Unix(row.NextSyncAt, 0).Sub(now); got != soon {
+		t.Errorf("read again after %v", got)
+	}
+	// Until it is paid or dropped nothing else is changed.
+	if _, err := w.Quote(ctx, ada, pro(1)); !errors.Is(err, entity.ErrPayFirst) {
+		t.Errorf("another change: %v", err)
+	}
+	w.stripe.Break("/v1/invoices/", http.StatusInternalServerError, false)
+	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) {
+		t.Errorf("not dropped: %v", err)
+	}
+	must(t, w.TakeBack(ctx, ada))
+	w.stripe.Decline(false)
+	if _, b := w.make(t, pro(1)); b.ExtraAgents != 1 || !b.PendingUntil.IsZero() {
+		t.Errorf("%+v", b)
+	}
+}
+
+// What Stripe says cannot always be read. The card and the invoices can still
+// be seen to.
+func TestThePortalWithoutAReading(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "a status of tomorrow" })
+	if url, err := w.Portal(ctx, ada); err != nil || url == "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	w.repo.overtaken = tries
+	if url, err := w.Portal(ctx, ada); err != nil || url == "" {
+		t.Errorf("overtaken: %q, %v", url, err)
 	}
 }
 
@@ -373,7 +407,7 @@ func TestItems(t *testing.T) {
 	prices := map[string]entity.Price{"seat": {Item: entity.ItemSeat}, "agent": {Item: entity.ItemAgent}}
 	got := items([]entity.Paid{{ItemID: "a", PriceID: "agent", Quantity: 1}, {ItemID: "b", PriceID: "seat", Quantity: 1}, {ItemID: "c", PriceID: "seat", Quantity: 2}, {ItemID: "d", PriceID: "agent", Quantity: 3}},
 		prices, entity.Paid{PriceID: "new", Quantity: 3}, entity.Paid{})
-	want := []entity.Paid{{ItemID: "c", PriceID: "seat"}, {ItemID: "d", PriceID: "agent"}, {ItemID: "b", PriceID: "new", Quantity: 3}, {ItemID: "a"}}
+	want := []entity.Paid{{ItemID: "c", PriceID: "seat"}, {ItemID: "d", PriceID: "agent"}, {ItemID: "b", PriceID: "new", Quantity: 3, WasPriceID: "seat"}, {ItemID: "a", WasPriceID: "agent"}}
 	if len(got) != len(want) {
 		t.Fatalf("%+v", got)
 	}
@@ -384,16 +418,176 @@ func TestItems(t *testing.T) {
 	}
 }
 
-// A plan that is not sold by the period of the other is compared by the one
-// they have.
+// What they pay is compared, by the same period.
 func TestLess(t *testing.T) {
-	was := entity.Plan{ID: 2, SeatMonth: 2000, AgentsIncluded: 10}
-	is := entity.Plan{ID: 3, SeatMonth: 1000, SeatYear: 10000, AgentsIncluded: 10}
-	s := entity.Subscription{Seats: 1}
-	for period, want := range map[entity.Period]bool{entity.PeriodMonth: true, entity.PeriodYear: false} {
-		if got := less(was, is, entity.PeriodMonth, entity.Change{Period: period, Seats: 1}, s); got != want {
-			t.Errorf("%d: %v", period, got)
+	month := func(amount int64) entity.Price { return entity.Price{Period: entity.PeriodMonth, Amount: amount} }
+	pro := entity.Plan{ID: 2, SeatMonth: 2000, SeatYear: 20000}
+	for name, tc := range map[string]struct {
+		was, is entity.Plan
+		paid    entity.Price
+		period  entity.Period
+		want    bool
+	}{
+		"a smaller plan":                       {pro, entity.Plan{ID: 3, SeatMonth: 1000}, month(2000), entity.PeriodMonth, true},
+		"a bigger plan":                        {pro, entity.Plan{ID: 3, SeatMonth: 3000}, month(2000), entity.PeriodMonth, false},
+		"bigger than their old price":          {entity.Plan{ID: 2, SeatMonth: 9900}, entity.Plan{ID: 3, SeatMonth: 6000}, month(2000), entity.PeriodMonth, false},
+		"smaller, by the year from now on":     {pro, entity.Plan{ID: 3, SeatMonth: 1000, SeatYear: 10000}, month(2000), entity.PeriodYear, true},
+		"smaller, and only sold by the year":   {pro, entity.Plan{ID: 3, SeatYear: 10000}, month(2000), entity.PeriodYear, true},
+		"bigger, and only sold by the year":    {pro, entity.Plan{ID: 3, SeatYear: 60000}, month(2000), entity.PeriodYear, false},
+		"smaller, with no period they share":   {entity.Plan{ID: 2, SeatMonth: 2000}, entity.Plan{ID: 3, SeatYear: 10000}, month(2000), entity.PeriodYear, true},
+		"the same plan, by the year from now":  {pro, pro, month(2000), entity.PeriodYear, false},
+		"the same plan, by the month from now": {pro, pro, entity.Price{Period: entity.PeriodYear, Amount: 20000}, entity.PeriodMonth, true},
+	} {
+		if got := less(tc.was, tc.is, tc.paid, entity.Change{Period: tc.period, Seats: 1}, entity.Subscription{Seats: 1}); got != tc.want {
+			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// The subscription went on for another period since the price was shown: what
+// was to come in a day would come in a month.
+func TestRenewedMeanwhile(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	q, err := w.Quote(ctx, ada, pro(1))
+	must(t, err)
+	w.hold(t, func(s *stripetest.Subscription) { s.PaidUntil += 31 * 24 * 3600 })
+	if _, err := w.Change(ctx, ada, pro(1), q); !errors.Is(err, entity.ErrAmount) || w.held().Next != nil {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+}
+
+// The schedule of a change for less stays for a period after it was made. Its
+// dates are not those of what is bought next.
+func TestAfterAChangeForLess(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	left := func(s *stripetest.Subscription) { s.Schedule, s.Marked = "sub_sched_9", true }
+	w.hold(t, left)
+	if q, b := w.make(t, pro(5)); !q.AtOnce || b.ExtraAgents != 5 || w.held().Schedule != "" {
+		t.Errorf("more: %+v, %+v", b, w.held())
+	}
+	w.hold(t, left)
+	if _, b := w.make(t, pro(1)); b.Next.ExtraAgents != 1 || w.held().Schedule != "sub_sched_"+w.held().ID {
+		t.Errorf("less: %+v, %+v", b, w.held())
+	}
+	w = subscribed(t, entity.PeriodMonth)
+	w.hold(t, left)
+	w.stripe.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
+	if _, err := w.Quote(ctx, ada, pro(5)); !errors.Is(err, entity.ErrNoAnswer) {
+		t.Errorf("it cannot go: %v", err)
+	}
+}
+
+// What somebody planned in Stripe by hand is theirs.
+func TestAScheduleOfOthers(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) { s.Schedule, s.Ends = "sub_sched_9", "cancel" })
+	if _, err := w.Quote(ctx, ada, pro(5)); !errors.Is(err, entity.ErrEnding) {
+		t.Errorf("one that ends it: %v", err)
+	}
+	if _, err := w.Portal(ctx, ada); err != nil || w.held().Schedule == "" {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+	w.hold(t, func(s *stripetest.Subscription) {
+		s.Ends, s.Next = "", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+	})
+	if err := w.TakeBack(ctx, ada); !errors.Is(err, entity.ErrNotOurs) || w.held().Next == nil {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+	w.hold(t, func(s *stripetest.Subscription) { s.Ends, s.Next = "renew", nil })
+	if _, err := w.Quote(ctx, ada, pro(5)); !errors.Is(err, entity.ErrNotOurs) || w.held().Schedule == "" {
+		t.Errorf("one that does something else at its end: %v, %+v", err, w.held())
+	}
+}
+
+// It is taken back, also where that cannot be read.
+func TestTakenBackUnread(t *testing.T) {
+	log := logged(t)
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	w.make(t, pro(1))
+	w.repo.fails, w.repo.spares = "SaveReading", new(int)
+	*w.repo.spares = 1
+	if err := w.TakeBack(ctx, ada); err != nil || w.held().Next != nil || !strings.Contains(log.String(), "taken back and could not be read yet") {
+		t.Errorf("%v, %+v", err, w.held())
+	}
+}
+
+// A discount that was given in Stripe stays.
+func TestAChangeKeepsTheDiscount(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, pro(5))
+	w.hold(t, func(s *stripetest.Subscription) { s.Discount = "di_1" })
+	if _, b := w.make(t, pro(1)); b.Next.ExtraAgents != 1 {
+		t.Errorf("%+v", b)
+	}
+}
+
+// A plan that somebody has, or is about to have, is not deleted; one that was
+// deleted a moment after it was bought can be left.
+func TestDeletedPlans(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.make(t, entity.Change{PlanID: studio, Period: entity.PeriodMonth})
+	w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth})
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
+	if err := w.DeletePlan(ctx, entity.PlanPro); !errors.Is(err, entity.ErrInUse) {
+		t.Errorf("they are about to have it: %v", err)
+	}
+	must(t, w.TakeBack(ctx, ada), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOnSale }),
+		w.db.Exec("UPDATE addon_stripe_plans SET state = ? WHERE id = ?", model.PlanDeleted, studio).Error,
+		w.db.Exec("DELETE FROM addon_stripe_prices WHERE plan_id = ? AND item = ?", studio, model.ItemAgent).Error)
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 2}); !errors.Is(err, entity.ErrNotOffered) {
+		t.Errorf("agents that were never sold with it: %v", err)
+	}
+	if _, b := w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth}); b.NextPlan.ID != entity.PlanPro {
+		t.Errorf("%+v", b)
+	}
+}
+
+// Stripe did it, and its answer was lost: nobody is told that nothing changed.
+func TestALostAnswer(t *testing.T) {
+	const path = "/v1/subscription"
+	w := subscribed(t, entity.PeriodMonth)
+	for _, agents := range []int64{5, 1} { // at once, and later
+		q, err := w.Quote(ctx, ada, pro(agents))
+		must(t, err)
+		if agents == 5 {
+			w.stripe.Break(path+"s/", http.StatusInternalServerError, true)
+		} else {
+			w.stripe.Break(path+"_schedules/", http.StatusInternalServerError, true)
+		}
+		if url, err := w.Change(ctx, ada, pro(agents), q); err != nil || url != "" {
+			t.Errorf("%d agents: %q, %v", agents, url, err)
+		}
+	}
+	if is := w.held(); is.Agents != 5 || is.Next.Agents != 1 {
+		t.Errorf("%+v", is)
+	}
+	// Stripe is away for good: it is not known.
+	w = subscribed(t, entity.PeriodMonth)
+	q, err := w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.stripe.Break(path+"s/", http.StatusInternalServerError, true)
+	var away func()
+	away = func() {
+		if w.held().Agents == 5 {
+			w.stripe.Fail(http.StatusInternalServerError)
+			return
+		}
+		w.stripe.BeforeAnswer(away)
+	}
+	w.stripe.BeforeAnswer(away)
+	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrUnclear) {
+		t.Errorf("%v", err)
+	}
+	// The payment did not go through, and nor did the answer.
+	w = subscribed(t, entity.PeriodMonth)
+	q, err = w.Quote(ctx, ada, pro(5))
+	must(t, err)
+	w.stripe.Decline(true)
+	w.stripe.Break(path+"s/", http.StatusInternalServerError, true)
+	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrPayFirst) {
+		t.Errorf("%v", err)
 	}
 }
 

@@ -42,14 +42,14 @@ func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
 		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents,
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "",
-		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt),
+		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
 	}
 	if b.Plan.ID != entity.PlanNone {
 		plan := offerToView(b.Plan)
 		out.Plan = &plan
 	}
-	if out.SeatAmount = b.SeatAmount; !b.Next.From.IsZero() {
+	if out.SeatAmount, out.AgentAmount = b.SeatAmount, b.AgentAmount; !b.Next.From.IsZero() {
 		out.Next = &view.Next{From: b.Next.From, Period: periodNames[b.NextPeriod], Seats: b.Next.Seats, ExtraAgents: b.Next.ExtraAgents}
 		if b.NextPlan.ID != entity.PlanNone {
 			plan := offerToView(b.NextPlan)

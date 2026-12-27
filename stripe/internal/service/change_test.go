@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stripe/stripe-go/v87"
+
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
@@ -66,38 +68,50 @@ func TestChangeNow(t *testing.T) {
 	if url, err := s.ChangeNow(ctx, c); err != nil || url != "https://invoice.example/1" || one(t, s).Items[0].Quantity != 2 {
 		t.Errorf("declined: %q, %v", url, err)
 	}
+	got := one(t, s)
+	if got.InvoiceID != "in_of_sub_1" || time.Until(got.PendingUntil) < time.Hour {
+		t.Errorf("it waits for its payment: %+v", got)
+	}
+	if err := s.Drop(ctx, got.InvoiceID); err != nil || !one(t, s).PendingUntil.IsZero() {
+		t.Errorf("dropped: %v, %+v", err, one(t, s))
+	}
 	pretend.Stubborn(true)
 	if url, err := s.ChangeNow(ctx, c); !errors.Is(err, ErrNoAnswer) || url != "" {
 		t.Errorf("declined, with no page: %q, %v", url, err)
+	}
+	// A customer's credit is paid from now, and is gone later.
+	pretend.Credit(1000)
+	c.Items[0].Quantity = 3
+	due, err = s.Due(ctx, c)
+	recurring, again = s.Recurring(ctx, c)
+	if err != nil || again != nil || due != 1000 || recurring != 6000 {
+		t.Errorf("with credit due %d, then %d: %v, %v", due, recurring, err, again)
 	}
 }
 
 func TestChangeLater(t *testing.T) {
 	ctx := context.Background()
 	pretend, s := selling(t)
-	hold := func(live bool) {
-		pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 2, Agents: 5, Price: stripetest.SeatPrice, PaidUntil: paidUntil, Live: live})
-	}
-	hold(false)
-	if got := one(t, s); got.ScheduleID != "" || !got.NextFrom.IsZero() || got.Next != nil {
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 2, Agents: 5, Price: stripetest.SeatPrice, PaidUntil: paidUntil, Discount: "di_1"})
+	if got := one(t, s); got.ScheduleID != "" || got.Ours || !got.NextFrom.IsZero() || got.Next != nil {
 		t.Errorf("nothing to come: %+v", got)
 	}
-	c := Change{SubscriptionID: "sub_1", Items: []Item{{ID: "sub_1_seat", PriceID: "price_year", Quantity: 1}, {ID: "sub_1_agent"}}}
+	c := Change{SubscriptionID: "sub_1", Items: []Item{{ID: "sub_1_seat", PriceID: "price_year", Quantity: 1, WasPriceID: stripetest.SeatPrice}, {ID: "sub_1_agent"}}}
 	// It breaks off once the schedule is made: what was paid for stays, and
-	// the next try fills it in.
+	// nothing is lost with it.
 	pretend.Break("/v1/subscription_schedules/", http.StatusInternalServerError, false)
-	if err := s.ChangeLater(ctx, c, "", true); !errors.Is(err, ErrNoAnswer) {
+	if err := s.ChangeLater(ctx, c, true); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("%v", err)
 	}
 	got := one(t, s)
-	if got.ScheduleID == "" || !got.NextFrom.IsZero() {
+	if got.ScheduleID == "" || !got.Ours || !got.NextFrom.IsZero() {
 		t.Fatalf("%+v", got)
 	}
-	if err := s.ChangeLater(ctx, c, got.ScheduleID, true); err != nil {
+	if err := errors.Join(s.TakeBack(ctx, got.ScheduleID), s.ChangeLater(ctx, c, true)); err != nil {
 		t.Fatal(err)
 	}
 	got = one(t, s)
-	if !got.NextFrom.Equal(time.Unix(paidUntil, 0)) || !reflect.DeepEqual(got.Next, []Item{{PriceID: "price_year", Quantity: 1}}) || got.Items[0].Quantity != 2 {
+	if !got.NextFrom.Equal(time.Unix(paidUntil, 0)) || !got.Ours || !reflect.DeepEqual(got.Next, []Item{{PriceID: "price_year", Quantity: 1}}) || got.Items[0].Quantity != 2 {
 		t.Errorf("%+v", got)
 	}
 	if held := pretend.Held("cus_1")[0]; held.Next.ID != "year" {
@@ -111,12 +125,60 @@ func TestChangeLater(t *testing.T) {
 	}
 	// By the month, with the agents.
 	c.Items = []Item{{PriceID: "price_month", Quantity: 1}, {PriceID: "price_agent", Quantity: 3}}
-	if err := s.ChangeLater(ctx, c, "", false); err != nil || len(one(t, s).Next) != 2 || pretend.Held("cus_1")[0].Next.ID != "month" {
+	if err := s.ChangeLater(ctx, c, false); err != nil || len(one(t, s).Next) != 2 || pretend.Held("cus_1")[0].Next.ID != "month" {
 		t.Errorf("%v, %+v", err, one(t, s))
 	}
-	hold(true) // which the pretend one gives no current phase
-	if err := s.ChangeLater(ctx, c, "", false); !errors.Is(err, ErrNoAnswer) {
-		t.Errorf("no current phase: %v", err)
+	// One made with a later phase is none that was made here.
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, PaidUntil: paidUntil, Next: &stripetest.Subscription{Seats: 1}})
+	if err := s.ChangeLater(ctx, c, false); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("two phases: %v", err)
+	}
+}
+
+// What is in Stripe and was not made here is told apart.
+func TestSchedulesOfOthers(t *testing.T) {
+	pretend, s := selling(t)
+	next := &stripetest.Subscription{Seats: 1}
+	for name, tc := range map[string]struct {
+		has  stripetest.Subscription
+		want Subscription
+	}{
+		"a change to come":  {stripetest.Subscription{Next: next}, Subscription{ScheduleID: "s_1", NextFrom: time.Unix(paidUntil, 0)}},
+		"made here":         {stripetest.Subscription{Next: next, Marked: true}, Subscription{ScheduleID: "s_1", Ours: true, NextFrom: time.Unix(paidUntil, 0)}},
+		"left over":         {stripetest.Subscription{}, Subscription{ScheduleID: "s_1", Ours: true}},
+		"an end":            {stripetest.Subscription{Ends: "cancel"}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(paidUntil, 0)}},
+		"cancelled before":  {stripetest.Subscription{Ends: "cancel", CancelAt: 7}, Subscription{ScheduleID: "s_1", EndsAt: time.Unix(7, 0)}},
+		"over":              {stripetest.Subscription{Status: "canceled", Ended: 5, Next: next}, Subscription{}},
+		"over, still there": {stripetest.Subscription{Status: "past_due", Next: next, Marked: true, Released: true}, Subscription{}},
+	} {
+		tc.has.ID, tc.has.Schedule, tc.has.PaidUntil = "sub_1", "s_1", paidUntil
+		if tc.has.Status == "" {
+			tc.has.Status = "active"
+		}
+		pretend.Hold("cus_1", tc.has)
+		if got := one(t, s); got.ScheduleID != tc.want.ScheduleID || got.Ours != tc.want.Ours || !got.NextFrom.Equal(tc.want.NextFrom) || !got.EndsAt.Equal(tc.want.EndsAt) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// Stripe replaces the phases with what it is sent: whatever is left out of them
+// is gone.
+func TestWhatAScheduleKeeps(t *testing.T) {
+	rates := []*stripe.TaxRate{{ID: "txr_1"}}
+	got := phase(&stripe.SubscriptionSchedulePhase{
+		Metadata: map[string]string{"a": "b"}, DefaultTaxRates: rates, AutomaticTax: &stripe.SubscriptionAutomaticTax{Enabled: true},
+		Discounts: []*stripe.SubscriptionSchedulePhaseDiscount{{Discount: &stripe.Discount{ID: "di_1"}, Coupon: &stripe.Coupon{ID: "c_1"}}, {Coupon: &stripe.Coupon{ID: "c_2"}}, {PromotionCode: &stripe.PromotionCode{ID: "promo_1"}}, {}},
+	})
+	if got.Metadata["a"] != "b" || *got.DefaultTaxRates[0] != "txr_1" || !*got.AutomaticTax.Enabled || len(got.Discounts) != 4 ||
+		*got.Discounts[0].Discount != "di_1" || got.Discounts[0].Coupon != nil || *got.Discounts[1].Coupon != "c_2" || *got.Discounts[2].PromotionCode != "promo_1" {
+		t.Errorf("%+v", got)
+	}
+	item := phaseItem("price_1", 2, &stripe.SubscriptionSchedulePhaseItem{
+		Metadata: map[string]string{"a": "b"}, TaxRates: rates, Discounts: []*stripe.SubscriptionSchedulePhaseItemDiscount{{Discount: &stripe.Discount{ID: "di_2"}}},
+	})
+	if item.Metadata["a"] != "b" || *item.TaxRates[0] != "txr_1" || *item.Discounts[0].Discount != "di_2" || *item.Quantity != 2 {
+		t.Errorf("%+v", item)
 	}
 }
 
@@ -129,7 +191,7 @@ func TestChangesWithoutStripe(t *testing.T) {
 	_, recurring := s.Recurring(ctx, c)
 	_, next := s.NextPayment(ctx, "sub_1")
 	_, now := s.ChangeNow(ctx, c)
-	for i, err := range []error{due, recurring, next, now, s.ChangeLater(ctx, c, "", false), s.ChangeLater(ctx, c, "sub_sched_1", false), s.TakeBack(ctx, "sub_sched_1")} {
+	for i, err := range []error{due, recurring, next, now, s.ChangeLater(ctx, c, false), s.TakeBack(ctx, "sub_sched_1"), s.Drop(ctx, "in_1")} {
 		if !errors.Is(err, ErrNoAnswer) {
 			t.Errorf("%d: %v", i, err)
 		}

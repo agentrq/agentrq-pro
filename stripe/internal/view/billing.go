@@ -34,7 +34,9 @@ type Billing struct {
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
+	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
 	SeatAmount   int64      `json:"seatAmount"`
+	AgentAmount  int64      `json:"agentAmount"`
 	Next         *Next      `json:"next,omitempty"`
 	Offers       []Offer    `json:"offers"`
 }

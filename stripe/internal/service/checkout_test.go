@@ -128,30 +128,30 @@ func TestPortal(t *testing.T) {
 func TestBuyingWithoutStripe(t *testing.T) {
 	ctx := context.Background()
 	pretend, s := selling(t)
-	calls := map[string]func() error{
-		"/v1/customers":         func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err },
-		"/v1/checkout/sessions": func() error { _, err := s.CreateCheckout(ctx, Checkout{}); return err },
-		"/v1/subscriptions/":    func() error { return s.Cancel(ctx, "sub_1") },
-		"/v1/billing_portal/configurations": func() error {
-			_, err := s.Portal(ctx, "cus_1", "")
-			return err
-		},
-		"/v1/billing_portal/sessions": func() error {
-			_, err := s.Portal(ctx, "cus_1", "")
-			return err
-		},
+	portal := func() error { _, err := s.Portal(ctx, "cus_1", ""); return err }
+	calls := []struct {
+		path string
+		call func() error
+	}{
+		{"/v1/customers", func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err }},
+		{"/v1/checkout/sessions", func() error { _, err := s.CreateCheckout(ctx, Checkout{}); return err }},
+		{"/v1/subscriptions/", func() error { return s.Cancel(ctx, "sub_1") }},
+		// In this order: the configuration is made once.
+		{"/v1/billing_portal/configurations", portal}, {"/v1/billing_portal/sessions", portal},
 	}
-	for path, call := range calls {
-		pretend.Break(path, http.StatusForbidden, false)
-		if err := call(); !errors.Is(err, ErrRefused) {
-			t.Errorf("%s refused: %v", path, err)
+	for _, c := range calls {
+		pretend.Break(c.path, http.StatusForbidden, false)
+		if err := c.call(); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s refused: %v", c.path, err)
 		}
 	}
 	pretend.Fail(http.StatusInternalServerError)
-	calls["the list"] = func() error { return s.EndCheckouts(ctx, "cus_1", "") }
-	for path, call := range calls {
-		if err := call(); !errors.Is(err, ErrNoAnswer) {
-			t.Errorf("%s: %v", path, err)
+	for _, c := range calls {
+		if err := c.call(); !errors.Is(err, ErrNoAnswer) {
+			t.Errorf("%s: %v", c.path, err)
 		}
+	}
+	if err := s.EndCheckouts(ctx, "cus_1", ""); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("the list: %v", err)
 	}
 }

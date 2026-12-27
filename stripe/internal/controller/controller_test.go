@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -546,12 +547,44 @@ func TestStartWithoutPlans(t *testing.T) {
 	}
 }
 
+// What a deleted account bought is ended at once, between two rounds.
+func TestDeletedMeanwhile(t *testing.T) {
+	log := logged(t)
+	w := start(t)
+	deleted := make(chan struct{})
+	w.Deleted = deleted
+	w.customer(t, 1, "cus_1", model.StatusActive)
+	w.stripe.Hold("cus_1", sub("active"))
+	w.repo.fails = "ListWithoutOrganization"
+	running, stop := context.WithCancel(ctx)
+	ended := make(chan bool)
+	go func() { ended <- w.rest(running, nil) }()
+	deleted <- struct{}{}
+	deleted <- struct{}{} // it is through with the first
+	stop()
+	if <-ended {
+		t.Error("a tick that never came")
+	}
+	if !strings.Contains(log.String(), "could not be cancelled yet") || len(w.rows(t)) != 1 {
+		t.Errorf("no database: %s", log)
+	}
+	w.repo.fails = ""
+	tick := make(chan time.Time)
+	go func() { ended <- w.rest(ctx, tick) }()
+	deleted <- struct{}{}
+	tick <- now
+	if !<-ended || len(w.rows(t)) != 0 || w.stripe.Held("cus_1")[0].Status != "canceled" {
+		t.Errorf("left %v, %+v", w.rows(t), w.stripe.Held("cus_1"))
+	}
+}
+
 // The round is done again and again.
 func TestRun(t *testing.T) {
 	w := start(t)
 	w.repo.fails = "ListDue"
 	w.organizations(t, 2)
-	w.customer(t, 1, "cus_1", model.StatusActive) // deleted, and Stripe does not know it
+	w.customer(t, 1, "cus_1", model.StatusActive) // deleted, and Stripe is away
+	w.stripe.Fail(http.StatusInternalServerError)
 	w.Every = time.Millisecond
 	running, stop := context.WithCancel(ctx)
 	var rounds atomic.Int32

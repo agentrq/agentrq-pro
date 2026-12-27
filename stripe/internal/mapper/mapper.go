@@ -59,10 +59,10 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	out := entity.Subscription{
 		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
-		PlanID: m.PlanID, PriceID: m.PriceID, UnknownPrice: m.UnknownPrice,
+		PlanID: m.PlanID, PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
-		FreeEndsAt: timeToEntity(m.FreeEndsAt), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), PayableUntil: timeToEntity(m.PayableUntil), PendingUntil: timeToEntity(m.PendingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings,
 	}
 	if m.CustomerID != nil {
 		out.CustomerID = *m.CustomerID
@@ -76,10 +76,10 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	return model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
-		PlanID: s.PlanID, PriceID: s.PriceID, UnknownPrice: s.UnknownPrice,
+		PlanID: s.PlanID, PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
 		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
 		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
-		SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
+		PayableUntil: timeToModel(s.PayableUntil), PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings,
 	}
 }
 
@@ -106,7 +106,8 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 		out[i] = entity.Bought{
 			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
 			EndedAt: s.EndedAt, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
-			ScheduleID: s.ScheduleID, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
+			ScheduleID: s.ScheduleID, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
+			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}
 	}
 	return out
@@ -124,7 +125,7 @@ func paidToEntity(items []service.Item) []entity.Paid {
 func PaidToService(paid []entity.Paid) []service.Item {
 	out := make([]service.Item, len(paid))
 	for i, p := range paid {
-		out[i] = service.Item{ID: p.ItemID, PriceID: p.PriceID, Quantity: p.Quantity}
+		out[i] = service.Item{ID: p.ItemID, PriceID: p.PriceID, Quantity: p.Quantity, WasPriceID: p.WasPriceID}
 	}
 	return out
 }

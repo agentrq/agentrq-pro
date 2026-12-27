@@ -25,6 +25,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_subscriptions.readings":          "a counter",
 			"addon_stripe_subscriptions.price_id":          "Stripe's",
 			"addon_stripe_subscriptions.plan_id":           "a plan",
+			"addon_stripe_subscriptions.agent_price_id":    "Stripe's",
 			"addon_stripe_subscriptions.next_price_id":     "Stripe's",
 			"addon_stripe_subscriptions.next_plan_id":      "a plan",
 			"addon_stripe_subscriptions.next_seats":        "a number of people",
