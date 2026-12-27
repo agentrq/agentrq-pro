@@ -45,8 +45,14 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
-- **The row of an organization that is gone stays while it has a customer whose
-  subscription has not ended**: Stripe charges on until it is cancelled there.
+- **The row of an organization that is gone stays while it has a customer**, also
+  one that stands at Ended: a subscription made by hand in Stripe may still
+  run. Only Stripe's own word that nothing does may take the row away.
+- **"Not clear" is not "away"** (`service.ErrAway`). One customer that Stripe
+  says nothing clear of must not end a round of readings, and its webhook is
+  answered with success: Stripe turns off an address that keeps failing.
+- **Only a trial of a plan here uses up the one trial**: the customer may have
+  tried another product of the same Stripe account.
 - **What an admin decided stands against a subscription that was over before**
   (`apply`): Stripe goes on naming the old one at every reading.
 - **A customer and a price are of one Stripe account**, sandbox or live

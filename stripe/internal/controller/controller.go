@@ -101,8 +101,19 @@ func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.Refresh(ctx, row.OrganizationID)
+	if _, err = c.Refresh(ctx, row.OrganizationID); unclear(err) {
+		// Sent again it would be no clearer, and Stripe turns off an address
+		// that keeps failing, for everybody. The daily reading goes on.
+		zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a webhook told of a subscription that is not clear; the last known state stands")
+		return nil
+	}
 	return err
+}
+
+// unclear is whether err is about the one that Stripe was asked about, and says
+// nothing of the others.
+func unclear(err error) bool {
+	return errors.Is(err, entity.ErrNoAnswer) && !errors.Is(err, service.ErrAway)
 }
 
 func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
@@ -216,8 +227,8 @@ func wait(ctx context.Context, c <-chan time.Time) bool {
 }
 
 // readDue reads the subscriptions that nobody read for a day. One that Stripe
-// says nothing clear of waits for an hour and holds up no other; once two in a
-// row fail, the others wait too, as Stripe is likely away.
+// says nothing clear of waits for an hour and holds up no other, however many
+// there are; once two in a row fail as Stripe is away, the others wait too.
 func (c *controller) readDue(ctx context.Context) error {
 	failed := 0
 	for {
@@ -234,13 +245,14 @@ func (c *controller) readDue(ctx context.Context) error {
 			if !mine {
 				continue
 			}
-			if _, err := c.Refresh(ctx, row.OrganizationID); err != nil {
-				if failed++; failed > 1 {
-					return err
-				}
-				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a subscription could not be read; the last known state stands, and it is tried again")
-			} else {
+			_, err = c.Refresh(ctx, row.OrganizationID)
+			if err == nil || unclear(err) {
 				failed = 0
+			} else if failed++; failed > 1 {
+				return err
+			}
+			if err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a subscription could not be read; the last known state stands, and it is tried again")
 			}
 			if !wait(ctx, time.After(c.Pause)) {
 				return ctx.Err()

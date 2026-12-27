@@ -84,7 +84,8 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// With an organization its row goes, unless Stripe may still charge for it.
+// With an organization its row goes, unless something of theirs may still run
+// in Stripe: at Ended too, beside which one made by hand there may go on.
 func TestAccountDeleted(t *testing.T) {
 	w := start(t)
 	w.organizations(t, 1)
@@ -100,7 +101,7 @@ func TestAccountDeleted(t *testing.T) {
 		must(t, AccountDeleted(ctx, w.repo))
 	}
 	rows := w.rows(t)
-	if _, there := rows[3]; !there || len(rows) != 2 {
+	if rows[1] == ([2]int16{}) || rows[3][0] != int16(model.StatusActive) || rows[4][0] != int16(model.StatusEnded) || len(rows) != 3 {
 		t.Errorf("left: %v", rows)
 	}
 }

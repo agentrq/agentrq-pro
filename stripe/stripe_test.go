@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
+
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
@@ -257,6 +260,17 @@ func TestBuildRefuses(t *testing.T) {
 	}
 	if _, err := build(addon.Host{Config: blocks{}}); err == nil || errors.Is(err, addon.ErrDependencyOff) {
 		t.Errorf("a block that cannot be read: %v", err)
+	}
+	// The name is said, as nothing else shows that webhooks are refused.
+	log, logger := &strings.Builder{}, zlog.Logger
+	t.Cleanup(func() { zlog.Logger = logger })
+	zlog.Logger = zerolog.New(log)
+	for secret, says := range map[string]bool{"": true, stripetest.Secret: false} {
+		log.Reset()
+		t.Setenv(webhookSecretEnv, secret)
+		if _, err := build(addon.Host{Config: blocks{block: `{}`}}); err != nil || strings.Contains(log.String(), webhookSecretEnv) != says {
+			t.Errorf("a webhook secret %v: %v, %s", !says, err, log)
+		}
 	}
 	t.Setenv(keyEnv, live)
 	if parts, err := build(addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`}}); err != nil || parts.Start == nil || parts.Stop == nil {
