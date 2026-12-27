@@ -563,9 +563,9 @@ secret's current one, then deploy `KeyChange=no` (Terraform: remove
 ```sh
 names && writes_next && {
   next=$(version_of NEXT) current=$(version_of AWSCURRENT)
-  [ "$next" = "$current" ] ||
+  [ -n "$next" ] && { [ "$next" = "$current" ] ||
     aws secretsmanager update-secret-version-stage --secret-id "$key" \
-      --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"
+      --version-stage AWSCURRENT --move-to-version-id "$next" --remove-from-version-id "$current"; }
 } && echo "the new key is the current one"
 ```
 
