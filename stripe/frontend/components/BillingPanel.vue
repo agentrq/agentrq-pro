@@ -186,8 +186,9 @@ onMounted(async () => {
   if (!billing.value) return
   if (back === 'done') return confirmed()
   if (back === 'back' && billing.value.canSubscribe) return greet('Nothing was charged.')
-  // What they did there is not here yet.
-  if (back === 'portal') await refreshBilling().then(show, () => {})
+  // What they did or paid at Stripe may not be here yet: nobody is told to pay
+  // what is paid.
+  if (back === 'portal' || notice(billing.value)) await refreshBilling().then(show, () => {})
 })
 
 // What the person does: once at a time, and with what went wrong.

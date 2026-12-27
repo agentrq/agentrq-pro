@@ -167,6 +167,7 @@ describe('the Billing tab', () => {
   })
 
   it('has a failed payment seen to, and changes nothing until then', async () => {
+    server['POST /refresh'] = { ...active, status: 'pastDue' }
     await open({ ...active, status: 'pastDue' })
     expect(text('billing-notice')[0]).toContain('did not go through')
     expect(document.getElementById('billing-extra')).toBeNull()
@@ -175,7 +176,17 @@ describe('the Billing tab', () => {
     expect(went).toBe('https://stripe.example/portal')
   })
 
+  it('asks Stripe before anybody pays what is paid by now', async () => {
+    await open({ ...active, status: 'pastDue' })
+    expect(one('billing-notice')).toBeUndefined()
+    app.unmount()
+    server['POST /refresh'] = says(424)
+    await open({ ...active, pendingUntil: at })
+    expect(text('billing-notice')[0]).toContain('waits for its payment')
+  })
+
   it('asks for no amount where nothing is paid next', async () => {
+    server['POST /refresh'] = { ...active, status: 'unpaid' }
     for (const b of [none, { ...active, endsAt: at }, { ...active, status: 'unpaid' }]) {
       await open(b)
       app.unmount()
@@ -335,6 +346,7 @@ describe('the Billing tab', () => {
       await click('billing-change-confirm')
       expect(went).toBe('https://stripe.example/invoice')
       app.unmount()
+      server['POST /refresh'] = { ...active, pendingUntil: at }
       await open({ ...active, pendingUntil: at })
       expect(text('billing-notice')[0]).toContain('waits for its payment')
       await click('billing-take-back')
