@@ -47,7 +47,7 @@ test.describe('limits', () => {
     await expect(field).toHaveAttribute('placeholder', 'Unlimited')
     await field.fill('many')
     await page.getByRole('button', { name: 'Save' }).click()
-    await expect(page.getByRole('alert')).toContainText('Type a whole number')
+    await expect(page.getByTestId('field-error')).toContainText('Type a whole number')
     await field.fill('1')
     await field.press('Enter')
     await expect(page.getByText('Limits saved.')).toBeVisible()

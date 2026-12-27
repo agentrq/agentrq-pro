@@ -29,7 +29,9 @@ type Category struct{ Title, Help string }
 // Kind is a thing that can have a limit.
 type Kind struct {
 	Key, Label, Help string
-	Category         Category
+	// Unit is what its number counts, "" where the label says it.
+	Unit     string
+	Category Category
 	// Least is the smallest number it can be, and Deletes whether a lower one
 	// deletes something.
 	Least   Value

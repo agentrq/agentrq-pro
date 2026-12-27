@@ -38,7 +38,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 ## How long finished work is kept
 
-**Data kept (days)** is no number of places but a time. Once it is set, finished tasks, completed or rejected, that nobody touched for longer are deleted, with their messages and files.
+**Data kept** is no number of places but a time, in days. Once it is set, finished tasks, completed or rejected, that nobody touched for longer are deleted, with their messages and files.
 
 - **Nothing is deleted until you set a number**, and nothing by a new number before it is a day old. Until then, change it back or empty the field, and nothing is lost.
 - **The page counts first.** Before it saves a shorter time, it says how many finished tasks would go now and from when, and asks. The time stays beside the field until then.
