@@ -280,6 +280,12 @@ func TestCustomerAndPeople(t *testing.T) {
 				t.Errorf("%d an admin of %d: %v, %v", who[1], who[0], is, err)
 			}
 		}
+		// A membership has the account's id for its Personal organization.
+		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
+			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {
+				t.Errorf("of %d: %d, %v", user, id, err)
+			}
+		}
 		for id, want := range map[int64]int64{1: 2, 2: 1, 3: 0} {
 			if n, err := r.CountPeople(ctx, id); err != nil || n != want {
 				t.Errorf("people in %d: %d, %v", id, n, err)

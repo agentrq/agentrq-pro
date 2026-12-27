@@ -29,6 +29,8 @@ const (
 	// Account is the id of its account.
 	Account = "acct_pretend"
 	Secret  = "whsec_pretend"
+	// accountPath says whose the key is.
+	accountPath = "/v1/account"
 	// SeatPrice and AgentPrice are what its subscriptions are paid at.
 	SeatPrice, AgentPrice = "price_seat", "price_agent"
 )
@@ -118,6 +120,8 @@ type (
 		// stubborn is one whose subscriptions and checkouts go on after they
 		// were ended.
 		stubborn bool
+		account  string          // the id of the key's
+		deleted  map[string]bool // the customers that were
 	}
 
 	said struct {
@@ -135,7 +139,7 @@ type (
 
 // New is a Stripe with nobody in it, until t ends.
 func New(t testing.TB) *Stripe {
-	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}}
+	s := &Stripe{held: map[string][]Subscription{}, products: map[string]Product{}, said: map[string]said{}, account: Account, deleted: map[string]bool{}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -279,7 +283,11 @@ func (s *Stripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status, body := s.answer(r)
 	s.mu.Lock()
 	before := s.before
-	s.before = nil
+	if r.URL.Path == accountPath {
+		before = nil // asked once, whenever that is
+	} else {
+		s.before = nil
+	}
 	s.mu.Unlock()
 	if before != nil {
 		before()
@@ -311,6 +319,9 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 			s.said[key] = said{status, body}
 		}
 		return status, body
+	}
+	if r.URL.Path == accountPath {
+		return http.StatusOK, fmt.Appendf(nil, `{"object":"account","id":%q}`, s.account)
 	}
 	if r.URL.Path == "/v1/prices" {
 		return s.pricesByKey(r.URL.Query().Get("lookup_keys[0]"))
@@ -362,6 +373,31 @@ func wrong(status int, code string) (int, []byte) {
 	return status, fmt.Appendf(nil, `{"error":{"type":"invalid_request_error","code":%q,"message":"Invalid API Key provided: %s"}}`, code, Key)
 }
 
+func noCustomer() (int, []byte) {
+	return http.StatusBadRequest, []byte(`{"error":{"type":"invalid_request_error","code":"resource_missing","param":"customer"}}`)
+}
+
+// OtherAccount has the key be of another account than Account, or not.
+func (s *Stripe) OtherAccount(other bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.account = Account; other {
+		s.account = "acct_other"
+	}
+}
+
+// Delete deletes a customer, as somebody can in Stripe: its subscriptions are
+// cancelled and still listed, and it takes no more requests.
+func (s *Stripe) Delete(customer string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleted[customer] = true
+	s.held[customer] = slices.Clone(s.held[customer])
+	for i := range s.held[customer] {
+		s.held[customer][i].Status, s.held[customer][i].Ended = "canceled", 1
+	}
+}
+
 func (s *Stripe) pricesByKey(key string) (int, []byte) {
 	list := []map[string]any{}
 	for _, p := range s.prices {
@@ -402,6 +438,9 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 	case "/v1/checkout/sessions":
 		return s.checkout(r)
 	case "/v1/billing_portal/configurations", "/v1/billing_portal/sessions":
+		if s.deleted[r.Form.Get("customer")] {
+			return noCustomer()
+		}
 		s.portals = append(s.portals, r.Form)
 		return http.StatusOK, fmt.Appendf(nil, `{"id":"bpc_%d","url":"https://billing.example/%d"}`, len(s.portals), len(s.portals))
 	}
@@ -465,6 +504,9 @@ func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 			return wrong(http.StatusBadRequest, "parameter_invalid_integer")
 		}
 	}
+	if s.deleted[c.Customer] {
+		return noCustomer()
+	}
 	if _, there := s.held[c.Customer]; !there || r.Form.Get("mode") != "subscription" || r.Form.Get("payment_method_collection") != "always" {
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
@@ -474,7 +516,7 @@ func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 
 // openCheckouts are at most two at once, whatever was asked for.
 func (s *Stripe) openCheckouts(customer, after string) (int, []byte) {
-	if _, there := s.held[customer]; !there {
+	if _, there := s.held[customer]; !there || s.deleted[customer] {
 		return wrong(http.StatusBadRequest, "resource_missing")
 	}
 	list, more, seen := []map[string]any{}, false, after == ""

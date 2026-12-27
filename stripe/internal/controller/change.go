@@ -45,7 +45,7 @@ type move struct {
 
 // work works out what ch does, or why it cannot be done.
 func (c *controller) work(ctx context.Context, who entity.Buyer, ch entity.Change) (m move, _ error) {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return m, err
 	}
 	s, b, err := c.changeable(ctx, who.OrganizationID)
@@ -292,7 +292,7 @@ func (m move) made(s entity.Subscription) bool {
 }
 
 func (c *controller) TakeBack(ctx context.Context, who entity.Buyer) error {
-	if err := c.admin(ctx, who); err != nil {
+	if err := c.admin(ctx, &who); err != nil {
 		return err
 	}
 	s, b, err := c.refresh(ctx, who.OrganizationID, time.Time{})

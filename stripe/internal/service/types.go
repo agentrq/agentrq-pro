@@ -121,8 +121,10 @@ type err string
 
 func (e err) Error() string { return string(e) }
 
-// Is has ErrAway be an ErrNoAnswer too.
-func (e err) Is(other error) bool { return e == ErrAway && other == ErrNoAnswer }
+// Is has ErrAway be an ErrNoAnswer too, and ErrOtherAccount both.
+func (e err) Is(other error) bool {
+	return e == ErrAway && other == ErrNoAnswer || e == ErrOtherAccount && (other == ErrAway || other == ErrNoAnswer)
+}
 
 const (
 	// ErrForged is a webhook that Stripe did not sign, or not for this key.
@@ -133,6 +135,11 @@ const (
 	// ErrAway is the ErrNoAnswer that says nothing of who was asked about:
 	// Stripe could not be asked, and the next one would fare the same.
 	ErrAway err = "it could not be asked"
+	// ErrOtherAccount is an ErrAway for a key of another account than the one
+	// that is set: it knows none of the customers.
+	ErrOtherAccount err = "the key is of another Stripe account than the one that is set"
+	// ErrReplaced is a checkout that a newer one took the place of.
+	ErrReplaced err = "a newer checkout was opened"
 	// ErrNoKey is no secret key.
 	ErrNoKey err = "there is no key"
 	// ErrLiveKey is a live key where only a sandbox's is allowed.
