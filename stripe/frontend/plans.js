@@ -159,11 +159,13 @@ export function freeEnds({ freeEndsAt, freeEnding, freeEndsForAll }) {
   return `Ends on ${date(freeEndsAt)}${freeEndsForAll ? '' : ` for ${plural(freeEnding, 'organization')}`}.`
 }
 
+const TOLD = 'To change it for them, you have to do it in Stripe, and write to them 30 days before.'
+
 /** Who pays which price once one of `item`, 'seat' or 'agent', is another; '' while none is or nobody pays one. */
 export function newPrice(plan, before, item) {
   const n = before.organizations
   if (!n || !PRICES.some((f) => f.startsWith(item) && before[f] && plan[f] !== before[f])) return ''
   // Not who came while no extra agents were sold: they have no old price.
-  if (item === 'agent') return 'A new price, also a lower one, is for new customers. Who subscribed at the old price keeps it.'
-  return `A new price, also a lower one, is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price.`
+  if (item === 'agent') return 'A new price, also a lower one, is for new customers. Who subscribed at the old price keeps it. ' + TOLD
+  return `A new price, also a lower one, is for new customers. ${plural(n, 'organization')} on this plan ${n === 1 ? 'keeps its' : 'keep their'} price. ${TOLD}`
 }

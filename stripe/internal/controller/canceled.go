@@ -221,7 +221,7 @@ func (c *controller) terms(ctx context.Context, organizationID int64) (terms, er
 	}
 	plans, err := c.Repository.ListPlans(ctx)
 	never := slices.Contains(admins, addon.RootAccountID)
-	return terms{deletes: c.Deletes && !never, never: never, selling: slices.ContainsFunc(plansOf(plans), sells)}, err
+	return terms{deletes: c.Deletes && !never, never: never, selling: c.selling(plans)}, err
 }
 
 // keepCanceled keeps what was told, also by a server that stops: it would be

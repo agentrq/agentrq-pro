@@ -33,13 +33,17 @@
         <div v-else-if="!answer"><button type="button" data-test="plans-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button></div>
 
         <FreeEnding v-else-if="ending" :plan="plan" @close="open(plan.id)" @signed-out="signedOut" />
-        <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits" :waiting="answer.waiting"
+        <PlanForm v-else-if="plan" :key="`${shown} ${plan.id}`" :plan="plan" :start="plan.id ? null : copied" :plans="answer.plans" :limits="limits" :waiting="answer.lacks ? 0 : answer.waiting"
           @saved="saved" @stored="answer = $event" @saving="saving = $event" @copy="copy" @close="open()" @reload="reload" @signed-out="signedOut" />
 
         <CanceledList v-else-if="canceled" @signed-out="signedOut" />
 
         <!-- The page itself does not scroll. -->
         <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
+          <section v-if="answer.lacks" data-test="plans-lacks" :class="BOX" class="p-4 sm:px-8">
+            <h2 class="text-sm/6 font-bold text-ink">Nobody can subscribe</h2>
+            <p class="text-xs/5 text-quiet text-pretty">{{ answer.lacks }} Set it under Config and restart the server. Until then nobody needs a plan{{ answer.waiting ? `; from then on ${plural(answer.waiting, 'organization')} without one can't work until ${answer.waiting === 1 ? 'it chooses' : 'they choose'} one` : '' }}.</p>
+          </section>
           <section v-if="answer.undecided" data-test="plans-undecided" :class="BOX" class="p-4 sm:px-8 flex flex-col sm:flex-row sm:items-center gap-4">
             <div class="flex-1 min-w-0">
               <h2 class="text-sm/6 font-bold text-ink">{{ plural(answer.undecided, 'organization') }} without a decision</h2>
@@ -86,6 +90,7 @@
           <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: Free keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
         </template>
         <p v-else-if="selling">They can't work from now on until they choose a plan. Their data stays, and they can export it. To give them time, give Free instead, and set a date for its end.</p>
+        <p v-else-if="answer.lacks">They go on working until people can subscribe again, once the terms are complete. From then on they can't work until they choose a plan. Their data stays, and they can export it.</p>
         <p v-else>They go on working until you put a plan on sale. From then on they can't work until they choose one. Their data stays, and they can export it.</p>
         <p v-if="failed" role="alert" :class="ERROR" class="mt-3">{{ failed }}</p>
       </div>
@@ -128,7 +133,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, undecided, reopened, waiting, unknownPrice, canceled, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
+// { plans, lacks, undecided, reopened, waiting, unknownPrice, canceled, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)
@@ -165,7 +170,7 @@ const about = computed(() => {
 // After how many days those that get Free lose tasks, 0 for no change.
 const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans, !!answer.value.reopened))
 
-const selling = computed(() => answer.value.plans.some((p) => p.state === 'onSale'))
+const selling = computed(() => !answer.value.lacks && answer.value.plans.some((p) => p.state === 'onSale'))
 // Whether the answer takes something from them at once.
 const harsh = computed(() => (deciding.value === 'free' ? !!freeDays.value : !!deciding.value && selling.value))
 // Why nobody has decided on them yet.

@@ -140,6 +140,17 @@ func renewedAt(s entity.Subscription, b entity.Bought, was, is entity.Period) ti
 	return time.Time{}
 }
 
+// anotherPrice is whether a subscription that ran on has another price for the
+// same: a change made here keeps the price for as long as the plan and the period
+// stay.
+func anotherPrice(was, is entity.Subscription, prices map[string]entity.Price) bool {
+	other := func(from, to entity.Price) bool {
+		return (from.Amount != to.Amount || from.AgentAmount != to.AgentAmount) && from.PlanID == to.PlanID && from.Period == to.Period
+	}
+	return runs(was.Status) && runs(is.Status) && was.SubscriptionID == is.SubscriptionID &&
+		(other(prices[was.PriceID], prices[is.PriceID]) || other(prices[was.AgentPriceID], prices[is.AgentPriceID]))
+}
+
 // leap is how far apart two renewals can be from whole years: what began on
 // February 29 is renewed on the 28th.
 const leap = 25 * time.Hour
