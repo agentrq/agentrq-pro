@@ -335,8 +335,18 @@ func TestNothingChangesForTheOwner(t *testing.T) {
 					code, _ := s.Call(ada, c.method, c.path, "")
 					answers = append(answers, fmt.Sprint(c.method, " ", c.path, " ", code))
 				}
-				if s.logged("request refused") != 0 {
-					t.Error("the add-on refused the owner")
+				// Refused only about what the run itself had removed by then;
+				// that each status is as without the add-on is compared below.
+				for _, l := range s.Log() {
+					if l["message"] != "request refused" {
+						continue
+					}
+					id := monoflake.IDFromBase62(fmt.Sprint(l["object_id"])).Int64()
+					var there int64
+					must(t, s.DB().Table(tables[addon.ObjectType(fmt.Sprint(l["object_type"]))]).Where("id = ?", id).Count(&there).Error)
+					if there != 0 {
+						t.Errorf("the add-on refused the owner: %v", l)
+					}
 				}
 				if len(answers) < 90 {
 					t.Errorf("only %d routes were asked", len(answers))

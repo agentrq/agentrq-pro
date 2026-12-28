@@ -125,6 +125,13 @@ func (m *memory) GetOwner(_ context.Context, t model.ObjectType, id int64) (int6
 	return 0, repository.ErrNotFound
 }
 
+func (m *memory) CountNobodys(_ context.Context, t model.ObjectType, id int64) (int64, error) {
+	if owner, there := m.owners[key{t, id}]; there && owner == 0 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
 // ids are those of the objects of type t whose owner has an organization, in
 // order.
 func (m *memory) ids(t model.ObjectType) []int64 {
