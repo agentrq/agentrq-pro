@@ -92,6 +92,8 @@ func TestSubscriptions(t *testing.T) {
 		stripetest.Subscription{ID: "to end sooner", Status: "active", Seats: 1, PaidUntil: ended.Unix(), CancelAt: ended.Unix() - 60})
 	want = append(want, Subscription{ID: "to end", Status: StatusActive, Items: paid("to end", 1, 0), PaidUntil: ended, EndsAt: ended},
 		Subscription{ID: "to end sooner", Status: StatusActive, Items: paid("to end sooner", 1, 0), PaidUntil: ended, EndsAt: ended.Add(-time.Minute)})
+	held = append(held, stripetest.Subscription{ID: "in pounds", Status: "active", Seats: 1, Pays: "gbp"}, stripetest.Subscription{ID: "in dollars", Status: "active", Seats: 1, Pays: "usd"})
+	want = append(want, Subscription{ID: "in pounds", Status: StatusActive, Items: paid("in pounds", 1, 0), Currency: "GBP"}, Subscription{ID: "in dollars", Status: StatusActive, Items: paid("in dollars", 1, 0)})
 	pretended.Hold("cus_1", held...)
 	if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v, %v, want %+v", got, err, want)

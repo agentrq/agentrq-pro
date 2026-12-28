@@ -49,7 +49,7 @@
               <dd class="text-pretty" :class="!i && 'font-semibold'">{{ says }}</dd>
             </template>
             <dt class="text-quiet">Money back</dt>
-            <dd class="text-pretty">Only where the law gives you that right, within 14 days. <a v-if="terms" :href="rights" target="_blank" rel="noopener" class="underline">Full information</a></dd>
+            <dd class="text-pretty">Only where the law gives you that right. <a v-if="terms" :href="rights" target="_blank" rel="noopener" class="underline">Full information</a></dd>
           </dl>
           <div class="flex flex-col sm:flex-row sm:items-end gap-x-8 gap-y-3">
             <div class="flex-1 min-w-0">

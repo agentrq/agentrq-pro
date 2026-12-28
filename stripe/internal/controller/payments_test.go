@@ -58,6 +58,20 @@ func TestBoughtBeforeAnUpdate(t *testing.T) {
 	}
 }
 
+// Whoever pays in a currency of their own is told that the rate changes, before
+// any payment that an email names in dollars.
+func TestToldOfTheirOwnCurrency(t *testing.T) {
+	for period, status := range map[entity.Period]string{entity.PeriodMonth: "trialing", entity.PeriodYear: "active"} {
+		for pays, says := range map[string]bool{"eur": true, "usd": false, "": false} {
+			w := subscribed(t, period)
+			w.renewed(t, func(s *stripetest.Subscription) { s.Status, s.PaidUntil, s.Pays = status, now.Add(20*day).Unix(), pays })
+			if got := w.reminded(t, now.Add(18*day)); len(got) != 1 || strings.Contains(w.bodies[0], "\n\nYou pay in EUR. The prices are in US dollars, and each payment is turned into EUR at the exchange rate of its day.\n\n") != says || strings.Contains(w.bodies[0], "exchange rate") != says {
+				t.Errorf("%s, in %q: %q %q", status, pays, got, w.bodies)
+			}
+		}
+	}
+}
+
 // Whoever has a trial is told three days before they pay, whoever pays by the
 // year five weeks before, and both once.
 func TestToldBeforeAPayment(t *testing.T) {

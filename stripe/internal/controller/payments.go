@@ -129,7 +129,7 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	if s.UnknownPrice || !n.counts(s) || !n.about(s).Equal(claim.About) {
 		return nil // another notice is due, or none
 	}
-	l := letter{EndsAt: claim.About, Trial: s.Status == entity.StatusTrial, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
+	l := letter{EndsAt: claim.About, Currency: b.Currency, Trial: s.Status == entity.StatusTrial, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
 	if n.kind != entity.NoticeCanceled {
 		var from time.Time
 		if s.Status != entity.StatusTrial {

@@ -120,6 +120,7 @@ An admin makes the plans on the **Plans** page, and the add-on makes them in Str
 | On sale | Whoever subscribes. Saving it makes its product and its prices in Stripe. |
 | Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
 
+- **Whoever pays already is told 30 days before their price changes**, as the page and the email after buying say in your name. The server changes nobody's price and sends no such notice: if you change one in Stripe, write to them in time.
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made. Who subscribed before goes on paying theirs, for more people and for extra agents too, also for the first of those, and also where the new price is lower. Who subscribed while the plan sold no extra agents buys the first ones at the price of today. Leave old prices active in Stripe: whoever has one buys their first extra agents at it. Another plan, or the other period, is bought at its price of today.
 - **Lowering a limit asks first** when organizations are on the plan: how many they are, and how many of them have more. **Copy plan instead** makes a new draft with the new numbers, so that the old plan can go off sale and its customers keep what they have.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.

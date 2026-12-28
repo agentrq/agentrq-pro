@@ -194,7 +194,7 @@ describe('the Billing tab', () => {
     await seats('5')
     expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
     expect(text('billing-offer')[0]).toContain('50 with 5 seats')
-    expect(text('billing-pays')[0]).toMatch(/^You payNothing for 7 days, then \$100\.00 a month, until you cancel\. The first payment is on .*Money backOnly where the law gives you that right, within 14 days\.$/)
+    expect(text('billing-pays')[0]).toMatch(/^You payNothing for 7 days, then \$100\.00 a month, until you cancel\. The first payment is on .*Money backOnly where the law gives you that right\.$/)
     // While they type another nothing is wrong yet, and nothing moves.
     await seats('')
     expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])

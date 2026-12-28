@@ -623,7 +623,7 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		"with a change that waits": {entity.PeriodMonth, func(s *stripetest.Subscription) {
 			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
 		}, nil, now, []string{", with the change that is planned.\n\nIf you do not want that, ask the people who run https://app.example before then"}, "is cancelled"},
-		"a short trial": {entity.PeriodYear, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET trial_days = 7") }, now, []string{"by email 3 days before the first payment, and 35 days"}, "7 days and"},
+		"a short trial": {entity.PeriodYear, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET trial_days = 7") }, now, []string{"by email twice before the first payment, the last time 3 days before it, and 35 days"}, "7 days and"},
 		"a very short trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET trial_days = 3") }, now, []string{
 			"by email of the first payment as soon as the trial begins, and about every",
 		}, "3 days before"},

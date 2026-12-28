@@ -79,9 +79,11 @@ type (
 		// first, and Managed is whether Stripe is the seller.
 		TrialEnd             int64
 		Country, Lives, Card string
-		ByCustomer, Managed  bool
-		Paid                 []Invoice
-		AtPeriodEnd          bool
+		// Pays is the currency that Stripe turns its payments into; "" for none.
+		Pays                string
+		ByCustomer, Managed bool
+		Paid                []Invoice
+		AtPeriodEnd         bool
 	}
 
 	// Invoice is one of a subscription, and whether it was for a renewal.
@@ -972,6 +974,9 @@ func (s Subscription) json() map[string]any {
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
 	out["default_payment_method"] = json.RawMessage(Payer)
 	out["managed_payments"] = map[string]any{"enabled": s.Managed}
+	if out["currency"] = "usd"; s.Pays != "" {
+		out["presentment_details"] = map[string]any{"presentment_currency": s.Pays}
+	}
 	if s.Status == "incomplete" {
 		out["latest_invoice"] = "in_of_" + s.ID
 	}

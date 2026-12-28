@@ -22,8 +22,10 @@ type (
 		// date that they were told before.
 		DeletesAt, Was time.Time
 		// Amount is what is paid at EndsAt, and Period how often from then on.
-		Amount entity.Amount
-		Period entity.Period
+		// Currency is what Stripe turns it into, "" for nothing else.
+		Amount   entity.Amount
+		Period   entity.Period
+		Currency string
 		// Waits is that a change is still to come, and Changes that it counts
 		// from EndsAt on. Foreign is that somebody set up in Stripe what comes:
 		// nobody can cancel, or take that back, on the page.
@@ -111,7 +113,7 @@ func trialEnds(l letter) (string, string) {
 		every = " every " + p
 	}
 	return "Your trial ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + howToCancel(l)
+		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + inTheirs(l) + howToCancel(l)
 }
 
 func renews(l letter) (string, string) {
@@ -123,7 +125,16 @@ func renews(l letter) (string, string) {
 		next = " for the next " + p
 	}
 	return "Your subscription renews on " + whole(l.EndsAt),
-		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
+		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + inTheirs(l) + howToCancel(l)
+}
+
+// inTheirs is what whoever pays in a currency of their own has to know of an
+// amount in dollars: Stripe has the rate of that day, and nobody knows it before.
+func inTheirs(l letter) string {
+	if l.Currency == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n\nYou pay in %s. The prices are in US dollars, and each payment is turned into %s at the exchange rate of its day.", l.Currency, l.Currency)
 }
 
 // reminds is the reminder that only the law has: the one more for a year, and the
@@ -193,6 +204,8 @@ func begun(l letter) (string, string) {
 		switch {
 		case o.TrialDays > 7 && year:
 			reminders = "7 days and 3 days before " + first + ", and " + reminders
+		case o.TrialDays > 5 && year:
+			reminders = "twice before " + first + ", the last time 3 days before it, and " + reminders
 		case o.TrialDays > 3:
 			reminders = "3 days before " + first + ", and " + reminders
 		default:
@@ -201,13 +214,23 @@ func begun(l letter) (string, string) {
 	}
 	facts = append(facts, pay, "you are told 30 days before the price changes for you", "you are reminded by email "+reminders)
 
+	ticked := ""
+	for _, words := range []string{o.Renewal, o.Refunds} {
+		if words != "" {
+			ticked += "- \"" + words + "\"\n"
+		}
+	}
+	if ticked != "" {
+		ticked = "The sentences beside the boxes that you ticked:\n" + ticked + "\n"
+	}
+
 	next := fmt.Sprintf("It is cancelled already, and ends on %s.\n", date(l.EndsOn))
 	if l.EndsOn.IsZero() {
 		with := ""
 		if l.Changes {
 			with = ", with the change that is planned"
 		}
-		next = fmt.Sprintf("The next payment is on %s: %s, tax included%s.\n\nIf you do not want that, %s", date(l.PaysAt), usd(l.Amount.Total), with, cancelBefore(l))
+		next = fmt.Sprintf("The next payment is on %s: %s, tax included%s.%s\n\nIf you do not want that, %s", date(l.PaysAt), usd(l.Amount.Total), with, inTheirs(l), cancelBefore(l))
 	}
 
 	rights := []string{"You can do that from " + whole(l.EndsAt) + " until the end of " + whole(l.Until) + "."}
@@ -232,10 +255,10 @@ func begun(l letter) (string, string) {
 What you agreed to:
 - %s
 
-%s
+%s%s
 If you live in the United Kingdom and bought it as a private person, you can also cancel it and get money back. You need no reason, and no fee is charged.
 - %s
-%s`, l.Organization, l.Origin, whole(l.EndsAt), strings.Join(facts, "\n- "), next, strings.Join(rights, "\n- "), terms)
+%s`, l.Organization, l.Origin, whole(l.EndsAt), strings.Join(facts, "\n- "), ticked, next, strings.Join(rights, "\n- "), terms)
 }
 
 func many(n int64, what string) string {

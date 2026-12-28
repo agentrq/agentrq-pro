@@ -245,6 +245,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
 	}
+	if theirs := sub.PresentmentDetails; theirs != nil && theirs.PresentmentCurrency != sub.Currency {
+		out.Currency = strings.ToUpper(string(theirs.PresentmentCurrency))
+	}
 	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
 		out.InvoiceID = sub.LatestInvoice.ID
 	}

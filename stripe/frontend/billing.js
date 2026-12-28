@@ -110,10 +110,11 @@ export function orderFacts(offer, period, seats, days, tax, mail) {
 }
 
 // When they come, as the server sends them: the one before the first payment goes
-// at once in a trial of up to 3 days, and the other one only in one of over 7.
+// at once in a trial of up to 3 days, and the other one only in one of over 5, 7 days
+// before it if it can.
 function reminders(period, days) {
   const first = days > 3 ? '3 days before the first payment' : 'as soon as the trial begins'
-  if (period === 'year') return `By email ${days ? `${first}, and ` : ''}35 days before each later payment. In the United Kingdom also 7 days before each${days > 7 ? '' : ' later one'}.`
+  if (period === 'year') return `By email ${days ? `${first}, and ` : ''}35 days before each later payment. In the United Kingdom also ${days > 5 && days <= 7 ? 'once more before the first, and ' : ''}7 days before each${days > 7 ? '' : ' later one'}.`
   if (days) return `By email ${first}. In the United Kingdom also about every six months, 7 days before a payment.`
   return 'In the United Kingdom by email about every six months, 7 days before a payment.'
 }

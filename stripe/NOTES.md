@@ -107,6 +107,9 @@
   it does not count, and they have a year longer. The payment it is about
   (`renewed_at`) stays known while others follow, so one that could not go still
   goes, late.
+- **An amount in an email is in US dollars, and may not be what is charged.**
+  Stripe turns it into the buyer's currency at each payment's own rate, which
+  nobody knows before; `Currency` says for whom (`inTheirs`).
 - **The email that a subscription has begun says what is in the consent**
   (`begun`, `GetConsent`), not what holds by now: it is the buyer's own proof,
   and it can go late. Without a consent, as for one made in Stripe, none goes;
