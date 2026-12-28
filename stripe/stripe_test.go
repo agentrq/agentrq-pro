@@ -245,7 +245,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, b)
 		}
 		// Its prices are not in Stripe yet: they are made now.
-		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`)
+		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`)
 		if status != 200 || !strings.HasPrefix(page["url"].(string), "https://checkout.example/") {
 			t.Fatalf("%d %v", status, page)
 		}
@@ -310,7 +310,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
 		}
-		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		pretend.Pay(pretend.Checkouts()[had].ID)
@@ -329,7 +329,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 		s.AddUser(eve, "Eve")
 		s.Call(eve, "GET", "/organization", "")
 		stands(eve, 403)
-		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		page := pretend.Checkouts()[had+1]
@@ -384,7 +384,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			s.AddUser(id, name)
 			s.Call(id, "GET", "/organization", "")
 		}
-		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`
+		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
@@ -481,6 +481,9 @@ func TestBuildRefuses(t *testing.T) {
 	// An admin cannot save what would stop the next start.
 	if err := check(blocks{block: `{"AllowLiveKey":"sandbox only"}`}); err == nil {
 		t.Error("a block that cannot be read is accepted")
+	}
+	if err := check(blocks{block: `{"TermsURL":"https://a.example/terms"}`}); err == nil {
+		t.Error("terms of no version are accepted")
 	}
 	if err := check(blocks{block: `{}`}); err != nil {
 		t.Errorf("a good block is refused: %v", err)

@@ -20,8 +20,9 @@ import (
 )
 
 var (
-	ada     = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
-	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7}
+	ada      = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
+	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: accepted, AgreesToRenew: true}
+	accepted = entity.Terms{URL: "https://agentrq.example/terms", Version: "January 2027"}
 )
 
 // selling has Ada's organization, with no plan yet, and Pro on sale.
@@ -63,10 +64,10 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 	must(t, err)
 	for _, p := range b.Offers {
 		if p.ID == o.PlanID {
-			o.SeatAmount, o.AgentAmount, o.TrialDays = p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
+			o.PlanName, o.SeatAmount, o.AgentAmount, o.TrialDays = p.Name, p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
-	o.Seats = max(o.Seats, b.People)
+	o.Seats, o.AddsTax, o.Terms, o.AgreesToRenew = max(o.Seats, b.People), b.AddsTax, b.Terms, true
 	return o
 }
 
@@ -379,6 +380,7 @@ func TestWhoCannotSubscribe(t *testing.T) {
 		"none": {Period: entity.PeriodMonth}, "one that is not there": {PlanID: 9, Period: entity.PeriodMonth},
 		"Free": {PlanID: entity.PlanFree, Period: entity.PeriodMonth}, "no period": {PlanID: entity.PlanPro},
 	} {
+		o.Terms, o.AgreesToRenew = accepted, true
 		if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNotOffered) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -782,6 +784,66 @@ func TestRecordAtAnotherPrice(t *testing.T) {
 	must(t, w.endGone(ctx))
 	if records, _ := w.records(t); len(records) != 1 || records[0].PlanName != "Pro" || records[0].PriceID != paid.PriceID || records[0].Period != model.PeriodMonth || records[0].BeganAt == nil {
 		t.Errorf("%+v", records)
+	}
+}
+
+// Nobody gets to a page to pay on without having agreed, and what they agreed to
+// is there before they do.
+func TestConsent(t *testing.T) {
+	w := selling(t)
+	consents := func() (all []model.Consent) {
+		t.Helper()
+		must(t, w.db.Find(&all).Error)
+		return all
+	}
+	for name, o := range map[string]func(*entity.Order){
+		"not to renew": func(o *entity.Order) { o.AgreesToRenew = false }, "no terms": func(o *entity.Order) { o.Terms = entity.Terms{} }, "older terms": func(o *entity.Order) { o.Terms.Version = "June 2026" },
+		"terms elsewhere": func(o *entity.Order) { o.Terms.URL = "https://old.example/terms" },
+	} {
+		order := monthly
+		o(&order)
+		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrNotAgreed) || len(w.stripe.Checkouts()) != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, o := range map[string]func(*entity.Order){"no tax": func(o *entity.Order) { o.AddsTax = false }, "another name": func(o *entity.Order) { o.PlanName = "Plus" }} {
+		order := monthly
+		o(&order)
+		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrAmount) || len(w.stripe.Checkouts()) != 0 {
+			t.Errorf("shown %s: %v", name, err)
+		}
+	}
+	w.repo.fails = "CreateConsent"
+	if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" || len(consents()) != 0 {
+		t.Errorf("not kept: %q, %v", url, err)
+	}
+	w.repo.fails = ""
+	page := w.buy(t, monthly)
+	want := model.Consent{
+		CheckoutID: page.ID, CreatedAt: now, OrganizationID: 1, UserID: ada.UserID, TermsURL: accepted.URL, TermsVersion: accepted.Version, AgreedToRenew: true,
+		PlanID: entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, AddsTax: true,
+	}
+	if got := consents(); len(got) != 1 || !got[0].CreatedAt.Equal(now) {
+		t.Fatalf("kept %+v", got)
+	} else if got[0].CreatedAt = now; got[0] != want {
+		t.Errorf("kept %+v, want %+v", got[0], want)
+	}
+	if b, err := w.Billing(ctx, ada); err != nil || b.Terms != accepted {
+		t.Errorf("shown %+v, %v", b.Terms, err)
+	}
+	// It stays with the record, and goes with the last of it.
+	w.pay(t, page)
+	w.delete(t)
+	must(t, w.endGone(ctx))
+	w.dropRecords(ctx)
+	if len(consents()) != 1 {
+		t.Error("it did not stay with the record")
+	}
+	records, _ := w.records(t)
+	w.at = records[0].EndedAt.AddDate(recordYears, 0, 1)
+	w.dropRecords(ctx)
+	if records, _ = w.records(t); len(records) != 0 || len(consents()) != 0 {
+		t.Errorf("after its time: %+v, %+v", records, consents())
 	}
 }
 
