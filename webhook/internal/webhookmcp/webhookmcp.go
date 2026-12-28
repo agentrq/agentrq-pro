@@ -96,18 +96,18 @@ func Tool(w Webhooks) addon.Tool {
 				"Secrets are never listed.", `{"workspaceId": "0mHaPeQ8ToS"}`)),
 			reads(action(addon.NewToolAction("get", "One webhook.", t.get),
 				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
-			action(addon.NewToolAction("create", "Register a webhook: the workspace's events are sent to its url.", t.create),
+			own(action(addon.NewToolAction("create", "Register a webhook: the workspace's events are sent to its url.", t.create),
 				"The endpoint is checked first: sent a webhook.verification event, it must answer 2xx with the event's data.challenge, as the body or as {\"challenge\": \"...\"}, within 10 seconds, or nothing is saved. "+
 					"The answer carries the signing secret, this once: give it to whoever runs the endpoint, which verifies each delivery with it. A person can reveal or rotate it on the Webhooks tab.",
-				`{"workspaceId": "0mHaPeQ8ToS", "url": "https://hooks.example.com/agentrq", "events": ["task.created", "task.completed"]}`),
-			action(addon.NewToolAction("update", "Change a webhook: only the fields sent change.", t.update),
+				`{"workspaceId": "0mHaPeQ8ToS", "url": "https://hooks.example.com/agentrq", "events": ["task.created", "task.completed"]}`)),
+			own(action(addon.NewToolAction("update", "Change a webhook: only the fields sent change.", t.update),
 				"enabled true turns one on again that the server turned off for failing. Turning one on, or a new url while on, checks the endpoint as create does.",
-				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "enabled": true}`),
-			action(addon.NewToolAction("delete", "Delete a webhook. Its deliveries go with it.", t.delete),
-				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`),
-			action(addon.NewToolAction("test", "Send a webhook a test event now, and answer its delivery.", t.test),
+				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "enabled": true}`)),
+			own(action(addon.NewToolAction("delete", "Delete a webhook. Its deliveries go with it.", t.delete),
+				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
+			own(action(addon.NewToolAction("test", "Send a webhook a test event now, and answer its delivery.", t.test),
 				"Read deliveries after a moment for the status the endpoint answered.",
-				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`),
+				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
 			reads(action(addon.NewToolAction("deliveries", "The events sent to a webhook, newest first, and the status each answered.", t.deliveries),
 				"A status of 0 is not sent yet, and -1 had no answer. Send the last id as before for the next page.",
 				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "limit": 10}`)),
@@ -124,6 +124,13 @@ func action(a addon.ToolAction, details, example string) addon.ToolAction {
 
 func reads(a addon.ToolAction) addon.ToolAction {
 	a.Reads = true
+	return a
+}
+
+// own marks an action that says where a workspace's events go: an endpoint
+// goes on being sent them once whoever set it has gone.
+func own(a addon.ToolAction) addon.ToolAction {
+	a.OwnAccountOnly = true
 	return a
 }
 

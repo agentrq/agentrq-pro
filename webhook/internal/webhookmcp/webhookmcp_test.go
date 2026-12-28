@@ -133,6 +133,11 @@ func TestTool(t *testing.T) {
 	var names, reads []string
 	for _, a := range tool.Actions {
 		names = append(names, a.Name)
+		// A change says where the workspace's events go, which is the own
+		// person's alone to say: an endpoint outlasts whoever set it.
+		if a.Reads == a.OwnAccountOnly {
+			t.Errorf("%s: OwnAccountOnly is %v, and it reads: %v", a.Name, a.OwnAccountOnly, a.Reads)
+		}
 		if a.Reads {
 			reads = append(reads, a.Name)
 		}

@@ -55,6 +55,10 @@ type (
 		// WorksOn is whether personID may work on accountID, as the database
 		// has it now: somebody removed may not at once. An error is no answer.
 		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
+		// Shared is whether anybody besides the account accountID can work on
+		// it, as the database has it now: an invitation not yet answered is
+		// nobody. An error is no answer.
+		Shared(ctx context.Context, accountID int64) (bool, error)
 		// Workplaces are the accounts a person can work on, their own first.
 		Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error)
 		// CatchUp gives every account its Personal organization, once the
@@ -153,6 +157,10 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 
 func (o *organizations) WorksOn(ctx context.Context, personID, accountID int64) (bool, error) {
 	return o.Repository.HasMember(ctx, personID, accountID)
+}
+
+func (o *organizations) Shared(ctx context.Context, accountID int64) (bool, error) {
+	return o.Repository.HasOthers(ctx, accountID)
 }
 
 func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {

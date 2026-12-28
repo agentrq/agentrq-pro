@@ -476,6 +476,15 @@ func TestOfMembersNotRead(t *testing.T) {
 	}
 }
 
+func (m *memory) HasOthers(_ context.Context, accountID int64) (bool, error) {
+	for _, member := range m.members {
+		if member.UserID != accountID && member.OrganizationID == 1000+accountID {
+			return true, m.call("HasOthers")
+		}
+	}
+	return false, m.call("HasOthers")
+}
+
 func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
 	for _, member := range m.members {
 		if member.UserID == userID && member.OrganizationID == 1000+accountID {

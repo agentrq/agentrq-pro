@@ -117,6 +117,8 @@
   every request on another's account, agents' too: a cache would let somebody
   removed go on, on the other instances most of all. A read that fails is an
   error, never a no, which would close what everybody has open.
+- **`Shared` is rows too, not the invite setting**: people joined before it was
+  turned off still give the account's agents their tasks.
 - **An organization's account is its founder's**: the one membership whose id
   is its `user_id`. Never take the first to join, or an admin, for it.
 - **An invitation is a row of its own, never a member's with a mark.**
