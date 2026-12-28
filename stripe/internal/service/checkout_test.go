@@ -43,6 +43,14 @@ func TestCheckout(t *testing.T) {
 	if err != nil || !slices.Equal(pretend.Customers(), []stripetest.Customer{{ID: id, Email: "ada@example.com", Organization: "7"}}) {
 		t.Fatalf("%q, %v: %+v", id, err, pretend.Customers())
 	}
+	for _, email := range []string{"", "bob@example.com"} {
+		if err := s.SaveCustomerEmail(ctx, id, email); err != nil || pretend.Customers()[0].Email != email {
+			t.Errorf("%v, and Stripe writes to %q, want %q", err, pretend.Customers()[0].Email, email)
+		}
+	}
+	if err := s.SaveCustomerEmail(ctx, "cus_gone", ""); !errors.Is(err, ErrGone) {
+		t.Errorf("of nobody: %v", err)
+	}
 	first := open(t, s, id, 7)
 	want := stripetest.Checkout{
 		Made: 1, ID: first, Customer: id, Status: "open", Price: "price_1", Done: "https://app.example/done", Back: "https://app.example/back",
@@ -228,6 +236,7 @@ func TestAKeyOfAnotherAccount(t *testing.T) {
 	calls := map[string]func() error{
 		"a product":     func() error { return s.SaveProduct(ctx, Product{ID: "p", Name: "Pro"}) },
 		"a customer":    func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err },
+		"its address":   func() error { return s.SaveCustomerEmail(ctx, "cus_9", "") },
 		"subscriptions": func() error { _, err := s.Subscriptions(ctx, "cus_9"); return err },
 		"checkouts":     func() error { return s.EndCheckouts(ctx, "cus_9", "") },
 	}

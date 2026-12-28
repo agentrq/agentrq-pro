@@ -304,11 +304,6 @@ func TestCustomerAndPeople(t *testing.T) {
 		for i, m := range [][3]int64{{1, 7, 1}, {1, 8, 2}, {2, 8, 1}} {
 			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", i+1, now, m[0], m[1], m[2]).Error)
 		}
-		for who, want := range map[[2]int64]bool{{1, 7}: true, {1, 8}: false, {2, 8}: true, {2, 7}: false, {0, 7}: false} {
-			if is, err := r.IsAdmin(ctx, who[0], who[1]); err != nil || is != want {
-				t.Errorf("%d an admin of %d: %v, %v", who[1], who[0], is, err)
-			}
-		}
 		// A membership has the account's id for its Personal organization.
 		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
 			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {

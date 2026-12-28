@@ -64,6 +64,9 @@ type (
 		Price(ctx context.Context, p Price) (string, error)
 		// CreateCustomer makes one, and is Stripe's id of it.
 		CreateCustomer(ctx context.Context, c Customer) (string, error)
+		// SaveCustomerEmail has Stripe write to email, to nobody with "". It
+		// is ErrGone for a customer that was deleted in Stripe.
+		SaveCustomerEmail(ctx context.Context, id, email string) error
 		// CreateCheckout makes a page of Stripe's to subscribe on. It is
 		// ErrGone for a customer that was deleted in Stripe, as Portal is.
 		CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error)

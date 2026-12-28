@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 func (b *broken) ListAccounts(ctx context.Context, statuses []model.Status, account string) ([]int64, error) {
@@ -104,7 +105,7 @@ func TestTurnedOffAndOnAgain(t *testing.T) {
 		if is("weeks later", 3, 4); w.opened != asked+1 {
 			t.Errorf("the servers read it %d times", w.opened-asked)
 		}
-		if b, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 1}); err != nil || b.Closed || !b.CanSubscribe() {
+		if b, err := w.Billing(ctx, entity.Buyer{UserID: 1, AccountID: 1}); err != nil || b.Closed || !b.CanSubscribe() {
 			t.Errorf("1 reads %+v, %v", b, err)
 		}
 		if p, err := w.Plans(ctx); err != nil || p.Undecided != 3 || p.Reopened != 3 || p.Waiting != 0 {
@@ -342,15 +343,12 @@ func TestClosedAccounts(t *testing.T) {
 		}
 		// Each is told the same on its own page.
 		for _, id := range []int64{1, 2, 3, 4, 5, 6, 7, 8, 20, 21} {
-			if b, err := w.Billing(ctx, entity.Buyer{OrganizationID: id, UserID: id}); err != nil || b.Closed != slices.Contains(want, id) {
+			if b, err := w.Billing(ctx, entity.Buyer{UserID: id, AccountID: id}); err != nil || b.Closed != slices.Contains(want, id) {
 				t.Errorf("%d reads closed: %v, %v", id, b.Closed, err)
 			}
 		}
 	}
 	is(want...)
-	if b, err := w.Billing(ctx, entity.Buyer{UserID: 5}); err != nil || b.Closed {
-		t.Errorf("root is closed: %v", err)
-	}
 	// With nothing to buy there is no way back: only who can pay what is open is
 	// closed.
 	must(t, w.db.Exec("UPDATE addon_stripe_plans SET seat_month = 0, seat_year = 0 WHERE id = 2").Error)
@@ -396,7 +394,7 @@ func TestRootReadsThatItIsOpen(t *testing.T) {
 	w.personal(t, 1)
 	w.customer(t, 1, "cus_1", model.StatusEnded)
 	w.stripe.Hold("cus_1", sub("canceled"))
-	root := entity.Buyer{UserID: 1}
+	root := entity.Buyer{UserID: addon.RootAccountID, AccountID: addon.RootAccountID}
 	for name, read := range map[string]func(context.Context, entity.Buyer) (entity.Billing, error){"Billing": w.Billing, "RefreshBilling": w.RefreshBilling} {
 		if b, err := read(ctx, root); err != nil || b.Status != entity.StatusEnded || b.Closed {
 			t.Errorf("%s: closed %v at %d, %v", name, b.Closed, b.Status, err)
@@ -408,17 +406,17 @@ func TestRootReadsThatItIsOpen(t *testing.T) {
 // nor another one bought beside it: closed, there would be no way back.
 func TestUnpaidElsewhereIsOpen(t *testing.T) {
 	w := planned(t)
-	for id := int64(1); id <= 2; id++ {
+	for id := int64(2); id <= 3; id++ {
 		w.organizations(t, id)
 		w.personal(t, id)
 		w.customer(t, id, fmt.Sprintf("cus_%d", id), model.StatusUnpaid)
 	}
-	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_other' WHERE organization_id = 2").Error)
-	if got, err := w.ClosedAccounts(ctx); err != nil || !slices.Equal(got, []int64{1}) {
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_other' WHERE organization_id = 3").Error)
+	if got, err := w.ClosedAccounts(ctx); err != nil || !slices.Equal(got, []int64{2}) {
 		t.Errorf("closed are %v, %v", got, err)
 	}
-	for id, want := range map[int64]bool{1: true, 2: false} {
-		if b, err := w.Billing(ctx, entity.Buyer{OrganizationID: id, UserID: id}); err != nil || b.Closed != want {
+	for id, want := range map[int64]bool{2: true, 3: false} {
+		if b, err := w.Billing(ctx, entity.Buyer{UserID: id, AccountID: id}); err != nil || b.Closed != want {
 			t.Errorf("%d reads closed %v, %v", id, b.Closed, err)
 		}
 	}
@@ -504,15 +502,15 @@ func TestLongRoundIsNotAway(t *testing.T) {
 // heard yet: whoever reads that they are open is let in.
 func TestOpenedByAnotherServer(t *testing.T) {
 	w := planned(t)
-	w.organizations(t, 1)
-	w.personal(t, 1)
-	w.customer(t, 1, "cus_1", model.StatusUnpaid)
+	w.organizations(t, 2)
+	w.personal(t, 2)
+	w.customer(t, 2, "cus_1", model.StatusUnpaid)
 	if got, err := w.ClosedAccounts(ctx); err != nil || len(got) != 1 {
 		t.Fatalf("closed are %v, %v", got, err)
 	}
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, subscription_id = 'sub_1'", model.StatusActive).Error)
 	w.stripe.Hold("cus_1", sub("active"))
-	who := entity.Buyer{OrganizationID: 1, UserID: 1}
+	who := entity.Buyer{UserID: 2, AccountID: 2}
 	read := func(want int) {
 		t.Helper()
 		was := w.opened

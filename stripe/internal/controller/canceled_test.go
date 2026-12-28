@@ -158,7 +158,7 @@ func TestCanceledIsTold(t *testing.T) {
 	if err != nil || plans.Canceled != 1 {
 		t.Errorf("the plans say %d, %v", plans.Canceled, err)
 	}
-	b, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 10})
+	b, err := w.Billing(ctx, entity.Buyer{UserID: 10, AccountID: 10})
 	if err != nil || !b.DeletesAt().Equal(inFull(14*day)) {
 		t.Errorf("the Billing page says %v, %v", b.DeletesAt(), err)
 	}
@@ -240,7 +240,7 @@ func TestCanceledWithoutDeletion(t *testing.T) {
 	w.tells(t, 31*day)
 
 	w.Deletes = false
-	b, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 10})
+	b, err := w.Billing(ctx, entity.Buyer{UserID: 10, AccountID: 10})
 	plan, err2 := w.Canceled(ctx)
 	if must(t, err, err2); !b.DeletesAt().IsZero() || plan.Deletes || !plan.Organizations[0].DeletesAt.IsZero() {
 		t.Errorf("before they are told: %v, %+v", b.DeletesAt(), plan)
@@ -329,7 +329,7 @@ func TestCanceledWouldBeDeleted(t *testing.T) {
 		if o := plan.Organizations[0]; !o.WouldDeleteAt.Equal(date) || o.ConfirmedAt.IsZero() == confirmed || !o.DeletesAt.IsZero() {
 			t.Errorf("an admin sees %+v, want %v and confirmed %v", o, date, confirmed)
 		}
-		if b, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 10}); err != nil || !b.DeletesAt().IsZero() {
+		if b, err := w.Billing(ctx, entity.Buyer{UserID: 10, AccountID: 10}); err != nil || !b.DeletesAt().IsZero() {
 			t.Errorf("their page says %v, %v", b.DeletesAt(), err)
 		}
 	}
