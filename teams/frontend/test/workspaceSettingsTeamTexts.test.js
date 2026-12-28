@@ -52,10 +52,14 @@ async function mount(workspace) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('EventSource', class extends EventTarget { close() {} })
   document.body.innerHTML = ''
   localStorage.clear()
 })
-afterEach(() => app?.unmount())
+afterEach(() => {
+  app?.unmount()
+  vi.unstubAllGlobals()
+})
 
 describe('a workspace shared into a team workspace', () => {
   it('says nothing when its agent gets its own texts', async () => {

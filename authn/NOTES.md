@@ -156,6 +156,8 @@
   can end, or get fewer seats, while a yes waits. "Closed" is an answer of its
   own there, as a closed plan has no number of seats and that is "no limit"
   elsewhere: everybody invited could be in before one seat is paid for.
+- **The end of an invitation is looked at as it is used** (`UseInvitation`), in
+  the same transaction: it can pass while a yes waits.
 - **Who is invited is told one thing** (`ErrNotNow`), on the page and after
   signing in: they are not in, and what was bought is not theirs to know.
 - **Who holds an organization waits 5 seconds at most for any row** on Postgres
@@ -168,8 +170,10 @@
   somebody's own on purpose must store the row, or the next request makes it
   again.
 - **Whoever is out may have copied an agent's token**, so whatever ends a
-  membership of another's account calls `EndAgentTokens` in its transaction, by
-  `Host.MemberRemovedIn`: nobody is out without it. A deleted person's do so in
+  membership of another's account calls `MemberLeft` in its transaction, by
+  `Host.MemberRemovedIn`: nobody is out without it. It pauses their schedules
+  and waiting tasks too. Whatever starts a membership calls `MemberAdded` in
+  its own, or the work of somebody who came back is paused as it is made. A deleted person's do so in
   `AccountDeleting`, as `AccountDeleted` comes later and more than once.
   `MoveAccount` does not yet, where it drops a second Personal with others in.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).

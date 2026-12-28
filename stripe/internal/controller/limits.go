@@ -40,11 +40,31 @@ func cameSince(s entity.Subscription, now time.Time) bool {
 
 // seatsUnknown is whether what s says of the seats may be more than there are,
 // at the time now: a change is being made, or was and nobody has read Stripe
-// since; what was to come has come; or it is paid at a price, or stands at
-// something, that is not known here. On Free there are no seats to count.
+// since; what was to come has come; it is paid at a price, or stands at
+// something, that is not known here; or an order is open and nobody wrote down
+// for how many. On Free there are no seats to count.
 func seatsUnknown(s entity.Subscription, now time.Time) bool {
+	if orders(s, now) && s.CheckoutSeats == 0 {
+		return true
+	}
 	known := s.Status == entity.StatusUnpaid || runs(s.Status) || slices.Contains(planless, s.Status)
 	return s.Status != entity.StatusFree && (!known || s.UnknownPrice || s.ChangingUntil.After(s.SyncedAt) || cameSince(s, now))
+}
+
+// orders is whether s, without a plan that runs, may get one at the time now
+// from an order that can be paid, or was with nobody having read Stripe since.
+// That is for a few days at most: one of another account of Stripe's is never
+// read.
+func orders(s entity.Subscription, now time.Time) bool {
+	return s.CheckoutPlanID != entity.PlanNone && !runs(s.Status) && now.Before(s.PayableUntil.Add(unheard))
+}
+
+// ordered are the seats of that order; 0 for none.
+func ordered(s entity.Subscription, now time.Time) int64 {
+	if !orders(s, now) {
+		return 0
+	}
+	return s.CheckoutSeats
 }
 
 // closes is whether nobody can work in the organization of account until it
@@ -85,7 +105,10 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 		if err != nil {
 			return limit.Plan{}, err
 		}
-		return limit.Plan{KeepsData: true, Closed: closed, SeatsUnknown: !closed && seatsUnknown(s, now)}, nil
+		if closed {
+			return limit.Plan{KeepsData: true, Closed: true}, nil
+		}
+		return limit.Plan{KeepsData: true, SeatsUnknown: seatsUnknown(s, now), Ordered: ordered(s, now)}, nil
 	}
 	plan, err := r.GetPlan(ctx, s.PlanID)
 	if err != nil {
@@ -101,7 +124,7 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 	}
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
-	out.SeatsUnknown = seatsUnknown(s, now)
+	out.SeatsUnknown, out.Ordered = seatsUnknown(s, now), ordered(s, now)
 	return out, nil
 }
 

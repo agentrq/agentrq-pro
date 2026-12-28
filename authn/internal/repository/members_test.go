@@ -154,6 +154,21 @@ func TestMembers(t *testing.T) {
 				t.Errorf("%+v: %v, %v", d, there, err)
 			}
 		}
+		// Nor is one used by who says yes after its end.
+		for _, ends := range []time.Duration{-time.Second, time.Hour} {
+			i := invitationRow(9, 80, "late@example.com")
+			i.ExpiresAt = time.Now().UTC().Add(ends)
+			if _, err := s.CreateInvitation(ctx, i); err != nil {
+				t.Fatal(err)
+			}
+			for organization, want := range map[int64]bool{70: false, 80: ends > 0} {
+				if used, err := s.UseInvitation(ctx, organization, 9); used != want || err != nil {
+					t.Errorf("ends in %v, of %d: %v, %v", ends, organization, used, err)
+				}
+			}
+			_, err := s.DeleteInvitation(ctx, 80, 9)
+			s.must(err)
+		}
 		s.must(s.DeleteInvitationsTo(ctx, "cy@example.com"))
 		people(80, 1)
 		people(70, 3)

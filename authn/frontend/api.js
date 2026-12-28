@@ -53,6 +53,11 @@ export function removeMember(userId, askMachineIds = []) {
   return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE', body: askMachineIds.length ? { askMachineIds } : undefined })
 }
 
+/** How many of their schedules and waiting tasks a removal would pause now. */
+export async function fetchWaiting(userId) {
+  return (await apiCall(`${member(userId)}/waiting`, 'Failed to read what waits')).waiting
+}
+
 /** The accounts the person can work on: `[{ accountId, name, role }]`. */
 export async function fetchAccounts() {
   return (await apiCall('/organizations', 'Failed to load your organizations')).accounts

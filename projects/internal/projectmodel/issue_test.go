@@ -33,7 +33,7 @@ func TestIssueEnums(t *testing.T) {
 			t.Errorf("source %d is %q, want %q", src, src.String(), want)
 		}
 	}
-	for task, want := range map[string]IssueStatus{"notstarted": IssueStatusNotStarted, "ongoing": IssueStatusOngoing, "blocked": IssueStatusBlocked,
+	for task, want := range map[string]IssueStatus{"notstarted": IssueStatusNotStarted, "paused": IssueStatusNotStarted, "ongoing": IssueStatusOngoing, "blocked": IssueStatusBlocked,
 		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusUnknown} {
 		if got := IssueStatusOfTask(task); got != want {
 			t.Errorf("a %s task gives its issue %v, want %v", task, got, want)

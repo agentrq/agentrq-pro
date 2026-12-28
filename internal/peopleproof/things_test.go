@@ -171,6 +171,11 @@ func (s *site) make(p *person, tag string) things {
 	reply := m.call("POST", tk+"/reply", `{"reply":{"text":`+q(n+" reply")+`}}`)
 	of["message"] = m.pick(reply, "task.messages.-1.id")
 
+	// One that waits since whoever made it left.
+	waits := m.call("POST", w+"/tasks", `{"task":{"createdBy":"human","title":`+q(n+" waits")+`,"body":"b","assignee":"agent"}}`)
+	of["pausedTask"] = m.pick(waits, "task.id")
+	must(s.t, s.DB().Exec("UPDATE tasks SET status = 'paused' WHERE id = ?", num(of["pausedTask"])).Error)
+
 	m.call("POST", w+"/presets", `{"name":`+q(n+"-wp")+`,"body":`+q(n+" preset")+`}`)
 	of["preset"] = n + "-wp"
 	// An account keeps only so many: the last set's goes.

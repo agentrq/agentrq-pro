@@ -4,7 +4,10 @@
 
 package entity
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // PersonalName is the name of the organization everyone has of their own.
 const PersonalName = "Personal"
@@ -98,6 +101,14 @@ type Organization struct {
 	// Inviting is whether anybody can be invited on this server now.
 	Inviting bool
 	Places
+	// PausedWork is how much of people who left waits for an admin, read for
+	// admins alone.
+	PausedWork int64
+}
+
+// IsAdmin is whether the person is one of its admins.
+func (o Organization) IsAdmin(personID int64) bool {
+	return slices.ContainsFunc(o.Members, func(m Member) bool { return m.Account.ID == personID && m.Role == RoleAdmin })
 }
 
 // Places are how many are in an organization, and how many are invited to it.
@@ -107,6 +118,9 @@ type Places struct {
 	// say it now, and nobody joins.
 	Seats        int64
 	SeatsUnknown bool
+	// Ordered are the seats of an order that nobody has paid yet, 0 for none:
+	// no more people can join meanwhile.
+	Ordered int64
 }
 
 // NamedFor is o as the person personID, who works on the account accountID,

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // What the Billing tab says of an organization's plan, from the server's answer.
-import { waitSays } from '../../authn/frontend/words'
+import { orderSays, waitSays } from '../../authn/frontend/words'
 import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
 import { agentPrice, money, pays, plural, seatPrice } from './money'
 
@@ -45,6 +45,9 @@ export function waitingSays(b) {
   if (!['trial', 'active', 'pastDue'].includes(b.status) || b.seatsUnknown) return ''
   return waitSays({ people: b.people, invited: b.invited ?? 0, seats: b.next?.seats ? Math.min(b.seats, b.next.seats) : b.seats })
 }
+
+/** Why somebody invited may have to wait while an order is not paid yet; '' for nobody. */
+export const orderedSays = (b) => (b.seatsUnknown ? '' : orderSays({ people: b.people, invited: b.invited ?? 0, ordered: b.ordered }))
 
 /** Why nobody new can join while nobody can say how many seats there are; '' where it is known. */
 export function unknownSays(b) {

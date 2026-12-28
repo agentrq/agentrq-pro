@@ -598,7 +598,7 @@ func (r *repository) ProjectWorkers(ctx context.Context, projectIDs []int64) ([]
 		Select("addon_projects_issues.project_id, tasks.user_id, MAX(tasks.updated_at) AS last_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.issue_id = addon_projects_issues.id").
 		Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
-		Where("addon_projects_issues.project_id IN ? AND tasks.status IN ?", projectIDs, projectmodel.OpenTaskStatuses).
+		Where("addon_projects_issues.project_id IN ? AND "+taskStatus+" IN ?", projectIDs, projectmodel.OpenTaskStatuses).
 		Group("addon_projects_issues.project_id, tasks.user_id").
 		Order("addon_projects_issues.project_id ASC, last_at DESC, tasks.user_id ASC").Scan(&rows).Error
 	return rows, err
@@ -615,7 +615,7 @@ func openTaskOf(tx *gorm.DB, issueID int64) (IssueTaskRow, error) {
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
 		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(tx)).
 		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
-		Where("addon_projects_issue_tasks.issue_id = ? AND tasks.status IN ?", issueID, projectmodel.OpenTaskStatuses).
+		Where("addon_projects_issue_tasks.issue_id = ? AND "+taskStatus+" IN ?", issueID, projectmodel.OpenTaskStatuses).
 		Order("tasks.id ASC"))
 }
 

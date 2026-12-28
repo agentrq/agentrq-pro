@@ -166,6 +166,8 @@ type Subscription struct {
 	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0
 	// from then on.
 	CheckoutPlanID int16 `gorm:"not null"`
+	// CheckoutSeats are the seats it is for; 0 where they were not written down.
+	CheckoutSeats int64 `gorm:"not null;default:0"`
 	// CheckoutUserID is who has a trial if it is paid; 0 for nobody, as when it
 	// comes with none.
 	CheckoutUserID int64 `gorm:"not null;default:0"`

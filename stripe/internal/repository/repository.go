@@ -124,7 +124,9 @@ type (
 		GetByOrganization(ctx context.Context, id int64) (model.Subscription, error)
 		GetByCustomer(ctx context.Context, customerID string) (model.Subscription, error)
 		// SaveReading writes what was read from Stripe, if nobody saved a
-		// reading since s was read, and is whether it did.
+		// reading since s was read, and is whether it did. It holds the
+		// organization, as who joins does, and does not when others have it for
+		// longer than a few seconds.
 		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
 		// SaveCustomer writes whom Stripe knows the organization of s as, if
 		// nobody saved the row since s was read, and is whether it did.
@@ -462,15 +464,28 @@ func (r *repository) GetByCustomer(ctx context.Context, customerID string) (mode
 }
 
 func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
-	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
-		UpdateColumns(map[string]any{
-			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "plan_since": s.PlanSince, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
-			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "began_at": s.BeganAt, "ended_at": s.EndedAt,
-			"paid_until": s.PaidUntil, "renewed_at": s.RenewedAt, "ends_at": s.EndsAt,
-			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
-			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "checkout_user_id": s.CheckoutUserID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
-		})
-	return res.RowsAffected == 1, res.Error
+	saved := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Whoever is joining is in by then, by what was known before, or is
+		// measured against this.
+		if _, err := authn.HoldPeople(tx, s.OrganizationID); err != nil {
+			return err
+		}
+		res := tx.Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+			UpdateColumns(map[string]any{
+				"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "plan_since": s.PlanSince, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
+				"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "began_at": s.BeganAt, "ended_at": s.EndedAt,
+				"paid_until": s.PaidUntil, "renewed_at": s.RenewedAt, "ends_at": s.EndsAt,
+				"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
+				"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "checkout_seats": s.CheckoutSeats, "checkout_user_id": s.CheckoutUserID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			})
+		saved = res.RowsAffected == 1
+		return res.Error
+	})
+	if authn.LockedOut(err) {
+		return false, nil // whoever has it may change what was read
+	}
+	return saved && err == nil, err
 }
 
 func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {

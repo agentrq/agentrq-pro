@@ -99,6 +99,7 @@ func TestApply(t *testing.T) {
 		got, _, err := apply(free, append(one(status, items), entity.Bought{Status: entity.StatusNone, Trial: true, Items: items}), prices, at)
 		if err != nil || got != (entity.Subscription{
 			OrganizationID: 1, CustomerID: "cus_1", SubscriptionID: "sub_1", Status: status, PlanID: 2, PlanSince: at, PriceID: "seat", AgentPriceID: "agent", Seats: 2, ExtraAgents: 1, TrialUsed: true, SyncedAt: at,
+			Unfinished: entity.Unfinished{PlanID: 2, Seats: 2}, // the earlier one, as this one has no end
 		}) {
 			t.Errorf("%d: %+v, %v", status, got, err)
 		}
