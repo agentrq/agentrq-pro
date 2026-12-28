@@ -98,6 +98,10 @@
   Where two admins of one organization open a page in the same second, the
   trial can be counted for the wrong one of them: which page Stripe kept is
   only known there, and our own clock does not tell.
+- **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
+  box is for the terms alone, and it does not keep which version they were. It
+  is stored before the page's address is given out, for pages nobody pays too,
+  and names the person by their id even once they are gone: it is the proof.
 - **Billing goes by the account somebody works on (`Host.AccountID`), never by
   the organization in `Host.Identity`**, which is always their own: a member
   would see, and buy, a plan for theirs on the page of another's. Whether they

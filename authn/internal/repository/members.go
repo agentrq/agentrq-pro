@@ -44,15 +44,19 @@ type Members interface {
 	// and GetOffer the one whose link has the token; ErrNotFound for none.
 	ListOffersTo(ctx context.Context, email string) ([]model.Offer, error)
 	GetOffer(ctx context.Context, tokenHash string) (model.Offer, error)
-	// SaveToken gives an invitation another link and end, and is whether there
-	// was one.
-	SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) (bool, error)
+	// SaveSent saves what sending the invitation again changes: its link, its
+	// end, and whether it keeps an account. It is whether there was one.
+	SaveSent(ctx context.Context, i model.Invitation) (bool, error)
 	// SaveAsked keeps that the address answers its invitations later.
 	SaveAsked(ctx context.Context, email string, at time.Time) error
 	// CountSend counts an invitation the organization sends at now, and
 	// answers how many it has sent within a day.
 	CountSend(ctx context.Context, organizationID int64, now time.Time) (int64, error)
-	// ListInvitedEmails are all addresses with an invitation, each once.
+	// CountEmail counts an invitation emailed at now to the address with the
+	// hash, whoever sends it, and answers how many went there within a day.
+	CountEmail(ctx context.Context, emailHash string, now time.Time) (int64, error)
+	// ListInvitedEmails are all addresses whose invitation keeps an account of
+	// the license, each once.
 	ListInvitedEmails(ctx context.Context) ([]string, error)
 	// SaveInviter has the invitations of the account oldID be newID's.
 	SaveInviter(ctx context.Context, oldID, newID int64) error
@@ -148,8 +152,8 @@ func (r *repository) GetOffer(ctx context.Context, tokenHash string) (model.Offe
 	return found[0], nil
 }
 
-func (r *repository) SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) (bool, error) {
-	res := r.conn(ctx).Model(&model.Invitation{}).Where("id = ?", id).UpdateColumns(map[string]any{"token_hash": tokenHash, "expires_at": expiresAt})
+func (r *repository) SaveSent(ctx context.Context, i model.Invitation) (bool, error) {
+	res := r.conn(ctx).Model(&model.Invitation{}).Where("id = ?", i.ID).UpdateColumns(map[string]any{"token_hash": i.TokenHash, "expires_at": i.ExpiresAt, "unreserved": i.Unreserved})
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -176,8 +180,19 @@ func (r *repository) CountSend(ctx context.Context, organizationID int64, now ti
 	return sends[0], nil
 }
 
+func (r *repository) CountEmail(ctx context.Context, emailHash string, now time.Time) (sends int64, err error) {
+	db := r.conn(ctx)
+	// Nothing is kept longer than it counts.
+	if err := db.Where("since <= ?", now.Add(-24*time.Hour)).Delete(&model.InvitationEmails{}).Error; err != nil {
+		return 0, err
+	}
+	err = db.Raw("INSERT INTO addon_authn_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
+		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_authn_invitation_emails.sends + 1 RETURNING sends", emailHash, now).Scan(&sends).Error
+	return sends, err
+}
+
 func (r *repository) ListInvitedEmails(ctx context.Context) (emails []string, err error) {
-	err = open(r.conn(ctx)).Model(&model.Invitation{}).Distinct("email").Order("email").Pluck("email", &emails).Error
+	err = open(r.conn(ctx)).Model(&model.Invitation{}).Where("unreserved = ?", false).Distinct("email").Order("email").Pluck("email", &emails).Error
 	return emails, err
 }
 
