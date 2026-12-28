@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +37,8 @@ func TestInvitedEmails(t *testing.T) {
 			{TeamID: 1, Email: "gone@example.com", ExpiresAt: now.Add(-time.Hour)},
 			{TeamID: 1, Email: "in@example.com", ExpiresAt: now.Add(time.Hour), AcceptedAt: &accepted},
 			{TeamID: 1, Email: "no@example.com", ExpiresAt: now.Add(time.Hour), RevokedAt: &revoked},
+			{TeamID: 1, Email: "room@example.com", ExpiresAt: now.Add(time.Hour), Unreserved: true}, // made without room
+			{TeamID: 2, Email: "ada@example.com", ExpiresAt: now.Add(time.Hour), Unreserved: true},  // held by the other
 		} {
 			inv.ID, inv.TokenHash, inv.InvitedBy = int64(i+1), string(rune('a'+i)), 10
 			if err := db.Create(&inv).Error; err != nil {
@@ -50,6 +54,42 @@ func TestInvitedEmails(t *testing.T) {
 		}
 		if _, err := r.InvitedEmails(ctx, now); err == nil {
 			t.Fatal("no invitations table")
+		}
+	})
+}
+
+// The emails to an address count for a day from the first, however many send at
+// once, and nothing is kept longer.
+func TestCountInvitationEmail(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		ctx := context.Background()
+		for _, c := range []struct {
+			hash  string
+			after time.Duration
+			want  int64
+		}{{"a", 0, 1}, {"a", time.Hour, 2}, {"b", time.Hour, 1}, {"a", 24*time.Hour - time.Second, 3}, {"a", 24 * time.Hour, 1}, {"b", 24 * time.Hour, 2}, {"c", 50 * time.Hour, 1}} {
+			if n, err := r.CountInvitationEmail(ctx, c.hash, teamT0.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+		if n := countTeamRows(db, &teammodel.InvitationEmails{}, "1 = 1"); n != 1 {
+			t.Errorf("%d addresses are kept", n)
+		}
+		var wg sync.WaitGroup
+		counted := make([]int64, 6)
+		for i := range counted {
+			wg.Go(func() { counted[i], _ = r.CountInvitationEmail(ctx, "d", teamT0.Add(50*time.Hour)) })
+		}
+		wg.Wait()
+		slices.Sort(counted)
+		if !slices.Equal(counted, []int64{1, 2, 3, 4, 5, 6}) {
+			t.Errorf("six at once: %v", counted)
+		}
+		if err := db.Migrator().DropTable(&teammodel.InvitationEmails{}); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := r.CountInvitationEmail(ctx, "a", teamT0); n != 0 || err == nil {
+			t.Errorf("no table: %d, %v", n, err)
 		}
 	})
 }

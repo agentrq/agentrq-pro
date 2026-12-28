@@ -116,13 +116,27 @@ type TeamWorkspacePeer struct {
 const PendingInvitation = "accepted_at IS NULL AND revoked_at IS NULL"
 
 // InvitedEmails are the addresses, lowercase as invitations keep them, with
-// an open team invitation at now: the seats team invitations hold.
+// an open team invitation at now that holds an account of the server's license.
 func (r *Repo) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
 	var emails []string
 	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
-		Where("expires_at > ? AND "+PendingInvitation, now).
+		Where("expires_at > ? AND unreserved = ? AND "+PendingInvitation, now, false).
 		Distinct("email").Order("email").Pluck("email", &emails).Error
 	return emails, err
+}
+
+// CountInvitationEmail counts an invitation emailed at now to the address with
+// the hash, whichever team it is to, and answers how many went there within a
+// day.
+func (r *Repo) CountInvitationEmail(ctx context.Context, emailHash string, now time.Time) (sends int64, err error) {
+	db := r.conn(ctx)
+	// Nothing is kept longer than it counts.
+	if err := db.Where("since <= ?", now.Add(-24*time.Hour)).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
+		return 0, err
+	}
+	err = db.Raw("INSERT INTO addon_teams_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
+		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_teams_invitation_emails.sends + 1 RETURNING sends", emailHash, now).Scan(&sends).Error
+	return sends, err
 }
 
 // changeTeam moves the team from version to the next, as the first
