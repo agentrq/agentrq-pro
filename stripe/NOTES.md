@@ -95,6 +95,9 @@
   is under way would bring the person back. Two pages for two organizations,
   open at once, still give two. One of the sandbox counts for good, for the
   person as for the organization.
+  Where two admins of one organization open a page in the same second, the
+  trial can be counted for the wrong one of them: which page Stripe kept is
+  only known there, and our own clock does not tell.
 - **Billing goes by the account somebody works on (`Host.AccountID`), never by
   the organization in `Host.Identity`**, which is always their own: a member
   would see, and buy, a plan for theirs on the page of another's. Whether they

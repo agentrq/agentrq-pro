@@ -785,24 +785,6 @@ func TestRecordAtAnotherPrice(t *testing.T) {
 	}
 }
 
-// Two admins open a page at once, and the one that was ended by the other is
-// written down last: whoever pays on the other has the trial.
-func TestTheLastPageIsKept(t *testing.T) {
-	w := selling(t)
-	w.buy(t, monthly)
-	page := func(userID int64, until time.Duration) {
-		t.Helper()
-		_, _, err := w.refresh(ctx, 1, checkout{planID: entity.PlanPro, until: now.Add(until), userID: userID})
-		must(t, err)
-	}
-	page(8, 3*time.Hour)
-	page(ada.UserID, 2*time.Hour)
-	var row model.Subscription
-	if must(t, w.db.Take(&row, 1).Error); row.CheckoutUserID != 8 || !row.PayableUntil.Equal(now.Add(3*time.Hour)) {
-		t.Errorf("kept %d until %v", row.CheckoutUserID, row.PayableUntil)
-	}
-}
-
 func TestRecordsEnd(t *testing.T) {
 	log := logged(t)
 	w := start(t)

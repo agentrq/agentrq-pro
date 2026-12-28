@@ -248,8 +248,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if asked.After(was.PayableUntil) {
 			was.CheckoutPlanID, was.CheckoutUserID = entity.PlanNone, 0
 		}
-		// Of two pages made at once the one that ends last can be paid.
-		if made.planID != entity.PlanNone && (was.CheckoutPlanID == entity.PlanNone || !made.until.Before(was.PayableUntil)) {
+		if made.planID != entity.PlanNone {
 			was.CheckoutPlanID, was.PayableUntil, was.CheckoutUserID = made.planID, made.until, made.userID
 		}
 		now := c.Now()
