@@ -80,7 +80,7 @@ func trialEnds(l letter) (string, string) {
 		every = " every " + p
 	}
 	return "Your trial ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The trial of your organization %q on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + howToCancel(l)
+		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + howToCancel(l)
 }
 
 func renews(l letter) (string, string) {
@@ -92,12 +92,12 @@ func renews(l letter) (string, string) {
 		next = " for the next " + p
 	}
 	return "Your subscription renews on " + whole(l.EndsAt),
-		fmt.Sprintf("The subscription of your organization %q on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
+		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
 }
 
 func cancelled(l letter) (string, string) {
 	return "Your subscription is cancelled",
-		fmt.Sprintf("The subscription of your organization %q on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, ", l.Organization, l.Origin, date(l.EndsAt)) +
+		fmt.Sprintf("The subscription of your organization \"%s\" on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, ", l.Organization, l.Origin, date(l.EndsAt)) +
 			orAsk(l, `open this page before then and choose "Manage subscription"`)
 }
 
