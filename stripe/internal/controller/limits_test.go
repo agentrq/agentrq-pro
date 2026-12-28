@@ -25,7 +25,7 @@ func TestPlanOf(t *testing.T) {
 		must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", m[0], now, m[1], m[0]).Error)
 	}
 	since := now.Add(-time.Hour)
-	pro := limit.Plan{ID: entity.PlanPro, Agents: 10, People: 3, Extra: 4, Since: since}
+	pro := limit.Plan{ID: entity.PlanPro, Agents: 10, People: 3, Seats: 3, Extra: 4, Since: since}
 	kept := pro
 	kept.KeepsData = true
 	for name, c := range map[string]struct {
@@ -55,6 +55,12 @@ func TestPlanOf(t *testing.T) {
 		if err != nil || got != c.want {
 			t.Errorf("%s: %+v, %v, want %+v", name, got, err, c.want)
 		}
+	}
+	// Seats that go with the next payment still count for the agents, and
+	// nobody new gets one.
+	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusActive, "plan_id": entity.PlanPro, "next_from": now.Add(time.Hour), "next_seats": 2}).Error)
+	if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.People != 3 || got.Seats != 2 {
+		t.Errorf("with fewer to come: %+v, %v", got, err)
 	}
 	for name, account := range map[string]int64{"undecided": 9, "nobody's": 99} {
 		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != (limit.Plan{}) {
