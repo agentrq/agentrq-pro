@@ -241,14 +241,14 @@ type town struct {
 	params  MembersParams
 	counted []string
 	license addon.Seats
-	broke   map[int64]bool
+	broke   []int64
 	// mailed are the emails sent, unless mail is what sending fails with.
 	mailed []string
 	mail   error
 }
 
-// organizationsOf is what knows w's organizations. An account in broke has no
-// plan to work with.
+// organizationsOf is what knows w's organizations. Those in broke are
+// closed.
 func (w *town) organizationsOf() Organizations {
 	next := int64(2000)
 	return NewOrganizations(OrganizationsParams{
@@ -257,7 +257,7 @@ func (w *town) organizationsOf() Organizations {
 			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
 		},
 		HasPlans: func() bool { return true },
-		Works:    func(_ context.Context, id int64) (bool, error) { return !w.broke[id], w.call("Works") },
+		Closed:   func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
 	})
 }
 

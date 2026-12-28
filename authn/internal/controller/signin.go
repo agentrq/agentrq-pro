@@ -148,7 +148,8 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	}
 	// Not made here, it is made as the server asks where they start, and the
 	// sign-in is refused while it cannot be.
-	if err := c.orgs.Welcome(ctx, a.ID, yes || in.Asks); err != nil {
+	// Not known to be invited is no no: the next sign-in tells.
+	if err := c.orgs.Welcome(ctx, a.ID, yes || in.Asks || err != nil); err != nil {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization, which was not made")
 	}
 	// Without either of these too: the invitation stays, and its page asks.

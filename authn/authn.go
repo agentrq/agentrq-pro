@@ -9,7 +9,6 @@
 package authn
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -76,11 +75,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		AccountIDResets: h.AccountIDResets,
 		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
-		Works: func(ctx context.Context, account int64) (bool, error) {
-			// One that cannot work has no plan, and keeps its data for it.
-			plan, err := limit.PlanOf(h.DB(ctx), account)
-			return plan.ID != 0 || !plan.KeepsData, err
-		},
+		Closed:          limit.ClosedAccounts,
 	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,

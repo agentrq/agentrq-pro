@@ -691,26 +691,22 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 			// Bob has his own, and is in Fay's too: his own while it can work.
 			_, token := s.invite(founder, founder, "bob@example.com", "member")
 			as(s, "Bob").sayYes(token, "google")
-			plan := limit.Plan{}
+			var closed []int64
 			limit.HavePlans(&limit.Plans{
-				Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
-					if account == bob {
-						return plan, nil
-					}
-					return limit.Plan{ID: 2}, nil
-				},
-				All: func(context.Context) ([]limit.NamedPlan, error) { return nil, nil },
+				Of:     func(*gorm.DB, int64) (limit.Plan, error) { return limit.Plan{}, nil },
+				All:    func(context.Context) ([]limit.NamedPlan, error) { return nil, nil },
+				Closed: func(context.Context) ([]int64, error) { return closed, nil },
 			})
 			t.Cleanup(func() { limit.HavePlans(nil) })
 			for _, c := range []struct {
-				plan limit.Plan
-				want string
-			}{{limit.Plan{}, "Bobs of Bobs Fays"}, {limit.Plan{KeepsData: true}, "Fays of Bobs Fays"}, {limit.Plan{ID: 2, KeepsData: true}, "Bobs of Bobs Fays"}} {
-				plan = c.plan
+				closed []int64
+				want   string
+			}{{nil, "Bobs of Bobs Fays"}, {[]int64{bob}, "Fays of Bobs Fays"}, {[]int64{founder}, "Bobs of Bobs Fays"}, {[]int64{founder, bob}, "Bobs of Bobs Fays"}} {
+				closed = c.closed
 				b := as(s, "Bob")
 				b.signIn("google", "")
 				if got := at(b); got != c.want {
-					t.Errorf("Bob, whose plan is %+v, is in %q, want %q", c.plan, got, c.want)
+					t.Errorf("Bob, with %v closed, is in %q, want %q", c.closed, got, c.want)
 				}
 			}
 

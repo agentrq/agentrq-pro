@@ -158,7 +158,7 @@ func TestSignIn(t *testing.T) {
 		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.asks || !slices.Equal(a.asked, []string{c.asked}) {
 			t.Errorf("%+v: %+v, %v, asked %q", c, got, err, a.asked)
 		}
-		if want := fmt.Sprint("7 ", len(c.rq.Invitation) > 0 || c.asks); !slices.Equal(welcomed, []string{want}) {
+		if want := fmt.Sprint("7 ", len(c.rq.Invitation) > 0 || c.asks || c.err != nil); !slices.Equal(welcomed, []string{want}) {
 			t.Errorf("%+v: welcomed %q", c, welcomed)
 		}
 	}

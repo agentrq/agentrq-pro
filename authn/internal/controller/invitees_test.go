@@ -549,15 +549,12 @@ func TestStartsIn(t *testing.T) {
 		"none of the others has a plan": {false, []int64{di, cy}, []int64{di, cy}, di},
 	} {
 		w := eves(false)
-		w.broke = map[int64]bool{}
+		w.broke = c.broke
 		if c.own {
 			w.personal(eve)
 		}
 		for i, account := range c.in {
 			member(w, int64(200+i), account)
-		}
-		for _, account := range c.broke {
-			w.broke[account] = true
 		}
 		if id, err := w.params.Organizations.StartsIn(ctx, eve); id != c.starts || err != nil {
 			t.Errorf("%s: %d, %v", name, id, err)
@@ -572,5 +569,5 @@ func TestStartsIn(t *testing.T) {
 			t.Errorf("starts on %d", id)
 		}
 		return err
-	}, "ListJoined", "Works")
+	}, "ListJoined", "Closed")
 }

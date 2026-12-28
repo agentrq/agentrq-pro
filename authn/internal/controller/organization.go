@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -99,8 +100,8 @@ type (
 		// here then. Without one everybody works on the server's license. The
 		// plan in the row is what everybody began with, and is never told.
 		HasPlans func() bool
-		// Works is whether an account's plan lets it work.
-		Works func(ctx context.Context, accountID int64) (bool, error)
+		// Closed are the accounts that cannot work for want of a plan.
+		Closed func(ctx context.Context) ([]int64, error)
 	}
 
 	organizations struct{ OrganizationsParams }
@@ -193,15 +194,16 @@ func (o *organizations) StartsIn(ctx context.Context, personID int64) (int64, er
 	if len(places) == 0 {
 		return personID, nil
 	}
-	if len(places) > 1 {
-		for _, p := range places {
-			works, err := o.Works(ctx, p.AccountID)
-			if err != nil {
-				return 0, err
-			}
-			if works {
-				return p.AccountID, nil
-			}
+	if len(places) == 1 {
+		return places[0].AccountID, nil
+	}
+	closed, err := o.Closed(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range places {
+		if !slices.Contains(closed, p.AccountID) {
+			return p.AccountID, nil
 		}
 	}
 	return places[0].AccountID, nil

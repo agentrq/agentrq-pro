@@ -423,6 +423,9 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		}
 		joins(2)
 
+		if ids, err := limit.ClosedAccounts(t.Context()); err != nil || !slices.Contains(ids, ada) || slices.Contains(ids, bob) {
+			t.Errorf("closed are %v, %v", ids, err)
+		}
 		if status, body := callOn(t, s, bob, ada, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
 			t.Errorf("her account is open: %d %s", status, body)
 		}
