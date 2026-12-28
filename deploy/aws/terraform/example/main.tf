@@ -43,8 +43,7 @@ module "agentrq" {
   hosted_zone_id     = "Z0123456789ABCDEFGHIJ"
 }
 
-# To change the encryption key, give the module key_changes and key_changing
-# as deploy/aws/README.md says, and pass this out.
+# For a change of the encryption key (deploy/aws/README.md).
 output "key_change" {
   value = module.agentrq.key_change
 }
