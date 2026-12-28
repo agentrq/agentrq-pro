@@ -758,7 +758,7 @@ describe('the Billing tab', () => {
       at_('/settings?checkout=done')
       server['POST /refresh'] = active
       await open()
-      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\.\s*Open your workspaces$/)])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\. You can cancel at any time under Manage subscription\.\s*Open your workspaces$/)])
     })
 
     it('does not wait for ever, nor for somebody who left', async () => {
@@ -844,7 +844,7 @@ describe('the Billing tab', () => {
       server['POST /refresh'] = active
       await open()
       await click('billing-retry')
-      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\.\s*Open your workspaces$/)])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\. You can cancel at any time under Manage subscription\.\s*Open your workspaces$/)])
     })
   })
 

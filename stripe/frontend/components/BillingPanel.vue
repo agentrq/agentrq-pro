@@ -210,7 +210,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun. You can cancel at any time under Manage subscription.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
