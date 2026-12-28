@@ -496,7 +496,7 @@ func TestProjectLinks(t *testing.T) {
 		// A doc's title is the doc's now, and a doc that expired is left out.
 		db.Model(&coremodel.PanoDoc{}).Where("id = ?", pjPlan).UpdateColumn("title", "the plan")
 		db.Model(&coremodel.PanoDoc{}).Where("id = ?", pjSpec).UpdateColumn("expires_at", teamT0)
-		links, err := r.ListProjectLinks(ctx, p.ID, teamT0)
+		links, err := r.ListProjectLinks(ctx, p.ID, 0, teamT0)
 		if err != nil || len(links) != 2 || links[0].Title != "o/r#1" || links[1].Title != "the plan" {
 			t.Errorf("ListProjectLinks = %+v, %v", links, err)
 		}
@@ -784,7 +784,7 @@ func TestProjectQueriesUseAnIndex(t *testing.T) {
 		}},
 		{"a team's counts", func() error { _, _, err := r.CountTeamProjects(ctx, 1); return err }},
 		{"a project's milestones", func() error { _, err := r.ListProjectMilestones(ctx, p.ID); return err }},
-		{"a project's links", func() error { _, err := r.ListProjectLinks(ctx, p.ID, teamT0); return err }},
+		{"a project's links", func() error { _, err := r.ListProjectLinks(ctx, p.ID, 0, teamT0); return err }},
 		{"a project's workspaces", func() error { _, err := r.ListProjectWorkspaces(ctx, p.ID); return err }},
 		{"a member's parts, as they leave", func() error { return dropMemberProjects(db, 1, pjBob, pjBob, teamT0) }},
 		{"a workspace's projects", func() error { return dropWorkspaceProjects(db, 1, pjBobs, pjBob, teamT0) }},
@@ -1058,7 +1058,7 @@ func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
 		if ms, _ := r.ListProjectMilestones(ctx, ops.ID); len(ms) != 1 || ms[0].Name != "m" || ms[0].Version != 1 {
 			t.Errorf("their milestones are %+v", ms)
 		}
-		if ls, _ := r.ListProjectLinks(ctx, ops.ID, teamT0); len(ls) != 1 {
+		if ls, _ := r.ListProjectLinks(ctx, ops.ID, 0, teamT0); len(ls) != 1 {
 			t.Errorf("their links are %+v", ls)
 		}
 		for _, id := range []int64{p.ID, p2.ID} {
@@ -1276,7 +1276,7 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		},
 		"links listed and removed": func(db *gorm.DB, r testRepo, p ProjectRow, arm func()) error {
 			arm()
-			links, err := r.ListProjectLinks(ctx, p.ID, teamT0)
+			links, err := r.ListProjectLinks(ctx, p.ID, 0, teamT0)
 			if err != nil {
 				return err
 			}
@@ -1504,9 +1504,22 @@ func TestProjectLinksShowTheirTasksTitles(t *testing.T) {
 				t.Errorf("%s: %q, %v; want %q", name, row.Title, err, want)
 			}
 		}
-		rows, err := r.ListProjectLinks(ctx, p.ID, teamT0)
+		rows, err := r.ListProjectLinks(ctx, p.ID, 0, teamT0)
 		if err != nil || len(rows) != 2 || rows[0].Title != "fork" || rows[1].Title != links["hidden"].Title {
 			t.Errorf("listed %+v, %v", rows, err)
+		}
+		// Her own task's title is hers to read, not Bob's.
+		for reader, want := range map[int64]string{pjAlice: "hidden", pjBob: links["hidden"].Title} {
+			if rows, err := r.ListProjectLinks(ctx, p.ID, reader, teamT0); err != nil || len(rows) != 2 || rows[1].Title != want {
+				t.Errorf("listed to %d: %+v, %v; want %q", reader, rows, err, want)
+			}
+		}
+		// A deleted task takes its link with it, and no other.
+		if err := r.DeleteTask(ctx, pjFork, links["fork"].TargetID, pjAlice); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := r.ListProjectLinks(ctx, p.ID, pjAlice, teamT0); err != nil || len(rows) != 1 || rows[0].Title != "hidden" {
+			t.Errorf("after the delete, listed %+v, %v", rows, err)
 		}
 	})
 }
@@ -1573,7 +1586,7 @@ func addLink(ctx context.Context, r Repository, l projectmodel.ProjectLink, max 
 				return &ProjectCapReached{Cap: CapProjectLinks, Limit: max}
 			}
 		}
-		out, err = tx.AddProjectLink(ctx, l, now)
+		out, err = tx.AddProjectLink(ctx, l, 0, now)
 		return err
 	})
 	if err != nil {

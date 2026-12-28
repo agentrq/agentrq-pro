@@ -38,8 +38,8 @@ type IssueLinkRow struct {
 	AgentName     string
 	WorkspaceName string
 	FromTaskTitle string
-	// TaskTitle is a linked task's title while the team may read its
-	// tasks, '' otherwise.
+	// TaskTitle is a linked task's title while the reader may read it, their
+	// own or one the team may read, '' otherwise.
 	TaskTitle string
 }
 
@@ -77,19 +77,22 @@ const issueLinkTask = "LEFT JOIN tasks AS lt ON lt.id = addon_projects_issue_lin
 	"LEFT JOIN workspaces AS ltsw ON ltsw.id = lts.workspace_id AND ltsw.archived_at IS NULL"
 
 // linkTaskTitle selects task_title: a linked task's title, when
-// issueLinkTask found it readable; ” otherwise.
-const linkTaskTitle = "COALESCE(CASE WHEN ltsw.id IS NOT NULL THEN lt.title END, '') AS task_title"
+// issueLinkTask found it readable by the team, or it is the reader's own;
+// empty otherwise. Its argument is the reader's id, 0 for the team alone: no
+// task has owner 0.
+const linkTaskTitle = "COALESCE(CASE WHEN ltsw.id IS NOT NULL OR lt.user_id = ? THEN lt.title END, '') AS task_title"
 
-// issueLinkRows selects an issue's links as the page shows them: not removed,
-// and no Pano doc that is gone or expired at now.
-func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
+// issueLinkRows selects an issue's links as the page shows them to readerID
+// (linkTaskTitle): not removed, and no Pano doc that is gone or expired at
+// now.
+func issueLinkRows(tx *gorm.DB, readerID int64, now time.Time) *gorm.DB {
 	return tx.Model(&projectmodel.IssueLink{}).
 		Select("addon_projects_issue_links.id, addon_projects_issue_links.team_id, addon_projects_issue_links.issue_id, addon_projects_issue_links.kind, addon_projects_issue_links.provider, "+
 			"addon_projects_issue_links.url, addon_projects_issue_links.target_id, addon_projects_issue_links.key_hash, COALESCE(pano_docs.title, addon_projects_issue_links.title) AS title, "+linkTaskTitle+", "+
 			"addon_projects_issue_links.source, addon_projects_issue_links.from_task_id, addon_projects_issue_links.added_by_user_id, addon_projects_issue_links.by_workspace_id, "+
 			"addon_projects_issue_links.agent_id, addon_projects_issue_links.removed_at, addon_projects_issue_links.created_at, "+
 			"COALESCE(agents.name, '') AS agent_name, COALESCE(btw.name, '') AS workspace_name, "+
-			"COALESCE(ft.title, '') AS from_task_title").
+			"COALESCE(ft.title, '') AS from_task_title", readerID).
 		Joins("LEFT JOIN pano_docs ON pano_docs.id = addon_projects_issue_links.target_id AND addon_projects_issue_links.kind = ?", projectmodel.LinkKindPano).
 		Joins(issueLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
 		Joins("LEFT JOIN agents ON agents.id = addon_projects_issue_links.agent_id AND addon_projects_issue_links.agent_id <> 0").
@@ -102,16 +105,49 @@ func issueLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 		Where("addon_projects_issue_links.removed_at IS NULL AND (addon_projects_issue_links.kind <> ? OR pano_docs.expires_at > ?)", projectmodel.LinkKindPano, now)
 }
 
-// ListIssueLinks is an issue's links, oldest first, without removed ones or
-// docs gone or expired by now.
-func (r *repository) ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error) {
+// ListIssueLinks is an issue's links as readerID reads them (0 for the team
+// alone), oldest first, without removed ones or docs gone or expired by now.
+func (r *repository) ListIssueLinks(ctx context.Context, issueID, readerID int64, now time.Time) ([]IssueLinkRow, error) {
 	rows := []IssueLinkRow{}
-	err := issueLinkRows(r.conn(ctx), now).Where("addon_projects_issue_links.issue_id = ?", issueID).
+	err := issueLinkRows(r.conn(ctx), readerID, now).Where("addon_projects_issue_links.issue_id = ?", issueID).
 		Order("addon_projects_issue_links.created_at ASC, addon_projects_issue_links.id ASC").Scan(&rows).Error
 	for i := range rows {
 		rows[i].titled()
 	}
 	return rows, err
+}
+
+// titleTaskLinks gives the history rows of an added or removed task link the
+// title the Links list gives it, for readerID. It reads nothing when no row
+// is a task link's.
+func titleTaskLinks(tx *gorm.DB, rows []IssueActivityRow, readerID int64) error {
+	var ids []int64
+	for _, a := range rows {
+		if a.LinkKind == projectmodel.LinkKindTask {
+			ids = append(ids, a.linkID())
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var links []IssueLinkRow
+	if err := tx.Model(&projectmodel.IssueLink{}).
+		Select("addon_projects_issue_links.id, addon_projects_issue_links.target_id, addon_projects_issue_links.title, "+linkTaskTitle, readerID).
+		Joins(issueLinkTask, projectmodel.LinkKindTask, teams.WorkspaceShares(tx), false).
+		Where("addon_projects_issue_links.id IN ?", ids).Scan(&links).Error; err != nil {
+		return err
+	}
+	titles := make(map[int64]string, len(links))
+	for _, l := range links {
+		l.titled()
+		titles[l.ID] = l.Title
+	}
+	for i, a := range rows {
+		if a.LinkKind == projectmodel.LinkKindTask {
+			rows[i].LinkTitle = titles[a.linkID()]
+		}
+	}
+	return nil
 }
 
 // issueSelf is what names an issue's own page: its team's key and its
@@ -277,9 +313,9 @@ func (r *repository) LogIssueLinkAdded(ctx context.Context, iss projectmodel.Iss
 	return writeIssueActivity(r.conn(ctx), iss, who, projectmodel.IssueActionLinkAdded, 0, l.ID)
 }
 
-// GetIssueLinkRow is a link as it is listed at now.
-func (r *repository) GetIssueLinkRow(ctx context.Context, linkID int64, now time.Time) (IssueLinkRow, error) {
-	out, err := coredb.First[IssueLinkRow](issueLinkRows(r.conn(ctx), now).Where("addon_projects_issue_links.id = ?", linkID))
+// GetIssueLinkRow is a link as it is listed to readerID at now.
+func (r *repository) GetIssueLinkRow(ctx context.Context, linkID, readerID int64, now time.Time) (IssueLinkRow, error) {
+	out, err := coredb.First[IssueLinkRow](issueLinkRows(r.conn(ctx), readerID, now).Where("addon_projects_issue_links.id = ?", linkID))
 	out.titled()
 	return out, err
 }
