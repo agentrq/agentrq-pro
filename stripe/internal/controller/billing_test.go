@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
-	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -636,52 +635,102 @@ func (w *world) records(t *testing.T) (records []model.Record, trials []int64) {
 	return records, trials
 }
 
-// What tax law asks for stays of an organization that is gone, and nothing of
-// its people.
+// What tax law asks for stays of each subscription of an organization that is
+// gone, as Stripe has it, and nothing of its people.
 func TestRecordsStay(t *testing.T) {
 	w := selling(t)
 	paid := w.pay(t, w.buy(t, monthly))
 	if records, trials := w.records(t); len(records) != 0 || !slices.Equal(trials, []int64{ada.UserID}) {
 		t.Errorf("while it runs: %+v, trials of %v", records, trials)
 	}
+	// It had one before, and one that nobody paid for.
+	held := w.stripe.Held(paid.CustomerID)
+	w.stripe.Hold(paid.CustomerID, append(held,
+		stripetest.Subscription{ID: "sub_before", Status: "canceled", Foreign: true, Began: 5, Ended: 6}, stripetest.Subscription{ID: "sub_never", Status: "incomplete_expired", Seats: 1})...)
+	// An admin's decision says nothing of what was bought.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = 1, price_id = '', plan_since = ?", model.StatusFree, now).Error)
 	w.delete(t)
-	// Not all of it is written: it is tried again, with nothing lost.
-	for _, fails := range []string{"ListPrices", "GetByOrganization", "GetPlan", "CreateRecord"} {
+	// Not all of it is written, or somebody was forgotten meanwhile: it is tried
+	// again, with nothing lost.
+	for _, fails := range []string{"ListPrices", "ListPlans", "GetByOrganization", "DeleteAsRead", "CreateRecord"} {
 		w.repo.fails = fails
 		if err := w.endGone(ctx); !errors.Is(err, down) || len(w.rows(t)) != 1 {
 			t.Errorf("without %s: %v, %v", fails, err, w.rows(t))
 		}
 	}
-	w.repo.fails = ""
+	w.repo.fails, w.repo.overtaken = "", 1
+	if err := w.endGone(ctx); !errors.Is(err, entity.ErrBusy) || len(w.rows(t)) != 1 {
+		t.Errorf("overtaken: %v, %v", err, w.rows(t))
+	}
 	must(t, w.endGone(ctx))
 	records, trials := w.records(t)
-	if len(records) != 1 || len(trials) != 0 || len(w.rows(t)) != 0 {
+	if len(records) != 2 || len(trials) != 0 || len(w.rows(t)) != 0 {
 		t.Fatalf("left: %+v, trials of %v, %v", records, trials, w.rows(t))
 	}
-	r := records[0]
+	slices.SortFunc(records, func(a, b model.Record) int { return strings.Compare(a.SubscriptionID, b.SubscriptionID) })
+	was := w.stripe.Held(paid.CustomerID)[0]
+	r := records[1]
 	if r.OrganizationID != 1 || r.CustomerID != paid.CustomerID || r.SubscriptionID != paid.SubscriptionID || r.StripeAccount != paid.StripeAccount || r.PlanID != entity.PlanPro ||
-		r.PlanName != "Pro" || r.PriceID != paid.PriceID || r.Period != model.PeriodMonth || r.PlanSince == nil || r.EndedAt.IsZero() || !r.TrialUsed || !r.CreatedAt.Equal(now) {
-		t.Errorf("the record: %+v", r)
+		r.PlanName != "Pro" || r.PriceID != paid.PriceID || r.Period != model.PeriodMonth || !r.Trial || !r.CreatedAt.Equal(now) || r.BeganAt.Unix() != was.Began || r.EndedAt.Unix() != was.Ended || was.Began == was.Ended {
+		t.Errorf("the record: %+v of %+v", r, was)
+	}
+	if r := records[0]; r.SubscriptionID != "sub_before" || r.PlanID != entity.PlanNone || r.PlanName != "" || r.BeganAt.Unix() != 5 || r.EndedAt.Unix() != 6 || r.Trial {
+		t.Errorf("the one before: %+v", r)
 	}
 	// Another server was first.
 	must(t, w.forget(ctx, paid.Subscription, nil))
-	if records, _ := w.records(t); len(records) != 1 {
+	if records, _ := w.records(t); len(records) != 2 {
 		t.Errorf("written twice: %+v", records)
 	}
-	// One whose end Stripe does not date is over all the same.
-	w = selling(t)
-	w.customer(t, 5, "cus_5", model.StatusActive)
-	s, err := w.repo.GetByOrganization(ctx, 5)
-	must(t, err, w.forget(ctx, mapper.SubscriptionToEntity(s), []entity.Bought{{ID: "sub_1", Status: entity.StatusEnded, Over: true}}))
-	if records, _ := w.records(t); len(records) != 1 || !records[0].EndedAt.Equal(now) {
-		t.Errorf("with no date: %+v", records)
+	// Who never was a customer leaves nothing, nor does one that bought nothing.
+	for _, looked := range []bool{false, true} {
+		w = selling(t)
+		if looked {
+			w.buy(t, monthly)
+		}
+		w.delete(t)
+		must(t, w.endGone(ctx))
+		if records, _ := w.records(t); len(records) != 0 || len(w.rows(t)) != 0 {
+			t.Errorf("of nothing bought: %+v", records)
+		}
 	}
-	// Who never was a customer leaves nothing.
-	w = selling(t)
+}
+
+// A new customer takes the place of the one that paid: that one is only in the
+// record from then on.
+func TestRecordOfAnOldCustomer(t *testing.T) {
+	ended := now.Add(-time.Hour)
+	for status, want := range map[model.Status]time.Time{model.StatusEnded: ended, model.StatusFreeEnded: now} {
+		w := selling(t)
+		paid := w.pay(t, w.buy(t, monthly))
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, ended_at = ?, stripe_account = 'acct_old sandbox', checkout_plan_id = 0", status, ended).Error)
+		order := monthly
+		order.TrialDays = 0
+		for _, fails := range []string{"ListPlans", "CreateRecord"} {
+			w.repo.fails = fails
+			if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, down) {
+				t.Errorf("without %s: %v", fails, err)
+			}
+		}
+		w.repo.fails = ""
+		_, err := w.Checkout(ctx, ada, order)
+		must(t, err)
+		w.delete(t)
+		must(t, w.endGone(ctx))
+		records, _ := w.records(t)
+		if len(records) != 1 || records[0].StripeAccount != "acct_old sandbox" || records[0].CustomerID != paid.CustomerID || records[0].SubscriptionID != paid.SubscriptionID ||
+			records[0].PlanName != "Pro" || records[0].Period != model.PeriodMonth || records[0].BeganAt != nil || !records[0].EndedAt.Equal(want) || !records[0].Trial {
+			t.Errorf("after %d: %+v", status, records)
+		}
+	}
+	// One that somebody deleted in Stripe too.
+	w := selling(t)
+	paid := w.pay(t, w.buy(t, monthly))
+	w.stripe.Delete(paid.CustomerID)
 	w.delete(t)
 	must(t, w.endGone(ctx))
-	if records, _ := w.records(t); len(records) != 0 || len(w.rows(t)) != 0 {
-		t.Errorf("of no customer: %+v", records)
+	if records, _ := w.records(t); len(records) != 1 || records[0].CustomerID != paid.CustomerID || records[0].PlanID != entity.PlanPro {
+		t.Errorf("deleted in Stripe: %+v", records)
 	}
 }
 
@@ -689,7 +738,7 @@ func TestRecordsEnd(t *testing.T) {
 	log := logged(t)
 	w := start(t)
 	ended := time.Date(2020, 5, 9, 12, 0, 0, 0, time.UTC)
-	must(t, w.db.Create(&[]model.Record{{OrganizationID: 1, CreatedAt: now, EndedAt: ended}, {OrganizationID: 2, CreatedAt: now, EndedAt: ended.Add(time.Hour)}}).Error)
+	must(t, w.db.Create(&[]model.Record{{SubscriptionID: "sub_1", OrganizationID: 1, CreatedAt: now, EndedAt: ended}, {SubscriptionID: "sub_2", OrganizationID: 2, CreatedAt: now, EndedAt: ended.Add(time.Hour)}}).Error)
 	over := ended.AddDate(recordYears, 0, 0)
 	for _, at := range []struct {
 		now  time.Time
@@ -759,7 +808,7 @@ func TestOneTrialForAPerson(t *testing.T) {
 	}
 	w.repo.fails = ""
 	must(t, w.endGone(ctx))
-	if records, trials := w.records(t); len(records) != 1 || !records[0].TrialUsed || records[0].PlanID != entity.PlanPro || !slices.Equal(trials, []int64{ada.UserID}) {
+	if records, trials := w.records(t); len(records) != 1 || !records[0].Trial || records[0].PlanID != entity.PlanPro || !slices.Equal(trials, []int64{ada.UserID}) {
 		t.Errorf("left: %+v, trials of %v", records, trials)
 	}
 	refused(t, w, again(t, w))

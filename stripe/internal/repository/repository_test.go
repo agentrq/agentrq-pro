@@ -361,6 +361,9 @@ func TestRecordsAndTrials(t *testing.T) {
 		if saved, err := r.SaveReading(ctx, before); err != nil || saved {
 			t.Errorf("read before they were forgotten: %v, %v", saved, err)
 		}
+		if deleted, err := r.DeleteAsRead(ctx, before); err != nil || deleted {
+			t.Errorf("deleted as read before: %v, %v", deleted, err)
+		}
 		for id, want := range map[int64]bool{7: false, 8: true, 9: false} {
 			if has, err := r.HasTrial(ctx, id); err != nil || has != want {
 				t.Errorf("a trial of %d: %v, %v", id, has, err)
@@ -372,7 +375,7 @@ func TestRecordsAndTrials(t *testing.T) {
 			}
 		}
 		for _, customer := range []string{"cus_1", "cus_2"} {
-			must(t, r.CreateRecord(ctx, model.Record{OrganizationID: 1, CreatedAt: at, CustomerID: customer}))
+			must(t, r.CreateRecord(ctx, model.Record{SubscriptionID: "sub_1", OrganizationID: 1, CreatedAt: at, CustomerID: customer}))
 		}
 		var kept []model.Record
 		must(t, db.Find(&kept).Error)
@@ -386,10 +389,17 @@ func TestRecordsAndTrials(t *testing.T) {
 		if has, err := r.HasTrial(ctx, 1); err != nil || !has {
 			t.Errorf("after a new id: %v, %v", has, err)
 		}
-		must(t, r.CreateRecord(ctx, model.Record{OrganizationID: 2, CreatedAt: at, EndedAt: at}))
+		must(t, r.CreateRecord(ctx, model.Record{SubscriptionID: "sub_2", OrganizationID: 2, CreatedAt: at, EndedAt: at}))
 		for _, want := range []int64{1, 0} { // the first has no end, which is long ago
 			if n, err := r.DeleteRecords(ctx, at.Local()); err != nil || n != want {
 				t.Errorf("%d deleted, %v, want %d", n, err, want)
+			}
+		}
+		row, err := r.GetByOrganization(ctx, 2)
+		must(t, err)
+		for _, want := range []bool{true, false} {
+			if deleted, err := r.DeleteAsRead(ctx, row); err != nil || deleted != want {
+				t.Errorf("deleted %v, %v, want %v", deleted, err, want)
 			}
 		}
 		conns, err := db.DB()

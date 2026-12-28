@@ -74,9 +74,12 @@ type (
 		// many. Delete deletes the rows of the organizations ids.
 		Create(ctx context.Context, rows []model.Subscription) (int, error)
 		Delete(ctx context.Context, ids []int64) error
+		// DeleteAsRead deletes s, unless another was saved since it was read,
+		// and is whether it did.
+		DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error)
 
-		// CreateRecord stores what stays of an organization that is gone, unless
-		// that is there. DeleteRecords deletes those of what ended before a
+		// CreateRecord stores what stays of a subscription, unless that is
+		// there. DeleteRecords deletes those of what ended before a
 		// time, and is how many.
 		CreateRecord(ctx context.Context, rec model.Record) error
 		DeleteRecords(ctx context.Context, before time.Time) (int64, error)
@@ -332,6 +335,11 @@ func (r *repository) Create(ctx context.Context, rows []model.Subscription) (int
 
 func (r *repository) Delete(ctx context.Context, ids []int64) error {
 	return r.conn(ctx).Where("organization_id IN ?", ids).Delete(&model.Subscription{}).Error
+}
+
+func (r *repository) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).Delete(&model.Subscription{})
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *repository) one(ctx context.Context, where string, value any) (model.Subscription, error) {

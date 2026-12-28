@@ -80,6 +80,17 @@ func (b *broken) fail(call string) error {
 	return down
 }
 
+func (b *broken) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error) {
+	if err := b.fail("DeleteAsRead"); err != nil {
+		return false, err
+	}
+	if b.overtaken > 0 {
+		b.overtaken--
+		return false, nil
+	}
+	return b.Repository.DeleteAsRead(ctx, s)
+}
+
 func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
 	if err := b.fail("CreateRecord"); err != nil {
 		return err

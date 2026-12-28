@@ -55,14 +55,17 @@ func TestSubscription(t *testing.T) {
 }
 
 func TestRecordAndTrial(t *testing.T) {
-	since, ended, at := time.Unix(5, 0), time.Unix(7, 0), time.Unix(9, 0)
-	s := entity.Subscription{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: "cus_1", SubscriptionID: "sub_1", PlanID: 2, PriceID: "price_1", PlanSince: since, EndedAt: ended, TrialUsed: true, CheckoutUserID: 7}
-	want := model.Record{OrganizationID: 1, CreatedAt: at.UTC(), StripeAccount: "acct_1", CustomerID: "cus_1", SubscriptionID: "sub_1", PlanID: 2, PlanName: "Pro", PriceID: "price_1", Period: model.PeriodYear, PlanSince: &since, EndedAt: ended.UTC(), TrialUsed: true}
-	if got := RecordToModel(s, entity.Plan{ID: 2, Name: "Pro"}, entity.PeriodYear, at); !reflect.DeepEqual(got, want) {
+	began, ended, at := time.Unix(5, 0), time.Unix(7, 0), time.Unix(9, 0)
+	r := entity.Record{
+		Bought: entity.Bought{ID: "sub_1", BeganAt: began, EndedAt: ended, Trial: true}, OrganizationID: 1, StripeAccount: "acct_1", CustomerID: "cus_1",
+		Plan: entity.Plan{ID: 2, Name: "Pro"}, PriceID: "price_1", Period: entity.PeriodYear,
+	}
+	want := model.Record{SubscriptionID: "sub_1", CreatedAt: at.UTC(), OrganizationID: 1, StripeAccount: "acct_1", CustomerID: "cus_1", PlanID: 2, PlanName: "Pro", PriceID: "price_1", Period: model.PeriodYear, BeganAt: &began, EndedAt: ended.UTC(), Trial: true}
+	if got := RecordToModel(r, at); !reflect.DeepEqual(got, want) {
 		t.Errorf("a record: %+v", got)
 	}
-	if got := RecordToModel(entity.Subscription{}, entity.Plan{}, 0, at); !got.EndedAt.Equal(at) || got.PlanSince != nil {
-		t.Errorf("of nothing bought: %+v", got)
+	if got := RecordToModel(entity.Record{}, at); !got.EndedAt.Equal(at) || got.BeganAt != nil {
+		t.Errorf("with no dates: %+v", got)
 	}
 	if got := TrialToModel(7, at); got != (model.Trial{UserID: 7, CreatedAt: at}) {
 		t.Errorf("a trial: %+v", got)
@@ -76,9 +79,9 @@ func TestBought(t *testing.T) {
 		service.StatusActive: entity.StatusActive, service.StatusPastDue: entity.StatusPastDue, service.StatusUnpaid: entity.StatusUnpaid,
 		service.StatusEnded: entity.StatusEnded, 99: entity.StatusUnknown,
 	} {
-		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{ID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
+		got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: from, Items: []service.Item{{ID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, BeganAt: ended.Add(-2), EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
 			ScheduleID: "s_1", Ours: true, PendingUntil: ended, InvoiceID: "in_1", Next: []service.Item{{PriceID: "b", Quantity: 1}}, NextFrom: ended}})
-		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{ItemID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
+		if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: want, Items: []entity.Paid{{ItemID: "si_1", PriceID: "a", Quantity: 2}}, Trial: true, BeganAt: ended.Add(-2), EndedAt: ended, PaidFrom: ended.Add(-1), PaidUntil: ended, EndsAt: ended, Over: true, ScheduleMade: ended.Add(1),
 			ScheduleID: "s_1", Ours: true, PendingUntil: ended, InvoiceID: "in_1", Next: []entity.Paid{{PriceID: "b", Quantity: 1}}, NextFrom: ended}}) {
 			t.Errorf("%d: %+v", from, got)
 		}

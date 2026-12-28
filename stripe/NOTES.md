@@ -82,14 +82,17 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
-- **What stays of an organization that is gone is its record, and it names no
-  person** (`Record`, `forget`). It is written with the row's end, in one
-  transaction: after it nobody could tell what was bought. Stripe's customer is
-  never deleted.
+- **What stays of an organization that is gone are the records of its
+  subscriptions, and they name no person** (`Record`, `forget`). They are written
+  from Stripe's answer: the row says what an admin decided since. A new customer
+  takes the old one's place in the row, so that one's record is written then.
+  Stripe's customer is never deleted.
 - **A trial is one for a person too** (`Trial`): a new organization would get
   another. It is of who made the page that was paid, so that name stands in the
   row until then, and `ForgetPerson` takes both with the account. It adds to
-  `readings`, or a reading that is under way would bring the person back.
+  `readings`, and `forget` deletes the row before it stores the trial, or what
+  is under way would bring the person back. Two pages for two organizations,
+  open at once, still give two.
 - **Billing goes by the account somebody works on (`Host.AccountID`), never by
   the organization in `Host.Identity`**, which is always their own: a member
   would see, and buy, a plan for theirs on the page of another's. Whether they

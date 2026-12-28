@@ -93,17 +93,17 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 	}
 }
 
-// RecordToModel is what stays of s, whose last plan p was paid by period, once
-// nothing of it runs at the time at.
-func RecordToModel(s entity.Subscription, p entity.Plan, period entity.Period, at time.Time) model.Record {
-	ended := s.EndedAt
+// RecordToModel is r, made at the time at, which is its end where nobody knows
+// of one.
+func RecordToModel(r entity.Record, at time.Time) model.Record {
+	ended := r.Bought.EndedAt
 	if ended.IsZero() {
 		ended = at
 	}
-	// In UTC, as SQLite compares times by their text.
 	return model.Record{
-		OrganizationID: s.OrganizationID, CreatedAt: at.UTC(), StripeAccount: s.StripeAccount, CustomerID: s.CustomerID, SubscriptionID: s.SubscriptionID,
-		PlanID: s.PlanID, PlanName: p.Name, PriceID: s.PriceID, Period: periods[period], PlanSince: timeToModel(s.PlanSince), EndedAt: ended.UTC(), TrialUsed: s.TrialUsed,
+		// In UTC, as SQLite compares times by their text.
+		SubscriptionID: r.Bought.ID, CreatedAt: at.UTC(), OrganizationID: r.OrganizationID, StripeAccount: r.StripeAccount, CustomerID: r.CustomerID,
+		PlanID: r.Plan.ID, PlanName: r.Plan.Name, PriceID: r.PriceID, Period: periods[r.Period], BeganAt: timeToModel(r.Bought.BeganAt), EndedAt: ended.UTC(), Trial: r.Bought.Trial,
 	}
 }
 
@@ -134,7 +134,7 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	for i, s := range subs {
 		out[i] = entity.Bought{
 			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
-			EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
+			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
 			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}
