@@ -56,6 +56,7 @@ var every, settle, heard = time.Minute, 10 * time.Minute, time.Minute
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
+	repository.OnMemberRemoved(nil)
 	OnOrganizationDeleted(nil)
 	forgetClosed()
 	if restoring(os.Getenv(restoreEnv)) {
@@ -105,7 +106,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
-		MemberRemoved: h.MemberRemoved,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -115,6 +115,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
 	})
+	repository.OnMemberRemoved(h.MemberRemovedIn)
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{

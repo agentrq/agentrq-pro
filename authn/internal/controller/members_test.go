@@ -257,10 +257,6 @@ type town struct {
 	counted []string
 	license addon.Seats
 	broke   []int64
-	// gone is what the server was told of who is out: the account, what Cy and
-	// Bob are by then, and whether it was in time. told runs first, if any.
-	gone []string
-	told func()
 	// mailed are the emails sent, unless mail is what sending fails with.
 	mailed []string
 	mail   error
@@ -310,13 +306,6 @@ func newTown() *town {
 				return addon.User{ID: id}, nil
 			}
 			return addon.User{}, addon.ErrNotFound
-		},
-		MemberRemoved: func(ctx context.Context, accountID int64) error {
-			if w.told != nil {
-				w.told()
-			}
-			w.gone = append(w.gone, fmt.Sprintf("%d %q %q %v", accountID, w.role(cy), w.role(bob), ctx.Err()))
-			return w.call("MemberRemoved")
 		},
 	}
 	w.Members = NewMembers(w.params)
@@ -609,19 +598,16 @@ func TestRemove(t *testing.T) {
 	for id, by := range map[int64]int64{1: bob, 2: cy, 3: ada} {
 		w.invitations[id] = model.Invitation{ID: id, OrganizationID: 1000 + ada, Email: fmt.Sprint(id), InvitedBy: by}
 	}
-	for _, step := range []string{"DeleteMember", "DeleteInvitationsBy"} {
+	for _, step := range []string{"DeleteMember", "EndAgentTokens", "DeleteInvitationsBy"} {
 		w.fail = map[string]error{step: errDown}
-		if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 || len(w.gone) != 0 {
+		if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
-	w.fail = nil
-	request, end := context.WithCancel(ctx)
-	w.told = end // whoever leaves closes the page
-	if err := w.Remove(request, on(cy), cy); err != nil || w.role(cy) != "" {
+	w.fail, w.ended = nil, nil
+	if err := w.Remove(ctx, on(cy), cy); err != nil || w.role(cy) != "" {
 		t.Errorf("leaves: %v", err)
 	}
-	w.told = nil
 	if err := w.Remove(ctx, on(ada), bob); err != nil || w.role(bob) != "" {
 		t.Errorf("removed: %v", err)
 	}
@@ -633,9 +619,9 @@ func TestRemove(t *testing.T) {
 	if !slices.Equal(w.counted, []string{"organization_member_remove 9", "organization_member_remove 7"}) {
 		t.Errorf("counted %v", w.counted)
 	}
-	// The account's agents get new tokens, each time and after they are out.
-	if !slices.Equal(w.gone, []string{`7 "" "admin" <nil>`, `7 "" "" <nil>`}) {
-		t.Errorf("told %q", w.gone)
+	// The tokens of the account's agents end each time.
+	if !slices.Equal(w.ended, []int64{ada, ada}) {
+		t.Errorf("ended those of %v", w.ended)
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
 	if len(w.invitations) != 1 || w.invitations[3].InvitedBy != ada {
@@ -645,13 +631,6 @@ func TestRemove(t *testing.T) {
 	if len(w.memory.members) != 4 {
 		t.Errorf("%v", w.memory.members)
 	}
-	// That it fails is logged, and they are out.
-	w.memory.members[301] = model.Member{ID: 301, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleMember}
-	w.fail = map[string]error{"MemberRemoved": errDown}
-	if err := w.Remove(ctx, on(ada), di); err != nil || w.role(di) != "" || !strings.Contains(log.String(), "keep their tokens") {
-		t.Errorf("not told: %v, logged %s", err, log)
-	}
-	w.fail = nil
 	// The organization is gone meanwhile.
 	delete(w.organizations, 1000+ada)
 	if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, ErrNoAccount) {
@@ -691,8 +670,9 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("others are in: %v", err)
 	}
 	w.accounts = []int64{ada, di} // those of the others are gone
-	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "DeleteInvitationsTo", "DeleteEmails"} {
+	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "ListJoined", "EndAgentTokens", "DeleteInvitationsTo", "DeleteEmails"} {
 		m := newTown()
+		m.memory.members[102] = model.Member{ID: 102, OrganizationID: 1000 + di, UserID: ada, Role: model.RoleMember}
 		m.accounts = []int64{ada}
 		m.fail[step] = errDown
 		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com"); !errors.Is(err, errDown) {
@@ -708,6 +688,14 @@ func TestBeforeDelete(t *testing.T) {
 	}
 	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
+	}
+	// Only the accounts of others are left, in one order.
+	if len(w.ended) != 0 {
+		t.Errorf("ended those of %v", w.ended)
+	}
+	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
+	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.ended, []int64{ada, di}) {
+		t.Errorf("a member: %v, ended those of %v", err, w.ended)
 	}
 }
 
