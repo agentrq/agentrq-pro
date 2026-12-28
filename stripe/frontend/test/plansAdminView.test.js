@@ -150,7 +150,7 @@ describe('the list', () => {
     await click('plans-canceled')
     expect([at(), page.querySelector('h1').textContent, one('plan-new')]).toEqual(['/admin/stripe?canceled=1', 'Plans/Cancelled', undefined])
     const rows = () => all('canceled-row').map((r) => [...r.children].map((c) => c.textContent.trim()))
-    expect(rows()).toEqual([['Acmeada@example.com', 'Ended on Jan 27, 2027', 'Deleted on Feb 10, 2027'], ['Betabob@example.com and 1 more', 'Ended on Jan 28, 2027', 'No date yet']])
+    expect(rows()).toEqual([['Acmeada@example.com', 'Ended on Jan 27, 2027', 'Deleted from Feb 10, 2027 on', 'Count what is in it'], ['Betabob@example.com and 1 more', 'Ended on Jan 28, 2027', 'No date yet']])
     expect([text('canceled-more'), one('canceled-off')]).toEqual(['And 3 more organizations.', undefined])
     await click('plans-back')
     expect([at(), one('canceled-list')]).toEqual(['/admin/stripe', undefined])
@@ -168,7 +168,7 @@ describe('the list', () => {
     app.unmount()
     page.remove()
     await open('?canceled=1')
-    expect(rows().map((r) => r[2])).toEqual(['Would be deleted on Feb 11, 2027', 'Would have been deleted on Feb 11, 2027'])
+    expect(rows().map((r) => r[2])).toEqual(['Would be deleted from Feb 11, 2027 on', 'Would have been deleted from Feb 11, 2027 on'])
     app.unmount()
     page.remove()
     Object.assign(some, { count: 0, organizations: [] })
@@ -180,6 +180,30 @@ describe('the list', () => {
     over['GET /stripe/canceled'] = () => json(some)
     await open('?canceled=1')
     expect(text('canceled-none')).toBe('No subscription has ended.')
+  })
+
+  it('counts what is in a cancelled one when asked', async () => {
+    server.canceled = 1
+    const o = { id: 'a', name: 'Acme', admins: ['ada@example.com'], endedAt: '2027-01-27T12:00:00Z', deletesAt: null, wouldDeleteAt: '2027-02-10T12:00:00Z' }
+    over['GET /stripe/canceled'] = () => json({ organizations: [o, { ...o, id: 'b', wouldDeleteAt: null }], count: 2, deletes: false })
+    over['GET /stripe/canceled/a/contents'] = refusal(500, 'internal server error')
+    await open('?canceled=1')
+    expect(all('canceled-count').map((b) => [b.textContent, b.getAttribute('aria-label')])).toEqual([['Count what is in it', 'Count what is in Acme of ada@example.com']])
+    await click('canceled-count')
+    expect([text('canceled-contents'), text('canceled-count')]).toEqual(['It could not be counted. Try again.', 'Try again'])
+    over['GET /stripe/canceled/a/contents'] = lost
+    await click('canceled-count')
+    expect(text('canceled-contents')).toBe('It could not be counted. Try again.')
+    over['GET /stripe/canceled/a/contents'] = () => json({ workspaces: 1, tasks: 1200, files: 0, others: 3 })
+    await click('canceled-count')
+    expect([text('canceled-contents'), one('canceled-count')]).toEqual(['1 workspace, 1,200 tasks and 3 other records, and what add-ons keep for it.', undefined])
+    app.unmount()
+    page.remove()
+    over['GET /stripe/canceled/a/contents'] = () => json({}, 401)
+    await open('?canceled=1')
+    one('canceled-count').click()
+    await nextTick()
+    expect([text('canceled-count'), one('canceled-count').disabled]).toEqual(['Counting…', true])
   })
 
   it('says how many pay a price of no plan', async () => {
@@ -791,5 +815,5 @@ it('goes to the sign-in once the session has ended, whatever it was doing', asyn
 })
 
 it('has help for its settings', () => {
-  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments'])
+  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments', 'stripe.termsUrl', 'stripe.termsVersion'])
 })

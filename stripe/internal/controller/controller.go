@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 )
@@ -58,9 +59,14 @@ type (
 		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// Terms are what whoever subscribes has to accept.
+		Terms entity.Terms
 		// Deletes is whether the data of an organization is deleted some time
 		// after its subscription ended. Its admins are told a date only then.
 		Deletes bool
+		// Contents counts what an account has that would be deleted, by the
+		// names of the tables, and "files".
+		Contents func(ctx context.Context, accountID int64) (map[string]int64, error)
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -110,6 +116,9 @@ type (
 		// organization has a plan, by what was last read from Stripe: Stripe
 		// itself is not asked, so that its silence closes nobody.
 		ClosedAccounts(ctx context.Context) ([]int64, error)
+		// ListClosed are the same, for whoever is not the server: what it was
+		// told last stays as it is.
+		ListClosed(ctx context.Context) ([]int64, error)
 		// ReadClosed has the servers read them now, after one more or one less.
 		// They do so by themselves too, a little later.
 		ReadClosed(ctx context.Context)
@@ -131,6 +140,10 @@ type (
 		// Canceled is whose subscription ended, and when their data is deleted.
 		// Their admins are told by email, at once and 3 days before that.
 		Canceled(ctx context.Context) (entity.CanceledPlan, error)
+		// CanceledContents counts what would be deleted of one of them now, and
+		// deletes nothing. ErrNotFound for one that is not among them, and for
+		// root's, of which nothing ever is.
+		CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error)
 		// Plans are those that are not deleted, in their order, without Free
 		// once nobody has it or can get it.
 		Plans(ctx context.Context) (entity.Plans, error)
@@ -256,7 +269,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
-		saved, err := c.saveReading(ctx, is, began(stored, is), now)
+		saved, err := c.saveReading(ctx, is, began(stored, is), !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -291,18 +304,26 @@ func began(stored, is entity.Subscription) int64 {
 }
 
 // saveReading stores s, read at now, and that the trial was userID's, unless
-// that is 0. It is false, and nothing is stored, if another was saved since.
-func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, now time.Time) (saved bool, _ error) {
+// that is 0. resumed is that it was cancelled and is not any more: whoever
+// cancels again is told again. It is false, and nothing is stored, if another
+// was saved since.
+func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, resumed bool, now time.Time) (saved bool, _ error) {
 	if s.TrialUsed {
 		// There is no other for them: nobody has to be named any more.
 		s.CheckoutUserID = 0
 	}
 	row := mapper.ReadingToModel(s, nextReading(s, now))
-	if userID == 0 {
+	if userID == 0 && !resumed {
 		return c.Repository.SaveReading(ctx, row)
 	}
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
 		if saved, err = r.SaveReading(ctx, row); err != nil || !saved {
+			return err
+		}
+		if resumed {
+			err = r.DeleteNoticesOf(ctx, s.OrganizationID, model.NoticeCanceled)
+		}
+		if err != nil || userID == 0 {
 			return err
 		}
 		return r.CreateTrial(ctx, mapper.TrialToModel(userID, now))
@@ -378,9 +399,13 @@ func (c *controller) run(ctx context.Context) {
 // it. Whoever changes it changes the README and the terms too.
 const recordYears = 7
 
-// dropRecords deletes the records that nobody has to keep any more.
+// dropRecords deletes the records that nobody has to keep any more, and with the
+// last of an organization what its people agreed to.
 func (c *controller) dropRecords(ctx context.Context) {
 	n, err := c.Repository.DeleteRecords(ctx, c.Now().AddDate(-recordYears, 0, 0))
+	if err == nil {
+		err = errors.Join(c.Repository.DeleteConsents(ctx), c.Repository.DeleteNotices(ctx))
+	}
 	switch {
 	case err != nil && ctx.Err() == nil:
 		zlog.Warn().Err(err).Msg("[stripe] the records whose time is over could not be deleted; it is tried again")

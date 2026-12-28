@@ -35,12 +35,16 @@ func TestAuthenticate(t *testing.T) {
 		want error
 	}{
 		"in": {nil, fakeIDs{id: 70}, nil}, "refused by the server": {down, fakeIDs{id: 70}, down},
+		"a guest":    {nil, fakeIDs{err: controller.ErrNoOrganization}, nil},
 		"no account": {nil, fakeIDs{err: controller.ErrNoAccount}, addon.ErrNotSignedIn}, "not read": {nil, fakeIDs{err: down}, down},
 	} {
 		own := func(_ context.Context, token string) (addon.Identity, error) {
 			return addon.Identity{UserID: 7, Email: token}, c.own
 		}
 		want := addon.Identity{UserID: 7, Email: "a-token", OrganizationID: 70}
+		if name == "a guest" {
+			want.OrganizationID = 0
+		}
 		if c.want != nil {
 			want = addon.Identity{}
 		}

@@ -13,6 +13,7 @@
 
     <div v-else-if="!billing" data-test="billing-failed" role="alert">
       <p :class="failed.status === 403 ? 'text-sm/6 text-quiet' : ERROR">{{ failed.message }}</p>
+      <p v-if="failed.status === 403 && from" data-test="billing-from" class="mt-2 text-sm/6 text-quiet">You were sent here for one of your organizations, which may be another one than you work in now.</p>
       <button v-if="failed.status !== 403" type="button" data-test="billing-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="start">Try again</button>
     </div>
 
@@ -76,7 +77,7 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
       </PlanOffers>
@@ -210,7 +211,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun. You can cancel at any time under Manage subscription.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
@@ -225,6 +226,8 @@ const wanted = new URL(window.location.href).searchParams.get('period') ?? ''
 // was for. This page may show another one by now.
 let back = ''
 let account = null
+// Whether it named one, also when this page cannot tell which one it shows.
+const from = ref(false)
 
 async function start() {
   loading.value = true
@@ -238,6 +241,8 @@ async function start() {
   if (!billing.value) return
   const elsewhere = account && account !== billing.value.accountId
   if (back === 'done' && !elsewhere) return confirmed()
+  // An email about a subscription leads here with the account alone.
+  if (!back && elsewhere) await greet('This page shows the organization you work in now. Your email was about another one: nothing here changes that one.')
   if (back === 'done') await greet('You subscribed for another organization. This page shows the one you work in now.')
   // Whatever they did or paid at Stripe may not be here yet, however they came
   // back: nobody is told to pay what is paid.
@@ -265,7 +270,8 @@ onMounted(() => {
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
   account = here.searchParams.get('account')
-  if (back) {
+  from.value = !!account
+  if (back || account) {
     // Said once: not again when the page is loaded anew. The router keeps the
     // address in its state too, and would put it back.
     here.searchParams.delete('checkout')

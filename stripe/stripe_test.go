@@ -245,12 +245,12 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, b)
 		}
 		// Its prices are not in Stripe yet: they are made now.
-		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`)
+		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`)
 		if status != 200 || !strings.HasPrefix(page["url"].(string), "https://checkout.example/") {
 			t.Fatalf("%d %v", status, page)
 		}
 		made := pretend.Checkouts()[had:]
-		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done&account="+monoflake.ID(ada).String()) {
+		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&account="+monoflake.ID(ada).String()+"&checkout=done") {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)
@@ -310,7 +310,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
 		}
-		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		pretend.Pay(pretend.Checkouts()[had].ID)
@@ -318,18 +318,28 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 			t.Fatalf("%d %s", status, body)
 		}
 		stands(bob, 200)
+		if status, body := s.Call(bob, "POST", "/workspaces", `{"workspace":{"name":"Work"}}`); status >= 300 {
+			t.Fatalf("a workspace: %d %s", status, body)
+		}
 
 		// Once it is over, an admin sees whose it was.
 		must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = 7, ended_at = ? WHERE subscription_id <> ''", time.Now().UTC()).Error)
 		if status, body := s.CallAdmin("GET", "/addons/stripe/canceled", ""); status != 200 || !strings.Contains(body, `"count":1`) || !strings.Contains(body, `"admins":["bob@example.com"]`) || !strings.Contains(body, `"deletes":false`) {
 			t.Errorf("canceled: %d %s", status, body)
 		}
+		// The server's own names for what is counted are those known here.
+		var of int64
+		must(t, s.DB().Raw("SELECT organization_id FROM addon_stripe_subscriptions WHERE status = 7").Scan(&of).Error)
+		must(t, s.DB().Exec("INSERT INTO tasks (id, created_at, updated_at, user_id, workspace_id, title, status) VALUES (901, ?, ?, ?, 1, 'one', 'completed')", time.Now().UTC(), time.Now().UTC(), bob).Error)
+		if status, body := s.CallAdmin("GET", "/addons/stripe/canceled/"+monoflake.ID(of).String()+"/contents", ""); status != 200 || !strings.Contains(body, `"workspaces":1,"tasks":1,"files":0`) {
+			t.Errorf("contents: %d %s", status, body)
+		}
 
 		// Who closes the page after paying is let in by Stripe's webhook.
 		s.AddUser(eve, "Eve")
 		s.Call(eve, "GET", "/organization", "")
 		stands(eve, 403)
-		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
+		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		page := pretend.Checkouts()[had+1]
@@ -384,7 +394,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			s.AddUser(id, name)
 			s.Call(id, "GET", "/organization", "")
 		}
-		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`
+		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
@@ -401,6 +411,9 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		}
 		joins(2)
 
+		if ids, err := limit.ClosedAccounts(t.Context()); err != nil || !slices.Contains(ids, ada) || slices.Contains(ids, bob) {
+			t.Errorf("closed are %v, %v", ids, err)
+		}
 		if status, body := callOn(t, s, bob, ada, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
 			t.Errorf("her account is open: %d %s", status, body)
 		}
@@ -478,6 +491,9 @@ func TestBuildRefuses(t *testing.T) {
 	// An admin cannot save what would stop the next start.
 	if err := check(blocks{block: `{"AllowLiveKey":"sandbox only"}`}); err == nil {
 		t.Error("a block that cannot be read is accepted")
+	}
+	if err := check(blocks{block: `{"TermsURL":"https://a.example/terms"}`}); err == nil {
+		t.Error("terms of no version are accepted")
 	}
 	if err := check(blocks{block: `{}`}); err != nil {
 		t.Errorf("a good block is refused: %v", err)

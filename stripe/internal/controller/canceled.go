@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -49,6 +50,29 @@ func (c *controller) Canceled(ctx context.Context) (entity.CanceledPlan, error) 
 		}
 	}
 	return out, c.nameAdmins(ctx, out.Organizations)
+}
+
+func (c *controller) CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error) {
+	row, err := c.Repository.GetByOrganization(ctx, organizationID)
+	if errors.Is(err, repository.ErrNotFound) || err == nil && !mapper.SubscriptionToEntity(row).IsCanceled() {
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	if err != nil {
+		return entity.Contents{}, err
+	}
+	account, err := c.Repository.AccountOf(ctx, organizationID)
+	if err != nil {
+		return entity.Contents{}, err
+	}
+	if account == 0 || account == addon.RootAccountID {
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	counts, err := c.Contents(ctx, account)
+	if errors.Is(err, addon.ErrNotFound) {
+		// Deleted just now: its organization goes a little later.
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	return mapper.ContentsToEntity(counts), err
 }
 
 // nameAdmins adds the admins' addresses, as many organizations have one name.
@@ -137,7 +161,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		}
 		// Somebody may have subscribed since.
 		was := s.EndedAt
-		s, err = c.readCanceled(ctx, s.OrganizationID, r)
+		s, _, err = c.readCanceled(ctx, s.OrganizationID, r)
 		if err != nil {
 			return err
 		}
@@ -165,18 +189,18 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 }
 
 // readCanceled asks Stripe how it stands, and leaves some of Stripe's limit of
-// requests to people.
-func (c *controller) readCanceled(ctx context.Context, organizationID int64, r *round) (entity.Subscription, error) {
-	s, err := c.Refresh(ctx, organizationID)
+// requests to people. It is also the subscription in Stripe, if there is one.
+func (c *controller) readCanceled(ctx context.Context, organizationID int64, r *round) (entity.Subscription, entity.Bought, error) {
+	s, b, err := c.refresh(ctx, organizationID, checkout{})
 	if err == nil || unclear(err) {
 		r.away = 0
 	} else {
 		r.away++
 	}
 	if !wait(ctx, time.After(c.Pause)) {
-		return s, ctx.Err()
+		return s, b, ctx.Err()
 	}
-	return ofThisEnd(s), err
+	return ofThisEnd(s), b, err
 }
 
 // terms are what the end of a subscription means for an organization: whether

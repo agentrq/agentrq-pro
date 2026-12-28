@@ -25,9 +25,10 @@ func SignInViewToProvider(v view.SignInRequest) entity.Provider {
 }
 
 // SignInViewToEntity is the sign-in a provider's callback brings, sent with
-// callbackURL and started as started.
-func SignInViewToEntity(v view.SignInRequest, callbackURL string, started addon.StartedSignIn) entity.SignInRequest {
-	return entity.SignInRequest{Provider: SignInViewToProvider(v), Code: v.Code, CallbackURL: callbackURL, SignUpRegion: started.SignUpRegion}
+// callbackURL and started as started, with the tokens of the invitation it says
+// yes to.
+func SignInViewToEntity(v view.SignInRequest, callbackURL string, started addon.StartedSignIn, invitation []string) entity.SignInRequest {
+	return entity.SignInRequest{Provider: SignInViewToProvider(v), Code: v.Code, CallbackURL: callbackURL, SignUpRegion: started.SignUpRegion, Invitation: invitation}
 }
 
 // OAuth2ToOffer is the button of a provider an admin added. An icon saved at a

@@ -19,6 +19,11 @@ type (
 		Role string `json:"role"`
 	}
 
+	// RenameRequest names an organization.
+	RenameRequest struct {
+		Name string `json:"name"`
+	}
+
 	// Invitation is a place an organization keeps for an address.
 	Invitation struct {
 		ID    string `json:"id"`
@@ -33,6 +38,42 @@ type (
 	// InvitationResponse is one invitation.
 	InvitationResponse struct {
 		Invitation Invitation `json:"invitation"`
+		// Link is there when no email was sent: the admin passes it on.
+		Link string `json:"link,omitempty"`
+	}
+
+	// TokenRequest names an invitation by its link's token.
+	TokenRequest struct {
+		Token string `json:"token"`
+	}
+
+	// Invited is an invitation as the person it is to sees it.
+	Invited struct {
+		// ID is there for whom it is to alone.
+		ID               string `json:"id,omitempty"`
+		OrganizationName string `json:"organizationName"`
+		InvitedByName    string `json:"invitedByName"`
+		Role             string `json:"role"`
+		// Email is masked.
+		Email     string    `json:"email"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	}
+
+	// InvitedResponse is the invitation of a link. EmailMatches is there for a
+	// person who is signed in: whether it is to them.
+	InvitedResponse struct {
+		Invitation   Invited `json:"invitation"`
+		EmailMatches *bool   `json:"emailMatches,omitempty"`
+	}
+
+	// InvitedListResponse are the open invitations to a person.
+	InvitedListResponse struct {
+		Invitations []Invited `json:"invitations"`
+	}
+
+	// AcceptedResponse is the account whose organization a person joined.
+	AcceptedResponse struct {
+		AccountID string `json:"accountId"`
 	}
 
 	// InvitationsResponse are an organization's open invitations.

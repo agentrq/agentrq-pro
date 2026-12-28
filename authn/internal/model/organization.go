@@ -29,6 +29,10 @@ type Organization struct {
 	UpdatedAt time.Time `gorm:"not null"`
 	Name      string    `gorm:"type:varchar(255);not null"`
 	Plan      Plan      `gorm:"not null"`
+	// Sends are the invitations sent since SendsSince, for the most there may
+	// be in a day.
+	Sends      int64 `gorm:"not null;default:0"`
+	SendsSince *time.Time
 }
 
 // Member is a person in an organization.
@@ -45,7 +49,23 @@ type Member struct {
 	Role           Role      `gorm:"not null"`
 }
 
+// Guest is a person without an organization of their own, on purpose: who has
+// neither one nor a row here is given one. A row beside one's own organization
+// says nothing.
+type Guest struct {
+	// ID is the person's account.
+	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt time.Time `gorm:"not null"`
+	// InvitationID is the invitation they came with and have not answered, 0
+	// for none. They get their own unless they join, once it is gone at the
+	// latest.
+	InvitationID int64 `gorm:"not null"`
+}
+
 // An add-on's tables are addon_<add-on>_<table>.
+
+// TableName is the guests' table.
+func (Guest) TableName() string { return "addon_authn_guests" }
 
 // TableName is the organizations' table.
 func (Organization) TableName() string { return "addon_authn_organizations" }
@@ -69,7 +89,7 @@ type Joined struct {
 	Role      Role
 }
 
-// Counts are the accounts, those that are the admin of their own Personal
+// Counts are the accounts but for the guests, those that are the admin of their own Personal
 // organization, and those organizations.
 type Counts struct {
 	Accounts, Members, Organizations int64

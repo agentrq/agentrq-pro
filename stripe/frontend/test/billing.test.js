@@ -39,7 +39,7 @@ describe('where an organization stands', () => {
 
   it('says when the data is deleted, only where it is', () => {
     expect(deletion({ status: 'ended', endedAt: at })).toBe('')
-    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted on February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*export it/)
+    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*export it/)
   })
 
   it('says what is to be done about a payment, and nothing when it is well', () => {
@@ -129,7 +129,7 @@ describe('what is paid', () => {
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })
-    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. To pay nothing, cancel before then under Manage subscription.')
+    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. Cancel before then under Manage subscription and you pay nothing.')
     expect(firstPayment(pro, 'year', 1, 0, '')).toBe('You pay $200.00 today, and again every year. You can cancel at any time before the next payment.')
     vi.useRealTimers()
   })

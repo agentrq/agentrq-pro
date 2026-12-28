@@ -51,6 +51,9 @@ type (
 		Of func(tx *gorm.DB, account int64) (Plan, error)
 		// All are the plans there are, in their order.
 		All func(ctx context.Context) ([]NamedPlan, error)
+		// Closed are the accounts that cannot work until their organization
+		// has seen to its plan; nil closes none.
+		Closed func(ctx context.Context) ([]int64, error)
 	}
 
 	// Values are what a plan allows of each kind, by its key: -1 for no limit.
@@ -97,6 +100,14 @@ func PlanOf(tx *gorm.DB, account int64) (Plan, error) {
 func AllPlans(ctx context.Context) ([]NamedPlan, error) {
 	if p := plans.Load(); p != nil {
 		return p.All(ctx)
+	}
+	return nil, nil
+}
+
+// ClosedAccounts are the accounts that cannot work for want of a plan.
+func ClosedAccounts(ctx context.Context) ([]int64, error) {
+	if p := plans.Load(); p != nil && p.Closed != nil {
+		return p.Closed(ctx)
 	}
 	return nil, nil
 }

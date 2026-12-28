@@ -29,8 +29,17 @@ type memory struct {
 	organizations   map[int64]model.Organization
 	members         map[int64]model.Member
 	invitations     map[int64]model.Invitation
+	guests          map[int64]model.Guest
+	// yes has a guest join before their own is made.
+	yes bool
+	// made has another request make Eve's own first.
+	made bool
 	// seats is how many people any organization has room for.
 	seats int64
+	// sends are how many invitations were sent within the day.
+	sends int64
+	// emails are how many went to an address, by its hash.
+	emails map[string]int64
 	// fail is the error a step answers, after skip calls of it.
 	fail  map[string]error
 	skip  map[string]int
@@ -41,7 +50,7 @@ type memory struct {
 
 func newMemory(accounts ...int64) *memory {
 	return &memory{
-		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{},
+		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{}, guests: map[int64]model.Guest{}, emails: map[string]int64{},
 		fail: map[string]error{}, skip: map[string]int{},
 	}
 }
@@ -73,10 +82,14 @@ func (m *memory) transaction(step string, steps func(repository.Repository) erro
 	if err := m.call(step); err != nil {
 		return err
 	}
-	organizations, members, invitations := maps.Clone(m.organizations), maps.Clone(m.members), maps.Clone(m.invitations)
+	organizations, members, invitations, guests := maps.Clone(m.organizations), maps.Clone(m.members), maps.Clone(m.invitations), maps.Clone(m.guests)
 	err := steps(m)
 	if err != nil {
-		m.organizations, m.members, m.invitations = organizations, members, invitations
+		m.organizations, m.members, m.invitations, m.guests = organizations, members, invitations, guests
+		if m.made {
+			delete(m.guests, eve)
+			m.members[eve] = model.Member{ID: eve, OrganizationID: 77, UserID: eve, Role: model.RoleAdmin}
+		}
 	}
 	return err
 }
@@ -149,6 +162,50 @@ func (m *memory) CountPersonal(context.Context) (c model.Counts, err error) {
 		}
 	}
 	return c, m.call("CountPersonal")
+}
+
+func (m *memory) GetGuest(_ context.Context, userID int64) (model.Guest, error) {
+	if err := m.call("GetGuest"); err != nil {
+		return model.Guest{}, err
+	}
+	if g, ok := m.guests[userID]; ok {
+		return g, nil
+	}
+	return model.Guest{}, repository.ErrNotFound
+}
+
+func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {
+	if before, ok := m.guests[g.ID]; !ok || before.InvitationID != 0 {
+		m.guests[g.ID] = g
+	}
+	return m.call("SaveGuest")
+}
+
+func (m *memory) DeleteUndecided(_ context.Context, userID int64) (bool, error) {
+	g, ok := m.guests[userID]
+	if !ok || g.InvitationID == 0 || m.yes || m.made {
+		return false, m.call("DeleteUndecided")
+	}
+	delete(m.guests, userID)
+	return true, m.call("DeleteUndecided")
+}
+
+func (m *memory) HasInvitation(_ context.Context, id int64) (bool, error) {
+	i, ok := m.invitations[id]
+	return ok && i.ExpiresAt.After(time.Now()), m.call("HasInvitation")
+}
+
+func (m *memory) SaveDecided(_ context.Context, userID int64) error {
+	if g, ok := m.guests[userID]; ok {
+		g.InvitationID = 0
+		m.guests[userID] = g
+	}
+	return m.call("SaveDecided")
+}
+
+func (m *memory) DeleteGuest(_ context.Context, userID int64) error {
+	delete(m.guests, userID)
+	return m.call("DeleteGuest")
 }
 
 func (m *memory) HasAccount(_ context.Context, id int64) (bool, error) {
@@ -285,7 +342,7 @@ func TestCreatePersonal(t *testing.T) {
 	if !slices.Equal(m.told, []int64{1007}) {
 		t.Errorf("told of %v", m.told)
 	}
-	for _, step := range []string{"Transaction", "CreateMember", "CountAccounts", "CreateOrganization", "TellNew"} {
+	for _, step := range []string{"Transaction", "CreateMember", "CountAccounts", "CreateOrganization", "DeleteGuest", "TellNew"} {
 		m := newMemory(7)
 		m.fail[step] = errDown
 		if made, err := CreatePersonal(ctx, m, organizationOf(7)); made || !errors.Is(err, errDown) {
@@ -392,6 +449,7 @@ func TestDeleteAccount(t *testing.T) {
 	m.personal(8)
 	m.members[900] = model.Member{ID: 900, OrganizationID: 1008, UserID: 7}
 	m.members[901] = model.Member{ID: 901, OrganizationID: 1007, UserID: 8}
+	m.guests[7], m.guests[8] = model.Guest{ID: 7}, model.Guest{ID: 8}
 	m.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1008, InvitedBy: 7}
 	m.invitations[6] = model.Invitation{ID: 6, OrganizationID: 1008, InvitedBy: 8}
 	for range 2 {
@@ -399,11 +457,11 @@ func TestDeleteAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.want(t, 1, 8)
-		if len(m.invitations) != 1 || m.invitations[6].InvitedBy != 8 {
+		if len(m.invitations) != 1 || m.invitations[6].InvitedBy != 8 || len(m.guests) != 1 || m.guests[8].ID != 8 {
 			t.Errorf("invitations %v", m.invitations)
 		}
 	}
-	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships", "DeleteInvitationsFrom"} {
+	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships", "DeleteGuest", "DeleteInvitationsFrom"} {
 		m := newMemory()
 		m.personal(7)
 		m.fail[step] = errDown
@@ -472,4 +530,13 @@ func TestOfMembersNotRead(t *testing.T) {
 	if !errors.Is(err, errDown) || org.ID != 0 {
 		t.Errorf("%+v, %v", org, err)
 	}
+}
+
+func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
+	for _, member := range m.members {
+		if member.UserID == userID && member.OrganizationID == 1000+accountID {
+			return true, m.call("HasMember")
+		}
+	}
+	return false, m.call("HasMember")
 }

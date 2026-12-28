@@ -84,7 +84,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
+	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -181,6 +181,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
+	if !o.AgreesToRenew || o.Terms != c.Terms {
+		return "", entity.ErrNotAgreed
+	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})
 	// A customer that Stripe never heard of, as after a sandbox was emptied,
 	// has bought nothing: a new one is made.
@@ -201,7 +204,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		return "", err
 	}
 	trial := asks.Trial(p)
-	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial || o.PlanName != p.Name || o.AddsTax != c.Managed {
 		return "", entity.ErrAmount
 	}
 	if err := checkSeats(o.Seats, people); err != nil {
@@ -261,6 +264,10 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
+	agreed := entity.Consent{CheckoutID: page.ID, Buyer: who, Order: o}
+	if err := c.Repository.CreateConsent(ctx, mapper.ConsentToModel(agreed, c.Now())); err != nil {
+		return "", err
+	}
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
@@ -269,7 +276,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 // back is where who comes back to from Stripe. It names the account they were
 // on: by then their session may be on another one.
 func (c *controller) back(from string, who entity.Buyer) string {
-	return c.Origin + billingPath + "&checkout=" + from + "&account=" + monoflake.ID(who.AccountID).String()
+	return c.billingOf(who.AccountID) + "&checkout=" + from
+}
+
+// billingOf is the Billing page, naming the account that it is meant for.
+func (c *controller) billingOf(account int64) string {
+	return c.Origin + billingPath + "&account=" + monoflake.ID(account).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who

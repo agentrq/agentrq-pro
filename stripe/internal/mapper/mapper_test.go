@@ -72,6 +72,30 @@ func TestRecordAndTrial(t *testing.T) {
 	}
 }
 
+func TestConsent(t *testing.T) {
+	at := time.Unix(9, 0)
+	c := entity.Consent{
+		CheckoutID: "cs_1", Buyer: entity.Buyer{UserID: 7, AccountID: 8, OrganizationID: 1, Email: "ada@example.com"},
+		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, AgreesToRenew: true},
+	}
+	want := model.Consent{
+		CheckoutID: "cs_1", CreatedAt: at, OrganizationID: 1, UserID: 7, TermsURL: "https://a.example/terms", TermsVersion: "v2", AgreedToRenew: true,
+		PlanID: 2, PlanName: "Pro", Period: model.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, AddsTax: true,
+	}
+	if got := ConsentToModel(c, at); got != want {
+		t.Errorf("a consent: %+v", got)
+	}
+}
+
+func TestNotice(t *testing.T) {
+	about, claimed := time.Unix(5, 0), time.Unix(9, 0)
+	for from, want := range map[entity.NoticeKind]model.NoticeKind{entity.NoticeTrialEnds: model.NoticeTrialEnds, entity.NoticeRenews: model.NoticeRenews, entity.NoticeCanceled: model.NoticeCanceled} {
+		if got := NoticeToModel(1, from, about, claimed); got != (model.Notice{OrganizationID: 1, Kind: want, About: about.UTC(), ClaimedUntil: 9}) || NoticeKindToModel(from) != want {
+			t.Errorf("%d: %+v", from, got)
+		}
+	}
+}
+
 func TestBought(t *testing.T) {
 	ended := time.Unix(5, 0)
 	for from, want := range map[service.Status]entity.Status{

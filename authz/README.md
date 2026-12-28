@@ -21,7 +21,7 @@ It can be turned off and on again at any time.
 An object is a workspace, a machine, a Pano doc, a skill of an account, an event, a workflow, a hook or a hook's registration. Tasks, messages and files follow their workspace, and an agent's session follows its workspace and its machine.
 
 - **The object is the one in the request's address.** Another one named inside a request, such as the workspace a task is copied to, is held to the server's and each add-on's own rules, as before.
-- **A refused object is answered as one that does not exist**, so nobody can tell which ids there are.
+- **A refused object is answered as one that does not exist**, so nobody can tell which ids there are. One that does not exist is refused too, on every route, so it gets the same answer whatever the rest of the request holds.
 - **The check comes on top of the server's own rules**, and never lets anyone do more than those do.
 - **Root is not asked about.**
 - **What people share in [Teams](../teams/README.md) goes on working**, by Teams' own rules.

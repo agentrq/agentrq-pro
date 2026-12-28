@@ -114,12 +114,16 @@ func plansOf(rows []model.Plan) []entity.Plan {
 	return out
 }
 
-func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {
+func (c *controller) ListClosed(ctx context.Context) ([]int64, error) {
 	rows, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(plansOf(rows))...), c.Service.Account())
+	return c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(plansOf(rows))...), c.Service.Account())
+}
+
+func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {
+	ids, err := c.ListClosed(ctx)
 	if err == nil {
 		c.said.Store(&ids)
 	}

@@ -42,6 +42,12 @@ type fake struct {
 	createErr error
 	asked     []string
 	any       bool // another object, too
+
+	nobodys    bool
+	nobodysErr error
+
+	sessions    bool
+	sessionsErr error
 }
 
 func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
@@ -61,6 +67,22 @@ func (f *fake) CountOwned(_ context.Context, userID int64, t model.ObjectType, i
 		return 1, f.ownersErr
 	}
 	return 0, f.ownersErr
+}
+
+func (f *fake) CountNobodys(context.Context, model.ObjectType, int64) (int64, error) {
+	f.asked = append(f.asked, "nobodys")
+	if f.nobodys {
+		return 1, f.nobodysErr
+	}
+	return 0, f.nobodysErr
+}
+
+func (f *fake) CountSessions(context.Context, int64, int64) (int64, error) {
+	f.asked = append(f.asked, "sessions")
+	if f.sessions {
+		return 1, f.sessionsErr
+	}
+	return 0, f.sessionsErr
 }
 
 func (f *fake) GetOwner(_ context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -95,6 +117,7 @@ func logged(t *testing.T) *bytes.Buffer {
 func TestCheck(t *testing.T) {
 	none := repository.ErrNotFound
 	once, all := []string{"member"}, []string{"member", "relate", "owners"}
+	nobodys := []string{"member", "relate", "nobodys"}
 	for name, c := range map[string]struct {
 		fake   fake
 		want   bool
@@ -109,7 +132,9 @@ func TestCheck(t *testing.T) {
 		"no relation, the owner":    {fake{memberErr: none, owners: true, created: 3}, true, nil, all, 1, 1},
 		"no relation, another":      {fake{memberErr: none, created: 3}, false, nil, all, 1, 1},
 		"another request was first": {fake{memberErr: none, owners: true}, true, nil, all, 0, 0},
-		"no object":                 {fake{memberErr: none, ownerErr: repository.ErrNotFound}, true, nil, all[:2], 0, 0},
+		"no object":                 {fake{memberErr: none, ownerErr: repository.ErrNotFound}, false, nil, nobodys, 0, 0},
+		"nobody's object":           {fake{memberErr: none, ownerErr: repository.ErrNotFound, nobodys: true}, true, nil, nobodys, 0, 0},
+		"nobody's not read":         {fake{memberErr: none, ownerErr: repository.ErrNotFound, nobodysErr: down}, false, down, nobodys, 0, 0},
 		"not written, the owner":    {fake{memberErr: none, owners: true, createErr: down}, true, nil, all, 0, 1},
 		"not written, another":      {fake{memberErr: none, createErr: down}, false, nil, all, 0, 1},
 		"the owner not read":        {fake{memberErr: none, ownersErr: down}, false, down, all, 0, 0},
@@ -192,6 +217,39 @@ func TestCheckOnALockedDatabase(t *testing.T) {
 	if ok, err := ctl.Check(asked, entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}); !ok || err != nil {
 		t.Errorf("%v, %v", ok, err)
 	}
+}
+
+// A workspace that is gone stays open to who has a session that names it.
+func TestCheckOfAWorkspaceThatIsGone(t *testing.T) {
+	gone := repository.ErrNotFound
+	for name, c := range map[string]struct {
+		fake fake
+		want bool
+		err  error
+	}{
+		"a session of theirs": {fake{sessions: true}, true, nil},
+		"none":                {fake{}, false, nil},
+		"not read":            {fake{sessionsErr: down}, false, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.fake.memberErr, c.fake.ownerErr, c.fake.any = gone, gone, true
+			got, err := New(Params{Repository: &workspaces{&c.fake}, Now: time.Now}).Check(ctx, entity.Request{UserID: 7, ObjectType: entity.ObjectWorkspace, ObjectID: 100})
+			if got != c.want || !errors.Is(err, c.err) {
+				t.Errorf("%v, %v, having asked %q", got, err, c.fake.asked)
+			}
+		})
+	}
+}
+
+// workspaces is fake asked about workspaces.
+type workspaces struct{ *fake }
+
+func (w *workspaces) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
+	return false, w.memberErr
+}
+
+func (w *workspaces) GetOwner(context.Context, model.ObjectType, int64) (int64, error) {
+	return 0, w.ownerErr
 }
 
 // A request that names no object asks the database nothing.

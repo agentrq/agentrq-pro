@@ -45,6 +45,15 @@ describe('the Organization tab', () => {
   const one = (name) => page.querySelector(`[data-test="${name}"]`)
   const text = (name) => [...page.querySelectorAll(`[data-test="${name}"]`)].map((e) => (e.tagName === 'INPUT' ? e.value : e.textContent))
 
+  it('offers to try again where who reads it cannot be told', async () => {
+    const served = serve(async () => reply)
+    vi.stubGlobal('fetch', (url, init) => (url.endsWith('/auth/user') ? Promise.resolve({ ok: false, status: 500, headers: new Headers(), json: async () => ({}) }) : served(url, init)))
+    forgetUser()
+    await open()
+    expect(one('organization-retry')).not.toBeNull()
+    expect(one('organization-name')).toBeNull()
+  })
+
   it('comes after the profile', () => {
     expect(tab).toMatchObject({ id: 'organization', label: 'Organization', after: 'profile' })
   })
@@ -79,7 +88,10 @@ describe('the Organization tab', () => {
     const bea = { userId: '00000000008', name: 'Bea', email: 'bea@example.com', picture: '', role: 'member' }
     reply = answer({ ...personal, members: [bea, ...personal.members] })
     await open()
-    expect(text('organization-member')).toEqual(['BBeabea@example.comMember', 'AAda(you)ada@example.comAdmin'])
+    // Ada's own is the account: a role she cannot change. Bea's she can.
+    expect(text('organization-role')).toEqual(['Admin'])
+    expect(page.querySelector('[data-test="member-role"]').getAttribute('aria-label')).toBe('Role of Bea')
+    expect(page.textContent).toContain('(you)')
     expect(one('organization-member').parentElement.classList).toContain('divide-y')
     app.unmount()
     page.remove()

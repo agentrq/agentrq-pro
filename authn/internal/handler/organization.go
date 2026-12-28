@@ -27,6 +27,8 @@ type OrganizationParams struct {
 	// account they work on, which the server has asked WorksOn about.
 	PersonID  func(c fiber.Ctx) string
 	AccountID func(c fiber.Ctx) string
+	// Origins are the web app's, as addon.Host has them.
+	Origins []string
 	// Request is the context a request runs in.
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
@@ -37,11 +39,26 @@ const (
 	OrganizationRead = "organization:read"
 	// OrganizationList is that of the one that lists where they can work.
 	OrganizationList = "organization:list"
+	// OrganizationCreate is that of the one that makes a person's own.
+	OrganizationCreate = "organization:create"
 
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
 	memberDelete     = "organization_member:delete"
+
+	// Those of the invitations to the person.
+	invitedList    = "invited:list"
+	invitedOpen    = "invited:open"
+	invitedAccept  = "invited:accept"
+	invitedDecline = "invited:decline"
+	invitedLater   = "invited:later"
 )
+
+// AnswerRoutes are the names of the routes by which a person answers their
+// invitations, whichever account they work on.
+func AnswerRoutes() []string {
+	return []string{invitedList, invitedOpen, invitedAccept, invitedDecline, invitedLater}
+}
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
 // be removed, and to see and take back who is invited.
@@ -53,33 +70,70 @@ func RemovalRoutes() []string { return []string{memberDelete, invitationList, in
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
+		r.Post("/organization", p.ownPage, p.create).Name(OrganizationCreate)
+		r.Put("/organization", p.rename).Name("organization:update")
 		r.Get("/organizations", p.list).Name(OrganizationList)
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
 		r.Delete("/organization/invitations/:id", p.takeBack).Name(invitationDelete)
+		r.Post("/organization/invitations/:id/send", p.sendAgain).Name("organization_invitation:send")
 		r.Put("/organization/members/:userId", p.setRole).Name("organization_member:update")
 		r.Delete("/organization/members/:userId", p.remove).Name(memberDelete)
+
+		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
+		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
+		r.Post("/organization-invitations/later", p.ownPage, p.later).Name(invitedLater)
+		r.Post("/organization-invitations/:id/accept", p.ownPage, p.accept).Name(invitedAccept)
+		r.Post("/organization-invitations/:id/decline", p.ownPage, p.decline).Name(invitedDecline)
 	}
 }
 
 func (p OrganizationParams) list(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	places, err := p.Members.Workplaces(ctx, monoflake.IDFromBase62(p.PersonID(c)).Int64())
+	places, err := p.Organizations.Workplaces(ctx, p.person(c))
 	if err != nil {
 		return failed(c, err, "a person's organizations could not be read")
 	}
 	return c.JSON(mapper.WorkplacesToView(places))
 }
 
+// create makes the person's own organization, whichever account they work on.
+func (p OrganizationParams) create(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	org, err := p.Organizations.Create(ctx, p.person(c))
+	if err != nil {
+		return failed(c, err, "a person's organization could not be made")
+	}
+	return c.JSON(mapper.OrganizationToView(org))
+}
+
 func (p OrganizationParams) get(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	org, err := p.Organizations.Of(ctx, monoflake.IDFromBase62(p.AccountID(c)).Int64())
+	org, err := p.Members.Organization(ctx, p.acting(c))
 	if err != nil {
 		return failed(c, err, "a person's organization could not be read")
 	}
-	return c.JSON(mapper.OrganizationToView(org))
+	res := mapper.OrganizationToView(org)
+	if org.Seats > 0 {
+		res.Organization.PlansURL = plansPage
+	}
+	return c.JSON(res)
+}
+
+func (p OrganizationParams) rename(c fiber.Ctx) error {
+	var rq view.RenameRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Members.Rename(ctx, p.acting(c), rq.Name); err != nil {
+		return failed(c, err, "an organization could not be renamed")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 // acting is who asks, on whose account.
@@ -104,11 +158,21 @@ func (p OrganizationParams) invite(c fiber.Ctx) error {
 	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	inv, err := p.Members.Invite(ctx, p.acting(c), rq.Email, entity.RoleOf(rq.Role))
+	sent, err := p.Members.Invite(ctx, p.acting(c), rq.Email, entity.RoleOf(rq.Role))
 	if err != nil {
 		return failed(c, err, "an address could not be invited")
 	}
-	return c.Status(fiber.StatusCreated).JSON(view.InvitationResponse{Invitation: mapper.InvitationToView(inv)})
+	return c.Status(fiber.StatusCreated).JSON(mapper.SentToView(sent))
+}
+
+func (p OrganizationParams) sendAgain(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	sent, err := p.Members.SendAgain(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("id")).Int64())
+	if err != nil {
+		return failed(c, err, "an invitation could not be sent again")
+	}
+	return c.JSON(mapper.SentToView(sent))
 }
 
 func (p OrganizationParams) takeBack(c fiber.Ctx) error {
@@ -159,12 +223,17 @@ var answers = []struct {
 	url    string
 }{
 	{controller.ErrNotAdmin, fiber.StatusForbidden, "notAdmin", ""},
+	{controller.ErrNoOrganization, fiber.StatusNotFound, "noOrganization", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
 	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
-	{controller.ErrLicenseFull, fiber.StatusForbidden, "licenseUserLimit", ""},
+	{controller.ErrTooManySends, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
+	{controller.ErrSentRecently, fiber.StatusTooManyRequests, "sentRecently", ""},
+	{controller.ErrGone, fiber.StatusGone, "invitationGone", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},
+	{controller.ErrName, fiber.StatusUnprocessableEntity, "name", ""},
+	{controller.ErrUnnamed, fiber.StatusConflict, "unnamed", ""},
 	{controller.ErrAlreadyIn, fiber.StatusConflict, "alreadyIn", ""},
 	{controller.ErrAlreadyInvited, fiber.StatusConflict, "alreadyInvited", ""},
 	{controller.ErrFounder, fiber.StatusConflict, "founder", ""},

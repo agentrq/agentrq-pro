@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 func (b *broken) CountCanceled(ctx context.Context) (int64, error) {
@@ -73,7 +74,7 @@ const (
 	isStayed = "10: Your data is not deleted"
 )
 
-func warned(at time.Time) string { return "10: Your data is deleted on " + whole(at) }
+func warned(at time.Time) string { return "10: Your data is deleted from " + whole(at) + " on" }
 
 // canceled has organization 1, with 10 as its admin, whose subscription ended
 // at now, as Stripe says too.
@@ -225,7 +226,7 @@ func TestCanceledSubscribesAgain(t *testing.T) {
 func TestCanceledWithoutDeletion(t *testing.T) {
 	w := canceled(t, false)
 	w.tells(t, 0, isEnded)
-	if !strings.Contains(w.bodies[0], "still there") || strings.Contains(w.bodies[0], "deleted on") {
+	if !strings.Contains(w.bodies[0], "still there") || strings.Contains(w.bodies[0], "is deleted") {
 		t.Errorf("told %s", w.bodies[0])
 	}
 	w.deletes(t, time.Time{})
@@ -732,10 +733,49 @@ func TestCanceledIsToldAtOnce(t *testing.T) {
 	running, stop = context.WithCancel(ctx)
 	done = make(chan struct{})
 	go func() { defer close(done); w.runNotices(running) }()
-	time.Sleep(50 * time.Millisecond)
+	w.repo.twice(t)
 	stop()
 	<-done
 	if n := strings.Count(log.String(), "those whose subscription ended could not all be seen to"); n < 2 {
 		t.Errorf("tried %d times: %s", n, log)
+	}
+}
+
+// What would be deleted is counted for those whose subscription is over, and
+// never for root's.
+func TestCanceledContents(t *testing.T) {
+	w := canceled(t, false)
+	want := entity.Contents{Workspaces: 1, Tasks: 2, Files: 3, Others: 9}
+	account, err := w.repo.AccountOf(ctx, 1)
+	must(t, err)
+	want.Workspaces = account
+	if got, err := w.CanceledContents(ctx, 1); account == 0 || err != nil || got != want {
+		t.Errorf("%+v, %v", got, err)
+	}
+	for why, want := range map[error]error{down: down, addon.ErrNotFound: entity.ErrNotFound} {
+		w.uncounted = why
+		if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, want) {
+			t.Errorf("uncounted for %v: %v", why, err)
+		}
+	}
+	for _, call := range []string{"GetByOrganization", "AccountOf"} {
+		w.repo.fails = call
+		if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, down) {
+			t.Errorf("%s: %v", call, err)
+		}
+	}
+	w.repo.fails, w.uncounted = "", nil
+	if _, err := w.CanceledContents(ctx, 99); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("of nobody: %v", err)
+	}
+	// Whoever subscribed again is not over any more.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ? WHERE organization_id = 1", model.StatusActive).Error)
+	if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("of one that runs: %v", err)
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ? WHERE organization_id = 1", model.StatusEnded).Error,
+		w.db.Exec("UPDATE addon_authn_members SET id = ?, user_id = ? WHERE id = ?", addon.RootAccountID, addon.RootAccountID, account).Error)
+	if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("of root's: %v", err)
 	}
 }

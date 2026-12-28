@@ -37,6 +37,9 @@ const (
 	tokenBytes = 32
 	// maxEmail is the longest address an invitation goes to.
 	maxEmail = 255
+	// maxEmails is how many invitations are emailed to one address in a day at
+	// most, from all teams. The inviter has the link of any more.
+	maxEmails = 3
 )
 
 var errGone = teamErr(teamentity.TeamGone, "this invitation is no longer valid: ask for a new one")
@@ -83,10 +86,7 @@ func (c *controller) link(token string) string {
 
 // userName is the account's name, or "" when it cannot be read.
 func (c *controller) userName(ctx context.Context, userID int64) string {
-	us, err := c.accounts.Users(ctx, []int64{userID})
-	if err != nil {
-		return ""
-	}
+	us, _ := c.accounts.Users(ctx, []int64{userID})
 	return us[userID].Name
 }
 
@@ -106,7 +106,8 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
-	if err := c.licenseRoom(ctx, email, invitee); err != nil {
+	room, err := c.licenseRoom(ctx, email)
+	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
 	team, err := c.repo.GetTeam(ctx, ch.TeamID)
@@ -116,7 +117,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	token, now := newToken(), c.now()
 	inv := teammodel.TeamInvitation{
 		ID: c.ids.NextID(), TeamID: ch.TeamID, Email: email, InvitedBy: ch.UserID,
-		TokenHash: HashToken(token), ExpiresAt: now.Add(InvitationTTL), CreatedAt: now,
+		TokenHash: HashToken(token), ExpiresAt: now.Add(InvitationTTL), CreatedAt: now, Unreserved: !room,
 	}
 	next, err := c.repo.CreateTeamInvitation(ctx, inv, invitee, ch.Version, now.Add(-capWindow), int64(c.maxInvite), int64(c.maxByUser), c.activity())
 	switch {
@@ -135,7 +136,14 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	inviter := c.userName(ctx, ch.UserID)
 	rs := teamentity.CreateTeamInvitationResponse{Invitation: invitationEntity(inv, team.Name, inviter), Link: c.link(token), Version: next}
 	if c.mail != nil {
-		err := c.mail(ctx, email, inviteSubject(inviter, team.Name), c.inviteBody(team.Name, token))
+		sends, err := c.repo.CountInvitationEmail(ctx, email, now)
+		if err == nil && sends > maxEmails {
+			zlog.Info().Int64("invitation", inv.ID).Msg("an address had its team invitation emails for today: the inviter has only the link")
+			return rs, nil
+		}
+		if err == nil {
+			err = c.mail(ctx, email, inviteSubject(inviter, team.Name), c.inviteBody(team.Name, token))
+		}
 		if err == nil {
 			rs.EmailSent = true
 			c.emit(ctx, teamentity.CountTeamInviteEmailSent, ch.UserID, 0)
@@ -423,9 +431,10 @@ func (c *controller) accountAt(ctx context.Context, email string) (int64, error)
 // it, whichever the host answers.
 func (c *controller) invitee(ctx context.Context, teamID int64, email string) (int64, error) {
 	id, err := c.accountAt(ctx, email)
-	if err != nil || id == 0 {
+	if err != nil {
 		return 0, err
 	}
+	// Read without an account too, or the time it takes would tell.
 	members, err := c.repo.ListTeamMembers(ctx, teamID)
 	if err != nil {
 		return 0, fromRepo(err)
@@ -445,21 +454,22 @@ func (c *controller) invitee(ctx context.Context, teamID int64, email string) (i
 	return id, nil
 }
 
-// licenseRoom refuses an invitation to an address with no account when the
-// license's accounts are all taken, or held by open invitations: an
-// invitation is an account to be, and accepting it must not fail later.
-// invitee is the address's account, which holds its seat already, or 0.
-func (c *controller) licenseRoom(ctx context.Context, email string, invitee int64) error {
+// licenseRoom is whether the server's license has an account left for the
+// address: not when they are all taken, or held by open invitations. It does
+// not ask whether the address has one already, which then needs none, and the
+// inviter is not told: either would tell which addresses have an account.
+// Somebody new who finds no room is told as they sign in.
+func (c *controller) licenseRoom(ctx context.Context, email string) (bool, error) {
 	seats, err := c.accounts.Seats(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if seats.Max <= 0 || invitee != 0 {
-		return nil
+	if seats.Max <= 0 {
+		return true, nil
 	}
 	invited, err := c.repo.InvitedEmails(ctx, c.now())
 	if err != nil {
-		return fromRepo(err)
+		return false, fromRepo(err)
 	}
 	invited = slices.DeleteFunc(invited, func(e string) bool { return e == email })
 	free := int64(seats.Max) - seats.Taken
@@ -469,14 +479,11 @@ func (c *controller) licenseRoom(ctx context.Context, email string, invitee int6
 	for ; free > 0 && int64(len(invited)) >= free; invited = invited[1:] {
 		id, err := c.accountAt(ctx, invited[0])
 		if err != nil {
-			return err
+			return false, err
 		}
 		if id == 0 {
 			free--
 		}
 	}
-	if free <= 0 {
-		return teamErr(teamentity.TeamForbidden, "this server's license allows %d accounts, and every one is taken or invited", seats.Max)
-	}
-	return nil
+	return free > 0, nil
 }

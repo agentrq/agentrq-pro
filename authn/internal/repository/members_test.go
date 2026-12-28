@@ -38,6 +38,15 @@ func TestMembers(t *testing.T) {
 		role(70, 8, model.RoleAdmin)
 		role(70, 7, model.RoleAdmin)
 
+		// A new name is that organization's alone.
+		s.must(s.SaveName(ctx, 70, "Engine Works"))
+		for id, want := range map[int64]string{70: "Engine Works", 80: organizationRow(80).Name} {
+			if got, err := s.GetOrganization(ctx, id); err != nil || got.Name != want {
+				t.Errorf("%d is called %q, %v", id, got.Name, err)
+			}
+		}
+		s.must(s.SaveName(ctx, 70, organizationRow(70).Name))
+
 		for _, i := range []struct {
 			row  model.Invitation
 			made bool
@@ -76,11 +85,33 @@ func TestMembers(t *testing.T) {
 		if len(is) == 2 && (is[0].Email != "cy@example.com" || is[0].Role != model.RoleMember || !is[0].CreatedAt.Equal(at)) {
 			t.Errorf("read %+v", is[0])
 		}
-		is, err = s.ListInvitationsTo(ctx, "cy@example.com")
-		listed(is, err, 1, 3)
+		offered := func(email string, want ...string) {
+			t.Helper()
+			var got []string
+			offers, err := s.ListOffersTo(ctx, email)
+			for _, o := range offers {
+				got = append(got, fmt.Sprint(o.Invitation.ID, " ", o.Invitation.OrganizationID, " ", o.AccountID, " ", o.Name, " ", o.Invitation.Email, " ", o.Invitation.Role, " ", o.Invitation.InvitedBy, " ", o.Invitation.AskedAt != nil))
+			}
+			if !slices.Equal(got, want) || err != nil {
+				t.Errorf("offers to %s %q, %v, want %q", email, got, err, want)
+			}
+		}
+		offered("cy@example.com", "1 70 7 Personal cy@example.com 2 7 false", "3 80 8 Personal cy@example.com 2 7 false")
 		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
+		// One made without room keeps nothing, unless another keeps it.
+		for id, email := range map[int64]string{21: "none@example.com", 22: "di@example.com"} {
+			row := invitationRow(id, 80, email)
+			row.Unreserved = true
+			if made, err := s.CreateInvitation(ctx, row); !made || err != nil {
+				t.Errorf("unreserved: %v, %v", made, err)
+			}
+		}
+		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
+			t.Errorf("kept for %v, %v", emails, err)
+		}
+		s.must(s.db.Where("unreserved = ?", true).Delete(&model.Invitation{}).Error)
 		// One past its end counts nowhere, and makes way for a new one.
 		past := invitationRow(5, 80, "old@example.com")
 		past.ExpiresAt = time.Now().UTC().Add(-time.Second)
@@ -88,8 +119,7 @@ func TestMembers(t *testing.T) {
 		people(80, 2)
 		is, err = s.ListInvitations(ctx, 80)
 		listed(is, err, 3)
-		is, err = s.ListInvitationsTo(ctx, "old@example.com")
-		listed(is, err)
+		offered("old@example.com")
 		if emails, err := s.ListInvitedEmails(ctx); len(emails) != 2 || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
@@ -136,6 +166,110 @@ func TestMembers(t *testing.T) {
 	})
 }
 
+func TestOffers(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(70), organizationRow(80)}))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(8, 80, 8, model.RoleAdmin), memberRow(3, 70, 8, model.RoleAdmin)}))
+		first, other := invitationRow(1, 70, "cy@example.com"), invitationRow(2, 80, "di@example.com")
+		first.TokenHash, other.TokenHash = "one", "two"
+		for _, i := range []model.Invitation{first, other} {
+			if made, err := s.CreateInvitation(ctx, i); !made || err != nil {
+				t.Fatal(made, err)
+			}
+		}
+		by := func(hash string, want int64) {
+			t.Helper()
+			o, err := s.GetOffer(ctx, hash)
+			if o.Invitation.ID != want || (want == 0) != errors.Is(err, ErrNotFound) || want == 1 && (o.AccountID != 7 || o.Name != "Personal" || o.Invitation.Email != "cy@example.com") {
+				t.Errorf("by %q: %+v, %v, want %d", hash, o, err, want)
+			}
+		}
+		by("one", 1)
+		by("two", 2)
+		by("three", 0)
+		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+		save := func(id int64, end time.Time, want bool) {
+			t.Helper()
+			if there, err := s.SaveSent(ctx, model.Invitation{ID: id, TokenHash: "three", ExpiresAt: end, Unreserved: true}); there != want || err != nil {
+				t.Errorf("another link for %d: %v, %v", id, there, err)
+			}
+		}
+		save(1, end, true)
+		save(9, end, false)
+		if is, err := s.ListInvitations(ctx, 70); err != nil || len(is) != 1 || !is[0].Unreserved || is[0].Email != "cy@example.com" {
+			t.Errorf("sent again: %+v, %v", is, err)
+		}
+		open := func(id int64, want bool) {
+			t.Helper()
+			if is, err := s.HasInvitation(ctx, id); is != want || err != nil {
+				t.Errorf("open %d: %v, %v", id, is, err)
+			}
+		}
+		open(1, true)
+		open(9, false)
+		by("one", 0)
+		by("three", 1)
+		by("two", 2)
+		s.must(s.SaveAsked(ctx, "cy@example.com", at))
+		for email, asked := range map[string]bool{"cy@example.com": true, "di@example.com": false} {
+			if o, err := s.ListOffersTo(ctx, email); err != nil || len(o) != 1 || (o[0].Invitation.AskedAt != nil) != asked || asked && !o[0].Invitation.ExpiresAt.Equal(end) {
+				t.Errorf("%s: %+v, %v", email, o, err)
+			}
+		}
+		save(1, time.Now().UTC().Add(-time.Second), true)
+		by("three", 0)
+		open(1, false)
+
+		// A day's sends begin with the first, and each organization has its own.
+		for _, c := range []struct {
+			organization int64
+			after        time.Duration
+			want         int64
+		}{{70, 0, 1}, {70, time.Hour, 2}, {80, time.Hour, 1}, {70, 24*time.Hour - time.Second, 3}, {70, 24 * time.Hour, 1}, {70, 25 * time.Hour, 2}, {90, 0, 0}} {
+			if n, err := s.CountSend(ctx, c.organization, at.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+	})
+}
+
+// The emails to an address count for a day from the first, however many send
+// at once.
+func TestCountEmail(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		for _, c := range []struct {
+			hash  string
+			after time.Duration
+			want  int64
+		}{{"a", 0, 1}, {"a", time.Hour, 2}, {"b", time.Hour, 1}, {"a", 24*time.Hour - time.Second, 3}, {"a", 24 * time.Hour, 1}, {"b", 24 * time.Hour, 2}, {"c", 50 * time.Hour, 1}} {
+			if n, err := s.CountEmail(ctx, c.hash, at.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+		var kept int64
+		s.must(s.db.Model(&model.InvitationEmails{}).Count(&kept).Error)
+		if kept != 1 {
+			t.Errorf("%d addresses are kept", kept)
+		}
+		var wg sync.WaitGroup
+		counted := make([]int64, 6)
+		for i := range counted {
+			on := s.again()
+			wg.Go(func() { counted[i], _ = on.CountEmail(ctx, "d", at.Add(50*time.Hour)) })
+		}
+		wg.Wait()
+		slices.Sort(counted)
+		if !slices.Equal(counted, []int64{1, 2, 3, 4, 5, 6}) {
+			t.Errorf("six at once: %v", counted)
+		}
+	})
+	s := newSQLite(t)
+	s.fail("delete", 1)
+	if n, err := s.CountEmail(ctx, "a", at); n != 0 || !errors.Is(err, errDown) {
+		t.Errorf("not counted: %d, %v", n, err)
+	}
+}
+
 func TestMembersNotRead(t *testing.T) {
 	s := newSQLite(t)
 	s.fail("query", 1)
@@ -145,9 +279,18 @@ func TestMembersNotRead(t *testing.T) {
 		"the role":    func() error { _, err := s.GetRole(ctx, 70, 7); return err },
 		"how many":    func() error { _, err := s.CountPeople(ctx, 70); return err },
 		"held or not": func() error { _, err := s.HoldOrganization(ctx, 70); return err },
+		"by a link":   func() error { _, err := s.GetOffer(ctx, "one"); return err },
+		"a send":      func() error { _, err := s.CountSend(ctx, 70, at); return err },
 	} {
 		if err := read(); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for op, nth := range map[string]int{"update": 2, "query": 1} {
+		s := newSQLite(t)
+		s.fail(op, nth)
+		if n, err := s.CountSend(ctx, 70, at); n != 0 || !errors.Is(err, errDown) {
+			t.Errorf("a send, %s %d: %d, %v", op, nth, n, err)
 		}
 	}
 }

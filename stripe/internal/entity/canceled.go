@@ -72,3 +72,7 @@ type CanceledOrganization struct {
 	EndedAt, ToldOf, DeletesAt time.Time
 	WouldDeleteAt, ConfirmedAt time.Time
 }
+
+// Contents is how much an account has that would be deleted: Others are all the
+// other records. What add-ons keep for it is not among them.
+type Contents struct{ Workspaces, Tasks, Files, Others int64 }

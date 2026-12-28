@@ -63,10 +63,19 @@ const OrganizationRead = handler.OrganizationRead
 // can work on, which they need to leave a closed one for another.
 const OrganizationList = handler.OrganizationList
 
+// OrganizationCreate is the name of the route by which somebody without an
+// organization of their own makes it.
+const OrganizationCreate = handler.OrganizationCreate
+
 // RemovalRoutes are the names of the routes by which people go from an
 // organization. A closed account needs them: it cannot be deleted while others
 // are in it.
 func RemovalRoutes() []string { return handler.RemovalRoutes() }
+
+// AnswerRoutes are the names of the routes by which a person answers the
+// invitations to them. A closed account needs them too: the person may join
+// another.
+func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }

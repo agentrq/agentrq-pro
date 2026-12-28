@@ -107,6 +107,24 @@ func RecordToModel(r entity.Record, at time.Time) model.Record {
 	}
 }
 
+// ConsentToModel is what somebody agreed to at the time at.
+func ConsentToModel(c entity.Consent, at time.Time) model.Consent {
+	return model.Consent{
+		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, AgreedToRenew: c.AgreesToRenew,
+		PlanID: c.PlanID, PlanName: c.PlanName, Period: periods[c.Period], Seats: c.Seats, SeatAmount: c.SeatAmount, AgentAmount: c.AgentAmount, TrialDays: c.TrialDays, AddsTax: c.AddsTax,
+	}
+}
+
+var noticeKinds = map[entity.NoticeKind]model.NoticeKind{entity.NoticeTrialEnds: model.NoticeTrialEnds, entity.NoticeRenews: model.NoticeRenews, entity.NoticeCanceled: model.NoticeCanceled}
+
+// NoticeKindToModel is k as it is stored.
+func NoticeKindToModel(k entity.NoticeKind) model.NoticeKind { return noticeKinds[k] }
+
+// NoticeToModel is the claim of an email of the kind k about the time about.
+func NoticeToModel(organizationID int64, k entity.NoticeKind, about, claimed time.Time) model.Notice {
+	return model.Notice{OrganizationID: organizationID, Kind: noticeKinds[k], About: about.UTC(), ClaimedUntil: claimed.Unix()}
+}
+
 // TrialToModel is the trial that userID had, as of the time at.
 func TrialToModel(userID int64, at time.Time) model.Trial {
 	return model.Trial{UserID: userID, CreatedAt: at}

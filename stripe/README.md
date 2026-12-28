@@ -40,6 +40,8 @@ You need not make anything else in Stripe. The server makes the products and pri
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
+**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them. Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price and the seats that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
+
 ## Who has which plan
 
 | Organization | What it has |
@@ -75,13 +77,23 @@ An admin can have Free end later, for all organizations or for one, which they f
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
 
+## Emails about payments
+
+If the server sends email, every admin of the organization gets one, once each:
+
+- **3 days before the first payment after a trial**, or at once if the trial is shorter: the day, the amount and how to cancel.
+- **35 days before a yearly subscription renews**, with the same.
+- **When the subscription is cancelled**: until when everything works.
+
+Stripe, as the seller, sends the others itself: that a trial has begun, receipts, and one 15 days before a yearly renewal. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
+
 ## After a subscription has ended
 
 **An organization is cancelled from the moment Stripe says that its trial or its subscription ended.** While Stripe still tries to collect a payment, it is not. Its **Billing** page says so, and it goes on as before once it subscribes again.
 
 - **Every admin of the organization gets an email** as soon as it ended. While no plan is on sale everything works without one, so the email waits until there is one. One that cannot be sent is tried again every hour.
 - **Plans → Cancelled** lists them for the server's admins.
-- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. Nobody but the server's admins sees that date, and the emails say that the data is still there.
+- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. **Count what is in it** says how many workspaces, tasks, files and other records that would be now. Nobody but the server's admins sees that date, and the emails say that the data is still there.
 
 ## Plans
 
@@ -122,7 +134,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **Who stays on a plan keeps their price**, also when they buy more agents, or their first ones.
 - **Amounts are shown without the tax**, as "$20.00 + tax" where Stripe adds one and as "$20.00" where it does not. How much the tax is, Stripe's page and the invoice say.
 - **How it is paid, the invoices and cancelling** are on Stripe's page, which **Manage subscription** opens. AgentRQ neither keeps nor shows anything of a card. With Stripe as the seller, another one is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
-- **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. The customer in Stripe stays, and so do the few facts about each subscription that tax law asks for: the organization's id, the plan and its dates, Stripe's ids, and whether it began with a trial. No name, email address or other data of a person is kept with them here. They are deleted seven years after the subscription ended. This needs the add-on to be on.
+- **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. The customer in Stripe stays, and so do the few facts about each subscription that tax law asks for: the organization's id, the plan and its dates, Stripe's ids, and whether it began with a trial. No name, email address or other data of a person is kept with them here. What somebody agreed to when they subscribed stays as long, under the number of their account. All of it is deleted seven years after the subscription ended. This needs the add-on to be on.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 

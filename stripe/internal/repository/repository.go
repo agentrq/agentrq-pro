@@ -83,6 +83,22 @@ type (
 		// time, and is how many.
 		CreateRecord(ctx context.Context, rec model.Record) error
 		DeleteRecords(ctx context.Context, before time.Time) (int64, error)
+		// CreateConsent stores what somebody agreed to. DeleteConsents deletes
+		// those of organizations of which nothing else is left.
+		CreateConsent(ctx context.Context, c model.Consent) error
+		DeleteConsents(ctx context.Context) error
+
+		// ListNoticesDue are the subscriptions that d asks for, but for those
+		// whose notice was sent or is claimed.
+		ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error)
+		// ClaimNotice has one server see to n until its ClaimedUntil, and is
+		// whether it is this one. SaveNoticeSent stores that it was sent, and
+		// DeleteNotices deletes those of organizations without a row.
+		ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error)
+		SaveNoticeSent(ctx context.Context, n model.Notice) error
+		// DeleteNoticesOf forgets those of a kind to one organization.
+		DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error
+		DeleteNotices(ctx context.Context) error
 		// CreateTrial stores that a person had their trial, unless that is
 		// there, and HasTrial is whether it is. ForgetPerson deletes it, and the
 		// person from a checkout they made; a reading that began before is not
@@ -189,6 +205,9 @@ type (
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
 		OrganizationName(ctx context.Context, organizationID int64) (string, error)
+		// AccountOf is the account that people work on in an organization; 0 for
+		// none.
+		AccountOf(ctx context.Context, organizationID int64) (int64, error)
 	}
 
 	repository struct {
@@ -363,6 +382,15 @@ func (r *repository) DeleteRecords(ctx context.Context, before time.Time) (int64
 	return res.RowsAffected, res.Error
 }
 
+func (r *repository) CreateConsent(ctx context.Context, c model.Consent) error {
+	return r.conn(ctx).Create(&c).Error
+}
+
+func (r *repository) DeleteConsents(ctx context.Context) error {
+	of := func(table any) *gorm.DB { return r.conn(ctx).Model(table).Select("organization_id") }
+	return r.conn(ctx).Where("organization_id NOT IN (?) AND organization_id NOT IN (?)", of(&model.Subscription{}), of(&model.Record{})).Delete(&model.Consent{}).Error
+}
+
 func (r *repository) CreateTrial(ctx context.Context, t model.Trial) error {
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&t).Error
 }
@@ -383,7 +411,7 @@ func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
 }
 
 func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) error {
-	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}))
+	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}, &model.Consent{}))
 }
 
 func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
@@ -416,6 +444,11 @@ func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bo
 
 func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id = ?", organizationID).Select("m.user_id").Scan(&id).Error
 	return id, err
 }
 

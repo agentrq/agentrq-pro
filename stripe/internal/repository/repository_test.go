@@ -49,7 +49,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}))
 		run(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
@@ -382,7 +382,14 @@ func TestRecordsAndTrials(t *testing.T) {
 		if len(kept) != 1 || kept[0].CustomerID != "cus_1" {
 			t.Errorf("kept %+v", kept)
 		}
-		must(t, r.SaveAccountID(ctx, 8, 1))
+		must(t, db.Create(&[]model.Consent{{CheckoutID: "cs_1", OrganizationID: 1, UserID: 7}, {CheckoutID: "cs_2", OrganizationID: 3, UserID: 7}}).Error,
+			r.CreateConsent(ctx, model.Consent{CheckoutID: "cs_3", OrganizationID: 2, UserID: 8, CreatedAt: at}))
+		must(t, r.SaveAccountID(ctx, 8, 1), r.DeleteConsents(ctx))
+		var agreed []model.Consent
+		must(t, db.Order("checkout_id").Find(&agreed).Error)
+		if len(agreed) != 2 || agreed[0].CheckoutID != "cs_1" || agreed[0].UserID != 7 || agreed[1].UserID != 1 {
+			t.Errorf("agreed to %+v", agreed)
+		}
 		if row, err := r.GetByOrganization(ctx, 2); err != nil || row.CheckoutUserID != 1 {
 			t.Errorf("after a new id the checkout is %d's, %v", row.CheckoutUserID, err)
 		}
