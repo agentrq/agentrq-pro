@@ -96,7 +96,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.People, out.Invited, err = c.places(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
-	out.SeatsUnknown = c.Inviting && seatsUnknown(out.Subscription, c.Now())
+	if c.Inviting {
+		out.SeatsUnknown, out.Ordered = seatsUnknown(out.Subscription, c.Now()), ordered(out.Subscription, c.Now())
+	}
 	plans, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return entity.Billing{}, err
@@ -248,7 +250,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	made := checkout{planID: p.ID, until: until}
+	made := checkout{planID: p.ID, seats: o.Seats, until: until}
 	if trial > 0 {
 		made.userID = who.UserID
 	}
@@ -260,6 +262,14 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	// each can sell a page.
 	if s.CustomerID != order.CustomerID || s.StripeAccount != account || trial > 0 && s.TrialUsed {
 		return "", entity.ErrBusy
+	}
+	// From here on nobody joins beyond the seats of the order. Somebody may have
+	// before, and would be in without one once it is paid.
+	if people, _, err = c.places(ctx, who.OrganizationID); err != nil {
+		return "", err
+	}
+	if o.Seats < people {
+		return "", entity.ErrAmount
 	}
 	if err := c.stillOffered(ctx, p.ID); err != nil {
 		return "", err

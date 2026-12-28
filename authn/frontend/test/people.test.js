@@ -33,14 +33,15 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name, seatsUnknown = false } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name, seatsUnknown = false, ordered = 0 } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
     id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
     ...(state.unnamed ? { unnamed: true } : {}),
     people: state.people.length + state.invitations.length, invited: state.invitations.length, seats, members: state.people,
     ...(seatsUnknown ? { seatsUnknown } : {}),
-    ...(seats || seatsUnknown ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
+    ...(ordered ? { ordered } : {}),
+    ...(seats || seatsUnknown || ordered ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
   })
   const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
   state.fetch = vi.fn(async (url, init) => {
@@ -175,6 +176,13 @@ describe('what an admin sees', () => {
     expect(text('organization-seats-unknown')).toEqual(['How many seats there are is not known right now, so nobody new can join. Whoever is in stays.Billing'])
     expect(one('organization-look').getAttribute('href')).toContain('addon-stripe-billing')
     expect([one('invite-form'), one('organization-full'), one('organization-places')]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('says that an order which is not paid yet has people wait, and still invites', async () => {
+    await open({ ordered: 3, invitations })
+    expect(text('organization-ordered')).toEqual(['An order for 3 seats is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 3 people can be in.Billing'])
+    expect(one('organization-order').getAttribute('href')).toContain('addon-stripe-billing')
+    expect(one('invite-form')).toBeDefined()
   })
 
   it('counts apart where a plan has fewer seats than are in already', async () => {

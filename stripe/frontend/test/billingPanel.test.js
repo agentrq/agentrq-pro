@@ -467,6 +467,14 @@ describe('the Billing tab', () => {
       await open({ ...active, seatsUnknown: true, changing: true })
       expect([one('billing-look') !== undefined, one('billing-look-seats')]).toEqual([true, undefined])
     })
+    it('says that an order which is not paid yet has people wait', async () => {
+      await open({ ...none, invited: 2, ordered: 2 })
+      expect(text('billing-ordered')).toEqual(['An order for 2 seats is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 2 people can be in.'])
+      app.unmount()
+      document.body.innerHTML = ''
+      await open({ ...none, invited: 2 })
+      expect(one('billing-ordered')).toBeUndefined()
+    })
     it('has no button to add seats while nothing can be changed', async () => {
       await open({ ...active, seats: 3, people: 1, invited: 2, next: { ...planned, seats: 2 } })
       expect(text('billing-waiting')).toEqual(['2 people are invited, and 1 seat is free: the first to say yes can join. 1 more seat is needed for everybody.'])

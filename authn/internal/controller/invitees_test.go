@@ -141,6 +141,7 @@ func TestAcceptNeedsASeat(t *testing.T) {
 		"fewer seats than people": {Seats: 1}, "every seat taken": {Seats: 3},
 		// It has no number of seats then, which is no "as many as you want".
 		"closed": {Closed: true}, "nobody can say the seats": {Seats: 9, SeatsUnknown: true}, "nor that there are any": {SeatsUnknown: true},
+		"an order for those who are in": {Ordered: 3},
 	} {
 		w.plan = plan
 		refused(name)
@@ -160,6 +161,21 @@ func TestAcceptNeedsASeat(t *testing.T) {
 	refused("others are at it")
 	w.fail = nil
 
+	// It ends while they wait: what they were shown was open.
+	for _, plan := range []limit.Plan{{}, {Seats: 9}} {
+		w.plan = plan
+		was := w.invitations[1]
+		w.held = func() {
+			i := was
+			i.ExpiresAt = time.Now().UTC().Add(-time.Second)
+			w.invitations[1] = i
+		}
+		if account, err := w.Accept(ctx, di, 1); err != ErrNoInvitation || account != 0 || w.role(di) != "" {
+			t.Errorf("ended meanwhile: %d, %v, %q", account, err, w.role(di))
+		}
+		w.held, w.invitations[1] = nil, was
+	}
+
 	// Bob is in already, and takes no seat more, also without a plan.
 	w.plan = limit.Plan{Closed: true}
 	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
@@ -167,7 +183,7 @@ func TestAcceptNeedsASeat(t *testing.T) {
 		t.Errorf("Bob, who is in: %d, %v", account, err)
 	}
 	// One seat for two invitations: the first yes has it.
-	w.plan = limit.Plan{Seats: 4}
+	w.plan = limit.Plan{Ordered: 4}
 	if account, err := w.Accept(ctx, di, 1); err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
 		t.Errorf("a free seat: %d, %v, %q", account, err, w.role(di))
 	}

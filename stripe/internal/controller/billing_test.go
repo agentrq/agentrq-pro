@@ -1026,6 +1026,75 @@ func TestDeletedDuringACheckout(t *testing.T) {
 	}
 }
 
+// Nobody joins beyond the seats of an order that can be paid, though the plan
+// they have counts none: they would be in without a seat once it is paid.
+func TestAnOpenOrderCounts(t *testing.T) {
+	w := selling(t)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = ?", model.StatusFree, entity.PlanFree).Error)
+	counts := func(name string, at time.Time, ordered, seats int64, unknown bool) {
+		t.Helper()
+		w.Now = func() time.Time { return at }
+		plan, err := PlanOf(ctx, w.repo, ada.AccountID, at)
+		if err != nil || plan.Ordered != ordered || plan.Seats != seats || plan.SeatsUnknown != unknown {
+			t.Errorf("%s: %+v, %v", name, plan, err)
+		}
+		if b, err := w.Billing(ctx, ada); err != nil || b.Ordered != ordered || b.SeatsUnknown != unknown {
+			t.Errorf("%s, the page: %d, %v, %v", name, b.Ordered, b.SeatsUnknown, err)
+		}
+	}
+	counts("nothing ordered", now, 0, 0, false)
+	two, three := monthly, monthly
+	two.Seats, three.Seats = 2, 3
+	w.buy(t, two)
+	counts("two ordered", now, 2, 0, false)
+	last := w.buy(t, three)
+	counts("another order", now, 3, 0, false)
+	// It may have been paid in its last second: it counts until Stripe was read,
+	// which a server that has no key of its account never can.
+	counts("over, and not read", now.Add(2*open), 3, 0, false)
+	counts("never read", now.Add(open+unheard), 0, 0, false)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_seats = 0").Error)
+	counts("made before the seats were written down", now, 0, 0, true)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_seats = 3").Error)
+	w.Inviting = false
+	if b, err := w.Billing(ctx, ada); err != nil || b.Ordered != 0 {
+		t.Errorf("inviting is off: %d, %v", b.Ordered, err)
+	}
+	w.Inviting = true
+	w.pay(t, last)
+	counts("paid", now, 0, 3, false)
+
+	w = selling(t)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = ?", model.StatusFree, entity.PlanFree).Error)
+	w.buy(t, two)
+	over := now.Add(open + time.Minute)
+	w.Now = func() time.Time { return over }
+	must(t, w.readDue(ctx))
+	counts("given up, and read", over, 0, 0, false)
+}
+
+// Whoever joined before the order was written down has no seat in it: its page
+// is given to nobody.
+func TestSomebodyJoinsBeforeAnOrder(t *testing.T) {
+	w := selling(t)
+	o := w.shown(t, monthly)
+	w.afterPage(1, func() {
+		must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (801, ?, 1, 801, 2)", now).Error)
+	})
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrAmount) || url != "" {
+		t.Errorf("%q, %v", url, err)
+	}
+	o.Seats = 2
+	if _, err := w.Checkout(ctx, ada, o); err != nil {
+		t.Errorf("with a seat for each: %v", err)
+	}
+	spares := 1
+	w.repo.fails, w.repo.spares = "CountPlaces", &spares
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, down) || url != "" {
+		t.Errorf("they cannot be counted: %q, %v", url, err)
+	}
+}
+
 // Who pays on a page and does not come back is read right after it is over,
 // whoever looked meanwhile.
 func TestReadAfterThePage(t *testing.T) {

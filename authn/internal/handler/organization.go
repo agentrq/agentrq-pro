@@ -142,7 +142,7 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 		return failed(c, err, "whether an organization can be deleted could not be read")
 	}
 	res := mapper.OrganizationToView(org)
-	if org.Seats > 0 || org.SeatsUnknown {
+	if org.Seats > 0 || org.SeatsUnknown || org.Ordered > 0 {
 		res.Organization.PlansURL = plansPage
 	}
 	return c.JSON(res)

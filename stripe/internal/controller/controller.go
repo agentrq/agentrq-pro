@@ -233,6 +233,7 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 // checkout is a page of Stripe's for a plan, which can be paid until a time.
 type checkout struct {
 	planID int16
+	seats  int64
 	until  time.Time
 	// userID is who has the trial if it is paid; 0 for a page with none.
 	userID int64
@@ -265,10 +266,10 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			return was, entity.Bought{}, err
 		}
 		if asked.After(was.PayableUntil) {
-			was.CheckoutPlanID, was.CheckoutUserID = entity.PlanNone, 0
+			was.CheckoutPlanID, was.CheckoutSeats, was.CheckoutUserID = entity.PlanNone, 0, 0
 		}
 		if made.planID != entity.PlanNone {
-			was.CheckoutPlanID, was.PayableUntil, was.CheckoutUserID = made.planID, made.until, made.userID
+			was.CheckoutPlanID, was.CheckoutSeats, was.PayableUntil, was.CheckoutUserID = made.planID, made.seats, made.until, made.userID
 		}
 		now := c.Now()
 		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)

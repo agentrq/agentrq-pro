@@ -199,7 +199,7 @@ func (m *members) places(ctx context.Context, organizationID, accountID int64) (
 	if err != nil {
 		return entity.Places{}, err
 	}
-	return entity.Places{In: in, Invited: invited, Seats: plan.Seats, SeatsUnknown: plan.SeatsUnknown}, nil
+	return entity.Places{In: in, Invited: invited, Seats: plan.Seats, Ordered: plan.Ordered, SeatsUnknown: plan.SeatsUnknown}, nil
 }
 
 func (m *members) Rename(ctx context.Context, by entity.Acting, typed string) error {
@@ -480,7 +480,7 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 }
 
 // join puts member in the place of the invitation, and reports whether it did:
-// not when that was taken back meanwhile, or its organization is gone. Without a
+// not when that was taken back or ended meanwhile, or its organization is gone. Without a
 // seat for them in the plan of accountID it is ErrNotNow, and nothing changes.
 func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
@@ -488,7 +488,7 @@ func join(ctx context.Context, r repository.Repository, accountID, invitationID 
 		if err != nil {
 			return err
 		}
-		invited, err := tx.DeleteInvitation(ctx, member.OrganizationID, invitationID)
+		invited, err := tx.UseInvitation(ctx, member.OrganizationID, invitationID)
 		if err != nil || !invited || !there {
 			return err
 		}
@@ -527,11 +527,13 @@ func hasSeat(ctx context.Context, tx repository.Repository, accountID, organizat
 	if plan.Closed || plan.SeatsUnknown {
 		return ErrNotNow
 	}
-	if plan.Seats == 0 {
+	// Who is about to pay has no seats yet, and is asked to pay for these.
+	seats := cmp.Or(plan.Seats, plan.Ordered)
+	if seats == 0 {
 		return nil
 	}
 	in, _, err := tx.CountPlaces(ctx, organizationID)
-	if err == nil && in > plan.Seats {
+	if err == nil && in > seats {
 		err = ErrNotNow
 	}
 	return err

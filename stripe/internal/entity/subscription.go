@@ -93,6 +93,8 @@ type Subscription struct {
 	// after it: somebody may have paid that nobody here knows of. PlanNone from
 	// then on.
 	CheckoutPlanID int16
+	// CheckoutSeats are the seats that checkout is for.
+	CheckoutSeats int64
 	// CheckoutUserID is who has a trial if that checkout is paid; 0 for nobody.
 	CheckoutUserID int64
 	// Unfinished is a subscription to a plan of ours whose first payment did

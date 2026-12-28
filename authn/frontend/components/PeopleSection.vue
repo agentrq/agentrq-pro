@@ -15,6 +15,10 @@
     </div>
 
     <template v-if="admin && organization.invitePeople">
+      <div v-if="waitsForOrder && !closedAccount && !organization.seatsUnknown" data-test="organization-ordered" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p class="text-xs text-gray-700 dark:text-zinc-300">{{ waitsForOrder }}</p>
+        <router-link :to="organization.plansUrl" data-test="organization-order" :class="SECONDARY_BUTTON">Billing</router-link>
+      </div>
       <div v-if="closedAccount" data-test="organization-no-plan" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p class="text-xs text-gray-700 dark:text-zinc-300">You need a running plan to invite people.</p>
         <router-link :to="closedAccount.pages[0]" data-test="organization-choose-plan" :class="SECONDARY_BUTTON">Billing</router-link>
@@ -130,7 +134,7 @@ import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
 import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
-import { dayOf, expiresIn, named, personName, sentence, waitSays } from '../words'
+import { dayOf, expiresIn, named, orderSays, personName, sentence, waitSays } from '../words'
 import RemovalMachines from './RemovalMachines.vue'
 
 const props = defineProps({
@@ -170,6 +174,10 @@ const allTaken = computed(() => {
   if (over.value) return 'There are more people than seats.'
   if (props.organization.seats === 1) return 'The only seat is taken.'
   return `All ${props.organization.seats} seats are taken${props.organization.invited ? ', open invitations included' : ''}.`
+})
+const waitsForOrder = computed(() => {
+  const { people, invited, ordered } = props.organization
+  return orderSays({ people: people - invited, invited, ordered })
 })
 const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
 const founderStays = computed(() => (props.account === props.me

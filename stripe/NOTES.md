@@ -230,9 +230,15 @@
   began earlier would put the next one off by a day.
 - **At a price that is not known here nobody new joins** (`UnknownPrice`): what
   is stored is from before it. Whoever is in stays, and Billing says it.
-- **People can still join while a first order is on Stripe's page**, where
-  nothing closed the organization, as on Free: they are more than the seats
-  then, which both tabs say, and nobody else joins.
+- **What Stripe reports is written while nobody joins** (`SaveReading` holds the
+  organization): whoever is joining is in by then, or is measured against it.
+- **An order that can be paid counts** (`limit.Plan.Ordered`): on Free, or where
+  no plan is needed, nobody joins beyond its seats, as they would be in without
+  one once it is paid. `Checkout` counts the people once more after the order is
+  written down. It counts until Stripe was read after the page is over, and for
+  two days at most, as one of another Stripe account is never read.
+- **Free counts no seats until the day it ends**, and nobody joins from then
+  until that was seen to, as with any end that is known.
 - **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
