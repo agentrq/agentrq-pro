@@ -477,6 +477,14 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 			b.signIn("google", "?invitation=yes")
 			members(1)
 
+			// Nor for one that was under way as it was said.
+			callback := b.leave("google")
+			if status, _ := b.public("/invitation/yes", tokenBody(token)); status != http.StatusNoContent {
+				t.Errorf("yes: %d", status)
+			}
+			b.open(callback)
+			members(1)
+
 			// No ends it, for the link too.
 			s.want(me, me, http.MethodPost, invitedPath+"/"+toAda+"/decline", "", http.StatusNoContent, "")
 			gone(token)

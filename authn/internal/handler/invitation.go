@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -77,19 +78,47 @@ func (h *handler) setYes(c fiber.Ctx, token string, seconds int) {
 func (h *handler) webApp() string { return strings.TrimSuffix(h.SignIn.RedirectURL(""), "/") }
 
 func (h *handler) forgetYes(c fiber.Ctx) {
-	if len(yesTo(c)) > 0 {
+	if len(yesCookies(c)) > 0 {
 		h.setYes(c, "", -1)
 	}
 }
 
-// yesTo are the tokens of the invitation the request's sign-in says yes to.
-func yesTo(c fiber.Ctx) (tokens []string) {
+// yesCookies are the values of the request's cookies of a yes.
+func yesCookies(c fiber.Ctx) (values []string) {
 	for name, value := range c.Request().Header.Cookies() {
-		if string(name) == yesCookie && len(value) > 0 && len(tokens) < maxYes {
-			tokens = append(tokens, string(value))
+		if string(name) == yesCookie && len(value) > 0 && len(values) < maxYes {
+			values = append(values, string(value))
 		}
 	}
-	return tokens
+	return values
+}
+
+// bindYes has the yes count for the sign-in that starts with state alone, if
+// it was started by it, and for none if not: another one in this browser may
+// end first. A bound yes is the state's hash and the tokens, with dots
+// between, which no token has.
+func (h *handler) bindYes(c fiber.Ctx, state string) {
+	bound := []string{entity.HashToken(state)}
+	for _, value := range yesCookies(c) {
+		if !strings.Contains(value, ".") {
+			bound = append(bound, value)
+		}
+	}
+	if c.Query("invitation") != "yes" || len(bound) == 1 {
+		h.forgetYes(c)
+		return
+	}
+	h.setYes(c, strings.Join(bound, "."), yesSeconds)
+}
+
+// yesOf are the tokens of the invitation the sign-in with state says yes to.
+func yesOf(c fiber.Ctx, state string) []string {
+	for _, value := range yesCookies(c) {
+		if parts := strings.Split(value, "."); len(parts) > 1 && parts[0] == entity.HashToken(state) {
+			return parts[1:]
+		}
+	}
+	return nil
 }
 
 // after is where a person who signed in goes: to the invitation's page when
@@ -122,6 +151,25 @@ func (h *handler) pathHere(c fiber.Ctx, to string) (string, bool) {
 	u.Path = cmp.Or(u.Path, "/")
 	path := u.String()
 	return path, strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
+}
+
+// ownPage lets a request pass that no other site's page sent: a sibling host's
+// carries the session's cookie too, and an answer has no body to tell it by.
+// The server's own check for its sign-ins is the same. A request with neither
+// header, as from a script, is from no site.
+func (p OrganizationParams) ownPage(c fiber.Ctx) error {
+	site, origin := c.Get("Sec-Fetch-Site"), strings.ToLower(c.Get(fiber.HeaderOrigin))
+	switch {
+	case site == "same-origin", site == "none", site == "" && origin == "":
+		return c.Next()
+	// Which CORS lets no other site send: behind a proxy that changes the Host.
+	case site == "" && c.Get(fiber.HeaderXRequestedWith) != "":
+		return c.Next()
+	}
+	if _, host, ok := strings.Cut(origin, "://"); ok && (host == strings.ToLower(c.Host()) || slices.Contains(p.Origins, origin)) {
+		return c.Next()
+	}
+	return refused(c, view.Error{Message: "answer the invitation in AgentRQ itself", Code: fiber.StatusForbidden, Reason: "anotherSite"})
 }
 
 // person is the signed-in person's id.
