@@ -154,6 +154,10 @@ func (f *fakeRepository) HasMember(_ context.Context, userID, accountID int64) (
 	return userID == 7 && accountID == 8, f.list
 }
 
+func (f *fakeRepository) HasOthers(_ context.Context, accountID int64) (bool, error) {
+	return accountID == 8, f.list
+}
+
 func (f *fakeRepository) ListJoined(context.Context, int64) ([]model.Joined, error) {
 	return f.joined, f.list
 }
@@ -289,6 +293,19 @@ func TestWorksOn(t *testing.T) {
 	}
 	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
 	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
+		t.Errorf("not read, it answers %v", err)
+	}
+}
+
+func TestShared(t *testing.T) {
+	o, _ := orgsOn(&fakeRepository{}, nil, nil)
+	for account, want := range map[int64]bool{8: true, 9: false} {
+		if shared, err := o.Shared(context.Background(), account); shared != want || err != nil {
+			t.Errorf("%d: %v, %v", account, shared, err)
+		}
+	}
+	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
+	if _, err := o.Shared(context.Background(), 8); !errors.Is(err, errDown) {
 		t.Errorf("not read, it answers %v", err)
 	}
 }

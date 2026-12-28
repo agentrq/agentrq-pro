@@ -4,8 +4,8 @@
 
 // The sign-in add-on's part of the web app: its settings on the admin pages,
 // the person's organization and its people on their Settings page, after their
-// profile, the accounts its profile menu lists, and the page behind an
-// invitation.
+// profile, the accounts its profile menu lists, the page behind an invitation,
+// and the one for somebody in no organization.
 // The login page draws its buttons itself, from the providers the server says
 // it signs people in with.
 import { adminConfig } from './adminConfig'
@@ -29,6 +29,8 @@ export default {
   name: 'authn',
   adminConfig,
   accounts,
-  pages: [{ path: '/organization-invitation', name: 'authn-invitation', component: () => import('./components/InvitationPage.vue'), meta: { public: true } }],
+  pages: [{ path: '/organization-invitation', name: 'authn-invitation', component: () => import('./components/InvitationPage.vue'), meta: { public: true } },
+    // Where the app sends somebody who is in no organization.
+    { path: '/no-organization', name: 'authn-no-organization', component: () => import('./components/NoOrganizationPage.vue'), meta: { public: true } }],
   accountSettingsTabs: [{ id: 'organization', label: 'Organization', icon: ORGANIZATION_ICON, after: 'profile', component: OrganizationPanel }],
 }

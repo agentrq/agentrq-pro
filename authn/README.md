@@ -164,6 +164,8 @@ Everyone has one organization, named **Personal**, and is its admin. The **Organ
 
 A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
 
+While anyone else is in an account's organization, its agents have no more than a member's rights, whoever started them, as anyone in it can give an agent a task. What only the account's own person may do, such as [a machine's enrolment code](https://github.com/agentrq/agentrq/blob/main/docs/DAEMON.md) or a [webhook](../webhook/README.md), is refused to an agent with a sentence that says so, and that person does it in the app. Once they are alone again, their agents do it as before. An enrolment code made before the second person joined still works until it runs out.
+
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
 
@@ -186,6 +188,8 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
 The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
+
+Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
 
 | Route, under `/api/v1/organization` | |
 |---|---|

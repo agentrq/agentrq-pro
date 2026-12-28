@@ -106,6 +106,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
+			Shared:       orgs.Shared,
 			StartsIn:     orgs.StartsIn,
 			NoAccount:    handler.NoAccount(orgs),
 			LoginPage:    handler.LoginPage(ctrl),

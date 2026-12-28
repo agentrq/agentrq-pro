@@ -13,6 +13,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
 
@@ -52,7 +53,7 @@ type (
 	UpdateParams struct {
 		WorkspaceID string    `json:"workspaceId" jsonschema:"The workspace the webhook is on"`
 		WebhookID   string    `json:"webhookId" jsonschema:"The webhook's id, from list"`
-		URL         *string   `json:"url,omitempty" jsonschema:"A new endpoint"`
+		URL         *string   `json:"url,omitempty" jsonschema:"A new endpoint, whole; leave it out to keep the one there is"`
 		Description *string   `json:"description,omitempty" jsonschema:"A new description"`
 		Events      *[]string `json:"events,omitempty" jsonschema:"The events it is sent instead, at least one: types from eventTypes, \"task.*\" or \"*\""`
 		Enabled     *bool     `json:"enabled,omitempty" jsonschema:"true turns it on again, also after the server turned it off for failing; false turns it off"`
@@ -69,7 +70,7 @@ type (
 const Description = "Where a workspace's events are sent: its webhooks, each an endpoint that is sent the events it picks, signed as Standard Webhooks signs them, as on the workspace's Webhooks tab. " +
 	"Two inputs: action, one of the enum, and payload, an object with that action's fields; leave payload out when the action takes none. " +
 	"Run action help for every action, or help with payload {\"topic\": \"<action>\"} for one action's fields and an example. " +
-	"eventTypes: the events a webhook may be sent. list (workspaceId): its webhooks. get (workspaceId, webhookId). " +
+	"eventTypes: the events a webhook may be sent. list (workspaceId): its webhooks. get (workspaceId, webhookId). A url shows only the end of its host, as https://….example.com/…; never send that back. " +
 	"create (workspaceId, url, events, and optional description, enabled): events are types from eventTypes, \"task.*\" for a kind or \"*\" for all. " +
 	"The endpoint is checked first: it must answer a webhook.verification event 2xx with its data.challenge, as the body or as {\"challenge\": \"...\"}, or nothing is saved. " +
 	"create answers the signing secret this once, never shown again here. " +
@@ -93,21 +94,21 @@ func Tool(w Webhooks) addon.Tool {
 		Actions: []addon.ToolAction{
 			reads(action(addon.NewToolAction("eventTypes", "The events a webhook may be sent.", t.eventTypes), "", "")),
 			reads(action(addon.NewToolAction("list", "A workspace's webhooks, with how their last delivery went.", t.list),
-				"Secrets are never listed.", `{"workspaceId": "0mHaPeQ8ToS"}`)),
+				"Secrets are never listed, and a url shows only the end of its host: the rest can be a credential. A person sees it on the Webhooks tab.", `{"workspaceId": "0mHaPeQ8ToS"}`)),
 			reads(action(addon.NewToolAction("get", "One webhook.", t.get),
 				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
-			action(addon.NewToolAction("create", "Register a webhook: the workspace's events are sent to its url.", t.create),
+			own(action(addon.NewToolAction("create", "Register a webhook: the workspace's events are sent to its url.", t.create),
 				"The endpoint is checked first: sent a webhook.verification event, it must answer 2xx with the event's data.challenge, as the body or as {\"challenge\": \"...\"}, within 10 seconds, or nothing is saved. "+
 					"The answer carries the signing secret, this once: give it to whoever runs the endpoint, which verifies each delivery with it. A person can reveal or rotate it on the Webhooks tab.",
-				`{"workspaceId": "0mHaPeQ8ToS", "url": "https://hooks.example.com/agentrq", "events": ["task.created", "task.completed"]}`),
-			action(addon.NewToolAction("update", "Change a webhook: only the fields sent change.", t.update),
+				`{"workspaceId": "0mHaPeQ8ToS", "url": "https://hooks.example.com/agentrq", "events": ["task.created", "task.completed"]}`)),
+			own(action(addon.NewToolAction("update", "Change a webhook: only the fields sent change.", t.update),
 				"enabled true turns one on again that the server turned off for failing. Turning one on, or a new url while on, checks the endpoint as create does.",
-				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "enabled": true}`),
-			action(addon.NewToolAction("delete", "Delete a webhook. Its deliveries go with it.", t.delete),
-				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`),
-			action(addon.NewToolAction("test", "Send a webhook a test event now, and answer its delivery.", t.test),
+				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "enabled": true}`)),
+			own(action(addon.NewToolAction("delete", "Delete a webhook. Its deliveries go with it.", t.delete),
+				"", `{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
+			own(action(addon.NewToolAction("test", "Send a webhook a test event now, and answer its delivery.", t.test),
 				"Read deliveries after a moment for the status the endpoint answered.",
-				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`),
+				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw"}`)),
 			reads(action(addon.NewToolAction("deliveries", "The events sent to a webhook, newest first, and the status each answered.", t.deliveries),
 				"A status of 0 is not sent yet, and -1 had no answer. Send the last id as before for the next page.",
 				`{"workspaceId": "0mHaPeQ8ToS", "webhookId": "0nDf2x8KqLw", "limit": 10}`)),
@@ -124,6 +125,14 @@ func action(a addon.ToolAction, details, example string) addon.ToolAction {
 
 func reads(a addon.ToolAction) addon.ToolAction {
 	a.Reads = true
+	return a
+}
+
+// own marks an action that says where a workspace's events go: an endpoint
+// goes on being sent them once whoever set it has gone.
+func own(a addon.ToolAction) addon.ToolAction {
+	a.OwnAccountOnly = true
+	a.Details = strings.TrimSpace(a.Details + " Refused while several people work in the account: its own person does it on the Webhooks tab.")
 	return a
 }
 
@@ -158,7 +167,7 @@ func (t tools) list(ctx context.Context, call addon.ToolCall, p ListParams) (str
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntitiesToHTTPResponse(hooks, false)), nil
+	return string(mapper.FromWebhookEntitiesToToolResponse(hooks)), nil
 }
 
 func (t tools) get(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {
@@ -170,10 +179,14 @@ func (t tools) get(ctx context.Context, call addon.ToolCall, p OneParams) (strin
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, true)), nil
 }
 
 func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, err := id("workspaceId", p.WorkspaceID)
 	if err != nil {
 		return "", err
@@ -182,10 +195,14 @@ func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) 
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, true)), nil
 }
 
 func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err
@@ -195,10 +212,14 @@ func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) 
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, true)), nil
 }
 
 func (t tools) delete(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err
@@ -210,6 +231,10 @@ func (t tools) delete(ctx context.Context, call addon.ToolCall, p OneParams) (st
 }
 
 func (t tools) test(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err

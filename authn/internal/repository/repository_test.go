@@ -310,6 +310,19 @@ func TestWhereAPersonWorks(t *testing.T) {
 		may(8, 5, false) // no such account
 		may(5, 7, false)
 		may(8, 3, false) // a membership's own id is no account
+		shared := func(account int64, want bool) {
+			t.Helper()
+			for _, on := range []*store{s, other} {
+				if got, err := on.HasOthers(ctx, account); got != want || err != nil {
+					t.Errorf("others in %d's: %v, %v", account, got, err)
+				}
+			}
+		}
+		shared(7, true)
+		shared(9, true)
+		shared(8, false) // 8 works on others, nobody on theirs
+		shared(5, false) // no organization
+		shared(3, false) // a membership's own id is no account
 		joined, err := s.ListJoined(ctx, 8)
 		want := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 9, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Acme", Role: model.RoleMember}}
 		if err != nil || !slices.Equal(joined, want) {
@@ -321,9 +334,13 @@ func TestWhereAPersonWorks(t *testing.T) {
 		s.must(s.db.Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
 		may(8, 7, false)
 		may(8, 9, true)
+		shared(7, false)
 		s.fail("query", 1)
 		s.fail("row", 1)
 		if got, err := s.HasMember(ctx, 8, 9); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		if got, err := s.HasOthers(ctx, 9); got || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
 		}
 		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {

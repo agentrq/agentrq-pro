@@ -16,7 +16,14 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **Only somebody working in their own account changes a webhook** (the
   person is the account): an endpoint or a signing secret would stay theirs
   after they stop working in another's. Others read, and the list says
-  `readOnly`. The supervisor's tool cannot tell who asked it.
+  `readOnly`, and get a URL as `https://….example.com/…` (`shortURL`): what is
+  before and after can be a credential.
+- **The supervisor's tool shortens every URL**, and a failed check's error names
+  no more of the host: somebody working on the account can give its supervisor's
+  agent a task, and that agent asks as the account. A shortened URL sent back is
+  refused, or it would replace the real one. For the same reason a change
+  action of it says `OwnAccountOnly`, and a member's own agent
+  (`ToolCall.MemberID`) changes none, as on the routes.
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
