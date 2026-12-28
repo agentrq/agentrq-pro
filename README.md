@@ -102,6 +102,21 @@ and its frontend dependencies if missing), then runs the server on :3000 and
 the frontend dev server on :5173, as `make dev` in AgentRQ does. `make stop`
 stops them.
 
+### A new route
+
+Every route needs a case in `internal/peopleproof/routes_test.go`, or "Test and
+build" fails on the pull request that adds it. The case says whom the route is
+about: the account worked on (`ids("workspace task")`, `with(…)` for ids named
+in the body, `list` for one that names nothing), the signed-in person (`own`),
+the operator (`operator`) or nobody (`nobody`); `.not(why)` is one a member is
+refused. Something served beside the REST router gets its case in
+`outside_test.go`. The check alone:
+
+```sh
+sh scripts/link.sh
+go test -tags agentrq_qa -count=1 -run 'TestEveryRouteHasACase|TestEveryRegistration|TestEveryNamedTest' ./internal/peopleproof
+```
+
 ### License keys
 
 A commercial license is a key: a JWT signed with the add-ons' Ed25519
