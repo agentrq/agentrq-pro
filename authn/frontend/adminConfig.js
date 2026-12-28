@@ -27,7 +27,7 @@ export const adminConfig = {
     'authn.oauth2Providers.userInfoUrl': { url: true, help: "The provider's userinfo endpoint.", more: 'It must return email and email_verified. HTTPS, or HTTP on localhost.' },
     'authn.oauth2Providers.scopes': 'Comma separated, such as openid, email, profile.',
     'authn.oauth2Providers.iconUrl': { help: 'The icon on the button. With none, a key.', more: 'An uploaded image is cropped square and resized to 40×40. It is kept in S3 when that has an endpoint and bucket, in the storage directory otherwise.' },
-    'authn.invitePeople': { help: 'Lets the admins of an organization invite others to work in it.', more: 'Off, nobody is invited and nobody joins. Who is in already stays, and can be removed.' },
+    'authn.invitePeople': { help: 'Lets the admins of an organization invite others to work in it.', more: 'They join only if they say yes. Off, nobody is invited and nobody joins. Who is in already stays, and can be removed.' },
   },
   lists: {
     'authn.oauth2Providers': {

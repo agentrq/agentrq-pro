@@ -107,8 +107,59 @@ func (m *memory) ListInvitations(_ context.Context, organizationID int64) ([]mod
 	return m.invited(func(i model.Invitation) bool { return i.OrganizationID == organizationID }), m.call("ListInvitations")
 }
 
-func (m *memory) ListInvitationsTo(_ context.Context, email string) ([]model.Invitation, error) {
-	return m.invited(func(i model.Invitation) bool { return i.Email == email }), m.call("ListInvitationsTo")
+// offers are the open ones is keeps, whose organization there is.
+func (m *memory) offers(is func(model.Invitation) bool) (found []model.Offer) {
+	for _, i := range m.invited(is) {
+		if o, there := m.organizations[i.OrganizationID]; there && i.ExpiresAt.After(time.Now()) {
+			found = append(found, model.Offer{Invitation: i, AccountID: i.OrganizationID - 1000, Name: o.Name})
+		}
+	}
+	return found
+}
+
+func (m *memory) ListOffersTo(_ context.Context, email string) ([]model.Offer, error) {
+	return m.offers(func(i model.Invitation) bool { return i.Email == email }), m.call("ListOffersTo")
+}
+
+func (m *memory) GetOffer(_ context.Context, hash string) (model.Offer, error) {
+	if err := m.call("GetOffer"); err != nil {
+		return model.Offer{}, err
+	}
+	if o := m.offers(func(i model.Invitation) bool { return i.TokenHash == hash }); len(o) > 0 {
+		return o[0], nil
+	}
+	return model.Offer{}, repository.ErrNotFound
+}
+
+func (m *memory) SaveToken(_ context.Context, id int64, hash string, expiresAt time.Time) (bool, error) {
+	if err := m.call("SaveToken"); err != nil {
+		return false, err
+	}
+	i, there := m.invitations[id]
+	if !there {
+		return false, nil
+	}
+	i.TokenHash, i.ExpiresAt = hash, expiresAt
+	m.invitations[id] = i
+	return true, nil
+}
+
+func (m *memory) SaveAsked(_ context.Context, email string, when time.Time) error {
+	if err := m.call("SaveAsked"); err != nil {
+		return err
+	}
+	for id, i := range m.invitations {
+		if i.Email == email {
+			i.AskedAt = &when
+			m.invitations[id] = i
+		}
+	}
+	return nil
+}
+
+func (m *memory) CountSend(context.Context, int64, time.Time) (int64, error) {
+	m.sends++
+	return m.sends, m.call("CountSend")
 }
 
 func (m *memory) ListInvitedEmails(context.Context) (emails []string, err error) {
@@ -183,6 +234,9 @@ type town struct {
 	params  MembersParams
 	counted []string
 	license addon.Seats
+	// mailed are the emails sent, unless mail is what sending fails with.
+	mailed []string
+	mail   error
 }
 
 func newTown() *town {
@@ -195,7 +249,11 @@ func newTown() *town {
 	emails := map[string]int64{"ada@example.com": ada, "bob@example.com": bob, "cy@example.com": cy, "di@example.com": di}
 	next := int64(500)
 	w.params = MembersParams{
-		Repository: w.memory, Inviting: true,
+		Repository: w.memory, Inviting: true, Origin: "https://app",
+		Mail: func(_ context.Context, to, subject, body string) error {
+			w.mailed = append(w.mailed, to+"\n"+subject+"\n"+body)
+			return w.mail
+		},
 		Organizations: NewOrganizations(OrganizationsParams{Repository: w.memory, People: w}),
 		People:        w,
 		NextID:        func() int64 { next++; return next },
@@ -246,7 +304,8 @@ func TestInvite(t *testing.T) {
 	w := newTown()
 	for _, by := range []int64{ada, bob} {
 		email := fmt.Sprint("New", by, "@example.com")
-		inv, err := w.Invite(ctx, on(by), " "+email, entity.RoleAdmin)
+		sent, err := w.Invite(ctx, on(by), " "+email, entity.RoleAdmin)
+		inv := sent.Invitation
 		if want := w.invitations[inv.ID]; err != nil || want.Email != strings.ToLower(email) || want.Role != model.RoleAdmin || want.OrganizationID != 1007 || want.CreatedAt.IsZero() || want.ExpiresAt.Sub(want.CreatedAt) != 7*24*time.Hour || want.InvitedBy != by || inv.Email != want.Email {
 			t.Errorf("%+v, %v, stored %+v", inv, err, want)
 		}
@@ -381,10 +440,12 @@ func TestTheLicensesSeats(t *testing.T) {
 func TestInvitationsAreListed(t *testing.T) {
 	w := newTown()
 	w.seats = 9
-	inv, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember)
+	sent, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember)
 	if err != nil {
 		t.Fatal(err)
 	}
+	inv := sent.Invitation
+	inv.TokenHash = "" // which nobody reads
 	got, err := w.Invitations(ctx, on(bob))
 	if err != nil || !got.On || got.People != 4 || got.Seats != 9 || !slices.Equal(got.Open, []entity.Invitation{inv}) {
 		t.Errorf("%+v, %v", got, err)
@@ -403,10 +464,11 @@ func TestInvitationsAreListed(t *testing.T) {
 func TestTakeBack(t *testing.T) {
 	log := logged(t)
 	w := newTown()
-	inv, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember)
+	sent, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember)
 	if err != nil {
 		t.Fatal(err)
 	}
+	inv := sent.Invitation
 	for by, want := range map[int64]error{cy: ErrNotAdmin, di: ErrNotAdmin} {
 		if err := w.TakeBack(ctx, on(by), inv.ID); !errors.Is(err, want) {
 			t.Errorf("by %d: %v", by, err)
@@ -536,55 +598,6 @@ func TestRemove(t *testing.T) {
 	}
 }
 
-func TestJoin(t *testing.T) {
-	log := logged(t)
-	w := newTown()
-	invite := func(id, organization int64, email string) {
-		w.invitations[id] = model.Invitation{ID: id, OrganizationID: organization, Email: email, Role: model.RoleMember}
-	}
-	invite(1, 1000+ada, "di@example.com")
-	invite(2, 1000+cy, "di@example.com")
-	invite(3, 9999, "di@example.com") // its organization is gone
-	invite(4, 1000+ada, "e@example.com")
-	invite(5, 1000+ada, "root@example.com")
-	if err := w.Join(ctx, di, " Di@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	if w.role(di) != "member" || !slices.Equal(slices.Sorted(maps.Keys(w.invitations)), []int64{4, 5}) || len(w.memory.members) != 8 {
-		t.Errorf("%s, %v, %v", w.role(di), w.invitations, w.memory.members)
-	}
-	if own := w.memory.members[di]; own.OrganizationID != 1000+di || own.Role != model.RoleAdmin {
-		t.Errorf("their own is now %+v", own)
-	}
-	if !slices.Equal(w.counted, []string{"organization_invitation_accept 10", "organization_invitation_accept 10"}) ||
-		strings.Count(log.String(), `"action":"organization.invitation.accept"`) != 2 || !strings.Contains(log.String(), `"user_id":"0000000000A"`) {
-		t.Errorf("counted %v, logged %s", w.counted, log)
-	}
-	// Somebody who is in already uses the invitation up, and keeps their role.
-	invite(6, 1000+ada, "bob@example.com")
-	if err := w.Join(ctx, bob, "bob@example.com"); err != nil || w.role(bob) != "admin" || len(w.invitations) != 2 || len(w.counted) != 2 {
-		t.Errorf("%v, %s", err, w.role(bob))
-	}
-	if err := w.Join(ctx, addon.RootAccountID, "root@example.com"); err != nil || len(w.invitations) != 2 {
-		t.Errorf("root: %v", err)
-	}
-	// One deleted meanwhile takes no place.
-	if err := w.Join(ctx, 99, "e@example.com"); !errors.Is(err, ErrNoAccount) || len(w.invitations) != 2 || w.role(99) != "" {
-		t.Errorf("no account: %v", err)
-	}
-	for _, step := range []string{"ListInvitationsTo", "HoldOrganization", "DeleteInvitation", "CreateMember", "CountAccounts"} {
-		w.fail = map[string]error{step: errDown}
-		if err := w.Join(ctx, di, "e@example.com"); !errors.Is(err, errDown) || len(w.invitations) != 2 || len(w.counted) != 2 {
-			t.Errorf("%s: %v", step, err)
-		}
-	}
-	w.fail = nil
-	w.params.Inviting = false
-	if err := NewMembers(w.params).Join(ctx, di, "e@example.com"); err != nil || len(w.invitations) != 2 {
-		t.Errorf("off: %v", err)
-	}
-}
-
 // An invitation taken back between being read and being used lets nobody in.
 func TestJoinTakenBackMeanwhile(t *testing.T) {
 	w := newTown()
@@ -605,36 +618,6 @@ func TestReservedEmails(t *testing.T) {
 	w.params.Inviting = false // nobody can join, so nothing is kept for them
 	if got, err := NewMembers(w.params).ReservedEmails(ctx, time.Now()); err != nil || got != nil {
 		t.Errorf("off: %v, %v", got, err)
-	}
-}
-
-// arrivals stands in for the Organizations that lists.
-type arrivals struct {
-	Organizations
-	listed []int64
-}
-
-func (a *arrivals) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
-	a.listed = append(a.listed, personID)
-	return []entity.Workplace{{AccountID: personID}}, nil
-}
-
-// Who is signed in for long joins as their accounts are listed.
-func TestWorkplacesJoin(t *testing.T) {
-	w := newTown()
-	a := &arrivals{}
-	w.params.Organizations = a
-	m := NewMembers(w.params)
-	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "di@example.com", Role: model.RoleMember}
-	for _, step := range []string{"People", "ListInvitationsTo"} {
-		w.fail = map[string]error{step: errDown}
-		if got, err := m.Workplaces(ctx, di); !errors.Is(err, errDown) || got != nil {
-			t.Errorf("%s: %v, %v", step, got, err)
-		}
-	}
-	w.fail = nil
-	if got, err := m.Workplaces(ctx, di); err != nil || len(got) != 1 || w.role(di) != "member" || !slices.Equal(a.listed, []int64{di}) {
-		t.Errorf("%v, %v, %s", got, err, w.role(di))
 	}
 }
 
