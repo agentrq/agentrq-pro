@@ -84,7 +84,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms}
+	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms, Reminds: c.MailOn()}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -194,7 +194,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	if !o.AgreesToRenew || o.Terms != c.Terms || o.Refunds != entity.ToldWith(c.Terms) {
+	if !o.AgreesToRenew || o.Terms != c.Terms || o.Refunds != entity.ToldWith(c.Terms) || o.Renewal != entity.Renewal(o.Period) {
 		return "", entity.ErrNotAgreed
 	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})
