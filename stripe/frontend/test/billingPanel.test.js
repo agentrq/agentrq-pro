@@ -93,6 +93,15 @@ describe('the Billing tab', () => {
     expect(text('waiting-invitations')[0]).toMatch(/to join organizations\.\s*Org 1.*Org 2/s)
     expect(one('billing-failed')).toBeDefined()
   })
+  it('draws the invitation with the page, not after it', async () => {
+    let tell
+    fetchMyInvitations.mockReturnValue(new Promise((resolve) => { tell = resolve }))
+    await open()
+    expect([one('waiting-invitations'), one('billing-take')]).toEqual([undefined, undefined])
+    tell([{ id: 'i1', organizationName: 'Engine Works', invitedByName: 'Ada', role: 'member', expiresAt: at }])
+    await settled()
+    expect([!!one('waiting-invitations'), !!one('billing-take')]).toEqual([true, true])
+  })
   it('says nothing of invitations where there are none to read', async () => {
     await open()
     expect(one('waiting-invitations')).toBeUndefined()

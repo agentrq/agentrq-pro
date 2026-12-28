@@ -9,7 +9,7 @@
      on Stripe's own pages, which lead back here with ?checkout=. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-    <WaitingInvitations />
+    <WaitingInvitations :invitations="invitations" />
 
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
@@ -98,6 +98,7 @@ import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/for
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
 import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
+import { fetchMyInvitations } from '../../../authn/frontend/api'
 import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
 import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
@@ -115,6 +116,8 @@ const emit = defineEmits(['shown'])
 // Shallow, so that it is the very answer that show compares with.
 const billing = shallowRef(null)
 const loading = ref(true)
+// Those waiting for this person's answer: none where they cannot be read.
+const invitations = ref([])
 const failed = ref(null)
 // What Stripe says of the next payment, null until then.
 const payment = shallowRef(null)
@@ -244,6 +247,9 @@ async function start() {
   } catch (e) {
     failed.value = e
   }
+  // Once the server has answered, and before the page is drawn: a box that came
+  // later would push the plans down under the pointer.
+  invitations.value = await fetchMyInvitations().catch(() => [])
   loading.value = false
   if (!billing.value) return
   const elsewhere = account && account !== billing.value.accountId
