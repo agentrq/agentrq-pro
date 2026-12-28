@@ -85,6 +85,7 @@ afterEach(() => {
   page?.remove()
   replaced.mockRestore()
   sessionStorage.clear()
+  localStorage.clear()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   forgetUser()
@@ -271,6 +272,27 @@ describe('signed in with the invited address', () => {
     expect(goToAccount).not.toHaveBeenCalled()
   })
 
+  it('has a way on for who is invited with another address, and where the read fails', async () => {
+    await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    await press('Go to AgentRQ')
+    expect(assign).toHaveBeenCalledWith('/')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    const state = server({ user: BOB })
+    state.refuse['POST /organization-invitations/open'] = [500, { message: 'internal server error' }]
+    vi.stubGlobal('fetch', state.fetch)
+    page = document.createElement('div')
+    document.body.append(page)
+    app = createApp(InvitationPage)
+    app.mount(page)
+    await settled()
+    assign.mockClear()
+    await press('Go to AgentRQ')
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
   it('says the invitation is gone when it was answered meanwhile', async () => {
     const state = await open(undefined, { user: BOB })
     state.refuse['POST /organization-invitations/30/accept'] = [404, { message: 'no such invitation' }]
@@ -294,6 +316,28 @@ describe('signed in with another address', () => {
     expect(state.calls).toContain('POST /auth/logout')
     expect(reload).toHaveBeenCalled()
     expect(sessionStorage.getItem(KEY)).toBe(TOKEN)
+  })
+
+  it('asks first when unsent messages would be deleted, and deletes them', async () => {
+    localStorage.setItem('agentrq:queued:w1:t1', JSON.stringify([{ id: 'a', text: 'hi' }]))
+    const state = await open(undefined, { user: EVE, matches: false })
+    await press('Sign in with another account')
+    expect(state.calls).not.toContain('POST /auth/logout')
+    const dialog = () => document.body.querySelector('[role="dialog"]')
+    expect(dialog().textContent).toContain('1 message not sent yet will be deleted.')
+    expect(said(document.activeElement)).toBe('Cancel')
+    ;[...dialog().querySelectorAll('button')].find((b) => said(b) === 'Cancel').click()
+    await settled()
+    expect(dialog()).toBeNull()
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).not.toBeNull()
+
+    await press('Sign in with another account')
+    ;[...dialog().querySelectorAll('button')].find((b) => said(b) === 'Sign out').click()
+    await settled()
+    expect(state.calls).toContain('POST /auth/logout')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).toBeNull()
+    expect(sessionStorage.getItem(KEY)).toBe(TOKEN)
+    expect(reload).toHaveBeenCalled()
   })
 
   it.each([
@@ -368,6 +412,14 @@ describe('asked once after signing in', () => {
     expect(assign).toHaveBeenCalledWith('http://localhost/workspaces?a=1')
   })
 
+  it('says the invitation is gone when the only one went meanwhile', async () => {
+    const state = await open(address, { user: BOB })
+    state.refuse['POST /organization-invitations/30/accept'] = [404, { message: 'no such invitation' }]
+    state.mine = []
+    await press('Join')
+    expect(title()).toBe('This invitation is no longer valid')
+  })
+
   it('says why one could not be answered, and reads the list again', async () => {
     const state = await open(address, { user: BOB, mine: two })
     state.refuse['POST /organization-invitations/30/accept'] = [404, { message: 'no such invitation' }]
@@ -396,6 +448,12 @@ describe('after the provider', () => {
     expect(sessionStorage.getItem(KEY)).toBeNull()
     expect(state.calls).toEqual([])
   })
+
+  it.each(['/organization-invitation?joined=7', '/organization-invitation?joined=7#made-up'])(
+    'switches nobody who did not come from a link of this tab (%s)', async (address) => {
+      await open(address, { user: BOB, mine: [] })
+      expect(goToAccount).not.toHaveBeenCalled()
+    })
 })
 
 describe('a browser that keeps nothing', () => {

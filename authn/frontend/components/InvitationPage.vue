@@ -14,7 +14,10 @@
 
       <template v-else-if="view === 'error'">
         <h1 :class="TITLE">The invitation could not be loaded</h1>
-        <button type="button" :class="SECONDARY_BUTTON" @click="load">Try again</button>
+        <div class="flex gap-2">
+          <button type="button" :class="SECONDARY_BUTTON" @click="load">Try again</button>
+          <button v-if="user" type="button" :class="SECONDARY_BUTTON" @click="goOn">Go to AgentRQ</button>
+        </div>
       </template>
 
       <template v-else-if="view === 'gone'">
@@ -61,7 +64,10 @@
 
         <template v-else-if="view === 'mismatch'">
           <p :class="TEXT">This invitation is for <span class="font-semibold break-all">{{ invitation.email }}</span>, and you are signed in as <span class="font-semibold break-all">{{ user.email }}</span>.</p>
-          <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="signOut">Sign in with another account</button>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="askSignOut">Sign in with another account</button>
+            <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="goOn">Go to AgentRQ</button>
+          </div>
         </template>
 
         <template v-else>
@@ -75,13 +81,18 @@
         <p v-if="problem" data-test="invitation-problem" role="alert" :class="ERROR">{{ problem }}</p>
       </template>
     </div>
+    <DeleteModal ref="modal" :show="unsent > 0" title="Sign out?" :message="`${unsent} ${unsent === 1 ? 'message' : 'messages'} not sent yet will be deleted.`"
+                 confirm-label="Sign out" @close="unsent = 0" @confirm="signOut" />
   </main>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
+import { countUnsent, forgetPerson } from '../../../agentrq/frontend/src/composables/useForgetPerson'
+import { cacheUser } from '../../../agentrq/frontend/src/composables/useLocalCache'
 import { usePushNotifications } from '../../../agentrq/frontend/src/composables/usePushNotifications'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
@@ -202,6 +213,7 @@ async function refusedOne(err) {
   }
   problem.value = err.message
   mine.value = await fetchMyInvitations().catch(() => mine.value)
+  if (!mine.value.length) gone()
 }
 
 const join = (i) => answer(async () => {
@@ -238,13 +250,28 @@ const signIn = (p) => answer(async () => {
 
 const { unsubscribe } = usePushNotifications()
 
+// Signing out deletes what is not sent yet, so it asks first when there is any.
+const unsent = ref(0)
+const modal = useTemplateRef('modal')
+async function askSignOut() {
+  unsent.value = countUnsent()
+  if (!unsent.value) return signOut()
+  await nextTick()
+  modal.value.focus()
+}
+
 async function signOut() {
+  unsent.value = 0
   busy.value = true
   problem.value = ''
   // Before the session goes: taking it off the server needs it.
   await unsubscribe()
   const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } }).catch(() => null)
-  if (res?.ok) return window.location.reload()
+  if (res?.ok) {
+    // As the app's own sign-out does: nothing of theirs stays in this browser.
+    await forgetPerson({ signedOut: true, userId: cacheUser(user.value) })
+    return window.location.reload()
+  }
   problem.value = 'You are still signed in. Try again.'
   busy.value = false
 }
@@ -256,8 +283,10 @@ onUnmounted(() => window.removeEventListener('hashchange', another))
 
 onMounted(async () => {
   window.addEventListener('hashchange', another)
+  // Switched to only for who went to the provider from a link in this tab:
+  // anybody can write such an address.
   const joined = query.get('joined')
-  if (!joined) return load()
+  if (!joined || fragment || !token) return load()
   forget()
   await goToAccount(joined)
 })

@@ -253,6 +253,20 @@ describe('open invitations', () => {
     expect(text('invite-link-text')[0]).toContain('Share this link with ada@example.com')
   })
 
+  it('takes the link to share away with the invitation it was for', async () => {
+    await open({ link: 'https://example.com/organization-invitation#abc' })
+    await invite('ada@example.com')
+    await click(one('invitation-take-back'))
+    expect(one('invite-link')).toBeUndefined()
+  })
+
+  it('keeps the link while another invitation is taken back', async () => {
+    await open({ invitations, link: 'https://example.com/organization-invitation#abc' })
+    await invite('di@example.com')
+    await click(all('invitation-take-back')[0])
+    expect(one('invite-link')).toBeDefined()
+  })
+
   it('takes one back, which frees its place', async () => {
     const state = await open({ invitations, seats: 4 })
     await click(one('invitation-take-back'))
@@ -352,6 +366,8 @@ describe('removing and leaving', () => {
     await click(dialogButton('Leave'))
     expect(state.calls).toContain('DELETE /organization/members/9')
     expect(assign).toHaveBeenCalled()
+    // What was left is not read again: that would only be refused.
+    expect(state.calls.filter((c) => c === 'GET /organization')).toHaveLength(1)
   })
 
   it('stays, and says why, when leaving is refused', async () => {

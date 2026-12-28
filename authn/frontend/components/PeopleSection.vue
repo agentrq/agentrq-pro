@@ -144,8 +144,9 @@ const link = ref(null)
 const { notifySuccess } = useToasts()
 
 // One change at a time, then the page reads what there is now, also after a
-// refusal: somebody else may have changed it.
-async function change(call, failed = (err) => { problem.value = err.message }) {
+// refusal: somebody else may have changed it. Not after having left: what was
+// left would only refuse.
+async function change(call, { failed = (err) => { problem.value = err.message }, leaves = false } = {}) {
   busy.value = true
   problem.value = ''
   let done = true
@@ -155,7 +156,7 @@ async function change(call, failed = (err) => { problem.value = err.message }) {
     done = false
     failed(err)
   }
-  await props.refresh().catch(() => { problem.value = 'The page could not be refreshed. Reload it to see the latest.' })
+  if (!done || !leaves) await props.refresh().catch(() => { problem.value = 'The page could not be refreshed. Reload it to see the latest.' })
   busy.value = false
   return done
 }
@@ -172,12 +173,16 @@ function sent(to, answer, said) {
 async function invite() {
   refused.value = ''
   const to = email.value.trim()
-  const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), (err) => { refused.value = err.message })
+  const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), { failed: (err) => { refused.value = err.message } })
   if (done) email.value = ''
 }
 
 const sendAgain = (i) => change(async () => sent(i.email, await sendInvitationAgain(i.id), `Sent again to ${i.email}`))
-const takeBack = (i) => change(() => takeBackInvitation(i.id))
+const takeBack = (i) => change(async () => {
+  await takeBackInvitation(i.id)
+  // Its link is of no use now.
+  if (link.value?.email === i.email) link.value = null
+})
 
 // What is asked before it is done: `{ kind, member }`.
 const asking = ref(null)
@@ -211,7 +216,7 @@ async function confirmed() {
   const { kind, member } = asking.value
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId)) && kind === 'leave') return goToAccount('')
+  else if (await change(() => removeMember(member.userId), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 
