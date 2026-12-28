@@ -265,7 +265,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			member := monoflake.IDFromBase62(b.me().ID).Int64()
 			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
-			s.want(member, member, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
+			s.want(member, member, http.MethodGet, "/organization", "", http.StatusForbidden, "no_account")
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":0,"invitations":[]`)
 
 			// Who may not change anything, on every route.
@@ -304,11 +304,16 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			b.signIn("google", "") // which does not bring them back
 			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
-			if status, _ := s.Call(member, http.MethodGet, "/workspaces", ""); status != http.StatusOK {
-				t.Errorf("the removed, on their own account: %d", status)
-			}
+			s.want(member, member, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
 			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
+			// Each time the tokens of the founder's agents made before it end,
+			// by a number the server keeps.
+			var raised []int64
+			must(t, s.DB().Table("agent_token_numbers").Where("user_id = ?", founder).Pluck("number", &raised).Error)
+			if !slices.Equal(raised, []int64{2}) {
+				t.Errorf("the agents' tokens ended %v times, want for each of the two", raised)
+			}
 
 			// The names another add-on keeps open are those of routes there are.
 			for _, name := range RemovalRoutes() {
@@ -586,7 +591,7 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 	}
 	var kept []string
 	must(t, s.DB().Raw("SELECT email FROM addon_authn_invitations WHERE NOT unreserved").Scan(&kept).Error)
-	if !slices.Equal(kept, []string{"bob@example.com"}) {
+	if len(kept) != 0 { // Bob needs none, and one kept would tell by the time the next takes
 		t.Errorf("a place is kept for %q", kept)
 	}
 	for i := range 4 {
@@ -690,17 +695,37 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 				t.Errorf("Leo ends at %s", end)
 			}
 			leo := id(b)
-			s.want(leo, leo, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
+			s.want(leo, leo, http.MethodGet, "/organization", "", http.StatusForbidden, "no_account")
 			s.want(leo, leo, http.MethodPost, invitedPath+"/later", "", http.StatusNoContent, "")
 			s.want(leo, leo, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
 
+			// Nora leaves the page on her phone, where only the answers are open,
+			// and says yes on another device: the phone goes there too.
+			invitation, _ := s.invite(founder, founder, "nora@example.com", "member")
+			phone := as(s, "Nora")
+			phone.signIn("google", "")
+			nora := id(phone)
+			if _, user, _ := phone.open(s.at + authPath + "user"); !strings.Contains(user, `"noAccount":{"pages":["/no-organization","/organization-invitation"]}`) {
+				t.Errorf("Nora is told %s", user)
+			}
+			for _, path := range []string{"/workspaces", "/organization", "/organization/invitations"} {
+				s.want(nora, nora, http.MethodGet, path, "", http.StatusForbidden, "no_account")
+			}
+			s.want(nora, nora, http.MethodGet, invitedPath, "", http.StatusOK, invitation)
+			s.want(nora, nora, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, b62(founder))
+			s.want(nora, nora, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
+			phone.signIn("google", "")
+			if got := at(phone); got != "Fays of Fays" {
+				t.Errorf("on her phone Nora is in %q", got)
+			}
+
 			// Somebody who left the page has their own once the invitation is
 			// gone, at the next request.
-			invitation, _ := s.invite(founder, founder, "max@example.com", "member")
+			invitation, _ = s.invite(founder, founder, "max@example.com", "member")
 			b = as(s, "Max")
 			b.signIn("google", "")
 			max := id(b)
-			s.want(max, max, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
+			s.want(max, max, http.MethodGet, "/organization", "", http.StatusForbidden, "no_account")
 			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+invitation, "", http.StatusNoContent, "")
 			s.want(max, max, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
 			if got := at(b); got != "Personal of Personal" {
@@ -772,8 +797,8 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 			}
 			var guests int64
 			must(t, s.DB().Raw("SELECT COUNT(*) FROM addon_authn_guests").Scan(&guests).Error)
-			if guests != 0 {
-				t.Errorf("%d guests are left", guests)
+			if guests != 1 {
+				t.Errorf("%d guests are left, beside Nora", guests-1)
 			}
 		})
 	})

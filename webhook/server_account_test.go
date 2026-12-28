@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/internal/worksontest"
@@ -43,7 +44,7 @@ func TestServer_OnlyItsOwnAccountChangesItsWebhooks(t *testing.T) {
 			s.AddWorkspace(workspace, alice, "Site")
 			base := "/workspaces/" + monoflake.ID(workspace).String() + "/webhooks"
 
-			code, body := s.Call(alice, "POST", base, `{"url":"https://receiver.test/h","events":["task.created"]}`)
+			code, body := s.Call(alice, "POST", base, `{"url":"https://s3cret.hooks.receiver.test/h/s3cret?token=s3cret","events":["task.created"]}`)
 			if code != http.StatusCreated {
 				t.Fatalf("alice's create answered %d %s", code, body)
 			}
@@ -94,15 +95,26 @@ func TestServer_OnlyItsOwnAccountChangesItsWebhooks(t *testing.T) {
 				}
 				return len(out.Webhooks), out.ReadOnly
 			}
-			if n, readOnly := list(worksontest.Call(t, s, bob, alice, "GET", base, "")); n != 1 || !readOnly {
+			code, body = worksontest.Call(t, s, bob, alice, "GET", base, "")
+			if n, readOnly := list(code, body); n != 1 || !readOnly {
 				t.Errorf("bob in alice's account reads %d webhooks, read only %v", n, readOnly)
+			}
+			// The rest of a URL can be a credential: only who may change it sees it.
+			const host, whole = `"url":"https://….receiver.test/…"`, `"url":"https://s3cret.hooks.receiver.test/h/s3cret?token=s3cret"`
+			if !strings.Contains(body, host) {
+				t.Errorf("bob's list has another url: %s", body)
 			}
 			if n, readOnly := list(s.Call(alice, "GET", base, "")); n != 1 || readOnly {
 				t.Errorf("alice reads %d webhooks, read only %v", n, readOnly)
 			}
 			for _, path := range []string{one, one + "/deliveries"} {
-				if code, body := worksontest.Call(t, s, bob, alice, "GET", path, ""); code != http.StatusOK {
+				if code, body := worksontest.Call(t, s, bob, alice, "GET", path, ""); code != http.StatusOK || strings.Contains(body, "s3cret") {
 					t.Errorf("GET %s answered %d %s", path, code, body)
+				}
+			}
+			for _, path := range []string{base, one} {
+				if code, body := s.Call(alice, "GET", path, ""); code != http.StatusOK || !strings.Contains(body, whole) {
+					t.Errorf("alice's GET %s answered %d %s", path, code, body)
 				}
 			}
 			if code, body := s.Call(alice, "DELETE", one, ""); code != http.StatusNoContent {

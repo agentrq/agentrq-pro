@@ -10,8 +10,10 @@ import (
 
 // Webhook is an endpoint a workspace sends its events to.
 type Webhook struct {
-	ID          string   `json:"id"`
-	WorkspaceID string   `json:"workspaceId"`
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	// URL is only the end of its host, "https://….example.com/…", for somebody
+	// who may only read it and for an agent.
 	URL         string   `json:"url"`
 	Description string   `json:"description"`
 	Events      []string `json:"events"`

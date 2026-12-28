@@ -336,11 +336,11 @@ func TestAnotherAccountsWebhooksAreOnlyRead(t *testing.T) {
 		}
 	}
 	code, body := hookRequest(t, app, http.MethodGet, base, nil, nil)
-	if code != http.StatusOK || !strings.Contains(body, `"readOnly":true`) || webhooks.user != 42 {
+	if code != http.StatusOK || !strings.Contains(body, `"readOnly":true`) || !strings.Contains(body, `"url":"https://x.test/…"`) || webhooks.user != 42 {
 		t.Errorf("list answered %d %s for account %d", code, body, webhooks.user)
 	}
 	for _, path := range []string{one, one + "/deliveries"} {
-		if code, body := hookRequest(t, app, http.MethodGet, path, nil, nil); code != http.StatusOK || webhooks.user != 42 {
+		if code, body := hookRequest(t, app, http.MethodGet, path, nil, nil); code != http.StatusOK || strings.Contains(body, "x.test/h") || webhooks.user != 42 {
 			t.Errorf("GET %s answered %d %s for account %d", path, code, body, webhooks.user)
 		}
 	}
