@@ -540,6 +540,7 @@ func TestAGuestsOrganization(t *testing.T) {
 		t.Errorf("%v, %v", places, err)
 	}
 	w.failing(t, func() error { _, err := o.IDOf(ctx, eve); return err }, "GetGuest")
+	w.failing(t, func() error { _, err := o.HasNone(ctx, eve); return err }, "IsGuest")
 	w.failing(t, func() error { _, err := o.Create(ctx, eve); return err }, "CreateOrganization")
 	for range 2 {
 		org, err := o.Create(ctx, eve)
@@ -569,10 +570,6 @@ func TestAGuestsInvitationIsGone(t *testing.T) {
 	} {
 		w := eves(2)
 		c.change(w)
-		none, err := w.params.Organizations.HasNone(ctx, eve)
-		if none == c.own || err != nil {
-			t.Errorf("%s: has none %v, %v", name, none, err)
-		}
 		id, err := w.params.Organizations.IDOf(ctx, eve)
 		_, guest := w.guests[eve]
 		if c.own && (id == 0 || err != nil || guest) || !c.own && (id != 0 || err != ErrNoOrganization || !guest) {
@@ -581,7 +578,6 @@ func TestAGuestsInvitationIsGone(t *testing.T) {
 	}
 	w := eves(2)
 	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "HasInvitation")
-	w.failing(t, func() error { _, err := w.params.Organizations.HasNone(ctx, eve); return err }, "IsGuest", "HasInvitation")
 	delete(w.invitations, 2)
 	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "DeleteUndecided")
 	w.yes, w.fail, w.skip["GetPersonalID"] = true, map[string]error{"GetPersonalID": errDown}, 1

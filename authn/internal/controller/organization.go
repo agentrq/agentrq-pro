@@ -68,7 +68,8 @@ type (
 		// and joined nobody.
 		Settle(ctx context.Context, personID int64) error
 		// HasNone is whether a person has none of their own on purpose, and so
-		// cannot work on their own account.
+		// cannot work on their own account. IDOf is asked before it, which
+		// makes one that is due.
 		HasNone(ctx context.Context, personID int64) (bool, error)
 		// Create gives a person their own when they have none, and answers it.
 		Create(ctx context.Context, personID int64) (entity.Organization, error)
@@ -219,16 +220,7 @@ func (o *organizations) Settle(ctx context.Context, personID int64) error {
 }
 
 func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
-	none, err := o.Repository.IsGuest(ctx, personID)
-	if err != nil || !none {
-		return false, err
-	}
-	// Theirs is made here if the invitation they came with is gone.
-	_, err = o.IDOf(ctx, personID)
-	if errors.Is(err, ErrNoOrganization) {
-		return true, nil
-	}
-	return false, err
+	return o.Repository.IsGuest(ctx, personID)
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {
