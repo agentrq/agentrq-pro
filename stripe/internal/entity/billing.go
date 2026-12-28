@@ -6,6 +6,9 @@ package entity
 
 import "time"
 
+// SeatsMost are as many seats as an organization can buy.
+const SeatsMost int64 = 1000
+
 // Buyer is a signed-in person and the organization they work in.
 type Buyer struct {
 	OrganizationID, UserID int64
@@ -73,6 +76,15 @@ func (s Subscription) Trial(p Plan) int {
 	return p.TrialDays
 }
 
+// SeatsToFill are how many people may be in the organization: once seats are to
+// go with the next payment, nobody new gets one of those.
+func (s Subscription) SeatsToFill() int64 {
+	if s.Next.Seats > 0 {
+		return min(s.Seats, s.Next.Seats)
+	}
+	return s.Seats
+}
+
 // CanSubscribe is whether an organization that stands so can buy a plan: it
 // has none that runs, or that waits for a payment.
 func (s Subscription) CanSubscribe() bool {
@@ -101,7 +113,8 @@ type Waiting struct {
 type Change struct {
 	PlanID int16
 	Period Period
-	// Seats are the people to pay for; 0 is as many as now. ExtraAgents are
+	// Seats are the people to pay for, never fewer than are in the
+	// organization; 0 is as many as now, and one for each of those. ExtraAgents are
 	// those on top of what the plan brings.
 	Seats, ExtraAgents int64
 }
