@@ -138,6 +138,12 @@ func TestAMembersOwnRoutesAreTheirs(t *testing.T) {
 				delete(rows, row)
 				continue
 			}
+			// And leaves, once that account is cleared, a row that names nobody:
+			// that somebody left.
+			if strings.HasPrefix(row, "account_leavers ") && strings.Contains(row, "member_user_id:0 ") {
+				delete(rows, row)
+				continue
+			}
 			// Each member here is invited, which the row counts.
 			if strings.HasPrefix(row, "addon_authn_organizations ") {
 				delete(rows, row)

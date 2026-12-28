@@ -33,7 +33,7 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], waiting = 0, paused = 0, unnamed = false, name, seatsUnknown = false, ordered = 0 } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], waiting = 0, paused = 0, left = [], unnamed = false, name, seatsUnknown = false, ordered = 0 } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
     id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
@@ -59,6 +59,7 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     }
     if (path === '/organization') return res(200, { organization: organization() })
     if (path === '/machines') return res(200, { machines })
+    if (path === '/account/paused-work') return res(200, { leftUserIds: left })
     if (path.endsWith('/waiting')) return res(200, { waiting })
     if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
     if (path === '/organization-invitations') return res(200, { invitations: [{ id: '40', organizationName: 'Globex' }] })
@@ -238,7 +239,7 @@ describe('without a plan', () => {
   it('leads to the plans instead of inviting, and lists who is invited to take back', async () => {
     noteAccount(NO_PLAN)
     const state = await open({ invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
-    expect(state.calls).toEqual(['GET /organization', 'GET /organization/invitations'])
+    expect(state.calls).toEqual(['GET /organization', 'GET /organization/invitations', 'GET /account/paused-work'])
     // Sending is refused without a plan, taking back is not.
     expect(text('invitation')).toEqual(['ada@example.comMember · expires in 5 daysTake back'])
     expect([one('invite-form'), one('organization-problem')]).toEqual([undefined, undefined])
@@ -625,14 +626,14 @@ describe('removing and leaving', () => {
 
   it('leads to what is paused, and says nothing where nothing is', async () => {
     await open({ paused: 4 })
-    expect(text('organization-paused')).toEqual(['4 schedules and tasks of people who left are paused. See and start them'])
+    expect(text('organization-paused')).toEqual(['4 schedules, tasks and triggers of people who left are paused. See and start them'])
     expect(one('organization-paused-link').getAttribute('href')).toBe('/tasks/paused')
     app.unmount()
     page.remove()
     forgetUser()
 
     await open({ paused: 1 })
-    expect(text('organization-paused')).toEqual(['One schedule or task of somebody who left is paused. See and start it'])
+    expect(text('organization-paused')).toEqual(['One schedule, task or trigger of somebody who left is paused. See and start it'])
     app.unmount()
     page.remove()
     forgetUser()
@@ -691,6 +692,33 @@ describe('removing and leaving', () => {
     await open({ machines: [machine('m1', 'ci'), old('a'), old('b')] })
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(said(dialog())).toContain('a and b need an agentrqd update first.')
+  })
+
+  it('leads an admin to what somebody who left can reach, with nothing paused', async () => {
+    const link = () => one('organization-left-link')?.getAttribute('href')
+    await open({ left: [CY.userId] })
+    expect(link()).toBe('/tasks/paused')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    // The paused sentence leads there already.
+    await open({ left: [CY.userId], paused: 2 })
+    expect(all('organization-left')).toEqual([])
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    const state = server()
+    state.refuse['GET /account/paused-work'] = [503, { message: 'away' }]
+    await open({ state })
+    expect(all('organization-left')).toEqual([])
+  })
+
+  it('asks nobody but an admin who left', async () => {
+    const state = await open({ as: CY, left: [BOB.userId] })
+    expect(all('organization-left')).toEqual([])
+    expect(state.calls.filter((c) => c.includes('paused-work'))).toEqual([])
   })
 
   it('says it too where the machines cannot be read', async () => {
@@ -758,7 +786,7 @@ describe('a change that could not be read back', () => {
 describe('with inviting off', () => {
   it('shows nothing of it while the person is alone', async () => {
     const state = await open({ people: [FAY], inviting: false })
-    expect(state.calls).toEqual(['GET /organization'])
+    expect(state.calls).toEqual(['GET /organization', 'GET /account/paused-work'])
     expect(page.querySelectorAll('button, a, select, input:not([readonly])')).toHaveLength(0)
     expect(page.textContent).not.toMatch(/invite|since|seat/i)
   })
