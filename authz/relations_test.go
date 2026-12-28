@@ -314,6 +314,40 @@ func TestRelateOwners(t *testing.T) {
 	})
 }
 
+// What is not there is refused as another's is, so an answer never tells the
+// two apart. A built-in, which is nobody's, is everybody's to ask about.
+func TestCheckOfWhatIsNotThere(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		c := controller.New(controller.Params{Repository: repo(db).Repository, Now: time.Now,
+			Count: func(context.Context, addon.Count) {}})
+		check := func(user int64, k kind, id int64) bool {
+			got, err := c.Check(ctx, entity.Request{UserID: user, ObjectType: entity.ObjectType(k.of), ObjectID: id})
+			must(t, err)
+			return got
+		}
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada))
+			if !check(ada, k, 100) || check(bob, k, 100) {
+				t.Errorf("%s: Ada's is not hers alone", k.of)
+			}
+			for _, id := range []int64{0, 999} {
+				if check(ada, k, id) || check(bob, k, id) {
+					t.Errorf("%s %d, which is not there, is not refused", k.of, id)
+				}
+			}
+		}
+		must(t, db.Table("sessions").Create(map[string]any{"id": 1, "user_id": ada, "machine_id": 100, "workspace_id": 998,
+			"kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		if !check(ada, kinds[0], 998) || check(bob, kinds[0], 998) {
+			t.Error("a workspace gone, with a session of Ada's, is not hers alone")
+		}
+		must(t, insert(db, kinds[6], 400, 0))
+		if !check(bob, kinds[6], 400) {
+			t.Error("a built-in hook is refused")
+		}
+	})
+}
+
 // The first start fills the table, and a later one repairs what an older
 // release did meanwhile: made, deleted, a workspace's id reset. What is right
 // stays as it is.
