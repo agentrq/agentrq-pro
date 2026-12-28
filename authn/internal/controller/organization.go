@@ -144,13 +144,22 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 
 // settle makes a guest's own, unless they said yes at the same moment.
 func (o *organizations) settle(ctx context.Context, userID int64) (int64, error) {
-	return o.create(ctx, userID, func(tx repository.Repository) error {
+	id, err := o.create(ctx, userID, func(tx repository.Repository) error {
 		undecided, err := tx.DeleteUndecided(ctx, userID)
 		if err == nil && !undecided {
 			err = ErrNoOrganization
 		}
 		return err
 	})
+	if !errors.Is(err, ErrNoOrganization) {
+		return id, err
+	}
+	// Another request may have made it first.
+	id, err = o.Repository.GetPersonalID(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		err = ErrNoOrganization
+	}
+	return id, err
 }
 
 // create makes a person's own organization after first, in one transaction,

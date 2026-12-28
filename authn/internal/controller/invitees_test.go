@@ -560,6 +560,7 @@ func TestAGuestsInvitationIsGone(t *testing.T) {
 		}, true},
 		"inviting turned off": {func(w *town) { w.params.Organizations.(*organizations).Inviting = false }, true},
 		"a yes meanwhile":     {func(w *town) { delete(w.invitations, 2); w.yes = true }, false},
+		"made meanwhile":      {func(w *town) { delete(w.invitations, 2); w.made = true }, true},
 	} {
 		w := eves(2)
 		c.change(w)
@@ -573,6 +574,10 @@ func TestAGuestsInvitationIsGone(t *testing.T) {
 	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "HasInvitation")
 	delete(w.invitations, 2)
 	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "DeleteUndecided")
+	w.yes, w.fail, w.skip["GetPersonalID"] = true, map[string]error{"GetPersonalID": errDown}, 1
+	if id, err := w.params.Organizations.IDOf(ctx, eve); id != 0 || !errors.Is(err, errDown) {
+		t.Errorf("not read the second time: %d, %v", id, err)
+	}
 }
 
 func TestStartsIn(t *testing.T) {
