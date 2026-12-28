@@ -99,8 +99,8 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 	both := func(t *testing.T, op, table string, checkTeam int64, first, second func() error) (error, error) {
 		var came atomic.Bool
 		done := make(chan error, 1)
-		s.FailDB(func(did string, tx *gorm.DB) error {
-			if did != op || tx.Statement.Table != table || !came.CompareAndSwap(false, true) {
+		meet := func(tx *gorm.DB) error {
+			if !came.CompareAndSwap(false, true) {
 				return nil
 			}
 			go func() { done <- second() }()
@@ -109,7 +109,7 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 			conn := tx.Statement.ConnPool
 			for until := time.Now().Add(time.Minute); time.Now().Before(until); {
 				var waits bool
-				if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+				if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
 					return err
 				}
 				if waits {
@@ -129,8 +129,20 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 				}
 			}
 			return errors.New("second operation neither waited nor finished")
-		})
-		defer s.FailDB(nil)
+		}
+		if op == "empty" {
+			// EmptyAccount checks that the account is still due after
+			// locking tasks, before it takes any workspace.
+			first = func() error { return host.EmptyAccount(ctx, checkTeam, meet) }
+		} else {
+			s.FailDB(func(did string, tx *gorm.DB) error {
+				if did == op && tx.Statement.Table == table {
+					return meet(tx)
+				}
+				return nil
+			})
+			defer s.FailDB(nil)
+		}
 		err := first()
 		if !came.Load() {
 			t.Fatalf("it never came to %s of %s", op, table)
@@ -142,7 +154,11 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 			for _, alone := range []bool{false, true} {
 				// Where the first stops for the second: it holds the tasks, or
 				// is about to write the share.
-				for _, stops := range []string{"it goes first", "the tasks held", "the share next"} {
+				stages := []string{"it goes first", "the tasks held", "the share next"}
+				if how == "emptied" && alone {
+					stages = append(stages, "before the workspace")
+				}
+				for _, stops := range stages {
 					name := what + ", " + how
 					if alone {
 						name += ", alone in the team"
@@ -175,6 +191,8 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 						unshare, leave := func() error { return unshare(id) }, func() error { return leave(id) }
 						var unshared, left error
 						switch op := "update"; stops {
+						case "before the workspace":
+							left, unshared = both(t, "empty", "", id, nil, unshare)
 						case "it goes first":
 							var checkTeam int64
 							if how == "emptied" && alone {

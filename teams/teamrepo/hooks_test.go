@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -376,4 +377,32 @@ func TestShareChangesAreMadeAgainAfterADeadlock(t *testing.T) {
 			}
 		})
 	}
+}
+
+type busyShareTask struct{ *pgconn.PgError }
+
+func (busyShareTask) WaitForTasks(*gorm.DB) error { return errTeamDB }
+
+func TestShareWaitsOutsideTheChange(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		busy := &pgconn.PgError{Code: "55P03"}
+		other := &pgconn.PgError{Code: "23505"}
+		for _, c := range []struct {
+			cause, want error
+			runs        int
+		}{
+			{other, other, 1},
+			{busyShareTask{busy}, errTeamDB, 1},
+			{busy, busy, changeTries},
+		} {
+			runs := 0
+			err := r.changeAgain(context.Background(), 100, 10, func(*gorm.DB) error {
+				runs++
+				return c.cause
+			})
+			if !errors.Is(err, c.want) || runs != c.runs {
+				t.Errorf("%v gave %v after %d attempts, want %v after %d", c.cause, err, runs, c.want, c.runs)
+			}
+		}
+	})
 }

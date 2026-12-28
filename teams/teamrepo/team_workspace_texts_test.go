@@ -204,7 +204,7 @@ func TestAWorkspaceUsesOneTeamsTexts(t *testing.T) {
 		for _, f := range []struct {
 			kind, table string
 			skip        int
-		}{{"row", "addon_teams_workspace_shares", 0}, {"update", "workspaces", 0}} {
+		}{{"row", "addon_teams_workspace_shares", 0}, {"query", "workspaces", 0}} {
 			failTeamStatement(t, db, f.kind, f.table, f.skip)
 			if _, _, err := r.SetWorkspaceShare(ctx, on, infra, testIDs, v+1, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("%s failing answered %v", f.kind, err)
