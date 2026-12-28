@@ -28,6 +28,32 @@ type fakeOrganizations struct {
 	err error
 }
 
+// fakeDeletions answers err to a deletion, and yes to whether there may be
+// one, or unread.
+type fakeDeletions struct {
+	controller.Deletions
+	err, unread error
+	// stuck fails to let go of a deleted organization.
+	stuck error
+	asked *[]string
+}
+
+func (f fakeDeletions) Forget(_ context.Context, personID int64) error {
+	if f.asked != nil {
+		*f.asked = append(*f.asked, fmt.Sprint("forget ", personID))
+	}
+	return f.stuck
+}
+
+func (f fakeDeletions) Delete(_ context.Context, by entity.Acting, name string) error {
+	*f.asked = append(*f.asked, strings.TrimSpace(fmt.Sprintln("delete", by, name)))
+	return f.err
+}
+
+func (f fakeDeletions) Deletable(context.Context, entity.Acting) (bool, error) {
+	return f.unread == nil, f.unread
+}
+
 // fakeMembers answers err to whatever is asked, and keeps what that was.
 type fakeMembers struct {
 	controller.Members
@@ -127,13 +153,34 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
 		}
+	}
+}
+
+// What is left of a deleted one is let go of before another is made, and none
+// is made while it is not.
+func TestCreateAfterADeletion(t *testing.T) {
+	var asked []string
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{},
+		Deletions:     fakeDeletions{stuck: io.ErrUnexpectedEOF, asked: &asked},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodPost, "/organization", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusInternalServerError || !slices.Equal(asked, []string{"forget 8"}) {
+		t.Errorf("%d, asked %v", res.StatusCode, asked)
 	}
 }
 
@@ -162,6 +209,7 @@ func answered(t *testing.T, err error, method, path, payload string) (status int
 	OrganizationRoutes(OrganizationParams{
 		Organizations: fakeOrganizations{err: err},
 		Members:       fakeMembers{err: err, asked: &asked},
+		Deletions:     fakeDeletions{err: err, asked: &asked},
 		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
@@ -244,5 +292,53 @@ func TestRemovalRoutes(t *testing.T) {
 	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations"}
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
+	}
+}
+
+// A deletion names what it deletes. Each refusal says why, and one that is no
+// answer to the person says nothing of its cause.
+func TestDeleteRoute(t *testing.T) {
+	status, body, asked := answered(t, nil, http.MethodDelete, "/organization", `{"name":"Personal"}`)
+	if status != http.StatusNoContent || body != "" || !slices.Equal(asked, []string{"delete {8 7} Personal"}) {
+		t.Errorf("%d %s, asked %q", status, body, asked)
+	}
+	if status, _, asked := answered(t, nil, http.MethodDelete, "/organization", "{"); status != http.StatusUnprocessableEntity || asked != nil {
+		t.Errorf("no JSON: %d, asked %q", status, asked)
+	}
+	for err, want := range map[error]string{
+		controller.ErrNotFounder:   `403 "reason":"notFounder"`,
+		controller.ErrOnlyOne:      `409 "reason":"onlyOrganization"`,
+		controller.ErrNotAlone:     `409 "reason":"notAlone"`,
+		controller.ErrNameNotTyped: `422 "reason":"nameNotTyped"`,
+		controller.ErrDeleting:     `409 "reason":"stillDeleting"`,
+		io.ErrUnexpectedEOF:        `500 "message":"internal server error"`,
+	} {
+		code, part, _ := strings.Cut(want, " ")
+		if status, body, _ := answered(t, err, http.MethodDelete, "/organization", `{"name":"x"}`); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
+			t.Errorf("%v: %d %s", err, status, body)
+		}
+	}
+}
+
+// Without knowing whether it can be deleted the tab is not told.
+func TestAnOrganizationNotKnownToBeDeletable(t *testing.T) {
+	want := `500 {"error":{"message":"internal server error","code":500}}`
+	var asked []string
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{},
+		Members:       fakeMembers{asked: &asked},
+		Deletions:     fakeDeletions{unread: io.ErrUnexpectedEOF, asked: &asked},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organization", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
+		t.Errorf("%s, want %s", got, want)
 	}
 }

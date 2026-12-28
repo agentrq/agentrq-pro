@@ -174,10 +174,10 @@ func (m *memory) GetGuest(_ context.Context, userID int64) (model.Guest, error) 
 	return model.Guest{}, repository.ErrNotFound
 }
 
-func (m *memory) IsGuest(_ context.Context, userID int64) (bool, error) {
+func (m *memory) HasNone(_ context.Context, userID int64) (bool, error) {
 	_, guest := m.guests[userID]
 	_, own := m.members[userID]
-	return guest && !own, m.call("IsGuest")
+	return guest && !own, m.call("HasNone")
 }
 
 func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {
@@ -536,6 +536,15 @@ func TestOfMembersNotRead(t *testing.T) {
 	if !errors.Is(err, errDown) || org.ID != 0 {
 		t.Errorf("%+v, %v", org, err)
 	}
+}
+
+func (m *memory) HasOthers(_ context.Context, accountID int64) (bool, error) {
+	for _, member := range m.members {
+		if member.UserID != accountID && member.OrganizationID == 1000+accountID {
+			return true, m.call("HasOthers")
+		}
+	}
+	return false, m.call("HasOthers")
 }
 
 func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {

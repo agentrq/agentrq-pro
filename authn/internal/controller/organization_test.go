@@ -152,6 +152,10 @@ func (f *fakeRepository) HasMember(_ context.Context, userID, accountID int64) (
 	return userID == 7 && accountID == 8, f.list
 }
 
+func (f *fakeRepository) HasOthers(_ context.Context, accountID int64) (bool, error) {
+	return accountID == 8, f.list
+}
+
 func (f *fakeRepository) ListJoined(context.Context, int64) ([]model.Joined, error) {
 	return f.joined, f.list
 }
@@ -223,7 +227,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 5 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 6 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }
@@ -276,6 +280,10 @@ func TestOf(t *testing.T) {
 			t.Errorf("%s not read: %+v, %v", name, org, err)
 		}
 	}
+	gone, _ := orgsOn(&fakeRepository{organization: repository.ErrNotFound}, nil, nil)
+	if org, err := gone.Of(context.Background(), 7); !errors.Is(err, ErrNoAccount) || org.ID != 0 {
+		t.Errorf("deleted: %+v, %v", org, err)
+	}
 }
 
 func TestWorksOn(t *testing.T) {
@@ -287,6 +295,19 @@ func TestWorksOn(t *testing.T) {
 	}
 	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
 	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
+		t.Errorf("not read, it answers %v", err)
+	}
+}
+
+func TestShared(t *testing.T) {
+	o, _ := orgsOn(&fakeRepository{}, nil, nil)
+	for account, want := range map[int64]bool{8: true, 9: false} {
+		if shared, err := o.Shared(context.Background(), account); shared != want || err != nil {
+			t.Errorf("%d: %v, %v", account, shared, err)
+		}
+	}
+	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
+	if _, err := o.Shared(context.Background(), 8); !errors.Is(err, errDown) {
 		t.Errorf("not read, it answers %v", err)
 	}
 }

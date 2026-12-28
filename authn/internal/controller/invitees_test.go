@@ -542,7 +542,7 @@ func TestAGuestsOrganization(t *testing.T) {
 		t.Errorf("%v, %v", places, err)
 	}
 	w.failing(t, func() error { _, err := o.IDOf(ctx, eve); return err }, "GetGuest")
-	w.failing(t, func() error { _, err := o.HasNone(ctx, eve); return err }, "IsGuest")
+	w.failing(t, func() error { _, err := o.HasNone(ctx, eve); return err }, "HasNone")
 	w.failing(t, func() error { _, err := o.Create(ctx, eve); return err }, "CreateOrganization")
 	for range 2 {
 		org, err := o.Create(ctx, eve)

@@ -99,8 +99,8 @@ func TestOrganizationSteps(t *testing.T) {
 		saved("again", 5, 5)
 		is := func(when string, id int64, want bool) {
 			t.Helper()
-			if guest, err := s.IsGuest(ctx, id); guest != want || err != nil {
-				t.Errorf("%s: %v, %v", when, guest, err)
+			if none, err := s.HasNone(ctx, id); none != want || err != nil {
+				t.Errorf("%s: %v, %v", when, none, err)
 			}
 		}
 		is("a guest", 8, true)
@@ -110,6 +110,18 @@ func TestOrganizationSteps(t *testing.T) {
 		s.must(s.DeleteMemberships(ctx, 8))
 		s.must(s.CreateMembers(ctx, []model.Member{memberRow(600, 88, 8, model.RoleMember)}))
 		is("in another", 8, true)
+		s.must(s.DeleteMemberships(ctx, 8))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(8, 89, 8, model.RoleAdmin)}))
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(89)}))
+		is("with their own", 8, false)
+		if _, err := s.SaveDeleted(ctx, 89, at); err != nil {
+			t.Error(err)
+		}
+		is("with their own deleted", 8, true)
+		s.must(s.DeleteGuest(ctx, 8))
+		is("with their own deleted and no row", 8, true)
+		s.must(s.SaveGuest(ctx, model.Guest{ID: 8, CreatedAt: at, InvitationID: 6}))
+		s.must(s.DeleteOrganization(ctx, 89))
 		s.must(s.DeleteMemberships(ctx, 8))
 		s.must(s.SaveDecided(ctx, 8))
 		saved("decided", 6, 0)
@@ -291,7 +303,8 @@ func TestStepsNotRead(t *testing.T) {
 	}{
 		"the views": {"row", func() error { _, _, err := tables.ListViews(ctx, "users"); return err }},
 		"the uses":  {"row", func() error { _, err := tables.ListUses(ctx, "users"); return err }},
-		"is guest":  {"query", func() error { _, err := s.IsGuest(ctx, 7); return err }},
+		"has none":  {"row", func() error { _, err := s.HasNone(ctx, 7); return err }},
+		"deleted":   {"row", func() error { _, err := s.GetDeleted(ctx, 7); return err }},
 		"a guest":   {"query", func() error { _, err := s.GetGuest(ctx, 7); return err }},
 	} {
 		stop := s.fail(step.op, 1)

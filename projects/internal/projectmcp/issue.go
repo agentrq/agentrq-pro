@@ -106,7 +106,7 @@ func (s *supervisorTools) issueActions() []addon.ToolAction {
 			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
 			`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
 		action(teamtools.NewAction("addLink", "Link a URL or a Pano doc to an issue.", s.addIssueLink),
-			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.",
+			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time. While several people work in the account, an agent cannot link a doc the team does not read yet.",
 			`{"issueId": "ENG-42", "url": "https://github.com/o/r/pull/12"}`),
 		action(teamtools.NewAction("removeLink", "Remove a link from an issue; a later mention of it does not bring it back.", s.removeIssueLink),
 			"", `{"issueId": "ENG-42", "linkId": "0nCwjwkkEqK"}`),
@@ -221,7 +221,7 @@ func (s *supervisorTools) addIssueLink(ctx context.Context, call addon.ToolCall,
 	if rq == nil {
 		return "", fmt.Errorf("docId %q is not an id", args.DocID)
 	}
-	l, err := s.issues.AddLink(ctx, *rq)
+	l, err := s.issues.AddLink(teamtools.Sharing(ctx, call), *rq)
 	return answer(projectmapper.FromIssueLinkEntityToHTTPResponse(l), err)
 }
 
