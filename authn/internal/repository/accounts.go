@@ -70,6 +70,12 @@ func (Accounts) Count(db *gorm.DB) (int64, error) {
 	return n, err
 }
 
+func (Accounts) IDs(db *gorm.DB, after int64, limit int) ([]int64, error) {
+	var ids []int64
+	err := active(db).Where("id > ?", after).Order("id").Limit(limit).Pluck("id", &ids).Error
+	return ids, err
+}
+
 func (Accounts) CountEmails(db *gorm.DB, emails []string) (int64, error) {
 	if len(emails) == 0 {
 		return 0, nil
