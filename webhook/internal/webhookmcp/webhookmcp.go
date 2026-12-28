@@ -158,7 +158,7 @@ func (t tools) list(ctx context.Context, call addon.ToolCall, p ListParams) (str
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntitiesToHTTPResponse(hooks)), nil
+	return string(mapper.FromWebhookEntitiesToHTTPResponse(hooks, false)), nil
 }
 
 func (t tools) get(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {

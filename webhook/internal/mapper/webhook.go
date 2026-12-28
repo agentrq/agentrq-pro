@@ -88,13 +88,14 @@ func FromWebhookEntityToHTTPResponse(e entity.Webhook) []byte {
 	return b
 }
 
-// FromWebhookEntitiesToHTTPResponse answers with a workspace's webhooks.
-func FromWebhookEntitiesToHTTPResponse(es []entity.Webhook) []byte {
+// FromWebhookEntitiesToHTTPResponse answers with a workspace's webhooks, and
+// whether the caller may only read them.
+func FromWebhookEntitiesToHTTPResponse(es []entity.Webhook, readOnly bool) []byte {
 	out := make([]view.Webhook, len(es))
 	for i, e := range es {
 		out[i] = fromWebhookEntityToView(e)
 	}
-	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: out})
+	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: out, ReadOnly: readOnly})
 	return b
 }
 
@@ -140,6 +141,8 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	switch {
 	case errors.Is(err, entity.ErrNotFound):
 		code, msg = http.StatusNotFound, "not found"
+	case errors.Is(err, entity.ErrOwnAccountOnly):
+		code, msg = http.StatusForbidden, entity.ErrOwnAccountOnly.Error()
 	case errors.Is(err, entity.ErrConflict):
 		code, msg = http.StatusConflict, entity.ErrConflict.Error()
 	case errors.As(err, &webhookErr):

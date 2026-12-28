@@ -50,10 +50,10 @@ func TestFromWebhookEntityToHTTPResponse(t *testing.T) {
 	// No events is an empty list, never null; the optional fields are left out.
 	want = `{"webhooks":[{"id":"00000000003","workspaceId":"00000000002","url":"","description":"","events":[],"enabled":true,` +
 		`"createdAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}]}`
-	if got := string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{{ID: 3, WorkspaceID: 2, Enabled: true}})); got != want {
+	if got := string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{{ID: 3, WorkspaceID: 2, Enabled: true}}, false)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	if got := string(FromWebhookEntitiesToHTTPResponse(nil)); got != `{"webhooks":[]}` {
+	if got := string(FromWebhookEntitiesToHTTPResponse(nil, false)); got != `{"webhooks":[]}` {
 		t.Errorf("none = %s", got)
 	}
 }
@@ -112,5 +112,19 @@ func TestFromErrorToHTTPResponseAnswersAWebhookError(t *testing.T) {
 func TestFromErrorToHTTPResponseAnswersAThrottledCheck(t *testing.T) {
 	if _, status := FromErrorToHTTPResponse(&entity.WebhookError{Message: "x", Throttled: true}); status != http.StatusTooManyRequests {
 		t.Errorf("got %d", status)
+	}
+}
+
+func TestAListSomebodyMayOnlyReadSaysSo(t *testing.T) {
+	if got := string(FromWebhookEntitiesToHTTPResponse(nil, true)); got != `{"webhooks":[],"readOnly":true}` {
+		t.Errorf("list = %s", got)
+	}
+}
+
+func TestSomebodyElsesAccountIsForbidden(t *testing.T) {
+	b, status := FromErrorToHTTPResponse(entity.ErrOwnAccountOnly)
+	want := `{"error":{"message":"only somebody working in their own account can change its webhooks","code":403}}`
+	if status != 403 || string(b) != want {
+		t.Errorf("answered %d %s", status, b)
 	}
 }
