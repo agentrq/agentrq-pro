@@ -471,6 +471,9 @@ func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, deleteOwn fun
 		if err != nil {
 			return err
 		}
+		if err := notInTeam(tx, t.TeamWorkspace.TeamID); err != nil {
+			return err
+		}
 		if err := underTeamSkillCap(tx, teamWorkspaceID, maxSkills); err != nil {
 			return err
 		}
