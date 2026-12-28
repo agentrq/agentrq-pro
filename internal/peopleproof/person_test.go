@@ -26,7 +26,7 @@ func untimed(text string) string {
 	return cookieEnd.ReplaceAllString(text, "expires=‹time›")
 }
 
-var cookieEnd = regexp.MustCompile(`(?i)expires=[^;\n]*`)
+var cookieEnd = regexp.MustCompile(`(?i)expires=\w{3}, \d\d \w{3} \d{4} [\d:]{8} GMT`)
 
 func TestACookiesTimeIsNotCompared(t *testing.T) {
 	one := "Set-Cookie: at=; expires=Mon, 28 Dec 2026 20:01:00 GMT; path=/"
@@ -37,6 +37,10 @@ func TestACookiesTimeIsNotCompared(t *testing.T) {
 	// Where the cookie is for is compared.
 	if untimed(one) == untimed("Set-Cookie: at=; expires=Mon, 28 Dec 2026 20:01:00 GMT; path=/api") {
 		t.Error("two paths are taken for one")
+	}
+	// And so is all of an address that says when it expires.
+	if untimed(`{"url":"https://x/f?expires=1&sig=a","owner":"one"}`) == untimed(`{"url":"https://x/f?expires=1&sig=a","owner":"another"}`) {
+		t.Error("what follows an address's expiry is not compared")
 	}
 }
 

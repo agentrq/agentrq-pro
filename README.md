@@ -114,7 +114,7 @@ refused. Something served beside the REST router gets its case in
 
 ```sh
 sh scripts/link.sh
-go test -tags agentrq_qa -run 'TestEveryRoute|TestEveryRegistration' ./internal/peopleproof
+go test -tags agentrq_qa -count=1 -run 'TestEveryRouteHasACase|TestEveryRegistration|TestEveryNamedTest' ./internal/peopleproof
 ```
 
 ### License keys
