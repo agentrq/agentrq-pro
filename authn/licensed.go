@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -26,7 +27,7 @@ var keyBlocks = []string{"teams", "projects", "webhooks"}
 // licensed is license.Choose for the server's keys. When none covers the
 // add-on it is addon.ErrNotLicensed, with the reason, and the server starts
 // without the add-on, letting only root in.
-func licensed(h addon.Host) (ended bool, err error) {
+func licensed(h addon.Host) (of entity.LicenseType, ended bool, err error) {
 	return controller.Licensed(license.Choice{Edition: h.LicenseEdition, Keys: keys(h), Names: h.LicenseNames, Now: now(), Cover: cover})
 }
 

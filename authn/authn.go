@@ -57,7 +57,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, err
 	}
-	ended, err := licensed(h)
+	licenseType, ended, err := licensed(h)
 	if err != nil {
 		return addon.Parts{}, accountsMove(h).WayBack(err)
 	}
@@ -73,6 +73,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		NextID:          h.NextID,
 		Count:           h.Count,
 		AccountIDResets: h.AccountIDResets,
+		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
 	})
 	members := controller.NewMembers(controller.MembersParams{

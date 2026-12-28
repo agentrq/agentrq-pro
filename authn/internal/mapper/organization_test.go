@@ -23,9 +23,22 @@ func TestPlansAndRolesAreStored(t *testing.T) {
 			t.Errorf("plan %s is stored as %d and read as %s", p, got, PlanToEntity(got))
 		}
 	}
+	if got := PlanToModel(entity.PlanLicensed); got != 0 {
+		t.Errorf("the server's license is stored as plan %d", got)
+	}
 	for r, want := range map[entity.Role]model.Role{entity.RoleAdmin: 1, entity.RoleMember: 2, entity.RoleUnknown: 0} {
 		if got := RoleToModel(r); got != want || RoleToEntity(got) != r {
 			t.Errorf("role %s is stored as %d and read as %s", r, got, RoleToEntity(got))
+		}
+	}
+}
+
+func TestLicenseTypeToEntity(t *testing.T) {
+	for typ, want := range map[string]entity.LicenseType{
+		"commercial": entity.LicenseCommercial, "polyform-noncommercial": entity.LicenseNoncommercial, "": entity.LicenseUnknown, "another": entity.LicenseUnknown,
+	} {
+		if got := LicenseTypeToEntity(typ); got != want {
+			t.Errorf("a %q key is %q, want %q", typ, got, want)
 		}
 	}
 }
@@ -75,11 +88,12 @@ func TestWorkplacesToView(t *testing.T) {
 
 func TestOrganizationToView(t *testing.T) {
 	for want, o := range map[string]entity.Organization{
-		`{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin"}]}}`: {
-			ID: 70, Name: "Personal", Plan: entity.PlanFree,
+		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin"}]}}`: {
+			ID: 70, Name: "Personal", Plan: entity.PlanLicensed,
 			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin}},
 		},
-		`{"organization":{"id":"00000000001","name":"","plan":"unknown","members":[]}}`: {ID: 1},
+		`{"organization":{"id":"00000000001","name":"","plan":"licensed","licenseType":"noncommercial","members":[]}}`: {ID: 1, Plan: entity.PlanLicensed, LicenseType: entity.LicenseNoncommercial},
+		`{"organization":{"id":"00000000001","name":"","plan":"unknown","members":[]}}`:                                {ID: 1},
 	} {
 		if got, _ := json.Marshal(OrganizationToView(o)); string(got) != want {
 			t.Errorf("answered %s, want %s", got, want)

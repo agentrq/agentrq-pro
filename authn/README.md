@@ -156,7 +156,7 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, on the **Free** plan, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only.
+Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.

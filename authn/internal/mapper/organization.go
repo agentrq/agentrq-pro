@@ -10,6 +10,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/view"
 )
@@ -31,6 +32,17 @@ func PlanToEntity(p model.Plan) entity.Plan {
 		return entity.PlanFree
 	}
 	return entity.PlanUnknown
+}
+
+// LicenseTypeToEntity is the type a license key names.
+func LicenseTypeToEntity(t string) entity.LicenseType {
+	switch t {
+	case license.Commercial:
+		return entity.LicenseCommercial
+	case license.NonCommercial:
+		return entity.LicenseNoncommercial
+	}
+	return entity.LicenseUnknown
 }
 
 // RoleToModel is how the role is stored; 0, which no role is, for an unknown
@@ -81,7 +93,7 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 
 // OrganizationToView is an organization as the API answers it.
 func OrganizationToView(o entity.Organization) view.OrganizationResponse {
-	out := view.Organization{ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), Members: make([]view.Member, len(o.Members))}
+	out := view.Organization{ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(), Members: make([]view.Member, len(o.Members))}
 	for i, m := range o.Members {
 		out.Members[i] = view.Member{
 			UserID: monoflake.ID(m.Account.ID).String(), Name: m.Account.Name, Email: m.Account.Email,
