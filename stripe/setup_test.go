@@ -21,7 +21,6 @@ func TestSetUp(t *testing.T) {
 	pretended := stripetest.New(t)
 	stripeURL = pretended.URL
 	t.Cleanup(func() { stripeURL = "" })
-	letOut(t, pretended)
 	t.Setenv(accountEnv, stripetest.Account)
 	t.Setenv(keyEnv, stripetest.Key)
 	file := filepath.Join(t.TempDir(), "webhook.env")
