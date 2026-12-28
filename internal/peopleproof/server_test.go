@@ -144,9 +144,10 @@ func serve(t *testing.T, postgres bool) *site {
 	})
 	s.Server = servertest.Start(t, servertest.Options{
 		AddOns: append(addOns(t), lister(s)),
-		Config: map[string]string{"license": "{edition: polyform-noncommercial, key: " + licenseKey(t) + "}", "auth": providers, "projects": "maxCreatesPerMinute: 0",
+		Config: map[string]string{"license": "{edition: polyform-noncommercial, key: " + licenseKey(t) + "}", "auth": providers, "authn": "{enabled: true, invitePeople: true}", "projects": "maxCreatesPerMinute: 0",
 			"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true"},
-		Hosts:    map[string]http.Handler{"idp.example": s.idp, "api.stripe.com": nothing, "hooks.example": nothing},
+		Hosts: map[string]http.Handler{"idp.example": s.idp, "api.stripe.com": nothing, "hooks.example": nothing,
+			"cdn.agentclientprotocol.com": nothing},
 		Postgres: postgres,
 	})
 	listening := httptest.NewServer(s.Server)
@@ -209,6 +210,9 @@ func (s *site) send(p *person, r request) answer {
 	}
 	if p != nil {
 		rq.Header.Set("Cookie", p.cookie)
+		if p.page != "" {
+			rq.Header.Set("X-AgentRQ-Page-Account", p.page)
+		}
 	}
 	for k, v := range r.header {
 		rq.Header.Set(k, v)

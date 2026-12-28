@@ -114,7 +114,7 @@ func drawn(kinds []string, of []things) []string {
 var (
 	times   = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
 	newID   = regexp.MustCompile(`"id":"[0-9A-Za-z]{11}"`)
-	states  = regexp.MustCompile(`state=[0-9A-Za-z._-]+`)
+	states  = regexp.MustCompile(`state=[^"\\& ]+`)
 	seconds = regexp.MustCompile(`\b1[6-9]\d{8}(\.\d+)?\b`)
 )
 
@@ -247,7 +247,9 @@ func (s *site) settled(of things, tag string) map[string]int {
 // an id; and the note of which organization a founder's object is in, made the
 // first time anybody asks about it.
 func theirOwn(row string, outsider, organization int64) bool {
-	return strings.HasPrefix(row, "pano_docs ") && strings.Contains(row, fmt.Sprintf("user_id:%d", outsider)) ||
+	// A count of somebody else's doing, written after it was answered.
+	return strings.HasPrefix(row, "telemetries ") && !strings.Contains(row, fmt.Sprintf("user_id:%d ", outsider)) ||
+		strings.HasPrefix(row, "pano_docs ") && strings.Contains(row, fmt.Sprintf("user_id:%d", outsider)) ||
 		strings.HasPrefix(row, "addon_authz_relations ") && strings.Contains(row, fmt.Sprintf("organization_id:%d]", organization))
 }
 
@@ -329,11 +331,21 @@ func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
 func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
 	s := serve(t, false)
 	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
-	own := s.make(outsider, outsiderTag)
+	s.walkOutside(founder, outsider, outsiderTag, func() {})
+}
+
+// walkOutside has outsider, whose things are tagged tag, ask for each thing of
+// founder's. meanwhile is what happens between the founder having their things
+// and the asking.
+func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func()) {
+	t := s.t
+	t.Helper()
+	own := s.make(outsider, tag)
 	// What the outsider is told of their own, before anybody else has
 	// anything: a count that another's things are in would change.
 	alone := s.lists(outsider)
 	theirs := s.make(founder, founderTag)
+	meanwhile()
 	if t.Failed() {
 		t.Log("not every thing could be made: the walk goes on over those that were")
 	}
@@ -370,6 +382,33 @@ func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
 					t.Logf("%s: %d %s", key, got.status, clip(got.body))
 				}
 				continue
+			}
+			// A body the handler will not take must not tell either: a refusal that
+			// comes before the body is read, or after, is the same one.
+			if method, _, _ := strings.Cut(key, " "); method != http.MethodGet && strings.Fields(r.ids) != nil {
+				path := route{ids: r.ids, query: r.query}
+				if n := len(path.kinds()); n > 0 {
+					for _, broken := range []string{"", "{}", "{"} {
+						real, fake := make([]things, n), make([]things, n)
+						for i := range n {
+							real[i], fake[i] = theirs, none
+						}
+						there, gone := drawn(path.kinds(), real), drawn(path.kinds(), fake)
+						rq, err := path.request(key, there, theirs)
+						must(t, err)
+						nothing, err := path.request(key, gone, theirs)
+						must(t, err)
+						rq.body, nothing.body = broken, broken
+						got, want := s.send(outsider, rq), s.send(outsider, nothing)
+						asked++
+						if a, b := shape(got, there), shape(want, gone); a != b {
+							t.Errorf("BROKEN %s with body %q:\n  theirs:  %s\n  missing: %s", key, broken, clip(a), clip(b))
+						}
+						if h := held(shape(got, nil), there, hidden); h != nil {
+							t.Errorf("LEAK %s with body %q: the outsider is told %v: %s", key, broken, h, clip(got.body))
+						}
+					}
+				}
 			}
 			for mask := 1; mask < 1<<len(kinds); mask++ {
 				real, fake := make([]things, len(kinds)), make([]things, len(kinds))

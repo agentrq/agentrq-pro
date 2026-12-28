@@ -26,6 +26,8 @@ type person struct {
 	email  string
 	id     int64
 	cookie string
+	// page is the account the person's page is loaded for, when not their own.
+	page string
 }
 
 // signIn signs somebody in at the pretend provider, as a browser does.
@@ -262,9 +264,22 @@ func (s *site) make(p *person, tag string) things {
 	of["$milestone"] = m.pick(ms, "version")
 	of["$issue"] = m.pick(m.call("GET", is, ""), "issue.version")
 
+	// The organization: somebody in it, somebody asked into it, and somebody
+	// else's that asks p in.
+	name, at, _ := strings.Cut(p.email, "@")
+	colleague := s.signIn(n + "_colleague@" + at)
+	s.enter(p, colleague)
+	of["member"] = b62(colleague.id)
+	// Only so many invitations are open at once, and sent in a day: all but
+	// the latest go, and the count of the day starts again.
+	must(s.t, s.DB().Exec("UPDATE addon_authn_organizations SET sends = 0").Error)
+	must(s.t, s.DB().Exec(`DELETE FROM addon_authn_invitations WHERE id NOT IN (SELECT id FROM addon_authn_invitations ORDER BY id DESC LIMIT 4)`).Error)
+	of["orgInvitation"] = m.invite(p, n+"-org@"+at)
+	of["myInvitation"] = m.invite(s.signIn(n+"_"+name+"_host@"+at), p.email)
+
 	webhook, hooked := m.id(), m.id()
 	of["webhook"], of["webhookDelivery"] = b62(webhook), b62(hooked)
-	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://hooks.example/" + n, "description": n + " webhook", "events": "[]", "secret": "x", "prev_secret": "", "disabled_reason": "", "last_status": "", "enabled": false, "created_at": now, "updated_at": now})
+	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://hooks.example/" + n, "description": n + " webhook", "events": "[]", "secret": "x", "prev_secret": "", "disabled_reason": "", "last_status": 0, "enabled": false, "created_at": now, "updated_at": now})
 	m.row("addon_webhook_webhook_deliveries", map[string]any{"id": hooked, "webhook_id": webhook, "event_type": 1, "status": 200, "created_at": now})
 	return of
 }
@@ -317,4 +332,46 @@ func missing(of things) things {
 		}
 	}
 	return out
+}
+
+// invite has by ask the address into their organization.
+func (m *maker) invite(by *person, email string) string {
+	m.s.t.Helper()
+	got := m.s.send(by, request{method: http.MethodPost, path: "/api/v1/organization/invitations", body: `{"email":"` + email + `","role":"member"}`})
+	var sent struct{ Invitation struct{ ID string } }
+	if err := json.Unmarshal([]byte(got.body), &sent); err != nil || sent.Invitation.ID == "" {
+		m.s.t.Errorf("%s is not invited by %s: %d %s", email, by.email, got.status, got.body)
+	}
+	return sent.Invitation.ID
+}
+
+// enter has who be a member of by's organization.
+func (s *site) enter(by, who *person) {
+	s.t.Helper()
+	id := (&maker{s: s}).invite(by, who.email)
+	if got := s.send(who, request{method: http.MethodPost, path: "/api/v1/organization-invitations/" + id + "/accept"}); got.status != http.StatusOK {
+		s.t.Errorf("%s does not join: %d %s", who.email, got.status, got.body)
+	}
+}
+
+// workingOn is p's browser, turned to account's things.
+func (s *site) workingOn(p *person, account int64) *person {
+	s.t.Helper()
+	got := s.send(p, request{method: http.MethodPost, path: "/api/v1/auth/refresh/account", body: `{"accountId":"` + b62(account) + `"}`})
+	if got.status != http.StatusOK {
+		s.t.Fatalf("%s does not work on %s: %d %s", p.email, b62(account), got.status, got.body)
+	}
+	cookies := map[string]string{}
+	for _, c := range strings.Split(p.cookie, "; ") {
+		name, value, _ := strings.Cut(c, "=")
+		cookies[name] = value
+	}
+	for _, c := range (&http.Response{Header: got.header}).Cookies() {
+		cookies[c.Name] = c.Value
+	}
+	var all []string
+	for name, value := range cookies {
+		all = append(all, name+"="+value)
+	}
+	return &person{email: p.email, id: p.id, cookie: strings.Join(all, "; "), page: b62(account)}
 }
