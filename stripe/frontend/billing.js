@@ -267,9 +267,10 @@ function agentsSay(b, { planId, period, extraAgents }) {
 }
 
 /** What a quoted change does, one sentence each. */
-export function changeSays(b, change, quote) {
+export function changeSays(b, change, quote, currency = '') {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
   const agents = [...seatsSay(b, change, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
+  if (currency) agents.push(`You pay in ${currency}, each time at the exchange rate of that day.`)
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]

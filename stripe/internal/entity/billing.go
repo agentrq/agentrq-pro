@@ -309,10 +309,11 @@ type Amount struct {
 }
 
 // Payment is what is paid next, and Currency what Stripe turns it into, "" for
-// dollars.
+// dollars. OnItsWay is whether the one before it has not arrived yet.
 type Payment struct {
 	Amount
 	Currency string
+	OnItsWay bool
 }
 
 // Quote is what a change costs, as Stripe reckons it.

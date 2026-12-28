@@ -960,6 +960,11 @@ func TestNextPayment(t *testing.T) {
 	want(2000, "in pounds")
 	pays = ""
 	w.hold(t, func(s *stripetest.Subscription) { s.Pays = "" })
+	w.hold(t, func(s *stripetest.Subscription) { s.OnItsWay = true })
+	if got, err := w.NextPayment(ctx, ada); err != nil || got != (entity.Payment{Amount: plain(2000), OnItsWay: true}) {
+		t.Errorf("the one before not there yet: %v, %v", got, err)
+	}
+	w.hold(t, func(s *stripetest.Subscription) { s.OnItsWay = false })
 	w.stripe.BreakRead("/v1/subscriptions", http.StatusInternalServerError)
 	want(2000, "without its currency")
 	w.make(t, pro(5))

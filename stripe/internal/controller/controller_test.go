@@ -125,6 +125,13 @@ func (b *broken) DeleteNoticesOf(ctx context.Context, organizationID int64, kind
 	return b.Repository.DeleteNoticesOf(ctx, organizationID, kind)
 }
 
+func (b *broken) ListAccountsOf(ctx context.Context, organizations []int64) ([]model.Account, error) {
+	if err := b.fail("ListAccountsOf"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListAccountsOf(ctx, organizations)
+}
+
 func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
 	if err := b.fail("AccountOf"); err != nil {
 		return 0, err
@@ -137,6 +144,13 @@ func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time)
 		return false, err
 	}
 	return b.Repository.ClaimNotice(ctx, n, now)
+}
+
+func (b *broken) IsNoticeOver(ctx context.Context, id int64, kind model.NoticeKind, about time.Time) (bool, error) {
+	if err := b.fail("IsNoticeOver"); err != nil {
+		return false, err
+	}
+	return b.Repository.IsNoticeOver(ctx, id, kind, about)
 }
 
 func (b *broken) SaveNotice(ctx context.Context, n model.Notice) error {
@@ -464,7 +478,9 @@ type world struct {
 	notOpened error
 	// nobody fails what is asked of the addresses.
 	nobody error
-	at     time.Time
+	// nameless fails what is asked of the names.
+	nameless error
+	at       time.Time
 }
 
 func start(t *testing.T) *world {
@@ -526,6 +542,14 @@ func start(t *testing.T) *world {
 			}
 			return out, w.nobody
 		},
+		Names: func(_ context.Context, ids []int64) (map[int64]string, error) {
+			out := map[int64]string{}
+			for _, id := range ids {
+				out[id] = fmt.Sprintf("Person %d", id)
+			}
+			return out, w.nameless
+		},
+		Called: authn.Called,
 	}).(*controller)
 	return w
 }

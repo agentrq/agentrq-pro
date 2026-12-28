@@ -57,6 +57,10 @@ type (
 		UserByEmail func(ctx context.Context, email string) (int64, error)
 		// Emails are the addresses of accounts, without those that have none.
 		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
+		// Names are what their people are called, and Called is what an
+		// organization of that name is called, whose account is of owner.
+		Names  func(ctx context.Context, ids []int64) (map[int64]string, error)
+		Called func(name, owner string) string
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
 		// Support is the email address that whoever wants their money back is to
@@ -258,7 +262,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
 		bought := mapper.BoughtToEntity(subs)
-		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
+		prices, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), was.PriceID))
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -269,7 +273,9 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			was.CheckoutPlanID, was.PayableUntil, was.CheckoutUserID = made.planID, made.until, made.userID
 		}
 		now := c.Now()
-		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		known := mapper.PricesToEntity(prices)
+		before := known[was.PriceID].Period
+		is, b, err := apply(was, bought, known, now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -291,6 +297,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 				// Somebody is to be told today.
 				c.look()
 			}
+			c.warnOfUntold(ctx, was, is, before)
 			is.Readings++
 			return is, b, nil
 		}

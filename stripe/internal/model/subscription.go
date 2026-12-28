@@ -66,6 +66,9 @@ type CanceledOrganization struct {
 // Admin is one who is an admin of an organization.
 type Admin struct{ OrganizationID, UserID int64 }
 
+// Account is the one that people work on in an organization.
+type Account struct{ OrganizationID, ID int64 }
+
 // FreeEnding is how many organizations have their Free plan end at EndsAt,
 // null for those that keep it, and how many of them no email told so far.
 type FreeEnding struct {

@@ -37,6 +37,8 @@
           </div>
         </div>
 
+        <p v-else-if="payment?.onItsWay && !confirming" role="status" data-test="billing-on-its-way" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line text-xs/5 text-ink text-pretty">{{ ON_ITS_WAY }}</p>
+
         <div v-if="stale || billing.changing" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ stale?.says ?? CHANGING }}</p>
           <button type="button" data-test="billing-look" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
@@ -85,7 +87,7 @@
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
 
-    <ChangeDialog v-if="change" :title="change.title" :billing="billing" :change="change.to" @close="closeChange" @changed="changed" />
+    <ChangeDialog v-if="change" :title="change.title" :billing="billing" :change="change.to" :currency="payment?.currency" @close="closeChange" @changed="changed" />
   </div>
 </template>
 
@@ -103,6 +105,9 @@ import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
+
+// Stripe emails the receipt itself.
+const ON_ITS_WAY = 'Your payment is on its way, which can take a few days. Everything works meanwhile, and you get the receipt by email when it has arrived.'
 
 // How often, and how many times, Stripe is asked for a subscription that was
 // just paid for.
@@ -169,11 +174,12 @@ function show(b) {
 }
 
 // The payment is asked for at Stripe: once for what stays on the page.
-function price() {
+async function price() {
   const b = billing.value
   if (!paysNext(b)) return
   // The page does without it: the day alone is shown then.
-  fetchNextPayment().then((next) => { if (billing.value === b) payment.value = next }, () => {})
+  const next = await fetchNextPayment().catch(() => null)
+  if (billing.value === b) payment.value = next
 }
 
 // Shows what Stripe has. Where it cannot be asked the page says so. Of two that
@@ -215,9 +221,11 @@ async function confirmed() {
     const b = await refreshBilling().catch(() => null)
     if (b && subscribed(b)) {
       show(b)
-      price()
+      // A payment from a bank account takes days, and can still fail.
+      await price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun. You can cancel at any time under Manage subscription.' }
+      const says = payment.value?.onItsWay ? ON_ITS_WAY : 'Your subscription has begun. You can cancel at any time under Manage subscription.'
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : `Thank you. ${says}` }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })

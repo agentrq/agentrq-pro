@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
@@ -91,6 +92,10 @@ func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
+
+// Called is what an organization with that name is called wherever it stands
+// by itself, such as in an email: one still Personal by its owner's name.
+func Called(name, owner string) string { return entity.Called(name, owner) }
 
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {

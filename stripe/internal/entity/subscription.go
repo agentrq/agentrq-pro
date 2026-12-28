@@ -143,6 +143,9 @@ type Bought struct {
 	// Currency is another one than US dollars, such as "GBP", that Stripe turns
 	// each payment into at the rate of that day; "" for none.
 	Currency string
+	// OnItsWay is whether its newest payment has not arrived, and can still
+	// fail.
+	OnItsWay bool
 	// TrialEnded is when its trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// Over is whether it can never run again.

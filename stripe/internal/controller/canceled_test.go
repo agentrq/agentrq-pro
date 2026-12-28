@@ -136,7 +136,7 @@ func TestCanceledIsTold(t *testing.T) {
 	if strings.Contains(w.bodies[0], "can't be used") {
 		t.Errorf("the first says that it is stopped: %s", w.bodies[0])
 	}
-	for _, says := range []string{date(now), date(inFull(14 * day)), "cannot be undone", "https://app.example/settings", "export", `"Personal"`} {
+	for _, says := range []string{date(now), date(inFull(14 * day)), "cannot be undone", "https://app.example/settings", "export", `"Person 10’s organization"`} {
 		if !strings.Contains(w.bodies[0], says) {
 			t.Errorf("the first says nothing of %q: %s", says, w.bodies[0])
 		}
@@ -685,7 +685,7 @@ func TestCanceledOnTwoServers(t *testing.T) {
 			t.Errorf("%s: %v, told %q", call, err, w.mails)
 		}
 	}
-	for _, call := range []string{"CountCanceled", "ListCanceled", "ListAdminsOf"} {
+	for _, call := range []string{"CountCanceled", "ListCanceled", "ListAdminsOf", "ListAccountsOf"} {
 		w = canceled(t, true)
 		w.repo.fails = call
 		if _, err := w.Canceled(ctx); err == nil {
@@ -695,6 +695,14 @@ func TestCanceledOnTwoServers(t *testing.T) {
 	w.repo.fails, w.nobody = "", down
 	if _, err := w.Canceled(ctx); !errors.Is(err, down) {
 		t.Errorf("without the addresses: %v", err)
+	}
+	w.nobody, w.nameless = nil, down
+	if _, err := w.Canceled(ctx); !errors.Is(err, down) {
+		t.Errorf("without the names: %v", err)
+	}
+	w.nameless = nil
+	if got, err := w.Canceled(ctx); err != nil || got.Organizations[0].Name != "Person 10’s organization" {
+		t.Errorf("%+v, %v", got, err)
 	}
 	w.repo.fails = "CountCanceled"
 	if _, err := w.Plans(ctx); err == nil {

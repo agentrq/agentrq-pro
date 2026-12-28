@@ -9,6 +9,15 @@ import "time"
 // PersonalName is the name of the organization everyone has of their own.
 const PersonalName = "Personal"
 
+// Called is what the organization of the person owner is called to anybody else,
+// and by itself where it is not theirs to look at: Personal tells nobody whose.
+func Called(name, owner string) string {
+	if name != PersonalName || owner == "" {
+		return name
+	}
+	return owner + "’s organization"
+}
+
 // Plan is an organization's plan.
 type Plan uint8
 
