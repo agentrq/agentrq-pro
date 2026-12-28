@@ -423,25 +423,26 @@ func TestLicensed(t *testing.T) {
 		if key != "good" {
 			return license.License{}, license.ErrNotThisServer
 		}
-		return license.License{}, nil
+		return license.License{Type: license.NonCommercial}, nil
 	}
-	if ended, err := Licensed(license.Choice{Keys: []string{"good"}, Now: time.Now(), Cover: cover}); ended || err != nil {
-		t.Errorf("%v, %v", ended, err)
+	if of, ended, err := Licensed(license.Choice{Keys: []string{"good"}, Now: time.Now(), Cover: cover}); of != entity.LicenseNoncommercial || ended || err != nil {
+		t.Errorf("%s, %v, %v", of, ended, err)
 	}
-	_, err := Licensed(license.Choice{Keys: []string{"bad"}, Now: time.Now(), Cover: cover})
-	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") {
-		t.Errorf("%v", err)
+	of, _, err := Licensed(license.Choice{Keys: []string{"bad"}, Now: time.Now(), Cover: cover})
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") || of != entity.LicenseUnknown {
+		t.Errorf("%s, %v", of, err)
 	}
 }
 
-// The plan is told only while no other add-on has the plans.
+// The plan is told only while no other add-on has the plans: it is then the
+// server's license, with its type.
 func TestPlanOfAnOrganization(t *testing.T) {
 	m := newMemory()
 	m.personal(7)
-	for has, want := range map[bool]entity.Plan{false: entity.PlanFree, true: entity.PlanUnknown} {
-		org, err := NewOrganizations(OrganizationsParams{Repository: m, People: fakePeople{}, HasPlans: func() bool { return has }}).Of(context.Background(), 7)
-		if err != nil || org.Plan != want {
-			t.Errorf("with plans %v: %v, %v", has, org.Plan, err)
+	for has, want := range map[bool]entity.Plan{false: entity.PlanLicensed, true: entity.PlanUnknown} {
+		org, err := NewOrganizations(OrganizationsParams{Repository: m, People: fakePeople{}, LicenseType: entity.LicenseCommercial, HasPlans: func() bool { return has }}).Of(context.Background(), 7)
+		if err != nil || org.Plan != want || (org.LicenseType == entity.LicenseCommercial) == has {
+			t.Errorf("with plans %v: %v %v, %v", has, org.Plan, org.LicenseType, err)
 		}
 	}
 }
