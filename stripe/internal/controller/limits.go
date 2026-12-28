@@ -7,12 +7,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // unheard is how long a plan that runs may go unread and still say which of its
@@ -36,12 +38,36 @@ func cameSince(s entity.Subscription, now time.Time) bool {
 	return runs(s.Status) && (came(s.EndsAt) || came(s.Next.From))
 }
 
+// seatsUnknown is whether what s says of the seats may be more than there are,
+// at the time now: a change is being made, or was and nobody has read Stripe
+// since; what was to come has come; or it is paid at a price, or stands at
+// something, that is not known here. On Free there are no seats to count.
+func seatsUnknown(s entity.Subscription, now time.Time) bool {
+	known := s.Status == entity.StatusUnpaid || runs(s.Status) || slices.Contains(planless, s.Status)
+	return s.Status != entity.StatusFree && (!known || s.UnknownPrice || s.ChangingUntil.After(s.SyncedAt) || cameSince(s, now))
+}
+
+// closes is whether nobody can work in the organization of account until it
+// has seen to its plan, as ListClosed says it of all. It is so on purpose of
+// one that is unpaid in another account of Stripe's too, which is left open as
+// there would be no way back (stuck): nobody pays for one more there, so nobody
+// new joins, until an admin of the server has seen to it.
+func closes(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, s entity.Subscription) (bool, error) {
+	if account == addon.RootAccountID || !stops(s) {
+		return false, nil // the server never closes root's
+	}
+	rows, err := r.ListPlans(ctx)
+	return slices.Contains(closing(sellingWith(terms, rows)), s.Status), err
+}
+
 // PlanOf is the plan that the limits of account's organization are of, as r
 // sees it at the time now. One that no admin has decided on has none, and the system defaults
 // count. One that has no plan any more, or whose subscription is of no plan
 // here, keeps its data whatever its age: what becomes of it is decided
-// elsewhere, or not known. So does one that may have another plan by now.
-func PlanOf(ctx context.Context, r repository.Repository, account int64, now time.Time) (limit.Plan, error) {
+// elsewhere, or not known. So does one that may have another plan by now. terms
+// are those that who subscribes accepts: nobody is closed while they lack
+// something, as nobody can subscribe.
+func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, now time.Time) (limit.Plan, error) {
 	organization, err := r.PersonalOrganization(ctx, account)
 	if err != nil || organization == 0 {
 		return limit.Plan{}, err
@@ -55,7 +81,11 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	s := mapper.SubscriptionToEntity(row)
 	if s.Status != entity.StatusFree && !runs(s.Status) {
-		return limit.Plan{KeepsData: true}, nil
+		closed, err := closes(ctx, r, terms, account, s)
+		if err != nil {
+			return limit.Plan{}, err
+		}
+		return limit.Plan{KeepsData: true, Closed: closed, SeatsUnknown: !closed && seatsUnknown(s, now)}, nil
 	}
 	plan, err := r.GetPlan(ctx, s.PlanID)
 	if err != nil {
@@ -71,6 +101,7 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
+	out.SeatsUnknown = seatsUnknown(s, now)
 	return out, nil
 }
 

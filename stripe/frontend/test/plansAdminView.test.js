@@ -341,6 +341,22 @@ describe('the list', () => {
     expect([one('plans-decide'), toasts.value[0].message]).toEqual([undefined, 'This has another effect now.'])
   })
 
+  it('says why nobody can subscribe, and stops nobody until then', async () => {
+    const lacks = 'app.termsUrl has the address of your terms, but no version.'
+    for (const [waiting, then] of [[0, '.'], [1, "; from then on 1 organization without one can't work until it chooses one."], [2, "; from then on 2 organizations without one can't work until they choose one."]]) {
+      Object.assign(server, { lacks, waiting, undecided: 3, plans: [FREE, PRO] })
+      await open()
+      expect(text('plans-lacks')).toContain(`${lacks} Set it under Config and restart the server. Until then nobody needs a plan${then}`)
+      app.unmount()
+    }
+    await open('?plan=2')
+    expect([one('plan-closes'), !!one('plan-form')]).toEqual([undefined, true])
+    app.unmount()
+    await open()
+    await click('plans-none')
+    expect(text('plans-decide')).toContain("They go on working until people can subscribe again, once the terms are complete. From then on they can't work until they choose a plan.")
+  })
+
   it.each([[1, "1 organization without a plan can't work from then on until it chooses one."], [2, "2 organizations without a plan can't work from then on until they choose one."]])('says how many the first plan on sale stops: %i', async (waiting, says) => {
     Object.assign(server, { waiting, plans: [FREE, { ...PRO, state: 'draft' }] })
     await open('?plan=2')
@@ -421,7 +437,7 @@ describe('a plan', () => {
     await type('agentMonth', '2')
     await type('agentYear', '20')
     await type('agentsMost', '600')
-    expect(text('plan-form')).toContain('A new price, also a lower one, is for new customers. 3 organizations on this plan keep their price.')
+    expect(text('plan-form')).toContain('A new price, also a lower one, is for new customers. 3 organizations on this plan keep their price. To change it for them, you have to do it in Stripe, and write to them 30 days before.')
     await pick('Sale', 'Not on sale')
     await save()
     expect(sent('PUT')).toEqual([['PUT /stripe/plans/2', { ...PRO, trialDays: 14, position: 0, seatYear: 21000, agentMonth: 200, agentYear: 2000, agentsMost: 600, state: 'offSale', warned: 0 }]])
@@ -815,5 +831,5 @@ it('goes to the sign-in once the session has ended, whatever it was doing', asyn
 })
 
 it('has help for its settings', () => {
-  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments', 'stripe.termsUrl', 'stripe.termsVersion', 'stripe.supportEmail'])
+  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments', 'stripe.termsVersion', 'stripe.supportEmail'])
 })

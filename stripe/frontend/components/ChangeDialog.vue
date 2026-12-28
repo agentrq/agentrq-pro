@@ -12,7 +12,7 @@
     <div data-test="billing-change" class="space-y-3 text-pretty" aria-live="polite">
       <p v-if="error" role="alert" data-test="billing-change-error" class="text-red-600 dark:text-red-400">{{ error }}</p>
       <p v-if="asking">Asking Stripe what it costs…</p>
-      <template v-else-if="quote"><p v-for="line in changeSays(billing, change, quote)" :key="line">{{ line }}</p></template>
+      <template v-else-if="quote"><p v-for="line in changeSays(billing, change, quote, currency)" :key="line">{{ line }}</p></template>
     </div>
     <template #footer>
       <button type="button" data-test="billing-change-cancel" :class="CANCEL_BUTTON" :disabled="saving" @click="close">{{ quote || asking ? 'Cancel' : 'Close' }}</button>
@@ -34,6 +34,8 @@ const props = defineProps({
   billing: { type: Object, required: true },
   // { planId, period, extraAgents, seats }; without seats they stay as many.
   change: { type: Object, required: true },
+  // What they pay in, '' for US dollars.
+  currency: { type: String, default: '' },
 })
 // changed says { payUrl, atOnce }. close says whether the page may be 'old' by
 // now, or it is 'unsure' whether the change was made; '' for neither.

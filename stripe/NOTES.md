@@ -132,9 +132,13 @@
   months only. Whoever no country is known of is told: they may live there, and
   a notice that never came gives them a year.
 - **A change to the year in the middle of a month renews nothing**
-  (`renewedAt`): a renewal begins when the period known before ended. The end of
+  (`renewedAt`): a renewal begins when the period known before ended, or whole
+  years later if nobody read it since. The end of
   a trial counts whenever it is first read, or a server that was off then would
   never tell.
+- **Only the newest payment is told of.** An earlier one that nobody was told of
+  goes to the log (`warnOfUntold`), also if there is no notice of it at all, as
+  while email was off: those have to be written to by a person.
 - **Two emails about one payment never go on one day** (`toldBefore`): they say
   the same, and the law wants two that are apart.
 - **The words on refunds and of the second box are the server's**
@@ -232,9 +236,23 @@
   would pay for 5 without a word. Only a change that names no seats takes
   everybody there is.
 - **Seats are not given back while open invitations hold them** (`heldError`):
-  accepting one looks at no seats, so more would be in than are paid for. More
+  who was invited could not join any more. More
   seats can still be bought while there are fewer than people and invitations.
   Not while `authn.invitePeople` is off: nobody can take one back then.
+- **A change holds the organization as it begins** (`HoldChange`), and nobody
+  joins until it is through (`limit.Plan.SeatsUnknown`): whoever joins at that
+  moment is counted by it, or waits. Else they could take a seat that goes. The
+  hold's time begins once there is one, and not with the wait for it.
+- **A change that nobody could read stays unknown until Stripe was read**, also
+  when another try fails before it asked for anything: `EndHold` puts back the
+  end of the earlier hold. Each hold has Stripe be read a minute after it, as a
+  server can die right after taking it, and counts as a reading itself: one that
+  began earlier would put the next one off by a day.
+- **At a price that is not known here nobody new joins** (`UnknownPrice`): what
+  is stored is from before it. Whoever is in stays, and Billing says it.
+- **People can still join while a first order is on Stripe's page**, where
+  nothing closed the organization, as on Free: they are more than the seats
+  then, which both tabs say, and nobody else joins.
 - **The first payment of a trial names only the amount Stripe gave**, and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
@@ -326,6 +344,10 @@
 - **`Amount.Total` is compared, and shown in the reminders for the United
   Kingdom alone**, where the law wants what is charged: with a credit,
   "$0.00 + tax" can be 1 dollar when it is shown and 3 when it is charged.
+- **An active subscription may not be paid yet** (`OnItsWay`): with a payment from
+  a bank account Stripe has it active at once, and the payment can still fail.
+- **An organization still called Personal goes by its owner's name** (`call`), as
+  in its invitations: in an email or a list Personal tells nobody whose it is.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.
@@ -347,7 +369,8 @@
   signed up before saying yes can join nothing, and an organization with no
   plan cannot be emptied.
 - **Nobody is closed while no plan is on sale** (`closing`): there would be no
-  way back in.
+  way back in. So it is while the terms lack a version (`Terms.Lacks`): nobody
+  could tell what was accepted, so nothing is sold.
 - **That the add-on was off is told by `seen_at` alone**, which each round
   writes: nothing of the add-on runs while it is off. So a server that is down
   for longer than `away` reads as one that ran without it, which leaves people

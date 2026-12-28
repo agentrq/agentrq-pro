@@ -12,6 +12,15 @@ import (
 // PersonalName is the name of the organization everyone has of their own.
 const PersonalName = "Personal"
 
+// Called is what the organization of the person owner is called to anybody else,
+// and by itself where it is not theirs to look at: Personal tells nobody whose.
+func Called(name, owner string) string {
+	if name != PersonalName || owner == "" {
+		return name
+	}
+	return owner + "’s organization"
+}
+
 // Plan is an organization's plan.
 type Plan uint8
 
@@ -91,9 +100,7 @@ type Organization struct {
 	Deletable bool
 	// Inviting is whether anybody can be invited on this server now.
 	Inviting bool
-	// People are how many are in it or invited to it, and Seats how many may
-	// be; 0 is no limit.
-	People, Seats int64
+	Places
 	// PausedWork is how much of people who left waits for an admin, read for
 	// admins alone.
 	PausedWork int64
@@ -102,6 +109,15 @@ type Organization struct {
 // IsAdmin is whether the person is one of its admins.
 func (o Organization) IsAdmin(personID int64) bool {
 	return slices.ContainsFunc(o.Members, func(m Member) bool { return m.Account.ID == personID && m.Role == RoleAdmin })
+}
+
+// Places are how many are in an organization, and how many are invited to it.
+type Places struct {
+	In, Invited int64
+	// Seats is how many may be, 0 for no limit. SeatsUnknown is that nobody can
+	// say it now, and nobody joins.
+	Seats        int64
+	SeatsUnknown bool
 }
 
 // NamedFor is o as the person personID, who works on the account accountID,

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -528,7 +529,7 @@ func TestOneThatEndedAtAnotherPrice(t *testing.T) {
 }
 
 func TestCheckoutBreaksOff(t *testing.T) {
-	for _, fails := range []string{"ListAdmins", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading", "HasTrial"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPlaces", "SaveCustomer", "SaveReading", "HasTrial"} {
 		w := selling(t)
 		w.repo.fails = fails
 		if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" {
@@ -563,7 +564,7 @@ func TestCheckoutBreaksOff(t *testing.T) {
 	if _, err := w.Portal(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the portal: %v", err)
 	}
-	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople", "CountTaken", "HasTrial"} {
+	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPlaces", "HasTrial"} {
 		w.repo.fails = fails
 		if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 			t.Errorf("read without %s: %v", fails, err)
@@ -1373,4 +1374,112 @@ func TestAnOlderCheckout(t *testing.T) {
 	if all := w.stripe.Checkouts(); len(all) != 3 || all[2].Status != "open" {
 		t.Errorf("%+v", all)
 	}
+}
+
+// The web app says before a deletion how long the records are kept.
+func TestTheWebAppSaysHowLongRecordsAreKept(t *testing.T) {
+	said, err := os.ReadFile("../../frontend/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("are kept for %d years,", recordYears); !strings.Contains(string(said), want) {
+		t.Errorf("the add-on's keptAtDeletion does not say %q", want)
+	}
+}
+
+// Terms that lack a version, or an address, sell nothing, as nobody could tell
+// what was accepted; and nobody is stopped for having no plan then.
+func TestTermsThatLackSomething(t *testing.T) {
+	w := selling(t)
+	closed := func(want ...int64) {
+		t.Helper()
+		if got, err := w.ListClosed(ctx); err != nil || !slices.Equal(got, want) {
+			t.Errorf("closed %v, %v, want %v", got, err, want)
+		}
+	}
+	closed(ada.AccountID)
+	for _, terms := range []entity.Terms{{URL: accepted.URL}, {Version: accepted.Version}} {
+		w.Terms = terms
+		closed()
+		b, err := w.Billing(ctx, ada)
+		if err != nil || b.Closed || len(b.Offers) != 0 {
+			t.Errorf("%+v: %+v, %v", terms, b, err)
+		}
+		order := monthly
+		order.Terms = terms
+		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrNotOffered) || len(w.stripe.Checkouts()) != 0 {
+			t.Errorf("%+v: %v", terms, err)
+		}
+		p, err := w.Plans(ctx)
+		if err != nil || p.Lacks != terms.Lacks() || p.Lacks == "" || p.Waiting != 1 {
+			t.Errorf("%+v: %+v, %v", terms, p, err)
+		}
+		// The first plan on sale stops nobody meanwhile.
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }), w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State, p.Warned = entity.PlanOnSale, 0 }))
+		if _, err := w.Decide(ctx, entity.Decision{Selling: true}); !errors.Is(err, entity.ErrOtherwise) {
+			t.Errorf("%+v: decided as if it were sold: %v", terms, err)
+		}
+	}
+	w.Terms = accepted
+	closed(ada.AccountID)
+	if p, err := w.Plans(ctx); err != nil || p.Lacks != "" || p.Waiting != 0 {
+		t.Errorf("%+v, %v", p, err)
+	}
+	// Who has subscribed can still change to another plan.
+	w = subscribed(t, entity.PeriodMonth)
+	w.Terms = entity.Terms{URL: accepted.URL}
+	b, err := w.Billing(ctx, ada)
+	if err != nil || len(b.Offers) == 0 {
+		t.Errorf("%+v, %v", b, err)
+	}
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodYear, Seats: 1}); err != nil {
+		t.Errorf("a change to the year: %v", err)
+	}
+}
+
+// Who changes a price in Stripe is told in the log to write to who pays it; a
+// change of the plan or the period is their own.
+func TestAnotherPriceInStripe(t *testing.T) {
+	log := logged(t)
+	w := subscribed(t, entity.PeriodMonth)
+	const says = "the price of a subscription was changed in Stripe"
+	refresh := func(price string, want bool, agents ...string) {
+		t.Helper()
+		was := len(log.String())
+		w.hold(t, func(s *stripetest.Subscription) {
+			if s.Price = price; len(agents) > 0 {
+				s.Agents, s.AgentsAt = 3, agents[0]
+			} else if s.AgentsAt == "" {
+				s.Agents = 0
+			}
+		})
+		if _, err := w.Refresh(ctx, 1); err != nil || strings.Contains(log.String()[was:], says) != want {
+			t.Errorf("%s: %v, %s", price, err, log.String()[was:])
+		}
+	}
+	at := func(plan int16, period model.Period) string {
+		var p model.Price
+		must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", plan, model.ItemSeat, period).Order("created_at DESC, id").Take(&p).Error)
+		return p.ID
+	}
+	month := at(entity.PlanPro, model.PeriodMonth)
+	refresh(month, false)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 300 }))
+	var agents []model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", entity.PlanPro, model.ItemAgent, model.PeriodMonth).Order("amount").Find(&agents).Error)
+	refresh(month, false, agents[0].ID)
+	refresh(month, true, agents[1].ID)
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth = 2500 }))
+	var dearer model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ? AND amount = 2500", entity.PlanPro, model.ItemSeat, model.PeriodMonth).Take(&dearer).Error)
+	refresh(dearer.ID, true)
+	refresh(dearer.ID, false)
+	// The next extra agent costs what its seat price says.
+	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentMonth = 400 }))
+	var agent model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ? AND amount = 2500 AND agent_amount = 400", entity.PlanPro, model.ItemSeat, model.PeriodMonth).Take(&agent).Error)
+	refresh(agent.ID, true, "")
+	w.hold(t, func(s *stripetest.Subscription) { s.Agents = 0 })
+	refresh(at(entity.PlanPro, model.PeriodYear), false)
+	refresh(at(studio, model.PeriodYear), false)
 }

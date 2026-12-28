@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // What the Billing tab says of an organization's plan, from the server's answer.
+import { waitSays } from '../../authn/frontend/words'
 import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
 import { agentPrice, money, pays, plural, seatPrice } from './money'
 
@@ -38,6 +39,26 @@ export const leastSeats = (b) => Math.max(b.people, Math.min(taken(b), b.seats))
 
 /** Why it cannot be fewer, '' where nobody is invited. */
 export const heldSays = (b) => (b.invited ? `${plural(b.invited, 'seat is', 'seats are')} held by open invitations: take them back under Organization to have fewer.` : '')
+
+/** Who of those invited can join now, and how many seats there are too few; '' for enough. Seats that go with the next payment are given to nobody. */
+export function waitingSays(b) {
+  if (!['trial', 'active', 'pastDue'].includes(b.status) || b.seatsUnknown) return ''
+  return waitSays({ people: b.people, invited: b.invited ?? 0, seats: b.next?.seats ? Math.min(b.seats, b.next.seats) : b.seats })
+}
+
+/** Why nobody new can join while nobody can say how many seats there are; '' where it is known. */
+export function unknownSays(b) {
+  if (!b.seatsUnknown) return ''
+  return `${b.unknownPrice ? 'What was bought in Stripe is of no plan here' : 'How many seats there are is not known right now'}, so nobody new can join. Whoever is in stays.`
+}
+
+/** Who of those invited can join with so many seats; '' where nobody is invited. */
+export function joinSays({ people, invited }, seats) {
+  if (!invited) return ''
+  const free = Math.max(seats - people, 0), are = `${plural(invited, 'person is', 'people are')} invited. With ${plural(seats, 'seat')}`
+  if (free >= invited) return `${are} ${invited === 1 ? 'they' : 'all of them'} can join.`
+  return free ? `${are} only ${count(free)} of them can join.` : `${are} they can’t join yet.`
+}
 
 function seatsTaken(b) {
   const n = taken(b)
@@ -267,9 +288,12 @@ function agentsSay(b, { planId, period, extraAgents }) {
 }
 
 /** What a quoted change does, one sentence each. */
-export function changeSays(b, change, quote) {
+export function changeSays(b, change, quote, currency = '') {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
-  const agents = [...seatsSay(b, change, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
+  // Of the moment it was reckoned at, which may be later than the page behind.
+  const short = quote.seats < taken(quote) ? [joinSays(quote, quote.seats)].filter(Boolean) : []
+  const agents = [...seatsSay(b, change, quote), ...short, ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
+  if (currency) agents.push(`You pay in ${currency}, each time at the exchange rate of that day.`)
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]

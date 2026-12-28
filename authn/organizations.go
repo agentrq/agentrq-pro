@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
@@ -38,12 +39,22 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
-// CountPeople is how many are in the organization, or invited to it: those a
-// seat is taken by. In a transaction that holds the organization
-// (HoldOrganization) nobody is invited or joins meanwhile.
-func CountPeople(db *gorm.DB, organizationID int64) (int64, error) {
-	return repository.CountPeople(db, organizationID)
+// CountPlaces is how many are in the organization, and how many are invited to
+// it: a seat is taken by each. In a transaction that holds the organization
+// (HoldPeople) nobody is invited or joins meanwhile.
+func CountPlaces(db *gorm.DB, organizationID int64) (in, invited int64, err error) {
+	return repository.CountPlaces(db, organizationID)
 }
+
+// HoldPeople has nobody be invited to the organization, join or leave it until
+// tx ends. It is whether there is one. On Postgres tx waits a few seconds at
+// most from then on, for this and for any other row; LockedOut is the error.
+func HoldPeople(tx *gorm.DB, organizationID int64) (bool, error) {
+	return repository.HoldOrganization(tx, organizationID)
+}
+
+// LockedOut is whether err is of such a wait that took too long.
+func LockedOut(err error) bool { return repository.LockedOut(err) }
 
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.
@@ -76,7 +87,8 @@ const OrganizationList = handler.OrganizationList
 const OrganizationDelete = handler.OrganizationDelete
 
 // OrganizationCreate is the name of the route by which somebody without an
-// organization of their own makes it.
+// organization of their own makes it. An add-on that closes accounts leaves it
+// open: theirs can be made from a closed one they are in.
 const OrganizationCreate = handler.OrganizationCreate
 
 // RemovalRoutes are the names of the routes by which people go from an
@@ -91,6 +103,10 @@ func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
+
+// Called is what an organization with that name is called wherever it stands
+// by itself, such as in an email: one still Personal by its owner's name.
+func Called(name, owner string) string { return entity.Called(name, owner) }
 
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {

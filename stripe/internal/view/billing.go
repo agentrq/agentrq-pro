@@ -74,6 +74,9 @@ type Billing struct {
 	// Changing is whether a change is being made, or may be: until it is over
 	// there is no other.
 	Changing bool `json:"changing"`
+	// SeatsUnknown is that nobody can say how many seats there are now, and
+	// that nobody who is invited joins until then.
+	SeatsUnknown bool `json:"seatsUnknown,omitempty"`
 	// Closed is whether nothing works until there is a plan.
 	Closed bool `json:"closed"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here.
@@ -161,6 +164,9 @@ type Quote struct {
 	RecurringTotal int64     `json:"recurringTotal"`
 	From           time.Time `json:"from"`
 	Seats          int64     `json:"seats"`
+	// People are in the organization now, and Invited hold a seat beside them.
+	People  int64 `json:"people"`
+	Invited int64 `json:"invited"`
 	// AgentAmount is what an extra agent costs from then on, 0 for none sold.
 	AgentAmount int64 `json:"agentAmount"`
 	Revision    int64 `json:"revision"`
@@ -174,9 +180,10 @@ type Changed struct {
 
 // Payment is what is paid next, in cents of a US dollar, without the tax, and
 // whether tax comes on top. Currency is what Stripe turns it into, missing for
-// dollars.
+// dollars. OnItsWay is whether the one before it has not arrived yet.
 type Payment struct {
 	Amount   int64  `json:"amount"`
 	Taxed    bool   `json:"taxed"`
 	Currency string `json:"currency,omitempty"`
+	OnItsWay bool   `json:"onItsWay,omitempty"`
 }

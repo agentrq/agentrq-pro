@@ -10,12 +10,14 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync/atomic"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -121,9 +123,8 @@ type (
 		DB func(ctx context.Context) *gorm.DB
 		// Accounts selects the id of every account there is, in tx.
 		Accounts func(tx *gorm.DB) *gorm.DB
-		// Seats is how many people may be in account's organization, as tx sees
-		// it; 0 is no limit.
-		Seats func(tx *gorm.DB, account int64) (int64, error)
+		// Plan is the plan of account's organization, as tx sees it.
+		Plan func(tx *gorm.DB, account int64) (limit.Plan, error)
 	}
 
 	repository struct {
@@ -207,6 +208,9 @@ func (r *repository) transaction(ctx context.Context, steps func(Repository) err
 		return steps(&repository{Params: within, joins: r.joins})
 	}, options...)
 	done(err)
+	if LockedOut(err) {
+		return fmt.Errorf("%w: %w", ErrBusy, err)
+	}
 	return err
 }
 

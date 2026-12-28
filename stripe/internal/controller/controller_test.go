@@ -125,6 +125,13 @@ func (b *broken) DeleteNoticesOf(ctx context.Context, organizationID int64, kind
 	return b.Repository.DeleteNoticesOf(ctx, organizationID, kind)
 }
 
+func (b *broken) ListAccountsOf(ctx context.Context, organizations []int64) ([]model.Account, error) {
+	if err := b.fail("ListAccountsOf"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListAccountsOf(ctx, organizations)
+}
+
 func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
 	if err := b.fail("AccountOf"); err != nil {
 		return 0, err
@@ -137,6 +144,13 @@ func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time)
 		return false, err
 	}
 	return b.Repository.ClaimNotice(ctx, n, now)
+}
+
+func (b *broken) IsNoticeOver(ctx context.Context, id int64, kind model.NoticeKind, about time.Time) (bool, error) {
+	if err := b.fail("IsNoticeOver"); err != nil {
+		return false, err
+	}
+	return b.Repository.IsNoticeOver(ctx, id, kind, about)
 }
 
 func (b *broken) SaveNotice(ctx context.Context, n model.Notice) error {
@@ -294,18 +308,18 @@ func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16)
 	return b.Repository.ListPricesOfPlan(ctx, account, id)
 }
 
-func (b *broken) HoldChange(ctx context.Context, id int64, now, until time.Time) (bool, error) {
+func (b *broken) HoldChange(ctx context.Context, id int64, clock func() time.Time, length time.Duration) (repository.Hold, bool, error) {
 	if err := b.fail("HoldChange"); err != nil {
-		return false, err
+		return repository.Hold{}, false, err
 	}
-	return b.Repository.HoldChange(ctx, id, now, until)
+	return b.Repository.HoldChange(ctx, id, clock, length)
 }
 
-func (b *broken) EndHold(ctx context.Context, id int64, until time.Time) error {
+func (b *broken) EndHold(ctx context.Context, id int64, h repository.Hold) error {
 	if err := b.fail("EndHold"); err != nil {
 		return err
 	}
-	return b.Repository.EndHold(ctx, id, until)
+	return b.Repository.EndHold(ctx, id, h)
 }
 
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
@@ -411,11 +425,11 @@ func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, 
 	return b.Repository.CountPeople(ctx, organizationID)
 }
 
-func (b *broken) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
-	if err := b.fail("CountTaken"); err != nil {
-		return 0, err
+func (b *broken) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {
+	if err := b.fail("CountPlaces"); err != nil {
+		return 0, 0, err
 	}
-	return b.Repository.CountTaken(ctx, organizationID)
+	return b.Repository.CountPlaces(ctx, organizationID)
 }
 
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
@@ -464,7 +478,9 @@ type world struct {
 	notOpened error
 	// nobody fails what is asked of the addresses.
 	nobody error
-	at     time.Time
+	// nameless fails what is asked of the names.
+	nameless error
+	at       time.Time
 }
 
 func start(t *testing.T) *world {
@@ -526,6 +542,14 @@ func start(t *testing.T) *world {
 			}
 			return out, w.nobody
 		},
+		Names: func(_ context.Context, ids []int64) (map[int64]string, error) {
+			out := map[int64]string{}
+			for _, id := range ids {
+				out[id] = fmt.Sprintf("Person %d", id)
+			}
+			return out, w.nameless
+		},
+		Called: authn.Called,
 	}).(*controller)
 	return w
 }

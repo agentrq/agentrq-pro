@@ -47,7 +47,9 @@ type (
 	// FreeEndsAt is the first date on which Free ends, for FreeEnding of them
 	// or for all.
 	PlansResponse struct {
-		Plans          []Plan     `json:"plans"`
+		Plans []Plan `json:"plans"`
+		// Lacks is why nobody can subscribe; missing where they can.
+		Lacks          string     `json:"lacks,omitempty"`
 		Undecided      int64      `json:"undecided"`
 		Reopened       int64      `json:"reopened"`
 		Waiting        int64      `json:"waiting"`

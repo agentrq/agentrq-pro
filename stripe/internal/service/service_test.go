@@ -212,3 +212,23 @@ func TestCustomer(t *testing.T) {
 		t.Errorf("with no secret: %v", err)
 	}
 }
+
+// A payment from a bank account takes days: the subscription runs meanwhile, and
+// its invoice is open. One that did not go through, or belongs to a change, is
+// told another way.
+func TestAPaymentOnItsWay(t *testing.T) {
+	pretended, s := pretend(t)
+	for _, c := range []struct {
+		is   stripetest.Subscription
+		want bool
+	}{
+		{stripetest.Subscription{Status: "active", OnItsWay: true}, true}, {stripetest.Subscription{Status: "active"}, false},
+		{stripetest.Subscription{Status: "active", OnItsWay: true, ByInvoice: true}, false}, {stripetest.Subscription{Status: "past_due", OnItsWay: true}, false}, {stripetest.Subscription{Status: "active", OnItsWay: true, Pending: 1800000000}, false},
+	} {
+		c.is.ID, c.is.Seats = "sub_1", 1
+		pretended.Hold("cus_1", c.is)
+		if got, err := s.Subscriptions(context.Background(), "cus_1"); err != nil || got[0].OnItsWay != c.want {
+			t.Errorf("%+v: %+v, %v", c.is, got, err)
+		}
+	}
+}

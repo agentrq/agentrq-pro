@@ -172,7 +172,7 @@ func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
 // PlansToView are the plans as an admin sees them.
 func PlansToView(p entity.Plans) view.PlansResponse {
 	out := view.PlansResponse{
-		Plans: make([]view.Plan, len(p.Plans)), Undecided: p.Undecided, Reopened: p.Reopened, Waiting: p.Waiting, UnknownPrice: p.UnknownPrice, Canceled: p.Canceled,
+		Plans: make([]view.Plan, len(p.Plans)), Lacks: p.Lacks, Undecided: p.Undecided, Reopened: p.Reopened, Waiting: p.Waiting, UnknownPrice: p.UnknownPrice, Canceled: p.Canceled,
 		FreeEndsAt: timeToModel(p.FreeEnds.EndsAt), FreeEnding: p.FreeEnds.Organizations, FreeEndsForAll: p.FreeEndsForAll,
 	}
 	for i, plan := range p.Plans {

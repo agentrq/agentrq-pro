@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, waitingOf, whole } from '../billing'
+import { changeable, changeSays, changeTo, deletion, features, headline, joinSays, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, unknownSays, waitingOf, waitingSays, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -141,6 +141,35 @@ describe('what is paid', () => {
     [{ seats: 5, people: 2, invited: 1 }, '3 of 5 seats taken: 2 people, 1 invited'],
     [{ seats: 2, people: 1, invited: 2 }, '3 in or invited, 2 seats: 1 person, 2 invited'],
   ])('counts who is invited as the Organization tab does: %j', (has, says) => expect(lines({ ...active, ...has }, null)[1].value).toBe(says))
+  it.each([
+    [{}, ''], [{ seats: 3, invited: 2 }, ''], [{ people: 4 }, ''],
+    [{ invited: 2 }, '2 people are invited, and no seat is free: they can’t join yet. 2 more seats are needed.'],
+    [{ seats: 2, invited: 2 }, '2 people are invited, and 1 seat is free: the first to say yes can join. 1 more seat is needed for everybody.'],
+    // Seats that go with the next payment are given to nobody.
+    [{ seats: 3, invited: 2, next: { seats: 2 } }, '2 people are invited, and 1 seat is free: the first to say yes can join. 1 more seat is needed for everybody.'],
+    [{ invited: 1, next: { seats: 3 } }, '1 person is invited, and no seat is free: they can’t join yet. 1 more seat is needed.'],
+    [{ invited: 1, next: {}, status: 'trial' }, '1 person is invited, and no seat is free: they can’t join yet. 1 more seat is needed.'],
+    [{ invited: 1, status: 'pastDue' }, '1 person is invited, and no seat is free: they can’t join yet. 1 more seat is needed.'],
+    // Nothing is counted without a plan that runs, or where nobody can say the number.
+    [{ invited: 2, status: 'free', seats: 0 }, ''], [{ invited: 2, status: 'unpaid' }, ''], [{ invited: 2, seatsUnknown: true }, ''],
+  ])('says who can join now, and how many seats there are too few: %j', (has, says) => expect(waitingSays({ ...active, ...has })).toBe(says))
+  it('says why nobody new can join where the seats are not known', () => {
+    expect(unknownSays(active)).toBe('')
+    expect(unknownSays({ ...active, seatsUnknown: true })).toBe('How many seats there are is not known right now, so nobody new can join. Whoever is in stays.')
+    expect(unknownSays({ ...active, seatsUnknown: true, unknownPrice: true })).toBe('What was bought in Stripe is of no plan here, so nobody new can join. Whoever is in stays.')
+  })
+  it.each([
+    [1, 0, 1, ''], [1, undefined, 1, ''],
+    [1, 2, 1, '2 people are invited. With 1 seat they can’t join yet.'], [1, 1, 1, '1 person is invited. With 1 seat they can’t join yet.'],
+    [1, 3, 2, '3 people are invited. With 2 seats only 1 of them can join.'],
+    [1, 2, 3, '2 people are invited. With 3 seats all of them can join.'], [1, 1, 2, '1 person is invited. With 2 seats they can join.'],
+    [5, 2, 3, '2 people are invited. With 3 seats they can’t join yet.'],
+  ])('says who can join: %i in, %j invited, %i seats', (people, invited, seats, says) => expect(joinSays({ people, invited }, seats)).toBe(says))
+  it('says it with what a change costs, where somebody has to wait, as it is by then', () => {
+    const says = (seats) => changeSays({ ...active, extraAgents: 0, invited: 9 }, { planId: 2, period: 'month', extraAgents: 0, seats }, { atOnce: true, due: 0, recurring: 6000, from: at, seats, people: 1, invited: 2 }).join(' ')
+    expect(says(2)).toContain('2 people are invited. With 2 seats only 1 of them can join.')
+    expect(says(3)).not.toContain('invited')
+  })
   it('says when more have joined than there are seats', () => {
     expect(lines({ ...active, people: 3 }, null)[1]).toEqual({ label: 'Seats', value: '3 in or invited, 1 seat', under: '1 seat for $20 a month' })
   })
@@ -226,6 +255,7 @@ describe('a change', () => {
     expect(changeSays(active, more, { atOnce: true, due: 155, dueTaxed: false, recurring: 2700, recurringTaxed: false, from: at }).join()).not.toContain('tax')
     // A credit left nothing but some of the tax.
     expect(changeSays(active, more, { atOnce: true, due: 0, dueTaxed: true, recurring: 2700, from: at })[0]).toContain('you pay $0.00 + tax now')
+    for (const atOnce of [true, false]) expect(changeSays(active, more, { atOnce, due: 155, recurring: 2700, from: at }, 'GBP').at(-1)).toBe('You pay in GBP, each time at the exchange rate of that day.')
     expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, from: at })[0]).toBe('It counts at once, and you pay nothing now.')
     expect(changeSays(active, { planId: 3, period: 'year', extraAgents: 5 }, { atOnce: false, due: 0, recurring: 20000, from: later })).toEqual([
       'Until February 10, 2027 everything stays as it is. From then on you pay $200.00 a year. You can take it back until then.', 'It comes with your 5 extra agents.'])

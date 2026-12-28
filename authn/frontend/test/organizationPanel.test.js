@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
+import '../../../agentrq/frontend/src/addons'
+import { bundledAddOns, setRegisteredAddOns } from '../../../agentrq/frontend/src/addOnRegistry'
 import { switchAccount } from '../../../agentrq/frontend/src/composables/useAccountSwitch'
 
 const toasted = vi.fn()
@@ -182,9 +184,9 @@ describe('deleting the organization', () => {
     vi.restoreAllMocks()
   })
 
-  const open = async (organization = deletable) => {
+  const open = async (organization = deletable, user = ada) => {
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
-      if (url.endsWith('/auth/user')) return ada
+      if (url.endsWith('/auth/user')) return user
       if (url.endsWith('/organizations')) return organizations()
       return init?.method === 'DELETE' ? deletion() : answer(organization)
     }))
@@ -225,9 +227,21 @@ describe('deleting the organization', () => {
     expect(dialog).toContain('deleted for good')
     expect(dialog).toContain('Type Personal to confirm.')
     expect(dialog).not.toContain('money')
+    expect(one('delete-organization-kept')).toBeNull()
     button('Cancel').click()
     await nextTick()
     expect(page.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('says what the add-ons that are on keep, after what goes', async () => {
+    const bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', keptAtDeletion: 'Receipts are kept.' }])
+    forgetUser()
+    await open(deletable, { ok: true, status: 200, json: async () => ({ id: '00000000007', name: 'Ada', addons: ['paid'] }) })
+    one('delete-organization').click()
+    await nextTick()
+    await vi.waitFor(() => expect(one('delete-organization-kept')?.textContent).toBe('Receipts are kept.'))
+    setRegisteredAddOns(bundle)
   })
 
   it('says a subscription is lost where an add-on sells them', async () => {

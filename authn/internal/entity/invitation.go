@@ -56,10 +56,8 @@ type (
 	Invitations struct {
 		// On is whether anybody can be invited on this server now.
 		On bool
-		// People are how many are in the organization or invited to it, and
-		// Seats how many may be; 0 is no limit.
-		People, Seats int64
-		Open          []Invitation
+		Places
+		Open []Invitation
 	}
 )
 

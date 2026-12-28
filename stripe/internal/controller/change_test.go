@@ -253,7 +253,7 @@ func TestInvitationsHoldSeats(t *testing.T) {
 		t.Errorf("inviting is off: %v", err)
 	}
 	w.Inviting = true
-	w.repo.fails = "CountTaken"
+	w.repo.fails = "CountPlaces"
 	if _, err := w.Quote(ctx, ada, seats(3)); !errors.Is(err, down) {
 		t.Errorf("without a count: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestThePortalWithoutAReading(t *testing.T) {
 }
 
 func TestChangeBreaksOff(t *testing.T) {
-	for _, fails := range []string{"ListAdmins", "GetByOrganization", "ListPrices", "GetPlan", "CountPeople", "ListPricesOfPlan"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "ListPrices", "GetPlan", "CountPlaces", "ListPricesOfPlan"} {
 		w := subscribed(t, entity.PeriodMonth)
 		w.repo.fails = fails
 		if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !errors.Is(err, down) {
@@ -874,6 +874,10 @@ func TestALostAnswer(t *testing.T) {
 	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrUnclear) {
 		t.Errorf("%v", err)
 	}
+	// Nobody joins until it is read, so that is as soon as the hold is over.
+	if row, err := w.repo.GetByOrganization(ctx, 1); err != nil || row.ChangingUntil == 0 || row.NextSyncAt != row.ChangingUntil+60 {
+		t.Errorf("held until %d and read at %d, %v", row.ChangingUntil, row.NextSyncAt, err)
+	}
 	// The payment did not go through, and nor did the answer.
 	w = subscribed(t, entity.PeriodMonth)
 	q, err = w.Quote(ctx, ada, pro(5))
@@ -960,6 +964,11 @@ func TestNextPayment(t *testing.T) {
 	want(2000, "in pounds")
 	pays = ""
 	w.hold(t, func(s *stripetest.Subscription) { s.Pays = "" })
+	w.hold(t, func(s *stripetest.Subscription) { s.OnItsWay = true })
+	if got, err := w.NextPayment(ctx, ada); err != nil || got != (entity.Payment{Amount: plain(2000), OnItsWay: true}) {
+		t.Errorf("the one before not there yet: %v, %v", got, err)
+	}
+	w.hold(t, func(s *stripetest.Subscription) { s.OnItsWay = false })
 	w.stripe.BreakRead("/v1/subscriptions", http.StatusInternalServerError)
 	want(2000, "without its currency")
 	w.make(t, pro(5))

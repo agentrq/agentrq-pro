@@ -81,3 +81,12 @@ func TestIsAdmin(t *testing.T) {
 		}
 	}
 }
+
+// By itself a Personal organization goes by whose it is.
+func TestCalled(t *testing.T) {
+	for _, c := range [][3]string{{"Acme", "Gail", "Acme"}, {PersonalName, "Gail", "Gail’s organization"}, {PersonalName, "", PersonalName}} {
+		if got := Called(c[0], c[1]); got != c[2] {
+			t.Errorf("%q of %q is called %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

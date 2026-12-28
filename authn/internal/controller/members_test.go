@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -24,6 +25,9 @@ import (
 
 func (m *memory) HoldOrganization(_ context.Context, id int64) (bool, error) {
 	_, there := m.organizations[id]
+	if m.held != nil {
+		m.held()
+	}
 	return there, m.call("HoldOrganization")
 }
 
@@ -39,22 +43,32 @@ func (m *memory) GetRole(_ context.Context, organizationID, userID int64) (model
 	return 0, repository.ErrNotFound
 }
 
-func (m *memory) CountPeople(_ context.Context, organizationID int64) (n int64, err error) {
+func (m *memory) CountPeople(_ context.Context, organizationID int64) (int64, error) {
+	in, invited := m.places(organizationID)
+	return in + invited, m.call("CountPeople")
+}
+
+func (m *memory) CountPlaces(_ context.Context, organizationID int64) (in, invited int64, err error) {
+	in, invited = m.places(organizationID)
+	return in, invited, m.call("CountPlaces")
+}
+
+func (m *memory) places(organizationID int64) (in, invited int64) {
 	for _, member := range m.members {
 		if member.OrganizationID == organizationID {
-			n++
+			in++
 		}
 	}
 	for _, i := range m.invitations {
 		if i.OrganizationID == organizationID {
-			n++
+			invited++
 		}
 	}
-	return n, m.call("CountPeople")
+	return in, invited
 }
 
-func (m *memory) CountSeats(context.Context, int64) (int64, error) {
-	return m.seats, m.call("CountSeats")
+func (m *memory) PlanOf(context.Context, int64) (limit.Plan, error) {
+	return m.plan, m.call("PlanOf")
 }
 
 func (m *memory) SaveName(_ context.Context, organizationID int64, name string) error {
@@ -389,10 +403,10 @@ func TestInvite(t *testing.T) {
 
 // Nothing is stored when any step fails, and the failure is not an answer.
 func TestInviteFails(t *testing.T) {
-	for _, step := range []string{"GetPersonalID", "GetRole", "GetRole 1", "GetRole 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "DeleteExpired", "CreateInvitation", "CountSeats", "CountPeople", "ListInvitations"} {
+	for _, step := range []string{"GetPersonalID", "GetRole", "GetRole 1", "GetRole 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "DeleteExpired", "CreateInvitation", "PlanOf", "CountPeople", "ListInvitations"} {
 		w := newTown()
 		if step == "CountPeople" {
-			w.seats = 9 // counted where a plan says how many
+			w.plan.Seats = 9 // counted where a plan says how many
 		}
 		name, skip, _ := strings.Cut(step, " ")
 		w.fail[name], w.skip[name] = errDown, len(skip)
@@ -408,7 +422,7 @@ func TestInviteFails(t *testing.T) {
 // Joined and invited people take the plan's seats together.
 func TestSeats(t *testing.T) {
 	w := newTown()
-	w.seats = 4 // three are in
+	w.plan.Seats = 4 // three are in
 	if _, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +431,7 @@ func TestSeats(t *testing.T) {
 	}
 	// Where none says how many, so many are open at once, and one past its end
 	// is not.
-	w.seats = 0
+	w.plan.Seats = 0
 	for i := range 19 {
 		if _, err := w.Invite(ctx, on(ada), fmt.Sprint("f", i, "@example.com"), entity.RoleMember); err != nil {
 			t.Errorf("no limit, %d: %v", i, err)
@@ -479,7 +493,7 @@ func TestTheLicensesSeats(t *testing.T) {
 
 func TestInvitationsAreListed(t *testing.T) {
 	w := newTown()
-	w.seats = 9
+	w.plan.Seats = 9
 	sent, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember)
 	if err != nil {
 		t.Fatal(err)
@@ -487,13 +501,13 @@ func TestInvitationsAreListed(t *testing.T) {
 	inv := sent.Invitation
 	inv.TokenHash = "" // which nobody reads
 	got, err := w.Invitations(ctx, on(bob))
-	if err != nil || !got.On || got.People != 4 || got.Seats != 9 || !slices.Equal(got.Open, []entity.Invitation{inv}) {
+	if err != nil || !got.On || got.In != 3 || got.Invited != 1 || got.Seats != 9 || !slices.Equal(got.Open, []entity.Invitation{inv}) {
 		t.Errorf("%+v, %v", got, err)
 	}
 	if _, err := w.Invitations(ctx, on(cy)); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("a member: %v", err)
 	}
-	for _, step := range []string{"GetPersonalID", "GetRole", "ListInvitations", "CountPeople", "CountSeats"} {
+	for _, step := range []string{"GetPersonalID", "GetRole", "ListInvitations", "CountPlaces", "PlanOf"} {
 		w.fail = map[string]error{step: errDown}
 		if got, err := w.Invitations(ctx, on(ada)); !errors.Is(err, errDown) || got.Open != nil {
 			t.Errorf("%s: %+v, %v", step, got, err)
@@ -647,7 +661,7 @@ func TestRemove(t *testing.T) {
 // An invitation taken back between being read and being used lets nobody in.
 func TestJoinTakenBackMeanwhile(t *testing.T) {
 	w := newTown()
-	joined, err := join(ctx, w.memory, 1, ada, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
+	joined, err := join(ctx, w.memory, ada, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
 	if joined || err != nil || w.role(di) != "" {
 		t.Errorf("%v, %v, %q", joined, err, w.role(di))
 	}
@@ -719,7 +733,7 @@ func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined
 // name that tells a member whose it is.
 func TestTheOrganizationsPage(t *testing.T) {
 	w := newTown()
-	w.seats = 5
+	w.plan.Seats = 5
 	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
 		t.Fatal(err)
 	}
@@ -734,11 +748,11 @@ func TestTheOrganizationsPage(t *testing.T) {
 		if want := map[int64]int64{ada: 70, bob: 70}[person]; org.PausedWork != want {
 			t.Errorf("person %d is told of %d paused, want %d", person, org.PausedWork, want)
 		}
-		if org.Name != name || !org.Inviting || org.People != 4 || org.Seats != 5 || len(org.Members) != 3 {
-			t.Errorf("person %d: %q, inviting %v, %d of %d, %d members", person, org.Name, org.Inviting, org.People, org.Seats, len(org.Members))
+		if org.Name != name || !org.Inviting || org.In != 3 || org.Invited != 1 || org.Seats != 5 || len(org.Members) != 3 {
+			t.Errorf("person %d: %q, inviting %v, %+v, %d members", person, org.Name, org.Inviting, org.Places, len(org.Members))
 		}
 	}
-	for _, step := range []string{"GetOrganization", "CountPeople", "CountSeats", "Paused"} {
+	for _, step := range []string{"GetOrganization", "CountPlaces", "PlanOf", "Paused"} {
 		w.fail = map[string]error{step: errDown}
 		if _, err := w.Organization(ctx, on(ada)); !errors.Is(err, errDown) {
 			t.Errorf("%s broken: %v", step, err)

@@ -8,6 +8,7 @@
 package stripe
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -46,7 +47,7 @@ const (
 var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsUrl: \"\"\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
@@ -71,9 +72,8 @@ type config struct {
 	AllowLiveKey bool `yaml:"allowLiveKey"`
 	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
 	ManagedPayments bool `yaml:"managedPayments"`
-	// TermsURL is where the terms are that whoever subscribes accepts, and
-	// TermsVersion which of them, such as their date; both empty for none.
-	TermsURL     string `yaml:"termsUrl"`
+	// TermsVersion is which of the terms at app.termsUrl whoever subscribes
+	// accepts, such as their date; empty for none.
 	TermsVersion string `yaml:"termsVersion"`
 	// SupportEmail is whom customers write to for their money back, where the
 	// law gives it to them; empty for none.
@@ -92,18 +92,22 @@ var (
 // plan. It checks no license itself: any key that covers one covers the other.
 var errAuthnOff = fmt.Errorf("stripe: the Sign-in add-on does not run, and it has the organizations; turn it on (authn.enabled, or AGENTRQ_AUTHN_ENABLED=true), with a valid license key. Until then nobody needs a plan: %w", addon.ErrDependencyOff)
 
-func load(c addon.Config) (config, error) {
+// load reads the add-on's block, and where the server has its terms.
+func load(c addon.Config) (config, entity.Terms, error) {
 	var cfg config
-	if err := c.Populate(block, &cfg); err != nil {
-		return cfg, err
+	var app struct {
+		TermsURL string `yaml:"termsUrl"`
 	}
-	return cfg, errors.Join(entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion}.Check(), entity.CheckSupport(cfg.SupportEmail))
+	if err := errors.Join(c.Populate(block, &cfg), c.Populate("app", &app)); err != nil {
+		return cfg, entity.Terms{}, err
+	}
+	return cfg, entity.Terms{URL: app.TermsURL, Version: cfg.TermsVersion}, errors.Join(entity.CheckVersion(cfg.TermsVersion), entity.CheckSupport(cfg.SupportEmail))
 }
 
 // check refuses a block that would stop the next start. A key that cannot be
 // used does not: the server then starts without the add-on.
 func check(c addon.Config) error {
-	_, err := load(c)
+	_, _, err := load(c)
 	return err
 }
 
@@ -115,7 +119,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
-	cfg, err := load(h.Config)
+	cfg, terms, err := load(h.Config)
 	if err != nil {
 		return addon.Parts{}, err
 	}
@@ -128,12 +132,15 @@ func build(h addon.Host) (addon.Parts, error) {
 	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
 		zlog.Warn().Msg(missing)
 	}
+	if lacks := terms.Lacks(); lacks != "" {
+		zlog.Warn().Msg("[stripe] nobody can subscribe, and nobody needs a plan: " + lacks)
+	}
 	if err := accountid.CatchUp(context.Background(), h, accountIDReset); err != nil {
 		return addon.Parts{}, err
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
-		Terms:   entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion},
+		Terms:   terms,
 		Support: cfg.SupportEmail,
 		Allowed: limit.ValuesOf,
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
@@ -149,6 +156,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		},
 		ClosedChanged: h.ClosedAccountsChanged, Inviting: authn.Inviting(),
 		Emails: func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
+		Names:  func(ctx context.Context, ids []int64) (map[int64]string, error) { return names(ctx, h, ids) },
+		Called: authn.Called,
 		Every:  every, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
@@ -170,11 +179,12 @@ func build(h addon.Host) (addon.Parts, error) {
 		// Said of every account on the list, those of deleted organizations too,
 		// so it has to be true of each.
 		Message: "Nothing runs in this account: it has no plan that is paid for.",
-		// The person still answers their invitations, and people still go.
-		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete},
+		// The person still answers their invitations, and creates an organization
+		// of their own; people still go.
+		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
+	limit.HavePlans(&limit.Plans{Of: planOf(terms), All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
@@ -183,6 +193,16 @@ func build(h addon.Host) (addon.Parts, error) {
 		Start:        c.Start,
 		Stop:         c.Stop,
 	}, nil
+}
+
+// names are what people are called: their address without a name.
+func names(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]string, len(users))
+	for id, u := range users {
+		out[id] = cmp.Or(u.Name, u.Email)
+	}
+	return out, err
 }
 
 func emails(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
@@ -229,10 +249,13 @@ func organizationMade(tx *gorm.DB, id int64) error {
 	return controller.OrganizationMade(ctx, r, id, time.Now())
 }
 
-// planOf is the plan whose limits count for what account makes.
-func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
-	ctx, r := repository.In(tx)
-	return controller.PlanOf(ctx, r, account, time.Now())
+// planOf has the plan whose limits count for what an account makes, where who
+// subscribes accepts terms.
+func planOf(terms entity.Terms) func(tx *gorm.DB, account int64) (limit.Plan, error) {
+	return func(tx *gorm.DB, account int64) (limit.Plan, error) {
+		ctx, r := repository.In(tx)
+		return controller.PlanOf(ctx, r, terms, account, time.Now())
+	}
 }
 
 // hadPlans is whether any organization's plan is known here, also while the

@@ -37,6 +37,8 @@
           </div>
         </div>
 
+        <p v-else-if="payment?.onItsWay && !confirming" role="status" data-test="billing-on-its-way" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line text-xs/5 text-ink text-pretty">{{ ON_ITS_WAY }}</p>
+
         <div v-if="stale || billing.changing" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ stale?.says ?? CHANGING }}</p>
           <button type="button" data-test="billing-look" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
@@ -52,6 +54,16 @@
         </div>
 
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
+
+        <div v-if="queue && !confirming" role="status" data-test="billing-waiting" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ queue }}</p>
+          <button v-if="canChange" type="button" data-test="billing-add-seats" :class="SECONDARY_BUTTON" class="shrink-0" @click="toSeats">Add seats</button>
+        </div>
+
+        <div v-if="unknown && !confirming" role="status" data-test="billing-seats-unknown" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ unknown }}</p>
+          <button v-if="!stale && !billing.changing" type="button" data-test="billing-look-seats" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
+        </div>
 
         <div v-if="billing.next && !billing.unknownPrice" data-test="billing-next" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next, billing.seats) }}</p>
@@ -78,14 +90,14 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>The prices are in US dollars. If you pay in another currency on Stripe's page, each payment follows the exchange rate of its day.</template>
       </PlanOffers>
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
 
-    <ChangeDialog v-if="change" :title="change.title" :billing="billing" :change="change.to" @close="closeChange" @changed="changed" />
+    <ChangeDialog v-if="change" :title="change.title" :billing="billing" :change="change.to" :currency="payment?.currency" @close="closeChange" @changed="changed" />
   </div>
 </template>
 
@@ -96,7 +108,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, unknownSays, waitingOf, waitingSays } from '../billing'
 import { money, plural } from '../money'
 import { fetchMyInvitations } from '../../../authn/frontend/api'
 import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
@@ -104,6 +116,9 @@ import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
+
+// Stripe emails the receipt itself.
+const ON_ITS_WAY = 'Your payment is on its way, which can take a few days. Everything works meanwhile, and you get the receipt by email when it has arrived.'
 
 // How often, and how many times, Stripe is asked for a subscription that was
 // just paid for.
@@ -142,6 +157,8 @@ const confirming = ref(false)
 const change = ref(null)
 
 const head = computed(() => headline(billing.value))
+const queue = computed(() => waitingSays(billing.value))
+const unknown = computed(() => unknownSays(billing.value))
 const needs = computed(() => notice(billing.value))
 // While what they paid may not show here, the way to Stripe stays.
 const portal = computed(() => portalSays(billing.value) || (stale.value || unconfirmed.value ? 'Manage subscription' : ''))
@@ -177,11 +194,12 @@ function show(b) {
 }
 
 // The payment is asked for at Stripe: once for what stays on the page.
-function price() {
+async function price() {
   const b = billing.value
   if (!paysNext(b)) return
   // The page does without it: the day alone is shown then.
-  fetchNextPayment().then((next) => { if (billing.value === b) payment.value = next }, () => {})
+  const next = await fetchNextPayment().catch(() => null)
+  if (billing.value === b) payment.value = next
 }
 
 // Shows what Stripe has. Where it cannot be asked the page says so. Of two that
@@ -223,9 +241,11 @@ async function confirmed() {
     const b = await refreshBilling().catch(() => null)
     if (b && subscribed(b)) {
       show(b)
-      price()
+      // A payment from a bank account takes days, and can still fail.
+      await price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun. You can cancel at any time under Manage subscription.' }
+      const says = payment.value?.onItsWay ? ON_ITS_WAY : 'Your subscription has begun. You can cancel at any time under Manage subscription.'
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : `Thank you. ${says}` }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
@@ -347,6 +367,14 @@ const undo = () => act(async () => {
 function take(offer, period, seats) {
   if (!canChange.value) return leave(() => openCheckout(orderOf(billing.value, offer, period, seats)))
   change.value = { title: offer.id === billing.value.plan.id ? `Pay for ${offer.name} ${by(period)}?` : `Change to ${offer.name}?`, to: changeTo(billing.value, offer, period) }
+}
+
+// To the field on this page where seats are added.
+function toSeats() {
+  const field = document.getElementById('billing-seats')
+  field.scrollIntoView({ block: 'center' })
+  field.focus({ preventScroll: true })
+  field.select()
 }
 
 const ask = (title, amounts) => { change.value = { title, to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: billing.value.extraAgents, ...amounts } } }

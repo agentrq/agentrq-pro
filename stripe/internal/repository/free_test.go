@@ -50,6 +50,9 @@ func TestFree(t *testing.T) {
 		if err != nil || !slices.Equal(admins, []int64{6, 7}) {
 			t.Errorf("the admins: %v, %v", admins, err)
 		}
+		if got, err := r.ListAccountsOf(ctx, []int64{1, 99}); err != nil || len(got) > 1 || len(got) == 1 && got[0].OrganizationID != 1 {
+			t.Errorf("the accounts: %v, %v", got, err)
+		}
 		if id, err := r.AccountOf(ctx, 99); err != nil || id != 0 {
 			t.Errorf("the account of nobody's organization: %d, %v", id, err)
 		}

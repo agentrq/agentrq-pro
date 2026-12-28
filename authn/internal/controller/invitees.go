@@ -39,7 +39,8 @@ type Invitees interface {
 	InvitedTo(ctx context.Context, personID int64) ([]entity.Invited, error)
 	// Accept is a person's yes, and answers the account they work on with it.
 	// Decline is their no, which ends the invitation. ErrNoInvitation when it
-	// is not to them, or not open.
+	// is not to them, or not open; ErrFull and ErrSeatsChange for a yes that
+	// has to wait for a seat.
 	Accept(ctx context.Context, personID, id int64) (accountID int64, err error)
 	Decline(ctx context.Context, personID, id int64) error
 	// Later has signing in not ask about the open ones again. By this and by a
@@ -178,7 +179,11 @@ func (m *members) Accept(ctx context.Context, personID, id int64) (int64, error)
 // them, and is whether they are: not when it was taken back meanwhile.
 func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (bool, error) {
 	i := o.Invitation
-	joined, err := join(ctx, m.Repository, i.ID, o.AccountID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
+	joined, err := join(ctx, m.Repository, o.AccountID, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
+	if errors.Is(err, ErrBusy) {
+		zlog.Warn().Err(err).Int64("organization_id", i.OrganizationID).Msg("[authn] a person could not join, as others held the organization")
+		return false, ErrNotNow
+	}
 	if err != nil {
 		return false, err
 	}

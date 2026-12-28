@@ -168,13 +168,24 @@ func (t Terms) Rights() string {
 	return t.URL
 }
 
-// Check is why these are no terms that can be shown and proved.
-func (t Terms) Check() error {
-	if t == (Terms{}) {
-		return nil
+// Lacks is what these terms lack to be shown and proved, "" for nothing. Nobody
+// can subscribe while they lack something: nobody could tell what was accepted.
+func (t Terms) Lacks() string {
+	switch {
+	case t.URL != "" && t.Version == "":
+		return "app.termsUrl has the address of your terms, but stripe.termsVersion does not say which version of them is there, such as their date."
+	case t.URL == "" && t.Version != "":
+		return "stripe.termsVersion names a version of your terms, but app.termsUrl does not say where they are."
+	case len(t.URL) > 255:
+		return "app.termsUrl is longer than 255 characters."
 	}
-	if u, err := url.Parse(t.URL); err != nil || u.Scheme != "https" || u.Host == "" || t.Version == "" || len(t.Version) > 64 || len(t.URL) > 255 {
-		return errors.New("stripe: termsUrl has to be an https address and termsVersion name which terms are there, in at most 64 characters; leave both empty for none")
+	return ""
+}
+
+// CheckVersion is why version cannot name terms; "" is none.
+func CheckVersion(version string) error {
+	if len(version) > 64 {
+		return errors.New("stripe: termsVersion has at most 64 characters")
 	}
 	return nil
 }
@@ -233,6 +244,9 @@ type Billing struct {
 	People int64
 	// Invited are the open invitations, each of which holds a seat.
 	Invited int64
+	// SeatsUnknown is that nobody can say how many seats there are now, and
+	// that nobody who is invited joins until then.
+	SeatsUnknown bool
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
 	// Allowed is what each of these plans allows of each kind of limit, by the
@@ -309,10 +323,11 @@ type Amount struct {
 }
 
 // Payment is what is paid next, and Currency what Stripe turns it into, "" for
-// dollars.
+// dollars. OnItsWay is whether the one before it has not arrived yet.
 type Payment struct {
 	Amount
 	Currency string
+	OnItsWay bool
 }
 
 // Quote is what a change costs, as Stripe reckons it.
@@ -328,6 +343,8 @@ type Quote struct {
 	From      time.Time
 	// Seats are the people it pays for: everybody there is by now.
 	Seats int64
+	// People and Invited are how many there were as it was reckoned.
+	People, Invited int64
 	// AgentAmount is what an extra agent costs from then on, also where none is
 	// bought yet; 0 for a plan that sells none.
 	AgentAmount int64

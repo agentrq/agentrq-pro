@@ -260,7 +260,7 @@ func TestChanges(t *testing.T) {
 	)
 	send("POST", "/v1/products", "id=p1&name=Pro")
 	send("POST", "/v1/prices", "product=p1&lookup_key=k&unit_amount=500")
-	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: SeatPrice, PaidUntil: 9})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: SeatPrice, PaidUntil: 9, ByHand: 12})
 	s.Tax(1)
 	for i, tc := range []struct {
 		method, path, form string
@@ -271,6 +271,7 @@ func TestChanges(t *testing.T) {
 		{"POST", "/v1/invoices/create_preview", preview + "subscription_details[items][0][id]=si_9", 400, "pretend_refusal"},
 		{"POST", "/v1/invoices/create_preview", preview + "subscription_details[items][0][price]=price_agent&subscription_details[items][0][quantity]=3", 200, `"amount_due":301`},
 		{"POST", "/v1/invoices/create_preview", "subscription=sub_1", 200, `"amount_due":2001`},
+		{"POST", "/v1/invoices/create_preview", "subscription=sub_1", 200, `"parent":{"type":"invoice_item_details"},"period":{"start":9,"end":12}}`},
 		{"POST", "/v1/subscriptions/sub_2", "", 404, "resource_missing"},
 		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_seat&items[0][quantity]=2", 400, "pretend_refusal"},
 		{"POST", "/v1/subscriptions/sub_1", "items[0][id]=sub_1_seat&items[0][price]=price_seat&items[0][quantity]=3&items[1][price]=price_agent" + atOnce, 200, "sub_1"},
@@ -309,7 +310,7 @@ func TestChanges(t *testing.T) {
 	if _, body := send("POST", "/v1/invoices/create_preview", preview+"subscription_details[items][0][id]=sub_1_seat&subscription_details[items][0][price]=price_1"); !strings.Contains(body, `"amount_due":501`) {
 		t.Errorf("in a trial: %s", body)
 	}
-	if n := len(s.Previews()); n != 7 {
+	if n := len(s.Previews()); n != 8 {
 		t.Errorf("%d previews", n)
 	}
 	s.Credit(500)

@@ -73,6 +73,8 @@ type SignedIn struct {
 	// Joined is the account of the organization the person said yes to; 0
 	// when they are not in it, as with another address than the invited one.
 	Joined int64
+	// Waits is that they said yes and are not in, with the invitation open.
+	Waits bool
 	// Asks is whether they are to be asked about an invitation that they have
 	// not answered.
 	Asks bool

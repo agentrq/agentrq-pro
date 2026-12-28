@@ -50,6 +50,7 @@
 
         <div class="space-y-2">
           <p :class="TEXT">You can make an organization of your own, and invite others to it.</p>
+          <p v-if="note" data-test="new-organization-note" :class="TEXT">{{ note }}</p>
           <button type="button" :disabled="busy" :class="invitations.length || unread ? SECONDARY_BUTTON : PRIMARY_BUTTON" @click="create">Create an organization</button>
           <p :class="HELP">If you were removed from one, what you made there stays with it, and its admins can invite you again.</p>
         </div>
@@ -65,6 +66,7 @@
     <DeleteModal :show="deleting" title="Delete your account?" :confirm-text="DELETE_PHRASE" confirm-label="Delete my account"
                  @close="deleting = false" @confirm="remove">
       <p>Everything your account holds is deleted for good, with your name, email address and picture, and you are signed out everywhere. What you made in an organization stays with it.</p>
+      <p v-if="kept" data-test="delete-account-kept">{{ kept }}</p>
     </DeleteModal>
   </main>
 </template>
@@ -79,6 +81,7 @@ import { withClock } from '../../../agentrq/frontend/src/composables/useTimeForm
 import { ERROR, FORM_CARD, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
 import { acceptInvitation, createOrganization, declineInvitation, fetchMyInvitations } from '../api'
+import { useAddOnSentences } from '../said'
 import { endSession, useSignOut } from '../signOut'
 import { sentence } from '../words'
 import InvitationSummary from './InvitationSummary.vue'
@@ -99,6 +102,8 @@ const toSignIn = () => window.location.assign(`${base()}/login`)
 
 const view = ref('loading')
 const user = ref(null)
+const kept = useAddOnSentences('keptAtDeletion', user)
+const note = useAddOnSentences('newOrganizationNote', user)
 const invitations = ref([])
 // Whether there may be invitations that could not be read.
 const unread = ref(false)

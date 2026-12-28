@@ -95,7 +95,7 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 func OrganizationToView(o entity.Organization) view.OrganizationResponse {
 	out := view.Organization{
 		ID: monoflake.ID(o.ID).String(), Name: o.Name, Unnamed: o.Unnamed, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(),
-		InvitePeople: o.Inviting, People: o.People, Seats: o.Seats, Members: make([]view.Member, len(o.Members)),
+		InvitePeople: o.Inviting, People: o.In + o.Invited, Invited: o.Invited, Seats: o.Seats, SeatsUnknown: o.SeatsUnknown, Members: make([]view.Member, len(o.Members)),
 		Deletable: o.Deletable, PausedWork: o.PausedWork,
 	}
 	for i, m := range o.Members {

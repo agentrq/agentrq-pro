@@ -20,13 +20,17 @@ type Organization struct {
 	LicenseType string `json:"licenseType,omitempty"`
 	// InvitePeople is whether anybody can be invited on this server.
 	InvitePeople bool `json:"invitePeople"`
-	// People are those in the organization and those invited, and Seats how
-	// many may be; 0 is no limit. PlansURL is the page of the web app where
-	// there are more, where there is a limit.
-	People   int64    `json:"people"`
-	Seats    int64    `json:"seats"`
-	PlansURL string   `json:"plansUrl,omitempty"`
-	Members  []Member `json:"members"`
+	// People are those in the organization and those invited, Invited the
+	// latter alone, all of one moment, and Seats how many may be; 0 is no
+	// limit. SeatsUnknown is that nobody can say it now, and nobody joins.
+	// PlansURL is the page of the web app where there are more, where there is a
+	// limit.
+	People       int64    `json:"people"`
+	Invited      int64    `json:"invited"`
+	Seats        int64    `json:"seats"`
+	SeatsUnknown bool     `json:"seatsUnknown,omitempty"`
+	PlansURL     string   `json:"plansUrl,omitempty"`
+	Members      []Member `json:"members"`
 	// PausedWork is how many schedules and tasks of people who left wait for
 	// an admin, and PausedWorkURL the page that starts them again. Admins alone
 	// are told.
