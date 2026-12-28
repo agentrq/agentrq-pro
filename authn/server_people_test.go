@@ -454,6 +454,9 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"q@example.com","role":"member"}`, http.StatusForbidden, `"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"`)
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":3`)
 			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
+			if !Inviting() {
+				t.Error("another add-on takes inviting for off")
+			}
 			if n, err := CountPeople(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); n != 3 || err != nil {
 				t.Errorf("another add-on counts %d, %v", n, err)
 			}

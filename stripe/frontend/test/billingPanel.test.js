@@ -286,7 +286,7 @@ describe('the Billing tab', () => {
 
   it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
-    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 used1 seat for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
+    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
     expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
     expect(text('billing-portal')).toEqual(['Manage subscription'])
     expect(page.textContent).not.toMatch(/\bcard\b/i)
@@ -306,7 +306,7 @@ describe('the Billing tab', () => {
     app.unmount()
     server['GET /payment'] = { amount: 0, taxed: true }
     await open(active)
-    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'Seats1 of 1 used1 seat for $20 a month + tax'])
+    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax'])
   })
 
   it('does not write an amount beside a plan it is not of', async () => {
@@ -387,7 +387,7 @@ describe('the Billing tab', () => {
 
     it('is to more seats, or to fewer, but never to fewer than people', async () => {
       await open({ ...active, seats: 5, people: 3 })
-      expect(text('billing-line')[1]).toBe('Seats3 of 5 used5 seats for $100 a month + tax')
+      expect(text('billing-line')[1]).toBe('Seats3 of 5 seats taken5 seats for $100 a month + tax')
       const field = document.getElementById('billing-seats')
       const ask = async (value) => { field.value = value; field.dispatchEvent(new Event('input')); await nextTick(); field.form.dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
       await ask('2')
@@ -402,6 +402,36 @@ describe('the Billing tab', () => {
       server['GET '] = { ...active, seats: 6, people: 3 }
       await click('billing-change-confirm')
       expect(field.value).toBe('6')
+    })
+    it('is not to fewer seats than invitations hold, and says so', async () => {
+      await open({ ...active, seats: 4, people: 1, invited: 2 })
+      expect(text('billing-line')[1]).toBe('Seats3 of 4 seats taken: 1 person, 2 invited4 seats for $80 a month + tax')
+      expect(document.getElementById('billing-seats-help').textContent).toContain('Each person needs one, and each open invitation holds one.')
+      const field = document.getElementById('billing-seats')
+      const ask = async (value) => { field.value = value; field.dispatchEvent(new Event('input')); await nextTick(); field.form.dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
+      await ask('2')
+      expect(text('billing-seats-error')).toEqual(['Give a whole number from 3 to 1,000. 2 seats are held by open invitations: take them back under Organization to have fewer.'])
+      expect(calls('POST /quote')).toEqual([])
+      await ask('3')
+      expect(calls('POST /quote')[0][1].seats).toBe(3)
+    })
+    it('can be to more seats while they are still fewer than people and invitations', async () => {
+      await open({ ...active, seats: 1, people: 1, invited: 4 })
+      const field = document.getElementById('billing-seats')
+      field.value = '3'
+      field.dispatchEvent(new Event('input'))
+      await nextTick()
+      field.form.dispatchEvent(new Event('submit', { cancelable: true }))
+      await settled()
+      expect(calls('POST /quote')[0][1].seats).toBe(3)
+    })
+    it('to fewer seats says that nobody is invited to those that go', async () => {
+      await open({ ...active, seats: 3, next: { ...planned, seats: 2 } })
+      expect(text('billing-next')[0]).toContain('Nobody can be invited to the seats that go.')
+      app.unmount()
+      document.body.innerHTML = ''
+      await open({ ...active, seats: 1, next: planned })
+      expect(text('billing-next')[0]).not.toContain('invited')
     })
     it('is only to other seats where the plan sells no agents', async () => {
       await open({ ...active, plan: { ...pro, agentsIncluded: 0, agentMonth: 0, agentYear: 0 }, agentAmount: 0, extraAgents: 0 })
