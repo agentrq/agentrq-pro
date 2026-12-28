@@ -47,23 +47,25 @@
 
     <!-- A team's members list, row for row. -->
     <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
-      <li v-for="m in organization.members" :key="m.userId" data-test="organization-member" class="group py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1">
+      <li v-for="m in organization.members" :key="m.userId" data-test="organization-member" class="group py-2.5 flex items-center gap-3">
         <div class="flex-1 min-w-0 flex items-center gap-3">
           <OwnerAvatar :owner="m" size="md" />
           <div class="flex-1 min-w-0">
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="personName(m)">{{ personName(m) }}<span v-if="m.userId === me" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
             <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate" :title="m.email">{{ m.email }}</p>
+            <!-- A phone has no room for it as a column of its own. -->
+            <p v-if="manage" class="sm:hidden text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</p>
           </div>
         </div>
-        <div :class="manage ? 'w-full sm:w-auto pl-9 sm:pl-0 flex items-center gap-3' : 'contents'">
-          <span v-if="manage" data-test="member-since" class="flex-1 sm:flex-none sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</span>
+        <div :class="manage ? 'flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-3 shrink-0' : 'contents'">
+          <span v-if="manage" data-test="member-since" class="hidden sm:block sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</span>
           <select v-if="admin && m.userId !== account" data-test="member-role" :value="m.role" :disabled="busy" :aria-label="`Role of ${personName(m)}`"
                   :class="[fieldClass(false, { size: 'compact' }), '!w-28 shrink-0']" @change="pick(m, $event.target)">
             <option value="member">Member</option>
             <option value="admin">Admin</option>
           </select>
-          <span v-else data-test="organization-role" :class="['shrink-0 text-[11px] font-medium text-gray-500 dark:text-zinc-400', manage ? 'w-28 px-3' : 'w-16 text-right']">{{ named(m.role) }}</span>
-          <div v-if="manage" class="w-14 shrink-0 flex justify-end">
+          <span v-else data-test="organization-role" :class="['shrink-0 text-[11px] font-medium text-gray-500 dark:text-zinc-400', manage ? 'sm:w-28 sm:px-3' : 'w-16 text-right']">{{ named(m.role) }}</span>
+          <div v-if="manage" class="empty:hidden sm:empty:flex sm:w-14 shrink-0 flex justify-end">
             <button v-if="m.userId === me && m.userId !== account" type="button" data-test="member-leave" :disabled="busy" :class="ROW_ACTION" @click="ask('leave', m)">Leave</button>
             <button v-else-if="admin && m.userId !== account" type="button" data-test="member-remove" :disabled="busy" :aria-label="`Remove ${personName(m)}`"
                     :class="[ROW_ACTION, DANGER_TEXT, QUIET]" @click="ask('remove', m)">Remove</button>
