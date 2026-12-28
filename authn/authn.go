@@ -75,7 +75,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	people := controller.ServerAccounts{Find: h.SignIn.Account, Users: h.Users}
-	repo := repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs, Seats: seats, SeatsChange: seatsChange})
+	repo := repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs, Plan: limit.PlanOf})
 	orgs := controller.NewOrganizations(controller.OrganizationsParams{
 		Repository:      repo,
 		People:          people,
@@ -100,7 +100,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		Organizations: orgs,
 		People:        people,
 		Inviting:      cfg.InvitePeople,
-		Closed:        limit.ClosedAccounts,
 		Origin:        h.Origin,
 		Mail:          h.Mail,
 		NextID:        h.NextID,
@@ -171,18 +170,6 @@ func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
 // whether the add-on is on or not.
 func accountCreated(tx *gorm.DB, a addon.Account) error {
 	return controller.CheckNew(repository.ContextOf(tx), repository.Within(tx), a.ID)
-}
-
-// seats is how many people the plan of account's organization has room for, 0
-// for as many as they want.
-func seats(tx *gorm.DB, account int64) (int64, error) {
-	plan, err := limit.PlanOf(tx, account)
-	return plan.Seats, err
-}
-
-func seatsChange(tx *gorm.DB, account int64) (bool, error) {
-	plan, err := limit.PlanOf(tx, account)
-	return plan.SeatsChange, err
 }
 
 // accountDeleting refuses to delete an account others work on, and has no

@@ -54,7 +54,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
 		Status: statusNames[b.Status], AccountID: monoflake.ID(b.AccountID).String(), Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People, Invited: b.Invited, SeatsMost: max(entity.SeatsMost, b.People),
-		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
+		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, SeatsUnknown: b.SeatsUnknown, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
 	}
@@ -133,7 +133,7 @@ func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
 func QuoteToView(q entity.Quote) view.Quote {
 	return view.Quote{
 		AtOnce: q.AtOnce, Due: q.Due.Cents, DueTaxed: q.Due.Taxed, DueTotal: q.Due.Total, At: q.At,
-		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, AgentAmount: q.AgentAmount, Revision: q.Revision,
+		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, People: q.People, Invited: q.Invited, AgentAmount: q.AgentAmount, Revision: q.Revision,
 	}
 }
 

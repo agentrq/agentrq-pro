@@ -49,6 +49,8 @@ type move struct {
 	// agentAmount is what an extra agent costs with it, and revision is of the
 	// plan it is to have.
 	agentAmount, revision int64
+	// people and invited are who has a seat as it was worked out.
+	people, invited int64
 	// since is when the period that is paid for now began.
 	since time.Time
 }
@@ -73,7 +75,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 	if was, err = c.plan(ctx, s.PlanID); err != nil && !errors.Is(err, entity.ErrNoPlan) {
 		return m, err
 	}
-	people, err := c.people(ctx, who.OrganizationID)
+	people, invited, err := c.places(ctx, who.OrganizationID)
 	if err != nil {
 		return m, err
 	}
@@ -81,14 +83,8 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		ch.Seats = max(s.Seats, people)
 	} else if err := checkSeats(ch.Seats, people); err != nil {
 		return m, err
-	} else if ch.Seats < s.Seats {
-		invited, err := c.invited(ctx, who.OrganizationID, people)
-		if err != nil {
-			return m, err
-		}
-		if ch.Seats < people+invited {
-			return m, heldError(people, invited)
-		}
+	} else if ch.Seats < s.Seats && ch.Seats < people+invited {
+		return m, heldError(people, invited)
 	}
 
 	// Who stays on a plan goes on at the price they have, on sale or not, also
@@ -127,7 +123,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		agentAmount = 0
 	}
 	return move{
-		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, agentAmount: agentAmount, revision: is.Revision,
+		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, agentAmount: agentAmount, revision: is.Revision, people: people, invited: invited,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
 		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s, had, gets),
@@ -288,7 +284,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 // quote is what m costs, reckoned at the time at.
 func (c *controller) quote(ctx context.Context, m move, at time.Time) (entity.Quote, error) {
 	// Stripe reckons in seconds.
-	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, AgentAmount: m.agentAmount, Revision: m.revision}
+	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, People: m.people, Invited: m.invited, AgentAmount: m.agentAmount, Revision: m.revision}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
@@ -325,9 +321,7 @@ func (c *controller) Quote(ctx context.Context, who entity.Buyer, ch entity.Chan
 // So it does when steps say that what they did is unread: until a reading after
 // it, what is stored counts as not known for sure.
 func (c *controller) alone(ctx context.Context, organizationID int64, steps func(context.Context) (unread bool, _ error)) (err error) {
-	now := c.Now()
-	until := now.Add(held)
-	is, err := c.Repository.HoldChange(ctx, organizationID, now, until)
+	hold, is, err := c.Repository.HoldChange(ctx, organizationID, c.Now, held)
 	if err != nil {
 		return err
 	}
@@ -344,7 +338,7 @@ func (c *controller) alone(ctx context.Context, organizationID int64, steps func
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
 		defer cancel()
-		if err := c.Repository.EndHold(ctx, organizationID, until); err != nil {
+		if err := c.Repository.EndHold(ctx, organizationID, hold); err != nil {
 			zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] a subscription stays held for a few minutes: it cannot be changed until then")
 		}
 	}()

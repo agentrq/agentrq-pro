@@ -152,9 +152,14 @@
   transaction that holds the organization: a refusal undoes all of it, and who
   was in already is never refused. Invitations are not counted there: with more
   of them than seats, nobody could join.
-- **A closed account lets nobody join** (`Closed`): its plan says no number of
-  seats, so everybody invited could be in before one seat is paid for. Root's is
-  on that list and never closed.
+- **The plan is read once, after the wait for the organization** (`PlanOf`): it
+  can end, or get fewer seats, while a yes waits. "Closed" is an answer of its
+  own there, as a closed plan has no number of seats and that is "no limit"
+  elsewhere: everybody invited could be in before one seat is paid for.
+- **Who is invited is told one thing** (`ErrNotNow`), on the page and after
+  signing in: they are not in, and what was bought is not theirs to know.
+- **Who holds an organization waits 5 seconds at most for any row** on Postgres
+  (`HoldWait`), as everybody who joins or goes waits for them.
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
 - **Who has no organization of their own has a row in `addon_authn_guests`.**

@@ -93,12 +93,10 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		// They are about to be told that it stays.
 		out.Canceled.DeletesAt = time.Time{}
 	}
-	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
+	if out.People, out.Invited, err = c.places(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
-	if out.Invited, err = c.invited(ctx, who.OrganizationID, out.People); err != nil {
-		return entity.Billing{}, err
-	}
+	out.SeatsUnknown = c.Inviting && seatsUnknown(out.Subscription, c.Now())
 	plans, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return entity.Billing{}, err
@@ -171,20 +169,14 @@ func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Su
 	return c.Repository.HasTrial(ctx, who.UserID)
 }
 
-// people are how many an organization pays for at least.
-func (c *controller) people(ctx context.Context, organizationID int64) (int64, error) {
-	n, err := c.Repository.CountPeople(ctx, organizationID)
-	return max(n, 1), err
-}
-
-// invited are how many seats invitations hold in an organization with people
-// in it.
-func (c *controller) invited(ctx context.Context, organizationID, people int64) (int64, error) {
+// places are how many people an organization pays for at least, and how many
+// seats invitations hold beside them.
+func (c *controller) places(ctx context.Context, organizationID int64) (people, invited int64, err error) {
+	people, invited, err = c.Repository.CountPlaces(ctx, organizationID)
 	if !c.Inviting {
-		return 0, nil
+		invited = 0
 	}
-	taken, err := c.Repository.CountTaken(ctx, organizationID)
-	return max(taken-people, 0), err
+	return max(people, 1), invited, err
 }
 
 // Checkout keeps an organization to one subscription, also when it is asked
@@ -208,7 +200,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err != nil {
 		return "", err
 	}
-	people, err := c.people(ctx, who.OrganizationID)
+	people, _, err := c.places(ctx, who.OrganizationID)
 	if err != nil {
 		return "", err
 	}

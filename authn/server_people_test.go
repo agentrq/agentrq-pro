@@ -256,7 +256,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
 			// What a member's page shows: whose it is, and since when each is in.
-			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"invited":0,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
 			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
 			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works"`)
 			// Ada signs in for the first time.
@@ -454,12 +454,12 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			}
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"q@example.com","role":"member"}`, http.StatusForbidden, `"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"`)
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":3`)
-			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"invited":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
 			if !Inviting() {
 				t.Error("another add-on takes inviting for off")
 			}
-			if n, err := CountPeople(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); n != 3 || err != nil {
-				t.Errorf("another add-on counts %d, %v", n, err)
+			if in, invited, err := CountPlaces(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); in != 1 || invited != 2 || err != nil {
+				t.Errorf("another add-on counts %d and %d, %v", in, invited, err)
 			}
 			// The addresses keep their seats of the license.
 			parts, err := AddOn.Build(s.Host("authn"))
@@ -481,19 +481,14 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 			const founder = 7
 			first.AddUser(founder, "Fay")
 			first.organization(founder)
-			var seats atomic.Int64
-			var changes atomic.Bool
-			var closed atomic.Pointer[[]int64]
-			closed.Store(&[]int64{})
-			limit.HavePlans(&limit.Plans{
-				Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
-					if account != founder {
-						return limit.Plan{}, nil
-					}
-					return limit.Plan{Seats: seats.Load(), SeatsChange: changes.Load()}, nil
-				},
-				Closed: func(context.Context) ([]int64, error) { return *closed.Load(), nil },
-			})
+			var plan atomic.Pointer[limit.Plan]
+			seats := func(n int64) { plan.Store(&limit.Plan{Seats: n}) }
+			limit.HavePlans(&limit.Plans{Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
+				if account != founder {
+					return limit.Plan{}, nil
+				}
+				return *plan.Load(), nil
+			}})
 			defer limit.HavePlans(nil)
 			blocks := maps.Clone(st.config)
 			blocks["authn"] = "{enabled: true, invitePeople: true}"
@@ -502,7 +497,7 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 			second := serve(t, blocks, nil)
 
 			first.name(founder)
-			seats.Store(9)
+			seats(9)
 			people := []int64{11, 12, 13, 14, 15, 16}
 			accept := map[int64]string{}
 			for _, id := range people {
@@ -530,7 +525,7 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 					on := []*site{first, second}[i%2]
 					wg.Go(func() {
 						status, body := on.callOn(id, id, http.MethodPost, accept[id], "")
-						if status != http.StatusOK && !strings.Contains(body, `"reason":"noFreeSeat"`) {
+						if status != http.StatusOK && !strings.Contains(body, `"reason":"notNow"`) {
 							t.Errorf("%d: %d %s", id, status, body)
 						}
 						mu.Lock()
@@ -547,7 +542,7 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 					t.Errorf("%d are in, want %d", len(in), want)
 				}
 			}
-			seats.Store(2)
+			seats(2)
 			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 1, http.StatusConflict: 5}) {
 				t.Errorf("six for the last seat: %v", got)
 			}
@@ -557,42 +552,41 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 			if got := all(); !maps.Equal(got, map[int]int{http.StatusConflict: 5}) {
 				t.Errorf("five for none: %v", got)
 			}
-			seats.Store(4)
+			seats(4)
 			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 2, http.StatusConflict: 3}) {
 				t.Errorf("five for two more: %v", got)
 			}
 			members(4)
 			// Fewer than are in: nobody goes.
-			seats.Store(1)
+			seats(1)
 			members(4)
 
 			// Somebody new, who says yes by signing in, is told on the page.
 			b := second.browser() // which has the providers, as it started last
-			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=seat") {
+			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=1") {
 				t.Errorf("a yes without a seat ends at %s", end)
 			}
 			me := monoflake.IDFromBase62(b.me().ID).Int64()
 			first.want(me, me, http.MethodPost, invitedPath+"/open", tokenBody(token), http.StatusOK, `"emailMatches":true`)
 
-			// Nor while the seats are being changed, or without a plan, where
-			// there is no number: whoever got in then would have no seat of it.
+			// Nor while nobody can say how many seats there are, or without a plan,
+			// where there is no number: whoever got in then would have no seat of
+			// it. It is one answer for all.
 			mine := first.want(me, me, http.MethodGet, invitedPath, "", http.StatusOK, `"id":"`)
 			_, mine, _ = strings.Cut(mine, `"id":"`)
 			mine, _, _ = strings.Cut(mine, `"`)
 			mine = invitedPath + "/" + mine + "/accept"
-			seats.Store(9)
-			changes.Store(true)
-			if end := second.browser().sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=change") {
-				t.Errorf("a yes while the seats are changed ends at %s", end)
+			for _, is := range []limit.Plan{{Seats: 9, SeatsUnknown: true}, {Closed: true}} {
+				plan.Store(&is)
+				if end := second.browser().sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=1") {
+					t.Errorf("%+v: a yes ends at %s", is, end)
+				}
+				first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, `"message":"you can’t join right now: `)
 			}
-			first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, "seatsChanging")
-			changes.Store(false)
-			seats.Store(0)
-			closed.Store(&[]int64{founder})
-			first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, "noFreeSeat")
+			first.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"seats":0`)
 			members(4)
 			// Without a limit everybody is let in.
-			closed.Store(&[]int64{})
+			seats(0)
 			first.want(me, me, http.MethodPost, mine, "", http.StatusOK, `"accountId":"`+b62(founder)+`"`)
 			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 3}) {
 				t.Errorf("without a limit: %v", got)

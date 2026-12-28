@@ -11,7 +11,7 @@ import addOn from '../index.js'
 import InvitationPage from '../components/InvitationPage.vue'
 import { goToAccount } from '../account.js'
 import { acceptInvitation, askLater, declineInvitation } from '../api.js'
-import { WAITS } from '../words.js'
+import { NOT_NOW } from '../words.js'
 
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
 
@@ -318,15 +318,15 @@ describe('signed in with the invited address', () => {
     expect(goToAccount).not.toHaveBeenCalled()
   })
 
-  it('says at once that there is no seat to who said yes by signing in, and lets them try again', async () => {
+  it('says at once that it did not work to who said yes by signing in, and lets them try again', async () => {
     sessionStorage.setItem(KEY, TOKEN)
-    const state = await open('/organization-invitation?wait=seat', { user: BOB })
-    expect(said(one('invitation-problem'))).toBe(WAITS.seat)
+    const state = await open('/organization-invitation?wait=1', { user: BOB })
+    expect(said(one('invitation-problem'))).toBe(NOT_NOW)
     // A reload says it no more: there may be a seat by then.
     expect(replaced).toHaveBeenCalledWith(window.history.state, '', '/organization-invitation')
-    state.refuse['POST /organization-invitations/30/accept'] = [409, { message: WAITS.seat.charAt(0).toLowerCase() + WAITS.seat.slice(1, -1), reason: 'noFreeSeat' }]
+    state.refuse['POST /organization-invitations/30/accept'] = [409, { message: NOT_NOW.charAt(0).toLowerCase() + NOT_NOW.slice(1, -1), reason: 'notNow' }]
     await press('Join')
-    expect(said(one('invitation-problem'))).toBe(WAITS.seat)
+    expect(said(one('invitation-problem'))).toBe(NOT_NOW)
     expect(goToAccount).not.toHaveBeenCalled()
     // A way on that keeps the invitation, as it says that it does.
     await press('Not now')
@@ -337,15 +337,15 @@ describe('signed in with the invited address', () => {
     expect(goToAccount).toHaveBeenCalledWith('7')
   })
 
-  it.each([['change', WAITS.change], ['other', undefined]])('knows what a yes waits for: %s', async (wait, says) => {
-    sessionStorage.setItem(KEY, TOKEN)
-    await open(`/organization-invitation?wait=${wait}`, { user: BOB })
-    expect(one('invitation-problem')?.textContent).toBe(says)
+  it('says it above all their invitations where the browser keeps no link', async () => {
+    await open('/organization-invitation?wait=1', { user: BOB })
+    expect(one('invitation-problem').textContent).toBe(NOT_NOW)
+    expect(button('Not now')).toBeDefined()
   })
 
   it('says nothing of seats to who is invited with another address', async () => {
     sessionStorage.setItem(KEY, TOKEN)
-    await open('/organization-invitation?wait=seat', { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    await open('/organization-invitation?wait=1', { user: { id: '9', email: 'eve@example.com' }, matches: false })
     expect(one('invitation-problem')).toBeNull()
   })
 

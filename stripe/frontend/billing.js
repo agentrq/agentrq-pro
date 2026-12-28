@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // What the Billing tab says of an organization's plan, from the server's answer.
+import { waitSays } from '../../authn/frontend/words'
 import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
 import { agentPrice, money, pays, plural, seatPrice } from './money'
 
@@ -39,11 +40,16 @@ export const leastSeats = (b) => Math.max(b.people, Math.min(taken(b), b.seats))
 /** Why it cannot be fewer, '' where nobody is invited. */
 export const heldSays = (b) => (b.invited ? `${plural(b.invited, 'seat is', 'seats are')} held by open invitations: take them back under Organization to have fewer.` : '')
 
-/** How many who are invited cannot join until there are more seats. Those that go with the next payment are given to nobody. */
-export function waitingForSeats(b) {
-  if (!['trial', 'active', 'pastDue'].includes(b.status) || b.unknownPrice) return 0
-  const seats = b.next?.seats ? Math.min(b.seats, b.next.seats) : b.seats
-  return Math.min(b.invited ?? 0, Math.max(taken(b) - seats, 0))
+/** Who of those invited can join now, and how many seats there are too few; '' for enough. Seats that go with the next payment are given to nobody. */
+export function waitingSays(b) {
+  if (!['trial', 'active', 'pastDue'].includes(b.status) || b.seatsUnknown) return ''
+  return waitSays({ people: b.people, invited: b.invited ?? 0, seats: b.next?.seats ? Math.min(b.seats, b.next.seats) : b.seats })
+}
+
+/** Why nobody new can join while nobody can say how many seats there are; '' where it is known. */
+export function unknownSays(b) {
+  if (!b.seatsUnknown) return ''
+  return `${b.unknownPrice ? 'What was bought in Stripe is of no plan here' : 'How many seats there are is not known right now'}, so nobody new can join. Whoever is in stays.`
 }
 
 /** Who of those invited can join with so many seats; '' where nobody is invited. */
@@ -263,7 +269,8 @@ function agentsSay(b, { planId, period, extraAgents }) {
 /** What a quoted change does, one sentence each. */
 export function changeSays(b, change, quote) {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
-  const short = quote.seats < taken(b) ? [joinSays(b, quote.seats)].filter(Boolean) : []
+  // Of the moment it was reckoned at, which may be later than the page behind.
+  const short = quote.seats < taken(quote) ? [joinSays(quote, quote.seats)].filter(Boolean) : []
   const agents = [...seatsSay(b, change, quote), ...short, ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'

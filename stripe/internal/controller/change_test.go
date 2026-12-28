@@ -253,7 +253,7 @@ func TestInvitationsHoldSeats(t *testing.T) {
 		t.Errorf("inviting is off: %v", err)
 	}
 	w.Inviting = true
-	w.repo.fails = "CountTaken"
+	w.repo.fails = "CountPlaces"
 	if _, err := w.Quote(ctx, ada, seats(3)); !errors.Is(err, down) {
 		t.Errorf("without a count: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestThePortalWithoutAReading(t *testing.T) {
 }
 
 func TestChangeBreaksOff(t *testing.T) {
-	for _, fails := range []string{"ListAdmins", "GetByOrganization", "ListPrices", "GetPlan", "CountPeople", "ListPricesOfPlan"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "ListPrices", "GetPlan", "CountPlaces", "ListPricesOfPlan"} {
 		w := subscribed(t, entity.PeriodMonth)
 		w.repo.fails = fails
 		if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !errors.Is(err, down) {

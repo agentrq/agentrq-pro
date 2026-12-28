@@ -439,7 +439,7 @@ describe('the Billing tab', () => {
     })
     it('says who is waiting for a seat, and leads to where one is added', async () => {
       await open({ ...active, seats: 1, people: 1, invited: 2 })
-      expect(text('billing-waiting')).toEqual(['2 invited people are waiting for a seat, and can’t join until there is one.Add seats'])
+      expect(text('billing-waiting')).toEqual(['2 people are invited, and no seat is free: they can’t join yet. 2 more seats are needed.Add seats'])
       const field = document.getElementById('billing-seats')
       field.scrollIntoView = vi.fn()
       await click('billing-add-seats')
@@ -450,9 +450,24 @@ describe('the Billing tab', () => {
       await open({ ...active, seats: 3, people: 1, invited: 2 })
       expect(one('billing-waiting')).toBeUndefined()
     })
+    it('says that nobody can join while the seats are not known, and looks again', async () => {
+      await open({ ...active, seatsUnknown: true, invited: 1 })
+      expect(text('billing-seats-unknown')).toEqual(['How many seats there are is not known right now, so nobody new can join. Whoever is in stays.Look again'])
+      expect(one('billing-waiting')).toBeUndefined()
+      server['POST /refresh'] = { ...active, seats: 1, people: 1, invited: 1 }
+      await click('billing-look-seats')
+      expect(one('billing-seats-unknown')).toBeUndefined()
+      expect(one('billing-waiting')).toBeDefined()
+      app.unmount()
+      document.body.innerHTML = ''
+      // One way to look again is enough.
+      server['POST /refresh'] = { ...active, seatsUnknown: true, changing: true }
+      await open({ ...active, seatsUnknown: true, changing: true })
+      expect([one('billing-look') !== undefined, one('billing-look-seats')]).toEqual([true, undefined])
+    })
     it('has no button to add seats while nothing can be changed', async () => {
       await open({ ...active, seats: 3, people: 1, invited: 2, next: { ...planned, seats: 2 } })
-      expect(text('billing-waiting')).toEqual(['1 invited person is waiting for a seat, and can’t join until there is one.'])
+      expect(text('billing-waiting')).toEqual(['2 people are invited, and 1 seat is free: the first to say yes can join. 1 more seat is needed for everybody.'])
       expect(one('billing-take-back')).toBeDefined()
     })
     it('to fewer seats says that nobody is invited to those that go', async () => {

@@ -21,10 +21,22 @@ export function expiresIn(at, now = Date.now()) {
 /** A person by their name, or their address. */
 export const personName = (p) => p.name || p.email
 
-/** What a yes waits for, by the name the server gives it: controller.ErrFull and ErrSeatsChange. */
-export const WAITS = {
-  seat: 'The organization has no free seat: ask the person who invited you to add one. Your invitation stays open.',
-  change: 'The seats of the organization are being changed: try again in a few minutes.',
+/** The answer to a yes that lets nobody in, whatever the reason: controller.ErrNotNow. */
+export const NOT_NOW = 'You can’t join right now: ask the person who invited you whether there is a free seat. Your invitation stays open.'
+
+const count = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+/**
+ * Who of those invited can join, and how many seats there are too few, for the
+ * admins; '' where there are enough. `people` are those who are in.
+ */
+export function waitSays({ people, invited, seats }) {
+  const short = people + invited - seats
+  if (!invited || short <= 0) return ''
+  const free = Math.max(seats - people, 0)
+  const are = count(invited, 'person is', 'people are'), more = count(short, 'more seat is', 'more seats are')
+  if (!free) return `${are} invited, and no seat is free: they can’t join yet. ${more} needed.`
+  return `${are} invited, and ${count(free, 'seat is', 'seats are')} free: the first ${free === 1 ? '' : `${free.toLocaleString('en-US')} `}to say yes can join. ${more} needed for everybody.`
 }
 
 /** A server's refusal as a sentence: they are written without the capital and the period. */

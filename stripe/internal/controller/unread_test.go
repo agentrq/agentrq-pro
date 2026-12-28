@@ -174,3 +174,97 @@ func TestNothingGoesWhileAChangeThatWasMadeIsNotRead(t *testing.T) {
 
 // unread has no reading be saved, but for the next spares.
 func (w *world) unread(spares int) { w.repo.fails, w.repo.spares = "SaveReading", &spares }
+
+// seatsKnown is whether the seats of Ada's organization count at the time at for
+// who joins, which Billing says too.
+func (w *world) seatsKnown(t *testing.T, at time.Time) bool {
+	t.Helper()
+	plan, err := PlanOf(ctx, w.repo, ada.AccountID, at)
+	must(t, err)
+	before := w.Now
+	defer func() { w.Now = before }()
+	w.Now = func() time.Time { return at }
+	b, err := w.Billing(ctx, ada)
+	must(t, err)
+	if b.SeatsUnknown != plan.SeatsUnknown {
+		t.Errorf("at %v joining counts them as unknown: %v, and the page: %v", at, plan.SeatsUnknown, b.SeatsUnknown)
+	}
+	return !plan.SeatsUnknown
+}
+
+// Fewer seats were bought and nobody could read it. Another try, once the hold
+// is over, that cannot read it either does not make the old number count again.
+func TestARetryDoesNotMakeAnUnreadChangeKnown(t *testing.T) {
+	seats := func(n int64) entity.Change {
+		return entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: n}
+	}
+	for name, again := range map[string]func(w *world, shown entity.Quote) error{
+		"another change": func(w *world, shown entity.Quote) error {
+			shown.At = w.Now()
+			_, err := w.Change(ctx, ada, seats(4), shown)
+			return err
+		},
+		"taking it back": func(w *world, _ entity.Quote) error { return w.TakeBack(ctx, ada, entity.Waiting{}) },
+	} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.make(t, seats(5))
+		q, err := w.Quote(ctx, ada, seats(2))
+		must(t, err)
+		w.unread(1)
+		if _, err := w.Change(ctx, ada, seats(2), q); err != nil || w.seatsKnown(t, now) {
+			t.Fatalf("%s: the change: %v", name, err)
+		}
+		over := now.Add(held)
+		w.Now = func() time.Time { return over }
+		w.unread(0)
+		for range 2 { // the first keeps nobody from the second
+			if err := again(w, q); !errors.Is(err, down) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if w.seatsKnown(t, over) || w.seatsKnown(t, over.Add(23*time.Hour)) {
+				t.Errorf("%s: five seats count again, and there are two to come", name)
+			}
+		}
+		if got := w.nextRead(t); got > 2*held {
+			t.Errorf("%s: read again only after %v", name, got)
+		}
+		w.repo.fails, w.repo.spares = "", nil
+		over = over.Add(held + time.Minute)
+		must(t, w.readDue(ctx))
+		if !w.seatsKnown(t, over) {
+			t.Errorf("%s: read, and still not known", name)
+		}
+	}
+}
+
+// The server died as soon as it had the hold: Stripe is read right after it,
+// and the admins see until then why nobody joins.
+func TestAHoldNobodyEndsIsReadAfterIt(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	// As after a day on which nothing was due.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET next_sync_at = ?", now.Add(nightly).Unix()).Error)
+	if _, is, err := w.repo.HoldChange(ctx, 1, w.Now, held); !is || err != nil {
+		t.Fatalf("%v, %v", is, err)
+	}
+	if got := w.nextRead(t); got != held+time.Minute {
+		t.Errorf("read again after %v", got)
+	}
+	over := now.Add(held + time.Minute)
+	if w.seatsKnown(t, now) || w.seatsKnown(t, over) {
+		t.Error("nobody has read it, and it counts")
+	}
+	w.Now = func() time.Time { return over }
+	if b, err := w.Billing(ctx, ada); err != nil || b.Changing {
+		t.Errorf("held for ever: %v, %v", b.Changing, err)
+	}
+	must(t, w.readDue(ctx))
+	if !w.seatsKnown(t, over) {
+		t.Error("read, and still not known")
+	}
+	// Where nobody can be invited nobody waits either.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ?", true).Error)
+	w.Inviting = false
+	if b, err := w.Billing(ctx, ada); err != nil || b.SeatsUnknown {
+		t.Errorf("inviting is off: %v, %v", b.SeatsUnknown, err)
+	}
+}

@@ -7,12 +7,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // unheard is how long a plan that runs may go unread and still say which of its
@@ -36,6 +38,26 @@ func cameSince(s entity.Subscription, now time.Time) bool {
 	return runs(s.Status) && (came(s.EndsAt) || came(s.Next.From))
 }
 
+// seatsUnknown is whether what s says of the seats may be more than there are,
+// at the time now: a change is being made, or was and nobody has read Stripe
+// since; what was to come has come; or it is paid at a price, or stands at
+// something, that is not known here. On Free there are no seats to count.
+func seatsUnknown(s entity.Subscription, now time.Time) bool {
+	known := s.Status == entity.StatusUnpaid || runs(s.Status) || slices.Contains(planless, s.Status)
+	return s.Status != entity.StatusFree && (!known || s.UnknownPrice || s.ChangingUntil.After(s.SyncedAt) || cameSince(s, now))
+}
+
+// closes is whether nobody can work in the organization of account until it
+// has seen to its plan, as ListClosed says it of all. One that is unpaid in
+// another account of Stripe's is not closed, but nobody pays for more there.
+func closes(ctx context.Context, r repository.Repository, account int64, s entity.Subscription) (bool, error) {
+	if account == addon.RootAccountID || !stops(s) {
+		return false, nil // the server never closes root's
+	}
+	rows, err := r.ListPlans(ctx)
+	return slices.Contains(closing(plansOf(rows)), s.Status), err
+}
+
 // PlanOf is the plan that the limits of account's organization are of, as r
 // sees it at the time now. One that no admin has decided on has none, and the system defaults
 // count. One that has no plan any more, or whose subscription is of no plan
@@ -55,7 +77,11 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	s := mapper.SubscriptionToEntity(row)
 	if s.Status != entity.StatusFree && !runs(s.Status) {
-		return limit.Plan{KeepsData: true}, nil
+		closed, err := closes(ctx, r, account, s)
+		if err != nil {
+			return limit.Plan{}, err
+		}
+		return limit.Plan{KeepsData: true, Closed: closed, SeatsUnknown: !closed && seatsUnknown(s, now)}, nil
 	}
 	plan, err := r.GetPlan(ctx, s.PlanID)
 	if err != nil {
@@ -71,12 +97,7 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
-	// Also once the hold ran out, until somebody read what came of the change.
-	out.SeatsChange = s.ChangingUntil.After(s.SyncedAt)
-	if s.UnknownPrice {
-		// What was set up in Stripe says nothing here of seats.
-		out.Seats = 0
-	}
+	out.SeatsUnknown = seatsUnknown(s, now)
 	return out, nil
 }
 

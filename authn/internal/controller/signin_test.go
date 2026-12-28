@@ -149,15 +149,14 @@ func TestSignIn(t *testing.T) {
 		asked  []string
 		joined int64
 		in     bool
-		waits  entity.Wait
+		waits  bool
 	}{
-		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false, ""},
-		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, ""},
-		{yes, 5, ErrFull, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, "seat"},
-		{yes, 5, ErrSeatsChange, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, "change"},
-		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, ""},
-		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true, ""},
-		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false, ""},
+		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false, false},
+		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, false},
+		{yes, 5, ErrNotNow, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, true},
+		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, true},
+		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true, false},
+		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false, false},
 	} {
 		a, welcomed := &answersOf{err: c.err, asks: c.asks}, []string{}
 		all := withAll(&fakeAccounts{}).(*controller)

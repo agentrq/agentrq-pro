@@ -179,13 +179,11 @@ func (m *members) Accept(ctx context.Context, personID, id int64) (int64, error)
 // them, and is whether they are: not when it was taken back meanwhile.
 func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (bool, error) {
 	i := o.Invitation
-	closed, err := m.Closed(ctx)
-	if err != nil {
-		return false, err
+	joined, err := join(ctx, m.Repository, o.AccountID, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
+	if errors.Is(err, ErrBusy) {
+		zlog.Warn().Err(err).Int64("organization_id", i.OrganizationID).Msg("[authn] a person could not join, as others held the organization")
+		return false, ErrNotNow
 	}
-	// The server never closes root's, whatever the list says.
-	is := o.AccountID != addon.RootAccountID && slices.Contains(closed, o.AccountID)
-	joined, err := join(ctx, m.Repository, o.AccountID, is, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
 	if err != nil {
 		return false, err
 	}

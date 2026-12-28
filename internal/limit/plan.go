@@ -29,9 +29,13 @@ type (
 		// they want. They are fewer than People, which are paid for, once some
 		// are to go with the next payment.
 		Seats int64
-		// SeatsChange is whether that is being changed, or was and nobody could
-		// read to what: nobody joins until it is known.
-		SeatsChange bool
+		// SeatsUnknown is whether nobody can say how many they are now, as while
+		// they are being changed: whoever is in stays, and nobody joins.
+		SeatsUnknown bool
+		// Closed is an organization that cannot work until it has seen to its
+		// plan, which nobody joins either. It has no Seats, and that is no limit
+		// for one that is not closed.
+		Closed bool
 		// Since is from when on the organization has it.
 		Since time.Time
 		// KeepsData is an organization whose data is not deleted for its age,

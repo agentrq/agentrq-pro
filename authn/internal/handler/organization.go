@@ -142,7 +142,7 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 		return failed(c, err, "whether an organization can be deleted could not be read")
 	}
 	res := mapper.OrganizationToView(org)
-	if org.Seats > 0 {
+	if org.Seats > 0 || org.SeatsUnknown {
 		res.Organization.PlansURL = plansPage
 	}
 	return c.JSON(res)
@@ -272,8 +272,8 @@ var answers = []struct {
 	{controller.ErrNoOrganization, fiber.StatusNotFound, "noOrganization", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
-	{controller.ErrFull, fiber.StatusConflict, "noFreeSeat", ""},
-	{controller.ErrSeatsChange, fiber.StatusConflict, "seatsChanging", ""},
+	{controller.ErrNotNow, fiber.StatusConflict, "notNow", ""},
+	{controller.ErrBusy, fiber.StatusConflict, "busy", ""},
 	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrTooManySends, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrSentRecently, fiber.StatusTooManyRequests, "sentRecently", ""},

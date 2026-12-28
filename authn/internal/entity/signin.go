@@ -67,23 +67,14 @@ type SignInRequest struct {
 	Invitation []string
 }
 
-// Wait is what a yes to an invitation waits for, as its page is told.
-type Wait string
-
-const (
-	// WaitSeat is a free seat, and WaitChange that the seats were changed.
-	WaitSeat   Wait = "seat"
-	WaitChange Wait = "change"
-)
-
 // SignedIn is a sign-in that is done.
 type SignedIn struct {
 	Account Account
 	// Joined is the account of the organization the person said yes to; 0
 	// when they are not in it, as with another address than the invited one.
 	Joined int64
-	// Waits is why they said yes and are not in yet, with the invitation open.
-	Waits Wait
+	// Waits is that they said yes and are not in, with the invitation open.
+	Waits bool
 	// Asks is whether they are to be asked about an invitation that they have
 	// not answered.
 	Asks bool

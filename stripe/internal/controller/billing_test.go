@@ -527,7 +527,7 @@ func TestOneThatEndedAtAnotherPrice(t *testing.T) {
 }
 
 func TestCheckoutBreaksOff(t *testing.T) {
-	for _, fails := range []string{"ListAdmins", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading", "HasTrial"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPlaces", "SaveCustomer", "SaveReading", "HasTrial"} {
 		w := selling(t)
 		w.repo.fails = fails
 		if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" {
@@ -562,7 +562,7 @@ func TestCheckoutBreaksOff(t *testing.T) {
 	if _, err := w.Portal(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the portal: %v", err)
 	}
-	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople", "CountTaken", "HasTrial"} {
+	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPlaces", "HasTrial"} {
 		w.repo.fails = fails
 		if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 			t.Errorf("read without %s: %v", fails, err)

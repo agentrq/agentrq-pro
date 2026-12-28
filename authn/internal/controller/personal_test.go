@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -35,10 +36,10 @@ type memory struct {
 	yes bool
 	// made has another request make Eve's own first.
 	made bool
-	// seats is how many people any organization has room for.
-	seats int64
-	// seatsChange is whether that is being changed.
-	seatsChange bool
+	// plan is every organization's.
+	plan limit.Plan
+	// held runs once an organization is held, as what others did before that.
+	held func()
 	// sends are how many invitations were sent within the day.
 	sends int64
 	// emails are how many went to an address, by its hash.

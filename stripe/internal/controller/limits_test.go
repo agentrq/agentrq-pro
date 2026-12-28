@@ -13,12 +13,14 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // Which limits count for an organization, wherever it stands. No clear answer
 // ever has its data deleted.
 func TestPlanOf(t *testing.T) {
 	w := planned(t)
+	must(t, w.change(t, entity.PlanPro, onSale))
 	w.organizations(t, 1, 2)
 	// What an account makes belongs to the membership with its own id.
 	for _, m := range [][2]int64{{7, 1}, {8, 1}, {9, 2}} {
@@ -27,7 +29,9 @@ func TestPlanOf(t *testing.T) {
 	since := now.Add(-time.Hour)
 	pro := limit.Plan{ID: entity.PlanPro, Agents: 10, People: 3, Seats: 3, Extra: 4, Since: since}
 	kept := pro
-	kept.KeepsData, kept.Seats = true, 0
+	// What was bought is not known here: whoever is in stays, and nobody joins.
+	kept.KeepsData, kept.SeatsUnknown = true, true
+	closed := limit.Plan{KeepsData: true, Closed: true}
 	for name, c := range map[string]struct {
 		status  model.Status
 		plan    int16
@@ -39,12 +43,12 @@ func TestPlanOf(t *testing.T) {
 		"active":                        {model.StatusActive, entity.PlanPro, false, pro},
 		"past due":                      {model.StatusPastDue, entity.PlanPro, false, pro},
 		"of no plan here, it had one":   {model.StatusActive, entity.PlanPro, true, kept},
-		"of no plan here, it had none":  {model.StatusNone, 0, true, limit.Plan{KeepsData: true}},
-		"none":                          {model.StatusNone, 0, false, limit.Plan{KeepsData: true}},
-		"unpaid":                        {model.StatusUnpaid, entity.PlanPro, false, limit.Plan{KeepsData: true}},
-		"ended":                         {model.StatusEnded, entity.PlanPro, false, limit.Plan{KeepsData: true}},
-		"free that ended":               {model.StatusFreeEnded, entity.PlanFree, false, limit.Plan{KeepsData: true}},
-		"one a later release writes of": {99, entity.PlanPro, false, limit.Plan{KeepsData: true}},
+		"of no plan here, it had none":  {model.StatusNone, 0, true, limit.Plan{KeepsData: true, SeatsUnknown: true}},
+		"none":                          {model.StatusNone, 0, false, closed},
+		"unpaid":                        {model.StatusUnpaid, entity.PlanPro, false, closed},
+		"ended":                         {model.StatusEnded, entity.PlanPro, false, closed},
+		"free that ended":               {model.StatusFreeEnded, entity.PlanFree, false, closed},
+		"one a later release writes of": {99, entity.PlanPro, false, limit.Plan{KeepsData: true, SeatsUnknown: true}},
 	} {
 		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
 			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status, PlanID: c.plan, PlanSince: &since, SyncedAt: &since, Seats: 3, ExtraAgents: 4, UnknownPrice: c.unknown}).Error)
@@ -63,13 +67,49 @@ func TestPlanOf(t *testing.T) {
 		t.Errorf("with fewer to come: %+v, %v", got, err)
 	}
 	// How many there will be is not known while a change is at Stripe, nor when
-	// its time is over and nobody has read Stripe since.
+	// its time is over and nobody has read Stripe since; nor once what was to
+	// come has.
 	for until, want := range map[time.Time]bool{now.Add(time.Second): true, since.Add(time.Second): true, since: false, time.Unix(0, 0): false} {
 		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", until.Unix()).Error)
-		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsChange != want {
+		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsUnknown != want {
 			t.Errorf("changed until %v: %+v, %v", until, got, err)
 		}
 	}
+	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", 0).Error)
+	if got, err := PlanOf(ctx, w.repo, 7, now.Add(time.Hour)); err != nil || !got.SeatsUnknown {
+		t.Errorf("once fewer came: %+v, %v", got, err)
+	}
+	// Without a plan it is closed as long as it can buy one, and nobody has let
+	// it work without: that has no limit, and is not closed.
+	set := func(columns map[string]any) {
+		t.Helper()
+		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(columns).Error)
+	}
+	says := func(name string, account int64, want limit.Plan) {
+		t.Helper()
+		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != want {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	open := limit.Plan{KeepsData: true}
+	set(map[string]any{"status": model.StatusEnded, "next_from": nil, "next_seats": 0})
+	says("ended", 7, closed)
+	set(map[string]any{"reopened": true})
+	says("let work without one", 7, open)
+	set(map[string]any{"reopened": false})
+	must(t, w.db.Model(&model.Plan{}).Where("1 = 1").UpdateColumn("state", model.PlanDraft).Error)
+	says("nothing is sold", 7, open)
+	set(map[string]any{"status": model.StatusUnpaid})
+	says("unpaid, with nothing sold", 7, closed)
+	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, 55, ?, 1)", addon.RootAccountID, now, addon.RootAccountID).Error,
+		w.db.Create(&model.Subscription{OrganizationID: 55, CreatedAt: now, UpdatedAt: now, Status: model.StatusUnpaid}).Error)
+	says("root's, which the server never closes", addon.RootAccountID, open)
+	set(map[string]any{"status": model.StatusEnded})
+	w.repo.fails = "ListPlans"
+	if got, err := PlanOf(ctx, w.repo, 7, now); !errors.Is(err, down) || got != (limit.Plan{}) {
+		t.Errorf("the plans cannot be read: %+v, %v", got, err)
+	}
+	w.repo.fails = ""
 	for name, account := range map[string]int64{"undecided": 9, "nobody's": 99} {
 		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != (limit.Plan{}) {
 			t.Errorf("%s: %+v, %v", name, got, err)
@@ -179,7 +219,7 @@ func TestBillingSaysWhatIsAllowed(t *testing.T) {
 	if b, err := w.Billing(ctx, ada); err != nil || b.Seats != 2 || b.Plan.ID != entity.PlanFree {
 		t.Errorf("on Free: %+v, %v", b, err)
 	}
-	w.repo.fails = "CountPeople"
+	w.repo.fails = "CountPlaces"
 	if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the people cannot be counted: %v", err)
 	}
