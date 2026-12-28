@@ -26,6 +26,9 @@ import (
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
+// The tests wait for an emptying to be noted as the last one.
+func init() { settle = 0 }
+
 // Pat has an organization of their own and works in Fay's too. Both are in one
 // team, each with a workspace shared into it, and each has tasks with files.
 const fay, pat = 7, 8
@@ -313,6 +316,37 @@ func TestAnInterruptedDeletionIsFinished(t *testing.T) {
 	})
 }
 
+// What is written after the account was emptied, as by a server that had not
+// heard of the closing yet, goes too.
+func TestWhatIsMadeAfterADeletedOrganizationWasEmptiedGoesToo(t *testing.T) {
+	setTimes(t, 50*time.Millisecond, 3*time.Second)
+	onEachDatabase(t, func(st *starts) {
+		st.withTeams("late", func(t *testing.T, s *site) {
+			s.twoOrganizations(st.dir())
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+			for end := time.Now().Add(10 * time.Second); s.count("workspaces", pat) != 0; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the account was never emptied")
+				}
+			}
+			s.AddWorkspace(802, pat, "late")
+			s.emptied(pat)
+			if n := s.count("workspaces", pat); n != 0 {
+				t.Errorf("%d workspaces stay in the deleted organization's account", n)
+			}
+			s.want(fay, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
+		})
+	})
+}
+
+// setTimes has the servers this test starts look and settle so.
+func setTimes(t *testing.T, look, done time.Duration) {
+	t.Helper()
+	before, settled := every, settle
+	every, settle = look, done
+	t.Cleanup(func() { every, settle = before, settled })
+}
+
 // Somebody accepting an invitation as the organization is deleted either has
 // the deletion refused or finds the invitation gone.
 func TestJoiningAsAnOrganizationIsDeleted(t *testing.T) {
@@ -372,7 +406,7 @@ func TestOfTwoServersOneEmptiesADeletedOrganization(t *testing.T) {
 
 			// Marked as a deletion marks it, with neither server told: what
 			// each then does, at the same moment.
-			must(t, first.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE id = (SELECT organization_id FROM addon_authn_members WHERE id = ?)", time.Now(), pat).Error)
+			must(t, first.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE id = (SELECT organization_id FROM addon_authn_members WHERE id = ?)", time.Now().UTC().Add(-time.Hour), pat).Error)
 			var wg sync.WaitGroup
 			for _, d := range []controller.Deletions{one, two} {
 				wg.Go(func() {

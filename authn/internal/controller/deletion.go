@@ -23,6 +23,9 @@ import (
 )
 
 const (
+	// ErrRoot is root's organization: the server never closes root's account or
+	// empties it.
+	ErrRoot err = "root's account cannot be emptied, so its organization stays"
 	// ErrNotFounder is a deletion by somebody whose organization it is not.
 	ErrNotFounder err = "only the person whose organization it is can delete it, from that organization"
 	// ErrOnlyOne is the one organization somebody is in.
@@ -95,14 +98,19 @@ func NewDeletions(p DeletionsParams) Deletions {
 }
 
 // Emptied notes, in the transaction r is on, that the account was emptied at
-// at, when it is a deleted organization's.
-func Emptied(ctx context.Context, r repository.Repository, account int64, at time.Time) error {
-	return r.SaveEmptied(ctx, account, at)
+// at, when it is a deleted organization's and was deleted settle before. Until
+// then it is emptied again: a server that has not heard of the closing yet, or
+// a request under way, may still write to it.
+func Emptied(ctx context.Context, r repository.Repository, account int64, at time.Time, settle time.Duration) error {
+	return r.SaveEmptied(ctx, account, at, at.Add(-settle))
 }
 
 func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) error {
 	if by.PersonID != by.AccountID {
 		return ErrNotFounder
+	}
+	if by.PersonID == addon.RootAccountID {
+		return ErrRoot
 	}
 	id, err := d.Organizations.IDOf(ctx, by.PersonID)
 	if err != nil {
@@ -119,6 +127,9 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 			return ErrNoAccount
 		}
 		org, err := tx.GetOrganization(ctx, id)
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrNoAccount // deleted already
+		}
 		if err != nil {
 			return err
 		}
@@ -166,7 +177,7 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 }
 
 func (d *deletions) Deletable(ctx context.Context, by entity.Acting) (bool, error) {
-	if by.PersonID != by.AccountID {
+	if by.PersonID != by.AccountID || by.PersonID == addon.RootAccountID {
 		return false, nil
 	}
 	id, err := d.Organizations.IDOf(ctx, by.PersonID)
@@ -203,21 +214,28 @@ func (d *deletions) Empty(ctx context.Context) error {
 	}
 	var failed []error
 	for _, row := range rows {
-		// Asked in the transaction that empties it, where one server alone
-		// finds it still to be done.
-		err := d.EmptyAccount(ctx, row.AccountID, func(tx repository.Repository) error {
-			due, err := tx.HoldToEmpty(ctx, row.OrganizationID)
-			if err == nil && !due {
-				err = errNotDue
-			}
-			return err
-		})
+		err := d.empty(ctx, row.OrganizationID, row.AccountID)
 		// One whose account was deleted meanwhile is gone with it.
 		if err != nil && !errors.Is(err, errNotDue) && !errors.Is(err, addon.ErrNotFound) {
 			failed = append(failed, fmt.Errorf("%w: organization %d: %w", ErrEmpty, row.OrganizationID, err))
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// empty empties the account of one deleted organization. A panic ends here, so
+// those after it are emptied all the same.
+func (d *deletions) empty(ctx context.Context, organization, account int64) error {
+	defer recovered.Log("authn: emptying the account of a deleted organization")
+	// Asked in the transaction that empties it, where one server alone finds it
+	// still to be done.
+	return d.EmptyAccount(ctx, account, func(tx repository.Repository) error {
+		due, err := tx.HoldToEmpty(ctx, organization)
+		if err == nil && !due {
+			err = errNotDue
+		}
+		return err
+	})
 }
 
 func (d *deletions) Start(ctx context.Context) error {

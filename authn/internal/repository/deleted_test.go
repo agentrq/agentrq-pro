@@ -84,9 +84,12 @@ func TestDeletions(t *testing.T) {
 		}
 		held(80, true)
 		held(70, false) // never deleted
-		s.must(s.SaveEmptied(ctx, 7, at))
-		s.must(s.SaveEmptied(ctx, 8, at.Add(time.Hour)))
-		s.must(s.SaveEmptied(ctx, 8, at.Add(2*time.Hour)))
+		s.must(s.SaveEmptied(ctx, 7, at, at))
+		// Deleted too lately to be the last time.
+		s.must(s.SaveEmptied(ctx, 8, at.Add(time.Minute), at.Add(-time.Hour)))
+		lists([]model.Deleted{{OrganizationID: 80, AccountID: 8}}, []int64{8})
+		s.must(s.SaveEmptied(ctx, 8, at.Add(time.Hour), at))
+		s.must(s.SaveEmptied(ctx, 8, at.Add(2*time.Hour), at.Add(time.Hour)))
 		lists(nil, []int64{8})
 		held(80, false)
 		var rows []model.Organization

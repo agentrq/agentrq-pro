@@ -27,9 +27,10 @@ type Deletions interface {
 	// waiting until the transaction ends. It is whether its account is still
 	// to be emptied.
 	HoldToEmpty(ctx context.Context, organizationID int64) (bool, error)
-	// SaveEmptied notes that the account of a deleted organization was emptied
-	// at at. Of any other account it notes nothing.
-	SaveEmptied(ctx context.Context, accountID int64, at time.Time) error
+	// SaveEmptied notes that the account of an organization deleted by
+	// deletedBy was emptied at at, for the last time. Of any other account it
+	// notes nothing.
+	SaveEmptied(ctx context.Context, accountID int64, at, deletedBy time.Time) error
 	// ListToEmpty are the deleted organizations whose account is still to be
 	// emptied, the first deleted first.
 	ListToEmpty(ctx context.Context) ([]model.Deleted, error)
@@ -82,10 +83,10 @@ func (r *repository) HoldToEmpty(ctx context.Context, organizationID int64) (boo
 	return res.RowsAffected > 0, res.Error
 }
 
-func (r *repository) SaveEmptied(ctx context.Context, accountID int64, at time.Time) error {
+func (r *repository) SaveEmptied(ctx context.Context, accountID int64, at, deletedBy time.Time) error {
 	db := r.conn(ctx)
 	return db.Model(&model.Organization{}).
-		Where("id = (?) AND deleted_at IS NOT NULL AND emptied_at IS NULL", db.Model(&model.Member{}).Select("organization_id").Where("id = ?", accountID)).
+		Where("id = (?) AND deleted_at <= ? AND emptied_at IS NULL", db.Model(&model.Member{}).Select("organization_id").Where("id = ?", accountID), deletedBy).
 		UpdateColumn("emptied_at", at).Error
 }
 

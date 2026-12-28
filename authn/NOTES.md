@@ -141,4 +141,8 @@
   adds its own to it (`AlsoClose`).
 - **The mark is the job**: every server empties what is marked, at its start
   and every minute, and `EmptyAccount` asks for the mark again inside its
-  transaction, so one of two servers does it.
+  transaction.
+- **An account is emptied again until ten minutes after the deletion**
+  (`settle`): another server hears of the closing late, and what it writes
+  behind the only emptying would stay for good. So making the
+  organization anew has to clear `deleted_at`, or the new work goes too.

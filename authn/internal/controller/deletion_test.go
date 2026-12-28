@@ -33,6 +33,7 @@ type deletingRepository struct {
 	toEmpty         []model.Deleted
 	due             bool
 	emptiedAccount  int64
+	settled         time.Duration
 	deletedAccounts []int64
 }
 
@@ -92,8 +93,8 @@ func (f *deletingRepository) HoldToEmpty(context.Context, int64) (bool, error) {
 	return f.due, f.step("due")
 }
 
-func (f *deletingRepository) SaveEmptied(_ context.Context, account int64, _ time.Time) error {
-	f.emptiedAccount = account
+func (f *deletingRepository) SaveEmptied(_ context.Context, account int64, at, deletedBy time.Time) error {
+	f.emptiedAccount, f.settled = account, at.Sub(deletedBy)
 	return f.step("emptied")
 }
 
@@ -164,7 +165,9 @@ func TestDeleteRefuses(t *testing.T) {
 		want   error
 	}{
 		"another's":            {by: entity.Acting{PersonID: 8, AccountID: 7}, want: ErrNotFounder},
+		"root's":               {by: entity.Acting{PersonID: 1, AccountID: 1}, want: ErrRoot},
 		"gone already":         {change: func(f *deletingRepository) { f.gone = true }, want: ErrNoAccount},
+		"deleted already":      {change: func(f *deletingRepository) { f.fail["get"] = repository.ErrNotFound }, want: ErrNoAccount},
 		"not named":            {typed: "personal", want: ErrName},
 		"the only one":         {change: func(f *deletingRepository) { f.others = 0 }, want: ErrOnlyOne},
 		"others in it":         {change: func(f *deletingRepository) { f.people = 2 }, want: ErrNotAlone},
@@ -208,6 +211,7 @@ func TestDeletable(t *testing.T) {
 	}{
 		"alone, in another": {by: founder, want: true},
 		"another's":         {by: entity.Acting{PersonID: 8, AccountID: 7}},
+		"root's":            {by: entity.Acting{PersonID: 1, AccountID: 1}},
 		"others in it":      {by: founder, change: func(f *deletingRepository) { f.people = 2 }},
 		"the only one":      {by: founder, change: func(f *deletingRepository) { f.others = 0 }},
 		"members unread":    {by: founder, change: func(f *deletingRepository) { f.fail["members"] = errDown }, err: errDown},
@@ -279,8 +283,31 @@ func TestEmpty(t *testing.T) {
 	if err := d.Empty(context.Background()); !errors.Is(err, errDown) || !errors.Is(err, ErrEmpty) {
 		t.Errorf("unlisted: %v", err)
 	}
-	if err := Emptied(context.Background(), f, 7, time.Now()); err != nil || f.emptiedAccount != 7 {
-		t.Errorf("noted %d, %v", f.emptiedAccount, err)
+	if err := Emptied(context.Background(), f, 7, time.Now(), time.Minute); err != nil || f.emptiedAccount != 7 || f.settled != time.Minute {
+		t.Errorf("noted %d after %v, %v", f.emptiedAccount, f.settled, err)
+	}
+}
+
+// One whose emptying panics keeps nobody else's waiting.
+func TestEmptyGoesOnAfterAPanic(t *testing.T) {
+	log := logged(t)
+	f := oneLeft()
+	f.toEmpty = []model.Deleted{{OrganizationID: 70, AccountID: 7}, {OrganizationID: 80, AccountID: 8}}
+	var asked []int64
+	d := deletionsOn(f, func(p *DeletionsParams) {
+		p.EmptyAccount = func(_ context.Context, account int64, _ func(repository.Repository) error) error {
+			asked = append(asked, account)
+			if account == 7 {
+				panic("an add-on's hook")
+			}
+			return nil
+		}
+	})
+	if err := d.Empty(context.Background()); err != nil {
+		t.Error(err)
+	}
+	if !slices.Equal(asked, []int64{7, 8}) || !strings.Contains(log.String(), "recovered from a panic") {
+		t.Errorf("asked for %v, logged %s", asked, log)
 	}
 }
 

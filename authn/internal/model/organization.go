@@ -33,7 +33,8 @@ type Organization struct {
 	// row and the founder's membership stay, so that no start or sign-in makes
 	// another. Not gorm's DeletedAt: every read says which it means.
 	DeletedAt *time.Time `gorm:"index:idx_addon_authn_organizations_deleted_at"`
-	// EmptiedAt is when the account of a deleted one was emptied.
+	// EmptiedAt is when the account of a deleted one was emptied for the last
+	// time, nil until a while after the deletion.
 	EmptiedAt *time.Time
 }
 

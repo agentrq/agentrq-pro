@@ -94,3 +94,29 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		}
 	})
 }
+
+// Nobody has to buy a plan for the organization they are about to delete.
+func TestAnOrganizationWithoutAPlanCanBeDeleted(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, true, stripetest.Key, pretend)
+		comes(t, s, bob, "Bob")
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		// Ada comes with a plan on sale, and buys none.
+		comes(t, s, ada, "Ada")
+		// Ada works in Bob's too.
+		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
+		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, "it needs a plan, or its organization was deleted") {
+			t.Fatalf("without a plan: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusNoContent {
+			t.Fatalf("%d %s", status, body)
+		}
+		// Asked again, as by a page left open.
+		if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusNotFound {
+			t.Errorf("again: %d %s", status, body)
+		}
+	})
+}

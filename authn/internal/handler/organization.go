@@ -39,6 +39,8 @@ const (
 	OrganizationRead = "organization:read"
 	// OrganizationList is that of the one that lists where they can work.
 	OrganizationList = "organization:list"
+	// OrganizationDelete is that of the one that deletes it.
+	OrganizationDelete = "organization:delete"
 
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
@@ -56,7 +58,7 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
 		r.Get("/organizations", p.list).Name(OrganizationList)
-		r.Delete("/organization", p.delete).Name("organization:delete")
+		r.Delete("/organization", p.delete).Name(OrganizationDelete)
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
 		r.Delete("/organization/invitations/:id", p.takeBack).Name(invitationDelete)
@@ -92,7 +94,6 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 	return c.JSON(mapper.OrganizationToView(org))
 }
 
-// acting is who asks, on whose account.
 func (p OrganizationParams) delete(c fiber.Ctx) error {
 	var rq view.DeleteRequest
 	if json.Unmarshal(c.Body(), &rq) != nil {
@@ -106,6 +107,7 @@ func (p OrganizationParams) delete(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// acting is who asks, on whose account.
 func (p OrganizationParams) acting(c fiber.Ctx) entity.Acting {
 	return entity.Acting{PersonID: monoflake.IDFromBase62(p.PersonID(c)).Int64(), AccountID: monoflake.IDFromBase62(p.AccountID(c)).Int64()}
 }
@@ -193,6 +195,7 @@ var answers = []struct {
 	{controller.ErrFounder, fiber.StatusConflict, "founder", ""},
 	{controller.ErrNoMember, fiber.StatusNotFound, "", ""},
 	{controller.ErrNoInvitation, fiber.StatusNotFound, "", ""},
+	{controller.ErrRoot, fiber.StatusConflict, "root", ""},
 	{controller.ErrNotFounder, fiber.StatusForbidden, "notFounder", ""},
 	{controller.ErrOnlyOne, fiber.StatusConflict, "onlyOrganization", ""},
 	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},

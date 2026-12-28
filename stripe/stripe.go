@@ -152,10 +152,11 @@ func build(h addon.Host) (addon.Parts, error) {
 	// The server takes one add-on's closed accounts, and the sign-in add-on has
 	// those of the deleted organizations: ours go through it.
 	authn.AlsoClose(addon.ClosedAccounts{
-		List:    c.ClosedAccounts,
-		Pages:   []string{"/billing"},
-		Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
-		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
+		List:  c.ClosedAccounts,
+		Pages: []string{"/billing"},
+		// Said to those of deleted organizations too, which join this list.
+		Message: "Nothing runs in this account: it needs a plan, or its organization was deleted. A missing plan deletes nothing.",
+		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}

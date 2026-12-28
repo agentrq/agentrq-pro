@@ -193,12 +193,14 @@ While the database cannot be read, requests are refused with a 503 and nobody is
 
 The person whose account it is can delete their organization, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
 
-- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything the account holds, for good, as an account's deletion does, and goes on with it after a restart.
+- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything the account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
 - **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
 - **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
 - **The export** on the Profile tab holds the account's data. Take it first.
 
-It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead.
+It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.
+
+Somebody who deleted their organization and is later removed from their last other one is in none: they can export their data, delete their account, or be invited again.
 
 ## What a sign-in needs
 

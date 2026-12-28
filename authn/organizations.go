@@ -63,6 +63,11 @@ const OrganizationRead = handler.OrganizationRead
 // can work on, which they need to leave a closed one for another.
 const OrganizationList = handler.OrganizationList
 
+// OrganizationDelete is the name of the route that deletes a person's own
+// organization, for an add-on that closes accounts and leaves it open: nobody
+// should have to buy a plan for what they are about to delete.
+const OrganizationDelete = handler.OrganizationDelete
+
 // RemovalRoutes are the names of the routes by which people go from an
 // organization. A closed account needs them: it cannot be deleted while others
 // are in it.

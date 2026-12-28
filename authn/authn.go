@@ -48,6 +48,11 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
+// every is how often the accounts of deleted organizations are looked for, and
+// settle how long after its deletion each goes on being emptied. Tests shorten
+// them.
+var every, settle = time.Minute, 10 * time.Minute
+
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
@@ -85,7 +90,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		EmptyAccount:  emptyAccount(h.EmptyAccount),
 		ClosedChanged: h.ClosedAccountsChanged,
-		Every:         time.Minute, Grace: 5 * time.Second,
+		Every:         every, Grace: 5 * time.Second,
 	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
@@ -142,7 +147,7 @@ func emptyAccount(empty func(ctx context.Context, userID int64, stillDue func(tx
 // accountEmptied notes that a deleted organization's account was emptied,
 // whether the add-on is on or not.
 func accountEmptied(tx *gorm.DB, userID int64, at time.Time) error {
-	return controller.Emptied(repository.ContextOf(tx), repository.Within(tx), userID, at)
+	return controller.Emptied(repository.ContextOf(tx), repository.Within(tx), userID, at, settle)
 }
 
 // accountIDReset, accountCreated and accountDeleted are what the server calls
