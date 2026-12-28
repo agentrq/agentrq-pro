@@ -22,7 +22,7 @@ func TestIdentityAndOrder(t *testing.T) {
 		t.Errorf("root: %+v", got)
 	}
 	for body, want := range map[string]entity.Order{
-		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7,"planName":"Pro","addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"agreesToRenew":true}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, AgreesToRenew: true},
+		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7,"planName":"Pro","addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"refunds":"None.","agreesToRenew":true}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, Refunds: "None.", AgreesToRenew: true},
 		`{"planId":2,"period":"month"}`: {PlanID: 2, Period: entity.PeriodMonth},
 		`{"planId":2,"period":"week"}`:  {PlanID: 2},
 	} {
@@ -42,7 +42,7 @@ func TestBilling(t *testing.T) {
 	for want, b := range map[string]entity.Billing{
 		`{"status":"undecided","accountId":"00000000000","plan":null,"seats":0,"extraAgents":0,"people":0,"seatsMost":1000,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"changing":false,"closed":false,"unknownPrice":false,"seatAmount":0,"agentAmount":0,"addsTax":false,"offers":[]}`: {ActiveAgents: -1},
 		`{"status":"trial","accountId":"00000000000","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"seatsMost":1000,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
-			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"closed":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"next":{"from":"2026-12-27T00:00:00Z","priceId":"price_2","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offer + `],"activeAgents":6}`: {
+			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"closed":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"refunds":"Payments are not refunded, except where the law gives you that right.","next":{"from":"2026-12-27T00:00:00Z","priceId":"price_2","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offer + `],"activeAgents":6}`: {
 			Subscription: entity.Subscription{
 				Status: entity.StatusTrial, CustomerID: "cus_1", Seats: 2, ExtraAgents: 3, TrialUsed: true, UnknownPrice: true,
 				Next:         entity.Next{From: at, PlanID: 2, PriceID: "price_2", Seats: 1, ExtraAgents: 4},

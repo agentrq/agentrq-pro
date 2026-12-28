@@ -5,9 +5,11 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/stripe/stripe-go/v87"
 )
@@ -83,8 +85,81 @@ func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amoun
 	if err != nil {
 		return Amount{}, err
 	}
-	return withoutTax(invoice, invoice.AmountDue), nil
+	out := withoutTax(invoice, invoice.AmountDue)
+	if invoice.Lines != nil {
+		for _, line := range invoice.Lines.Data {
+			if line.Period != nil && line.Period.End > out.Until.Unix() {
+				out.Until = unix(line.Period.End)
+			}
+		}
+	}
+	return out, nil
 }
+
+func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error) {
+	params := &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID), Status: stripe.String(stripe.InvoiceStatusPaid)}
+	params.Limit = stripe.Int64(page)
+	var out Payer
+	for invoice, err := range s.client.V1Invoices.List(ctx, params).All(ctx) { // the newest comes first
+		if err != nil {
+			return Payer{}, noAnswer(err)
+		}
+		if out.Country == "" && invoice.CustomerAddress != nil {
+			out.Country = invoice.CustomerAddress.Country
+		}
+		// The first of a period is for it, any later one for a change in it.
+		at := unix(invoice.Created)
+		this := !from.IsZero() && at.After(from.Add(-time.Minute))
+		if this && at.Before(from.Add(near)) {
+			// What was charged, after a credit, as NextPayment has it.
+			out.Paid, out.PaidAt = invoice.AmountDue, at
+		}
+		if !this && out.Country != "" {
+			break
+		}
+	}
+	if out.Country != "" {
+		return out, nil
+	}
+	// Of who has paid nothing yet, or gave no address.
+	one := &stripe.SubscriptionRetrieveParams{}
+	one.AddExpand("default_payment_method")
+	one.AddExpand("customer.invoice_settings.default_payment_method")
+	sub, err := s.client.V1Subscriptions.Retrieve(ctx, subscriptionID, one)
+	if err != nil {
+		return out, refused(err)
+	}
+	out.Country = country(sub)
+	return out, nil
+}
+
+// country is where the buyer of sub lives, as far as Stripe knows: by the address
+// of what it is paid with, by their own, and then by the card.
+func country(sub *stripe.Subscription) string {
+	by := []*stripe.PaymentMethod{sub.DefaultPaymentMethod}
+	var lives *stripe.Address
+	if sub.Customer != nil {
+		if lives = sub.Customer.Address; sub.Customer.InvoiceSettings != nil {
+			by = append(by, sub.Customer.InvoiceSettings.DefaultPaymentMethod)
+		}
+	}
+	var at, cards []string
+	for _, one := range by {
+		if one != nil && one.BillingDetails != nil && one.BillingDetails.Address != nil {
+			at = append(at, one.BillingDetails.Address.Country)
+		}
+		if one != nil && one.Card != nil {
+			cards = append(cards, one.Card.Country)
+		}
+	}
+	if lives != nil {
+		at = append(at, lives.Country)
+	}
+	return cmp.Or(append(at, cards...)...)
+}
+
+// near is how long after the start of a period the invoice for it is made at most.
+const near = 6 * time.Hour
 
 // withoutTax is cents, an amount of invoice, without the tax that Stripe added.
 // With a credit that paid all but some of the tax, nothing but tax is left.

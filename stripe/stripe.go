@@ -46,7 +46,7 @@ const (
 var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsUrl: \"\"\ntermsVersion: \"\"\n"),
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsUrl: \"\"\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
@@ -75,6 +75,9 @@ type config struct {
 	// TermsVersion which of them, such as their date; both empty for none.
 	TermsURL     string `yaml:"termsUrl"`
 	TermsVersion string `yaml:"termsVersion"`
+	// SupportEmail is whom customers write to for their money back, where the
+	// law gives it to them; empty for none.
+	SupportEmail string `yaml:"supportEmail"`
 }
 
 // These are what a test replaces: whether the sign-in add-on was built in this
@@ -94,7 +97,7 @@ func load(c addon.Config) (config, error) {
 	if err := c.Populate(block, &cfg); err != nil {
 		return cfg, err
 	}
-	return cfg, entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion}.Check()
+	return cfg, errors.Join(entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion}.Check(), entity.CheckSupport(cfg.SupportEmail))
 }
 
 // check refuses a block that would stop the next start. A key that cannot be
@@ -128,6 +131,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
 		Terms:   entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion},
+		Support: cfg.SupportEmail,
 		Allowed: limit.ValuesOf,
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)

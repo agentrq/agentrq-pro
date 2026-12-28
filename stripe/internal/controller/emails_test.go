@@ -13,7 +13,7 @@ import (
 func TestEmailsWriteTheNameAsChosen(t *testing.T) {
 	l := letter{Organization: `The "A" Team`}
 	for name, write := range map[string]email{
-		"ends first": endsFirst, "ends soon": endsSoon, "trial": trialEnds, "renews": renews, "cancelled": cancelled,
+		"ends first": endsFirst, "ends soon": endsSoon, "trial": trialEnds, "renews": renews, "cancelled": cancelled, "can take back": canTakeBack,
 		"stays free": staysFree, "ended": ended, "deletes soon": deletesSoon, "kept": keptAfterAll,
 	} {
 		if _, body := write(l); !strings.Contains(body, `organization "The "A" Team"`) {

@@ -17,7 +17,7 @@ import (
 func TestNotices(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		_, r := In(db.WithContext(ctx))
-		soon, late, past := now.Add(time.Hour), now.Add(100*time.Hour), now.Add(-time.Hour)
+		soon, late, past, longAgo := now.Add(time.Hour), now.Add(100*time.Hour), now.Add(-time.Hour), now.Add(-90*24*time.Hour)
 		must(t, db.Create(&[]model.Price{{ID: "year", PlanID: 2, Period: model.PeriodYear}, {ID: "month", PlanID: 2, Period: model.PeriodMonth}}).Error)
 		has := func(id int64, status model.Status, change func(*model.Subscription)) {
 			s := model.Subscription{OrganizationID: id, StripeAccount: "acct_1", Status: status, PriceID: "year", PaidUntil: &soon}
@@ -41,7 +41,7 @@ func TestNotices(t *testing.T) {
 
 		due := func(kind model.NoticeKind, at time.Time, most int) []int64 {
 			t.Helper()
-			rows, err := r.ListNoticesDue(ctx, model.NoticesDue{Kind: kind, StripeAccount: "acct_1", Now: at, Until: soon, Most: most})
+			rows, err := r.ListNoticesDue(ctx, model.NoticesDue{Kind: kind, StripeAccount: "acct_1", Now: at, Until: soon, Since: now.Add(-50 * 24 * time.Hour), Most: most})
 			must(t, err)
 			ids := make([]int64, len(rows))
 			for i, row := range rows {
@@ -57,6 +57,37 @@ func TestNotices(t *testing.T) {
 		if got := due(model.NoticeCanceled, now, 2); !slices.Equal(got, []int64{4, 5}) {
 			t.Errorf("two of them: %v", got)
 		}
+
+		// A payment that can be taken back is told of once it was due, and as
+		// long as the subscription runs, until nobody can any more.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET renewed_at = ? WHERE organization_id IN (1, 8, 11, 12)", past).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET renewed_at = ? WHERE organization_id = 9", soon).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET renewed_at = ? WHERE organization_id = 10", longAgo).Error,
+			db.Create(&model.Notice{OrganizationID: 11, Kind: model.NoticeCoolingOff, About: past, SentAt: &now}).Error)
+		if got := due(model.NoticeCoolingOff, now, 9); !slices.Equal(got, []int64{8}) {
+			t.Errorf("can be taken back: %v", got)
+		}
+		// Reminded are those whom no email told of an earlier payment lately.
+		since := func(id int64, kind model.NoticeKind, about time.Time, sent *time.Time) {
+			must(t, db.Create(&model.Notice{OrganizationID: id, Kind: kind, About: about, SentAt: sent}).Error)
+		}
+		reminds := func(want ...int64) {
+			t.Helper()
+			if got := due(model.NoticeReminds, now, 9); !slices.Equal(got, want) {
+				t.Errorf("reminded: %v, want %v", got, want)
+			}
+		}
+		reminds(8, 9)
+		since(8, model.NoticeRenews, soon, &now)     // of this one, weeks ago
+		since(8, model.NoticeReminds, late, &now)    // of a later one
+		since(9, model.NoticeTrialEnds, past, nil)   // never went
+		since(9, model.NoticeCanceled, past, &now)   // of something else
+		since(9, model.NoticeReminds, longAgo, &now) // by now again
+		reminds(8, 9)
+		since(8, model.NoticeTrialEnds, past, &now)
+		since(9, model.NoticeReminds, past, &now)
+		reminds()
+		must(t, db.Where("1 = 1").Delete(&model.Notice{}).Error)
 
 		// Of two servers one has it, until its time is over.
 		at := now

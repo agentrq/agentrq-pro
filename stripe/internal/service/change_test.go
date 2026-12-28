@@ -31,6 +31,59 @@ func one(t *testing.T, s Service) Subscription {
 // plain is an amount that no tax is added to.
 func plain(cents int64) Amount { return Amount{Cents: cents, Total: cents} }
 
+func TestPayer(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	from := time.Unix(1790000000, 0).UTC()
+	for name, tc := range map[string]struct {
+		has  stripetest.Subscription
+		want Payer
+	}{
+		"nothing known":         {stripetest.Subscription{}, Payer{}},
+		"an address":            {stripetest.Subscription{Country: "GB", Card: "US"}, Payer{Country: "GB"}},
+		"a card alone":          {stripetest.Subscription{Card: "GB"}, Payer{Country: "GB"}},
+		"the customer's own":    {stripetest.Subscription{Lives: "GB", Card: "US"}, Payer{Country: "GB"}},
+		"the customer's method": {stripetest.Subscription{Country: "GB", Lives: "US", ByCustomer: true}, Payer{Country: "GB"}},
+		"the customer's card":   {stripetest.Subscription{Card: "GB", ByCustomer: true}, Payer{Country: "GB"}},
+		"this one not paid":     {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 5, At: from.Unix() - 3600}}}, Payer{Country: "GB"}},
+		"only a change paid":    {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 5, At: from.Unix() + 7*3600}}}, Payer{Country: "GB"}},
+		"the first of it": {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{
+			{Total: 5, At: from.Unix() + 3600}, {Total: 7, Credit: 3, At: from.Unix() + 60}, {Total: 9, At: from.Unix() - 3600},
+		}}, Payer{Country: "GB", Paid: 4, PaidAt: from.Add(time.Minute)}},
+		"nothing charged for it": {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 7, Credit: 7, At: from.Unix()}}}, Payer{Country: "GB", PaidAt: from}},
+		"paid, by a card alone":  {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: from.Unix()}}}, Payer{Country: "GB", Paid: 7, PaidAt: from}},
+	} {
+		tc.has.ID, tc.has.Status = "sub_1", "active"
+		pretend.Hold("cus_1", tc.has)
+		if got, err := s.Payer(ctx, "sub_1", from); err != nil || got != tc.want {
+			t.Errorf("%s: %+v, %v, want %+v", name, got, err, tc.want)
+		}
+	}
+	for _, path := range []string{"/v1/invoices", "/v1/subscriptions/"} {
+		pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active"})
+		pretend.BreakRead(path, http.StatusInternalServerError)
+		if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrNoAnswer) || got != (Payer{}) {
+			t.Errorf("without %s: %+v, %v", path, got, err)
+		}
+	}
+	paid := []stripetest.Invoice{{Total: 7, At: from.Unix()}}
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "trialing", Country: "GB", Paid: paid})
+	if got, err := s.Payer(ctx, "sub_1", time.Time{}); err != nil || got != (Payer{Country: "GB"}) {
+		t.Errorf("in a trial: %+v, %v", got, err)
+	}
+	// A restricted key that may not read what they pay with.
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Card: "GB", Paid: paid})
+	pretend.BreakRead("/v1/subscriptions/", http.StatusForbidden)
+	if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrRefused) || got != (Payer{Paid: 7, PaidAt: from}) {
+		t.Errorf("with a restricted key: %+v, %v", got, err)
+	}
+	// What is paid next says until when it is for.
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: stripetest.SeatPrice, PaysUntil: 1790000000})
+	if next, err := s.NextPayment(ctx, "sub_1"); err != nil || !next.Until.Equal(time.Unix(1790000000, 0)) {
+		t.Errorf("next %+v, %v", next, err)
+	}
+}
+
 func TestChangeNow(t *testing.T) {
 	ctx := context.Background()
 	pretend, s := selling(t)

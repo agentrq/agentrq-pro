@@ -17,20 +17,28 @@ import (
 // of the kind and the time that the condition before it has.
 const (
 	paidUnsent  = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.paid_until AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	paidUnheard = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.renewed_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	// unreminded are those who were told of no other payment for some time.
+	unreminded  = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind IN ? AND n.about < addon_stripe_subscriptions.paid_until AND n.about > ? AND n.sent_at IS NOT NULL)"
 	endedUnsent = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.ends_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
 )
 
 func (r *repository) ListNoticesDue(ctx context.Context, d model.NoticesDue) (out []model.Subscription, err error) {
 	db := r.conn(ctx).Where("stripe_account = ? AND unknown_price = ?", d.StripeAccount, false).Order("organization_id").Limit(d.Most)
 	now, until := d.Now.UTC(), d.Until.UTC()
-	if d.Kind == model.NoticeCanceled {
+	switch d.Kind {
+	case model.NoticeCoolingOff:
+		db = db.Where("status IN ? AND renewed_at <= ? AND renewed_at > ?", []model.Status{model.StatusActive, model.StatusPastDue}, now, d.Since.UTC()).Where(paidUnheard, d.Kind, now.Unix())
+	case model.NoticeCanceled:
 		db = db.Where("status IN ? AND ends_at > ?", []model.Status{model.StatusTrial, model.StatusActive, model.StatusPastDue}, now).Where(endedUnsent, d.Kind, now.Unix())
-	} else {
+	default:
 		db = db.Where("paid_until > ? AND paid_until <= ? AND (ends_at IS NULL OR ends_at > paid_until)", now, until).Where(paidUnsent, d.Kind, now.Unix())
 	}
 	switch d.Kind {
 	case model.NoticeTrialEnds:
 		db = db.Where("status = ?", model.StatusTrial)
+	case model.NoticeReminds:
+		db = db.Where("status = ?", model.StatusActive).Where(unreminded, []model.NoticeKind{model.NoticeTrialEnds, model.NoticeReminds}, d.Since.UTC())
 	case model.NoticeRenews:
 		db = db.Where("status = ? AND price_id IN (?)", model.StatusActive, r.conn(ctx).Model(&model.Price{}).Select("id").Where("period = ?", model.PeriodYear))
 	}

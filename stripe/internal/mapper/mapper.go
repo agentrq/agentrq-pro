@@ -68,7 +68,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
-		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
+		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), RenewedAt: timeToEntity(m.RenewedAt), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
 		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, CheckoutUserID: m.CheckoutUserID,
 		Canceled:     entity.Canceled{EndedAt: timeToEntity(m.CanceledEndedAt), Told: canceledToEntity[m.CanceledTold], DeletesAt: timeToEntity(m.CanceledDeletesAt), WouldDeleteAt: timeToEntity(m.CanceledWouldDeleteAt), ConfirmedAt: timeToEntity(m.CanceledConfirmedAt), WouldWarn: m.CanceledWouldWarn},
@@ -87,7 +87,7 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
 		PlanID: s.PlanID, PlanSince: timeToModel(s.PlanSince), PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
-		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
+		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), RenewedAt: timeToModel(s.RenewedAt), EndsAt: timeToModel(s.EndsAt),
 		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
 		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, CheckoutUserID: s.CheckoutUserID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings, Reopened: s.Reopened,
 	}
@@ -110,12 +110,13 @@ func RecordToModel(r entity.Record, at time.Time) model.Record {
 // ConsentToModel is what somebody agreed to at the time at.
 func ConsentToModel(c entity.Consent, at time.Time) model.Consent {
 	return model.Consent{
-		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, AgreedToRenew: c.AgreesToRenew,
+		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, Refunds: c.Refunds, AgreedToRenew: c.AgreesToRenew,
 		PlanID: c.PlanID, PlanName: c.PlanName, Period: periods[c.Period], Seats: c.Seats, SeatAmount: c.SeatAmount, AgentAmount: c.AgentAmount, TrialDays: c.TrialDays, AddsTax: c.AddsTax,
 	}
 }
 
-var noticeKinds = map[entity.NoticeKind]model.NoticeKind{entity.NoticeTrialEnds: model.NoticeTrialEnds, entity.NoticeRenews: model.NoticeRenews, entity.NoticeCanceled: model.NoticeCanceled}
+var noticeKinds = map[entity.NoticeKind]model.NoticeKind{entity.NoticeTrialEnds: model.NoticeTrialEnds, entity.NoticeRenews: model.NoticeRenews, entity.NoticeCanceled: model.NoticeCanceled,
+	entity.NoticeCoolingOff: model.NoticeCoolingOff, entity.NoticeReminds: model.NoticeReminds}
 
 // NoticeKindToModel is k as it is stored.
 func NoticeKindToModel(k entity.NoticeKind) model.NoticeKind { return noticeKinds[k] }
@@ -152,7 +153,7 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	for i, s := range subs {
 		out[i] = entity.Bought{
 			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
-			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
+			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, TrialEnded: s.TrialEnded, Managed: s.Managed, Over: s.Over,
 			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}

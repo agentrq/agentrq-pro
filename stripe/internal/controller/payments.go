@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 )
 
 // notice is an email that Stripe does not send by itself, which goes once.
@@ -32,13 +33,35 @@ type notice struct {
 func paidUntil(s entity.Subscription) time.Time { return s.PaidUntil }
 
 // notices are all of them. Stripe, as the seller, sends one when a trial begins
-// and 15 days before a yearly renewal, and none before the end of a trial of
-// ours: https://docs.stripe.com/payments/managed-payments/how-it-works
+// 15 days before a yearly renewal and before the end of a trial of more than 7
+// days: https://docs.stripe.com/payments/managed-payments/how-it-works
+// Ours before the end of a trial stays: Stripe does not send that one for whoever
+// is not its seller, and it does not say all that the law below asks for.
 var notices = []notice{
 	{entity.NoticeTrialEnds, 3 * day, trialEnds, func(s entity.Subscription) bool { return s.Status == entity.StatusTrial && s.PaysAgain() }, paidUntil},
 	{entity.NoticeRenews, 35 * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
 	{entity.NoticeCanceled, 0, cancelled, func(s entity.Subscription) bool { return runs(s.Status) && !s.EndsAt.IsZero() }, func(s entity.Subscription) time.Time { return s.EndsAt }},
+	{entity.NoticeReminds, 7 * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
+	{entity.NoticeCoolingOff, 0, canTakeBack, func(s entity.Subscription) bool { return runs(s.Status) && !s.RenewedAt.IsZero() }, func(s entity.Subscription) time.Time { return s.RenewedAt }},
 }
+
+// What the law of the United Kingdom has a seller tell a consumer there: Digital
+// Markets, Competition and Consumers Act 2024, sections 258, 259 and 266, and
+// Schedule 23, Part 3. Nobody knows who is a consumer and who a company, so
+// everybody there is told.
+const (
+	// unitedKingdom is Stripe's name for it.
+	unitedKingdom = "GB"
+	// coolingOff is for how many days they can cancel with money back after the
+	// first payment that follows a trial, and after each for another year. They
+	// are to be told in an email of its own, on that day or as soon as it can be
+	// done. If not, they have 14 days from when they are told, and 12 months
+	// longer if they never are: S.I. 2026/1275, regulation 6.
+	coolingOff = 14
+	// reminded is for how long nobody is reminded again: of what is paid by the
+	// month, the last payment within six months of the one before.
+	reminded = 170 * day
+)
 
 // seeToPayments tells the admins of what is about to be paid, and that their
 // subscription was cancelled.
@@ -48,7 +71,11 @@ func (c *controller) seeToPayments(ctx context.Context) error {
 	}
 	for _, n := range notices {
 		due := func(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
-			return c.Repository.ListNoticesDue(ctx, model.NoticesDue{Kind: mapper.NoticeKindToModel(n.kind), StripeAccount: c.Service.Account(), Now: now, Until: now.Add(n.ahead), Most: most})
+			since := now.Add(-reminded)
+			if n.kind == entity.NoticeCoolingOff {
+				since = now.AddDate(-1, 0, -coolingOff) // Nobody can take back what is older.
+			}
+			return c.Repository.ListNoticesDue(ctx, model.NoticesDue{Kind: mapper.NoticeKindToModel(n.kind), StripeAccount: c.Service.Account(), Now: now, Until: now.Add(n.ahead), Since: since, Most: most})
 		}
 		err := c.seeToDue(ctx, due, func(row model.Subscription, claimed time.Time, r *round) error {
 			s := mapper.SubscriptionToEntity(row)
@@ -88,6 +115,28 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	}
 	l := letter{EndsAt: claim.About, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
 	if n.kind != entity.NoticeCanceled {
+		var from time.Time
+		if s.Status != entity.StatusTrial {
+			from = b.PaidFrom
+		}
+		payer, err := c.Service.Payer(ctx, s.SubscriptionID, from)
+		if errors.Is(err, service.ErrRefused) {
+			zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] the key may not read payment methods, so where this buyer lives is not known: they are told what the law of the United Kingdom asks for")
+		} else if err != nil {
+			return noAnswer(err)
+		}
+		// Whoever lives nobody knows where may live there.
+		if l.British = payer.Country == unitedKingdom || payer.Country == ""; !l.British && (n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeReminds) {
+			// Nothing asks for it there, and nobody asks again.
+			return c.noticeSent(ctx, claim)
+		}
+		l.Before, l.PaidAt, l.Support, l.Managed = payer.Paid, payer.PaidAt, c.Support, b.Managed
+	}
+	switch n.kind {
+	case entity.NoticeCanceled:
+	case entity.NoticeCoolingOff:
+		l = takesBack(l, c.Now())
+	default:
 		amount, err := c.Service.NextPayment(ctx, s.SubscriptionID)
 		if err != nil {
 			return noAnswer(err)
@@ -107,7 +156,12 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	if err := c.tell(ctx, s.OrganizationID, l, n.says, r); err != nil && !errors.Is(err, entity.ErrNoAddress) {
 		return err
 	}
-	// Kept also by a server that stops: it would be told again.
+	return c.noticeSent(ctx, claim)
+}
+
+// noticeSent keeps that claim was sent, also by a server that stops: it would
+// be told again.
+func (c *controller) noticeSent(ctx context.Context, claim model.Notice) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
 	defer cancel()
 	now := c.Now()

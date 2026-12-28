@@ -39,6 +39,10 @@ type Subscription struct {
 	// when that period or the trial began, and EndsAt when it ends because
 	// somebody cancelled it; zero for never.
 	PaidFrom, PaidUntil, EndsAt time.Time
+	// Managed is whether Stripe is its seller, which stays so for all time.
+	Managed bool
+	// TrialEnded is when the trial ends, or ended; zero without one.
+	TrialEnded time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for
 	// none, and ScheduleMade when it was made. Next are the items from
 	// NextFrom on; NextFrom is zero for none. Ours is whether nothing of
@@ -84,8 +88,20 @@ type Amount struct {
 	Cents int64
 	Taxed bool
 	// Total is what is charged, with the tax: to tell one amount from another,
-	// never to be shown.
+	// and shown only where the law asks for it.
 	Total int64
+	// Until is when the time ends that a next payment is for; zero for any
+	// other amount.
+	Until time.Time
+}
+
+// Payer is who pays a subscription: the two letters of their country, "" for
+// unknown, and what they paid at PaidAt for the period that runs, with the tax.
+// PaidAt is zero if they have not.
+type Payer struct {
+	Country string
+	Paid    int64
+	PaidAt  time.Time
 }
 
 // Price is what one of a product costs, for a month or a year.

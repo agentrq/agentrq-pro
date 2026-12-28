@@ -30,12 +30,12 @@ func TestSubscription(t *testing.T) {
 	ended, at, free, customer := time.Unix(5, 0), time.Unix(9, 0), time.Unix(7, 0), "cus_1"
 	row := model.Subscription{
 		OrganizationID: 1, UpdatedAt: at, StripeAccount: "acct_1", CustomerID: &customer, SubscriptionID: "sub_1", Status: model.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, ChangingUntil: 9, Readings: 4,
+		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, RenewedAt: &ended, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, ChangingUntil: 9, Readings: 4,
 	}
 	s := SubscriptionToEntity(row)
 	want := entity.Subscription{
 		OrganizationID: 1, StripeAccount: "acct_1", CustomerID: customer, SubscriptionID: "sub_1", Status: entity.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: ended, PaidUntil: free, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: at, AgentPriceID: "price_a", ChangingUntil: at, Readings: 4,
+		TrialUsed: true, EndedAt: ended, PaidUntil: free, RenewedAt: ended, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: at, AgentPriceID: "price_a", ChangingUntil: at, Readings: 4,
 	}
 	if s != want {
 		t.Errorf("read %+v", s)
@@ -76,10 +76,10 @@ func TestConsent(t *testing.T) {
 	at := time.Unix(9, 0)
 	c := entity.Consent{
 		CheckoutID: "cs_1", Buyer: entity.Buyer{UserID: 7, AccountID: 8, OrganizationID: 1, Email: "ada@example.com"},
-		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, AgreesToRenew: true},
+		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, Refunds: "None.", AgreesToRenew: true},
 	}
 	want := model.Consent{
-		CheckoutID: "cs_1", CreatedAt: at, OrganizationID: 1, UserID: 7, TermsURL: "https://a.example/terms", TermsVersion: "v2", AgreedToRenew: true,
+		CheckoutID: "cs_1", CreatedAt: at, OrganizationID: 1, UserID: 7, TermsURL: "https://a.example/terms", TermsVersion: "v2", Refunds: "None.", AgreedToRenew: true,
 		PlanID: 2, PlanName: "Pro", Period: model.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, AddsTax: true,
 	}
 	if got := ConsentToModel(c, at); got != want {

@@ -49,7 +49,7 @@
                 <input v-model="ticked" type="checkbox" :value="tick(a, o)" :data-test="a.id === 'renewal' ? 'billing-agree-renewal' : 'billing-agree-terms'" class="mt-1 w-4 h-4 shrink-0 accent-black dark:accent-white" />
                 <span class="min-w-0 text-pretty break-words">
                   <template v-if="a.id === 'renewal'">I agree that this renews by itself every {{ period }}, and that I pay for it each time, until I cancel.</template>
-                  <template v-else>I agree to the <a :href="terms.url" target="_blank" rel="noopener" class="font-semibold underline">Terms of Service</a> ({{ terms.version }}). Payments are not refunded.</template>
+                  <template v-else>I agree to the <a :href="terms.url" target="_blank" rel="noopener" class="font-semibold underline">Terms of Service</a> ({{ terms.version }}). {{ refunds }}</template>
                 </span>
               </label>
             </div>
@@ -83,6 +83,8 @@ const props = defineProps({
   pays: { type: Function, default: null },
   // Those to accept, { url, version }; null for none.
   terms: { type: Object, default: null },
+  // What is said with them of getting money back: the server keeps it as shown.
+  refunds: { type: String, default: '' },
   busy: Boolean,
   // The period that is shown first, of an address: anything, or none.
   start: { type: String, default: '' },
@@ -126,7 +128,7 @@ const count = computed(() => (props.pays ? Math.max(kept.value, props.seats) : p
 
 // What has to be ticked. A tick is for what stood there: with another amount,
 // trial, tax or other terms it is not ticked any more.
-const agreements = computed(() => [...(props.terms ? [{ id: 'terms', of: [props.terms.version, props.terms.url] }] : []), { id: 'renewal' }])
+const agreements = computed(() => [...(props.terms ? [{ id: 'terms', of: [props.terms.version, props.terms.url, props.refunds] }] : []), { id: 'renewal' }])
 const ticked = ref([])
 const tick = (a, o) => JSON.stringify([a, o.id, o.name, period.value, agentPrice(o, period.value), props.pays(o, period.value, count.value)])
 const agreed = (o) => agreements.value.every((a) => ticked.value.includes(tick(a, o)))

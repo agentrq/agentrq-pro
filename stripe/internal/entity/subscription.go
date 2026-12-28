@@ -64,6 +64,10 @@ type Subscription struct {
 	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
 	// when it ends as somebody cancelled it; zero for never.
 	PaidUntil, EndsAt time.Time
+	// RenewedAt is when the last payment was due that a buyer can take back for
+	// some days by the law of some countries: the first after a trial, and each
+	// for another year. Zero for none so far.
+	RenewedAt time.Time
 	// Next is what it becomes once the paid period is over; Next.From is zero
 	// when it stays as it is.
 	Next Next
@@ -122,6 +126,10 @@ type Bought struct {
 	// PaidUntil and EndsAt are as a Subscription has them, and PaidFrom is
 	// when the period that ends at PaidUntil began.
 	PaidFrom, PaidUntil, EndsAt time.Time
+	// Managed is whether Stripe is its seller, whatever the setting is now.
+	Managed bool
+	// TrialEnded is when its trial ends, or ended; zero without one.
+	TrialEnded time.Time
 	// Over is whether it can never run again.
 	Over bool
 	// ScheduleID is Stripe's of its changes to come, made at ScheduleMade, and
