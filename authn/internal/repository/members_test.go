@@ -190,6 +190,14 @@ func TestOffers(t *testing.T) {
 		if is, err := s.ListInvitations(ctx, 70); err != nil || len(is) != 1 || !is[0].Unreserved || is[0].Email != "cy@example.com" {
 			t.Errorf("sent again: %+v, %v", is, err)
 		}
+		open := func(id int64, want bool) {
+			t.Helper()
+			if is, err := s.HasInvitation(ctx, id); is != want || err != nil {
+				t.Errorf("open %d: %v, %v", id, is, err)
+			}
+		}
+		open(1, true)
+		open(9, false)
 		by("one", 0)
 		by("three", 1)
 		by("two", 2)
@@ -201,6 +209,7 @@ func TestOffers(t *testing.T) {
 		}
 		save(1, time.Now().UTC().Add(-time.Second), true)
 		by("three", 0)
+		open(1, false)
 
 		// A day's sends begin with the first, and each organization has its own.
 		for _, c := range []struct {

@@ -84,15 +84,23 @@ func TestOrganizationSteps(t *testing.T) {
 		if _, err := s.GetGuest(ctx, 8); !errors.Is(err, ErrNotFound) {
 			t.Errorf("no guest: %v", err)
 		}
-		for _, undecided := range []bool{true, false} {
-			s.must(s.CreateGuest(ctx, model.Guest{ID: 8, CreatedAt: at, Undecided: undecided}))
-			if g, err := s.GetGuest(ctx, 8); !g.Undecided || g.ID != 8 || err != nil {
-				t.Errorf("%+v, %v", g, err)
+		saved := func(when string, invitation, want int64) {
+			t.Helper()
+			s.must(s.SaveGuest(ctx, model.Guest{ID: 8, CreatedAt: at, InvitationID: invitation}))
+			if g, err := s.GetGuest(ctx, 8); g.InvitationID != want || g.ID != 8 || err != nil {
+				t.Errorf("%s: %+v, %v", when, g, err)
 			}
 		}
+		saved("a guest", 5, 5)
+		saved("with another invitation", 6, 6)
+		if gone, err := s.DeleteUndecided(ctx, 8); !gone || err != nil {
+			t.Errorf("undecided: %v, %v", gone, err)
+		}
+		saved("again", 5, 5)
 		s.must(s.SaveDecided(ctx, 8))
-		if g, err := s.GetGuest(ctx, 8); g.Undecided || err != nil {
-			t.Errorf("decided: %+v, %v", g, err)
+		saved("decided", 6, 0)
+		if gone, err := s.DeleteUndecided(ctx, 8); gone || err != nil {
+			t.Errorf("decided: %v, %v", gone, err)
 		}
 		if missing, err := s.ListAccountsWithoutPersonal(ctx); !slices.Equal(missing, []int64{7}) || err != nil {
 			t.Errorf("beside a guest: %v, %v", missing, err)

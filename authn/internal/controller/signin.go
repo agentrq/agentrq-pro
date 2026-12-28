@@ -65,8 +65,6 @@ type (
 		Organizations Organizations
 		// Members has a person join where they say yes to it.
 		Members Members
-		// Inviting is whether anybody is invited, and joins, on this server.
-		Inviting bool
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
 		GitHub provider.Client
@@ -77,7 +75,6 @@ type (
 		accounts  Accounts
 		orgs      Organizations
 		members   Members
-		inviting  bool
 		providers map[entity.Provider]provider.Provider
 		oauth2    []provider.OAuth2
 	}
@@ -85,7 +82,7 @@ type (
 
 // New is a Controller for the providers in p.
 func New(p Params) Controller {
-	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, inviting: p.Inviting, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
+	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
 	if p.Google.ID != "" {
 		c.providers[entity.Provider{Method: entity.MethodGoogle}] = provider.NewGoogle(p.Google)
 	}
@@ -142,20 +139,21 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	// is the account's, which the server keeps a copy of.
 	a.Email, a.Name = who.Email, who.Name
 	in := entity.SignedIn{Account: a}
-	yes := c.inviting && len(rq.Invitation) > 0
-	if !yes {
-		in.Asks, err = c.members.Asks(ctx, who.Email)
+	// Without either of the next two the sign-in is refused: somebody new would
+	// have an organization of their own beside the one they come for, or none.
+	invitation, err := c.members.Asks(ctx, who.Email, rq.Invitation)
+	if err != nil {
+		return entity.SignedIn{}, err
 	}
-	// Not made here, it is made as the server asks where they start, and the
-	// sign-in is refused while it cannot be.
-	// Not known to be invited is no no: the next sign-in tells.
-	if err := c.orgs.Welcome(ctx, a.ID, yes || in.Asks || err != nil); err != nil {
-		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization, which was not made")
+	if err := c.orgs.Welcome(ctx, a.ID, invitation); err != nil {
+		return entity.SignedIn{}, err
 	}
-	// Without either of these too: the invitation stays, and its page asks.
-	if yes {
-		in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
+	if len(rq.Invitation) == 0 {
+		in.Asks = invitation != 0
+		return in, nil
 	}
+	// It goes on without this one: the invitation stays, and its page asks.
+	in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
 	if err != nil && !errors.Is(err, ErrGone) {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")
 	}

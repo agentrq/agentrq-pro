@@ -75,6 +75,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		AccountIDResets: h.AccountIDResets,
 		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
+		Inviting:        cfg.InvitePeople,
 		Closed:          limit.ClosedAccounts,
 	})
 	members := controller.NewMembers(controller.MembersParams{
@@ -93,7 +94,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		Accounts:      people,
 		Organizations: orgs,
 		Members:       members,
-		Inviting:      cfg.InvitePeople,
 		Google:        cfg.Google.client(),
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),

@@ -20,6 +20,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 		Others: map[string]string{
 			"addon_authn_users.id":                     "a person's account, never root's, the only one whose id is reset",
 			"addon_authn_guests.id":                    "a person's account, never root's, the only one whose id is reset",
+			"addon_authn_guests.invitation_id":         "an invitation",
 			"addon_authn_users.email":                  "an address",
 			"addon_authn_users.name":                   "a person's name",
 			"addon_authn_users.picture":                "a link",

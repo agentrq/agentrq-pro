@@ -256,8 +256,8 @@ func (w *town) organizationsOf() Organizations {
 		Count: func(_ context.Context, c addon.Count) {
 			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
 		},
-		HasPlans: func() bool { return true },
-		Closed:   func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
+		HasPlans: func() bool { return true }, Inviting: true,
+		Closed: func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
 	})
 }
 

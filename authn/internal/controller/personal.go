@@ -23,9 +23,17 @@ const Attempts = 10
 // did: not when the person has one already. repository.ErrNotFound when there
 // is no such account.
 func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organization) (bool, error) {
+	return createPersonal(ctx, r, p, func(repository.Repository) error { return nil })
+}
+
+// createPersonal does it after first, in one transaction.
+func createPersonal(ctx context.Context, r repository.Repository, p entity.Organization, first func(tx repository.Repository) error) (bool, error) {
 	row := mapper.PersonalToModel(p)
 	created := false
 	err := r.Transaction(ctx, func(tx repository.Repository) error {
+		if err := first(tx); err != nil {
+			return err
+		}
 		// The membership first: of two at once the second waits here for the
 		// first, then finds its row.
 		made, err := tx.CreateMember(ctx, row.Member)
