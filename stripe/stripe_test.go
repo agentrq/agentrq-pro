@@ -447,6 +447,79 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 	})
 }
 
+// No plan closes an account, not the answers to the invitations to its
+// person, nor the ways out of an organization.
+func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		config = maps.Clone(config)
+		config["authn"] = "{enabled: true, invitePeople: true}"
+		had := len(pretend.Checkouts())
+		s := start(t, config, true, stripetest.Key, pretend)
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		for id, name := range map[int64]string{ada: "Ada", bob: "Bob"} {
+			s.AddUser(id, name)
+			s.Call(id, "GET", "/organization", "")
+		}
+		wants := func(person, account int64, method, path, body string, status int, holds string) string {
+			t.Helper()
+			got, answer := callOn(t, s, person, account, method, path, body)
+			if got != status || !strings.Contains(answer, holds) {
+				t.Errorf("%s %s by %d on %d: %d %s, want %d %s", method, path, person, account, got, answer, status, holds)
+			}
+			return answer
+		}
+		// Ada buys two seats and invites Bob, who has no plan of his own.
+		const order = `{"planId":2,"period":"month","seats":2,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`
+		wants(ada, ada, "POST", "/billing/checkout", order, 200, "")
+		pretend.Pay(pretend.Checkouts()[had].ID)
+		wants(ada, ada, "POST", "/billing/refresh", "", 200, `"closed":false`)
+		wants(ada, ada, "PUT", "/organization", `{"name":"Engine Works"}`, 204, "")
+		invites := func() (id, token string) {
+			t.Helper()
+			var sent struct {
+				Invitation struct{ ID string }
+				Link       string
+			}
+			must(t, json.Unmarshal([]byte(wants(ada, ada, "POST", "/organization/invitations", `{"email":"bob@example.com","role":"member"}`, 201, `"link":"`)), &sent))
+			_, token, _ = strings.Cut(sent.Link, "#")
+			return sent.Invitation.ID, token
+		}
+
+		wants(bob, bob, "GET", "/workspaces", "", 403, `"account_closed"`)
+		id, token := invites()
+		wants(bob, bob, "GET", "/organization-invitations", "", 200, `"Engine Works"`)
+		wants(bob, bob, "POST", "/organization-invitations/open", `{"token":"`+token+`"}`, 200, `"emailMatches":true`)
+		wants(bob, bob, "POST", "/organization-invitations/later", "", 204, "")
+		wants(bob, bob, "POST", "/organization-invitations/"+id+"/decline", "", 204, "")
+		id, _ = invites()
+		wants(bob, bob, "POST", "/organization-invitations/"+id+"/accept", "", 200, monoflake.ID(ada).String())
+		wants(bob, ada, "GET", "/workspaces", "", 200, "")
+
+		// Bob's own organization is closed: its people still go from it, and
+		// nobody new is invited.
+		var his int64
+		must(t, s.DB().Table("addon_authn_members").Where("id = ?", bob).Select("organization_id").Scan(&his).Error)
+		s.AddUser(eve, "Eve")
+		joins := func() {
+			t.Helper()
+			must(t, s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error,
+				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, 2)", time.Now(), his, eve).Error)
+		}
+		joins()
+		wants(bob, bob, "GET", "/organization/invitations", "", 200, `"invitations":[]`)
+		wants(bob, bob, "DELETE", "/organization/invitations/0000000000z", "", 404, "")
+		// What the question before a removal reads, to choose who asks first.
+		wants(bob, bob, "GET", "/machines", "", 200, `"machines"`)
+		wants(bob, bob, "POST", "/organization/invitations", `{"email":"cy@example.com","role":"member"}`, 403, `"account_closed"`)
+		wants(bob, bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
+		joins()
+		wants(eve, bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
+	})
+}
+
 type blocks map[string]string
 
 func (b blocks) Populate(block string, v any) error {
