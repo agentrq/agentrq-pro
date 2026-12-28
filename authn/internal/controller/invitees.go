@@ -76,7 +76,7 @@ func (m *members) described(ctx context.Context, offers []model.Offer) ([]entity
 
 // offer is the open invitation with the token, or ErrGone.
 func (m *members) offer(ctx context.Context, token string) (model.Offer, error) {
-	if !m.Inviting || token == "" {
+	if !m.Inviting {
 		return model.Offer{}, ErrGone
 	}
 	o, err := m.Repository.GetOffer(ctx, entity.HashToken(token))
@@ -299,13 +299,16 @@ func countSend(ctx context.Context, tx repository.Repository, inv entity.Invitat
 // no log has it.
 func (m *members) send(ctx context.Context, inv entity.Invitation, token string) entity.Sent {
 	link := m.Origin + InvitationPage + "#" + token
-	inviter, organization := "Somebody", "an organization"
+	inviter, organization, as := "Somebody", "an organization", "a member"
+	if inv.Role == entity.RoleAdmin {
+		as = "an admin"
+	}
 	if i, err := m.Read(ctx, token); err == nil {
 		inviter, organization = named(i.InvitedByName, inviter), named(i.OrganizationName, organization)
 	}
 	err := m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
 		"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
-			"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, inv.Role, link))
+			"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
 	if err == nil {
 		return entity.Sent{Invitation: inv}
 	}

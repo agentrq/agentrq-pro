@@ -76,8 +76,18 @@ func TestMembers(t *testing.T) {
 		if len(is) == 2 && (is[0].Email != "cy@example.com" || is[0].Role != model.RoleMember || !is[0].CreatedAt.Equal(at)) {
 			t.Errorf("read %+v", is[0])
 		}
-		is, err = s.ListInvitationsTo(ctx, "cy@example.com")
-		listed(is, err, 1, 3)
+		offered := func(email string, want ...string) {
+			t.Helper()
+			var got []string
+			offers, err := s.ListOffersTo(ctx, email)
+			for _, o := range offers {
+				got = append(got, fmt.Sprint(o.Invitation.ID, " ", o.Invitation.OrganizationID, " ", o.AccountID, " ", o.Name, " ", o.Invitation.Email, " ", o.Invitation.Role, " ", o.Invitation.InvitedBy, " ", o.Invitation.AskedAt != nil))
+			}
+			if !slices.Equal(got, want) || err != nil {
+				t.Errorf("offers to %s %q, %v, want %q", email, got, err, want)
+			}
+		}
+		offered("cy@example.com", "1 70 7 Personal cy@example.com 2 7 false", "3 80 8 Personal cy@example.com 2 7 false")
 		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
@@ -88,8 +98,7 @@ func TestMembers(t *testing.T) {
 		people(80, 2)
 		is, err = s.ListInvitations(ctx, 80)
 		listed(is, err, 3)
-		is, err = s.ListInvitationsTo(ctx, "old@example.com")
-		listed(is, err)
+		offered("old@example.com")
 		if emails, err := s.ListInvitedEmails(ctx); len(emails) != 2 || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
@@ -136,6 +145,54 @@ func TestMembers(t *testing.T) {
 	})
 }
 
+func TestOffers(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(70), organizationRow(80)}))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(8, 80, 8, model.RoleAdmin), memberRow(3, 70, 8, model.RoleAdmin)}))
+		first, other := invitationRow(1, 70, "cy@example.com"), invitationRow(2, 80, "di@example.com")
+		first.TokenHash, other.TokenHash = "one", "two"
+		for _, i := range []model.Invitation{first, other} {
+			if made, err := s.CreateInvitation(ctx, i); !made || err != nil {
+				t.Fatal(made, err)
+			}
+		}
+		by := func(hash string, want int64) {
+			t.Helper()
+			o, err := s.GetOffer(ctx, hash)
+			if o.Invitation.ID != want || (want == 0) != errors.Is(err, ErrNotFound) || want == 1 && (o.AccountID != 7 || o.Name != "Personal" || o.Invitation.Email != "cy@example.com") {
+				t.Errorf("by %q: %+v, %v, want %d", hash, o, err, want)
+			}
+		}
+		by("one", 1)
+		by("two", 2)
+		by("three", 0)
+		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+		s.must(s.SaveToken(ctx, 1, "three", end))
+		by("one", 0)
+		by("three", 1)
+		by("two", 2)
+		s.must(s.SaveAsked(ctx, "cy@example.com", at))
+		for email, asked := range map[string]bool{"cy@example.com": true, "di@example.com": false} {
+			if o, err := s.ListOffersTo(ctx, email); err != nil || len(o) != 1 || (o[0].Invitation.AskedAt != nil) != asked || asked && !o[0].Invitation.ExpiresAt.Equal(end) {
+				t.Errorf("%s: %+v, %v", email, o, err)
+			}
+		}
+		s.must(s.SaveToken(ctx, 1, "three", time.Now().UTC().Add(-time.Second)))
+		by("three", 0)
+
+		// A day's sends begin with the first, and each organization has its own.
+		for _, c := range []struct {
+			organization int64
+			after        time.Duration
+			want         int64
+		}{{70, 0, 1}, {70, time.Hour, 2}, {80, time.Hour, 1}, {70, 24*time.Hour - time.Second, 3}, {70, 24 * time.Hour, 1}, {70, 25 * time.Hour, 2}, {90, 0, 0}} {
+			if n, err := s.CountSend(ctx, c.organization, at.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+	})
+}
+
 func TestMembersNotRead(t *testing.T) {
 	s := newSQLite(t)
 	s.fail("query", 1)
@@ -145,9 +202,18 @@ func TestMembersNotRead(t *testing.T) {
 		"the role":    func() error { _, err := s.GetRole(ctx, 70, 7); return err },
 		"how many":    func() error { _, err := s.CountPeople(ctx, 70); return err },
 		"held or not": func() error { _, err := s.HoldOrganization(ctx, 70); return err },
+		"by a link":   func() error { _, err := s.GetOffer(ctx, "one"); return err },
+		"a send":      func() error { _, err := s.CountSend(ctx, 70, at); return err },
 	} {
 		if err := read(); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for op, nth := range map[string]int{"update": 2, "query": 1} {
+		s := newSQLite(t)
+		s.fail(op, nth)
+		if n, err := s.CountSend(ctx, 70, at); n != 0 || !errors.Is(err, errDown) {
+			t.Errorf("a send, %s %d: %d, %v", op, nth, n, err)
 		}
 	}
 }

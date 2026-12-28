@@ -38,10 +38,8 @@ type Members interface {
 	// CreateInvitation stores i, and reports whether it did: not when the
 	// address is invited already.
 	CreateInvitation(ctx context.Context, i model.Invitation) (bool, error)
-	// ListInvitations are an organization's, and ListInvitationsTo an
-	// address's, the oldest first.
+	// ListInvitations are an organization's, the oldest first.
 	ListInvitations(ctx context.Context, organizationID int64) ([]model.Invitation, error)
-	ListInvitationsTo(ctx context.Context, email string) ([]model.Invitation, error)
 	// ListOffersTo are the invitations to an address with their organizations,
 	// and GetOffer the one whose link has the token; ErrNotFound for none.
 	ListOffersTo(ctx context.Context, email string) ([]model.Offer, error)
@@ -121,11 +119,6 @@ func (r *repository) CreateInvitation(ctx context.Context, i model.Invitation) (
 
 func (r *repository) ListInvitations(ctx context.Context, organizationID int64) (found []model.Invitation, err error) {
 	err = open(r.conn(ctx)).Where("organization_id = ?", organizationID).Order("created_at, id").Find(&found).Error
-	return found, err
-}
-
-func (r *repository) ListInvitationsTo(ctx context.Context, email string) (found []model.Invitation, err error) {
-	err = open(r.conn(ctx)).Where("email = ?", email).Order("created_at, id").Find(&found).Error
 	return found, err
 }
 

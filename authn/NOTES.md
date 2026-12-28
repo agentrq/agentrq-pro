@@ -125,6 +125,15 @@
   `HoldOrganization`** and reads after it. Without it two take the last seat,
   or somebody removed meanwhile still invites. Ask the server for accounts and
   its license before the transaction: they come on another connection.
+- **A member's row is written only at their yes** (`Invitees`), never by a
+  sign-in or a list being read, and only for an address a provider verified. A
+  link's token is a secret that proves no address.
+- **A token stays out of addresses, logs and the sign-in's state**, which the
+  provider sees: in the link it is in the fragment, then in a body or in the
+  cookie of a yes. The database has its hash.
+- **A yes is for the sign-in it was said by**: one started without
+  `invitation=yes` drops the cookie, or a yes from before joins later.
+- **A link of no use has one answer**, whatever the reason: anybody may ask.
 - **An admin's open invitations go with their role**, or they come back by one
   made to another address of theirs.
 - **Invitations end, and where no plan has seats their number is limited**: each
