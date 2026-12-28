@@ -144,7 +144,7 @@ func TestSubscribing(t *testing.T) {
 	}
 	c := w.buy(t, monthly)
 	if c.Seats != 1 || c.TrialDays != 7 || !c.Managed || c.Expires != now.Add(time.Hour).Unix() ||
-		c.Done != "https://app.example/settings?tab=addon-stripe-billing&checkout=done" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&checkout=back" {
+		c.Done != "https://app.example/settings?tab=addon-stripe-billing&checkout=done&account=00000000007" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&checkout=back&account=00000000007" {
 		t.Errorf("%+v", c)
 	}
 	// Whoever closes the page and comes back is where they were.
@@ -773,6 +773,15 @@ func TestAnotherAdminPays(t *testing.T) {
 	if _, err := w.Checkout(ctx, bob, o); err != nil || w.stripe.Customers()[0].Organization != "1" || w.stripe.Customers()[0].Email != "bob@example.com" {
 		t.Errorf("%v, %+v", err, w.stripe.Customers())
 	}
+	// Who pays gets the receipts, not who only opened a page.
+	ada := entity.Buyer{UserID: ada.UserID, AccountID: ada.AccountID, Email: "ada@example.com"}
+	if _, err := w.Checkout(ctx, ada, o); err != nil || len(w.stripe.Customers()) != 1 || w.stripe.Customers()[0].Email != "ada@example.com" {
+		t.Errorf("%v, %+v", err, w.stripe.Customers())
+	}
+	w.stripe.Break("/v1/customers/", 500, false)
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNoAnswer) || url != "" {
+		t.Errorf("the address is not saved: %q, %v", url, err)
+	}
 }
 
 // Root's account is as everybody's, but never closed.
@@ -787,6 +796,13 @@ func TestRoot(t *testing.T) {
 	}
 	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" {
 		t.Errorf("%q, %v, %+v", url, err, w.stripe.Customers())
+	}
+	w.member(t, 1, 8, 2)
+	if ids, err := w.ClosedAccounts(ctx); err != nil || len(ids) != 1 {
+		t.Errorf("%v, %v", ids, err)
+	}
+	if _, err := w.Billing(ctx, entity.Buyer{UserID: 8, AccountID: addon.RootAccountID}); err == nil || !strings.HasPrefix(err.Error(), string(entity.ErrNotAdmin)) {
+		t.Errorf("a member of root's: %v", err)
 	}
 	w.repo.fails = "PersonalOrganization"
 	if _, err := w.Billing(ctx, root); !errors.Is(err, down) {

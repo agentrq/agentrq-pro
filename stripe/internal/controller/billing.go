@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -77,12 +78,12 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return entity.Billing{}, nil // no admin has decided yet
+		return entity.Billing{AccountID: who.AccountID}, nil // no admin has decided yet
 	}
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
+	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if !c.Deletes {
 		// They are about to be told that it stays.
@@ -189,11 +190,14 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		if customer, err = c.newCustomer(ctx, who, s); err != nil {
 			return "", err
 		}
+	} else if err := c.Service.SaveCustomerEmail(ctx, customer, who.Email); err != nil && !errors.Is(err, service.ErrGone) {
+		// The receipts go to who pays, not to who opened the first page.
+		return "", noAnswer(err)
 	}
 	until := c.Now().Add(open)
 	order := service.Checkout{
 		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: o.Seats}}, TrialDays: trial, Managed: c.Managed,
-		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: until,
+		DoneURL: c.back("done", who), BackURL: c.back("back", who), ExpiresAt: until,
 	}
 	page, err := c.Service.CreateCheckout(ctx, order)
 	if errors.Is(err, service.ErrGone) {
@@ -233,6 +237,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
+}
+
+// back is where who comes back to from Stripe. It names the account they were
+// on: by then their session may be on another one.
+func (c *controller) back(from string, who entity.Buyer) string {
+	return c.Origin + billingPath + "&checkout=" + from + "&account=" + monoflake.ID(who.AccountID).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who
@@ -373,7 +383,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 			return "", noAnswer(err)
 		}
 	}
-	url, err := c.Service.Portal(ctx, s.CustomerID, c.Origin+billingPath+"&checkout=portal")
+	url, err := c.Service.Portal(ctx, s.CustomerID, c.back("portal", who))
 	if errors.Is(err, service.ErrGone) {
 		return "", entity.ErrNoCustomer
 	}

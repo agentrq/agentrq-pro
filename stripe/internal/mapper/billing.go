@@ -49,7 +49,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 // BillingToView is what an organization has and can buy, as shown.
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
-		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People,
+		Status: statusNames[b.Status], AccountID: monoflake.ID(b.AccountID).String(), Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People,
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),

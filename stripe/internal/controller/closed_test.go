@@ -502,15 +502,15 @@ func TestLongRoundIsNotAway(t *testing.T) {
 // heard yet: whoever reads that they are open is let in.
 func TestOpenedByAnotherServer(t *testing.T) {
 	w := planned(t)
-	w.organizations(t, 1)
-	w.personal(t, 1)
-	w.customer(t, 1, "cus_1", model.StatusUnpaid)
+	w.organizations(t, 2)
+	w.personal(t, 2)
+	w.customer(t, 2, "cus_1", model.StatusUnpaid)
 	if got, err := w.ClosedAccounts(ctx); err != nil || len(got) != 1 {
 		t.Fatalf("closed are %v, %v", got, err)
 	}
 	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, subscription_id = 'sub_1'", model.StatusActive).Error)
 	w.stripe.Hold("cus_1", sub("active"))
-	who := entity.Buyer{UserID: 1, AccountID: 1}
+	who := entity.Buyer{UserID: 2, AccountID: 2}
 	read := func(want int) {
 		t.Helper()
 		was := w.opened
