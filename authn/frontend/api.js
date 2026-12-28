@@ -53,14 +53,9 @@ export function removeMember(userId) {
   return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE' })
 }
 
-/** Where the person can work, `{ accounts, ownDeleted? }`. */
-export function fetchOrganizations() {
-  return apiCall('/organizations', 'Failed to load your organizations')
-}
-
 /** The accounts the person can work on: `[{ accountId, name, role }]`. */
 export async function fetchAccounts() {
-  return (await fetchOrganizations()).accounts
+  return (await apiCall('/organizations', 'Failed to load your organizations')).accounts
 }
 
 /** The person's own organization with all it holds, for good. `name` is what they typed, which the server checks too. */

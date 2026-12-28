@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -110,25 +109,21 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 func (p OrganizationParams) list(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	person := p.person(c)
-	places, err := p.Organizations.Workplaces(ctx, person)
+	places, err := p.Organizations.Workplaces(ctx, p.person(c))
 	if err != nil {
 		return failed(c, err, "a person's organizations could not be read")
 	}
-	out := mapper.WorkplacesToView(places)
-	// Missing their own, they are a guest, who never had one, or deleted it.
-	if !slices.ContainsFunc(places, func(w entity.Workplace) bool { return w.AccountID == person }) {
-		if out.OwnDeleted, err = p.Deletions.OwnDeleted(ctx, person); err != nil {
-			return failed(c, err, "whether an organization was deleted could not be read")
-		}
-	}
-	return c.JSON(out)
+	return c.JSON(mapper.WorkplacesToView(places))
 }
 
 // create makes the person's own organization, whichever account they work on.
 func (p OrganizationParams) create(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
+	// What is left of one they deleted goes first.
+	if err := p.Deletions.Forget(ctx, p.person(c)); err != nil {
+		return failed(c, err, "a deleted organization could not be let go of")
+	}
 	org, err := p.Organizations.Create(ctx, p.person(c))
 	if err != nil {
 		return failed(c, err, "a person's organization could not be made")
@@ -287,6 +282,7 @@ var answers = []struct {
 	{controller.ErrOnlyOne, fiber.StatusConflict, "onlyOrganization", ""},
 	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},
 	{controller.ErrNameNotTyped, fiber.StatusUnprocessableEntity, "nameNotTyped", ""},
+	{controller.ErrDeleting, fiber.StatusConflict, "stillDeleting", ""},
 }
 
 // failed answers a request that ended with err, which the log has as what

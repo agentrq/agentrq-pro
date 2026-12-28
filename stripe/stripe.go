@@ -161,7 +161,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	authn.AlsoClose(addon.ClosedAccounts{
 		List:  c.ClosedAccounts,
 		Pages: []string{"/billing"},
-		// Said to those of deleted organizations too, which join this list.
+		// Said to agents of deleted organizations too, which join this list.
 		Message: "Nothing runs in this account: it needs a plan, or its organization was deleted. A missing plan deletes nothing.",
 		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
 	})

@@ -67,9 +67,6 @@ type Workplace struct {
 // WorkplacesResponse are the accounts the person can work on, their own first.
 type WorkplacesResponse struct {
 	Accounts []Workplace `json:"accounts"`
-	// OwnDeleted is that the person deleted their own organization, whose
-	// account is not among them.
-	OwnDeleted bool `json:"ownDeleted,omitempty"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes

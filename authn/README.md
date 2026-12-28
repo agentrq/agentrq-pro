@@ -224,7 +224,7 @@ The person whose account it is can delete their organization, on the **Organizat
 
 It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.
 
-Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can export their data, delete their account, or be invited again. They cannot make a new organization of their own yet.
+Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can create a new organization, which starts empty, export their data, delete their account, or be invited again. A new one can be made from a minute after the deletion.
 
 ## What a sign-in needs
 

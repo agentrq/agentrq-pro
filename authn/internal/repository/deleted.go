@@ -34,8 +34,11 @@ type Deletions interface {
 	// ListToEmpty are the deleted organizations whose account is still to be
 	// emptied, the first deleted first.
 	ListToEmpty(ctx context.Context) ([]model.Deleted, error)
-	// HasDeleted is whether the organization of the account userID is deleted.
-	HasDeleted(ctx context.Context, userID int64) (bool, error)
+	// GetDeleted is the deleted organization of the account userID.
+	GetDeleted(ctx context.Context, userID int64) (model.Deleted, error)
+	// DeleteDeleted removes the row of a deleted organization, and is whether
+	// there was one.
+	DeleteDeleted(ctx context.Context, organizationID int64) (bool, error)
 	// ListDeletedAccounts are the accounts of all deleted organizations.
 	ListDeletedAccounts(ctx context.Context) ([]int64, error)
 	// TellDeleted runs what another add-on does about the deletion of the
@@ -98,10 +101,21 @@ func (r *repository) ListToEmpty(ctx context.Context) (out []model.Deleted, err 
 	return out, err
 }
 
-func (r *repository) HasDeleted(ctx context.Context, userID int64) (bool, error) {
-	var n int64
-	err := ofDeleted(r.conn(ctx)).Where("m.id = ?", userID).Count(&n).Error
-	return n > 0, err
+func (r *repository) GetDeleted(ctx context.Context, userID int64) (model.Deleted, error) {
+	var found []model.Deleted
+	err := ofDeleted(r.conn(ctx)).Where("m.id = ?", userID).Select("o.id AS organization_id, m.user_id AS account_id, o.deleted_at").Scan(&found).Error
+	if err == nil && len(found) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Deleted{}, err
+	}
+	return found[0], nil
+}
+
+func (r *repository) DeleteDeleted(ctx context.Context, organizationID int64) (bool, error) {
+	res := r.conn(ctx).Where("id = ? AND deleted_at IS NOT NULL", organizationID).Delete(&model.Organization{})
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *repository) ListDeletedAccounts(ctx context.Context) (ids []int64, err error) {

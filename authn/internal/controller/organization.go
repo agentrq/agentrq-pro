@@ -220,7 +220,7 @@ func (o *organizations) Settle(ctx context.Context, personID int64) error {
 }
 
 func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
-	return o.Repository.IsGuest(ctx, personID)
+	return o.Repository.HasNone(ctx, personID)
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {

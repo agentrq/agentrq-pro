@@ -71,8 +71,9 @@ type (
 		// undecided, which it answers.
 		GetGuest(ctx context.Context, userID int64) (model.Guest, error)
 		SaveGuest(ctx context.Context, g model.Guest) error
-		// IsGuest is whether userID is a guest with no Personal organization.
-		IsGuest(ctx context.Context, userID int64) (bool, error)
+		// HasNone is whether userID has no organization of their own on
+		// purpose: a guest with none, or one who deleted theirs.
+		HasNone(ctx context.Context, userID int64) (bool, error)
 		SaveDecided(ctx context.Context, userID int64) error
 		DeleteGuest(ctx context.Context, userID int64) error
 		DeleteUndecided(ctx context.Context, userID int64) (bool, error)
@@ -310,13 +311,15 @@ func (r *repository) GetGuest(ctx context.Context, userID int64) (model.Guest, e
 	return found[0], nil
 }
 
-// IsGuest is asked at every request of a person on their own account: one
-// statement, by two primary keys.
-func (r *repository) IsGuest(ctx context.Context, userID int64) (bool, error) {
+// HasNone is asked at every request of a person on their own account: one
+// statement, by primary keys.
+func (r *repository) HasNone(ctx context.Context, userID int64) (bool, error) {
 	db := r.conn(ctx)
-	var n int64
-	err := db.Model(&model.Guest{}).Where("id = ? AND NOT EXISTS (?)", userID, db.Model(&model.Member{}).Select("1").Where("id = ?", userID)).Count(&n).Error
-	return n > 0, err
+	guest := db.Model(&model.Guest{}).Select("1").Where("id = ? AND NOT EXISTS (?)", userID, db.Model(&model.Member{}).Select("1").Where("id = ?", userID))
+	deleted := ofDeleted(db).Select("1").Where("m.id = ?", userID)
+	var none bool
+	err := db.Raw("SELECT EXISTS (?) OR EXISTS (?)", guest, deleted).Scan(&none).Error
+	return none, err
 }
 
 func (r *repository) SaveGuest(ctx context.Context, g model.Guest) error {

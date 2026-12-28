@@ -17,6 +17,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -34,6 +35,9 @@ const (
 	ErrNotAlone err = "other people are in your organization: remove them first, then delete it"
 	// ErrNameNotTyped is a deletion that does not name what it deletes.
 	ErrNameNotTyped err = "type the name of the organization as it is shown"
+	// ErrDeleting is a new organization asked for before every server has
+	// heard that the account of the deleted one is closed.
+	ErrDeleting err = "your organization is still being deleted: try again in a minute"
 	// ErrEmpty is a deleted organization whose account could not be emptied.
 	ErrEmpty err = "empty the account of a deleted organization"
 	// errNotDue is one that was emptied meanwhile.
@@ -45,6 +49,9 @@ const (
 	ActionOrganizationDelete = "organization_delete"
 	// AuditOrganizationDelete is its audit line.
 	AuditOrganizationDelete = "organization.delete"
+	// AuditOrganizationForget is that of a deleted one let go of, so that its
+	// founder makes another.
+	AuditOrganizationForget = "organization.forget"
 )
 
 type (
@@ -55,8 +62,10 @@ type (
 		// Delete deletes the organization by works on, which name is typed to
 		// confirm. The refusals are the errors above.
 		Delete(ctx context.Context, by entity.Acting, name string) error
-		// OwnDeleted is whether personID deleted their own organization.
-		OwnDeleted(ctx context.Context, personID int64) (bool, error)
+		// Forget lets go of the organization personID deleted, if any, before
+		// they make another: its account is emptied now, and they are then
+		// somebody who made none.
+		Forget(ctx context.Context, personID int64) error
 		// Deletable is whether by may delete the organization they work on.
 		Deletable(ctx context.Context, by entity.Acting) (bool, error)
 		// ClosedAccounts are those of the deleted organizations, and those
@@ -81,9 +90,10 @@ type (
 		// them; due is asked in the transaction that empties the account.
 		EmptyAccount  func(ctx context.Context, account int64, due func(repository.Repository) error) error
 		ClosedChanged func(ctx context.Context) error
-		// Every is how often those still to be emptied are looked for, and
-		// Grace how long Stop waits.
-		Every, Grace time.Duration
+		// Every is how often those still to be emptied are looked for, Grace
+		// how long Stop waits, and Heard how long it takes every server to hear
+		// that an account is closed.
+		Every, Grace, Heard time.Duration
 	}
 
 	deletions struct {
@@ -178,8 +188,46 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 	return nil
 }
 
-func (d *deletions) OwnDeleted(ctx context.Context, personID int64) (bool, error) {
-	return d.Repository.HasDeleted(ctx, personID)
+func (d *deletions) Forget(ctx context.Context, personID int64) error {
+	old, err := d.Repository.GetDeleted(ctx, personID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A server that has not heard may still write to the account, and that
+	// would be the new organization's.
+	if time.Since(old.DeletedAt) < d.Heard {
+		return ErrDeleting
+	}
+	id := old.OrganizationID
+	// Not through empty, whose recovered panic would pass for emptied.
+	if err := d.emptyAccount(ctx, id, personID); err != nil && !errors.Is(err, errNotDue) {
+		return err
+	}
+	forgotten := false
+	err = d.Repository.Transaction(ctx, func(tx repository.Repository) error {
+		// The organization first: whoever empties its account holds it, and
+		// finds it gone once they are through.
+		there, err := tx.DeleteDeleted(ctx, id)
+		if err != nil || !there {
+			return err
+		}
+		if err := tx.DeleteMembersOf(ctx, id); err != nil {
+			return err
+		}
+		forgotten = true
+		return tx.SaveGuest(ctx, model.Guest{ID: personID, CreatedAt: time.Now().UTC()})
+	})
+	if err != nil || !forgotten {
+		return err
+	}
+	line(ctx, AuditOrganizationForget, id).Str("user_id", monoflake.ID(personID).String()).Msg("a deleted organization was let go of")
+	if err := d.ClosedChanged(context.WithoutCancel(ctx)); err != nil {
+		zlog.Warn().Err(err).Msg("[authn] the account of a deleted organization is open only when the list is next read")
+	}
+	return nil
 }
 
 func (d *deletions) Deletable(ctx context.Context, by entity.Acting) (bool, error) {
@@ -233,6 +281,10 @@ func (d *deletions) Empty(ctx context.Context) error {
 // those after it are emptied all the same.
 func (d *deletions) empty(ctx context.Context, organization, account int64) error {
 	defer recovered.Log("authn: emptying the account of a deleted organization")
+	return d.emptyAccount(ctx, organization, account)
+}
+
+func (d *deletions) emptyAccount(ctx context.Context, organization, account int64) error {
 	// Asked in the transaction that empties it, where one server alone finds it
 	// still to be done.
 	return d.EmptyAccount(ctx, account, func(tx repository.Repository) error {

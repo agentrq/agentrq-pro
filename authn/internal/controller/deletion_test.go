@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -35,6 +36,30 @@ type deletingRepository struct {
 	emptiedAccount  int64
 	settled         time.Duration
 	deletedAccounts []int64
+	// deletedID is the deleted organization of the account, 0 for none.
+	deletedID int64
+	guest     model.Guest
+}
+
+func (f *deletingRepository) GetDeleted(context.Context, int64) (model.Deleted, error) {
+	err := f.step("deleted one")
+	if err == nil && f.deletedID == 0 {
+		err = repository.ErrNotFound
+	}
+	return model.Deleted{OrganizationID: f.deletedID, DeletedAt: time.Now().Add(-time.Minute)}, err
+}
+
+func (f *deletingRepository) DeleteDeleted(context.Context, int64) (bool, error) {
+	return !f.gone, f.step("delete deleted")
+}
+
+func (f *deletingRepository) DeleteMembersOf(context.Context, int64) error {
+	return f.step("members of")
+}
+
+func (f *deletingRepository) SaveGuest(_ context.Context, g model.Guest) error {
+	f.guest = g
+	return f.step("guest")
 }
 
 func (f *deletingRepository) step(name string) error {
@@ -80,10 +105,6 @@ func (f *deletingRepository) ListMembers(context.Context, int64) ([]model.Member
 
 func (f *deletingRepository) ListDeletedAccounts(context.Context) ([]int64, error) {
 	return f.deletedAccounts, f.step("closed")
-}
-
-func (f *deletingRepository) HasDeleted(_ context.Context, account int64) (bool, error) {
-	return slices.Contains(f.deletedAccounts, account), f.step("has deleted")
 }
 
 func (f *deletingRepository) ListToEmpty(context.Context) ([]model.Deleted, error) {
@@ -252,14 +273,72 @@ func TestClosedAccounts(t *testing.T) {
 	}
 }
 
-func TestOwnDeleted(t *testing.T) {
-	f := oneLeft()
-	f.deletedAccounts = []int64{7}
-	d := deletionsOn(f, nil)
-	for person, want := range map[int64]bool{7: true, 8: false} {
-		if got, err := d.OwnDeleted(context.Background(), person); got != want || err != nil {
-			t.Errorf("%d: %v, %v", person, got, err)
+// A deleted organization is let go of, its account emptied first, and its
+// founder is then somebody who made none. Any step that fails ends it there.
+func TestForget(t *testing.T) {
+	ctx := context.Background()
+	whole := []string{"deleted one", "due", "delete deleted", "members of", "guest"}
+	forgetting := func(change func(f *deletingRepository), params func(p *DeletionsParams)) (*deletingRepository, int, error) {
+		f := oneLeft()
+		f.deletedID = 70
+		if change != nil {
+			change(f)
 		}
+		told := 0
+		d := deletionsOn(f, func(p *DeletionsParams) {
+			p.ClosedChanged = func(context.Context) error { told++; return io.ErrUnexpectedEOF }
+			if params != nil {
+				params(p)
+			}
+		})
+		return f, told, d.Forget(ctx, 7)
+	}
+
+	f, told, err := forgetting(nil, nil)
+	if err != nil || told != 1 || !slices.Equal(f.did, whole) || f.guest.ID != 7 || f.guest.InvitationID != 0 || f.guest.CreatedAt.IsZero() {
+		t.Errorf("%v, told %d, did %v, %+v", err, told, f.did, f.guest)
+	}
+	// Emptied for the last time already.
+	f, _, err = forgetting(func(f *deletingRepository) { f.due = false }, nil)
+	if err != nil || !slices.Equal(f.did, whole) {
+		t.Errorf("emptied already: %v, did %v", err, f.did)
+	}
+	f, told, err = forgetting(func(f *deletingRepository) { f.deletedID = 0 }, nil)
+	if err != nil || told != 0 || !slices.Equal(f.did, whole[:1]) {
+		t.Errorf("none deleted: %v, told %d, did %v", err, told, f.did)
+	}
+	// Another request got there first.
+	f, told, err = forgetting(func(f *deletingRepository) { f.gone = true }, nil)
+	if err != nil || told != 0 || !slices.Equal(f.did, whole[:3]) {
+		t.Errorf("gone meanwhile: %v, told %d, did %v", err, told, f.did)
+	}
+	for i, step := range whole {
+		f, told, err := forgetting(func(f *deletingRepository) { f.fail[step] = io.ErrClosedPipe }, nil)
+		if !errors.Is(err, io.ErrClosedPipe) || told != 0 || !slices.Equal(f.did, whole[:i+1]) {
+			t.Errorf("%s fails: %v, told %d, did %v", step, err, told, f.did)
+		}
+	}
+	// Until every server has heard of the closing, nothing of it is touched.
+	f, _, err = forgetting(nil, func(p *DeletionsParams) { p.Heard = time.Hour })
+	if !errors.Is(err, ErrDeleting) || !slices.Equal(f.did, whole[:1]) {
+		t.Errorf("deleted just now: %v, did %v", err, f.did)
+	}
+	// A panic while it is emptied is not taken for emptied.
+	f = oneLeft()
+	f.deletedID = 70
+	d := deletionsOn(f, func(p *DeletionsParams) {
+		p.EmptyAccount = func(context.Context, int64, func(repository.Repository) error) error { panic("an add-on's hook") }
+	})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was taken for emptied")
+			}
+		}()
+		_ = d.Forget(ctx, 7)
+	}()
+	if !slices.Equal(f.did, whole[:1]) {
+		t.Errorf("after a panic it did %v", f.did)
 	}
 }
 

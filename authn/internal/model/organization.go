@@ -99,6 +99,8 @@ type Joined struct {
 // Deleted is a deleted organization with the account it was of.
 type Deleted struct {
 	OrganizationID, AccountID int64
+	// DeletedAt is when, where it was asked for.
+	DeletedAt time.Time
 }
 
 // Counts are the accounts but for the guests, those that are the admin of their own Personal

@@ -24,7 +24,7 @@ func TestAlsoClose(t *testing.T) {
 		Build: func(addon.Host) (addon.Parts, error) {
 			AlsoClose(addon.ClosedAccounts{
 				List:    func(context.Context) ([]int64, error) { return []int64{pat}, nil },
-				Message: "This account needs a plan.", Pages: []string{"/plans"}, Open: []string{"closer:read"},
+				Message: "This account needs a plan.", Pages: []string{"/plans"}, Open: []string{"closer:read", OrganizationRead},
 			})
 			OnOrganizationDeleted(func(_ *gorm.DB, id int64) error {
 				heard = append(heard, id)
@@ -41,7 +41,7 @@ func TestAlsoClose(t *testing.T) {
 	s.organization(pat)
 
 	s.want(pat, pat, "GET", "/workspaces", "", 403, "This account needs a plan.")
-	if got := closing.accounts; !slices.Equal(got.Pages, []string{"/plans"}) || !slices.Equal(got.Open, append([]string{"closer:read", OrganizationList, OrganizationRead}, AnswerRoutes()...)) {
+	if got := closing.accounts; !slices.Equal(got.Pages, []string{"/plans"}) || !slices.Equal(got.Open, []string{"closer:read", OrganizationRead}) {
 		t.Errorf("closed with %+v", got)
 	}
 	s.want(fay, fay, "DELETE", "/organization", named("Personal"), 204, "")

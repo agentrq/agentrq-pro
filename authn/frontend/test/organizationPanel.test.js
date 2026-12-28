@@ -167,7 +167,7 @@ describe('the Organization tab while the server is away', () => {
 describe('deleting the organization', () => {
   let app, page, deletion, organizations
   const deletable = { ...personal, deletable: true }
-  const list = { ok: true, status: 200, json: async () => ({ accounts: [{ accountId: '00000000009', name: 'Fay', role: 'member' }], ownDeleted: true }) }
+  const list = { ok: true, status: 200, json: async () => ({ accounts: [{ accountId: '00000000009', name: 'Fay', role: 'member' }] }) }
   const done = { ok: true, status: 204 }
   beforeEach(() => {
     deletion = async () => done

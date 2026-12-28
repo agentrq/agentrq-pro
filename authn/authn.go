@@ -48,10 +48,10 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
-// every is how often the accounts of deleted organizations are looked for, and
-// settle how long after its deletion each goes on being emptied. Tests shorten
-// them.
-var every, settle = time.Minute, 10 * time.Minute
+// every is how often the accounts of deleted organizations are looked for,
+// settle how long after its deletion each goes on being emptied, and heard how
+// long every server takes to hear that it is closed. Tests shorten them.
+var every, settle, heard = time.Minute, 10 * time.Minute, time.Minute
 
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
@@ -92,7 +92,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		EmptyAccount:  emptyAccount(h.EmptyAccount),
 		ClosedChanged: h.ClosedAccountsChanged,
-		Every:         every, Grace: 5 * time.Second,
+		Every:         every, Grace: 5 * time.Second, Heard: heard,
 	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,

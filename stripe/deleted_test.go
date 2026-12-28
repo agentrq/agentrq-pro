@@ -5,11 +5,12 @@
 package stripe
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
@@ -67,13 +68,9 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 				t.Fatalf("its row stays: %v", statuses(t, s))
 			}
 		}
-		// Closed, with nothing to buy for it: not even on the Billing page, which
-		// a closed account is otherwise left.
-		status, body := s.Call(ada, http.MethodGet, "/workspaces", "")
-		var refused struct {
-			Error struct{ Message string }
-		}
-		if json.Unmarshal([]byte(body), &refused); status != http.StatusForbidden || !strings.Contains(body, `"account_closed"`) {
+		// She is in no organization of her own, with nothing to buy for it: not
+		// even on the Billing page, which a closed account is otherwise left.
+		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("%d %s", status, body)
 		}
 		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusForbidden {
@@ -91,6 +88,25 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		}
 		if status, body := s.Call(bob, http.MethodGet, "/workspaces", ""); status != http.StatusOK {
 			t.Errorf("Bob: %d %s", status, body)
+		}
+
+		// Out of Bob's too, and long after, she makes a new one. It starts as
+		// any new one does, without a plan, and buys without a second trial.
+		if status, body := s.Call(bob, http.MethodDelete, "/organization/members/"+monoflake.ID(ada).String(), ""); status != http.StatusNoContent {
+			t.Fatalf("%d %s", status, body)
+		}
+		must(t, s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-time.Hour)).Error)
+		if status, body := s.Call(ada, http.MethodPost, "/organization", ""); status != http.StatusOK {
+			t.Fatalf("%d %s", status, body)
+		}
+		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"account_closed"`) {
+			t.Errorf("a new organization without a plan: %d %s", status, body)
+		}
+		if status, body := s.Call(ada, http.MethodGet, "/billing", ""); status != http.StatusOK || !strings.Contains(body, `"trialUsed":true`) {
+			t.Errorf("her new organization's billing: %d %s", status, body)
+		}
+		if was := pretend.Held(adas); len(was) != 1 || was[0].Status != "canceled" {
+			t.Errorf("what was cancelled is %+v", was)
 		}
 	})
 }
@@ -115,7 +131,7 @@ func TestAnOrganizationWithoutAPlanCanBeDeleted(t *testing.T) {
 			t.Fatalf("%d %s", status, body)
 		}
 		// Asked again, as by a page left open.
-		if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusNotFound {
+		if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("again: %d %s", status, body)
 		}
 	})

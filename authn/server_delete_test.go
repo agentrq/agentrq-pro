@@ -26,8 +26,9 @@ import (
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
-// The tests wait for an emptying to be noted as the last one.
-func init() { settle = 0 }
+// The tests wait for an emptying to be noted as the last one, and make a new
+// organization at once.
+func init() { settle, heard = 0, 0 }
 
 // Pat has an organization of their own and works in Fay's too. Both are in one
 // team, each with a workspace shared into it, and each has tasks with files.
@@ -242,17 +243,17 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 
 			s.want(pat, pat, http.MethodDelete, organizationPath, named(" Personal "), http.StatusNoContent, "")
 
-			// Closed at once, but for leaving it.
-			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
-			list := `{"accounts":[{"accountId":"` + b62(fay) + `","name":"Fay","role":"member"}],"ownDeleted":true}`
+			// Closed at once: they are in no organization of their own, and may
+			// answer invitations, make one, take their data or leave.
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
+			list := `{"accounts":[{"accountId":"` + b62(fay) + `","name":"Fay","role":"member"}]}`
 			if status, body := s.Call(pat, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
 				t.Errorf("Pat's list: %d %s, want %s", status, body, list)
 			}
-			s.want(pat, pat, http.MethodGet, organizationPath, "", http.StatusNotFound, "")
-			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "deleted")
-			if status, body := s.Call(pat, http.MethodGet, "/auth/user", ""); status != http.StatusOK {
-				t.Errorf("Pat is not signed in: %d %s", status, body)
-			}
+			s.want(pat, pat, http.MethodGet, organizationPath, "", http.StatusForbidden, "no_account")
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "no_account")
+			// Signed in still, and told so: the app moves them to where they belong.
+			s.want(pat, pat, http.MethodGet, "/auth/user", "", http.StatusOK, `"noAccount"`)
 			s.want(pat, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
 
 			s.emptied(pat)
@@ -263,8 +264,8 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			organizations = s.rows()
 		})
 		st.withTeams("again", func(t *testing.T, s *site) {
-			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
-			s.want(pat, pat, http.MethodGet, organizationPath, "", http.StatusNotFound, "")
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
+			s.want(pat, pat, http.MethodGet, organizationPath, "", http.StatusForbidden, "no_account")
 			if got := s.rows(others...); !slices.Equal(got, theirs) {
 				t.Errorf("after a start Fay's rows are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(theirs, "\n"))
 			}
@@ -308,7 +309,7 @@ func TestAnInterruptedDeletionIsFinished(t *testing.T) {
 					t.Fatal("the account was never emptied")
 				}
 			}
-			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
 			if n := s.count("workspaces", pat); n != 2 {
 				t.Errorf("half done: %d workspaces", n)
 			}
@@ -416,7 +417,7 @@ func TestSomebodyInNoOrganizationAcceptsAnInvitation(t *testing.T) {
 			s.join(900, pat, fay, 2)
 			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
 			s.want(fay, fay, http.MethodDelete, membersPath(pat), "", http.StatusNoContent, "")
-			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
 
 			s.name(sam)
 			invitation, _ := s.invite(sam, sam, "pat@example.com", "member")
@@ -470,23 +471,66 @@ func TestOfTwoServersOneEmptiesADeletedOrganization(t *testing.T) {
 				t.Errorf("the account was emptied %d times", lines)
 			}
 
-			// A deletion on one closes the account on the other within seconds.
+			// What one deletes the other refuses too, and lists as closed.
 			const sam = 9
 			first.AddUser(sam, "Sam")
 			first.organization(sam)
 			first.join(901, sam, fay, 2)
 			second.want(sam, sam, http.MethodGet, "/workspaces", "", http.StatusOK, "")
 			first.want(sam, sam, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
-			for end := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-				status, body := second.callOn(sam, sam, http.MethodGet, "/workspaces", "")
-				if status == http.StatusForbidden && strings.Contains(body, "deleted") {
-					break
-				}
-				if time.Now().After(end) {
-					t.Fatalf("the other server answers %d %s", status, body)
-				}
+			second.want(sam, sam, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
+			if closed, err := two.ClosedAccounts(t.Context()); err != nil || !slices.Contains(closed, sam) {
+				t.Errorf("the other server closes %v, %v", closed, err)
 			}
 			second.want(fay, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
+		})
+	})
+}
+
+// Somebody who deleted their own organization, and later leaves the other one,
+// is in none: they sign in again and make a new one, with nothing of the old.
+func TestSomebodyWhoDeletedTheirOrganizationMakesANewOne(t *testing.T) {
+	// Emptied once by the job, and no more: the making does the rest.
+	setTimes(t, time.Hour, time.Hour)
+	onEachDatabase(t, func(st *starts) {
+		st.withTeams("anew", func(t *testing.T, s *site) {
+			stored := s.twoOrganizations(st.dir())
+			old := s.ownOrganization(pat)
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+			for end := time.Now().Add(20 * time.Second); s.count("workspaces", pat) != 0; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the account was never emptied")
+				}
+			}
+			// Written late, and there still as the new one is made.
+			s.AddWorkspace(802, pat, "late")
+			s.want(fay, fay, http.MethodDelete, "/organization/members/"+b62(pat), "", http.StatusNoContent, "")
+
+			// Signed in again, on their own account.
+			s.want(pat, pat, http.MethodGet, "/auth/user", "", http.StatusOK, `"noAccount"`)
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
+			s.want(pat, pat, http.MethodPost, organizationPath, "", http.StatusOK, `"Personal"`)
+
+			if status, body := s.Call(pat, http.MethodGet, "/auth/user", ""); status != http.StatusOK || strings.Contains(body, `"noAccount"`) || strings.Contains(body, `"closed"`) {
+				t.Errorf("Pat with a new organization: %d %s", status, body)
+			}
+			if status, body := s.Call(pat, http.MethodGet, "/workspaces", ""); status != http.StatusOK || strings.Contains(body, "w80") || strings.Contains(body, "late") {
+				t.Errorf("Pat's new workspaces: %d %s", status, body)
+			}
+			wantFiles(t, st.dir(), stored)
+			if now := s.ownOrganization(pat); now == old {
+				t.Errorf("the organization is the deleted one, %s", now)
+			}
+			var left int64
+			must(t, s.DB().Raw("SELECT COUNT(*) FROM addon_authn_organizations WHERE deleted_at IS NOT NULL").Scan(&left).Error)
+			if left != 0 {
+				t.Errorf("%d deleted organizations are left", left)
+			}
+			s.AddWorkspace(803, pat, "new")
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusOK, "new")
+			// And deleted again, as the first was, once they are in another.
+			s.join(902, pat, fay, 2)
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
 		})
 	})
 }

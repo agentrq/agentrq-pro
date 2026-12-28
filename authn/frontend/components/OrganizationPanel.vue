@@ -69,7 +69,7 @@ import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { DANGER_BUTTON, ERROR, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
-import { deleteOrganization, fetchInvitations, fetchOrganization, fetchOrganizations, renameOrganization } from '../api'
+import { deleteOrganization, fetchAccounts, fetchInvitations, fetchOrganization, renameOrganization } from '../api'
 import { switchAccount } from '../switch'
 import { named, sentence } from '../words'
 import PeopleSection from './PeopleSection.vue'
@@ -173,10 +173,11 @@ async function remove() {
     return
   }
   try {
-    const { accounts } = await fetchOrganizations()
+    const accounts = await fetchAccounts()
     await switchAccount(accounts[0].accountId)
   } catch (e) {
-    // It is deleted all the same: loading the app again moves on (LeaveDeleted).
+    // It is deleted all the same: loading the app again moves them on, as
+    // somebody with no organization of their own.
     console.error('Failed to switch after deleting the organization:', e)
     window.location.reload()
   }

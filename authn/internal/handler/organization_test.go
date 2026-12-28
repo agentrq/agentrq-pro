@@ -33,15 +33,16 @@ type fakeOrganizations struct {
 type fakeDeletions struct {
 	controller.Deletions
 	err, unread error
-	// kept is a person whose own organization was not deleted, and unknown
-	// fails to say.
-	kept    bool
-	unknown error
-	asked   *[]string
+	// stuck fails to let go of a deleted organization.
+	stuck error
+	asked *[]string
 }
 
-func (f fakeDeletions) OwnDeleted(context.Context, int64) (bool, error) {
-	return !f.kept, f.unknown
+func (f fakeDeletions) Forget(_ context.Context, personID int64) error {
+	if f.asked != nil {
+		*f.asked = append(*f.asked, fmt.Sprint("forget ", personID))
+	}
+	return f.stuck
 }
 
 func (f fakeDeletions) Delete(_ context.Context, by entity.Acting, name string) error {
@@ -159,6 +160,27 @@ func TestOrganizations(t *testing.T) {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
 		}
+	}
+}
+
+// What is left of a deleted one is let go of before another is made, and none
+// is made while it is not.
+func TestCreateAfterADeletion(t *testing.T) {
+	var asked []string
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{},
+		Deletions:     fakeDeletions{stuck: io.ErrUnexpectedEOF, asked: &asked},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodPost, "/organization", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusInternalServerError || !slices.Equal(asked, []string{"forget 8"}) {
+		t.Errorf("%d, asked %v", res.StatusCode, asked)
 	}
 }
 
@@ -288,6 +310,7 @@ func TestDeleteRoute(t *testing.T) {
 		controller.ErrOnlyOne:      `409 "reason":"onlyOrganization"`,
 		controller.ErrNotAlone:     `409 "reason":"notAlone"`,
 		controller.ErrNameNotTyped: `422 "reason":"nameNotTyped"`,
+		controller.ErrDeleting:     `409 "reason":"stillDeleting"`,
 		io.ErrUnexpectedEOF:        `500 "message":"internal server error"`,
 	} {
 		code, part, _ := strings.Cut(want, " ")
@@ -297,65 +320,25 @@ func TestDeleteRoute(t *testing.T) {
 	}
 }
 
-// Whoever deleted their own organization is told so beside the others; and
-// without knowing whether it can be deleted the tab is not told.
-func TestWhatIsSaidOfADeletion(t *testing.T) {
-	app := fiber.New()
+// Without knowing whether it can be deleted the tab is not told.
+func TestAnOrganizationNotKnownToBeDeletable(t *testing.T) {
+	want := `500 {"error":{"message":"internal server error","code":500}}`
 	var asked []string
+	app := fiber.New()
 	OrganizationRoutes(OrganizationParams{
-		Organizations: elsewhere{},
+		Organizations: fakeOrganizations{},
 		Members:       fakeMembers{asked: &asked},
 		Deletions:     fakeDeletions{unread: io.ErrUnexpectedEOF, asked: &asked},
 		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 	})(app)
-	for path, want := range map[string]string{
-		"/organizations": `200 {"accounts":[{"accountId":"00000000007","name":"Fay","role":"member"}],"ownDeleted":true}`,
-		"/organization":  `500 {"error":{"message":"internal server error","code":500}}`,
-	} {
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(res.Body)
-		if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
-			t.Errorf("%s: %s, want %s", path, got, want)
-		}
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organization", nil))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// Whoever has no account of their own among those they work on is told that
-// they deleted it only if they did, and nothing where that cannot be read.
-func TestOwnDeletedIsAskedOf(t *testing.T) {
-	for name, c := range map[string]struct {
-		deletions fakeDeletions
-		want      string
-	}{
-		"a guest": {fakeDeletions{kept: true}, `200 {"accounts":[{"accountId":"00000000007","name":"Fay","role":"member"}]}`},
-		"unread":  {fakeDeletions{unknown: io.ErrUnexpectedEOF}, `500 {"error":{"message":"internal server error","code":500}}`},
-	} {
-		app := fiber.New()
-		OrganizationRoutes(OrganizationParams{
-			Organizations: elsewhere{},
-			Deletions:     c.deletions,
-			PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
-			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		})(app)
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(res.Body)
-		if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != c.want {
-			t.Errorf("%s: %s", name, got)
-		}
+	body, _ := io.ReadAll(res.Body)
+	if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
+		t.Errorf("%s, want %s", got, want)
 	}
-}
-
-// elsewhere is a person whose own account is not among those they work on.
-type elsewhere struct{ controller.Organizations }
-
-func (elsewhere) Workplaces(context.Context, int64) ([]entity.Workplace, error) {
-	return []entity.Workplace{{AccountID: 7, Name: "Fay", Role: entity.RoleMember}}, nil
 }

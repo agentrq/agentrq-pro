@@ -5,8 +5,6 @@
 package authn
 
 import (
-	"slices"
-
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -27,19 +25,16 @@ func closeDeleted(d controller.Deletions) *addon.ClosedAccounts {
 		List:    d.ClosedAccounts,
 		Message: "This organization was deleted. Nothing runs in it.",
 		Pages:   []string{"/settings"},
-		// To leave it for another, or to say yes to one that invites them.
-		Open: append([]string{OrganizationList, OrganizationRead}, AnswerRoutes()...),
 	}
 	return closing.accounts
 }
 
 func forgetClosed() { closing.accounts, closing.deletions = nil, nil }
 
-// AlsoClose closes the accounts c lists too, with its message and pages in
-// place of those for deleted organizations, and its routes open beside theirs.
-// To be called while the add-on that imports this one is built.
+// AlsoClose closes the accounts c lists too, with its message, pages and open
+// routes. Whoever deleted their organization is told none of them: they are in
+// no organization. To be called while the add-on that imports this one is built.
 func AlsoClose(c addon.ClosedAccounts) {
 	closing.deletions.AlsoClosed(c.List)
-	closing.accounts.Message, closing.accounts.Pages = c.Message, c.Pages
-	closing.accounts.Open = slices.Concat(c.Open, closing.accounts.Open)
+	closing.accounts.Message, closing.accounts.Pages, closing.accounts.Open = c.Message, c.Pages, c.Open
 }

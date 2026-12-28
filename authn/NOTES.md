@@ -168,12 +168,16 @@
   join does: so none lands in a deleted one.
 - **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
   adds its own to it (`AlsoClose`).
-- **A closed account keeps the routes that answer invitations**: a yes is the
-  only way back for one whose organization is deleted and who is in no other.
+- **Whoever deleted theirs is in no organization** (`HasNone`), which the
+  server asks before anything a closed account is told: the routes left open to
+  them are `NoAccount`'s, not `ClosedAccounts`'.
 - **The mark is the job**: every server empties what is marked, at its start
   and every minute, and `EmptyAccount` asks for the mark again inside its
   transaction.
 - **An account is emptied again until ten minutes after the deletion**
   (`settle`): another server hears of the closing late, and what it writes
-  behind the only emptying would stay for good. So making the
-  organization anew has to clear `deleted_at`, or the new work goes too.
+  behind the only emptying would stay for good.
+- **Making one anew empties and removes the old one first** (`Forget`), and
+  stores the guest row in the same transaction: a marked row left behind empties
+  the new organization's account too. Not for a minute after the deletion
+  (`heard`), while a server that has not heard may still write to it.

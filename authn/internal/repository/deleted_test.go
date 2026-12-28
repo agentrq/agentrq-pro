@@ -84,11 +84,16 @@ func TestDeletions(t *testing.T) {
 		}
 		held(80, true)
 		held(70, false) // never deleted
-		for account, want := range map[int64]bool{7: false, 8: true, 9: false} {
-			if got, err := s.HasDeleted(ctx, account); got != want || err != nil {
-				t.Errorf("%d deleted: %v, %v", account, got, err)
+		deleted := func(account, want int64) {
+			t.Helper()
+			got, err := s.GetDeleted(ctx, account)
+			if got.OrganizationID != want || want == 0 && !errors.Is(err, ErrNotFound) || want != 0 && (err != nil || got.AccountID != account || !got.DeletedAt.Equal(at)) {
+				t.Errorf("the deleted organization of %d is %+v, %v", account, got, err)
 			}
 		}
+		deleted(8, 80)
+		deleted(7, 0)
+		deleted(9, 0)
 		s.must(s.SaveEmptied(ctx, 7, at, at))
 		// Deleted too lately to be the last time.
 		s.must(s.SaveEmptied(ctx, 8, at.Add(time.Minute), at.Add(-time.Hour)))
@@ -101,6 +106,14 @@ func TestDeletions(t *testing.T) {
 		s.must(s.db.Order("id").Find(&rows).Error)
 		if len(rows) != 2 || rows[0].EmptiedAt != nil || rows[0].DeletedAt != nil || rows[1].EmptiedAt == nil || !rows[1].EmptiedAt.Equal(at.Add(time.Hour)) {
 			t.Errorf("the rows are %+v", rows)
+		}
+		for _, c := range []struct {
+			organization int64
+			gone         bool
+		}{{70, false}, {80, true}, {80, false}} {
+			if gone, err := s.DeleteDeleted(ctx, c.organization); gone != c.gone || err != nil {
+				t.Errorf("removed %d: %v, %v", c.organization, gone, err)
+			}
 		}
 	})
 }
