@@ -83,6 +83,10 @@ type (
 		// time, and is how many.
 		CreateRecord(ctx context.Context, rec model.Record) error
 		DeleteRecords(ctx context.Context, before time.Time) (int64, error)
+		// CreateConsent stores what somebody agreed to. DeleteConsents deletes
+		// those of organizations of which nothing else is left.
+		CreateConsent(ctx context.Context, c model.Consent) error
+		DeleteConsents(ctx context.Context) error
 		// CreateTrial stores that a person had their trial, unless that is
 		// there, and HasTrial is whether it is. ForgetPerson deletes it, and the
 		// person from a checkout they made; a reading that began before is not
@@ -363,6 +367,15 @@ func (r *repository) DeleteRecords(ctx context.Context, before time.Time) (int64
 	return res.RowsAffected, res.Error
 }
 
+func (r *repository) CreateConsent(ctx context.Context, c model.Consent) error {
+	return r.conn(ctx).Create(&c).Error
+}
+
+func (r *repository) DeleteConsents(ctx context.Context) error {
+	of := func(table any) *gorm.DB { return r.conn(ctx).Model(table).Select("organization_id") }
+	return r.conn(ctx).Where("organization_id NOT IN (?) AND organization_id NOT IN (?)", of(&model.Subscription{}), of(&model.Record{})).Delete(&model.Consent{}).Error
+}
+
 func (r *repository) CreateTrial(ctx context.Context, t model.Trial) error {
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&t).Error
 }
@@ -383,7 +396,7 @@ func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
 }
 
 func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) error {
-	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}))
+	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}, &model.Consent{}))
 }
 
 func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {

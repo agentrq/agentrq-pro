@@ -58,6 +58,8 @@ type (
 		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// Terms are what whoever subscribes has to accept.
+		Terms entity.Terms
 		// Deletes is whether the data of an organization is deleted some time
 		// after its subscription ended. Its admins are told a date only then.
 		Deletes bool
@@ -381,9 +383,13 @@ func (c *controller) run(ctx context.Context) {
 // it. Whoever changes it changes the README and the terms too.
 const recordYears = 7
 
-// dropRecords deletes the records that nobody has to keep any more.
+// dropRecords deletes the records that nobody has to keep any more, and with the
+// last of an organization what its people agreed to.
 func (c *controller) dropRecords(ctx context.Context) {
 	n, err := c.Repository.DeleteRecords(ctx, c.Now().AddDate(-recordYears, 0, 0))
+	if err == nil {
+		err = c.Repository.DeleteConsents(ctx)
+	}
 	switch {
 	case err != nil && ctx.Err() == nil:
 		zlog.Warn().Err(err).Msg("[stripe] the records whose time is over could not be deleted; it is tried again")

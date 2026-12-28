@@ -6,6 +6,7 @@ package entity
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,6 +58,23 @@ func TestNotAdminError(t *testing.T) {
 	} {
 		if e.Error() != want || !errors.Is(e, ErrNotAdmin) || errors.Is(e, ErrUndecided) {
 			t.Errorf("%+v says %q, want %q", e, e, want)
+		}
+	}
+}
+
+func TestTerms(t *testing.T) {
+	good := Terms{URL: "https://a.example/terms", Version: "v2"}
+	for _, terms := range []Terms{{}, good} {
+		if err := terms.Check(); err != nil {
+			t.Errorf("%+v: %v", terms, err)
+		}
+	}
+	for _, terms := range []Terms{
+		{URL: good.URL}, {Version: "v2"}, {URL: "http://a.example", Version: "v2"}, {URL: "https://", Version: "v2"}, {URL: "://", Version: "v2"},
+		{URL: good.URL, Version: strings.Repeat("v", 65)}, {URL: "https://a.example/" + strings.Repeat("v", 255), Version: "v2"},
+	} {
+		if terms.Check() == nil {
+			t.Errorf("%+v can be accepted", terms)
 		}
 	}
 }
