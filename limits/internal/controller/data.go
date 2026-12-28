@@ -115,7 +115,8 @@ func (d *Data) Stop(ctx context.Context) error {
 func (d *Data) Run(ctx context.Context) {
 	t := time.NewTicker(d.Every)
 	defer t.Stop()
-	for {
+	// Asked again here: of a tick and the end at once, select takes either.
+	for ctx.Err() == nil {
 		func() {
 			defer recovered.Log("limits: deleting old finished tasks")
 			if err := d.once(ctx); err != nil && ctx.Err() == nil {
