@@ -55,10 +55,15 @@ type Consent struct {
 	// "Payments are not refunded." stood there.
 	Refunds       string `gorm:"type:varchar(255);not null;default:''"`
 	AgreedToRenew bool   `gorm:"not null"`
-	PlanID        int16  `gorm:"not null"`
-	PlanName      string `gorm:"type:varchar(64);not null"`
-	Period        Period `gorm:"not null"`
-	Seats         int64  `gorm:"not null"`
+	// Renewal is what they agreed to of that, word for word; '' for one from
+	// before this column was there, which was: "I agree that this renews by
+	// itself every month, and that I pay for it each time, until I cancel.", or
+	// every year.
+	Renewal  string `gorm:"type:varchar(255);not null;default:''"`
+	PlanID   int16  `gorm:"not null"`
+	PlanName string `gorm:"type:varchar(64);not null"`
+	Period   Period `gorm:"not null"`
+	Seats    int64  `gorm:"not null"`
 	// SeatAmount and AgentAmount are for one of each, in cents of a US dollar.
 	SeatAmount  int64 `gorm:"not null"`
 	AgentAmount int64 `gorm:"not null"`

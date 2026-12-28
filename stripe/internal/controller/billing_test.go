@@ -22,7 +22,7 @@ import (
 
 var (
 	ada      = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
-	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, PlanName: "Pro", AddsTax: true, Terms: accepted, Refunds: entity.Refunds, AgreesToRenew: true}
+	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, PlanName: "Pro", AddsTax: true, Terms: accepted, Refunds: entity.Refunds, AgreesToRenew: true, Renewal: entity.Renewal(entity.PeriodMonth)}
 	accepted = entity.Terms{URL: "https://agentrq.example/terms", Version: "January 2027"}
 )
 
@@ -80,7 +80,7 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 			o.PlanName, o.SeatAmount, o.AgentAmount, o.TrialDays = p.Name, p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
-	o.Seats, o.AddsTax, o.Terms, o.Refunds, o.AgreesToRenew = max(o.Seats, b.People), b.AddsTax, b.Terms, entity.ToldWith(b.Terms), true
+	o.Seats, o.AddsTax, o.Terms, o.Refunds, o.AgreesToRenew, o.Renewal = max(o.Seats, b.People), b.AddsTax, b.Terms, entity.ToldWith(b.Terms), true, entity.Renewal(o.Period)
 	return o
 }
 
@@ -393,7 +393,7 @@ func TestWhoCannotSubscribe(t *testing.T) {
 		"none": {Period: entity.PeriodMonth}, "one that is not there": {PlanID: 9, Period: entity.PeriodMonth},
 		"Free": {PlanID: entity.PlanFree, Period: entity.PeriodMonth}, "no period": {PlanID: entity.PlanPro},
 	} {
-		o.Terms, o.Refunds, o.AgreesToRenew = accepted, entity.Refunds, true
+		o.Terms, o.Refunds, o.AgreesToRenew, o.Renewal = accepted, entity.Refunds, true, entity.Renewal(o.Period)
 		if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNotOffered) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -812,6 +812,7 @@ func TestConsent(t *testing.T) {
 	for name, o := range map[string]func(*entity.Order){
 		"not to renew": func(o *entity.Order) { o.AgreesToRenew = false }, "no terms": func(o *entity.Order) { o.Terms = entity.Terms{} }, "older terms": func(o *entity.Order) { o.Terms.Version = "June 2026" },
 		"other words on refunds": func(o *entity.Order) { o.Refunds = "Payments are not refunded." }, "no words on them": func(o *entity.Order) { o.Refunds = "" },
+		"other words on renewing": func(o *entity.Order) { o.Renewal = entity.Renewal(entity.PeriodYear) }, "none": func(o *entity.Order) { o.Renewal = "" },
 		"terms elsewhere": func(o *entity.Order) { o.Terms.URL = "https://old.example/terms" },
 	} {
 		order := monthly
@@ -835,7 +836,8 @@ func TestConsent(t *testing.T) {
 	page := w.buy(t, monthly)
 	want := model.Consent{
 		CheckoutID: page.ID, CreatedAt: now, OrganizationID: 1, UserID: ada.UserID, TermsURL: accepted.URL, TermsVersion: accepted.Version, Refunds: "Payments are not refunded, except where the law gives you that right.", AgreedToRenew: true,
-		PlanID: entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, AddsTax: true,
+		Renewal: "I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.",
+		PlanID:  entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, AddsTax: true,
 	}
 	if got := consents(); len(got) != 1 || !got[0].CreatedAt.Equal(now) {
 		t.Fatalf("kept %+v", got)

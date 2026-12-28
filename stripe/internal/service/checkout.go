@@ -115,6 +115,18 @@ func (s *service) openCheckouts(ctx context.Context, customerID string) ([]strin
 	return ids, nil
 }
 
+func (s *service) CheckoutOf(ctx context.Context, subscriptionID string) (string, error) {
+	params := &stripe.CheckoutSessionListParams{Subscription: stripe.String(subscriptionID)}
+	params.Limit = stripe.Int64(1)
+	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return "", refused(err)
+		}
+		return c.ID, nil
+	}
+	return "", nil
+}
+
 func (s *service) EndCheckouts(ctx context.Context, customerID, before string) error {
 	for range 2 {
 		open, err := s.openCheckouts(ctx, customerID)
