@@ -121,6 +121,9 @@ func (c *controller) runNotices(ctx context.Context) {
 		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
 		}
+		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
+		}
 		select {
 		case <-ctx.Done():
 			return

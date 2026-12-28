@@ -82,7 +82,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 		subject string
 		says    []string
 	}{
-		"a trial":   {entity.PeriodMonth, "trialing", 3 * day, "Your trial ends on ", []string{"you pay $20.00 + tax. It renews by itself every month until you cancel."}},
+		"a trial":   {entity.PeriodMonth, "trialing", 3 * day, "Your trial ends on ", []string{"You then pay $20.00 + tax for the first time. It renews by itself every month until you cancel."}},
 		"by a year": {entity.PeriodYear, "active", 35 * day, "Your subscription renews on ", []string{"You then pay $200.00 + tax for the next year, and need not do anything for it."}},
 	} {
 		w := subscribed(t, tc.period)
@@ -290,7 +290,7 @@ func TestAPaymentIsToldLater(t *testing.T) {
 		t.Errorf("without an address: %q", got)
 	}
 	var sent model.Notice
-	if must(t, w.db.Take(&sent).Error); sent.SentAt == nil {
+	if must(t, w.db.Take(&sent).Error); sent.SkippedAt == nil || sent.SentAt != nil {
 		t.Errorf("tried again: %+v", sent)
 	}
 
@@ -343,14 +343,16 @@ func TestPaymentsWhileStripeIsAway(t *testing.T) {
 	if must(t, w.db.Model(&model.Notice{}).Count(&claimed).Error); claimed != 2 {
 		t.Errorf("%d were tried, want 2", claimed)
 	}
-	w.repo.fails, w.Every = "ListNoticesDue", time.Millisecond
-	running, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); w.runNotices(running) }()
-	w.repo.twice(t)
-	stop()
-	<-done
-	if n := strings.Count(log.String(), "not everybody could be told of their next payment"); n < 2 {
-		t.Errorf("tried %d times: %s", n, log)
+	for fails, says := range map[string]string{"ListNoticesDue": "not everybody could be told of their next payment", "ListConsentsOfNoAdmin": "a former admin opened could not be closed"} {
+		w.repo.fails, w.Every = fails, time.Millisecond
+		running, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); w.runNotices(running) }()
+		w.repo.twice(t)
+		stop()
+		<-done
+		if n := strings.Count(log.String(), says); n < 2 {
+			t.Errorf("tried %d times: %s", n, log)
+		}
 	}
 }

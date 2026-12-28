@@ -139,11 +139,25 @@ func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time)
 	return b.Repository.ClaimNotice(ctx, n, now)
 }
 
-func (b *broken) SaveNoticeSent(ctx context.Context, n model.Notice) error {
-	if err := b.fail("SaveNoticeSent"); err != nil {
+func (b *broken) SaveNotice(ctx context.Context, n model.Notice) error {
+	if err := b.fail("SaveNotice"); err != nil {
 		return err
 	}
-	return b.Repository.SaveNoticeSent(ctx, n)
+	return b.Repository.SaveNotice(ctx, n)
+}
+
+func (b *broken) HasConsent(ctx context.Context, organizationID int64) (bool, error) {
+	if err := b.fail("HasConsent"); err != nil {
+		return false, err
+	}
+	return b.Repository.HasConsent(ctx, organizationID)
+}
+
+func (b *broken) ListConsentsOfNoAdmin(ctx context.Context, since time.Time) ([]model.Consent, error) {
+	if err := b.fail("ListConsentsOfNoAdmin"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListConsentsOfNoAdmin(ctx, since)
 }
 
 func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
@@ -427,8 +441,6 @@ func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next ti
 }
 
 type world struct {
-	// nameless is whether nobody's name can be read.
-	nameless bool
 	*controller
 	// agents are how many each plan allows an organization; -1 for no limit.
 	agents map[int16]int64
@@ -480,17 +492,7 @@ func start(t *testing.T) *world {
 			}
 			return values, w.limits
 		},
-		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
-		Names: func(_ context.Context, ids []int64) (map[int64]string, error) {
-			if w.nameless {
-				return nil, down
-			}
-			out := map[int64]string{}
-			for _, id := range ids {
-				out[id] = fmt.Sprintf("Person %d", id)
-			}
-			return out, nil
-		},
+		ActiveAgents:  func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
 		ClosedChanged: func(context.Context) error { w.opened++; return w.notOpened },
 		MailOn:        func() bool { return !w.noMail },
 		Contents: func(_ context.Context, account int64) (map[string]int64, error) {

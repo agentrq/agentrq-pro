@@ -41,7 +41,7 @@ func TestNotices(t *testing.T) {
 
 		due := func(kind model.NoticeKind, at time.Time, most int) []int64 {
 			t.Helper()
-			rows, err := r.ListNoticesDue(ctx, model.NoticesDue{Kind: kind, StripeAccount: "acct_1", Now: at, Until: soon, Since: now.Add(-50 * 24 * time.Hour), Most: most})
+			rows, err := r.ListNoticesDue(ctx, model.NoticesDue{Kind: kind, StripeAccount: "acct_1", Now: at, Until: soon, Since: now.Add(-50 * 24 * time.Hour), Most: most, Law: 4 * 24 * time.Hour, Apart: 24 * time.Hour})
 			must(t, err)
 			ids := make([]int64, len(rows))
 			for i, row := range rows {
@@ -156,18 +156,34 @@ func TestNotices(t *testing.T) {
 		}
 		n := claim(1, true)
 		n.SentAt = &at
-		must(t, r.SaveNoticeSent(ctx, n))
+		must(t, r.SaveNotice(ctx, n))
+		// A server whose claim was over long ago does not undo that.
+		stale := n
+		stale.SentAt, stale.ClaimedUntil = nil, 0
+		must(t, r.SaveNotice(ctx, stale))
 		at = at.Add(20 * time.Minute)
 		claim(1, false)
 		if got := due(model.NoticeTrialEnds, at, 9); !slices.Equal(got, []int64{5}) {
 			t.Errorf("once one was sent: %v", got)
+		}
+		// One that nobody is to be told of is over too.
+		n = claim(5, true)
+		n.SkippedAt = &at
+		must(t, r.SaveNotice(ctx, n))
+		stale = n
+		stale.SkippedAt, stale.ClaimedUntil = nil, 0
+		must(t, r.SaveNotice(ctx, stale))
+		at = at.Add(20 * time.Minute)
+		claim(5, false)
+		if got := due(model.NoticeTrialEnds, at, 9); len(got) != 0 {
+			t.Errorf("once one was skipped: %v", got)
 		}
 
 		must(t, db.Create(&model.Notice{OrganizationID: 1, Kind: model.NoticeCanceled, About: soon}).Error, r.DeleteNoticesOf(ctx, 1, model.NoticeCanceled), r.DeleteNoticesOf(ctx, 9, model.NoticeTrialEnds))
 		must(t, db.Create(&model.Notice{OrganizationID: 99, Kind: model.NoticeRenews, About: now}).Error, r.DeleteNotices(ctx))
 		var left []int64
 		must(t, db.Model(&model.Notice{}).Pluck("organization_id", &left).Error)
-		if !slices.Equal(left, []int64{1}) {
+		if !slices.Equal(left, []int64{1, 5}) {
 			t.Errorf("left of %v", left)
 		}
 	})

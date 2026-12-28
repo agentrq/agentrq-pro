@@ -223,6 +223,12 @@ func TestTwoServersCancelBesideANewOrganization(t *testing.T) {
 		start(t, config, true, stripetest.Key, pretend)
 		a := deletesAndMakes(t, s, pretend, failsOnce(false))
 		stays := a.buys(t, s)
+		// No round beside this one asks Stripe anything meanwhile: that for the
+		// pages of former admins would find the old one of hers.
+		must(t, s.DB().Exec("DELETE FROM addon_stripe_consents").Error)
+		for asked := -1; asked != pretend.Asked(); time.Sleep(500 * time.Millisecond) {
+			asked = pretend.Asked()
+		}
 		// Whichever is woken first asks for the open pages, then for the
 		// subscriptions. Before it has that answer the other one is woken, and
 		// does it all.

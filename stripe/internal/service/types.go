@@ -98,14 +98,22 @@ type Amount struct {
 	Until time.Time
 }
 
+// Ordered is the page that a subscription was bought on: its id, and whether all
+// is done there. It is not while the first payment is still on its way.
+type Ordered struct {
+	CheckoutID string
+	Done       bool
+}
+
 // Payer is who pays a subscription: the countries, two letters each, that they
 // gave an address in, that of their newest invoice, of what they pay with and
 // their own, or else that of their card; none for unknown. Paid is what they paid
-// at PaidAt for the period that runs, with the tax; PaidAt is zero if they have
-// not.
+// at PaidAt for the period that runs, with the tax, and Taxed whether there was
+// any; PaidAt is zero if they have not paid.
 type Payer struct {
 	Countries []string
 	Paid      int64
+	Taxed     bool
 	PaidAt    time.Time
 }
 

@@ -245,7 +245,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, b)
 		}
 		// Its prices are not in Stripe yet: they are made now.
-		status, page := call("POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`)
+		status, page := call("POST", "/billing/checkout", order(1, 14))
 		if status != 200 || !strings.HasPrefix(page["url"].(string), "https://checkout.example/") {
 			t.Fatalf("%d %v", status, page)
 		}
@@ -310,7 +310,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
 		}
-		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`); status != 200 {
+		if status, body := s.Call(bob, "POST", "/billing/checkout", order(1, 14)); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		pretend.Pay(pretend.Checkouts()[had].ID)
@@ -339,7 +339,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 		s.AddUser(eve, "Eve")
 		s.Call(eve, "GET", "/organization", "")
 		stands(eve, 403)
-		if status, body := s.Call(eve, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`); status != 200 {
+		if status, body := s.Call(eve, "POST", "/billing/checkout", order(1, 14)); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
 		page := pretend.Checkouts()[had+1]
@@ -394,7 +394,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			s.AddUser(id, name)
 			s.Call(id, "GET", "/organization", "")
 		}
-		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`
+		order := order(1, 14)
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}
@@ -423,7 +423,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			{"POST", "/billing/change/undo", `{}`},
 		} {
 			status, body := callOn(t, s, bob, ada, c[0], c[1], c[2])
-			if status != 403 || !strings.Contains(body, "which only an admin can choose. Ask Ada.") {
+			if status != 403 || !strings.Contains(body, "which only an admin can choose. Ask an admin of your organization.") {
 				t.Errorf("a member's %s %s: %d %s", c[0], c[1], status, body)
 			}
 		}
@@ -472,7 +472,7 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 			return answer
 		}
 		// Ada buys two seats and invites Bob, who has no plan of his own.
-		const order = `{"planId":2,"period":"month","seats":2,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`
+		order := order(2, 14)
 		wants(ada, ada, "POST", "/billing/checkout", order, 200, "")
 		pretend.Pay(pretend.Checkouts()[had].ID)
 		wants(ada, ada, "POST", "/billing/refresh", "", 200, `"closed":false`)
