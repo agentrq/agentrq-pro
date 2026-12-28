@@ -62,6 +62,13 @@ func TestPlanOf(t *testing.T) {
 	if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.People != 3 || got.Seats != 2 {
 		t.Errorf("with fewer to come: %+v, %v", got, err)
 	}
+	// How many there will be is not known while a change is at Stripe.
+	for until, want := range map[time.Time]bool{now.Add(time.Second): true, now: false} {
+		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", until.Unix()).Error)
+		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsChange != want {
+			t.Errorf("changed until %v: %+v, %v", until, got, err)
+		}
+	}
 	for name, account := range map[string]int64{"undecided": 9, "nobody's": 99} {
 		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != (limit.Plan{}) {
 			t.Errorf("%s: %+v, %v", name, got, err)

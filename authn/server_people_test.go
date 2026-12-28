@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -436,6 +437,133 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			must(t, err)
 			if kept, err := parts.ReservedSeats(t.Context(), time.Now()); err != nil || len(kept) != 2 {
 				t.Errorf("%v, %v", kept, err)
+			}
+		})
+	})
+}
+
+// Two servers on one database, and more people invited than there are seats, as
+// after the seats went down: of those who say yes at the same moment as many get
+// in as there are free seats. The others keep their invitation, which works once
+// there is a seat, and nobody who is in goes.
+func TestNobodyJoinsWithoutASeat(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.inviting(func(t *testing.T, first *site) {
+			const founder = 7
+			first.AddUser(founder, "Fay")
+			first.organization(founder)
+			var seats atomic.Int64
+			var changes atomic.Bool
+			var closed atomic.Pointer[[]int64]
+			closed.Store(&[]int64{})
+			limit.HavePlans(&limit.Plans{
+				Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
+					if account != founder {
+						return limit.Plan{}, nil
+					}
+					return limit.Plan{Seats: seats.Load(), SeatsChange: changes.Load()}, nil
+				},
+				Closed: func(context.Context) ([]int64, error) { return *closed.Load(), nil },
+			})
+			defer limit.HavePlans(nil)
+			blocks := maps.Clone(st.config)
+			blocks["authn"] = "{enabled: true, invitePeople: true}"
+			// On one machine they would make the same ids.
+			blocks["idgen"] = "node: 1023"
+			second := serve(t, blocks, nil)
+
+			first.name(founder)
+			seats.Store(9)
+			people := []int64{11, 12, 13, 14, 15, 16}
+			accept := map[int64]string{}
+			for _, id := range people {
+				first.AddUser(id, fmt.Sprint("P", id))
+				first.organization(id)
+				var email string
+				must(t, first.DB().Raw("SELECT email FROM addon_authn_users WHERE id = ?", id).Scan(&email).Error)
+				invitation, _ := first.invite(founder, founder, email, "member")
+				accept[id] = invitedPath + "/" + invitation + "/accept"
+			}
+			_, token := first.invite(founder, founder, ada.email, "member")
+
+			// all has everybody who is not in say yes at once, half on each server,
+			// and is how many each answer came for.
+			all := func() map[int]int {
+				t.Helper()
+				in := first.organization(founder).Members
+				var wg sync.WaitGroup
+				var mu sync.Mutex
+				answers := map[int]int{}
+				for i, id := range people {
+					if slices.ContainsFunc(in, func(m struct{ UserID, Name, Email, Role string }) bool { return m.UserID == b62(id) }) {
+						continue
+					}
+					on := []*site{first, second}[i%2]
+					wg.Go(func() {
+						status, body := on.callOn(id, id, http.MethodPost, accept[id], "")
+						if status != http.StatusOK && !strings.Contains(body, `"reason":"noFreeSeat"`) {
+							t.Errorf("%d: %d %s", id, status, body)
+						}
+						mu.Lock()
+						defer mu.Unlock()
+						answers[status]++
+					})
+				}
+				wg.Wait()
+				return answers
+			}
+			members := func(want int) {
+				t.Helper()
+				if in := second.organization(founder).Members; len(in) != want {
+					t.Errorf("%d are in, want %d", len(in), want)
+				}
+			}
+			seats.Store(2)
+			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 1, http.StatusConflict: 5}) {
+				t.Errorf("six for the last seat: %v", got)
+			}
+			members(2)
+			// Those left are invited still, and the admins see how many too many.
+			first.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":8,"seats":2`)
+			if got := all(); !maps.Equal(got, map[int]int{http.StatusConflict: 5}) {
+				t.Errorf("five for none: %v", got)
+			}
+			seats.Store(4)
+			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 2, http.StatusConflict: 3}) {
+				t.Errorf("five for two more: %v", got)
+			}
+			members(4)
+			// Fewer than are in: nobody goes.
+			seats.Store(1)
+			members(4)
+
+			// Somebody new, who says yes by signing in, is told on the page.
+			b := second.browser() // which has the providers, as it started last
+			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?full=1") {
+				t.Errorf("a yes without a seat ends at %s", end)
+			}
+			me := monoflake.IDFromBase62(b.me().ID).Int64()
+			first.want(me, me, http.MethodPost, invitedPath+"/open", tokenBody(token), http.StatusOK, `"emailMatches":true`)
+
+			// Nor while the seats are being changed, or without a plan, where
+			// there is no number: whoever got in then would have no seat of it.
+			mine := first.want(me, me, http.MethodGet, invitedPath, "", http.StatusOK, `"id":"`)
+			_, mine, _ = strings.Cut(mine, `"id":"`)
+			mine, _, _ = strings.Cut(mine, `"`)
+			mine = invitedPath + "/" + mine + "/accept"
+			seats.Store(9)
+			changes.Store(true)
+			first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, "seatsChanging")
+			changes.Store(false)
+			seats.Store(0)
+			closed.Store(&[]int64{founder})
+			first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, "noFreeSeat")
+			members(4)
+			// Without a limit everybody is let in.
+			closed.Store(&[]int64{})
+			first.want(me, me, http.MethodPost, mine, "", http.StatusOK, `"accountId":"`+b62(founder)+`"`)
+			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 3}) {
+				t.Errorf("without a limit: %v", got)
 			}
 		})
 	})

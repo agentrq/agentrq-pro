@@ -31,6 +31,10 @@ type Members interface {
 	// CountSeats is how many may be, by the plan of the account whose
 	// organization it is; 0 is no limit.
 	CountSeats(ctx context.Context, accountID int64) (int64, error)
+	// SeatsChange is whether that is being changed right now.
+	SeatsChange(ctx context.Context, accountID int64) (bool, error)
+	// CountIn is how many are in the organization.
+	CountIn(ctx context.Context, organizationID int64) (int64, error)
 	// SaveRole gives a member another role, and DeleteMember has them be in
 	// the organization no longer.
 	SaveRole(ctx context.Context, organizationID, userID int64, role model.Role) error
@@ -89,9 +93,13 @@ func CountPeople(db *gorm.DB, organizationID int64) (n int64, err error) {
 	return n, err
 }
 
-// HoldOrganization changes nothing, as HoldPersonal does not.
 func (r *repository) HoldOrganization(ctx context.Context, id int64) (bool, error) {
-	res := r.conn(ctx).Model(&model.Organization{}).Where("id = ? AND deleted_at IS NULL", id).UpdateColumn("plan", gorm.Expr("plan"))
+	return HoldOrganization(r.conn(ctx), id)
+}
+
+// HoldOrganization changes nothing, as HoldPersonal does not.
+func HoldOrganization(tx *gorm.DB, id int64) (bool, error) {
+	res := tx.Model(&model.Organization{}).Where("id = ? AND deleted_at IS NULL", id).UpdateColumn("plan", gorm.Expr("plan"))
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -112,6 +120,15 @@ func (r *repository) CountPeople(ctx context.Context, organizationID int64) (int
 
 func (r *repository) CountSeats(ctx context.Context, accountID int64) (int64, error) {
 	return r.Seats(r.conn(ctx), accountID)
+}
+
+func (r *repository) SeatsChange(ctx context.Context, accountID int64) (bool, error) {
+	return r.Params.SeatsChange(r.conn(ctx), accountID)
+}
+
+func (r *repository) CountIn(ctx context.Context, organizationID int64) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Member{}).Where("organization_id = ?", organizationID).Count(&n).Error
+	return n, err
 }
 
 func (r *repository) SaveName(ctx context.Context, id int64, name string) error {

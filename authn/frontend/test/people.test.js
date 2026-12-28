@@ -172,7 +172,19 @@ describe('what an admin sees', () => {
   it('counts apart where a plan has fewer seats than are in already', async () => {
     await open({ seats: 2 })
     expect(text('organization-places')).toEqual(['3 in or invited, 2 seats'])
-    expect(text('organization-full')).toEqual(['There are more people and invitations than seats.Add seats'])
+    expect(text('organization-full')).toEqual(['There are more people than seats.Add seats'])
+  })
+
+  it.each([
+    [1, '1 invited person is waiting for a seat, and can’t join until there is one.Add seats', 3],
+    [2, '2 invited people are waiting for a seat, and can’t join until there is one.Add seats', 2],
+    [4, '1 invited person is waiting for a seat, and can’t join until there is one.Add seats', 3],
+  ])('says who is waiting for a seat, case %#', async (n, says, seats) => {
+    // Three are in; with 4 invited and 6 seats the first three to say yes get in.
+    const open4 = Array.from({ length: n }, (_, i) => ({ ...invitations[0], id: `4${i}`, email: `p${i}@example.com` }))
+    await open({ seats: n === 4 ? 6 : seats, invitations: open4 })
+    expect(text('organization-full')).toEqual([says])
+    expect(one('organization-add-places').getAttribute('href')).toBe('/settings?tab=addon-stripe-billing')
   })
 
   it('counts apart for a single seat too', async () => {

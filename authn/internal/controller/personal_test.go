@@ -36,6 +36,8 @@ type memory struct {
 	made bool
 	// seats is how many people any organization has room for.
 	seats int64
+	// seatsChange is whether that is being changed.
+	seatsChange bool
 	// sends are how many invitations were sent within the day.
 	sends int64
 	// emails are how many went to an address, by its hash.

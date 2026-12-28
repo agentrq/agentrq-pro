@@ -119,6 +119,8 @@ type (
 		// Seats is how many people may be in account's organization, as tx sees
 		// it; 0 is no limit.
 		Seats func(tx *gorm.DB, account int64) (int64, error)
+		// SeatsChange is whether that is being changed right now.
+		SeatsChange func(tx *gorm.DB, account int64) (bool, error)
 	}
 
 	repository struct {

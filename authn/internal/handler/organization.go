@@ -264,6 +264,8 @@ var answers = []struct {
 	{controller.ErrNoOrganization, fiber.StatusNotFound, "noOrganization", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
+	{controller.ErrFull, fiber.StatusConflict, "noFreeSeat", ""},
+	{controller.ErrSeatsChange, fiber.StatusConflict, "seatsChanging", ""},
 	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrTooManySends, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrSentRecently, fiber.StatusTooManyRequests, "sentRecently", ""},

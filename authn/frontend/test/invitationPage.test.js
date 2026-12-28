@@ -11,6 +11,7 @@ import addOn from '../index.js'
 import InvitationPage from '../components/InvitationPage.vue'
 import { goToAccount } from '../account.js'
 import { acceptInvitation, askLater, declineInvitation } from '../api.js'
+import { NO_SEAT } from '../words.js'
 
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
 
@@ -314,6 +315,25 @@ describe('signed in with the invited address', () => {
     await press('Join')
     expect(said(one('invitation-problem'))).toBe('Every seat of the organization is taken.')
     expect(goToAccount).not.toHaveBeenCalled()
+  })
+
+  it('says at once that there is no seat to who said yes by signing in, and lets them try again', async () => {
+    sessionStorage.setItem(KEY, TOKEN)
+    const state = await open('/organization-invitation?full=1', { user: BOB })
+    expect(said(one('invitation-problem'))).toBe(NO_SEAT)
+    state.refuse['POST /organization-invitations/30/accept'] = [409, { message: NO_SEAT.charAt(0).toLowerCase() + NO_SEAT.slice(1, -1), reason: 'noFreeSeat' }]
+    await press('Join')
+    expect(said(one('invitation-problem'))).toBe(NO_SEAT)
+    expect(goToAccount).not.toHaveBeenCalled()
+    delete state.refuse['POST /organization-invitations/30/accept']
+    await press('Join')
+    expect(goToAccount).toHaveBeenCalledWith('7')
+  })
+
+  it('says nothing of seats to who is invited with another address', async () => {
+    sessionStorage.setItem(KEY, TOKEN)
+    await open('/organization-invitation?full=1', { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    expect(one('invitation-problem')).toBeNull()
   })
 
   it('has a way on for who is invited with another address, and where the read fails', async () => {

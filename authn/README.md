@@ -182,6 +182,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **A sign-in** starts in the only organization somebody has. With several, in their own if its plan lets it work, else in the first they joined that can. A browser keeps the one it was on last.
 - **Sending again** makes a new link, and the one before is of no use. An organization sends at most 50 invitations a day, and the same one again after a minute.
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
+- **Joining needs a free seat** where the plan counts them. The seats can be fewer than people and invitations, as after they were lowered in Stripe. Then the first to say yes get in. The others read that there is no free seat and whom to ask, and their invitation works once there is one. Nobody who is in is removed. Nobody joins an organization without a running plan either.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
 - **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. A machine of the account that is off just then has to be confirmed by the account's person before it connects again.
@@ -201,7 +202,7 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `PUT /members/:userId` | `{role}` |
 | `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
 
-They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans.
+They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes for which there is no seat is refused with `noFreeSeat`, and one while the seats are being changed with `seatsChanging`: both can be tried again.
 
 | Route, under `/api/v1/organization-invitations` | The signed-in person's side, whichever account they work on |
 |---|---|

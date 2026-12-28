@@ -57,6 +57,19 @@ func (m *memory) CountSeats(context.Context, int64) (int64, error) {
 	return m.seats, m.call("CountSeats")
 }
 
+func (m *memory) SeatsChange(context.Context, int64) (bool, error) {
+	return m.seatsChange, m.call("SeatsChange")
+}
+
+func (m *memory) CountIn(_ context.Context, organizationID int64) (n int64, err error) {
+	for _, member := range m.members {
+		if member.OrganizationID == organizationID {
+			n++
+		}
+	}
+	return n, m.call("CountIn")
+}
+
 func (m *memory) SaveName(_ context.Context, organizationID int64, name string) error {
 	if err := m.call("SaveName"); err != nil {
 		return err
@@ -287,6 +300,7 @@ func newTown() *town {
 	next := int64(500)
 	w.params = MembersParams{
 		Repository: w.memory, Inviting: true, Origin: "https://app",
+		Closed: func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
 		Mail: func(_ context.Context, to, subject, body string) error {
 			w.mailed = append(w.mailed, to+"\n"+subject+"\n"+body)
 			return w.mail
@@ -641,7 +655,7 @@ func TestRemove(t *testing.T) {
 // An invitation taken back between being read and being used lets nobody in.
 func TestJoinTakenBackMeanwhile(t *testing.T) {
 	w := newTown()
-	joined, err := join(ctx, w.memory, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
+	joined, err := join(ctx, w.memory, ada, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
 	if joined || err != nil || w.role(di) != "" {
 		t.Errorf("%v, %v, %q", joined, err, w.role(di))
 	}

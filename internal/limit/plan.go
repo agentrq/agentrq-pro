@@ -29,6 +29,9 @@ type (
 		// they want. They are fewer than People, which are paid for, once some
 		// are to go with the next payment.
 		Seats int64
+		// SeatsChange is whether that is being changed right now: nobody joins
+		// until it is known.
+		SeatsChange bool
 		// Since is from when on the organization has it.
 		Since time.Time
 		// KeepsData is an organization whose data is not deleted for its age,

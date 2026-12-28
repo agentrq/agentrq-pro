@@ -207,8 +207,8 @@ func checkSeats(seats, people int64) error {
 	return nil
 }
 
-// heldError refuses to give back seats that invitations hold: whoever accepts
-// one is in, with a seat or without.
+// heldError refuses to give back seats that invitations hold: those who are
+// invited could not join any more.
 func heldError(people, invited int64) error {
 	hold := "1 open invitation holds a seat"
 	if invited > 1 {

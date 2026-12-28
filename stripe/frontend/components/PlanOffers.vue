@@ -18,6 +18,8 @@
       <label for="billing-start-seats" class="text-sm/6 font-semibold text-ink">Seats</label>
       <NumberField id="billing-start-seats" v-model="typed" :invalid="wrong" described-by="billing-start-help" />
       <!-- In one place, so that nothing moves while they type. -->
+      <!-- Said for every number, so that nothing moves while they type. -->
+      <p v-if="invited" data-test="billing-start-invited" aria-live="polite" class="order-last basis-full text-sm/6 text-pretty" :class="count < seats + invited ? 'text-amber-800 dark:text-amber-200' : 'text-quiet'">{{ joinSays({ people: seats, invited }, count) }}</p>
       <p id="billing-start-help" data-test="billing-start-help" aria-live="polite" class="basis-full sm:basis-64 sm:flex-1 text-xs/5 text-pretty" :class="wrong ? 'text-red-600 dark:text-red-400' : 'text-quiet'">{{ wrong ? wrongNumber(seats, most) : `One for each person. You are ${plural(seats, 'person', 'people')} now, and can add seats later.` }}</p>
     </div>
     <ul v-if="shown.length" class="border-t border-line">
@@ -68,7 +70,7 @@ import { computed, ref, watch } from 'vue'
 import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { by, each, features, whole, wrongNumber } from '../billing'
+import { by, each, features, joinSays, whole, wrongNumber } from '../billing'
 import { agentPrice, money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
@@ -80,6 +82,8 @@ const props = defineProps({
   // As many as are paid for; with pays the fewest, and most the most.
   seats: { type: Number, default: 1 },
   most: { type: Number, default: 1 },
+  // How many are invited, with pays.
+  invited: { type: Number, default: 0 },
   pays: { type: Function, default: null },
   // Those to accept, { url, version }; null for none.
   terms: { type: Object, default: null },

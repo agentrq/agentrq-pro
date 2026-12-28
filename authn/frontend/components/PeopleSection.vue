@@ -153,8 +153,11 @@ const seats = computed(() => (props.organization.seats === 1 ? 'seat' : 'seats')
 const taken = computed(() => (over.value
   ? `${props.organization.people} in or invited, ${props.organization.seats} ${seats.value}`
   : `${props.organization.people} of ${props.organization.seats} ${seats.value} taken`))
+// Invitations that no seat is free for: joining is refused until there is one.
+const waiting = computed(() => (over.value ? Math.min(props.organization.people - props.organization.members.length, props.organization.people - props.organization.seats) : 0))
 const allTaken = computed(() => {
-  if (over.value) return 'There are more people and invitations than seats.'
+  if (waiting.value) return waiting.value === 1 ? '1 invited person is waiting for a seat, and can’t join until there is one.' : `${waiting.value} invited people are waiting for a seat, and can’t join until there is one.`
+  if (over.value) return 'There are more people than seats.'
   if (props.organization.seats === 1) return 'The only seat is taken.'
   return `All ${props.organization.seats} seats are taken${props.organization.people > props.organization.members.length ? ', open invitations included' : ''}.`
 })

@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +121,44 @@ func TestInvitedTo(t *testing.T) {
 		t.Errorf("off: %+v, %v", got, err)
 	}
 	w.failing(t, func() error { _, err := w.InvitedTo(ctx, di); return err }, "People", "ListOffersTo")
+}
+
+// Without a free seat a yes changes nothing: the invitation stays open, and
+// lets them in once there is one. Only who is in takes one.
+func TestAcceptNeedsASeat(t *testing.T) {
+	w := offered() // three are in, and two invited
+	refused := func(name string, want error) {
+		t.Helper()
+		if account, err := w.Accept(ctx, di, 1); err != want || account != 0 || w.role(di) != "" || len(w.invitations) != 2 || len(w.counted) != 0 {
+			t.Errorf("%s: %d, %v, %d open, counted %v", name, account, err, len(w.invitations), w.counted)
+		}
+		if _, err := w.AcceptSigningIn(ctx, di, "di@example.com", []string{"di"}); err != want || w.role(di) != "" || len(w.invitations) != 2 {
+			t.Errorf("%s, signing in: %v", name, err)
+		}
+	}
+	for _, seats := range []int64{1, 3} {
+		w.seats = seats
+		refused(fmt.Sprint(seats, " seats"), ErrFull)
+	}
+	w.seats, w.broke = 0, []int64{ada}
+	refused("no plan", ErrFull)
+	w.broke = []int64{bob}
+	w.seats, w.seatsChange = 9, true
+	refused("the seats are being changed", ErrSeatsChange)
+	w.seatsChange = false
+	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "Closed", "SeatsChange", "CountSeats", "CountIn")
+
+	// Bob is in already, and takes no seat more.
+	w.seats = 2
+	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
+	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada {
+		t.Errorf("Bob, who is in: %d, %v", account, err)
+	}
+	// One seat for two invitations: the first yes has it.
+	w.seats = 4
+	if account, err := w.Accept(ctx, di, 1); err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
+		t.Errorf("a free seat: %d, %v, %q", account, err, w.role(di))
+	}
 }
 
 func TestAccept(t *testing.T) {

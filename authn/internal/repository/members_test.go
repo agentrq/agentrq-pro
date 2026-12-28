@@ -284,6 +284,7 @@ func TestMembersNotRead(t *testing.T) {
 	for name, read := range map[string]func() error{
 		"the role":    func() error { _, err := s.GetRole(ctx, 70, 7); return err },
 		"how many":    func() error { _, err := s.CountPeople(ctx, 70); return err },
+		"how many in": func() error { _, err := s.CountIn(ctx, 70); return err },
 		"held or not": func() error { _, err := s.HoldOrganization(ctx, 70); return err },
 		"by a link":   func() error { _, err := s.GetOffer(ctx, "one"); return err },
 		"a send":      func() error { _, err := s.CountSend(ctx, 70, at); return err },
@@ -299,6 +300,25 @@ func TestMembersNotRead(t *testing.T) {
 			t.Errorf("a send, %s %d: %d, %v", op, nth, n, err)
 		}
 	}
+}
+
+func TestCountIn(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganization(ctx, organizationRow(70)))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(1, 70, 8, model.RoleMember), memberRow(9, 71, 9, model.RoleAdmin)}))
+		if _, err := s.CreateInvitation(ctx, invitationRow(1, 70, "e@example.com")); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := s.CountIn(ctx, 70); n != 2 || err != nil {
+			t.Errorf("%d, %v", n, err)
+		}
+		r := New(Params{DB: func(context.Context) *gorm.DB { return s.db }, SeatsChange: func(_ *gorm.DB, account int64) (bool, error) { return account == 7, nil }})
+		for account, want := range map[int64]bool{7: true, 9: false} {
+			if got, err := r.SeatsChange(ctx, account); got != want || err != nil {
+				t.Errorf("%d: %v, %v", account, got, err)
+			}
+		}
+	})
 }
 
 // Two instances each fill a place in an organization that has one left: one

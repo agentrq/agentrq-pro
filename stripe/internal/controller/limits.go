@@ -71,6 +71,7 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
+	out.SeatsChange = s.ChangingUntil.After(now)
 	return out, nil
 }
 

@@ -40,6 +40,11 @@ const (
 	ErrAlreadyInvited err = "this address is invited already"
 	// ErrNoSeat is an organization whose plan has no seat left.
 	ErrNoSeat err = "every seat of the organization is taken or invited"
+	// ErrFull is a yes to an organization that has no seat for one more, or no
+	// plan that runs. The invitation stays open.
+	ErrFull err = "the organization has no free seat: ask the person who invited you to add one. Your invitation stays open"
+	// ErrSeatsChange is a yes while it is not known how many seats there will be.
+	ErrSeatsChange err = "the seats of the organization are being changed: try again in a few minutes"
 	// ErrTooManyOpen is an organization with as many open invitations as it
 	// may have.
 	ErrTooManyOpen err = "too many invitations are open: take some back, or wait until somebody joins"
@@ -118,6 +123,9 @@ type (
 		People        People
 		// Inviting is whether anybody is invited, and joins, on this server.
 		Inviting bool
+		// Closed are the accounts that cannot work for want of a plan. Nobody
+		// joins one: whoever was in before a plan is bought has no seat of it.
+		Closed func(ctx context.Context) ([]int64, error)
 		// Origin is the web app's address, which the links are at.
 		Origin string
 		// Mail is addon.Host's.
@@ -467,8 +475,9 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 }
 
 // join puts member in the place of the invitation, and reports whether it did:
-// not when that was taken back meanwhile, or its organization is gone.
-func join(ctx context.Context, r repository.Repository, invitationID int64, member model.Member) (joined bool, err error) {
+// not when that was taken back meanwhile, or its organization is gone. Without a
+// seat for them in the plan of accountID it is ErrFull, and nothing changes.
+func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
 		there, err := tx.HoldOrganization(ctx, member.OrganizationID)
 		if err != nil {
@@ -480,6 +489,12 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		}
 		if joined, err = tx.CreateMember(ctx, member); err != nil {
 			return err
+		}
+		// Who was in already takes no seat more.
+		if joined {
+			if err := hasSeat(ctx, tx, accountID, member.OrganizationID); err != nil {
+				return err
+			}
 		}
 		// A guest has answered then, and needs none of their own.
 		if err := tx.SaveDecided(ctx, member.UserID); err != nil {
@@ -493,6 +508,27 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		return err
 	})
 	return joined && err == nil, err
+}
+
+// hasSeat is whether everybody who is in has a seat, asked once one more is.
+// Invitations are not counted: the first of them to say yes has the seat.
+func hasSeat(ctx context.Context, tx repository.Repository, accountID, organizationID int64) error {
+	changes, err := tx.SeatsChange(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if changes {
+		return ErrSeatsChange
+	}
+	seats, err := tx.CountSeats(ctx, accountID)
+	if err != nil || seats == 0 {
+		return err
+	}
+	in, err := tx.CountIn(ctx, organizationID)
+	if err == nil && in > seats {
+		err = ErrFull
+	}
+	return err
 }
 
 func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, error) {

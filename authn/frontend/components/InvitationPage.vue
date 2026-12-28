@@ -98,7 +98,7 @@ import {
   fetchMyInvitations, fetchSignInConfig, openInvitation, previewInvitation,
 } from '../api'
 import { useSignOut } from '../signOut'
-import { dayOf, sentence } from '../words'
+import { dayOf, NO_SEAT, sentence } from '../words'
 import InvitationSummary from './InvitationSummary.vue'
 
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
@@ -177,6 +177,8 @@ async function load() {
       const found = await read(() => openInvitation(token))
       invitation.value = found.invitation
       view.value = found.emailMatches ? 'answer' : 'mismatch'
+      // They said yes on the way here, by signing in.
+      if (found.emailMatches && query.has('full')) problem.value = NO_SEAT
     } else if (token) {
       const [shown, signIns] = await Promise.all([read(() => previewInvitation(token)), read(() => fetchSignInConfig())])
       invitation.value = shown

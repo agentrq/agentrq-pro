@@ -73,6 +73,8 @@ type SignedIn struct {
 	// Joined is the account of the organization the person said yes to; 0
 	// when they are not in it, as with another address than the invited one.
 	Joined int64
+	// Full is that they said yes, and the organization has no seat for them.
+	Full bool
 	// Asks is whether they are to be asked about an invitation that they have
 	// not answered.
 	Asks bool

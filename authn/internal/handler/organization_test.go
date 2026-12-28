@@ -256,6 +256,8 @@ func TestMembersRoutes(t *testing.T) {
 	for err, want := range map[error]string{
 		controller.ErrNotAdmin:       `403 {"error":{"message":"only an admin of the organization can do this","code":403,"reason":"notAdmin"}}`,
 		controller.ErrInvitingOff:    `403 {"error":{"message":"inviting people is off on this server","code":403,"reason":"invitingOff"}}`,
+		controller.ErrFull:           `409 {"error":{"message":"the organization has no free seat: ask the person who invited you to add one. Your invitation stays open","code":409,"reason":"noFreeSeat"}}`,
+		controller.ErrSeatsChange:    `409 {"error":{"message":"the seats of the organization are being changed: try again in a few minutes","code":409,"reason":"seatsChanging"}}`,
 		controller.ErrNoSeat:         `403 {"error":{"message":"every seat of the organization is taken or invited","code":403,"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"}}`,
 		controller.ErrTooManyOpen:    `429 {"error":{"message":"too many invitations are open: take some back, or wait until somebody joins","code":429,"reason":"tooManyInvitations"}}`,
 		controller.ErrTooManySends:   `429 {"error":{"message":"the organization has sent as many invitations as it may in a day","code":429,"reason":"tooManyInvitations"}}`,

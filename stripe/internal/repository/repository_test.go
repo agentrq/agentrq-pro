@@ -254,6 +254,12 @@ func TestReadings(t *testing.T) {
 		if got, err := r.HoldChange(ctx, 1, at, until); err != nil || !got {
 			t.Errorf("held for ever: %v", err)
 		}
+		// Whoever is joining is waited for, and so is the change by who joins.
+		must(t, db.Migrator().RenameTable("addon_authn_organizations", "away"))
+		if got, err := r.HoldChange(ctx, 1, until, until.Add(time.Minute)); err == nil || got {
+			t.Errorf("held without the organization: %v", got)
+		}
+		must(t, db.Migrator().RenameTable("away", "addon_authn_organizations"))
 		if got, err := r.HoldChange(ctx, 99, at, until); err != nil || got {
 			t.Errorf("one that is not there: %v, %v", got, err)
 		}

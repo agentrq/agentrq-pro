@@ -203,9 +203,15 @@
   would pay for 5 without a word. Only a change that names no seats takes
   everybody there is.
 - **Seats are not given back while open invitations hold them** (`heldError`):
-  accepting one looks at no seats, so more would be in than are paid for. More
+  who was invited could not join any more. More
   seats can still be bought while there are fewer than people and invitations.
   Not while `authn.invitePeople` is off: nobody can take one back then.
+- **A change holds the organization as it begins** (`HoldChange`), and nobody
+  joins until it is through (`limit.Plan.SeatsChange`): whoever joins at that
+  moment is counted by it, or waits. Else they could take a seat that goes.
+- **People can still join while a first order is on Stripe's page**, where
+  nothing closed the organization, as on Free: they are more than the seats
+  then, which both tabs say, and nobody else joins.
 - **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.

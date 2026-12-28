@@ -52,6 +52,11 @@
 
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
 
+        <div v-if="queue && !confirming" role="status" data-test="billing-waiting" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ plural(queue, 'invited person is', 'invited people are') }} waiting for a seat, and can’t join until there is one.</p>
+          <button v-if="canChange" type="button" data-test="billing-add-seats" :class="SECONDARY_BUTTON" class="shrink-0" @click="toSeats">Add seats</button>
+        </div>
+
         <div v-if="billing.next && !billing.unknownPrice" data-test="billing-next" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next, billing.seats) }}</p>
           <button v-if="billing.next.plan" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
@@ -77,7 +82,7 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :refunds="billing.refunds" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :refunds="billing.refunds" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
       </PlanOffers>
@@ -95,7 +100,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingForSeats, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
@@ -131,6 +136,7 @@ const confirming = ref(false)
 const change = ref(null)
 
 const head = computed(() => headline(billing.value))
+const queue = computed(() => waitingForSeats(billing.value))
 const needs = computed(() => notice(billing.value))
 // What is paid at the end of the trial, unless something else needs doing.
 const tells = computed(() => (confirming.value || needs.value ? '' : trialSays(billing.value, payment.value)))
@@ -323,6 +329,14 @@ const undo = () => act(async () => {
 function take(offer, period, seats) {
   if (!canChange.value) return leave(() => openCheckout(orderOf(billing.value, offer, period, seats)))
   change.value = { title: offer.id === billing.value.plan.id ? `Pay for ${offer.name} ${by(period)}?` : `Change to ${offer.name}?`, to: changeTo(billing.value, offer, period) }
+}
+
+// To the field on this page where seats are added.
+function toSeats() {
+  const field = document.getElementById('billing-seats')
+  field.scrollIntoView({ block: 'center' })
+  field.focus({ preventScroll: true })
+  field.select()
 }
 
 const ask = (title, amounts) => { change.value = { title, to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: billing.value.extraAgents, ...amounts } } }
