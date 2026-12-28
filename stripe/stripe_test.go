@@ -416,7 +416,14 @@ func TestBuildRefuses(t *testing.T) {
 		t.Errorf("a block that cannot be read: %v", err)
 	}
 	t.Setenv(keyEnv, live)
-	if parts, err := build(addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`}}); err != nil || parts.Start == nil || parts.Stop == nil {
+	h := addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`}}
+	down := errors.New("down")
+	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, down }
+	if _, err := build(h); !errors.Is(err, down) {
+		t.Errorf("root's id cannot be followed: %v", err)
+	}
+	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil }
+	if parts, err := build(h); err != nil || parts.Start == nil || parts.Stop == nil {
 		t.Errorf("a live key that is allowed: %v", err)
 	}
 }

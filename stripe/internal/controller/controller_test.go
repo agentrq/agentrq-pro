@@ -80,6 +80,41 @@ func (b *broken) fail(call string) error {
 	return down
 }
 
+func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
+	if err := b.fail("CreateRecord"); err != nil {
+		return err
+	}
+	return b.Repository.CreateRecord(ctx, rec)
+}
+
+func (b *broken) DeleteRecords(ctx context.Context, before time.Time) (int64, error) {
+	if err := b.fail("DeleteRecords"); err != nil {
+		return 0, err
+	}
+	return b.Repository.DeleteRecords(ctx, before)
+}
+
+func (b *broken) CreateTrial(ctx context.Context, row model.Trial) error {
+	if err := b.fail("CreateTrial"); err != nil {
+		return err
+	}
+	return b.Repository.CreateTrial(ctx, row)
+}
+
+func (b *broken) HasTrial(ctx context.Context, userID int64) (bool, error) {
+	if err := b.fail("HasTrial"); err != nil {
+		return false, err
+	}
+	return b.Repository.HasTrial(ctx, userID)
+}
+
+func (b *broken) ForgetPerson(ctx context.Context, userID int64) error {
+	if err := b.fail("ForgetPerson"); err != nil {
+		return err
+	}
+	return b.Repository.ForgetPerson(ctx, userID)
+}
+
 func (b *broken) LastPlanID(ctx context.Context) (int16, error) {
 	if err := b.fail("LastPlanID"); err != nil {
 		return 0, err
@@ -349,7 +384,7 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)

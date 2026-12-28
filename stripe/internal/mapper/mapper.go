@@ -70,7 +70,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
-		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID,
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, CheckoutUserID: m.CheckoutUserID,
 		Canceled:     entity.Canceled{EndedAt: timeToEntity(m.CanceledEndedAt), Told: canceledToEntity[m.CanceledTold], DeletesAt: timeToEntity(m.CanceledDeletesAt), WouldDeleteAt: timeToEntity(m.CanceledWouldDeleteAt), ConfirmedAt: timeToEntity(m.CanceledConfirmedAt), WouldWarn: m.CanceledWouldWarn},
 		PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings, Reopened: m.Reopened,
 	}
@@ -89,8 +89,27 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 		PlanID: s.PlanID, PlanSince: timeToModel(s.PlanSince), PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
 		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
 		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
-		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings, Reopened: s.Reopened,
+		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, CheckoutUserID: s.CheckoutUserID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings, Reopened: s.Reopened,
 	}
+}
+
+// RecordToModel is what stays of s, whose last plan p was paid by period, once
+// nothing of it runs at the time at.
+func RecordToModel(s entity.Subscription, p entity.Plan, period entity.Period, at time.Time) model.Record {
+	ended := s.EndedAt
+	if ended.IsZero() {
+		ended = at
+	}
+	// In UTC, as SQLite compares times by their text.
+	return model.Record{
+		OrganizationID: s.OrganizationID, CreatedAt: at.UTC(), StripeAccount: s.StripeAccount, CustomerID: s.CustomerID, SubscriptionID: s.SubscriptionID,
+		PlanID: s.PlanID, PlanName: p.Name, PriceID: s.PriceID, Period: periods[period], PlanSince: timeToModel(s.PlanSince), EndedAt: ended.UTC(), TrialUsed: s.TrialUsed,
+	}
+}
+
+// TrialToModel is the trial that userID had, as of the time at.
+func TrialToModel(userID int64, at time.Time) model.Trial {
+	return model.Trial{UserID: userID, CreatedAt: at}
 }
 
 // WebhookToEntity is a request to the webhook's address.

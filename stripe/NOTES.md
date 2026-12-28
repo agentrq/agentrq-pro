@@ -82,6 +82,14 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
+- **What stays of an organization that is gone is its record, and it names no
+  person** (`Record`, `forget`). It is written with the row's end, in one
+  transaction: after it nobody could tell what was bought. Stripe's customer is
+  never deleted.
+- **A trial is one for a person too** (`Trial`): a new organization would get
+  another. It is of who made the page that was paid, so that name stands in the
+  row until then, and `ForgetPerson` takes both with the account. It adds to
+  `readings`, or a reading that is under way would bring the person back.
 - **The row of an organization that is gone stays while it has a customer**, also
   one that bought nothing: a page of Stripe's may still be open. `endGone` ends
   the open pages first and the subscriptions after, and deletes the row only

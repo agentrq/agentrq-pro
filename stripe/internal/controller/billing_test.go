@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
@@ -496,7 +498,7 @@ func TestOneThatEndedAtAnotherPrice(t *testing.T) {
 }
 
 func TestCheckoutBreaksOff(t *testing.T) {
-	for _, fails := range []string{"IsAdmin", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading"} {
+	for _, fails := range []string{"IsAdmin", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading", "HasTrial"} {
 		w := selling(t)
 		w.repo.fails = fails
 		if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" {
@@ -531,7 +533,7 @@ func TestCheckoutBreaksOff(t *testing.T) {
 	if _, err := w.Portal(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the portal: %v", err)
 	}
-	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople"} {
+	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople", "HasTrial"} {
 		w.repo.fails = fails
 		if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 			t.Errorf("read without %s: %v", fails, err)
@@ -573,7 +575,7 @@ func TestTwoCustomers(t *testing.T) {
 // delete deletes Ada's account, with her organization.
 func (w *world) delete(t *testing.T) {
 	t.Helper()
-	must(t, w.db.Exec("DELETE FROM addon_authn_organizations WHERE id = 1").Error, w.db.Exec("DELETE FROM addon_authn_members").Error, AccountDeleted(ctx, w.repo))
+	must(t, w.db.Exec("DELETE FROM addon_authn_organizations WHERE id = 1").Error, w.db.Exec("DELETE FROM addon_authn_members").Error, AccountDeleted(ctx, w.repo, ada.UserID))
 }
 
 func TestAfterADeletedAccount(t *testing.T) {
@@ -610,6 +612,182 @@ func TestAfterADeletedAccount(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), `"action":"`+string(AuditEnd)+`"`) {
 		t.Error("no audit line of it")
+	}
+}
+
+func (w *world) records(t *testing.T) (records []model.Record, trials []int64) {
+	t.Helper()
+	must(t, w.db.Find(&records).Error, w.db.Model(&model.Trial{}).Order("user_id").Pluck("user_id", &trials).Error)
+	return records, trials
+}
+
+// What tax law asks for stays of an organization that is gone, and nothing of
+// its people.
+func TestRecordsStay(t *testing.T) {
+	w := selling(t)
+	paid := w.pay(t, w.buy(t, monthly))
+	if records, trials := w.records(t); len(records) != 0 || !slices.Equal(trials, []int64{ada.UserID}) {
+		t.Errorf("while it runs: %+v, trials of %v", records, trials)
+	}
+	w.delete(t)
+	// Not all of it is written: it is tried again, with nothing lost.
+	for _, fails := range []string{"ListPrices", "GetByOrganization", "GetPlan", "CreateRecord"} {
+		w.repo.fails = fails
+		if err := w.endGone(ctx); !errors.Is(err, down) || len(w.rows(t)) != 1 {
+			t.Errorf("without %s: %v, %v", fails, err, w.rows(t))
+		}
+	}
+	w.repo.fails = ""
+	must(t, w.endGone(ctx))
+	records, trials := w.records(t)
+	if len(records) != 1 || len(trials) != 0 || len(w.rows(t)) != 0 {
+		t.Fatalf("left: %+v, trials of %v, %v", records, trials, w.rows(t))
+	}
+	r := records[0]
+	if r.OrganizationID != 1 || r.CustomerID != paid.CustomerID || r.SubscriptionID != paid.SubscriptionID || r.StripeAccount != paid.StripeAccount || r.PlanID != entity.PlanPro ||
+		r.PlanName != "Pro" || r.PriceID != paid.PriceID || r.Period != model.PeriodMonth || r.PlanSince == nil || r.EndedAt.IsZero() || !r.TrialUsed || !r.CreatedAt.Equal(now) {
+		t.Errorf("the record: %+v", r)
+	}
+	// One whose end Stripe does not date is over all the same.
+	w = selling(t)
+	w.customer(t, 5, "cus_5", model.StatusActive)
+	s, err := w.repo.GetByOrganization(ctx, 5)
+	must(t, err, w.forget(ctx, mapper.SubscriptionToEntity(s), []entity.Bought{{ID: "sub_1", Status: entity.StatusEnded, Over: true}}))
+	if records, _ := w.records(t); len(records) != 1 || !records[0].EndedAt.Equal(now) {
+		t.Errorf("with no date: %+v", records)
+	}
+	// Another server was first.
+	must(t, w.forget(ctx, paid.Subscription, nil))
+	if records, _ := w.records(t); len(records) != 1 {
+		t.Errorf("written twice: %+v", records)
+	}
+	// Who never was a customer leaves nothing.
+	w = selling(t)
+	w.delete(t)
+	must(t, w.endGone(ctx))
+	if records, _ := w.records(t); len(records) != 0 || len(w.rows(t)) != 0 {
+		t.Errorf("of no customer: %+v", records)
+	}
+}
+
+func TestRecordsEnd(t *testing.T) {
+	log := logged(t)
+	w := start(t)
+	ended := time.Date(2020, 5, 9, 12, 0, 0, 0, time.UTC)
+	must(t, w.db.Create(&[]model.Record{{OrganizationID: 1, CreatedAt: now, EndedAt: ended}, {OrganizationID: 2, CreatedAt: now, EndedAt: ended.Add(time.Hour)}}).Error)
+	over := ended.AddDate(recordYears, 0, 0)
+	for _, at := range []struct {
+		now  time.Time
+		left int
+	}{{over, 2}, {over.Add(time.Second), 1}, {over.Add(time.Second), 1}} {
+		w.Now = func() time.Time { return at.now }
+		w.dropRecords(ctx)
+		if records, _ := w.records(t); len(records) != at.left || records[len(records)-1].OrganizationID != 2 {
+			t.Errorf("at %v: %+v", at.now, records)
+		}
+	}
+	if n := strings.Count(log.String(), "are over"); n != 1 {
+		t.Errorf("said %d times: %s", n, log)
+	}
+	w.repo.fails = "DeleteRecords"
+	if w.dropRecords(ctx); !strings.Contains(log.String(), "could not be deleted") {
+		t.Errorf("no database: %s", log)
+	}
+}
+
+// One trial is for a person, also where they come with a new organization.
+func TestOneTrialForAPerson(t *testing.T) {
+	again := func(t *testing.T, w *world) entity.Buyer {
+		t.Helper()
+		w.organizations(t, 2)
+		w.member(t, 2, ada.UserID, 1)
+		must(t, OrganizationMade(ctx, w.repo, 2, now))
+		return entity.Buyer{OrganizationID: 2, UserID: ada.UserID, Email: ada.Email}
+	}
+	refused := func(t *testing.T, w *world, who entity.Buyer) {
+		t.Helper()
+		if b, err := w.Billing(ctx, who); err != nil || !b.TrialUsed {
+			t.Errorf("a second trial is offered: %+v, %v", b, err)
+		}
+		if _, err := w.Checkout(ctx, who, monthly); !errors.Is(err, entity.ErrAmount) {
+			t.Errorf("a second trial: %v", err)
+		}
+		order := monthly
+		order.TrialDays = 0
+		if url, err := w.Checkout(ctx, who, order); err != nil || url == "" {
+			t.Errorf("without one: %q, %v", url, err)
+		}
+		var row model.Subscription
+		if must(t, w.db.Take(&row, who.OrganizationID).Error); row.CheckoutUserID != 0 {
+			t.Errorf("a page with no trial is kept as %d's", row.CheckoutUserID)
+		}
+	}
+	w := selling(t)
+	w.pay(t, w.buy(t, monthly))
+	var row model.Subscription
+	if must(t, w.db.Take(&row, 1).Error); row.CheckoutUserID != 0 {
+		t.Errorf("%d is still named once the trial began", row.CheckoutUserID)
+	}
+	refused(t, w, again(t, w))
+
+	// The organization alone is deleted, before anybody read that it was paid.
+	w = selling(t)
+	if c := w.buy(t, monthly); !w.stripe.Pay(c.ID) {
+		t.Fatal("not paid")
+	}
+	must(t, w.db.Exec("DELETE FROM addon_authn_organizations WHERE id = 1").Error, w.db.Exec("DELETE FROM addon_authn_members").Error)
+	w.repo.fails = "CreateTrial"
+	if err := w.endGone(ctx); !errors.Is(err, down) || len(w.rows(t)) != 1 {
+		t.Errorf("not written: %v, %v", err, w.rows(t))
+	}
+	w.repo.fails = ""
+	must(t, w.endGone(ctx))
+	if records, trials := w.records(t); len(records) != 1 || !records[0].TrialUsed || records[0].PlanID != entity.PlanPro || !slices.Equal(trials, []int64{ada.UserID}) {
+		t.Errorf("left: %+v, trials of %v", records, trials)
+	}
+	refused(t, w, again(t, w))
+
+	// It is not written without who had it, nor over a later reading.
+	w = selling(t)
+	if c := w.buy(t, monthly); !w.stripe.Pay(c.ID) {
+		t.Fatal("not paid")
+	}
+	w.repo.fails = "CreateTrial"
+	if _, err := w.RefreshBilling(ctx, ada); !errors.Is(err, down) {
+		t.Errorf("not written: %v", err)
+	}
+	w.repo.fails, w.repo.overtaken = "", 1
+	if b, err := w.RefreshBilling(ctx, ada); err != nil || !b.TrialUsed {
+		t.Errorf("read again: %+v, %v", b, err)
+	}
+	if _, trials := w.records(t); !slices.Equal(trials, []int64{ada.UserID}) {
+		t.Errorf("trials of %v", trials)
+	}
+
+	// Whoever only looked at the page had none.
+	w = selling(t)
+	w.buy(t, monthly)
+	if _, trials := w.records(t); len(trials) != 0 {
+		t.Errorf("trials of %v", trials)
+	}
+	who := again(t, w)
+	if b, err := w.Billing(ctx, who); err != nil || b.TrialUsed {
+		t.Errorf("no trial is offered: %+v, %v", b, err)
+	}
+	// It is of who made the page that was paid, not of who made the next one.
+	w = selling(t)
+	w.member(t, 1, 8, 1)
+	order := w.shown(t, monthly)
+	url, err := w.Checkout(ctx, ada, order)
+	must(t, err)
+	if url == "" || !w.stripe.Pay(w.stripe.Checkouts()[0].ID) {
+		t.Fatal("not paid")
+	}
+	if _, err := w.Checkout(ctx, entity.Buyer{OrganizationID: 1, UserID: 8}, order); !errors.Is(err, entity.ErrHasPlan) {
+		t.Errorf("a second page: %v", err)
+	}
+	if _, trials := w.records(t); !slices.Equal(trials, []int64{ada.UserID}) {
+		t.Errorf("trials of %v", trials)
 	}
 }
 

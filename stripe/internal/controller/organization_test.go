@@ -106,13 +106,15 @@ func TestAccountDeleted(t *testing.T) {
 	must(t, w.db.Create(&[]model.Subscription{{OrganizationID: 1, Status: model.StatusFree}, {OrganizationID: 2, Status: model.StatusFree}}).Error)
 	w.customer(t, 3, "cus_3", model.StatusActive)
 	w.customer(t, 4, "cus_4", model.StatusEnded)
-	w.repo.fails = "ListWithoutOrganization"
-	if err := AccountDeleted(ctx, w.repo); !errors.Is(err, down) {
-		t.Errorf("no database: %v", err)
+	for _, fails := range []string{"ForgetPerson", "ListWithoutOrganization"} {
+		w.repo.fails = fails
+		if err := AccountDeleted(ctx, w.repo, 7); !errors.Is(err, down) {
+			t.Errorf("without %s: %v", fails, err)
+		}
 	}
 	w.repo.fails = ""
 	for range 2 {
-		must(t, AccountDeleted(ctx, w.repo))
+		must(t, AccountDeleted(ctx, w.repo, 7))
 	}
 	rows := w.rows(t)
 	if len(rows) != 3 || rows[2] != [2]int16{} || rows[3] == [2]int16{} || rows[4] == [2]int16{} {

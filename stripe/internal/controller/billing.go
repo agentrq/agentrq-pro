@@ -73,6 +73,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (
 	}
 	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
+	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
+		return entity.Billing{}, err
+	}
 	if !c.Deletes {
 		// They are about to be told that it stays.
 		out.Canceled.DeletesAt = time.Time{}
@@ -141,6 +144,15 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 	return out, err
 }
 
+// hadTrial is whether there is no trial for s any more: it had its own, or who
+// asks had theirs in another organization, which may be gone.
+func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Subscription) (bool, error) {
+	if s.TrialUsed {
+		return true, nil
+	}
+	return c.Repository.HasTrial(ctx, who.UserID)
+}
+
 // people are how many an organization pays for at least.
 func (c *controller) people(ctx context.Context, organizationID int64) (int64, error) {
 	n, err := c.Repository.CountPeople(ctx, organizationID)
@@ -167,6 +179,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	people, err := c.people(ctx, who.OrganizationID)
 	if err != nil {
+		return "", err
+	}
+	if s.TrialUsed, err = c.hadTrial(ctx, who, s); err != nil {
 		return "", err
 	}
 	trial := s.Trial(p)
@@ -203,7 +218,11 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	s, err = c.canSubscribe(ctx, who.OrganizationID, checkout{p.ID, until})
+	made := checkout{planID: p.ID, until: until}
+	if trial > 0 {
+		made.userID = who.UserID
+	}
+	s, err = c.canSubscribe(ctx, who.OrganizationID, made)
 	if err != nil {
 		return "", err
 	}
@@ -413,15 +432,16 @@ func (c *controller) endGone(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// end ends all that s's customer has in Stripe. The pages that can still be
-// paid go first, so that nothing comes after what is ended.
+// end ends all that s's customer has in Stripe, and then forgets the
+// organization but for its record. The pages that can still be paid go first,
+// so that nothing comes after what is ended.
 func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 	if s.CustomerID == "" {
 		return c.Repository.Delete(ctx, []int64{s.OrganizationID})
 	}
 	err := c.Service.EndCheckouts(ctx, s.CustomerID, "")
 	if errors.Is(err, service.ErrGone) {
-		return c.Repository.Delete(ctx, []int64{s.OrganizationID})
+		return c.forget(ctx, s, nil)
 	}
 	if err != nil {
 		return err
@@ -431,8 +451,8 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 		if err != nil {
 			return err
 		}
-		left := 0
-		for _, b := range mapper.BoughtToEntity(subs) {
+		left, bought := 0, mapper.BoughtToEntity(subs)
+		for _, b := range bought {
 			if b.Over {
 				continue
 			}
@@ -454,8 +474,46 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 			audit.SuccessFromContext(ctx, AuditEnd).Int64("organization_id", s.OrganizationID).Msg("a deleted account's subscription was cancelled")
 		}
 		if left == 0 {
-			return c.Repository.Delete(ctx, []int64{s.OrganizationID})
+			return c.forget(ctx, s, bought)
 		}
 	}
 	return fmt.Errorf("%w: a subscription that goes on after it was cancelled", entity.ErrNoAnswer)
+}
+
+// forget deletes the row of s, whose customer bought all of bought, which is
+// over, and leaves its record.
+func (c *controller) forget(ctx context.Context, s entity.Subscription, bought []entity.Bought) error {
+	now := c.Now()
+	rows, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), s.PriceID))
+	if err != nil {
+		return err
+	}
+	prices := mapper.PricesToEntity(rows)
+	is, _, err := apply(s, bought, prices, now)
+	if err != nil {
+		is = s // it is over all the same
+	}
+	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		// Who made the checkout may have been forgotten since.
+		row, err := r.GetByOrganization(ctx, s.OrganizationID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil // another server was first
+		}
+		if err != nil {
+			return err
+		}
+		plan, err := r.GetPlan(ctx, is.PlanID)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
+		if err := r.CreateRecord(ctx, mapper.RecordToModel(is, mapper.PlanToEntity(plan), prices[is.PriceID].Period, now)); err != nil {
+			return err
+		}
+		if id := began(mapper.SubscriptionToEntity(row), is); id != 0 {
+			if err := r.CreateTrial(ctx, mapper.TrialToModel(id, now)); err != nil {
+				return err
+			}
+		}
+		return r.Delete(ctx, []int64{s.OrganizationID})
+	})
 }
