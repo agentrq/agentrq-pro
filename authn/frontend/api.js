@@ -49,8 +49,8 @@ export function setMemberRole(userId, role) {
 }
 
 /** By oneself, that is leaving. */
-export function removeMember(userId) {
-  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE' })
+export function removeMember(userId, askMachineIds = []) {
+  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE', body: askMachineIds.length ? { askMachineIds } : undefined })
 }
 
 /** The accounts the person can work on: `[{ accountId, name, role }]`. */

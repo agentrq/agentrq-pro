@@ -405,11 +405,81 @@ describe('removing and leaving', () => {
     expect(state.calls).not.toContain('GET /machines')
   })
 
+  // Which of their machines are renewed by themselves, and which wait.
+  const machine = (id, name, more = {}) => ({ id, name, online: true, ...more })
+  const MACHINES = [
+    machine('m1', 'build-server'),
+    machine('m2', '', { hostname: 'fay-laptop' }),
+    machine('m3', 'old-mac', { online: false, willNeedConfirmation: true }),
+  ]
+  // As read, however it is wrapped.
+  const said = (el) => el.textContent.replace(/\s+/g, ' ')
+  const choices = () => [...dialog().querySelectorAll('input[type="checkbox"]')]
+  const removed = (state) => state.calls.find((c) => c.startsWith('DELETE /organization/members/'))
+
+  it('names the machines that renew themselves, each to be asked about, and those that wait', async () => {
+    const state = await open({ machines: MACHINES })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('These machines get a new login by themselves. If one of them is really switched off right now, tick Ask first.')
+    expect(choices().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['Ask first: build-server', false], ['Ask first: fay-laptop', false]])
+    expect(said(dialog())).toContain('old-mac gets its own when you confirm it on its page under Machines.')
+    await click(dialogButton('Remove'))
+    // Said to wait, so named too: one that connects meanwhile would renew itself.
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m3"]}`)
+  })
+
+  it('sends the machines ticked, and starts with none ticked each time', async () => {
+    const state = await open({ machines: MACHINES })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    await click(choices()[1])
+    await click(dialogButton('Cancel'))
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(choices().map((box) => box.checked)).toEqual([false, false])
+    await click(choices()[0])
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m1","m3"]}`)
+  })
+
+  it('names who confirms to an admin who is not the founder, and counts what does not fit', async () => {
+    const waiting = ['a', 'b', 'c', 'd', 'e'].map((n) => machine(n, n, { online: false, willNeedConfirmation: true }))
+    await open({ as: BOB, machines: waiting })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('a, b, c and 2 more get a new login when Fay confirms them on their page under Machines.')
+    expect(choices()).toEqual([])
+    expect(said(dialog())).not.toContain('Ask first')
+  })
+
+  it('names two that wait, and who confirms them for an admin', async () => {
+    await open({ as: BOB, machines: [machine('m1', 'build-server'), machine('m2', 'ci-box'), machine('x', 'x', { willNeedConfirmation: true }), machine('y', 'y', { willNeedConfirmation: true })] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('x and y get theirs when Fay confirms them on their page under Machines.')
+  })
+
+  it('speaks of one machine as one', async () => {
+    const state = await open({ machines: [machine('m1', 'build-server')] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('This machine gets a new login by itself. If it is really switched off right now, tick Ask first.')
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    // Alone, it has no other login to be compared with.
+    await open({ machines: [machine('x', 'x', { willNeedConfirmation: true })] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('x gets a new login when you confirm it on its page under Machines.')
+  })
+
   it('says it too where the machines cannot be read', async () => {
     const state = await open()
     state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(dialog().textContent).toContain(KEYS)
+    expect(dialog().textContent).toContain('Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.')
+    // None is known, so none is named.
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
   })
 
   it('leaves for one’s own account', async () => {

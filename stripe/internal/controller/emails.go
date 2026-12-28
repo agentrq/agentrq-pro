@@ -27,6 +27,22 @@ type (
 		// from EndsAt on. Foreign is that somebody set up in Stripe what comes:
 		// nobody can cancel, or take that back, on the page.
 		Waits, Changes, Foreign bool
+		// Trial is that it has not been paid for yet, and Last when it ends if
+		// nothing is paid after EndsAt; zero otherwise.
+		Trial bool
+		Last  time.Time
+		// British is that the buyer may live in the United Kingdom, and Before
+		// what they paid at PaidAt for the period that runs, with the tax; PaidAt
+		// is zero for nothing yet.
+		British bool
+		Before  int64
+		PaidAt  time.Time
+		// Until is the last day on which a payment can be taken back, and Late
+		// that they have longer, as they are told late. Support is the address
+		// to write to, "" for none, and Managed that Stripe is the seller.
+		Until         time.Time
+		Late, Managed bool
+		Support       string
 		// Origin is the server's address, and Billing the page to subscribe on.
 		Origin, Billing string
 	}
@@ -62,7 +78,11 @@ func howToCancel(l letter) string {
 	if l.Waits {
 		does = `cancel before then. Open this page, take the planned change back, and then choose "Manage subscription"`
 	}
-	return "\n\nIf you do not want that, " + orAsk(l, does)
+	law := ""
+	if l.British {
+		law = asTheLawHasIt(l)
+	}
+	return law + "\n\nIf you do not want that, " + orAsk(l, does)
 }
 
 // orAsk is does, on the Billing page, or whom to ask for what cannot be done
@@ -95,22 +115,93 @@ func renews(l letter) (string, string) {
 		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
 }
 
+// reminds is the reminder that only the law has: the one more for a year, and the
+// one of a payment by the month.
+func reminds(l letter) (string, string) {
+	if l.Trial {
+		return trialEnds(l)
+	}
+	return renews(l)
+}
+
 func cancelled(l letter) (string, string) {
 	return "Your subscription is cancelled",
 		fmt.Sprintf("The subscription of your organization \"%s\" on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, ", l.Organization, l.Origin, date(l.EndsAt)) +
 			orAsk(l, `open this page before then and choose "Manage subscription"`)
 }
 
+// linkSupport is where whoever bought from Stripe asks for their money back.
+const linkSupport = "https://support.link.com/topics/sold-through-link"
+
+// takesBack is l for a payment that can be taken back, told now. Within a day is
+// as soon as it can be done. For whoever is told later the days begin now, as the
+// law has it.
+func takesBack(l letter, now time.Time) letter {
+	at := l.EndsAt
+	if l.Late = now.Sub(at) > day; l.Late {
+		at = now
+	}
+	// Their clock is up to an hour ahead of ours.
+	l.Until = at.Add(time.Hour).AddDate(0, 0, coolingOff)
+	return l
+}
+
+func canTakeBack(l letter) (string, string) {
+	from, back := whole(l.EndsAt), "less the share for the days until you cancel"
+	late, how := "", "write to the people who run "+l.Origin
+	if l.Late {
+		late, back = " We should have told you earlier, so you have more time than the usual 14 days.", "in full, as we told you late"
+	}
+	switch {
+	case l.Support != "":
+		how = "write to " + l.Support
+	case l.Managed:
+		how = "ask Link, which takes the payment for us, and give the cooling-off period as the reason (" + linkSupport + ")"
+	}
+	return "You can cancel and get money back until " + whole(l.Until),
+		fmt.Sprintf(`The subscription of your organization "%s" on %s goes on. On %s a payment for it was due.
+
+If you live in the United Kingdom and bought it as a private person, you have the right to cancel it from %s until the end of %s. You need no reason, and no fee is charged.%s
+
+To cancel, %s before then, and say that you cancel the subscription of this organization. "Manage subscription" on the Billing page is something else: it only stops the next payment, and pays nothing back.
+
+You get back what you paid on %s and since, %s. It is paid back within 14 days, the way you paid. The subscription ends at once, and your organization can't be used until it has a plan again:
+%s
+`, l.Organization, l.Origin, from, from, whole(l.Until), late, how, from, back, l.Billing)
+}
+
+// asTheLawHasIt is what a reminder says to whoever lives in the United Kingdom,
+// all in one place.
+func asTheLawHasIt(l letter) string {
+	total := usd(l.Amount.Total)
+	out := fmt.Sprintf("\n\nWhat you pay if you do not cancel before then:\n- %s on %s, tax included\n", total, date(l.EndsAt))
+	switch more := l.Amount.Total - l.Before; {
+	case l.PaidAt.IsZero():
+	case more > 0:
+		out += fmt.Sprintf("- that is %s more than your payment on %s, which was %s\n", usd(more), whole(l.PaidAt), usd(l.Before))
+	default:
+		out += fmt.Sprintf("- your payment on %s was %s\n", whole(l.PaidAt), usd(l.Before))
+	}
+	switch {
+	case !l.Last.IsZero():
+		out += fmt.Sprintf("- nothing is due after that, as the subscription ends on %s\n", date(l.Last))
+	case !l.Amount.Until.IsZero():
+		out += fmt.Sprintf("- the payment after it is due on %s, and you can cancel before that one too\n", date(l.Amount.Until))
+	}
+	return out + "- so the least that you pay in total from now on is " + total + ", and nothing if you cancel in time"
+}
+
 var periodNames = map[entity.Period]string{entity.PeriodMonth: "month", entity.PeriodYear: "year"}
 
 // dollars is an amount as the Billing page has it.
 func dollars(a entity.Amount) string {
-	tax := ""
 	if a.Taxed {
-		tax = " + tax"
+		return usd(a.Cents) + " + tax"
 	}
-	return fmt.Sprintf("$%d.%02d%s", a.Cents/100, a.Cents%100, tax)
+	return usd(a.Cents)
 }
+
+func usd(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
 
 func staysFree(l letter) (string, string) {
 	return "Your Free plan goes on",

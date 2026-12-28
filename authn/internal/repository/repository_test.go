@@ -427,6 +427,11 @@ func TestEndAgentTokens(t *testing.T) {
 		if err := leave(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []int64{7, 1, 0, 7, 1, 0}) {
 			t.Errorf("done: %v, %d there, seen %v", err, there(s.db), seen)
 		}
+		// The machines named are passed on.
+		s.must(s.EndAgentTokens(ctx, 7, 5, 6))
+		if seen[len(seen)-1] != 2 {
+			t.Errorf("seen %v", seen)
+		}
 	})
 }
 

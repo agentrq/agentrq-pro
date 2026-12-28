@@ -6,6 +6,7 @@ package entity
 
 import (
 	"errors"
+	"net/mail"
 	"net/url"
 	"strings"
 	"time"
@@ -64,10 +65,24 @@ type Order struct {
 	// that tax comes on top.
 	PlanName string
 	AddsTax  bool
-	// Terms are those they accepted, none if none were shown, and AgreesToRenew
-	// whether they agreed that it renews by itself.
+	// Terms are those they accepted, none if none were shown, Refunds what they
+	// were told with them of getting money back, and AgreesToRenew whether they
+	// agreed that it renews by itself.
 	Terms         Terms
+	Refunds       string
 	AgreesToRenew bool
+}
+
+// Refunds is what whoever accepts terms is told of getting money back. It is
+// kept with what they agreed to, so other words need nothing else changed.
+const Refunds = "Payments are not refunded, except where the law gives you that right."
+
+// ToldWith is what is said with t of getting money back: nothing without terms.
+func ToldWith(t Terms) string {
+	if t == (Terms{}) {
+		return ""
+	}
+	return Refunds
 }
 
 // Terms are what whoever subscribes has to accept: where they are, and which
@@ -81,6 +96,17 @@ func (t Terms) Check() error {
 	}
 	if u, err := url.Parse(t.URL); err != nil || u.Scheme != "https" || u.Host == "" || t.Version == "" || len(t.Version) > 64 || len(t.URL) > 255 {
 		return errors.New("stripe: termsUrl has to be an https address and termsVersion name which terms are there, in at most 64 characters; leave both empty for none")
+	}
+	return nil
+}
+
+// CheckSupport is why address is none that customers can write to; "" is none.
+func CheckSupport(address string) error {
+	if address == "" {
+		return nil
+	}
+	if a, err := mail.ParseAddress(address); err != nil || a.Address != address {
+		return errors.New("stripe: supportEmail has to be an email address alone, such as help@example.com; leave it empty for none")
 	}
 	return nil
 }
@@ -191,8 +217,11 @@ type Amount struct {
 	Cents int64
 	Taxed bool
 	// Total is what is charged, with the tax: to tell one amount from another,
-	// never to be shown.
+	// and shown only where the law asks for it.
 	Total int64
+	// Until is when the time ends that a next payment is for; zero for any
+	// other amount.
+	Until time.Time
 }
 
 // Quote is what a change costs, as Stripe reckons it.

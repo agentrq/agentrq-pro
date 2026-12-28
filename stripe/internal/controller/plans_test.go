@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -23,11 +22,36 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
+// lines are what was logged, by any goroutine: the add-on's own write while a
+// test reads.
+type lines struct {
+	mu  sync.Mutex
+	out bytes.Buffer
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.out.Write(p)
+}
+
+func (l *lines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.out.String()
+}
+
+func (l *lines) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.out.Reset()
+}
+
 // logged is what the log says from here to the end of t.
-func logged(t *testing.T) *bytes.Buffer {
+func logged(t *testing.T) *lines {
 	t.Helper()
-	out, was := &bytes.Buffer{}, zlog.Logger
-	zlog.Logger = zlog.Output(zerolog.SyncWriter(out)) // runNotices writes beside the test
+	out, was := &lines{}, zlog.Logger
+	zlog.Logger = zlog.Output(out)
 	t.Cleanup(func() { zlog.Logger = was })
 	return out
 }
