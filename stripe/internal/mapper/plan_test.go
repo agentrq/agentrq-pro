@@ -117,8 +117,8 @@ func TestProductAndPrice(t *testing.T) {
 
 func TestPlanToLimit(t *testing.T) {
 	at := time.Unix(9, 0)
-	got := PlanToLimit(big, entity.Subscription{Seats: 2, ExtraAgents: 3, PlanSince: at, UnknownPrice: true}, 4)
-	if got != (limit.Plan{ID: 5, Agents: 10, People: 4, Extra: 3, Since: at, KeepsData: true}) {
+	got := PlanToLimit(big, entity.Subscription{Seats: 2, ExtraAgents: 3, PlanSince: at, UnknownPrice: true}, 4, 3)
+	if got != (limit.Plan{ID: 5, Agents: 10, People: 4, Seats: 3, Extra: 3, Since: at, KeepsData: true}) {
 		t.Errorf("%+v", got)
 	}
 	if got := PlanToNamed(big); got != (limit.NamedPlan{ID: 5, Name: "Big", Agents: 10}) {

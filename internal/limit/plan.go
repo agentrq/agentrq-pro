@@ -25,6 +25,10 @@ type (
 		// Agents are those each of People has with it, 0 for as many as the
 		// system default says, and Extra those bought on top.
 		Agents, People, Extra int64
+		// Seats are how many people may be in the organization, 0 for as many as
+		// they want. They are fewer than People, which are paid for, once some
+		// are to go with the next payment.
+		Seats int64
 		// Since is from when on the organization has it.
 		Since time.Time
 		// KeepsData is an organization whose data is not deleted for its age,
