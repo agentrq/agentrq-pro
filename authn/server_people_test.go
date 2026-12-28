@@ -256,7 +256,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
 			// What a member's page shows: whose it is, and since when each is in.
-			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"invited":0,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"invited":1,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
 			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
 			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works"`)
 			// Ada signs in for the first time.
