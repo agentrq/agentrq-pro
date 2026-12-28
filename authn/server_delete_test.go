@@ -179,7 +179,8 @@ func (s *site) emptied(account int64) {
 	}
 }
 
-// files are the stored files, with their size.
+// files are the stored files, with their size. The server may be deleting some
+// meanwhile: what is gone by the time it is looked at is not stored.
 func files(t *testing.T, dir string) []string {
 	var out []string
 	must(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -187,10 +188,16 @@ func files(t *testing.T, dir string) []string {
 		if err == nil && d.IsDir() && d.Name() == "queues" {
 			return fs.SkipDir
 		}
+		if path != dir && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.IsDir() || strings.Contains(d.Name(), "agentrq.db") {
 			return err
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
