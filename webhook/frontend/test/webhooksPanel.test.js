@@ -241,11 +241,34 @@ describe('the Webhooks tab of somebody working in another account', () => {
     expect(q(el, 'webhooks-elsewhere-note')).toBeTruthy()
   })
 
-  it("says it of a fork too, not that the parent's settings change them", async () => {
+  it("says of a fork whose webhooks they are, not that the parent's settings change them", async () => {
     api.listWebhooks.mockResolvedValue({ webhooks: [hook()], readOnly: true })
     const { el } = await mount({ readOnly: true, parentId: 'p1', parentName: 'api' })
     expect(q(el, 'webhooks-elsewhere-note')).toBeTruthy()
-    expect(q(el, 'webhooks-fork-note')).toBeFalsy()
+    expect(text(q(el, 'webhooks-fork-note'))).toBe("These are api's webhooks, and this fork's events are sent to them too.")
+  })
+
+  it('words a webhook that is failing or turned off for somebody who can only read', async () => {
+    for (const [over, says] of [
+      [{ enabled: false, disabledReason: 'failing' }, 'emailed the account’s owner. Only somebody working in their own account can turn it back on.'],
+      [{ failingSince: '2026-12-01T10:00:00Z' }, 'the webhook is turned off and the account’s owner is emailed.'],
+    ]) {
+      api.listWebhooks.mockResolvedValue({ webhooks: [hook(over)], readOnly: true })
+      api.getWebhook.mockResolvedValue({ webhook: hook(over) })
+      const { el } = await mount({}, '/workspaces/ws1/settings?tab=addon-webhook-webhooks&webhook=h1')
+      expect(text(q(el, 'webhook-failing-banner'))).toContain(says)
+      expect(text(q(el, 'webhook-no-deliveries'))).toBe('Nothing sent in the last 3 days.')
+      apps.pop().unmount()
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('offers nothing while it does not know who is asking, the list unread', async () => {
+    api.listWebhooks.mockRejectedValue(new Error('offline'))
+    api.getWebhook.mockResolvedValue({ webhook: hook() })
+    const { el } = await mount({}, '/workspaces/ws1/settings?tab=addon-webhook-webhooks&webhook=h1')
+    expect(q(el, 'webhook-detail')).toBeFalsy()
+    expect(offered(el)).toEqual([])
   })
 
   it("says nothing of it on one's own account", async () => {

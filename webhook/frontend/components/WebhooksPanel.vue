@@ -17,7 +17,7 @@
                  @saved="saved" @cancel="closeForm" />
 
     <!-- Only once the list has said who is asking, or it would offer changes to somebody who may make none. -->
-    <WebhookDetail v-else-if="selectedId && !loading" :workspace-id="workspaceId" :webhook-id="selectedId" :read-only="locked" :elsewhere="elsewhere"
+    <WebhookDetail v-else-if="selectedId && listed" :workspace-id="workspaceId" :webhook-id="selectedId" :read-only="locked" :elsewhere="elsewhere"
                    :fresh-secret="fresh.id === selectedId ? fresh.secret : ''"
                    @back="select('')" @edit="editing = $event" @changed="replace" @deleted="removed" />
 
@@ -40,9 +40,9 @@
       </div>
 
       <!-- A fork is sent nothing of its own: its events go to its parent's. -->
-      <p v-if="readOnly && !elsewhere" data-test="webhooks-fork-note" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">
+      <p v-if="readOnly" data-test="webhooks-fork-note" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">
         These are {{ parentName }}'s webhooks, and this fork's events are sent to them too.
-        Change them in <router-link :to="`/workspaces/${parentId}/settings?tab=${SETTINGS_TAB}`" class="font-bold underline text-gray-900 dark:text-white">{{ parentName }}'s settings</router-link>.
+        <template v-if="!elsewhere">Change them in <router-link :to="`/workspaces/${parentId}/settings?tab=${SETTINGS_TAB}`" class="font-bold underline text-gray-900 dark:text-white">{{ parentName }}'s settings</router-link>.</template>
       </p>
 
       <LoadingState v-if="loading" class="py-12" label="Loading webhooks…" />
@@ -129,8 +129,10 @@ const webhooks = ref([])
 const eventTypes = ref([])
 const loading = ref(true)
 // Somebody working in another account than their own only reads its webhooks.
+// The list says who is asking: until it has been read, nothing is offered.
+const listed = ref(false)
 const elsewhere = ref(false)
-const locked = computed(() => props.readOnly || elsewhere.value)
+const locked = computed(() => props.readOnly || !listed.value || elsewhere.value)
 const creating = ref(false)
 const editing = ref(null)
 // The secret a create answered, for its page to show once.
@@ -152,6 +154,7 @@ async function load() {
     const [list, types] = await Promise.all([listWebhooks(props.workspaceId), fetchWebhookEventTypes()])
     webhooks.value = list.webhooks
     elsewhere.value = !!list.readOnly
+    listed.value = true
     eventTypes.value = types.eventTypes
   } catch (err) {
     notifyError(err.message)
