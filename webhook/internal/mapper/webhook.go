@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	view "github.com/agentrq/agentrq-pro/webhook/internal/view"
@@ -68,10 +69,23 @@ func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {
 	return &entity.WebhookRequest{URL: v.URL, Description: v.Description, Events: v.Events, Enabled: v.Enabled}
 }
 
-func fromWebhookEntityToView(e entity.Webhook) view.Webhook {
+// hostOnly is raw without what follows its host, where a receiver may have put
+// a token.
+func hostOnly(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "…"
+	}
+	return u.Scheme + "://" + u.Host + "/…"
+}
+
+func fromWebhookEntityToView(e entity.Webhook, readOnly bool) view.Webhook {
 	events := e.Events
 	if events == nil {
 		events = []string{}
+	}
+	if readOnly {
+		e.URL = hostOnly(e.URL)
 	}
 	return view.Webhook{
 		ID: monoflake.ID(e.ID).String(), WorkspaceID: monoflake.ID(e.WorkspaceID).String(),
@@ -82,18 +96,19 @@ func fromWebhookEntityToView(e entity.Webhook) view.Webhook {
 	}
 }
 
-// FromWebhookEntityToHTTPResponse answers with one webhook.
-func FromWebhookEntityToHTTPResponse(e entity.Webhook) []byte {
-	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e)})
+// FromWebhookEntityToHTTPResponse answers with one webhook. A caller who may
+// only read it is told the host alone of its URL.
+func FromWebhookEntityToHTTPResponse(e entity.Webhook, readOnly bool) []byte {
+	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e, readOnly)})
 	return b
 }
 
 // FromWebhookEntitiesToHTTPResponse answers with a workspace's webhooks, and
-// whether the caller may only read them.
+// whether the caller may only read them, and then only the hosts of their URLs.
 func FromWebhookEntitiesToHTTPResponse(es []entity.Webhook, readOnly bool) []byte {
 	out := make([]view.Webhook, len(es))
 	for i, e := range es {
-		out[i] = fromWebhookEntityToView(e)
+		out[i] = fromWebhookEntityToView(e, readOnly)
 	}
 	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: out, ReadOnly: readOnly})
 	return b

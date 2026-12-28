@@ -16,7 +16,11 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **Only somebody working in their own account changes a webhook** (the
   person is the account): an endpoint or a signing secret would stay theirs
   after they stop working in another's. Others read, and the list says
-  `readOnly`. The supervisor's tool cannot tell who asked it.
+  `readOnly`, and get only the host of a URL (`hostOnly`): the rest can be a
+  credential. The supervisor's tool answers whole URLs, and changes them, for
+  the account alone: it cannot tell who asked it, and agentrq lets nobody
+  connect it from another account. Once agentrq names a member's agent
+  (`ToolCall.MemberID`), the tool has to refuse and leave out as the routes do.
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or

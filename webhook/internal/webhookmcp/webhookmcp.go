@@ -170,7 +170,7 @@ func (t tools) get(ctx context.Context, call addon.ToolCall, p OneParams) (strin
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, false)), nil
 }
 
 func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) (string, error) {
@@ -182,7 +182,7 @@ func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) 
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, false)), nil
 }
 
 func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) (string, error) {
@@ -195,7 +195,7 @@ func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) 
 	if err != nil {
 		return "", err
 	}
-	return string(mapper.FromWebhookEntityToHTTPResponse(w)), nil
+	return string(mapper.FromWebhookEntityToHTTPResponse(w, false)), nil
 }
 
 func (t tools) delete(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {

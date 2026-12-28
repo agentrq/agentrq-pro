@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestFromWebhookEntityToHTTPResponse(t *testing.T) {
 	want := `{"webhook":{"id":"00000000001","workspaceId":"00000000002","url":"https://x.test/h","description":"d","events":["*"],"enabled":false,` +
 		`"disabledReason":"failing","failingSince":"2026-12-01T10:00:00Z","lastDeliveryAt":"2026-12-01T10:00:00Z","lastStatus":"failed",` +
 		`"createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z","secret":"whsec_x","previousSecretExpiresAt":"2026-12-01T11:00:00Z"}}`
-	if got := string(FromWebhookEntityToHTTPResponse(w)); got != want {
+	if got := string(FromWebhookEntityToHTTPResponse(w, false)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 
@@ -118,6 +119,27 @@ func TestFromErrorToHTTPResponseAnswersAThrottledCheck(t *testing.T) {
 func TestAListSomebodyMayOnlyReadSaysSo(t *testing.T) {
 	if got := string(FromWebhookEntitiesToHTTPResponse(nil, true)); got != `{"webhooks":[],"readOnly":true}` {
 		t.Errorf("list = %s", got)
+	}
+}
+
+// A URL can hold a token anywhere after its host.
+func TestWhoMayOnlyReadSeesTheHostAlone(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://hooks.example.com/services/T0/s3cret?token=s3cret": "https://hooks.example.com/…",
+		"http://10.0.0.5:8443?s3cret":                               "http://10.0.0.5:8443/…",
+		"https://hooks.example.com":                                 "https://hooks.example.com/…",
+		"https://u:s3cret@hooks.example.com/s3cret#s3cret":          "https://hooks.example.com/…",
+		"https://hooks.example.com:s3cret/":                         "…",
+	} {
+		w := entity.Webhook{ID: 3, WorkspaceID: 2, URL: url}
+		for _, got := range []string{string(FromWebhookEntityToHTTPResponse(w, true)), string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{w}, true))} {
+			if !strings.Contains(got, `"url":"`+want+`"`) || strings.Contains(got, "s3cret") {
+				t.Errorf("%s is answered as %s", url, got)
+			}
+		}
+		if got := string(FromWebhookEntityToHTTPResponse(w, false)); !strings.Contains(got, `"url":"`+url+`"`) {
+			t.Errorf("who may change it is answered %s", got)
+		}
 	}
 }
 

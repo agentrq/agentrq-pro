@@ -330,3 +330,12 @@ func TestPluginsCopyTheReference(t *testing.T) {
 		t.Errorf("%d of the %d supervisor skill copies have references/pro/webhook.md", found, len(supervisorSkills))
 	}
 }
+
+// The tool answers whole URLs and changes webhooks, as only the account's own
+// person may. When agentrq says who else's agent is asking, it has to leave out
+// and refuse as the routes do; that work replaces this test.
+func TestOnlyTheAccountItselfCanAsk(t *testing.T) {
+	if _, ok := reflect.TypeOf(addon.ToolCall{}).FieldByName("MemberID"); ok {
+		t.Error("a member's agent can call the tool: give it hosts only, and refuse its changes")
+	}
+}
