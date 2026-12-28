@@ -65,10 +65,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   `AccountDeleted`**: after the first, nothing knows the address. The second
   runs again in the days after and monthly, so it must find nothing then: no
   version moved, no activity more.
-- **A new column or detail that names a person, or a thing of theirs, goes in
-  `deleteAccountRows`**, or it outlives the account it was promised to go with.
-  The log of a team they deleted goes too: nobody can read it. A team
-  workspace, and its name in the log, is the team's.
+- **A new column or detail that names a person goes in
+  `deleteAccountRows`**, and a thing of theirs in `deleteOwnThings`, or it
+  outlives the account it was promised to go with. The log of a team they
+  deleted goes too: nobody can read it. A team workspace, and its name in the
+  log, is the team's.
 - **Its tasks and teams are locked before its first workspace goes**
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
@@ -76,6 +77,18 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   transaction too: the host leaves a deleted account out as it does one that is
   gone. The locks, how long an address was theirs, and a member's
   `<id>@deleted` address go by it.
+
+## An emptied account (`teamrepo/account.go`, `EmptyAccount`)
+
+- **Its person stays, so it stays a member**: only the teams it is alone in
+  end, as on a deletion. In any other, the invitations it sent stay, and its
+  own things go (`deleteOwnThings`, which a deletion runs too).
+- **It never runs again by itself**, as a deletion does: what is written
+  behind it is a new thing of an account that is still there.
+- **It cannot lock tasks and teams first**, as `lockDeleted` does for a
+  deletion: a deadlock with a teammate is the server's to retry.
+- **A new table of Teams, Projects or Webhooks says there what becomes of
+  it**: `internal/accountid/emptied_test.go` fails until it does.
 
 ## People (`internal/people`)
 

@@ -232,10 +232,12 @@ func (r *repository) DeleteWorkspaceWebhooks(ctx context.Context, workspaceID in
 	})
 }
 
-// DeleteAccountWebhooks removes a deleted account's webhooks, with their
-// logs, in tx. Nothing waits for their workspace.deleted event: the person's
-// data goes nowhere any more. A delivery whose webhook is gone goes too: an
-// event under way may log one just behind the delete, which runs again.
+// DeleteAccountWebhooks removes a deleted or emptied account's webhooks, with
+// their logs, in tx. Nothing waits for their workspace.deleted event: the
+// person's data goes nowhere any more. A delivery whose webhook is gone goes
+// too: an event under way may log one just behind the delete. After a
+// deletion this runs again; after an emptying the worker drops its message,
+// and the sweep the row.
 func DeleteAccountWebhooks(tx *gorm.DB, userID int64) error {
 	if err := deleteWebhooks(tx, "user_id = ?", userID); err != nil {
 		return err

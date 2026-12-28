@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // deleteAccount has user delete their account, as its page does, and waits
@@ -66,6 +69,75 @@ func TestServer_DeletingAnAccount(t *testing.T) {
 	}
 }
 
+// Emptying an account ends the team its person was alone in, with its open
+// invitation and its skills' files, and leaves them in the team they share,
+// which keeps its own.
+func TestServer_EmptyingAnAccount(t *testing.T) {
+	var host addon.Host
+	s := serve(t, serving{host: func(h *addon.Host) { host = *h }})
+	s.rows(&teammodel.TeamInvitation{ID: 1, TeamID: ops, Email: "erin@example.com", InvitedBy: dave, TokenHash: "h", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()},
+		&teammodel.WorkspaceShare{ID: 4, TeamID: ops, WorkspaceID: daves, UserID: dave, TeamWorkspaceID: infra})
+	s.save(alpha, "skill://deploy", md("deploy", "About deploy."), 0)
+	s.save(daves, "skill://build", md("build", "About build."), 0)
+	s.wantBlobs("before", 2, 0)
+
+	for _, who := range []int64{alice, dave} {
+		if err := host.EmptyAccount(context.Background(), who, func(*gorm.DB) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.wantTrail("team.delete", dave, ops)
+	waitFor(t, func() bool { team, _ := s.blobs(); return len(team) == 1 })
+	var teams, members, shared []int64
+	s.db.Model(&teammodel.Team{}).Pluck("id", &teams)
+	s.db.Model(&teammodel.TeamMember{}).Order("user_id").Pluck("user_id", &members)
+	s.db.Model(&teammodel.WorkspaceShare{}).Pluck("workspace_id", &shared)
+	var invited int64
+	s.db.Model(&teammodel.TeamInvitation{}).Count(&invited)
+	if !slices.Equal(teams, []int64{core}) || !slices.Equal(members, []int64{alice, bob}) || !slices.Equal(shared, []int64{theirs}) || invited != 0 {
+		t.Errorf("teams %v, members %v, shared workspaces %v, %d invitations", teams, members, shared, invited)
+	}
+	if got := quoted(s.ok(alice, "GET", teamPath("/members"), "")); !strings.Contains(got, b62(alice)) || !strings.Contains(got, b62(bob)) {
+		t.Errorf("Alice is told the members are %s", got)
+	}
+	if s.teamSkill("deploy") == nil {
+		t.Error("the team lost a skill Alice's agent saved for it")
+	}
+}
+
+// Somebody who joins the team just as its only member's account is emptied
+// keeps it: the emptying counts the members again. Only Postgres lets the two
+// overlap.
+func TestServer_JoiningATeamWhileItsMemberIsEmptied(t *testing.T) {
+	var host addon.Host
+	s := serve(t, serving{host: func(h *addon.Host) { host = *h }})
+	if s.db.Name() != "postgres" {
+		t.Skip("SQLite takes one change at a time")
+	}
+	now := time.Now()
+	s.rows(&teammodel.TeamInvitation{ID: 1, TeamID: ops, Email: "bob@example.com", InvitedBy: dave, TokenHash: "h", ExpiresAt: now.Add(time.Hour), CreatedAt: now})
+	var started atomic.Bool // joining asks about members too
+	joined := errors.New("nobody joined")
+	s.FailDB(func(op string, tx *gorm.DB) error {
+		// The first the emptying asks about its teams, its one moment taken.
+		if op == "query" && tx.Statement.Table == "addon_teams_members" && started.CompareAndSwap(false, true) {
+			joined = teamrepo.New(host.DB, hookDeps(nil)).AcceptTeamInvitation(context.Background(), 1,
+				teammodel.TeamMember{ID: 4, TeamID: ops, UserID: bob, CreatedAt: now, UpdatedAt: now}, now, 0, teammodel.TeamManagementActivity{ID: 1000, Details: "{}", CreatedAt: now})
+		}
+		return nil
+	})
+	err := host.EmptyAccount(context.Background(), dave, func(*gorm.DB) error { return nil })
+	s.FailDB(nil)
+	if err := errors.Join(err, joined); err != nil {
+		t.Fatal(err)
+	}
+	var members []int64
+	s.db.Model(&teammodel.TeamMember{}).Where("team_id = ?", ops).Order("user_id").Pluck("user_id", &members)
+	if !slices.Equal(members, []int64{bob, dave}) {
+		t.Errorf("the team's members are %v, want Bob and Dave", members)
+	}
+}
+
 // wantTrail waits for the audit line of action, by the server, on user and
 // team.
 func (s *served) wantTrail(action string, user, team int64) {
@@ -77,7 +149,7 @@ func (s *served) wantTrail(action string, user, team int64) {
 	})
 }
 
-// A deletion that fails fails the server's transaction, which tries again,
+// A deletion or emptying that fails fails the server's transaction, which tries again,
 // and leaves nothing in the trail.
 func TestAccountDeletedFails(t *testing.T) {
 	db := teamDB(t)
@@ -85,7 +157,9 @@ func TestAccountDeletedFails(t *testing.T) {
 	if err := db.Callback().Query().Before("gorm:query").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(down) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddOn.Hooks.AccountDeleted(db.WithContext(context.Background()), alice, time.Now()); !errors.Is(err, down) {
-		t.Errorf("AccountDeleted = %v", err)
+	for name, hook := range map[string]func(*gorm.DB, int64, time.Time) error{"AccountDeleted": AddOn.Hooks.AccountDeleted, "AccountEmptied": AddOn.Hooks.AccountEmptied} {
+		if err := hook(db.WithContext(context.Background()), alice, time.Now()); !errors.Is(err, down) {
+			t.Errorf("%s = %v", name, err)
+		}
 	}
 }

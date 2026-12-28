@@ -98,9 +98,45 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 	return out, deleteAccountRows(tx, userID)
 }
 
-// removeDeleted takes a deleted account out of a team, and deletes the team
-// when nobody is left in it. A member somebody removed
-// meanwhile, or whose team is gone, left it before.
+// EmptyAccount deletes what Teams keeps of an emptied account's work, in tx,
+// and answers the teams that ended: those it is the only member of, as with
+// its deletion. In every other it stays a member, with the invitations it
+// sent, and only its own things go. Run again, it finds nothing. at is when
+// it runs.
+func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) ([]int64, error) {
+	var in []teammodel.TeamMember
+	// By team, so two accounts emptied at once lock their teams in one order.
+	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
+		return nil, err
+	}
+	var ended []int64
+	for _, m := range in {
+		// Its lock orders the count with every change to the team's members,
+		// and leaves a team that stays at its version.
+		if err := LockTeam(tx, m.TeamID); err != nil && !errors.Is(err, addon.ErrNotFound) {
+			return nil, err
+		}
+		var others int64
+		if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id <> ?", m.TeamID, userID).Count(&others).Error; err != nil {
+			return nil, err
+		}
+		if others > 0 {
+			continue
+		}
+		_, end, err := r.removeDeleted(tx, m, at)
+		if err != nil {
+			return nil, err
+		}
+		if end {
+			ended = append(ended, m.TeamID)
+		}
+	}
+	return ended, deleteOwnThings(tx, userID)
+}
+
+// removeDeleted takes a deleted account out of a team, or an emptied one out
+// of a team it is alone in, and deletes the team when nobody is left in it. A
+// member somebody removed meanwhile, or whose team is gone, left it before.
 func (r *Repo) removeDeleted(tx *gorm.DB, m teammodel.TeamMember, at time.Time) (left, ended bool, err error) {
 	// Its lock orders this with every other change to the team's members.
 	bumped := bumpTeam(tx, m.TeamID, at)
@@ -166,26 +202,35 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 			}
 		}
 	}
-	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
 	for _, d := range []struct {
 		of    any
 		where string
-		args  []any
 	}{
-		{&teammodel.WorkspaceShare{}, "user_id = ?", []any{userID}},
-		{&teammodel.PanoDocShare{}, "user_id = ?", []any{userID}},
-		{&teammodel.TeamSkillChoice{}, "user_id = ?", []any{userID}},
-		{&teammodel.TeamWorkspaceGitSync{}, "user_id = ?", []any{userID}},
-		{&teammodel.MemoryExclusion{}, "user_id = ? OR excluded_user_id = ?", []any{userID, userID}},
-		{&teammodel.TeamInvitation{}, "invited_by = ? OR accepted_by = ?", []any{userID, userID}},
-		{&teammodel.TeamManagementActivity{}, "actor_user_id = ? AND action IN ?", []any{userID, ownThings}},
-		{&teammodel.TeamManagementActivity{}, "team_id IN (?)", []any{deleted}},
+		{&teammodel.MemoryExclusion{}, "excluded_user_id = ?"},
+		{&teammodel.TeamInvitation{}, "invited_by = ?"},
+		{&teammodel.TeamInvitation{}, "accepted_by = ?"},
 	} {
-		if err := tx.Where(d.where, d.args...).Delete(d.of).Error; err != nil {
+		if err := tx.Where(d.where, userID).Delete(d.of).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	return deleteOwnThings(tx, userID)
+}
+
+// deleteOwnThings deletes the rows of an account's own things, whichever team
+// they are of: what it shared, chose and connected, the team log's lines that
+// name them, and the log of the teams it deleted, which nobody can read.
+func deleteOwnThings(tx *gorm.DB, userID int64) error {
+	for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}} {
+		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Where("actor_user_id = ? AND action IN ?", userID, ownThings).Delete(&teammodel.TeamManagementActivity{}).Error; err != nil {
+		return err
+	}
+	deleted := tx.Model(&teammodel.TeamManagementActivity{}).Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
+	return tx.Where("team_id IN (?)", deleted).Delete(&teammodel.TeamManagementActivity{}).Error
 }
 
 // DeletedFiles are the team skills' files to delete, whose rows went with an

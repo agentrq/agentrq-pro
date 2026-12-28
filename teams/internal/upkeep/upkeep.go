@@ -120,16 +120,26 @@ func Purge(ctx context.Context, files Files, remove func(storageID string) error
 // AccountLeft writes the audit line of each team a deleted account left, or
 // was the last member of, whose files purge then deletes.
 func AccountLeft(ctx context.Context, userID int64, left, ended []int64, purge func()) {
-	for _, t := range []struct {
-		action audit.Action
-		teams  []int64
-	}{{teamentity.AuditTeamLeave, left}, {teamentity.AuditTeamDelete, ended}} {
-		for _, id := range t.teams {
-			audit.SuccessFromContext(ctx, t.action).Str("user_id", monoflake.ID(userID).String()).Str("team_id", monoflake.ID(id).String()).
-				Msg("a deleted account left its team")
-		}
-	}
+	trail(ctx, teamentity.AuditTeamLeave, userID, left, "a deleted account left its team")
+	trail(ctx, teamentity.AuditTeamDelete, userID, ended, "a deleted account left its team")
 	if len(ended) > 0 {
 		purge()
+	}
+}
+
+// AccountEmptied writes the audit line of each team that ended with an emptied
+// account, the only one in it, whose files purge then deletes.
+func AccountEmptied(ctx context.Context, userID int64, ended []int64, purge func()) {
+	trail(ctx, teamentity.AuditTeamDelete, userID, ended, "an emptied account's team ended")
+	if len(ended) > 0 {
+		purge()
+	}
+}
+
+// trail writes the audit line of action on each of an account's teams.
+func trail(ctx context.Context, action audit.Action, userID int64, teams []int64, message string) {
+	for _, id := range teams {
+		audit.SuccessFromContext(ctx, action).Str("user_id", monoflake.ID(userID).String()).Str("team_id", monoflake.ID(id).String()).
+			Msg(message)
 	}
 }

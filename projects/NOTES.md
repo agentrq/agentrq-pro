@@ -123,3 +123,8 @@ them, which a member's task works on.
   they tell goes
   through the `HookSlot` Build sets: off, they tell nobody and name no
   agent in an issue's history.
+- **An emptied account needs no hook here**: its person stays in the team, so
+  what they lead and what is assigned to them stays, and its workspaces',
+  tasks' and docs' parts go with those
+  (`internal/accountid/emptied_test.go`). A team it was alone in ends, which
+  is `TeamDeleting`.
