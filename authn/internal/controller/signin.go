@@ -45,7 +45,9 @@ type (
 		// SignIn is the account of whoever came back from a provider, with the
 		// name and address the provider gives them: ErrNoProvider,
 		// ErrNotIdentified, ErrEmailNotVerified, or what Accounts answers.
-		SignIn(ctx context.Context, rq entity.SignInRequest) (entity.Account, error)
+		// When the person says yes to an invitation by it, they are in the
+		// organization, if it is to that address.
+		SignIn(ctx context.Context, rq entity.SignInRequest) (entity.SignedIn, error)
 	}
 
 	// Accounts finds accounts.
@@ -60,7 +62,7 @@ type (
 		Accounts Accounts
 		// Organizations gives a new account its Personal organization.
 		Organizations Organizations
-		// Members has a person join where their address is invited.
+		// Members has a person join where they say yes to it.
 		Members Members
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
@@ -116,33 +118,39 @@ func (c *controller) AuthURL(_ context.Context, rq entity.AuthURLRequest) (strin
 	return p.AuthURL(rq.State, rq.CallbackURL), nil
 }
 
-func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entity.Account, error) {
+func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entity.SignedIn, error) {
 	p, ok := c.providers[rq.Provider]
 	if !ok {
-		return entity.Account{}, ErrNoProvider
+		return entity.SignedIn{}, ErrNoProvider
 	}
 	who, err := p.Exchange(ctx, rq.Code, rq.CallbackURL)
 	if errors.Is(err, provider.ErrEmailNotVerified) {
-		return entity.Account{}, ErrEmailNotVerified
+		return entity.SignedIn{}, ErrEmailNotVerified
 	}
 	if err != nil {
-		return entity.Account{}, fmt.Errorf("%w: %w", ErrNotIdentified, err)
+		return entity.SignedIn{}, fmt.Errorf("%w: %w", ErrNotIdentified, err)
 	}
 	a, err := c.accounts.Account(ctx, mapper.PersonToEntity(who, rq.SignUpRegion))
 	if err != nil {
-		return entity.Account{}, err
+		return entity.SignedIn{}, err
 	}
 	// A sign-in goes on without it: the person's first request makes it, and is
 	// refused while it cannot be made.
 	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
 	}
-	// Without this one too: it is done again as the person's accounts are read.
-	if err := c.members.Join(ctx, a.ID, who.Email); err != nil {
-		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without having joined where they are invited: reading their accounts does it")
-	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
 	a.Email, a.Name = who.Email, who.Name
-	return a, nil
+	in := entity.SignedIn{Account: a}
+	// Without either of these too: the invitation stays, and its page asks.
+	if len(rq.Invitation) > 0 {
+		in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
+	} else {
+		in.Asks, err = c.members.Asks(ctx, who.Email)
+	}
+	if err != nil && !errors.Is(err, ErrGone) {
+		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")
+	}
+	return in, nil
 }

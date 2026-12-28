@@ -29,6 +29,8 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_authn_invitations.id":              "its own id",
 			"addon_authn_invitations.organization_id": "an organization",
 			"addon_authn_invitations.email":           "an address",
+			"addon_authn_invitations.token_hash":      "a hash",
+			"addon_authn_organizations.sends":         "a count",
 		},
 	}) {
 		t.Error(problem)
