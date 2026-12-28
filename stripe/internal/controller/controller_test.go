@@ -308,18 +308,18 @@ func (b *broken) ListPricesOfPlan(ctx context.Context, account string, id int16)
 	return b.Repository.ListPricesOfPlan(ctx, account, id)
 }
 
-func (b *broken) HoldChange(ctx context.Context, id int64, now, until time.Time) (bool, error) {
+func (b *broken) HoldChange(ctx context.Context, id int64, clock func() time.Time, length time.Duration) (repository.Hold, bool, error) {
 	if err := b.fail("HoldChange"); err != nil {
-		return false, err
+		return repository.Hold{}, false, err
 	}
-	return b.Repository.HoldChange(ctx, id, now, until)
+	return b.Repository.HoldChange(ctx, id, clock, length)
 }
 
-func (b *broken) EndHold(ctx context.Context, id int64, until time.Time) error {
+func (b *broken) EndHold(ctx context.Context, id int64, h repository.Hold) error {
 	if err := b.fail("EndHold"); err != nil {
 		return err
 	}
-	return b.Repository.EndHold(ctx, id, until)
+	return b.Repository.EndHold(ctx, id, h)
 }
 
 func (b *broken) Transaction(ctx context.Context, steps func(repository.Repository) error) error {
@@ -425,11 +425,11 @@ func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, 
 	return b.Repository.CountPeople(ctx, organizationID)
 }
 
-func (b *broken) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
-	if err := b.fail("CountTaken"); err != nil {
-		return 0, err
+func (b *broken) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {
+	if err := b.fail("CountPlaces"); err != nil {
+		return 0, 0, err
 	}
-	return b.Repository.CountTaken(ctx, organizationID)
+	return b.Repository.CountPlaces(ctx, organizationID)
 }
 
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {

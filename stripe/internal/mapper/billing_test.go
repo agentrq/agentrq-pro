@@ -72,8 +72,8 @@ func TestAnUnknownChange(t *testing.T) {
 
 func TestChangeAndQuote(t *testing.T) {
 	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
-	q := entity.Quote{AtOnce: true, Due: entity.Amount{Cents: 5, Taxed: true, Total: 6}, At: at, Recurring: entity.Amount{Cents: 6, Total: 7}, From: at, Seats: 7, AgentAmount: 8, Revision: 4}
-	const shown = `{"atOnce":true,"due":5,"dueTaxed":true,"dueTotal":6,"at":"2026-12-27T00:00:00Z","recurring":6,"recurringTaxed":false,"recurringTotal":7,"from":"2026-12-27T00:00:00Z","seats":7,"agentAmount":8,"revision":4}`
+	q := entity.Quote{AtOnce: true, Due: entity.Amount{Cents: 5, Taxed: true, Total: 6}, At: at, Recurring: entity.Amount{Cents: 6, Total: 7}, From: at, Seats: 7, People: 2, Invited: 1, AgentAmount: 8, Revision: 4}
+	const shown = `{"atOnce":true,"due":5,"dueTaxed":true,"dueTotal":6,"at":"2026-12-27T00:00:00Z","recurring":6,"recurringTaxed":false,"recurringTotal":7,"from":"2026-12-27T00:00:00Z","seats":7,"people":2,"invited":1,"agentAmount":8,"revision":4}`
 	if got, err := json.Marshal(QuoteToView(q)); err != nil || string(got) != shown {
 		t.Errorf("%s, %v", got, err)
 	}
@@ -84,6 +84,7 @@ func TestChangeAndQuote(t *testing.T) {
 		t.Errorf("a payment as %+v", got)
 	}
 	ch, was, ok := ChangeRequestToEntity([]byte(`{"planId":2,"period":"year","seats":3,"extraAgents":4,"quote":` + shown + `}`))
+	q.People, q.Invited = 0, 0 // which are shown, and nothing to agree to
 	if !ok || ch != (entity.Change{PlanID: 2, Period: entity.PeriodYear, Seats: 3, ExtraAgents: 4}) || was != q {
 		t.Errorf("%+v, %+v, %v", ch, was, ok)
 	}

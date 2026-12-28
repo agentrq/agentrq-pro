@@ -184,7 +184,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
+	limit.HavePlans(&limit.Plans{Of: planOf(terms), All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
@@ -249,10 +249,13 @@ func organizationMade(tx *gorm.DB, id int64) error {
 	return controller.OrganizationMade(ctx, r, id, time.Now())
 }
 
-// planOf is the plan whose limits count for what account makes.
-func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
-	ctx, r := repository.In(tx)
-	return controller.PlanOf(ctx, r, account, time.Now())
+// planOf has the plan whose limits count for what an account makes, where who
+// subscribes accepts terms.
+func planOf(terms entity.Terms) func(tx *gorm.DB, account int64) (limit.Plan, error) {
+	return func(tx *gorm.DB, account int64) (limit.Plan, error) {
+		ctx, r := repository.In(tx)
+		return controller.PlanOf(ctx, r, terms, account, time.Now())
+	}
 }
 
 // hadPlans is whether any organization's plan is known here, also while the

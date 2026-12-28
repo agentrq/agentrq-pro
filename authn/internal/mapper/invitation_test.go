@@ -26,8 +26,8 @@ func TestInvitations(t *testing.T) {
 		t.Errorf("read %+v", back)
 	}
 	for want, is := range map[string]entity.Invitations{
-		`{"invitePeople":true,"people":2,"seats":5,"invitations":[{"id":"00000000003","email":"cy@example.com","role":"member","invitedBy":"00000000007","createdAt":"2026-12-25T09:00:00Z","expiresAt":"2027-01-01T09:00:00Z"}]}`: {On: true, People: 2, Seats: 5, Open: back},
-		`{"invitePeople":false,"people":1,"seats":0,"invitations":[]}`: {People: 1},
+		`{"invitePeople":true,"people":2,"seats":5,"invitations":[{"id":"00000000003","email":"cy@example.com","role":"member","invitedBy":"00000000007","createdAt":"2026-12-25T09:00:00Z","expiresAt":"2027-01-01T09:00:00Z"}]}`: {On: true, Places: entity.Places{In: 1, Invited: 1, Seats: 5}, Open: back},
+		`{"invitePeople":false,"people":1,"seats":0,"invitations":[]}`: {Places: entity.Places{In: 1}},
 	} {
 		if got, _ := json.Marshal(InvitationsToView(is)); string(got) != want {
 			t.Errorf("answers %s, want %s", got, want)

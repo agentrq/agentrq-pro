@@ -33,13 +33,14 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name, seatsUnknown = false } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
     id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
     ...(state.unnamed ? { unnamed: true } : {}),
-    people: state.people.length + state.invitations.length, seats, members: state.people,
-    ...(seats ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
+    people: state.people.length + state.invitations.length, invited: state.invitations.length, seats, members: state.people,
+    ...(seatsUnknown ? { seatsUnknown } : {}),
+    ...(seats || seatsUnknown ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
   })
   const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
   state.fetch = vi.fn(async (url, init) => {
@@ -169,10 +170,29 @@ describe('what an admin sees', () => {
     expect(one('invite-form')).toBeDefined()
   })
 
+  it('says that nobody new can join while the seats are not known, and where that is seen to', async () => {
+    await open({ seats: 2, seatsUnknown: true, invitations })
+    expect(text('organization-seats-unknown')).toEqual(['How many seats there are is not known right now, so nobody new can join. Whoever is in stays.Billing'])
+    expect(one('organization-look').getAttribute('href')).toContain('addon-stripe-billing')
+    expect([one('invite-form'), one('organization-full'), one('organization-places')]).toEqual([undefined, undefined, undefined])
+  })
+
   it('counts apart where a plan has fewer seats than are in already', async () => {
     await open({ seats: 2 })
     expect(text('organization-places')).toEqual(['3 in or invited, 2 seats'])
-    expect(text('organization-full')).toEqual(['There are more people and invitations than seats.Add seats'])
+    expect(text('organization-full')).toEqual(['There are more people than seats.Add seats'])
+  })
+
+  it.each([
+    [1, '1 person is invited, and no seat is free: they can’t join yet. 1 more seat is needed.Add seats', 3],
+    [2, '2 people are invited, and no seat is free: they can’t join yet. 3 more seats are needed.Add seats', 2],
+    [4, '4 people are invited, and 3 seats are free: the first 3 to say yes can join. 1 more seat is needed for everybody.Add seats', 3],
+  ])('says who is waiting for a seat, case %#', async (n, says, seats) => {
+    // Three are in; with 4 invited and 6 seats the first three to say yes get in.
+    const open4 = Array.from({ length: n }, (_, i) => ({ ...invitations[0], id: `4${i}`, email: `p${i}@example.com` }))
+    await open({ seats: n === 4 ? 6 : seats, invitations: open4 })
+    expect(text('organization-full')).toEqual([says])
+    expect(one('organization-add-places').getAttribute('href')).toBe('/settings?tab=addon-stripe-billing')
   })
 
   it('counts apart for a single seat too', async () => {

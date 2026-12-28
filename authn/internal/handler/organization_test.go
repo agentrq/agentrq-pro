@@ -68,14 +68,14 @@ func (f fakeMembers) ask(what ...any) {
 func (f fakeMembers) Organization(_ context.Context, by entity.Acting) (entity.Organization, error) {
 	f.ask("organization", by)
 	return entity.Organization{
-		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 3,
+		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 3},
 		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 	}, f.err
 }
 
 func (f fakeMembers) Invitations(_ context.Context, by entity.Acting) (entity.Invitations, error) {
 	f.ask("list", by)
-	return entity.Invitations{On: true, People: 1}, f.err
+	return entity.Invitations{On: true, Places: entity.Places{In: 1}}, f.err
 }
 
 func (f fakeMembers) Invite(_ context.Context, by entity.Acting, email string, role entity.Role) (entity.Sent, error) {
@@ -153,7 +153,7 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
@@ -257,6 +257,8 @@ func TestMembersRoutes(t *testing.T) {
 	for err, want := range map[error]string{
 		controller.ErrNotAdmin:       `403 {"error":{"message":"only an admin of the organization can do this","code":403,"reason":"notAdmin"}}`,
 		controller.ErrInvitingOff:    `403 {"error":{"message":"inviting people is off on this server","code":403,"reason":"invitingOff"}}`,
+		controller.ErrNotNow:         `409 {"error":{"message":"you can’t join right now: ask the person who invited you whether there is a free seat. Your invitation stays open","code":409,"reason":"notNow"}}`,
+		controller.ErrBusy:           `409 {"error":{"message":"somebody else is changing this organization: try again in a moment","code":409,"reason":"busy"}}`,
 		controller.ErrNoSeat:         `403 {"error":{"message":"every seat of the organization is taken or invited","code":403,"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"}}`,
 		controller.ErrTooManyOpen:    `429 {"error":{"message":"too many invitations are open: take some back, or wait until somebody joins","code":429,"reason":"tooManyInvitations"}}`,
 		controller.ErrTooManySends:   `429 {"error":{"message":"the organization has sent as many invitations as it may in a day","code":429,"reason":"tooManyInvitations"}}`,

@@ -39,12 +39,22 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
-// CountPeople is how many are in the organization, or invited to it: those a
-// seat is taken by. In a transaction that holds the organization
-// (HoldOrganization) nobody is invited or joins meanwhile.
-func CountPeople(db *gorm.DB, organizationID int64) (int64, error) {
-	return repository.CountPeople(db, organizationID)
+// CountPlaces is how many are in the organization, and how many are invited to
+// it: a seat is taken by each. In a transaction that holds the organization
+// (HoldPeople) nobody is invited or joins meanwhile.
+func CountPlaces(db *gorm.DB, organizationID int64) (in, invited int64, err error) {
+	return repository.CountPlaces(db, organizationID)
 }
+
+// HoldPeople has nobody be invited to the organization, join or leave it until
+// tx ends. It is whether there is one. On Postgres tx waits a few seconds at
+// most from then on, for this and for any other row; LockedOut is the error.
+func HoldPeople(tx *gorm.DB, organizationID int64) (bool, error) {
+	return repository.HoldOrganization(tx, organizationID)
+}
+
+// LockedOut is whether err is of such a wait that took too long.
+func LockedOut(err error) bool { return repository.LockedOut(err) }
 
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.

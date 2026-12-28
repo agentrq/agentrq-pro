@@ -133,8 +133,9 @@ type (
 		// belongs to, 0 for none, and CountPeople how many are in one.
 		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
-		// CountTaken is how many are in one or invited to it: each has a seat.
-		CountTaken(ctx context.Context, organizationID int64) (int64, error)
+		// CountPlaces is how many are in one and how many are invited to it, of
+		// one moment: each has a seat.
+		CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error)
 		// ListAccounts are the accounts whose Personal organization stands at
 		// one of statuses, of those that CountClosed counts.
 		// An unpaid one counts only in the account of Stripe's named.
@@ -163,10 +164,12 @@ type (
 		// SaveNextSync moves the next reading of s to next, if nobody moved it
 		// since s was read, and is whether it did.
 		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
-		// HoldChange holds the organization's row for a change until a time, and
-		// is whether nobody else holds it at now. EndHold ends that hold.
-		HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error)
-		EndHold(ctx context.Context, organizationID int64, until time.Time) error
+		// HoldChange holds the organization's row for a change, for length from
+		// the moment on that it has it, and is whether nobody else holds it, or
+		// keeps it from that for longer than a few seconds. Stripe is read again
+		// right after the hold, whatever becomes of the change. EndHold ends it.
+		HoldChange(ctx context.Context, organizationID int64, clock func() time.Time, length time.Duration) (Hold, bool, error)
+		EndHold(ctx context.Context, organizationID int64, h Hold) error
 
 		// ListFreeEndings are the dates that the Free plan of organizations
 		// ends at, the first one first, with null for those that keep it.
@@ -498,8 +501,8 @@ func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n i
 	return n, err
 }
 
-func (r *repository) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
-	return authn.CountPeople(r.conn(ctx), organizationID)
+func (r *repository) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {
+	return authn.CountPlaces(r.conn(ctx), organizationID)
 }
 
 func (r *repository) ListAccounts(ctx context.Context, statuses []model.Status, account string) (ids []int64, err error) {
@@ -519,15 +522,62 @@ func (r *repository) ListDue(ctx context.Context, account string, now time.Time,
 	return out, err
 }
 
-func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error) {
-	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until <= ?", organizationID, now.Unix()).
-		UpdateColumn("changing_until", until.Unix())
-	return res.RowsAffected == 1, res.Error
+// Hold is a hold of a subscription, in seconds: until when it is, and until when
+// an earlier one was that nobody has read Stripe since, 0 for none.
+type Hold struct{ Until, Unread int64 }
+
+// heldRow is the organization's row, which tx has from then on.
+func heldRow(tx *gorm.DB, organizationID int64) (row model.Subscription, there bool, err error) {
+	of := tx.Model(&model.Subscription{}).Where("organization_id = ?", organizationID)
+	res := of.Session(&gorm.Session{}).UpdateColumn("changing_until", gorm.Expr("changing_until"))
+	if res.Error != nil || res.RowsAffected == 0 {
+		return row, false, res.Error
+	}
+	err = of.Session(&gorm.Session{}).First(&row).Error
+	return row, err == nil, err
 }
 
-func (r *repository) EndHold(ctx context.Context, organizationID int64, until time.Time) error {
-	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until = ?", organizationID, until.Unix()).
-		UpdateColumn("changing_until", 0).Error
+// HoldChange holds the organization while it says so: whoever is joining is in
+// by then, and counted by the change, or finds that there is one. It counts as
+// a reading: one that began before it does not know of it, and would have the
+// next one be tomorrow.
+func (r *repository) HoldChange(ctx context.Context, organizationID int64, clock func() time.Time, length time.Duration) (h Hold, is bool, err error) {
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := authn.HoldPeople(tx, organizationID); err != nil {
+			return err
+		}
+		row, there, err := heldRow(tx, organizationID)
+		// The time to get here is not of the hold.
+		now := clock()
+		if err != nil || !there || row.ChangingUntil > now.Unix() {
+			return err
+		}
+		h, is = Hold{Until: now.Add(length).Unix(), Unread: row.ChangingUntil}, true
+		return tx.Model(&model.Subscription{}).Where("organization_id = ?", organizationID).
+			UpdateColumns(map[string]any{"changing_until": h.Until, "next_sync_at": min(row.NextSyncAt, h.Until+int64(time.Minute/time.Second)), "readings": row.Readings + 1}).Error
+	})
+	if authn.LockedOut(err) {
+		return Hold{}, false, nil // whoever has it changes something
+	}
+	if err != nil {
+		return Hold{}, false, err
+	}
+	return h, is, nil
+}
+
+// EndHold leaves an earlier hold that nobody has read Stripe since: what came
+// of that change is not known for this one having failed.
+func (r *repository) EndHold(ctx context.Context, organizationID int64, h Hold) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		row, there, err := heldRow(tx, organizationID)
+		if err != nil || !there || row.ChangingUntil != h.Until {
+			return err
+		}
+		if row.SyncedAt != nil && row.SyncedAt.Unix() >= h.Unread {
+			h.Unread = 0
+		}
+		return tx.Model(&model.Subscription{}).Where("organization_id = ?", organizationID).UpdateColumn("changing_until", h.Unread).Error
+	})
 }
 
 func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {

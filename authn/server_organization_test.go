@@ -290,7 +290,7 @@ func TestThePlanIsTheLicense(t *testing.T) {
 			})
 			s.AddUser(101, "Ada")
 			status, body := s.Call(101, http.MethodGet, "/organization", "")
-			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","unnamed":true,"plan":`+c.want+`,"invitePeople":false,"people":1,"seats":0,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
+			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","unnamed":true,"plan":`+c.want+`,"invitePeople":false,"people":1,"invited":0,"seats":0,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
 				t.Errorf("%d %s", status, body)
 			}
 			var plans []int
@@ -550,6 +550,13 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			for user, want := range map[int64]bool{7: true, 8: false} {
 				if held, err := HoldOrganization(s.DB(), user); held != want || err != nil {
 					t.Errorf("the organization of %d is held: %v, %v", user, held, err)
+				}
+				id := int64(1) // of none
+				if want {
+					id = monoflake.IDFromBase62(s.organization(user).ID).Int64()
+				}
+				if held, err := HoldPeople(s.DB(), id); held != want || err != nil {
+					t.Errorf("the people of organization %d are held: %v, %v", id, held, err)
 				}
 			}
 		})

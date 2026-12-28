@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -120,6 +122,55 @@ func TestInvitedTo(t *testing.T) {
 		t.Errorf("off: %+v, %v", got, err)
 	}
 	w.failing(t, func() error { _, err := w.InvitedTo(ctx, di); return err }, "People", "ListOffersTo")
+}
+
+// Without a free seat a yes changes nothing: the invitation stays open, and
+// lets them in once there is one. Only who is in takes one.
+func TestAcceptNeedsASeat(t *testing.T) {
+	w := offered() // three are in, and two invited
+	refused := func(name string) {
+		t.Helper()
+		if account, err := w.Accept(ctx, di, 1); err != ErrNotNow || account != 0 || w.role(di) != "" || len(w.invitations) != 2 || len(w.counted) != 0 {
+			t.Errorf("%s: %d, %v, %d open, counted %v", name, account, err, len(w.invitations), w.counted)
+		}
+		if _, err := w.AcceptSigningIn(ctx, di, "di@example.com", []string{"di"}); err != ErrNotNow || w.role(di) != "" || len(w.invitations) != 2 {
+			t.Errorf("%s, signing in: %v", name, err)
+		}
+	}
+	for name, plan := range map[string]limit.Plan{
+		"fewer seats than people": {Seats: 1}, "every seat taken": {Seats: 3},
+		// It has no number of seats then, which is no "as many as you want".
+		"closed": {Closed: true}, "nobody can say the seats": {Seats: 9, SeatsUnknown: true}, "nor that there are any": {SeatsUnknown: true},
+	} {
+		w.plan = plan
+		refused(name)
+	}
+	// What counts is the plan once nobody else can change who is in: it ran out
+	// while they waited for that.
+	for name, plan := range map[string]limit.Plan{"closed meanwhile": {Closed: true}, "fewer seats meanwhile": {Seats: 3}} {
+		w.held = func() { w.plan = plan }
+		w.plan = limit.Plan{Seats: 9}
+		refused(name)
+	}
+	w.held = nil
+	w.plan = limit.Plan{Seats: 9}
+	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "PlanOf", "CountPlaces")
+	// Others held it for too long: theirs to try again, and nobody else's news.
+	w.fail = map[string]error{"HoldOrganization": fmt.Errorf("%w: a lock", ErrBusy)}
+	refused("others are at it")
+	w.fail = nil
+
+	// Bob is in already, and takes no seat more, also without a plan.
+	w.plan = limit.Plan{Closed: true}
+	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
+	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada {
+		t.Errorf("Bob, who is in: %d, %v", account, err)
+	}
+	// One seat for two invitations: the first yes has it.
+	w.plan = limit.Plan{Seats: 4}
+	if account, err := w.Accept(ctx, di, 1); err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
+		t.Errorf("a free seat: %d, %v, %q", account, err, w.role(di))
+	}
 }
 
 func TestAccept(t *testing.T) {

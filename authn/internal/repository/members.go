@@ -6,12 +6,14 @@ package repository
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 )
 
 // Members changes who is in an organization, and who is invited. What changes
@@ -28,9 +30,11 @@ type Members interface {
 	// CountPeople is how many are in the organization or invited to it. Here
 	// and below, an invitation past its end is none.
 	CountPeople(ctx context.Context, organizationID int64) (int64, error)
-	// CountSeats is how many may be, by the plan of the account whose
-	// organization it is; 0 is no limit.
-	CountSeats(ctx context.Context, accountID int64) (int64, error)
+	// CountPlaces is that too, those in it and those invited each by itself.
+	CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error)
+	// PlanOf is the plan of the account whose organization it is, which says
+	// how many may be.
+	PlanOf(ctx context.Context, accountID int64) (limit.Plan, error)
 	// SaveRole gives a member another role, and DeleteMember has them be in
 	// the organization no longer.
 	SaveRole(ctx context.Context, organizationID, userID int64, role model.Role) error
@@ -81,17 +85,32 @@ type Members interface {
 // open are the invitations that are not past their end.
 func open(db *gorm.DB) *gorm.DB { return db.Where("expires_at > ?", time.Now().UTC()) }
 
-// CountPeople is how many are in the organization or invited to it, in one
-// statement: somebody who joins meanwhile is counted once.
-func CountPeople(db *gorm.DB, organizationID int64) (n int64, err error) {
-	err = db.Raw("SELECT (SELECT COUNT(*) FROM addon_authn_members WHERE organization_id = ?) + (SELECT COUNT(*) FROM addon_authn_invitations WHERE organization_id = ? AND expires_at > ?)",
+// CountPlaces is how many are in the organization and how many are invited to
+// it, in one statement: somebody who joins meanwhile is counted once.
+func CountPlaces(db *gorm.DB, organizationID int64) (in, invited int64, err error) {
+	var n struct{ Members, Invited int64 }
+	err = db.Raw("SELECT (SELECT COUNT(*) FROM addon_authn_members WHERE organization_id = ?) AS members, (SELECT COUNT(*) FROM addon_authn_invitations WHERE organization_id = ? AND expires_at > ?) AS invited",
 		organizationID, organizationID, time.Now().UTC()).Scan(&n).Error
-	return n, err
+	return n.Members, n.Invited, err
 }
 
-// HoldOrganization changes nothing, as HoldPersonal does not.
+// HoldWait is how long who holds an organization waits for each row that
+// somebody else has, on Postgres. SQLite has its own time for that.
+var HoldWait = 5 * time.Second
+
 func (r *repository) HoldOrganization(ctx context.Context, id int64) (bool, error) {
-	res := r.conn(ctx).Model(&model.Organization{}).Where("id = ? AND deleted_at IS NULL", id).UpdateColumn("plan", gorm.Expr("plan"))
+	return HoldOrganization(r.conn(ctx), id)
+}
+
+// HoldOrganization changes nothing, as HoldPersonal does not. Until tx ends no
+// wait in it is longer than HoldWait: others may wait for this one.
+func HoldOrganization(tx *gorm.DB, id int64) (bool, error) {
+	if tx.Name() == "postgres" {
+		if err := tx.Exec("SELECT set_config('lock_timeout', ?, true)", strconv.FormatInt(HoldWait.Milliseconds(), 10)).Error; err != nil {
+			return false, err
+		}
+	}
+	res := tx.Model(&model.Organization{}).Where("id = ? AND deleted_at IS NULL", id).UpdateColumn("plan", gorm.Expr("plan"))
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -107,11 +126,16 @@ func (r *repository) GetRole(ctx context.Context, organizationID, userID int64) 
 }
 
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (int64, error) {
-	return CountPeople(r.conn(ctx), organizationID)
+	in, invited, err := r.CountPlaces(ctx, organizationID)
+	return in + invited, err
 }
 
-func (r *repository) CountSeats(ctx context.Context, accountID int64) (int64, error) {
-	return r.Seats(r.conn(ctx), accountID)
+func (r *repository) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {
+	return CountPlaces(r.conn(ctx), organizationID)
+}
+
+func (r *repository) PlanOf(ctx context.Context, accountID int64) (limit.Plan, error) {
+	return r.Plan(r.conn(ctx), accountID)
 }
 
 func (r *repository) SaveName(ctx context.Context, id int64, name string) error {

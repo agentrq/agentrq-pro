@@ -11,6 +11,7 @@ import addOn from '../index.js'
 import InvitationPage from '../components/InvitationPage.vue'
 import { goToAccount } from '../account.js'
 import { acceptInvitation, askLater, declineInvitation } from '../api.js'
+import { NOT_NOW } from '../words.js'
 
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
 
@@ -290,6 +291,7 @@ describe('signed in with the invited address', () => {
     expect(title()).toBe('Fay invites you to join Acme')
     expect(said()).toContain('You would join as a member. If you already have an account, you keep it, and switch between the two in the profile menu. The invitation holds until Jan 4, 2027.')
     expect(all('invitation-signin')).toHaveLength(0)
+    expect(button('Not now')).toBeUndefined()
     expect(state.calls).toEqual([`POST /organization-invitations/open {"token":"${TOKEN}"}`])
     await press('Join')
     expect(state.calls).toContain('POST /organization-invitations/30/accept')
@@ -314,6 +316,37 @@ describe('signed in with the invited address', () => {
     await press('Join')
     expect(said(one('invitation-problem'))).toBe('Every seat of the organization is taken.')
     expect(goToAccount).not.toHaveBeenCalled()
+  })
+
+  it('says at once that it did not work to who said yes by signing in, and lets them try again', async () => {
+    sessionStorage.setItem(KEY, TOKEN)
+    const state = await open('/organization-invitation?wait=1', { user: BOB })
+    expect(said(one('invitation-problem'))).toBe(NOT_NOW)
+    // A reload says it no more: there may be a seat by then.
+    expect(replaced).toHaveBeenCalledWith(window.history.state, '', '/organization-invitation')
+    state.refuse['POST /organization-invitations/30/accept'] = [409, { message: NOT_NOW.charAt(0).toLowerCase() + NOT_NOW.slice(1, -1), reason: 'notNow' }]
+    await press('Join')
+    expect(said(one('invitation-problem'))).toBe(NOT_NOW)
+    expect(goToAccount).not.toHaveBeenCalled()
+    // A way on that keeps the invitation, as it says that it does.
+    await press('Not now')
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(state.calls.filter((c) => /decline|later/.test(c))).toEqual([])
+    delete state.refuse['POST /organization-invitations/30/accept']
+    await press('Join')
+    expect(goToAccount).toHaveBeenCalledWith('7')
+  })
+
+  it('says it above all their invitations where the browser keeps no link', async () => {
+    await open('/organization-invitation?wait=1', { user: BOB })
+    expect(one('invitation-problem').textContent).toBe(NOT_NOW)
+    expect(button('Not now')).toBeDefined()
+  })
+
+  it('says nothing of seats to who is invited with another address', async () => {
+    sessionStorage.setItem(KEY, TOKEN)
+    await open('/organization-invitation?wait=1', { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    expect(one('invitation-problem')).toBeNull()
   })
 
   it('has a way on for who is invited with another address, and where the read fails', async () => {

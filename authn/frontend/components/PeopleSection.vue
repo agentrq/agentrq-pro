@@ -19,6 +19,10 @@
         <p class="text-xs text-gray-700 dark:text-zinc-300">You need a running plan to invite people.</p>
         <router-link :to="closedAccount.pages[0]" data-test="organization-choose-plan" :class="SECONDARY_BUTTON">Billing</router-link>
       </div>
+      <div v-else-if="organization.seatsUnknown" data-test="organization-seats-unknown" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p class="text-xs text-gray-700 dark:text-zinc-300">How many seats there are is not known right now, so nobody new can join. Whoever is in stays.</p>
+        <router-link :to="organization.plansUrl" data-test="organization-look" :class="SECONDARY_BUTTON">Billing</router-link>
+      </div>
       <div v-else-if="full" data-test="organization-full" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }}</p>
         <router-link :to="organization.plansUrl" data-test="organization-add-places" :class="SECONDARY_BUTTON">Add seats</router-link>
@@ -126,7 +130,7 @@ import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
 import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
-import { dayOf, expiresIn, named, personName, sentence } from '../words'
+import { dayOf, expiresIn, named, personName, sentence, waitSays } from '../words'
 import RemovalMachines from './RemovalMachines.vue'
 
 const props = defineProps({
@@ -150,7 +154,7 @@ const manage = computed(() => props.organization.invitePeople || props.organizat
 const myRole = computed(() => props.organization.members.find((m) => m.userId === props.me)?.role)
 const admin = computed(() => manage.value && myRole.value === 'admin')
 const founder = computed(() => manage.value && props.organization.members.find((m) => m.userId === props.account))
-const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0)
+const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0 && !props.organization.seatsUnknown)
 const full = computed(() => counted.value && props.organization.people >= props.organization.seats)
 // A plan may get fewer seats than are in already.
 const over = computed(() => full.value && props.organization.people > props.organization.seats)
@@ -159,9 +163,13 @@ const taken = computed(() => (over.value
   ? `${props.organization.people} in or invited, ${props.organization.seats} ${seats.value}`
   : `${props.organization.people} of ${props.organization.seats} ${seats.value} taken`))
 const allTaken = computed(() => {
-  if (over.value) return 'There are more people and invitations than seats.'
+  // Counted by the server at one moment, and not by the list, read before it.
+  const { people, invited, seats: there } = props.organization
+  const waits = waitSays({ people: people - invited, invited, seats: there })
+  if (waits) return waits
+  if (over.value) return 'There are more people than seats.'
   if (props.organization.seats === 1) return 'The only seat is taken.'
-  return `All ${props.organization.seats} seats are taken${props.organization.people > props.organization.members.length ? ', open invitations included' : ''}.`
+  return `All ${props.organization.seats} seats are taken${props.organization.invited ? ', open invitations included' : ''}.`
 })
 const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
 const founderStays = computed(() => (props.account === props.me

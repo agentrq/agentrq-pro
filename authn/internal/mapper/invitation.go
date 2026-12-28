@@ -37,7 +37,7 @@ func InvitationToView(i entity.Invitation) view.Invitation {
 // InvitationsToView are an organization's invitations as the API answers
 // them.
 func InvitationsToView(is entity.Invitations) view.InvitationsResponse {
-	out := view.InvitationsResponse{InvitePeople: is.On, People: is.People, Seats: is.Seats, Invitations: make([]view.Invitation, len(is.Open))}
+	out := view.InvitationsResponse{InvitePeople: is.On, People: is.In + is.Invited, Seats: is.Seats, Invitations: make([]view.Invitation, len(is.Open))}
 	for i, inv := range is.Open {
 		out.Invitations[i] = InvitationToView(inv)
 	}

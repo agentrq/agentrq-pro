@@ -74,6 +74,8 @@
             <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" @click="join(invitation)">Join</button>
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="decline(invitation)">No, thanks</button>
           </div>
+          <!-- They cannot join now, and need not say no to go on. -->
+          <button v-if="problem" type="button" :disabled="busy" :class="QUIET_BUTTON" @click="goOn">Not now</button>
         </template>
 
         <p v-if="problem" data-test="invitation-problem" role="alert" :class="ERROR">{{ problem }}</p>
@@ -98,7 +100,7 @@ import {
   fetchMyInvitations, fetchSignInConfig, openInvitation, previewInvitation,
 } from '../api'
 import { useSignOut } from '../signOut'
-import { dayOf, sentence } from '../words'
+import { dayOf, NOT_NOW, sentence } from '../words'
 import InvitationSummary from './InvitationSummary.vue'
 
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
@@ -133,6 +135,9 @@ if (fragment) {
   window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
 }
 const token = listing ? '' : fragment || stored((s) => s.getItem(KEY))
+// Said once: not again when the page is loaded anew, as there may be a seat then.
+const wait = query.has('wait')
+if (wait) window.history.replaceState(window.history.state, '', window.location.pathname)
 const forget = () => stored((s) => { s.removeItem(KEY); s.removeItem(WENT) })
 
 const view = ref('loading')
@@ -167,6 +172,8 @@ function providersOf(config) {
   ]
 }
 
+const notYet = wait ? NOT_NOW : ''
+
 async function load() {
   view.value = 'loading'
   try {
@@ -174,11 +181,15 @@ async function load() {
     if (user.value && !token) {
       mine.value = await read(() => fetchMyInvitations())
       if (!mine.value.length) return goOn()
+      problem.value = notYet
       view.value = 'list'
     } else if (user.value) {
       const found = await read(() => openInvitation(token))
       invitation.value = found.invitation
       view.value = found.emailMatches ? 'answer' : 'mismatch'
+      // They said yes on the way here, by signing in; without a store the page
+      // does not know to which, and lists them all.
+      if (found.emailMatches) problem.value = notYet
     } else if (token) {
       const [shown, signIns] = await Promise.all([read(() => previewInvitation(token)), read(() => fetchSignInConfig())])
       invitation.value = shown

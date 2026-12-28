@@ -154,7 +154,8 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	}
 	// It goes on without this one: the invitation stays, and its page asks.
 	in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
-	if err != nil && !errors.Is(err, ErrGone) {
+	in.Waits = errors.Is(err, ErrNotNow)
+	if err != nil && !in.Waits && !errors.Is(err, ErrGone) {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")
 	}
 	return in, nil

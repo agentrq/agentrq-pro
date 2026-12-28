@@ -236,27 +236,64 @@ func TestReadings(t *testing.T) {
 		}
 
 		// Of two changes at once one alone holds the row, until it lets it go or
-		// its time is over.
-		at, until := time.Unix(100, 0), time.Unix(200, 0)
-		for i, hold := range []struct {
-			now, until time.Time
-			want       bool
-		}{{at, until, true}, {at, until, false}, {until.Add(-time.Second), until.Add(time.Minute), false}, {until, until.Add(time.Minute), true}} {
-			if got, err := r.HoldChange(ctx, 1, hold.now, hold.until); err != nil || got != hold.want {
-				t.Errorf("hold %d: %v, %v", i, got, err)
+		// its time is over. Stripe is read again right after that, whatever
+		// becomes of it, and a reading that began before knows nothing of it.
+		at, length := time.Unix(100, 0), 100*time.Second
+		hold := func(id int64, now time.Time) (Hold, bool) {
+			t.Helper()
+			h, is, err := r.HoldChange(ctx, id, func() time.Time { return now }, length)
+			must(t, err)
+			return h, is
+		}
+		stored := func() model.Subscription {
+			t.Helper()
+			row, err := r.GetByOrganization(ctx, 1)
+			must(t, err)
+			return row
+		}
+		must(t, db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("next_sync_at", 86400).Error)
+		first1, is := hold(1, at)
+		if row := stored(); !is || first1 != (Hold{Until: 200}) || row.ChangingUntil != 200 || row.NextSyncAt != 260 || row.Readings != 1 {
+			t.Errorf("held: %+v, %v, %+v", first1, is, row)
+		}
+		for _, now := range []time.Time{at, at.Add(length - time.Second)} {
+			if _, is := hold(1, now); is {
+				t.Errorf("held twice at %v", now)
 			}
 		}
-		must(t, r.EndHold(ctx, 1, until)) // it is another's by now
-		if got, err := r.HoldChange(ctx, 1, until, until.Add(time.Minute)); err != nil || got {
-			t.Errorf("another's hold was ended: %v", err)
+		// Nobody has read Stripe since the first one: that stays, whatever comes
+		// of the second, and keeps nobody from trying again.
+		second1, is := hold(1, at.Add(length))
+		if !is || second1 != (Hold{Until: 300, Unread: 200}) || stored().NextSyncAt != 260 {
+			t.Errorf("held again: %+v, %v", second1, is)
 		}
-		must(t, r.EndHold(ctx, 1, until.Add(time.Minute)))
-		if got, err := r.HoldChange(ctx, 1, at, until); err != nil || !got {
-			t.Errorf("held for ever: %v", err)
+		must(t, r.EndHold(ctx, 1, first1)) // it is another's by now
+		if row := stored(); row.ChangingUntil != 300 {
+			t.Errorf("another's hold was ended: %+v", row)
 		}
-		if got, err := r.HoldChange(ctx, 99, at, until); err != nil || got {
-			t.Errorf("one that is not there: %v, %v", got, err)
+		must(t, r.EndHold(ctx, 1, second1))
+		if row := stored(); row.ChangingUntil != 200 {
+			t.Errorf("the first is not known, and %+v", row)
 		}
+		for synced, want := range map[int64]int64{199: 200, 200: 0, 250: 0} {
+			must(t, db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"changing_until": 200, "synced_at": time.Unix(synced, 0).UTC()}).Error)
+			h, _ := hold(1, at.Add(length))
+			must(t, r.EndHold(ctx, 1, h))
+			if row := stored(); row.ChangingUntil != want {
+				t.Errorf("read at %d: until %d, want %d", synced, row.ChangingUntil, want)
+			}
+		}
+		// Whoever is joining is waited for, and so is the change by who joins.
+		must(t, db.Migrator().RenameTable("addon_authn_organizations", "away"))
+		if got, is, err := r.HoldChange(ctx, 1, time.Now, length); err == nil || is || got != (Hold{}) {
+			t.Errorf("held without the organization: %v", got)
+		}
+		must(t, db.Migrator().RenameTable("away", "addon_authn_organizations"))
+		if got, is := hold(99, at); is {
+			t.Errorf("one that is not there: %v", got)
+		}
+		must(t, r.EndHold(ctx, 99, Hold{}))
+		rows[1] = stored()
 
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
@@ -275,7 +312,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			row.BeganAt == nil || !row.BeganAt.Equal(now) || !row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			row.BeganAt == nil || !row.BeganAt.Equal(now) || !row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != rows[1].Readings+1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
@@ -318,9 +355,9 @@ func TestCustomerAndPeople(t *testing.T) {
 		for i, ends := range []time.Duration{time.Hour, -time.Hour} {
 			must(t, db.Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) VALUES (?, ?, ?, 7, 1, ?, 2)", i+1, now, time.Now().UTC().Add(ends), fmt.Sprintf("p%d@example.com", i)).Error)
 		}
-		for id, want := range map[int64]int64{1: 3, 2: 1, 3: 0} {
-			if n, err := r.CountTaken(ctx, id); err != nil || n != want {
-				t.Errorf("seats taken in %d: %d, %v", id, n, err)
+		for id, want := range map[int64][2]int64{1: {2, 1}, 2: {1, 0}, 3: {}} {
+			if in, invited, err := r.CountPlaces(ctx, id); err != nil || [2]int64{in, invited} != want {
+				t.Errorf("seats taken in %d: %d and %d, %v", id, in, invited, err)
 			}
 		}
 
@@ -460,8 +497,8 @@ func TestAway(t *testing.T) {
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
 		_, calls["CountOfOtherAccounts"] = r.CountOfOtherAccounts(ctx, "acct_1")
 		_, calls["ListDue"] = r.ListDue(ctx, "acct_1", now, 1)
-		_, calls["HoldChange"] = r.HoldChange(ctx, 1, now, now)
-		calls["EndHold"] = r.EndHold(ctx, 1, now)
+		_, _, calls["HoldChange"] = r.HoldChange(ctx, 1, time.Now, time.Minute)
+		calls["EndHold"] = r.EndHold(ctx, 1, Hold{})
 		_, calls["SaveNextSync"] = r.SaveNextSync(ctx, model.Subscription{}, now)
 		for name, err := range calls {
 			if err == nil || errors.Is(err, ErrNotFound) {
@@ -470,6 +507,40 @@ func TestAway(t *testing.T) {
 		}
 		if ErrNotFound.Error() == "" {
 			t.Error("an error with no text")
+		}
+	})
+}
+
+// The time of a hold begins once there is one, however long that took. Who has
+// to wait too long for it is told that somebody else changes something, and
+// lets go of the organization, which others wait for.
+func TestAHoldBeginsWithTheRow(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer, and its own time to wait for it")
+		}
+		r := repo(db)
+		organization(t, db, 1)
+		must(t, db.Create(&model.Subscription{OrganizationID: 1, Status: model.StatusActive}).Error)
+		other := db.Begin()
+		must(t, other.Exec("UPDATE addon_stripe_subscriptions SET seats = 3 WHERE organization_id = 1").Error)
+		began := time.Now()
+		if h, is, err := r.HoldChange(ctx, 1, time.Now, time.Minute); is || err != nil || h != (Hold{}) {
+			t.Errorf("held what somebody else has: %+v, %v, %v", h, is, err)
+		}
+		if took := time.Since(began); took < 2*time.Second || took > 15*time.Second {
+			t.Errorf("told after %v", took)
+		}
+		let := make(chan error)
+		go func() {
+			time.Sleep(1500 * time.Millisecond)
+			let <- other.Commit().Error
+		}()
+		began = time.Now()
+		h, is, err := r.HoldChange(ctx, 1, time.Now, time.Minute)
+		must(t, err, <-let)
+		if !is || h.Until < began.Add(time.Minute+time.Second).Unix() {
+			t.Errorf("%v, and the wait is of its time: until %d, asked at %d", is, h.Until, began.Unix())
 		}
 	})
 }

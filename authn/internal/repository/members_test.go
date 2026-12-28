@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 )
 
 func invitationRow(id, organization int64, email string) model.Invitation {
@@ -62,9 +63,8 @@ func TestMembers(t *testing.T) {
 		}
 		people := func(organization, want int64) {
 			t.Helper()
-			n, err := s.CountPeople(ctx, organization)
-			if again, err2 := CountPeople(s.db, organization); n != want || again != want || err != nil || err2 != nil {
-				t.Errorf("%d people in %d, %d, %v, %v, want %d", n, organization, again, err, err2, want)
+			if n, err := s.CountPeople(ctx, organization); n != want || err != nil {
+				t.Errorf("%d people in %d, %v, want %d", n, organization, err, want)
 			}
 		}
 		people(70, 4)
@@ -301,6 +301,67 @@ func TestMembersNotRead(t *testing.T) {
 	}
 }
 
+func TestCountPlaces(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganization(ctx, organizationRow(70)))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(1, 70, 8, model.RoleMember), memberRow(9, 71, 9, model.RoleAdmin)}))
+		if _, err := s.CreateInvitation(ctx, invitationRow(1, 70, "e@example.com")); err != nil {
+			t.Fatal(err)
+		}
+		late := invitationRow(2, 70, "f@example.com")
+		late.ExpiresAt = time.Now().UTC().Add(-time.Hour)
+		if _, err := s.CreateInvitation(ctx, late); err != nil {
+			t.Fatal(err)
+		}
+		if in, invited, err := s.CountPlaces(ctx, 70); in != 2 || invited != 1 || err != nil {
+			t.Errorf("%d and %d, %v", in, invited, err)
+		}
+	})
+}
+
+// Who waits for an organization that somebody else keeps is told after HoldWait,
+// and so is who waits for another row once they have it. Nothing they did stays.
+func TestHoldingEnds(t *testing.T) {
+	before := HoldWait
+	t.Cleanup(func() { HoldWait = before })
+	HoldWait = 200 * time.Millisecond
+	onEach(t, func(t *testing.T, s *store) {
+		if s.db.Name() != "postgres" {
+			t.Skip("SQLite has its own time for it")
+		}
+		s.must(s.CreateOrganization(ctx, organizationRow(70)))
+		s.must(s.CreateOrganization(ctx, organizationRow(80)))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(8, 80, 8, model.RoleAdmin)}))
+		other := s.again()
+		for name, theirs := range map[string]string{
+			"the organization": "UPDATE addon_authn_organizations SET plan = plan WHERE id = 70",
+			"a row after it":   "UPDATE addon_authn_members SET role = role WHERE id = 8",
+		} {
+			tx := other.db.Begin()
+			s.must(tx.Exec(theirs).Error)
+			began := time.Now()
+			err := s.Transaction(ctx, func(r Repository) error {
+				if _, err := r.HoldOrganization(ctx, 70); err != nil {
+					return err
+				}
+				if err := r.SaveName(ctx, 70, "Mine"); err != nil {
+					return err
+				}
+				return r.SaveRole(ctx, 80, 8, model.RoleMember)
+			})
+			if took := time.Since(began); !errors.Is(err, ErrBusy) || !LockedOut(err) || took > 3*time.Second {
+				t.Errorf("%s: %v after %v", name, err, took)
+			}
+			s.must(tx.Rollback().Error)
+			var name70 string
+			s.must(s.db.Raw("SELECT name FROM addon_authn_organizations WHERE id = 70").Scan(&name70).Error)
+			if name70 == "Mine" {
+				t.Errorf("%s: half of it stays", name)
+			}
+		}
+	})
+}
+
 // Two instances each fill a place in an organization that has one left: one
 // of them does.
 func TestTheLastSeat(t *testing.T) {
@@ -316,8 +377,10 @@ func TestTheLastSeat(t *testing.T) {
 				on := s.again()
 				wg.Go(func() {
 					r := New(Params{
-						DB:    func(context.Context) *gorm.DB { return on.db },
-						Seats: func(_ *gorm.DB, account int64) (int64, error) { return seats * account / 7, nil },
+						DB: func(context.Context) *gorm.DB { return on.db },
+						Plan: func(_ *gorm.DB, account int64) (limit.Plan, error) {
+							return limit.Plan{Seats: seats * account / 7}, nil
+						},
 					})
 					outcomes[i] = r.Transaction(ctx, func(tx Repository) error {
 						if there, err := tx.HoldOrganization(ctx, 70); err != nil || !there {
@@ -327,11 +390,11 @@ func TestTheLastSeat(t *testing.T) {
 							return err
 						}
 						time.Sleep(20 * time.Millisecond) // the others are at it too, unless they wait
-						seats, err := tx.CountSeats(ctx, 7)
+						plan, err := tx.PlanOf(ctx, 7)
 						if err != nil {
 							return err
 						}
-						if n, err := tx.CountPeople(ctx, 70); err != nil || n > seats {
+						if n, err := tx.CountPeople(ctx, 70); err != nil || n > plan.Seats {
 							return errors.Join(err, full)
 						}
 						return nil

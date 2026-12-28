@@ -97,9 +97,16 @@ type Organization struct {
 	Deletable bool
 	// Inviting is whether anybody can be invited on this server now.
 	Inviting bool
-	// People are how many are in it or invited to it, and Seats how many may
-	// be; 0 is no limit.
-	People, Seats int64
+	Places
+}
+
+// Places are how many are in an organization, and how many are invited to it.
+type Places struct {
+	In, Invited int64
+	// Seats is how many may be, 0 for no limit. SeatsUnknown is that nobody can
+	// say it now, and nobody joins.
+	Seats        int64
+	SeatsUnknown bool
 }
 
 // NamedFor is o as the person personID, who works on the account accountID,

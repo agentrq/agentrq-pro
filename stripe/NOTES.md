@@ -236,9 +236,23 @@
   would pay for 5 without a word. Only a change that names no seats takes
   everybody there is.
 - **Seats are not given back while open invitations hold them** (`heldError`):
-  accepting one looks at no seats, so more would be in than are paid for. More
+  who was invited could not join any more. More
   seats can still be bought while there are fewer than people and invitations.
   Not while `authn.invitePeople` is off: nobody can take one back then.
+- **A change holds the organization as it begins** (`HoldChange`), and nobody
+  joins until it is through (`limit.Plan.SeatsUnknown`): whoever joins at that
+  moment is counted by it, or waits. Else they could take a seat that goes. The
+  hold's time begins once there is one, and not with the wait for it.
+- **A change that nobody could read stays unknown until Stripe was read**, also
+  when another try fails before it asked for anything: `EndHold` puts back the
+  end of the earlier hold. Each hold has Stripe be read a minute after it, as a
+  server can die right after taking it, and counts as a reading itself: one that
+  began earlier would put the next one off by a day.
+- **At a price that is not known here nobody new joins** (`UnknownPrice`): what
+  is stored is from before it. Whoever is in stays, and Billing says it.
+- **People can still join while a first order is on Stripe's page**, where
+  nothing closed the organization, as on Free: they are more than the seats
+  then, which both tabs say, and nobody else joins.
 - **The first payment of a trial names only the amount Stripe gave**, and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.

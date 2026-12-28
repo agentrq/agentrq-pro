@@ -40,6 +40,13 @@ const (
 	ErrAlreadyInvited err = "this address is invited already"
 	// ErrNoSeat is an organization whose plan has no seat left.
 	ErrNoSeat err = "every seat of the organization is taken or invited"
+	// ErrNotNow is a yes to an organization that has no seat for one more, no
+	// plan that runs, or seats that nobody can say the number of. It says none
+	// of that: who is invited is not in, and what was bought is not theirs to
+	// know. NOT_NOW in words.js is the same.
+	ErrNotNow err = "you can’t join right now: ask the person who invited you whether there is a free seat. Your invitation stays open"
+	// ErrBusy is an organization that others are changing.
+	ErrBusy = repository.ErrBusy
 	// ErrTooManyOpen is an organization with as many open invitations as it
 	// may have.
 	ErrTooManyOpen err = "too many invitations are open: take some back, or wait until somebody joins"
@@ -177,20 +184,22 @@ func (m *members) Organization(ctx context.Context, by entity.Acting) (entity.Or
 	org.Inviting = m.Inviting
 	// Before whoever looks is told another's by their founder's name.
 	org.Unnamed = org.Name == entity.PersonalName
-	if org.People, org.Seats, err = m.places(ctx, org.ID, by.AccountID); err != nil {
+	if org.Places, err = m.places(ctx, org.ID, by.AccountID); err != nil {
 		return entity.Organization{}, err
 	}
 	return org.NamedFor(by.PersonID, by.AccountID), nil
 }
 
-// places are how many are in the organization or invited to it, and how many
-// may be, 0 for no limit.
-func (m *members) places(ctx context.Context, organizationID, accountID int64) (people, seats int64, err error) {
-	if people, err = m.Repository.CountPeople(ctx, organizationID); err != nil {
-		return 0, 0, err
+func (m *members) places(ctx context.Context, organizationID, accountID int64) (entity.Places, error) {
+	in, invited, err := m.Repository.CountPlaces(ctx, organizationID)
+	if err != nil {
+		return entity.Places{}, err
 	}
-	seats, err = m.Repository.CountSeats(ctx, accountID)
-	return people, seats, err
+	plan, err := m.Repository.PlanOf(ctx, accountID)
+	if err != nil {
+		return entity.Places{}, err
+	}
+	return entity.Places{In: in, Invited: invited, Seats: plan.Seats, SeatsUnknown: plan.SeatsUnknown}, nil
 }
 
 func (m *members) Rename(ctx context.Context, by entity.Acting, typed string) error {
@@ -225,11 +234,11 @@ func (m *members) Invitations(ctx context.Context, by entity.Acting) (entity.Inv
 	if err != nil {
 		return none, err
 	}
-	people, seats, err := m.places(ctx, id, by.AccountID)
+	places, err := m.places(ctx, id, by.AccountID)
 	if err != nil {
 		return none, err
 	}
-	return entity.Invitations{On: m.Inviting, People: people, Seats: seats, Open: mapper.InvitationsToEntity(rows)}, nil
+	return entity.Invitations{On: m.Inviting, Places: places, Open: mapper.InvitationsToEntity(rows)}, nil
 }
 
 func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, role entity.Role) (entity.Sent, error) {
@@ -310,11 +319,11 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	if err := countSend(ctx, tx, inv); err != nil {
 		return err
 	}
-	seats, err := tx.CountSeats(ctx, by.AccountID)
+	plan, err := tx.PlanOf(ctx, by.AccountID)
 	if err != nil {
 		return err
 	}
-	if seats == 0 {
+	if plan.Seats == 0 {
 		open, err := tx.ListInvitations(ctx, inv.OrganizationID)
 		if err == nil && len(open) > entity.MaxOpen {
 			err = ErrTooManyOpen
@@ -325,7 +334,7 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	if err != nil {
 		return err
 	}
-	if people > seats {
+	if people > plan.Seats {
 		return ErrNoSeat
 	}
 	return nil
@@ -471,8 +480,9 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 }
 
 // join puts member in the place of the invitation, and reports whether it did:
-// not when that was taken back meanwhile, or its organization is gone.
-func join(ctx context.Context, r repository.Repository, invitationID int64, member model.Member) (joined bool, err error) {
+// not when that was taken back meanwhile, or its organization is gone. Without a
+// seat for them in the plan of accountID it is ErrNotNow, and nothing changes.
+func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
 		there, err := tx.HoldOrganization(ctx, member.OrganizationID)
 		if err != nil {
@@ -484,6 +494,12 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		}
 		if joined, err = tx.CreateMember(ctx, member); err != nil {
 			return err
+		}
+		// Who was in already takes no seat more.
+		if joined {
+			if err := hasSeat(ctx, tx, accountID, member.OrganizationID); err != nil {
+				return err
+			}
 		}
 		// A guest has answered then, and needs none of their own.
 		if err := tx.SaveDecided(ctx, member.UserID); err != nil {
@@ -497,6 +513,28 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		return err
 	})
 	return joined && err == nil, err
+}
+
+// hasSeat is whether everybody who is in has a seat, asked once one more is and
+// in the transaction that holds the organization: whatever the plan is by then
+// counts, all of it as read once. Invitations are not counted: the first of
+// them to say yes has the seat.
+func hasSeat(ctx context.Context, tx repository.Repository, accountID, organizationID int64) error {
+	plan, err := tx.PlanOf(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if plan.Closed || plan.SeatsUnknown {
+		return ErrNotNow
+	}
+	if plan.Seats == 0 {
+		return nil
+	}
+	in, _, err := tx.CountPlaces(ctx, organizationID)
+	if err == nil && in > plan.Seats {
+		err = ErrNotNow
+	}
+	return err
 }
 
 func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, error) {

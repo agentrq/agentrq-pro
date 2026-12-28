@@ -244,6 +244,9 @@ type Billing struct {
 	People int64
 	// Invited are the open invitations, each of which holds a seat.
 	Invited int64
+	// SeatsUnknown is that nobody can say how many seats there are now, and
+	// that nobody who is invited joins until then.
+	SeatsUnknown bool
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
 	// Allowed is what each of these plans allows of each kind of limit, by the
@@ -340,6 +343,8 @@ type Quote struct {
 	From      time.Time
 	// Seats are the people it pays for: everybody there is by now.
 	Seats int64
+	// People and Invited are how many there were as it was reckoned.
+	People, Invited int64
 	// AgentAmount is what an extra agent costs from then on, also where none is
 	// bought yet; 0 for a plan that sells none.
 	AgentAmount int64
