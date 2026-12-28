@@ -979,3 +979,32 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 		})
 	})
 }
+
+// The account's person is emailed when somebody leaves, by their own doing or
+// by deleting their account, and not when an admin removes them.
+func TestTheAccountsPersonIsEmailedThatSomebodyLeft(t *testing.T) {
+	var mailed []string
+	s := serve(t, map[string]string{"authn": "{enabled: true, invitePeople: true}"}, func(h *addon.Host) {
+		h.Mail = func(_ context.Context, to, subject, _ string) error { mailed = append(mailed, to+": "+subject); return nil }
+	})
+	const founder, bob, cy, dee = 7, 8, 9, 10
+	for id, name := range map[int64]string{founder: "Fay", bob: "Bob", cy: "Cy", dee: "Dee"} {
+		s.AddUser(id, name)
+		s.organization(id)
+	}
+	s.name(founder)
+	s.join(3, bob, founder, 2)
+	s.join(4, cy, founder, 2)
+	s.join(5, dee, founder, 2)
+	s.want(founder, founder, http.MethodDelete, membersPath(dee), "", http.StatusNoContent, "")
+	if len(mailed) != 0 {
+		t.Fatalf("removed: %q", mailed)
+	}
+	s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+	if status, body := s.Call(cy, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+		t.Fatalf("cy's account: %d %s", status, body)
+	}
+	if len(mailed) != 2 || !strings.Contains(mailed[0], ": Bob has left ") || !strings.Contains(mailed[1], "@") || !strings.Contains(mailed[1], " has left ") {
+		t.Errorf("mailed %q", mailed)
+	}
+}

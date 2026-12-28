@@ -672,7 +672,7 @@ func TestBeforeDelete(t *testing.T) {
 	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "e@example.com"}
 	w.invitations[2] = model.Invitation{ID: 2, OrganizationID: 1000 + di, Email: "ada@example.com"}
 	w.invitations[3] = model.Invitation{ID: 3, OrganizationID: 1000 + di, Email: "e@example.com"}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
 		t.Errorf("others are in: %v", err)
 	}
 	w.accounts = []int64{ada, di} // those of the others are gone
@@ -681,18 +681,18 @@ func TestBeforeDelete(t *testing.T) {
 		m.memory.members[102] = model.Member{ID: 102, OrganizationID: 1000 + di, UserID: ada, Role: model.RoleMember}
 		m.accounts = []int64{ada}
 		m.fail[step] = errDown
-		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com"); !errors.Is(err, errDown) {
+		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com", func(int64) {}); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
 	w.emails = map[string]int64{entity.HashToken("ada@example.com"): 3, entity.HashToken("e@example.com"): 1}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
 		t.Errorf("%v, %v", err, w.invitations)
 	}
 	if len(w.emails) != 1 || w.emails[entity.HashToken("e@example.com")] != 1 {
 		t.Errorf("emails are counted for %v", w.emails)
 	}
-	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
+	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com", func(int64) {}); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
 	}
 	// Only the accounts of others are left, in one order.
@@ -700,7 +700,7 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("told %q", w.left)
 	}
 	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
-	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.left, []string{"9 left 7 no list", "9 left 10 no list"}) {
+	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com", func(int64) {}); err != nil || !slices.Equal(w.left, []string{"9 left 7 no list", "9 left 10 no list"}) {
 		t.Errorf("a member: %v, told %q", err, w.left)
 	}
 }
