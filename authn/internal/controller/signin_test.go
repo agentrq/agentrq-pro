@@ -7,10 +7,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,8 +59,19 @@ type noOrganizations struct{ Organizations }
 
 func (noOrganizations) IDOf(context.Context, int64) (int64, error) { return 0, errDown }
 
+// joins keeps who joined, with their address, and fails.
+type joins struct {
+	Members
+	joined []string
+}
+
+func (j *joins) Join(_ context.Context, userID int64, email string) error {
+	j.joined = append(j.joined, fmt.Sprint(userID, " ", email))
+	return errDown
+}
+
 func withAll(a Accounts) Controller {
-	return New(Params{Accounts: a, Organizations: noOrganizations{}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
+	return New(Params{Accounts: a, Organizations: noOrganizations{}, Members: &joins{}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
 		ID: "idp", Name: "Example ID", Client: provider.Client{ID: "i", Secret: "s"},
 		AuthURL: "https://idp.example/a", TokenURL: "https://idp.example/t", UserInfoURL: "https://idp.example/u", IconURL: "https://cdn.example/i",
 	}}})
@@ -102,6 +115,15 @@ func TestSignIn(t *testing.T) {
 	}
 	if want := []entity.Person{{Email: "ada@example.com", Name: "Ada", Picture: "https://p/a", SignUpRegion: "eu"}}; !reflect.DeepEqual(a.asked, want) {
 		t.Errorf("asked for %+v, want %+v", a.asked, want)
+	}
+
+	// They join by the address the provider verified; the sign-in goes on when
+	// that fails.
+	j := &joins{}
+	c := withAll(&fakeAccounts{}).(*controller)
+	c.members = j
+	if _, err := c.SignIn(verified.context(), rq); err != nil || !slices.Equal(j.joined, []string{"7 ada@example.com"}) {
+		t.Errorf("%v, joined %v", err, j.joined)
 	}
 
 	down := errors.New("down")

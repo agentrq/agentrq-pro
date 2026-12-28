@@ -71,6 +71,9 @@ func SharePanoDoc(tx *gorm.DB, s teammodel.PanoDocShare, act teammodel.TeamManag
 	if res.Error != nil || res.RowsAffected == 0 {
 		return false, res.Error
 	}
+	if err := notInTeam(tx, s.TeamID); err != nil {
+		return false, err
+	}
 	act.TeamID, act.ActorUserID, act.Action = s.TeamID, s.UserID, teammodel.TeamActivityPanoShared
 	return true, Record(tx, act)
 }

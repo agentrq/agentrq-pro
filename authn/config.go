@@ -47,7 +47,7 @@ func defaults() []byte {
 		names := clientEnv(provider)
 		return "  clientId: ${" + names + "_CLIENT_ID}\n  clientSecret: ${" + names + "_CLIENT_SECRET}\n"
 	}
-	return []byte("enabled: false\ngoogle:\n" + client("GOOGLE") + "github:\n" + client("GITHUB") + "oauth2Providers: []\n")
+	return []byte("enabled: false\ngoogle:\n" + client("GOOGLE") + "github:\n" + client("GITHUB") + "oauth2Providers: []\ninvitePeople: false\n")
 }
 
 // clientEnv is how the names of both variables of a provider's client start.
@@ -79,6 +79,8 @@ type (
 		Google          clientConfig   `yaml:"google"`
 		GitHub          clientConfig   `yaml:"github"`
 		OAuth2Providers []oauth2Config `yaml:"oauth2Providers"`
+		// InvitePeople lets the admins of an organization invite others to it.
+		InvitePeople bool `yaml:"invitePeople"`
 	}
 
 	// clientConfig is an OAuth app at Google or GitHub; with no client id, its

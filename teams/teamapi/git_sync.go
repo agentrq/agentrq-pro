@@ -85,10 +85,10 @@ func (h *handler) registerTeamGitSyncRoutes(router fiber.Router) {
 // team, and 404 to anyone else.
 func (h *handler) getTeamGitSync() fiber.Handler {
 	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		rs, err := h.p.Git.GetTeamGitSync(ctx, teamentity.TeamGitSyncRequest{
-			UserID: h.userID(c), TeamID: ids[0], TeamWorkspaceID: ids[1], Repositories: fiber.Query[bool](c, "repositories"),
+			UserID: h.account(c), TeamID: ids[0], TeamWorkspaceID: ids[1], Repositories: fiber.Query[bool](c, "repositories"),
 		})
 		if err != nil {
 			return nil, err
@@ -105,11 +105,16 @@ func (h *handler) saveTeamGitSync() fiber.Handler {
 		if err := body(c, &rq); err != nil {
 			return nil, err
 		}
+		// A sync sends the team's skills where its maker chooses, for good.
+		if err := h.ownAccount(c, "only somebody working in their own account can set up Git sync"); err != nil {
+			h.auditTeamRefusal(c, teamentity.AuditTeamWorkspaceGitSyncSave, err)
+			return nil, err
+		}
 		ch, err := h.change(c, ids[0], rq.Version)
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		rs, err := h.p.Git.SaveTeamGitSync(ctx, FromSaveTeamGitSyncRequestViewToEntity(ch, ids[1], rq))
 		if err != nil {
@@ -127,7 +132,7 @@ func (h *handler) deleteTeamGitSync() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		v, err := h.p.Git.DeleteTeamGitSync(ctx, teamentity.TeamGitSyncRequest{UserID: ch.UserID, TeamID: ch.TeamID, TeamWorkspaceID: ids[1], Version: ch.Version})
 		if err != nil {

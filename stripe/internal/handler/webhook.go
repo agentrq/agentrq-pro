@@ -35,6 +35,8 @@ type Params struct {
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 	// Identity is who is signed in, as addon.Host has it.
 	Identity func(c fiber.Ctx) addon.Identity
+	// AccountID is that of the account they work on, as addon.Host has it.
+	AccountID func(c fiber.Ctx) string
 }
 
 // Public registers the routes that nobody signs in for. A webhook proves by

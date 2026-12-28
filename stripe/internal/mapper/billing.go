@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
@@ -24,9 +26,14 @@ var (
 	periodNames = map[entity.Period]string{entity.PeriodMonth: "month", entity.PeriodYear: "year"}
 )
 
-// IdentityToEntity is who is signed in.
-func IdentityToEntity(i addon.Identity) entity.Buyer {
-	return entity.Buyer{OrganizationID: i.OrganizationID, UserID: i.UserID, Email: i.Email}
+// IdentityToEntity is who is signed in, on the account with the id accountID.
+// The identity's own organization is always the person's: it is not used.
+func IdentityToEntity(i addon.Identity, accountID string) entity.Buyer {
+	b := entity.Buyer{UserID: i.UserID, AccountID: monoflake.IDFromBase62(accountID).Int64(), Email: i.Email}
+	if b.UserID == addon.RootAccountID {
+		b.Email = "" // root's is no address
+	}
+	return b
 }
 
 // OrderRequestToEntity is the body of a request for a checkout, and false for
@@ -42,7 +49,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 // BillingToView is what an organization has and can buy, as shown.
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
-		Status: statusNames[b.Status], Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People, SeatsMost: max(entity.SeatsMost, b.People),
+		Status: statusNames[b.Status], AccountID: monoflake.ID(b.AccountID).String(), Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People, SeatsMost: max(entity.SeatsMost, b.People),
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
