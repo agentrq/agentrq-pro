@@ -32,6 +32,8 @@ type memory struct {
 	guests          map[int64]model.Guest
 	// yes has a guest join before their own is made.
 	yes bool
+	// made has another request make Eve's own first.
+	made bool
 	// seats is how many people any organization has room for.
 	seats int64
 	// sends are how many invitations were sent within the day.
@@ -84,6 +86,10 @@ func (m *memory) transaction(step string, steps func(repository.Repository) erro
 	err := steps(m)
 	if err != nil {
 		m.organizations, m.members, m.invitations, m.guests = organizations, members, invitations, guests
+		if m.made {
+			delete(m.guests, eve)
+			m.members[eve] = model.Member{ID: eve, OrganizationID: 77, UserID: eve, Role: model.RoleAdmin}
+		}
 	}
 	return err
 }
@@ -183,7 +189,7 @@ func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {
 
 func (m *memory) DeleteUndecided(_ context.Context, userID int64) (bool, error) {
 	g, ok := m.guests[userID]
-	if !ok || g.InvitationID == 0 || m.yes {
+	if !ok || g.InvitationID == 0 || m.yes || m.made {
 		return false, m.call("DeleteUndecided")
 	}
 	delete(m.guests, userID)
