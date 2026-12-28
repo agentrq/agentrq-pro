@@ -149,19 +149,20 @@ func TestSignIn(t *testing.T) {
 		asked  []string
 		joined int64
 		in     bool
-		full   bool
+		waits  entity.Wait
 	}{
-		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false, false},
-		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, false},
-		{yes, 5, ErrFull, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, true},
-		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, false},
-		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true, false},
-		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false, false},
+		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false, ""},
+		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, ""},
+		{yes, 5, ErrFull, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, "seat"},
+		{yes, 5, ErrSeatsChange, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, "change"},
+		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, ""},
+		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true, ""},
+		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false, ""},
 	} {
 		a, welcomed := &answersOf{err: c.err, asks: c.asks}, []string{}
 		all := withAll(&fakeAccounts{}).(*controller)
 		all.members, all.orgs = a, noOrganizations{welcomed: &welcomed}
-		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.in || got.Full != c.full || !slices.Equal(a.asked, c.asked) {
+		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.in || got.Waits != c.waits || !slices.Equal(a.asked, c.asked) {
 			t.Errorf("%+v: %+v, %v, asked %q", c, got, err, a.asked)
 		}
 		if want := fmt.Sprint("7 ", c.asks); !slices.Equal(welcomed, []string{want}) {

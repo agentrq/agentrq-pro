@@ -874,6 +874,10 @@ func TestALostAnswer(t *testing.T) {
 	if _, err := w.Change(ctx, ada, pro(5), q); !errors.Is(err, entity.ErrUnclear) {
 		t.Errorf("%v", err)
 	}
+	// Nobody joins until it is read, so that is as soon as the hold is over.
+	if row, err := w.repo.GetByOrganization(ctx, 1); err != nil || row.ChangingUntil == 0 || row.NextSyncAt != row.ChangingUntil+60 {
+		t.Errorf("held until %d and read at %d, %v", row.ChangingUntil, row.NextSyncAt, err)
+	}
 	// The payment did not go through, and nor did the answer.
 	w = subscribed(t, entity.PeriodMonth)
 	q, err = w.Quote(ctx, ada, pro(5))

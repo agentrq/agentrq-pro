@@ -134,8 +134,8 @@ func (h *handler) after(c fiber.Ctx, in entity.SignedIn, saidYes bool, to string
 	switch {
 	case in.Joined != 0:
 		return page + "?joined=" + monoflake.ID(in.Joined).String()
-	case in.Full:
-		return page + "?full=1"
+	case in.Waits != "":
+		return page + "?wait=" + string(in.Waits)
 	case saidYes:
 		return page // which says why they did not join
 	// One on the way to another host, such as a program that waits for the

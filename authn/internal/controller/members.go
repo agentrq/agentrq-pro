@@ -480,8 +480,9 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 
 // join puts member in the place of the invitation, and reports whether it did:
 // not when that was taken back meanwhile, or its organization is gone. Without a
-// seat for them in the plan of accountID it is ErrFull, and nothing changes.
-func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
+// seat for them in the plan of accountID, or with it closed, it is ErrFull, and
+// nothing changes.
+func join(ctx context.Context, r repository.Repository, accountID int64, closed bool, invitationID int64, member model.Member) (joined bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
 		there, err := tx.HoldOrganization(ctx, member.OrganizationID)
 		if err != nil {
@@ -495,6 +496,9 @@ func join(ctx context.Context, r repository.Repository, accountID, invitationID 
 			return err
 		}
 		// Who was in already takes no seat more.
+		if joined && closed {
+			return ErrFull
+		}
 		if joined {
 			if err := hasSeat(ctx, tx, accountID, member.OrganizationID); err != nil {
 				return err

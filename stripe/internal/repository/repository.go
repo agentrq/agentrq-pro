@@ -482,8 +482,8 @@ func (r *repository) ListDue(ctx context.Context, account string, now time.Time,
 
 // HoldChange holds the organization while it says so: whoever is joining is in
 // by then, and counted by the change, or finds that there is one.
-func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (is bool, _ error) {
-	return is, r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (is bool, err error) {
+	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := authn.HoldPeople(tx, organizationID); err != nil {
 			return err
 		}
@@ -492,6 +492,7 @@ func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, 
 		is = res.RowsAffected == 1
 		return res.Error
 	})
+	return is, err
 }
 
 func (r *repository) EndHold(ctx context.Context, organizationID int64, until time.Time) error {

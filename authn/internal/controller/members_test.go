@@ -656,7 +656,7 @@ func TestRemove(t *testing.T) {
 // An invitation taken back between being read and being used lets nobody in.
 func TestJoinTakenBackMeanwhile(t *testing.T) {
 	w := newTown()
-	joined, err := join(ctx, w.memory, ada, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
+	joined, err := join(ctx, w.memory, ada, false, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
 	if joined || err != nil || w.role(di) != "" {
 		t.Errorf("%v, %v, %q", joined, err, w.role(di))
 	}

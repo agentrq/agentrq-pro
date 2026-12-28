@@ -108,7 +108,7 @@ func TestAYesThroughTheSignIn(t *testing.T) {
 	}{
 		{bound, entity.SignedIn{Joined: 7}, "", "/base/organization-invitation?joined=00000000007", []string{"a", "b"}},
 		{bound, entity.SignedIn{}, "", "/base/organization-invitation", []string{"a", "b"}},
-		{bound, entity.SignedIn{Full: true}, "", "/base/organization-invitation?full=1", []string{"a", "b"}},
+		{bound, entity.SignedIn{Waits: entity.WaitSeat}, "", "/base/organization-invitation?wait=seat", []string{"a", "b"}},
 		// Of no sign-in yet, or of another in this browser.
 		{cookies, entity.SignedIn{}, "", "/pano", nil},
 		{"agentrq_invitation_yes=" + other + ".a", entity.SignedIn{}, "", "/pano", nil},

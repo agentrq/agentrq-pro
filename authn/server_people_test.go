@@ -568,7 +568,7 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 
 			// Somebody new, who says yes by signing in, is told on the page.
 			b := second.browser() // which has the providers, as it started last
-			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?full=1") {
+			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=seat") {
 				t.Errorf("a yes without a seat ends at %s", end)
 			}
 			me := monoflake.IDFromBase62(b.me().ID).Int64()
@@ -582,6 +582,9 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 			mine = invitedPath + "/" + mine + "/accept"
 			seats.Store(9)
 			changes.Store(true)
+			if end := second.browser().sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation?wait=change") {
+				t.Errorf("a yes while the seats are changed ends at %s", end)
+			}
 			first.want(me, me, http.MethodPost, mine, "", http.StatusConflict, "seatsChanging")
 			changes.Store(false)
 			seats.Store(0)

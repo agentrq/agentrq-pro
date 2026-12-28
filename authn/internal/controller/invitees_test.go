@@ -148,8 +148,8 @@ func TestAcceptNeedsASeat(t *testing.T) {
 	w.seatsChange = false
 	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "Closed", "SeatsChange", "CountSeats", "CountIn")
 
-	// Bob is in already, and takes no seat more.
-	w.seats = 2
+	// Bob is in already, and takes no seat more, also without a plan.
+	w.seats, w.broke = 2, []int64{ada}
 	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
 	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada {
 		t.Errorf("Bob, who is in: %d, %v", account, err)

@@ -551,6 +551,13 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 				if held, err := HoldOrganization(s.DB(), user); held != want || err != nil {
 					t.Errorf("the organization of %d is held: %v, %v", user, held, err)
 				}
+				id := int64(1) // of none
+				if want {
+					id = monoflake.IDFromBase62(s.organization(user).ID).Int64()
+				}
+				if held, err := HoldPeople(s.DB(), id); held != want || err != nil {
+					t.Errorf("the people of organization %d are held: %v, %v", id, held, err)
+				}
 			}
 		})
 	})

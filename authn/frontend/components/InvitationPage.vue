@@ -100,7 +100,7 @@ import {
   fetchMyInvitations, fetchSignInConfig, openInvitation, previewInvitation,
 } from '../api'
 import { useSignOut } from '../signOut'
-import { dayOf, NO_SEAT, sentence } from '../words'
+import { dayOf, sentence, WAITS } from '../words'
 import InvitationSummary from './InvitationSummary.vue'
 
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
@@ -135,6 +135,9 @@ if (fragment) {
   window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
 }
 const token = listing ? '' : fragment || stored((s) => s.getItem(KEY))
+// Said once: not again when the page is loaded anew, as there may be a seat then.
+const wait = query.get('wait')
+if (wait) window.history.replaceState(window.history.state, '', window.location.pathname)
 const forget = () => stored((s) => { s.removeItem(KEY); s.removeItem(WENT) })
 
 const view = ref('loading')
@@ -182,7 +185,7 @@ async function load() {
       invitation.value = found.invitation
       view.value = found.emailMatches ? 'answer' : 'mismatch'
       // They said yes on the way here, by signing in.
-      if (found.emailMatches && query.has('full')) problem.value = NO_SEAT
+      if (found.emailMatches) problem.value = WAITS[wait] ?? ''
     } else if (token) {
       const [shown, signIns] = await Promise.all([read(() => previewInvitation(token)), read(() => fetchSignInConfig())])
       invitation.value = shown

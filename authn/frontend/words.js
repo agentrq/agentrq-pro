@@ -21,8 +21,11 @@ export function expiresIn(at, now = Date.now()) {
 /** A person by their name, or their address. */
 export const personName = (p) => p.name || p.email
 
-/** What the server says to a yes for which there is no seat: controller.ErrFull. */
-export const NO_SEAT = 'The organization has no free seat: ask the person who invited you to add one. Your invitation stays open.'
+/** What a yes waits for, by the name the server gives it: controller.ErrFull and ErrSeatsChange. */
+export const WAITS = {
+  seat: 'The organization has no free seat: ask the person who invited you to add one. Your invitation stays open.',
+  change: 'The seats of the organization are being changed: try again in a few minutes.',
+}
 
 /** A server's refusal as a sentence: they are written without the capital and the period. */
 export const sentence = (said) => `${named(said)}${/[.!?]$/.test(said) ? '' : '.'}`
