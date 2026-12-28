@@ -88,8 +88,11 @@
   ever. Going on with a subscription made by hand: all is forgotten
   (`ForgetCanceled`), as the end before it counts again once that one is over.
 - **One request that failed is not Stripe being away**, nor is one that a server
-  broke off as it stopped: each would be an email too many. `away_since` is
-  since when none was answered, whoever asked, on all servers together.
+  broke off as it stopped: each would be an email too many. `away_since` and
+  `away_at` are the first and the last that failed, whoever asked, on all servers
+  together; two that are far apart are two breaks, not one.
+- **The answer that ends an outage warns too, before it clears `away_since`**: a
+  date may have come after the last request that failed.
 - **`canceled_deleted_at` outlives whatever else is forgotten** (`goneColumns`):
   only a server that saw data again (`hasData`), or a new end, drops it. Without
   it an email says that data is there which was deleted.

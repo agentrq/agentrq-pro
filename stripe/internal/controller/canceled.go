@@ -369,21 +369,36 @@ func (c *controller) beginDeletion(ctx context.Context, s entity.Subscription, c
 
 // heard writes down whether Stripe answered, with err. Once it has not for
 // longer than outage, whoever's data was to be deleted meanwhile is warned again:
-// they could not subscribe to keep it. One request that fails says nothing yet,
-// and one that this server broke off itself, as it stops, nothing at all.
+// they could not subscribe to keep it. So are they with the answer that ends it,
+// as a date may have come after the last request that failed. One that fails
+// says nothing yet, and one that this server broke off itself, as it stops,
+// nothing at all.
 func (c *controller) heard(ctx context.Context, err error) error {
-	if !errors.Is(err, service.ErrAway) {
-		return c.Repository.SaveAnswered(ctx, entity.PlanFree)
+	answers, now := !errors.Is(err, service.ErrAway), c.Now()
+	if !answers {
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Long after the one before, nobody knows what was in between.
+		if err := c.Repository.SaveAway(ctx, entity.PlanFree, now, now.Add(-2*later)); err != nil {
+			return err
+		}
 	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	now := c.Now()
-	long, err := c.Repository.SaveAway(ctx, entity.PlanFree, now, now.Add(-outage))
-	if err != nil || !long {
+	away, err := c.Repository.GetAway(ctx, entity.PlanFree)
+	if err != nil || away.AwaySince == 0 {
 		return err
 	}
-	return c.Repository.SaveCanceledMissed(ctx, now, true)
+	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if time.Duration(away.AwayAt-away.AwaySince)*time.Second >= outage {
+			if err := r.SaveCanceledMissed(ctx, now, true); err != nil {
+				return err
+			}
+		}
+		if !answers {
+			return nil
+		}
+		return r.SaveAnswered(ctx, entity.PlanFree)
+	})
 }
 
 // readCanceled asks Stripe how it stands, and leaves some of Stripe's limit of

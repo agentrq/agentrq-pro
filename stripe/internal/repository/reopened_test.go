@@ -37,20 +37,26 @@ func TestStripeIsAway(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
 		must(t, db.Create(&[]model.Plan{{ID: 1}, {ID: 2}}).Error)
-		away := func(at, before time.Time, want bool) {
+		is := func(want model.Away) {
 			t.Helper()
-			if got, err := r.SaveAway(ctx, 1, at, before); err != nil || got != want {
-				t.Errorf("at %v, before %v: %v, %v", at, before, got, err)
+			if got, err := r.GetAway(ctx, 1); err != nil || got != want {
+				t.Errorf("away %+v, %v, want %+v", got, err, want)
 			}
 		}
-		away(now, now.Add(-time.Second), false)
-		away(now.Add(time.Hour), now.Add(-time.Second), false)
-		away(now.Add(time.Hour), now, true) // since the first time
+		is(model.Away{})
+		at := func(d time.Duration) time.Time { return now.Add(d) }
+		must(t, r.SaveAway(ctx, 1, now, at(-time.Hour)))
+		is(model.Away{AwaySince: now.Unix(), AwayAt: now.Unix()})
+		must(t, r.SaveAway(ctx, 1, at(time.Hour), now))
+		is(model.Away{AwaySince: now.Unix(), AwayAt: at(time.Hour).Unix()})
 		must(t, r.SaveAnswered(ctx, 2))
-		away(now.Add(time.Hour), now, true)
+		is(model.Away{AwaySince: now.Unix(), AwayAt: at(time.Hour).Unix()})
+		// The one before is too long ago.
+		must(t, r.SaveAway(ctx, 1, at(3*time.Hour), at(2*time.Hour)))
+		is(model.Away{AwaySince: at(3 * time.Hour).Unix(), AwayAt: at(3 * time.Hour).Unix()})
 		must(t, r.SaveAnswered(ctx, 1))
-		away(now.Add(time.Hour), now, false)
-		if two, err := r.GetPlan(ctx, 2); err != nil || two.AwaySince != 0 {
+		is(model.Away{})
+		if two, err := r.GetAway(ctx, 2); err != nil || two != (model.Away{}) {
 			t.Errorf("the other plan has %+v, %v", two, err)
 		}
 	})

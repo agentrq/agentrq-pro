@@ -54,11 +54,18 @@ func (b *broken) SaveSeenAgain(ctx context.Context, plan int16, now, before time
 	return b.Repository.SaveSeenAgain(ctx, plan, now, before)
 }
 
-func (b *broken) SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error) {
+func (b *broken) SaveAway(ctx context.Context, plan int16, now, last time.Time) error {
 	if err := b.fail("SaveAway"); err != nil {
-		return false, err
+		return err
 	}
-	return b.Repository.SaveAway(ctx, plan, now, before)
+	return b.Repository.SaveAway(ctx, plan, now, last)
+}
+
+func (b *broken) GetAway(ctx context.Context, plan int16) (model.Away, error) {
+	if err := b.fail("GetAway"); err != nil {
+		return model.Away{}, err
+	}
+	return b.Repository.GetAway(ctx, plan)
 }
 
 func (b *broken) SaveAnswered(ctx context.Context, plan int16) error {
@@ -328,6 +335,33 @@ func TestStripeIsAwayOnTheDay(t *testing.T) {
 		w.dies(t, "three days after "+why, theDay+2*time.Hour+warnsAhead)
 	}
 
+	// asks has somebody else's page ask, d after now.
+	asks := func(w *world, d time.Duration, status int) {
+		w.at = now.Add(d)
+		w.stripe.Fail(status)
+		if _, err := w.Refresh(ctx, 1); (err == nil) != (status == 0) {
+			t.Errorf("after %v: %v", d, err)
+		}
+		w.stripe.Fail(0)
+	}
+	// The day came after the last request that failed, and somebody else had the
+	// answer that ended it.
+	w = dying(t)
+	asks(w, theDay-2*time.Hour, 500)
+	asks(w, theDay-time.Hour, 500)
+	asks(w, theDay+3*time.Minute, 0)
+	w.tells(t, theDay+4*time.Minute, warned(inFull(theDay+4*time.Minute+warnsAhead)))
+	w.spared(t, "it was away when the day came", theDay+warnsAhead)
+
+	// Two requests that failed, and nobody knows what was in between.
+	w = dying(t)
+	asks(w, theDay-10*time.Hour, 500)
+	w.isAway(t, theDay)
+	w.dies(t, "after two breaks", theDay+time.Hour)
+	if len(w.mails) != 0 {
+		t.Errorf("two breaks: told %v", w.mails)
+	}
+
 	// So it is for all others whose day it was, of whom nobody asked once two
 	// had no answer, and for those that wait for their turn already.
 	for _, waits := range []any{nil, now.Add(theDay - time.Hour)} {
@@ -365,7 +399,7 @@ func TestStripeIsAwayOnTheDay(t *testing.T) {
 
 // Without knowing since when Stripe is away nothing is deleted.
 func TestThatStripeIsAwayIsNotWrittenDown(t *testing.T) {
-	for call, status := range map[string]int{"SaveAway": 500, "SaveCanceledMissed": 500, "SaveAnswered": 0} {
+	for call, status := range map[string]int{"SaveAway": 500, "GetAway": 500, "SaveCanceledMissed": 500, "SaveAnswered": 0} {
 		w := dying(t)
 		w.isAway(t, theDay)
 		w.repo.fails = call
@@ -377,6 +411,14 @@ func TestThatStripeIsAwayIsNotWrittenDown(t *testing.T) {
 		if err := w.seeToAt(theDay + time.Hour); err != nil || len(w.emptied) != 0 {
 			t.Errorf("%s: %v, deleted %v", call, err, w.emptied)
 		}
+		if call != "SaveCanceledMissed" {
+			continue
+		}
+		// The answer that ends it makes up for it.
+		w.repo.fails = ""
+		w.stripe.Fail(0)
+		w.tells(t, theDay+2*time.Hour, warned(now.Add(theDay+2*time.Hour+warnsAhead)))
+		w.spared(t, "it was away for an hour", theDay+warnsAhead)
 	}
 }
 

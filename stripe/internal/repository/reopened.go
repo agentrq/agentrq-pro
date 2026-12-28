@@ -24,17 +24,20 @@ func (r *repository) SaveSeenAgain(ctx context.Context, plan int16, now, before 
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error) {
-	var n int64
-	err := errors.Join(
-		r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since = 0", plan).UpdateColumn("away_since", now.Unix()).Error,
-		r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since > 0 AND away_since <= ?", plan, before.Unix()).Count(&n).Error,
-	)
-	return n == 1 && err == nil, err
+func (r *repository) SaveAway(ctx context.Context, plan int16, now, last time.Time) error {
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).UpdateColumns(map[string]any{
+		"away_since": gorm.Expr("CASE WHEN away_since = 0 OR away_at < ? THEN ? ELSE away_since END", last.Unix(), now.Unix()),
+		"away_at":    now.Unix(),
+	}).Error
+}
+
+func (r *repository) GetAway(ctx context.Context, plan int16) (out model.Away, err error) {
+	err = r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).Select("away_since, away_at").Scan(&out).Error
+	return out, err
 }
 
 func (r *repository) SaveAnswered(ctx context.Context, plan int16) error {
-	return r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since > 0", plan).UpdateColumn("away_since", 0).Error
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).UpdateColumns(map[string]any{"away_since": 0, "away_at": 0}).Error
 }
 
 // closed are the organizations at one of statuses, but for those that pay a

@@ -154,11 +154,12 @@ type (
 		// did: false where it never ran.
 		SaveSeen(ctx context.Context, plan int16, now time.Time) error
 		SaveSeenAgain(ctx context.Context, plan int16, now, before time.Time) (bool, error)
-		// SaveAway writes in the plan's row that Stripe does not answer now, if
-		// it did before, and is whether it has not since before. SaveAnswered
-		// writes that it does.
-		SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error)
+		// SaveAway writes in the plan's row that Stripe does not answer now: since
+		// now, unless it did not either at last or later. SaveAnswered writes
+		// that it does, and GetAway is what is written, nothing while it does.
+		SaveAway(ctx context.Context, plan int16, now, last time.Time) error
 		SaveAnswered(ctx context.Context, plan int16) error
+		GetAway(ctx context.Context, plan int16) (model.Away, error)
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
 		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
