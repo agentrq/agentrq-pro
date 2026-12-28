@@ -20,7 +20,7 @@
 
     <LoadingState v-if="loading" class="py-8" label="Loading deliveries…" />
     <p v-else-if="!shown.length" data-test="webhook-no-deliveries" class="py-8 text-center text-xs text-gray-500 dark:text-zinc-400 border border-dashed border-gray-200 dark:border-zinc-800 rounded-sm">
-      {{ deliveries.length ? 'No failed deliveries in what is loaded.' : 'Nothing sent in the last 3 days. Send a test event to see one here.' }}
+      {{ deliveries.length ? 'No failed deliveries in what is loaded.' : readOnly ? 'Nothing sent in the last 3 days.' : 'Nothing sent in the last 3 days. Send a test event to see one here.' }}
     </p>
     <ul v-else class="rounded-sm border border-gray-100 dark:border-zinc-800 divide-y divide-gray-100 dark:divide-zinc-800">
       <!-- On a phone the answer and time take a second line, under the event. -->
@@ -48,6 +48,8 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { DELIVERY_PAGE, PENDING, deliveryPill, deliveryState, responseTone, statusText, when } from '../utils/webhooks'
 
 const props = defineProps({
+  // Without a test button, there is none to point to.
+  readOnly: Boolean,
   workspaceId: { type: String, required: true },
   webhookId: { type: String, required: true },
 })

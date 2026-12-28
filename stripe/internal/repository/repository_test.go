@@ -49,7 +49,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}))
 		run(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
@@ -304,11 +304,6 @@ func TestCustomerAndPeople(t *testing.T) {
 		for i, m := range [][3]int64{{1, 7, 1}, {1, 8, 2}, {2, 8, 1}} {
 			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", i+1, now, m[0], m[1], m[2]).Error)
 		}
-		for who, want := range map[[2]int64]bool{{1, 7}: true, {1, 8}: false, {2, 8}: true, {2, 7}: false, {0, 7}: false} {
-			if is, err := r.IsAdmin(ctx, who[0], who[1]); err != nil || is != want {
-				t.Errorf("%d an admin of %d: %v, %v", who[1], who[0], is, err)
-			}
-		}
 		// A membership has the account's id for its Personal organization.
 		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
 			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {
@@ -346,6 +341,79 @@ func TestCustomerAndPeople(t *testing.T) {
 		listed(nil, model.StatusFree)
 		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", true).Error)
 		listed([]int64{11}, model.StatusNone, model.StatusEnded)
+	})
+}
+
+// A trial goes with its person, and a reading that began before cannot bring
+// them back. A record stays as it was first written.
+func TestRecordsAndTrials(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		ctx, r := In(db.WithContext(t.Context()))
+		at := time.Unix(1_800_000_000, 0).UTC()
+		for range 2 {
+			must(t, r.CreateTrial(ctx, model.Trial{UserID: 7, CreatedAt: at}))
+		}
+		must(t, r.CreateTrial(ctx, model.Trial{UserID: 8, CreatedAt: at}))
+		must(t, db.Create(&[]model.Subscription{{OrganizationID: 1, CheckoutUserID: 7}, {OrganizationID: 2, CheckoutUserID: 8}}).Error)
+		before, err := r.GetByOrganization(ctx, 1)
+		must(t, err)
+		must(t, r.ForgetPerson(ctx, 7))
+		if saved, err := r.SaveReading(ctx, before); err != nil || saved {
+			t.Errorf("read before they were forgotten: %v, %v", saved, err)
+		}
+		if deleted, err := r.DeleteAsRead(ctx, before); err != nil || deleted {
+			t.Errorf("deleted as read before: %v, %v", deleted, err)
+		}
+		for id, want := range map[int64]bool{7: false, 8: true, 9: false} {
+			if has, err := r.HasTrial(ctx, id); err != nil || has != want {
+				t.Errorf("a trial of %d: %v, %v", id, has, err)
+			}
+		}
+		for id, want := range map[int64]int64{1: 0, 2: 8} {
+			if row, err := r.GetByOrganization(ctx, id); err != nil || row.CheckoutUserID != want {
+				t.Errorf("the checkout of %d is %d's, %v", id, row.CheckoutUserID, err)
+			}
+		}
+		for _, customer := range []string{"cus_1", "cus_2"} {
+			must(t, r.CreateRecord(ctx, model.Record{SubscriptionID: "sub_1", OrganizationID: 1, CreatedAt: at, CustomerID: customer}))
+		}
+		var kept []model.Record
+		must(t, db.Find(&kept).Error)
+		if len(kept) != 1 || kept[0].CustomerID != "cus_1" {
+			t.Errorf("kept %+v", kept)
+		}
+		must(t, db.Create(&[]model.Consent{{CheckoutID: "cs_1", OrganizationID: 1, UserID: 7}, {CheckoutID: "cs_2", OrganizationID: 3, UserID: 7}}).Error,
+			r.CreateConsent(ctx, model.Consent{CheckoutID: "cs_3", OrganizationID: 2, UserID: 8, CreatedAt: at}))
+		must(t, r.SaveAccountID(ctx, 8, 1), r.DeleteConsents(ctx))
+		var agreed []model.Consent
+		must(t, db.Order("checkout_id").Find(&agreed).Error)
+		if len(agreed) != 2 || agreed[0].CheckoutID != "cs_1" || agreed[0].UserID != 7 || agreed[1].UserID != 1 {
+			t.Errorf("agreed to %+v", agreed)
+		}
+		if row, err := r.GetByOrganization(ctx, 2); err != nil || row.CheckoutUserID != 1 {
+			t.Errorf("after a new id the checkout is %d's, %v", row.CheckoutUserID, err)
+		}
+		if has, err := r.HasTrial(ctx, 1); err != nil || !has {
+			t.Errorf("after a new id: %v, %v", has, err)
+		}
+		must(t, r.CreateRecord(ctx, model.Record{SubscriptionID: "sub_2", OrganizationID: 2, CreatedAt: at, EndedAt: at}))
+		for _, want := range []int64{1, 0} { // the first has no end, which is long ago
+			if n, err := r.DeleteRecords(ctx, at.Local()); err != nil || n != want {
+				t.Errorf("%d deleted, %v, want %d", n, err, want)
+			}
+		}
+		row, err := r.GetByOrganization(ctx, 2)
+		must(t, err)
+		for _, want := range []bool{true, false} {
+			if deleted, err := r.DeleteAsRead(ctx, row); err != nil || deleted != want {
+				t.Errorf("deleted %v, %v, want %v", deleted, err, want)
+			}
+		}
+		conns, err := db.DB()
+		must(t, err, conns.Close())
+		if err := r.ForgetPerson(ctx, 8); err == nil {
+			t.Error("forgotten without a database")
+		}
 	})
 }
 

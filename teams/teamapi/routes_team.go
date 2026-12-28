@@ -151,7 +151,7 @@ func (h *handler) change(c fiber.Ctx, teamID, version int64) (teamentity.TeamCha
 	if version < 1 {
 		return teamentity.TeamChange{}, errBadRequest
 	}
-	return teamentity.TeamChange{UserID: h.userID(c), TeamID: teamID, Version: version}, nil
+	return teamentity.TeamChange{UserID: h.account(c), TeamID: teamID, Version: version}, nil
 }
 
 // bodyChange is change from the version in the JSON body.
@@ -189,9 +189,9 @@ var (
 
 func (h *handler) listTeams() fiber.Handler {
 	return teamRoute(teamPathNone, func(c fiber.Ctx, _ []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		teams, err := h.p.Teams.ListTeams(ctx, h.userID(c))
+		teams, err := h.p.Teams.ListTeams(ctx, h.account(c))
 		return FromTeamEntitiesToHTTPResponse(teams), err
 	})
 }
@@ -202,9 +202,9 @@ func (h *handler) createTeam() fiber.Handler {
 		if body(c, &rq) != nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		team, err := h.p.Teams.CreateTeam(ctx, h.userID(c), rq.Name)
+		team, err := h.p.Teams.CreateTeam(ctx, h.account(c), rq.Name)
 		if err != nil {
 			return teamError(c, err)
 		}
@@ -216,9 +216,9 @@ func (h *handler) createTeam() fiber.Handler {
 
 func (h *handler) getTeam() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		team, err := h.p.Teams.GetTeam(ctx, h.userID(c), ids[0])
+		team, err := h.p.Teams.GetTeam(ctx, h.account(c), ids[0])
 		return FromTeamEntityToHTTPResponse(team), err
 	})
 }
@@ -233,7 +233,7 @@ func (h *handler) renameTeam() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		team, err := h.p.Teams.RenameTeam(ctx, ch, rq.Name)
 		return FromTeamEntityToHTTPResponse(team), err
@@ -246,7 +246,7 @@ func (h *handler) deleteTeam() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		return nil, h.p.Teams.DeleteTeam(ctx, ch)
 	})
@@ -254,10 +254,10 @@ func (h *handler) deleteTeam() fiber.Handler {
 
 func (h *handler) listTeamMembers() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		members, err := h.p.Teams.ListMembers(ctx, h.userID(c), ids[0])
-		return FromTeamMembersEntityToHTTPResponse(members), err
+		members, err := h.p.Teams.ListMembers(ctx, h.account(c), ids[0])
+		return FromTeamMembersEntityToHTTPResponse(members, h.account(c), h.elsewhere(c)), err
 	})
 }
 
@@ -269,7 +269,7 @@ func (h *handler) removeTeamMember() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		v, err := h.p.Teams.RemoveMember(ctx, ch, ids[1])
 		if err != nil || ids[1] == ch.UserID {
@@ -285,7 +285,7 @@ func (h *handler) leaveTeam() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		return nil, h.p.Teams.LeaveTeam(ctx, ch)
 	})
@@ -293,12 +293,15 @@ func (h *handler) leaveTeam() fiber.Handler {
 
 func (h *handler) listTeamInvitations() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		invs, err := h.p.Teams.ListTeamInvitations(ctx, h.userID(c), ids[0])
+		invs, err := h.p.Teams.ListTeamInvitations(ctx, h.account(c), ids[0])
 		return FromTeamInvitationsEntityToHTTPResponse(invs), err
 	})
 }
+
+// _acceptElsewhere refuses accepting an invitation from another account.
+const _acceptElsewhere = "switch to your own account to accept this invitation"
 
 // createTeamInvitation answers 201 with the invitation, whether or not the
 // address has an account.
@@ -313,7 +316,12 @@ func (h *handler) createTeamInvitation() fiber.Handler {
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := h.p.Request(c)
+		// An invitation admits an account for as long as it stays in the team.
+		if err := h.ownAccount(c, "only somebody working in their own account can invite people"); err != nil {
+			h.auditTeamRefusal(c, teamentity.AuditTeamInvitationCreate, err)
+			return teamError(c, err)
+		}
+		ctx, cancel := h.request(c)
 		defer cancel()
 		rs, err := h.p.Teams.CreateInvitation(ctx, ch, rq.Email)
 		if err != nil {
@@ -332,7 +340,7 @@ func (h *handler) revokeTeamInvitation() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		v, err := h.p.Teams.RevokeInvitation(ctx, ch, ids[1])
 		return FromTeamVersionToHTTPResponse(v), err
@@ -343,11 +351,11 @@ func (h *handler) revokeTeamInvitation() fiber.Handler {
 // the activity ?before= names.
 func (h *handler) listTeamActivities() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		rq, ok := teammapper.FromQueryToTeamActivitiesRequestEntity(c, h.userID(c), ids[0])
+		rq, ok := teammapper.FromQueryToTeamActivitiesRequestEntity(c, h.account(c), ids[0])
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		as, err := h.p.Teams.ListActivities(ctx, rq)
 		return FromTeamActivitiesEntityToHTTPResponse(as), err
@@ -356,9 +364,9 @@ func (h *handler) listTeamActivities() fiber.Handler {
 
 func (h *handler) listMyInvitations() fiber.Handler {
 	return teamRoute(teamPathNone, func(c fiber.Ctx, _ []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		invs, err := h.p.Teams.ListMyInvitations(ctx, h.userID(c))
+		invs, err := h.p.Teams.ListMyInvitations(ctx, h.person(c))
 		return FromTeamInvitationEntitiesToHTTPResponse(invs), err
 	})
 }
@@ -369,9 +377,9 @@ func (h *handler) previewInvitation() fiber.Handler {
 		if err := body(c, &rq); err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		p, err := h.p.Teams.PreviewInvitation(ctx, h.userID(c), rq.Token)
+		p, err := h.p.Teams.PreviewInvitation(ctx, h.person(c), rq.Token)
 		return FromTeamInvitationPreviewEntityToHTTPResponse(p), err
 	})
 }
@@ -382,9 +390,14 @@ func (h *handler) acceptInvitation() fiber.Handler {
 		if err := body(c, &rq); err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		team, err := h.p.Teams.AcceptInvitation(ctx, h.userID(c), rq.Token)
+		// Accepted elsewhere, the team would not be on the page they see.
+		if err := h.ownAccount(c, _acceptElsewhere); err != nil {
+			h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
+			return nil, err
+		}
+		team, err := h.p.Teams.AcceptInvitation(ctx, h.person(c), rq.Token)
 		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
 		return FromTeamEntityToHTTPResponse(team), err
 	})
@@ -393,9 +406,13 @@ func (h *handler) acceptInvitation() fiber.Handler {
 func (h *handler) acceptInvitationByID() fiber.Handler {
 	// Its success line is the team controller's, which knows the team.
 	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		team, err := h.p.Teams.AcceptInvitationByID(ctx, h.userID(c), ids[0])
+		if err := h.ownAccount(c, _acceptElsewhere); err != nil {
+			h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
+			return nil, err
+		}
+		team, err := h.p.Teams.AcceptInvitationByID(ctx, h.person(c), ids[0])
 		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
 		return FromTeamEntityToHTTPResponse(team), err
 	})
@@ -404,9 +421,9 @@ func (h *handler) acceptInvitationByID() fiber.Handler {
 func (h *handler) declineInvitation() fiber.Handler {
 	// Its success line is the team controller's, which knows the team.
 	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		err := h.p.Teams.DeclineInvitation(ctx, h.userID(c), ids[0])
+		err := h.p.Teams.DeclineInvitation(ctx, h.person(c), ids[0])
 		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationDecline, err)
 		return nil, err
 	})
@@ -414,9 +431,9 @@ func (h *handler) declineInvitation() fiber.Handler {
 
 func (h *handler) listWorkspaceShares() fiber.Handler {
 	return teamRoute(teamPathWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		shares, err := h.p.Teams.ListShares(ctx, h.userID(c), ids[0])
+		shares, err := h.p.Teams.ListShares(ctx, h.account(c), ids[0])
 		return FromWorkspaceShareEntitiesToHTTPResponse(shares), err
 	})
 }
@@ -431,7 +448,7 @@ func (h *handler) shareWorkspace() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		s, err := h.p.Teams.ShareWorkspace(ctx, ch, ids[0], FromShareWorkspaceRequestViewToSharedPartsEntity(rq))
 		return FromWorkspaceShareEntityToHTTPResponse(s), err
@@ -440,9 +457,9 @@ func (h *handler) shareWorkspace() fiber.Handler {
 
 func (h *handler) getTeamWorkspace() fiber.Handler {
 	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		tw, err := h.p.Teams.GetTeamWorkspaceTexts(ctx, h.userID(c), ids[0], ids[1])
+		tw, err := h.p.Teams.GetTeamWorkspaceTexts(ctx, h.account(c), ids[0], ids[1])
 		return FromTeamWorkspaceTextsEntityToHTTPResponse(tw), err
 	})
 }
@@ -461,7 +478,7 @@ func (h *handler) setTeamWorkspace() fiber.Handler {
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		tw, err := h.p.Teams.SetTeamWorkspaceTexts(ctx, ch, set)
 		return FromTeamWorkspaceTextsEntityToHTTPResponse(tw), err
@@ -474,7 +491,7 @@ func (h *handler) unshareWorkspace() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		v, err := h.p.Teams.UnshareWorkspace(ctx, ch, ids[0])
 		return FromTeamVersionToHTTPResponse(v), err
@@ -483,9 +500,9 @@ func (h *handler) unshareWorkspace() fiber.Handler {
 
 func (h *handler) listPanoDocShares() fiber.Handler {
 	return teamRoute(teamPathWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
-		shares, err := h.p.Teams.ListPanoShares(ctx, h.userID(c), ids[0])
+		shares, err := h.p.Teams.ListPanoShares(ctx, h.account(c), ids[0])
 		return FromPanoDocShareEntitiesToHTTPResponse(shares), err
 	})
 }
@@ -496,7 +513,7 @@ func (h *handler) sharePanoDoc() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		s, err := h.p.Teams.SharePanoDoc(ctx, ch, ids[0])
 		return FromPanoDocShareEntityToHTTPResponse(s), err
@@ -509,7 +526,7 @@ func (h *handler) unsharePanoDoc() fiber.Handler {
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := h.p.Request(c)
+		ctx, cancel := h.request(c)
 		defer cancel()
 		v, err := h.p.Teams.UnsharePanoDoc(ctx, ch, ids[0])
 		return FromTeamVersionToHTTPResponse(v), err

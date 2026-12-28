@@ -31,6 +31,13 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// CountPeople is how many are in the organization, or invited to it: those a
+// seat is taken by. In a transaction that holds the organization
+// (HoldOrganization) nobody is invited or joins meanwhile.
+func CountPeople(db *gorm.DB, organizationID int64) (int64, error) {
+	return repository.CountPeople(db, organizationID)
+}
+
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.
 func Admins(db *gorm.DB) *gorm.DB { return repository.Admins(db) }
@@ -51,6 +58,20 @@ func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOr
 // OrganizationRead is the name of the route that the Organization tab of the
 // settings reads, for an add-on that keeps the settings open.
 const OrganizationRead = handler.OrganizationRead
+
+// OrganizationList is the name of the route that lists the accounts a person
+// can work on, which they need to leave a closed one for another.
+const OrganizationList = handler.OrganizationList
+
+// RemovalRoutes are the names of the routes by which people go from an
+// organization. A closed account needs them: it cannot be deleted while others
+// are in it.
+func RemovalRoutes() []string { return handler.RemovalRoutes() }
+
+// AnswerRoutes are the names of the routes by which a person answers the
+// invitations to them. A closed account needs them too: the person may join
+// another.
+func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }

@@ -20,15 +20,15 @@ import (
 
 func TestSignInRequest(t *testing.T) {
 	want := map[string]entity.SignInRequest{
-		"/google":     {Provider: entity.Provider{Method: "google"}, Code: "c", CallbackURL: "https://app/cb", SignUpRegion: "eu"},
-		"/oauth2/idp": {Provider: entity.Provider{Method: "oauth2", ID: "idp"}, Code: "c", CallbackURL: "https://app/cb", SignUpRegion: "eu"},
+		"/google":     {Provider: entity.Provider{Method: "google"}, Code: "c", CallbackURL: "https://app/cb", SignUpRegion: "eu", Invitation: []string{"a"}},
+		"/oauth2/idp": {Provider: entity.Provider{Method: "oauth2", ID: "idp"}, Code: "c", CallbackURL: "https://app/cb", SignUpRegion: "eu", Invitation: []string{"a"}},
 	}
 	app, asked := fiber.New(), 0
 	for route, method := range map[string]string{"/google": "google", "/oauth2/:id": "oauth2"} {
 		app.Get(route, func(c fiber.Ctx) error {
 			asked++
-			got := SignInViewToEntity(RequestToSignInView(c, method), "https://app/cb", addon.StartedSignIn{RedirectURL: "/pano", SignUpRegion: "eu"})
-			if got != want[c.Path()] {
+			got := SignInViewToEntity(RequestToSignInView(c, method), "https://app/cb", addon.StartedSignIn{RedirectURL: "/pano", SignUpRegion: "eu"}, []string{"a"})
+			if !reflect.DeepEqual(got, want[c.Path()]) {
 				t.Errorf("%s: %+v", c.Path(), got)
 			}
 			return nil

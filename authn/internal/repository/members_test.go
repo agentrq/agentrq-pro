@@ -1,0 +1,282 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+)
+
+func invitationRow(id, organization int64, email string) model.Invitation {
+	return model.Invitation{ID: id, CreatedAt: at, ExpiresAt: time.Now().UTC().Add(time.Hour), InvitedBy: 7, OrganizationID: organization, Email: email, Role: model.RoleMember}
+}
+
+func TestMembers(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(70), organizationRow(80)}))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(8, 80, 8, model.RoleAdmin), memberRow(3, 70, 8, model.RoleMember)}))
+		role := func(organization, user int64, want model.Role) {
+			t.Helper()
+			if got, err := s.GetRole(ctx, organization, user); got != want || (want == 0) != errors.Is(err, ErrNotFound) || want != 0 && err != nil {
+				t.Errorf("%d in %d is %d, %v", user, organization, got, err)
+			}
+		}
+		role(70, 8, model.RoleMember)
+		role(80, 7, 0)
+		s.must(s.SaveRole(ctx, 70, 8, model.RoleAdmin))
+		role(70, 8, model.RoleAdmin)
+		role(70, 7, model.RoleAdmin)
+
+		for _, i := range []struct {
+			row  model.Invitation
+			made bool
+		}{
+			{invitationRow(1, 70, "cy@example.com"), true},
+			{invitationRow(2, 70, "cy@example.com"), false}, // in no organization twice
+			{invitationRow(3, 80, "cy@example.com"), true},
+			{invitationRow(4, 70, "di@example.com"), true},
+		} {
+			if made, err := s.CreateInvitation(ctx, i.row); made != i.made || err != nil {
+				t.Errorf("invitation %d: %v, %v", i.row.ID, made, err)
+			}
+		}
+		people := func(organization, want int64) {
+			t.Helper()
+			n, err := s.CountPeople(ctx, organization)
+			if again, err2 := CountPeople(s.db, organization); n != want || again != want || err != nil || err2 != nil {
+				t.Errorf("%d people in %d, %d, %v, %v, want %d", n, organization, again, err, err2, want)
+			}
+		}
+		people(70, 4)
+		people(80, 2)
+		people(90, 0)
+		listed := func(is []model.Invitation, err error, want ...int64) {
+			t.Helper()
+			var ids []int64
+			for _, i := range is {
+				ids = append(ids, i.ID)
+			}
+			if !slices.Equal(ids, want) || err != nil {
+				t.Errorf("invitations %v, %v, want %v", ids, err, want)
+			}
+		}
+		is, err := s.ListInvitations(ctx, 70)
+		listed(is, err, 1, 4)
+		if len(is) == 2 && (is[0].Email != "cy@example.com" || is[0].Role != model.RoleMember || !is[0].CreatedAt.Equal(at)) {
+			t.Errorf("read %+v", is[0])
+		}
+		offered := func(email string, want ...string) {
+			t.Helper()
+			var got []string
+			offers, err := s.ListOffersTo(ctx, email)
+			for _, o := range offers {
+				got = append(got, fmt.Sprint(o.Invitation.ID, " ", o.Invitation.OrganizationID, " ", o.AccountID, " ", o.Name, " ", o.Invitation.Email, " ", o.Invitation.Role, " ", o.Invitation.InvitedBy, " ", o.Invitation.AskedAt != nil))
+			}
+			if !slices.Equal(got, want) || err != nil {
+				t.Errorf("offers to %s %q, %v, want %q", email, got, err, want)
+			}
+		}
+		offered("cy@example.com", "1 70 7 Personal cy@example.com 2 7 false", "3 80 8 Personal cy@example.com 2 7 false")
+		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
+			t.Errorf("%v, %v", emails, err)
+		}
+		// One past its end counts nowhere, and makes way for a new one.
+		past := invitationRow(5, 80, "old@example.com")
+		past.ExpiresAt = time.Now().UTC().Add(-time.Second)
+		s.must(s.db.Create(&past).Error)
+		people(80, 2)
+		is, err = s.ListInvitations(ctx, 80)
+		listed(is, err, 3)
+		offered("old@example.com")
+		if emails, err := s.ListInvitedEmails(ctx); len(emails) != 2 || err != nil {
+			t.Errorf("%v, %v", emails, err)
+		}
+		s.must(s.DeleteExpired(ctx, 70))
+		if made, err := s.CreateInvitation(ctx, invitationRow(6, 80, "old@example.com")); made || err != nil {
+			t.Errorf("another organization's sweep: %v, %v", made, err)
+		}
+		s.must(s.DeleteExpired(ctx, 80))
+		if made, err := s.CreateInvitation(ctx, invitationRow(6, 80, "old@example.com")); !made || err != nil {
+			t.Errorf("%v, %v", made, err)
+		}
+		// Who made them: 7, then 9, who then has none to 80.
+		s.must(s.SaveInviter(ctx, 8, 1))
+		s.must(s.SaveInviter(ctx, 7, 9))
+		s.must(s.DeleteInvitationsBy(ctx, 80, 7))
+		people(80, 3)
+		s.must(s.DeleteInvitationsBy(ctx, 80, 9))
+		people(80, 1)
+		people(70, 4)
+		if made, err := s.CreateInvitation(ctx, invitationRow(3, 80, "cy@example.com")); !made || err != nil {
+			t.Errorf("%v, %v", made, err)
+		}
+		s.must(s.DeleteInvitationsFrom(ctx, 7))
+		people(80, 1)
+		people(70, 4)
+		// Another organization's is not there to be taken back.
+		for _, d := range []struct {
+			organization, id int64
+			there            bool
+		}{{80, 1, false}, {70, 1, true}, {70, 1, false}} {
+			if there, err := s.DeleteInvitation(ctx, d.organization, d.id); there != d.there || err != nil {
+				t.Errorf("%+v: %v, %v", d, there, err)
+			}
+		}
+		s.must(s.DeleteInvitationsTo(ctx, "cy@example.com"))
+		people(80, 1)
+		people(70, 3)
+		s.must(s.DeleteInvitationsOf(ctx, 70))
+		people(70, 2)
+		s.must(s.DeleteMember(ctx, 70, 8))
+		role(70, 8, 0)
+		role(80, 8, model.RoleAdmin)
+		people(70, 1)
+	})
+}
+
+func TestOffers(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(70), organizationRow(80)}))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(8, 80, 8, model.RoleAdmin), memberRow(3, 70, 8, model.RoleAdmin)}))
+		first, other := invitationRow(1, 70, "cy@example.com"), invitationRow(2, 80, "di@example.com")
+		first.TokenHash, other.TokenHash = "one", "two"
+		for _, i := range []model.Invitation{first, other} {
+			if made, err := s.CreateInvitation(ctx, i); !made || err != nil {
+				t.Fatal(made, err)
+			}
+		}
+		by := func(hash string, want int64) {
+			t.Helper()
+			o, err := s.GetOffer(ctx, hash)
+			if o.Invitation.ID != want || (want == 0) != errors.Is(err, ErrNotFound) || want == 1 && (o.AccountID != 7 || o.Name != "Personal" || o.Invitation.Email != "cy@example.com") {
+				t.Errorf("by %q: %+v, %v, want %d", hash, o, err, want)
+			}
+		}
+		by("one", 1)
+		by("two", 2)
+		by("three", 0)
+		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+		save := func(id int64, end time.Time, want bool) {
+			t.Helper()
+			if there, err := s.SaveToken(ctx, id, "three", end); there != want || err != nil {
+				t.Errorf("another link for %d: %v, %v", id, there, err)
+			}
+		}
+		save(1, end, true)
+		save(9, end, false)
+		by("one", 0)
+		by("three", 1)
+		by("two", 2)
+		s.must(s.SaveAsked(ctx, "cy@example.com", at))
+		for email, asked := range map[string]bool{"cy@example.com": true, "di@example.com": false} {
+			if o, err := s.ListOffersTo(ctx, email); err != nil || len(o) != 1 || (o[0].Invitation.AskedAt != nil) != asked || asked && !o[0].Invitation.ExpiresAt.Equal(end) {
+				t.Errorf("%s: %+v, %v", email, o, err)
+			}
+		}
+		save(1, time.Now().UTC().Add(-time.Second), true)
+		by("three", 0)
+
+		// A day's sends begin with the first, and each organization has its own.
+		for _, c := range []struct {
+			organization int64
+			after        time.Duration
+			want         int64
+		}{{70, 0, 1}, {70, time.Hour, 2}, {80, time.Hour, 1}, {70, 24*time.Hour - time.Second, 3}, {70, 24 * time.Hour, 1}, {70, 25 * time.Hour, 2}, {90, 0, 0}} {
+			if n, err := s.CountSend(ctx, c.organization, at.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+	})
+}
+
+func TestMembersNotRead(t *testing.T) {
+	s := newSQLite(t)
+	s.fail("query", 1)
+	s.fail("row", 1)
+	s.fail("update", 1)
+	for name, read := range map[string]func() error{
+		"the role":    func() error { _, err := s.GetRole(ctx, 70, 7); return err },
+		"how many":    func() error { _, err := s.CountPeople(ctx, 70); return err },
+		"held or not": func() error { _, err := s.HoldOrganization(ctx, 70); return err },
+		"by a link":   func() error { _, err := s.GetOffer(ctx, "one"); return err },
+		"a send":      func() error { _, err := s.CountSend(ctx, 70, at); return err },
+	} {
+		if err := read(); !errors.Is(err, errDown) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for op, nth := range map[string]int{"update": 2, "query": 1} {
+		s := newSQLite(t)
+		s.fail(op, nth)
+		if n, err := s.CountSend(ctx, 70, at); n != 0 || !errors.Is(err, errDown) {
+			t.Errorf("a send, %s %d: %d, %v", op, nth, n, err)
+		}
+	}
+}
+
+// Two instances each fill a place in an organization that has one left: one
+// of them does.
+func TestTheLastSeat(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.CreateOrganization(ctx, organizationRow(70)))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin)}))
+		full := errors.New("full")
+		for round := range int64(5) {
+			seats := round + 2
+			var wg sync.WaitGroup
+			outcomes := make([]error, 4)
+			for i := range outcomes {
+				on := s.again()
+				wg.Go(func() {
+					r := New(Params{
+						DB:    func(context.Context) *gorm.DB { return on.db },
+						Seats: func(_ *gorm.DB, account int64) (int64, error) { return seats * account / 7, nil },
+					})
+					outcomes[i] = r.Transaction(ctx, func(tx Repository) error {
+						if there, err := tx.HoldOrganization(ctx, 70); err != nil || !there {
+							return fmt.Errorf("held: %v, %w", there, err)
+						}
+						if _, err := tx.CreateInvitation(ctx, invitationRow(round*10+int64(i)+1, 70, fmt.Sprint(round, i, "@example.com"))); err != nil {
+							return err
+						}
+						time.Sleep(20 * time.Millisecond) // the others are at it too, unless they wait
+						seats, err := tx.CountSeats(ctx, 7)
+						if err != nil {
+							return err
+						}
+						if n, err := tx.CountPeople(ctx, 70); err != nil || n > seats {
+							return errors.Join(err, full)
+						}
+						return nil
+					})
+				})
+			}
+			wg.Wait()
+			made := 0
+			for _, err := range outcomes {
+				if err == nil {
+					made++
+				} else if !errors.Is(err, full) || err.Error() != "full" {
+					t.Errorf("round %d: %v", round, err)
+				}
+			}
+			if n, err := s.CountPeople(ctx, 70); made != 1 || n != seats || err != nil {
+				t.Errorf("round %d: %d made, %d people, %v, want %d", round, made, n, err, seats)
+			}
+		}
+		if there, err := s.HoldOrganization(ctx, 71); there || err != nil {
+			t.Errorf("holds one that is not there: %v, %v", there, err)
+		}
+	})
+}

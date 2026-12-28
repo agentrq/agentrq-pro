@@ -5,6 +5,8 @@
 package entity
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +46,35 @@ func TestSeatsToFill(t *testing.T) {
 	for next, want := range map[int64]int64{0: 5, 3: 3, 9: 5} {
 		if got := (Subscription{Seats: 5, Next: Next{Seats: next}}).SeatsToFill(); got != want {
 			t.Errorf("5 seats and then %d: %d can be filled, want %d", next, got, want)
+		}
+	}
+}
+
+func TestNotAdminError(t *testing.T) {
+	const open, closed = string(ErrNotAdmin), "Nothing runs until this organization has a plan, which only an admin can choose."
+	for want, e := range map[string]NotAdminError{
+		open: {}, closed: {Closed: true}, open + " Ask Ada.": {Admins: []string{"Ada"}}, closed + " Ask Ada or Bob.": {Admins: []string{"Ada", "Bob"}, Closed: true},
+		open + " Ask Ada, Bob or Cy.": {Admins: []string{"Ada", "Bob", "Cy"}},
+	} {
+		if e.Error() != want || !errors.Is(e, ErrNotAdmin) || errors.Is(e, ErrUndecided) {
+			t.Errorf("%+v says %q, want %q", e, e, want)
+		}
+	}
+}
+
+func TestTerms(t *testing.T) {
+	good := Terms{URL: "https://a.example/terms", Version: "v2"}
+	for _, terms := range []Terms{{}, good} {
+		if err := terms.Check(); err != nil {
+			t.Errorf("%+v: %v", terms, err)
+		}
+	}
+	for _, terms := range []Terms{
+		{URL: good.URL}, {Version: "v2"}, {URL: "http://a.example", Version: "v2"}, {URL: "https://", Version: "v2"}, {URL: "://", Version: "v2"},
+		{URL: good.URL, Version: strings.Repeat("v", 65)}, {URL: "https://a.example/" + strings.Repeat("v", 255), Version: "v2"},
+	} {
+		if terms.Check() == nil {
+			t.Errorf("%+v can be accepted", terms)
 		}
 	}
 }

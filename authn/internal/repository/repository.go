@@ -44,6 +44,12 @@ type (
 		GetOrganization(ctx context.Context, id int64) (model.Organization, error)
 		// ListMembers are an organization's, the first to join first.
 		ListMembers(ctx context.Context, organizationID int64) ([]model.Member, error)
+		// HasMember is whether userID is in the Personal organization of the
+		// account accountID.
+		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
+		// ListJoined are a person's memberships, their own organization first
+		// and then the first they joined.
+		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
 		// CountMembers is how many memberships have the id.
 		CountMembers(ctx context.Context, id int64) (int64, error)
 		// CountAccounts is how many of the server's accounts have the id.
@@ -78,6 +84,8 @@ type (
 		DeleteOrganization(ctx context.Context, id int64) error
 		// DeleteMemberships deletes every membership of an account.
 		DeleteMemberships(ctx context.Context, userID int64) error
+
+		Members
 	}
 
 	// Params are what New makes a Repository from.
@@ -86,6 +94,9 @@ type (
 		DB func(ctx context.Context) *gorm.DB
 		// Accounts selects the id of every account there is, in tx.
 		Accounts func(tx *gorm.DB) *gorm.DB
+		// Seats is how many people may be in account's organization, as tx sees
+		// it; 0 is no limit.
+		Seats func(tx *gorm.DB, account int64) (int64, error)
 	}
 
 	repository struct {
@@ -157,7 +168,9 @@ func (r *repository) transaction(ctx context.Context, steps func(Repository) err
 		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
-		return steps(&repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: r.Accounts}, joins: r.joins})
+		within := r.Params
+		within.DB = func(context.Context) *gorm.DB { return tx }
+		return steps(&repository{Params: within, joins: r.joins})
 	}, options...)
 	done(err)
 	return err
@@ -214,6 +227,25 @@ func (r *repository) ListMembers(ctx context.Context, organizationID int64) ([]m
 	var members []model.Member
 	err := r.conn(ctx).Where("organization_id = ?", organizationID).Order("created_at, id").Find(&members).Error
 	return members, err
+}
+
+// HasMember is asked at every request of a person on another account: two
+// lookups, by the primary key and by the unique key of the memberships.
+func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bool, error) {
+	db := r.conn(ctx)
+	var n int64
+	err := db.Model(&model.Member{}).Where("user_id = ? AND organization_id = (?)", userID,
+		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID)).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []model.Joined, err error) {
+	err = r.conn(ctx).Table("addon_authn_members AS m").
+		Joins("JOIN addon_authn_members AS own ON own.organization_id = m.organization_id AND own.id = own.user_id").
+		Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
+		Where("m.user_id = ?", userID).Order("CASE WHEN m.id = m.user_id THEN 0 ELSE 1 END, m.created_at, m.id").
+		Select("own.user_id AS account_id, o.name, m.role").Scan(&joined).Error
+	return joined, err
 }
 
 func (r *repository) CountMembers(ctx context.Context, id int64) (n int64, err error) {

@@ -82,7 +82,7 @@ func TestMain(m *testing.M) {
 			db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(peopletest.Migrate(db))
-			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}))
+			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())
@@ -271,6 +271,63 @@ func TestOrganization(t *testing.T) {
 				t.Errorf("%s not read: %v", name, err)
 			}
 			stop()
+		}
+	})
+}
+
+// Who may work on an account is who is in its organization now, on every
+// instance at once, and a read that failed is no answer.
+func TestWhereAPersonWorks(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		p, q, r := personal(7), personal(8), personal(9)
+		p.Organization.Name = "Acme"
+		for _, o := range []model.Personal{r, q, p} {
+			s.must(s.db.Create(&o.Member).Error)
+			s.must(s.db.Create(&o.Organization).Error)
+		}
+		// 8 joined 9's before they had their own, and 7's after.
+		for id, m := range map[int64]model.Member{
+			3: {CreatedAt: at.Add(time.Hour), OrganizationID: p.Organization.ID, Role: model.RoleMember},
+			4: {CreatedAt: at.Add(-time.Hour), OrganizationID: r.Organization.ID, Role: model.RoleAdmin},
+		} {
+			m.ID, m.UserID = id, 8
+			s.must(s.db.Create(&m).Error)
+		}
+		other := s.again()
+		may := func(user, account int64, want bool) {
+			t.Helper()
+			for _, on := range []*store{s, other} {
+				if got, err := on.HasMember(ctx, user, account); got != want || err != nil {
+					t.Errorf("%d works on %d: %v, %v", user, account, got, err)
+				}
+			}
+		}
+		may(8, 7, true)
+		may(8, 9, true)
+		may(8, 8, true)
+		may(7, 8, false)
+		may(9, 7, false)
+		may(8, 5, false) // no such account
+		may(5, 7, false)
+		may(8, 3, false) // a membership's own id is no account
+		joined, err := s.ListJoined(ctx, 8)
+		want := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 9, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Acme", Role: model.RoleMember}}
+		if err != nil || !slices.Equal(joined, want) {
+			t.Errorf("8 works on %+v, %v, want %+v", joined, err, want)
+		}
+		if joined, err := s.ListJoined(ctx, 5); err != nil || len(joined) != 0 {
+			t.Errorf("nobody works on %+v, %v", joined, err)
+		}
+		s.must(s.db.Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
+		may(8, 7, false)
+		may(8, 9, true)
+		s.fail("query", 1)
+		s.fail("row", 1)
+		if got, err := s.HasMember(ctx, 8, 9); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
 		}
 	})
 }

@@ -111,4 +111,37 @@
 - **A sign-in goes on when its organization can't be made.** The next request
   makes it.
 - **The API takes no organization id.** One that does must check that the
-  person is a member.
+  person is a member. `/organization` goes by the account worked on, which the
+  server has asked `WorksOn` about, and `/organizations` by the person.
+- **`WorksOn` reads the row each time, and keeps nothing.** It is asked at
+  every request on another's account, agents' too: a cache would let somebody
+  removed go on, on the other instances most of all. A read that fails is an
+  error, never a no, which would close what everybody has open.
+- **An organization's account is its founder's**: the one membership whose id
+  is its `user_id`. Never take the first to join, or an admin, for it.
+- **An invitation is a row of its own, never a member's with a mark.**
+  Authorization and an older server give rights by the member rows.
+- **Whatever changes how many are in, or goes by a role, begins with
+  `HoldOrganization`** and reads after it. Without it two take the last seat,
+  or somebody removed meanwhile still invites. Ask the server for accounts and
+  its license before the transaction: they come on another connection.
+- **A member's row is written only at their yes** (`Invitees`), never by a
+  sign-in or a list being read, and only for an address a provider verified. A
+  link's token is a secret that proves no address.
+- **A token stays out of addresses, logs and the sign-in's state**, which the
+  provider sees: in the link it is in the fragment, then in a body or in the
+  cookie of a yes. The database has its hash.
+- **A yes is for the sign-in it was said by**: its cookie is bound to that
+  one's state, or another in the same browser would join.
+- **An answer by button passes `ownPage`**: it has no body, and a sibling host's
+  page sends the session's cookie too.
+- **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which
+  two mailboxes can be one.
+- **A link of no use has one answer**, whatever the reason: anybody may ask.
+- **An admin's open invitations go with their role**, or they come back by one
+  made to another address of theirs.
+- **Invitations end, and where no plan has seats their number is limited**: each
+  keeps an account of the license, and everybody has an organization to invite to.
+- **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **Deleting the founder's account is refused in `AccountDeleting`, not
+  later**: the rows go with the organization, others' work with them.

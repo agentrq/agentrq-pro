@@ -82,6 +82,30 @@
   and shows them to admins.
 - **Never log an error of Stripe's library as it is**: its text can hold a part
   of the key. `noAnswer` says what may be said.
+- **What stays of an organization that is gone are the records of its
+  subscriptions, and they name no person** (`Record`, `forget`). They are written
+  from Stripe's answer, which it gives of a deleted customer too: the row says
+  what an admin decided since. A new customer
+  takes the old one's place in the row, so that one's record is written then.
+  Stripe's customer is never deleted.
+- **A trial is one for a person too** (`Trial`): a new organization would get
+  another. It is of who made the page that was paid, so that name stands in the
+  row until then, and `ForgetPerson` takes both with the account. It adds to
+  `readings`, and `forget` deletes the row before it stores the trial, or what
+  is under way would bring the person back. Two pages for two organizations,
+  open at once, still give two. One of the sandbox counts for good, for the
+  person as for the organization.
+  Where two admins of one organization open a page in the same second, the
+  trial can be counted for the wrong one of them: which page Stripe kept is
+  only known there, and our own clock does not tell.
+- **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
+  box is for the terms alone, and it does not keep which version they were. It
+  is stored before the page's address is given out, for pages nobody pays too,
+  and names the person by their id even once they are gone: it is the proof.
+- **Billing goes by the account somebody works on (`Host.AccountID`), never by
+  the organization in `Host.Identity`**, which is always their own: a member
+  would see, and buy, a plan for theirs on the page of another's. Whether they
+  may is `admin`, at every request.
 - **The row of an organization that is gone stays while it has a customer**, also
   one that bought nothing: a page of Stripe's may still be open. `endGone` ends
   the open pages first and the subscriptions after, and deletes the row only
@@ -179,8 +203,6 @@
 - **Of a customer deleted in Stripe, its ended subscriptions are still listed**,
   and only a new checkout or the portal is refused. So `Checkout` makes a new
   one then.
-- **Root's session names no organization** (`admin`): it is found by the
-  account.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
   made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
@@ -215,7 +237,7 @@
   Only a 4xx other than 424 says for certain that it was not made.
 - **The Billing page asks Stripe at each opening** where there is a customer:
   people cancel and pay on Stripe's pages, and do not always come back by its
-  link. Until the webhook has an address the row alone is up to a day old.
+  link. Without a webhook the row alone is up to a day old.
 - **Whoever is leaving for Stripe can click nothing more**: a second checkout
   ends the first, which is the page that is opening.
 - **The amount on the button is the server's quote**, and goes back with the

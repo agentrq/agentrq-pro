@@ -7,10 +7,12 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,8 +59,28 @@ type noOrganizations struct{ Organizations }
 
 func (noOrganizations) IDOf(context.Context, int64) (int64, error) { return 0, errDown }
 
+// answersOf keeps what was asked about a person who signs in, and answers err.
+type answersOf struct {
+	Members
+	asked []string
+	err   error
+}
+
+func (a *answersOf) AcceptSigningIn(_ context.Context, userID int64, email string, tokens []string) (int64, error) {
+	a.asked = append(a.asked, fmt.Sprint("accept ", userID, " ", email, " ", tokens))
+	if a.err != nil {
+		return 0, a.err
+	}
+	return 70, nil
+}
+
+func (a *answersOf) Asks(_ context.Context, email string) (bool, error) {
+	a.asked = append(a.asked, "asks "+email)
+	return a.err == nil, a.err
+}
+
 func withAll(a Accounts) Controller {
-	return New(Params{Accounts: a, Organizations: noOrganizations{}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
+	return New(Params{Accounts: a, Organizations: noOrganizations{}, Members: &answersOf{err: errDown}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
 		ID: "idp", Name: "Example ID", Client: provider.Client{ID: "i", Secret: "s"},
 		AuthURL: "https://idp.example/a", TokenURL: "https://idp.example/t", UserInfoURL: "https://idp.example/u", IconURL: "https://cdn.example/i",
 	}}})
@@ -97,15 +119,40 @@ func TestSignIn(t *testing.T) {
 
 	a := &fakeAccounts{}
 	got, err := withAll(a).SignIn(verified.context(), rq)
-	if want := (entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/storage/ada"}); err != nil || got != want {
+	if want := (entity.SignedIn{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/storage/ada"}}); err != nil || got != want {
 		t.Errorf("signed in %+v, %v; want %+v", got, err, want)
 	}
 	if want := []entity.Person{{Email: "ada@example.com", Name: "Ada", Picture: "https://p/a", SignUpRegion: "eu"}}; !reflect.DeepEqual(a.asked, want) {
 		t.Errorf("asked for %+v, want %+v", a.asked, want)
 	}
 
+	// With a yes they join, by the address the provider verified, and with none
+	// they are asked; the sign-in goes on when that fails.
+	yes := rq
+	yes.Invitation = []string{"t"}
+	for _, c := range []struct {
+		rq     entity.SignInRequest
+		err    error
+		asked  string
+		joined int64
+		asks   bool
+	}{
+		{yes, nil, "accept 7 ada@example.com [t]", 70, false},
+		{yes, ErrGone, "accept 7 ada@example.com [t]", 0, false},
+		{yes, errDown, "accept 7 ada@example.com [t]", 0, false},
+		{rq, nil, "asks ada@example.com", 0, true},
+		{rq, errDown, "asks ada@example.com", 0, false},
+	} {
+		a := &answersOf{err: c.err}
+		all := withAll(&fakeAccounts{}).(*controller)
+		all.members = a
+		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.asks || !slices.Equal(a.asked, []string{c.asked}) {
+			t.Errorf("%+v: %+v, %v, asked %q", c, got, err, a.asked)
+		}
+	}
+
 	down := errors.New("down")
-	if got, err := withAll(&fakeAccounts{err: down}).SignIn(verified.context(), rq); err != down || got != (entity.Account{}) {
+	if got, err := withAll(&fakeAccounts{err: down}).SignIn(verified.context(), rq); err != down || got != (entity.SignedIn{}) {
 		t.Errorf("no account to be had: %+v, %v", got, err)
 	}
 	for name, c := range map[string]struct {

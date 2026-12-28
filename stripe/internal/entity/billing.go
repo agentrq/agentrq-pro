@@ -4,17 +4,49 @@
 
 package entity
 
-import "time"
+import (
+	"errors"
+	"net/url"
+	"strings"
+	"time"
+)
 
 // SeatsMost are as many seats as an organization can buy.
 const SeatsMost int64 = 1000
 
-// Buyer is a signed-in person and the organization they work in.
+// Buyer is a signed-in person and the account they work on, which another
+// person may have founded: the plan is the account's.
 type Buyer struct {
-	OrganizationID, UserID int64
+	UserID, AccountID int64
+	// OrganizationID is the account's, which the controller looks up.
+	OrganizationID int64
 	// Email is where Stripe sends the receipts.
 	Email string
 }
+
+// NotAdminError is ErrNotAdmin for a member of an organization: Admins are the
+// names of who can pay, and Closed is whether nothing runs until somebody does.
+type NotAdminError struct {
+	Admins []string
+	Closed bool
+}
+
+func (e NotAdminError) Error() string {
+	says := string(ErrNotAdmin)
+	if e.Closed {
+		says = "Nothing runs until this organization has a plan, which only an admin can choose."
+	}
+	switch n := len(e.Admins); n {
+	case 0:
+		return says
+	case 1:
+		return says + " Ask " + e.Admins[0] + "."
+	default:
+		return says + " Ask " + strings.Join(e.Admins[:n-1], ", ") + " or " + e.Admins[n-1] + "."
+	}
+}
+
+func (NotAdminError) Is(target error) bool { return target == ErrNotAdmin }
 
 // Order is what they want to subscribe to.
 type Order struct {
@@ -28,10 +60,42 @@ type Order struct {
 	// at that price from then on.
 	AgentAmount int64
 	TrialDays   int
+	// PlanName is what the plan was called, and AddsTax whether they were told
+	// that tax comes on top.
+	PlanName string
+	AddsTax  bool
+	// Terms are those they accepted, none if none were shown, and AgreesToRenew
+	// whether they agreed that it renews by itself.
+	Terms         Terms
+	AgreesToRenew bool
+}
+
+// Terms are what whoever subscribes has to accept: where they are, and which
+// version. Both are empty for none.
+type Terms struct{ URL, Version string }
+
+// Check is why these are no terms that can be shown and proved.
+func (t Terms) Check() error {
+	if t == (Terms{}) {
+		return nil
+	}
+	if u, err := url.Parse(t.URL); err != nil || u.Scheme != "https" || u.Host == "" || t.Version == "" || len(t.Version) > 64 || len(t.URL) > 255 {
+		return errors.New("stripe: termsUrl has to be an https address and termsVersion name which terms are there, in at most 64 characters; leave both empty for none")
+	}
+	return nil
+}
+
+// Consent is the proof of what somebody was shown and agreed to before they were sent to the
+// page CheckoutID of Stripe's to pay.
+type Consent struct {
+	CheckoutID string
+	Buyer
+	Order
 }
 
 // Billing is what an organization has and can buy.
 type Billing struct {
+	AccountID int64
 	// Its Seats are all the people of one that is on Free.
 	Subscription
 	// Plan is the plan they have, or had, and Period how often it is paid;
@@ -47,6 +111,8 @@ type Billing struct {
 	// AddsTax is whether tax may come on top of what is bought now: Stripe is
 	// the seller.
 	AddsTax bool
+	// Terms are those to accept before anything is bought.
+	Terms Terms
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period

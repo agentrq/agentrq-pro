@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // away is how long the add-on is off before those without a plan count as having
@@ -126,9 +127,10 @@ func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {
 }
 
 // saysClosed is whether an account was closed when this server last asked.
+// AgentRQ leaves root's open though it is in the list.
 func (c *controller) saysClosed(account int64) bool {
 	ids := c.said.Load()
-	return ids != nil && slices.Contains(*ids, account)
+	return ids != nil && account != addon.RootAccountID && slices.Contains(*ids, account)
 }
 
 func (c *controller) ReadClosed(ctx context.Context) {

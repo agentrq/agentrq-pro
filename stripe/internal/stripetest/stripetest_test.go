@@ -29,10 +29,10 @@ func TestStripe(t *testing.T) {
 	if status, body := get(path, Key); status != http.StatusBadRequest || !strings.Contains(body, "resource_missing") {
 		t.Errorf("nobody: %d %s", status, body)
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "canceled", Trial: true, Ended: 5, Seats: 2})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "canceled", Trial: true, Began: 4, Ended: 5, Seats: 2})
 	late := false
 	s.BeforeAnswer(func() { late = true; s.Hold("cus_1") })
-	if status, body := get(path, Key); status != http.StatusOK || !late || !strings.Contains(body, `"ended_at":5`) || !strings.Contains(body, `"trial_start":1`) {
+	if status, body := get(path, Key); status != http.StatusOK || !late || !strings.Contains(body, `"ended_at":5`) || !strings.Contains(body, `"start_date":4`) || !strings.Contains(body, `"trial_start":1`) {
 		t.Errorf("late: %d %s", status, body)
 	}
 	if status, body := get(path, Key); status != http.StatusOK || !strings.Contains(body, `"data":[]`) {
@@ -154,6 +154,8 @@ func TestCheckouts(t *testing.T) {
 	}{
 		{"POST", "/v1/checkout/sessions", session, 400, "resource_missing"},
 		{"POST", "/v1/customers", "email=ada", 200, "cus_new_1"},
+		{"POST", "/v1/customers/cus_new_1", "email=bob", 200, "cus_new_1"},
+		{"POST", "/v1/customers/cus_new_2", "email=bob", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_1"},
 		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=7", 200, "cs_2"},
 		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=0", 400, "parameter_invalid_integer"},

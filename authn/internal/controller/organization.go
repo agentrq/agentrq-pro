@@ -41,7 +41,7 @@ const (
 )
 
 // Telemetry are the actions the add-on counts.
-var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}}
+var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}}
 
 type (
 	// Organizations knows which organization a person works in.
@@ -52,6 +52,11 @@ type (
 		IDOf(ctx context.Context, userID int64) (int64, error)
 		// Of is that organization, with its people.
 		Of(ctx context.Context, userID int64) (entity.Organization, error)
+		// WorksOn is whether personID may work on accountID, as the database
+		// has it now: somebody removed may not at once. An error is no answer.
+		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
+		// Workplaces are the accounts a person can work on, their own first.
+		Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error)
 		// CatchUp gives every account its Personal organization, once the
 		// rows of an account that got another id have followed it. A start
 		// that cannot must not go on.
@@ -142,6 +147,37 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 	out.Plan, out.LicenseType = entity.PlanLicensed, o.LicenseType
 	if o.HasPlans() {
 		out.Plan, out.LicenseType = entity.PlanUnknown, entity.LicenseUnknown
+	}
+	return out, nil
+}
+
+func (o *organizations) WorksOn(ctx context.Context, personID, accountID int64) (bool, error) {
+	return o.Repository.HasMember(ctx, personID, accountID)
+}
+
+func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {
+	// Their own is there from now on, should this be their first request.
+	if _, err := o.IDOf(ctx, personID); err != nil {
+		return nil, err
+	}
+	joined, err := o.Repository.ListJoined(ctx, personID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(joined))
+	for i, j := range joined {
+		ids[i] = j.AccountID
+	}
+	owners, err := o.People.People(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.Workplace, 0, len(joined))
+	for _, j := range joined {
+		// One whose account is being deleted is no place to work any more.
+		if owner, there := owners[j.AccountID]; there || j.AccountID == personID {
+			out = append(out, mapper.JoinedToEntity(j).NamedFor(personID, owner))
+		}
 	}
 	return out, nil
 }

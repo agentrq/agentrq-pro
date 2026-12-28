@@ -29,6 +29,10 @@ type Organization struct {
 	UpdatedAt time.Time `gorm:"not null"`
 	Name      string    `gorm:"type:varchar(255);not null"`
 	Plan      Plan      `gorm:"not null"`
+	// Sends are the invitations sent since SendsSince, for the most there may
+	// be in a day.
+	Sends      int64 `gorm:"not null;default:0"`
+	SendsSince *time.Time
 }
 
 // Member is a person in an organization.
@@ -58,6 +62,15 @@ func (Member) TableName() string { return "addon_authn_members" }
 type Personal struct {
 	Organization Organization
 	Member       Member
+}
+
+// Joined is a person's membership with the organization it is of: AccountID is
+// the account whose Personal organization that is, which what is made there
+// belongs to.
+type Joined struct {
+	AccountID int64
+	Name      string
+	Role      Role
 }
 
 // Counts are the accounts, those that are the admin of their own Personal

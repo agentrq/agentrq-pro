@@ -171,7 +171,7 @@ func TestFreeEnds(t *testing.T) {
 	if row.Status != model.StatusFreeEnded || row.FreeEndsAt != nil || !row.EndedAt.Equal(w.at) || row.FreeNoticeAt != 0 {
 		t.Errorf("ended as %+v", row)
 	}
-	if s, err := w.Billing(ctx, entity.Buyer{OrganizationID: 1, UserID: 10}); err != nil || s.Status != entity.StatusFreeEnded || s.TrialUsed {
+	if s, err := w.Billing(ctx, entity.Buyer{UserID: 10, AccountID: 10}); err != nil || s.Status != entity.StatusFreeEnded || s.TrialUsed {
 		t.Errorf("they see %+v, %v", s, err)
 	}
 	if said := lines.String(); strings.Count(said, string(AuditFreeEnded)) != 2 || strings.Count(said, string(AuditEndFree)) != 1 || !strings.Contains(said, `"organizations":2`) {

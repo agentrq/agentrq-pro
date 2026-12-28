@@ -61,7 +61,7 @@ func (h *handler) searchIssues() fiber.Handler {
 		if rq == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		page, err := h.issues.SearchIssues(ctx, *rq)
 		return projectmapper.FromIssuePageEntityToHTTPResponse(page), err
@@ -75,7 +75,7 @@ func (h *handler) createIssue() fiber.Handler {
 		if !ok || !valid {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.issues.CreateIssue(ctx, projectmapper.FromIssueFieldsEntityToCreateIssueRequestEntity(*f, h.sessionUser(c), ids[0]))
 		return created(c, projectmapper.FromIssueDetailEntityToHTTPResponse(d), err)
@@ -84,7 +84,7 @@ func (h *handler) createIssue() fiber.Handler {
 
 func (h *handler) getIssue() fiber.Handler {
 	return h.issueRoute(true, func(c fiber.Ctx, ref projectentity.IssueRef) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.issues.GetIssue(ctx, ref)
 		return projectmapper.FromIssueDetailEntityToHTTPResponse(d), err
@@ -97,7 +97,7 @@ func (h *handler) updateIssue() fiber.Handler {
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		i, err := h.issues.UpdateIssue(ctx, projectmapper.FromIssueRequestViewToUpdateIssueRequestEntity(rq, *f, ref))
 		return projectmapper.FromIssueEntityToHTTPResponse(i), err
@@ -106,7 +106,7 @@ func (h *handler) updateIssue() fiber.Handler {
 
 func (h *handler) deleteIssue() fiber.Handler {
 	return h.issueRoute(false, func(c fiber.Ctx, ref projectentity.IssueRef) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.issues.DeleteIssue(ctx, ref)
 	})
@@ -127,7 +127,7 @@ func (h *handler) workOnIssue() fiber.Handler {
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		r, err := h.issues.WorkOnIssue(ctx, *rq)
 		return created(c, projectmapper.FromWorkOnIssueResponseEntityToHTTPResponse(r), err)
@@ -139,7 +139,7 @@ func (h *handler) unlinkIssueTask() fiber.Handler {
 		if ref.ID = projectmapper.FromStringToIDEntity(c.Params("taskId")); ref.ID == 0 {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.issues.UnlinkTask(ctx, ref)
 	})
@@ -151,7 +151,7 @@ func (h *handler) issueHistory() fiber.Handler {
 		if page == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		p, err := h.issues.ListHistory(ctx, *page)
 		return projectmapper.FromIssueActivityPageEntityToHTTPResponse(p), err
@@ -173,7 +173,7 @@ func (h *handler) addIssueLink() fiber.Handler {
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		l, err := h.issues.AddLink(ctx, *rq)
 		return created(c, projectmapper.FromIssueLinkEntityToHTTPResponse(l), err)
@@ -185,7 +185,7 @@ func (h *handler) removeIssueLink() fiber.Handler {
 		if ref.ID = projectmapper.FromStringToIDEntity(c.Params("linkId")); ref.ID <= 0 {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.issues.RemoveLink(ctx, ref)
 	})
@@ -206,7 +206,7 @@ func (h *handler) addIssueBlocker() fiber.Handler {
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.issues.AddBlocker(ctx, *rq)
 		return created(c, projectmapper.FromIssueDetailEntityToHTTPResponse(d), err)
@@ -219,7 +219,7 @@ func (h *handler) removeIssueBlocker() fiber.Handler {
 		if rq == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.issues.RemoveBlocker(ctx, *rq)
 		return projectmapper.FromIssueDetailEntityToHTTPResponse(d), err

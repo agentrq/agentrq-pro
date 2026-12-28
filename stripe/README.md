@@ -40,6 +40,8 @@ You need not make anything else in Stripe. The server makes the products and pri
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
+**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them. Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price and the seats that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
+
 ## Who has which plan
 
 | Organization | What it has |
@@ -109,11 +111,11 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 
 ## Subscribing
 
-An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told whom to ask.
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
-- **The trial** is as long as the plan says, and once for each organization. Stripe asks for a card at its start and charges it at its end.
+- **The trial** is as long as the plan says, once for each organization, and once for each person who starts one. Stripe asks for a card at its start and charges it at its end.
 - **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.
 - **Every person in the organization is paid for.**
 - **More counts at once**: a bigger plan, more agents, or by the year instead of by the month. Stripe charges the rest of the paid period, and the price is shown before. If it is another one by the time somebody confirms, nothing is charged and it is shown again. If the payment does not go through, nothing changes, until it is paid on Stripe's page within a day or taken back.
@@ -122,7 +124,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **Who stays on a plan keeps their price**, also when they buy more agents, or their first ones.
 - **Amounts are shown without the tax**, as "$20.00 + tax" where Stripe adds one and as "$20.00" where it does not. How much the tax is, Stripe's page and the invoice say.
 - **How it is paid, the invoices and cancelling** are on Stripe's page, which **Manage subscription** opens. AgentRQ neither keeps nor shows anything of a card. With Stripe as the seller, another one is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
-- **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. This needs the add-on to be on.
+- **When an account is deleted**, its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. The customer in Stripe stays, and so do the few facts about each subscription that tax law asks for: the organization's id, the plan and its dates, Stripe's ids, and whether it began with a trial. No name, email address or other data of a person is kept with them here. What somebody agreed to when they subscribed stays as long, under the number of their account. All of it is deleted seven years after the subscription ended. This needs the add-on to be on.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.
 

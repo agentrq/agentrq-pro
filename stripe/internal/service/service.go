@@ -64,6 +64,9 @@ type (
 		Price(ctx context.Context, p Price) (string, error)
 		// CreateCustomer makes one, and is Stripe's id of it.
 		CreateCustomer(ctx context.Context, c Customer) (string, error)
+		// SaveCustomerEmail has Stripe write to email, to nobody with "". It
+		// is ErrGone for a customer that was deleted in Stripe.
+		SaveCustomerEmail(ctx context.Context, id, email string) error
 		// CreateCheckout makes a page of Stripe's to subscribe on. It is
 		// ErrGone for a customer that was deleted in Stripe, as Portal is.
 		CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error)
@@ -231,7 +234,7 @@ var statuses = map[stripe.SubscriptionStatus]Status{
 
 func subscription(sub *stripe.Subscription) Subscription {
 	out := Subscription{
-		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, EndedAt: unix(sub.EndedAt),
+		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt),
 	}

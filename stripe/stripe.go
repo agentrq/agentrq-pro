@@ -8,6 +8,7 @@
 package stripe
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -44,11 +46,11 @@ const (
 var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\n"),
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsUrl: \"\"\ntermsVersion: \"\"\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset},
 	Check:      check,
 	Build:      build,
 	License:    "PolyForm Noncommercial License 1.0.0",
@@ -69,6 +71,10 @@ type config struct {
 	AllowLiveKey bool `yaml:"allowLiveKey"`
 	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
 	ManagedPayments bool `yaml:"managedPayments"`
+	// TermsURL is where the terms are that whoever subscribes accepts, and
+	// TermsVersion which of them, such as their date; both empty for none.
+	TermsURL     string `yaml:"termsUrl"`
+	TermsVersion string `yaml:"termsVersion"`
 }
 
 // These are what a test replaces: whether the sign-in add-on was built in this
@@ -85,8 +91,10 @@ var errAuthnOff = fmt.Errorf("stripe: the Sign-in add-on does not run, and it ha
 
 func load(c addon.Config) (config, error) {
 	var cfg config
-	err := c.Populate(block, &cfg)
-	return cfg, err
+	if err := c.Populate(block, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion}.Check()
 }
 
 // check refuses a block that would stop the next start. A key that cannot be
@@ -114,8 +122,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
 		zlog.Warn().Msg(missing)
 	}
+	if err := accountid.CatchUp(context.Background(), h, accountIDReset); err != nil {
+		return addon.Parts{}, err
+	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
+		Terms:   entity.Terms{URL: cfg.TermsURL, Version: cfg.TermsVersion},
 		Allowed: limit.ValuesOf,
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
@@ -130,6 +142,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		},
 		ClosedChanged: h.ClosedAccountsChanged,
 		Emails:        func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
+		Names:         func(ctx context.Context, ids []int64) (map[int64]string, error) { return names(ctx, h, ids) },
 		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
@@ -141,7 +154,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		return organizationMade(tx, id)
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
-	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
+	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
 		AdminRoutes:  handler.Admin(routes),
@@ -150,7 +163,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			List:    c.ClosedAccounts,
 			Pages:   []string{"/billing"},
 			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
-			Open:    append([]string{authn.OrganizationRead}, handler.BillingRoutes...),
+			Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
 		},
 		Start: c.Start,
 		Stop:  c.Stop,
@@ -162,6 +175,16 @@ func emails(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, e
 	out := make(map[int64]string, len(users))
 	for id, u := range users {
 		out[id] = u.Email
+	}
+	return out, err
+}
+
+// names are what people are called: their address without a name.
+func names(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]string, len(users))
+	for id, u := range users {
+		out[id] = cmp.Or(u.Name, u.Email)
 	}
 	return out, err
 }
@@ -214,10 +237,15 @@ func hadPlans(tx *gorm.DB) (bool, error) {
 	return r.HasSubscriptions(ctx)
 }
 
+func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
+	ctx, r := repository.In(tx)
+	return controller.AccountIDReset(ctx, r, oldID, newID)
+}
+
 // deleted says that an account is gone, to the add-on if it runs.
 var deleted = make(chan struct{}, 1)
 
-func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
 	addon.AfterCommit(tx, func(context.Context) {
 		select {
 		case deleted <- struct{}{}:
@@ -225,5 +253,5 @@ func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
 		}
 	})
 	ctx, r := repository.In(tx)
-	return controller.AccountDeleted(ctx, r)
+	return controller.AccountDeleted(ctx, r, userID)
 }

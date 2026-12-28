@@ -16,6 +16,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -27,14 +28,16 @@ type handler struct {
 	router   fiber.Router
 	projects project.Controller
 	issues   issue.Controller
-	userID   func(c fiber.Ctx) string
+	person   func(c fiber.Ctx) string
+	account  func(c fiber.Ctx) string
 }
 
 // Routes registers the projects and issues routes on the signed-in router;
-// userID is the signed-in user's id, in a request.
-func Routes(projects project.Controller, issues issue.Controller, userID func(c fiber.Ctx) string) func(r fiber.Router) {
+// person is who is signed in, in a request, and account the account they work
+// on.
+func Routes(projects project.Controller, issues issue.Controller, person, account func(c fiber.Ctx) string) func(r fiber.Router) {
 	return func(r fiber.Router) {
-		h := &handler{router: r, projects: projects, issues: issues, userID: userID}
+		h := &handler{router: r, projects: projects, issues: issues, person: person, account: account}
 		h.registerTeamRoutes()
 		h.registerProjectRoutes()
 		h.registerIssueRoutes()
@@ -54,13 +57,16 @@ var (
 	teamPathTeam    = []string{"teamId"}
 )
 
-func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(c.Context(), requestTimeout)
+// newContext is a request's context, naming the person when they work in
+// another account than their own.
+func (h *handler) newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
+	ctx := byperson.With(c.Context(), monoflake.IDFromBase62(h.person(c)).Int64(), h.sessionUser(c))
+	return context.WithTimeout(ctx, requestTimeout)
 }
 
-// sessionUser is the signed-in user.
+// sessionUser is the account the request works on.
 func (h *handler) sessionUser(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(h.userID(c)).Int64()
+	return monoflake.IDFromBase62(h.account(c)).Int64()
 }
 
 // teamError answers a refused request: an issue's blocker that would close

@@ -76,7 +76,7 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
       </PlanOffers>
@@ -210,7 +210,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun. You can cancel at any time under Manage subscription.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
@@ -221,8 +221,10 @@ async function confirmed() {
 
 // By the month or by the year, as a link to this page says.
 const wanted = new URL(window.location.href).searchParams.get('period') ?? ''
-// What they come back from at Stripe: done, back or portal.
+// What they come back from at Stripe: done, back or portal, and the account it
+// was for. This page may show another one by now.
 let back = ''
+let account = null
 
 async function start() {
   loading.value = true
@@ -234,12 +236,14 @@ async function start() {
   }
   loading.value = false
   if (!billing.value) return
-  if (back === 'done') return confirmed()
+  const elsewhere = account && account !== billing.value.accountId
+  if (back === 'done' && !elsewhere) return confirmed()
+  if (back === 'done') await greet('You subscribed for another organization. This page shows the one you work in now.')
   // Whatever they did or paid at Stripe may not be here yet, however they came
   // back: nobody is told to pay what is paid.
   if (billing.value.hasCustomer) await fresh(OLD)
   // They may have paid in another window.
-  if (back === 'back' && billing.value.canSubscribe && !stale.value) greet('Nothing was charged.')
+  if (back === 'back' && !elsewhere && billing.value.canSubscribe && !stale.value) greet('Nothing was charged.')
 }
 
 // Whether they were sent to Stripe.
@@ -260,10 +264,12 @@ onMounted(() => {
   window.addEventListener('focus', focused)
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
+  account = here.searchParams.get('account')
   if (back) {
     // Said once: not again when the page is loaded anew. The router keeps the
     // address in its state too, and would put it back.
     here.searchParams.delete('checkout')
+    here.searchParams.delete('account')
     window.history.replaceState({ ...window.history.state, current: here.pathname + here.search + here.hash }, '', here)
   }
   return start()

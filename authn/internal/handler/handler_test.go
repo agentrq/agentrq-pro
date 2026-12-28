@@ -5,12 +5,14 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -32,6 +34,8 @@ type fake struct {
 	finished string
 	started  addon.NewSession
 	refused  addon.SignInRefusal
+	in       entity.SignedIn
+	to       string
 }
 
 func (f *fake) Has(entity.Provider) bool { return !f.missing }
@@ -40,25 +44,28 @@ func (f *fake) AuthURL(_ context.Context, rq entity.AuthURLRequest) (string, err
 	return "https://idp.example/a?state=" + rq.State + "&cb=" + rq.CallbackURL, f.authURL
 }
 
-func (f *fake) SignIn(_ context.Context, rq entity.SignInRequest) (entity.Account, error) {
+func (f *fake) SignIn(_ context.Context, rq entity.SignInRequest) (entity.SignedIn, error) {
 	f.asked = entity.SignInRequest{
 		Provider: entity.Provider{Method: rq.Provider.Method, ID: fmt.Sprint(rq.Provider.ID)},
-		Code:     fmt.Sprint(rq.Code), CallbackURL: rq.CallbackURL, SignUpRegion: rq.SignUpRegion,
+		Code:     fmt.Sprint(rq.Code), CallbackURL: rq.CallbackURL, SignUpRegion: rq.SignUpRegion, Invitation: rq.Invitation,
 	}
-	return entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, f.signIn
+	f.in.Account = entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}
+	return f.in, f.signIn
 }
 
 func (f *fake) app() *fiber.App {
 	app := fiber.New()
 	Routes(Params{
 		Controller: f,
+		Invitees:   fakeInvitees{},
 		Request:    func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 		SignIn: addon.SignIn{
 			Begin: func(_ fiber.Ctx, p string) (string, error) { f.began = p; return "st", f.begin },
 			Finish: func(_ fiber.Ctx, p string) (addon.StartedSignIn, error) {
 				f.finished = p
-				return addon.StartedSignIn{RedirectURL: "/pano", SignUpRegion: "eu"}, f.finish
+				return addon.StartedSignIn{RedirectURL: cmp.Or(f.to, "/pano"), SignUpRegion: "eu"}, f.finish
 			},
+			RedirectURL: func(string) string { return "/base/" },
 			CallbackURL: func(_ fiber.Ctx, path string) string { return "https://app" + path },
 			Start:       func(_ fiber.Ctx, n addon.NewSession) error { f.started = n; return f.start },
 			Refuse: func(c fiber.Ctx, r addon.SignInRefusal) error {
@@ -114,7 +121,7 @@ func TestCallback(t *testing.T) {
 		if got := f.get(t, path+"/callback?code=c&state=st"); got != "302 /pano" || f.finished != p.Key() {
 			t.Errorf("%s: %s, finished as %q", path, got, f.finished)
 		}
-		if want := (entity.SignInRequest{Provider: p, Code: "c", CallbackURL: "https://app" + path + "/callback", SignUpRegion: "eu"}); f.asked != want {
+		if want := (entity.SignInRequest{Provider: p, Code: "c", CallbackURL: "https://app" + path + "/callback", SignUpRegion: "eu"}); !reflect.DeepEqual(f.asked, want) {
 			t.Errorf("%s: asked %+v, want %+v", path, f.asked, want)
 		}
 		if want := (addon.User{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}); f.started.User != want || f.started.Method != p.Method {
