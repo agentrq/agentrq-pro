@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -86,6 +87,24 @@ func TestTurningOnOrMovingAWebhookChecksItsEndpoint(t *testing.T) {
 	}
 	_, err = f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{URL: ptr("https://z.io")})
 	wantWebhookError(t, err, "without the challenge")
+}
+
+type unreachable struct{}
+
+func (unreachable) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, &net.DNSError{Err: "no such host", Name: r.URL.Hostname(), IsNotFound: true}
+}
+
+// An agent turns a webhook on without having been shown its whole host.
+func TestAFailedCheckDoesNotNameTheWholeHost(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	w := f.create(t, "https://s3cret.m.example.net/in", "*")
+	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	f.c.client = &http.Client{Transport: unreachable{}}
+	_, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(true)})
+	wantWebhookError(t, err, "did not verify: lookup ….example.net: no such host")
 }
 
 func TestChecksAreRateLimited(t *testing.T) {

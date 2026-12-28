@@ -74,6 +74,7 @@ func TestCreateRefusesWhatCannotBeSent(t *testing.T) {
 		{entity.WebhookRequest{URL: ptr("https://x.io/" + strings.Repeat("a", maxURLLength)), Events: &events}, "1 to"},
 		{entity.WebhookRequest{URL: ptr("://nope"), Events: &events}, "not a valid URL"},
 		{entity.WebhookRequest{URL: ptr("https:///path"), Events: &events}, "not a valid URL"},
+		{entity.WebhookRequest{URL: ptr("https://….x.io/…"), Events: &events}, "shortened"},
 		{entity.WebhookRequest{URL: ptr("https://u:p@x.io"), Events: &events}, "user name"},
 		{entity.WebhookRequest{URL: ptr("https://x.io/#frag"), Events: &events}, "fragment"},
 		{entity.WebhookRequest{URL: ptr("http://x.io"), Events: &events}, "https://"},

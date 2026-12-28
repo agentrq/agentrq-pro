@@ -12,7 +12,8 @@ import (
 type Webhook struct {
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspaceId"`
-	// URL ends in "/…" after its host for somebody who may only read it.
+	// URL is only the end of its host, "https://….example.com/…", for somebody
+	// who may only read it and for an agent.
 	URL         string   `json:"url"`
 	Description string   `json:"description"`
 	Events      []string `json:"events"`

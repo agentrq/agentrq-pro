@@ -48,7 +48,7 @@ func (f *fakeWebhooks) record(name string, userID, workspaceID, id int64) {
 var created = time.Date(2026, 12, 13, 21, 0, 0, 0, time.UTC)
 
 func (f *fakeWebhooks) webhook(secret string) entity.Webhook {
-	return entity.Webhook{ID: hook, WorkspaceID: ws, URL: "https://hooks.example.com/a", Enabled: true,
+	return entity.Webhook{ID: hook, WorkspaceID: ws, URL: "https://s3cret.hooks.example.com/s3cret", Enabled: true,
 		Events: []string{"task.created"}, CreatedAt: created, UpdatedAt: created, Secret: secret}
 }
 
@@ -180,7 +180,7 @@ func TestActions(t *testing.T) {
 		want            []string
 	}{
 		{"eventTypes", "", 0, []string{`"type":"task.created"`}},
-		{"list", `{"workspaceId": "` + wsID + `"}`, 0, []string{`"url":"https://hooks.example.com/a"`}},
+		{"list", `{"workspaceId": "` + wsID + `"}`, 0, []string{`"url":"https://….example.com/…"`}},
 		{"get", one, hook, []string{`"id":"` + hookID + `"`}},
 		{"create", `{"workspaceId": "` + wsID + `", "url": "https://hooks.example.com/a", "description": "CI", "events": ["task.created"]}`, 0,
 			[]string{`"secret":"whsec_once"`}},
@@ -199,6 +199,10 @@ func TestActions(t *testing.T) {
 				if !strings.Contains(out, w) {
 					t.Errorf("answer %s lacks %s", out, w)
 				}
+			}
+			// The tool cannot tell who gave its agent the task.
+			if strings.Contains(out, "s3cret") {
+				t.Errorf("the whole url is answered: %s", out)
 			}
 			if f.called != tc.action {
 				t.Errorf("called %s", f.called)
@@ -331,11 +335,11 @@ func TestPluginsCopyTheReference(t *testing.T) {
 	}
 }
 
-// The tool answers whole URLs and changes webhooks, as only the account's own
-// person may. When agentrq says who else's agent is asking, it has to leave out
-// and refuse as the routes do; that work replaces this test.
+// The tool changes webhooks, as only the account's own person may. When agentrq
+// says that a member's agent is asking, it has to refuse as the routes do; that
+// work replaces this test.
 func TestOnlyTheAccountItselfCanAsk(t *testing.T) {
 	if _, ok := reflect.TypeOf(addon.ToolCall{}).FieldByName("MemberID"); ok {
-		t.Error("a member's agent can call the tool: give it hosts only, and refuse its changes")
+		t.Error("a member's agent can call the tool: refuse its changes")
 	}
 }

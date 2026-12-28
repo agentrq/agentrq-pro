@@ -122,17 +122,20 @@ func TestAListSomebodyMayOnlyReadSaysSo(t *testing.T) {
 	}
 }
 
-// A URL can hold a token anywhere after its host.
-func TestWhoMayOnlyReadSeesTheHostAlone(t *testing.T) {
+// A URL can hold a token anywhere but in the end of its host.
+func TestAShortenedURLHoldsNoToken(t *testing.T) {
 	for url, want := range map[string]string{
-		"https://hooks.example.com/services/T0/s3cret?token=s3cret": "https://hooks.example.com/…",
+		"https://hooks.example.com/services/T0/s3cret?token=s3cret": "https://….example.com/…",
+		"https://s3cret.m.example.net:8443/":                        "https://….example.net:8443/…",
+		"https://example.com/s3cret":                                "https://example.com/…",
 		"http://10.0.0.5:8443?s3cret":                               "http://10.0.0.5:8443/…",
-		"https://hooks.example.com":                                 "https://hooks.example.com/…",
-		"https://u:s3cret@hooks.example.com/s3cret#s3cret":          "https://hooks.example.com/…",
+		"http://[fd00::5]:8443/s3cret":                              "http://[fd00::5]:8443/…",
+		"https://u:s3cret@hooks.example.com/s3cret#s3cret":          "https://….example.com/…",
 		"https://hooks.example.com:s3cret/":                         "…",
 	} {
 		w := entity.Webhook{ID: 3, WorkspaceID: 2, URL: url}
-		for _, got := range []string{string(FromWebhookEntityToHTTPResponse(w, true)), string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{w}, true))} {
+		for _, got := range []string{string(FromWebhookEntityToHTTPResponse(w, true)), string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{w}, true)),
+			string(FromWebhookEntitiesToToolResponse([]entity.Webhook{w}))} {
 			if !strings.Contains(got, `"url":"`+want+`"`) || strings.Contains(got, "s3cret") {
 				t.Errorf("%s is answered as %s", url, got)
 			}
@@ -140,6 +143,10 @@ func TestWhoMayOnlyReadSeesTheHostAlone(t *testing.T) {
 		if got := string(FromWebhookEntityToHTTPResponse(w, false)); !strings.Contains(got, `"url":"`+url+`"`) {
 			t.Errorf("who may change it is answered %s", got)
 		}
+	}
+	// An agent may change what it is listed.
+	if got := string(FromWebhookEntitiesToToolResponse(nil)); got != `{"webhooks":[]}` {
+		t.Errorf("an agent is listed %s", got)
 	}
 }
 

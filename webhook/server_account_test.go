@@ -44,7 +44,7 @@ func TestServer_OnlyItsOwnAccountChangesItsWebhooks(t *testing.T) {
 			s.AddWorkspace(workspace, alice, "Site")
 			base := "/workspaces/" + monoflake.ID(workspace).String() + "/webhooks"
 
-			code, body := s.Call(alice, "POST", base, `{"url":"https://receiver.test/h/s3cret?token=s3cret","events":["task.created"]}`)
+			code, body := s.Call(alice, "POST", base, `{"url":"https://s3cret.hooks.receiver.test/h/s3cret?token=s3cret","events":["task.created"]}`)
 			if code != http.StatusCreated {
 				t.Fatalf("alice's create answered %d %s", code, body)
 			}
@@ -100,7 +100,7 @@ func TestServer_OnlyItsOwnAccountChangesItsWebhooks(t *testing.T) {
 				t.Errorf("bob in alice's account reads %d webhooks, read only %v", n, readOnly)
 			}
 			// The rest of a URL can be a credential: only who may change it sees it.
-			const host, whole = `"url":"https://receiver.test/…"`, `"url":"https://receiver.test/h/s3cret?token=s3cret"`
+			const host, whole = `"url":"https://….receiver.test/…"`, `"url":"https://s3cret.hooks.receiver.test/h/s3cret?token=s3cret"`
 			if !strings.Contains(body, host) {
 				t.Errorf("bob's list has another url: %s", body)
 			}

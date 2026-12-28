@@ -7,8 +7,10 @@ package mapper
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	view "github.com/agentrq/agentrq-pro/webhook/internal/view"
@@ -69,23 +71,33 @@ func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {
 	return &entity.WebhookRequest{URL: v.URL, Description: v.Description, Events: v.Events, Enabled: v.Enabled}
 }
 
-// hostOnly is raw without what follows its host, where a receiver may have put
-// a token.
-func hostOnly(raw string) string {
+// ShortHost is the last two parts of a host's name: a receiver may have put a
+// token before them. An IP address is whole.
+func ShortHost(name string) string {
+	parts := strings.Split(name, ".")
+	if len(parts) < 3 || net.ParseIP(name) != nil {
+		return name
+	}
+	return "…." + strings.Join(parts[len(parts)-2:], ".")
+}
+
+// shortURL is raw with no more than the end of its host: what is before and
+// after it can be a credential.
+func shortURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "…"
 	}
-	return u.Scheme + "://" + u.Host + "/…"
+	return u.Scheme + "://" + strings.Replace(u.Host, u.Hostname(), ShortHost(u.Hostname()), 1) + "/…"
 }
 
-func fromWebhookEntityToView(e entity.Webhook, readOnly bool) view.Webhook {
+func fromWebhookEntityToView(e entity.Webhook, short bool) view.Webhook {
 	events := e.Events
 	if events == nil {
 		events = []string{}
 	}
-	if readOnly {
-		e.URL = hostOnly(e.URL)
+	if short {
+		e.URL = shortURL(e.URL)
 	}
 	return view.Webhook{
 		ID: monoflake.ID(e.ID).String(), WorkspaceID: monoflake.ID(e.WorkspaceID).String(),
@@ -96,22 +108,33 @@ func fromWebhookEntityToView(e entity.Webhook, readOnly bool) view.Webhook {
 	}
 }
 
-// FromWebhookEntityToHTTPResponse answers with one webhook. A caller who may
-// only read it is told the host alone of its URL.
-func FromWebhookEntityToHTTPResponse(e entity.Webhook, readOnly bool) []byte {
-	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e, readOnly)})
+// FromWebhookEntityToHTTPResponse answers with one webhook, its URL shortened
+// for a caller who may not see it whole.
+func FromWebhookEntityToHTTPResponse(e entity.Webhook, short bool) []byte {
+	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e, short)})
 	return b
 }
 
 // FromWebhookEntitiesToHTTPResponse answers with a workspace's webhooks, and
-// whether the caller may only read them, and then only the hosts of their URLs.
+// whether the caller may only read them: their URLs are shortened then.
 func FromWebhookEntitiesToHTTPResponse(es []entity.Webhook, readOnly bool) []byte {
+	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: fromWebhookEntitiesToView(es, readOnly), ReadOnly: readOnly})
+	return b
+}
+
+// FromWebhookEntitiesToToolResponse answers an agent with a workspace's
+// webhooks, their URLs shortened.
+func FromWebhookEntitiesToToolResponse(es []entity.Webhook) []byte {
+	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: fromWebhookEntitiesToView(es, true)})
+	return b
+}
+
+func fromWebhookEntitiesToView(es []entity.Webhook, short bool) []view.Webhook {
 	out := make([]view.Webhook, len(es))
 	for i, e := range es {
-		out[i] = fromWebhookEntityToView(e, readOnly)
+		out[i] = fromWebhookEntityToView(e, short)
 	}
-	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: out, ReadOnly: readOnly})
-	return b
+	return out
 }
 
 // FromWebhookEventTypeEntitiesToHTTPResponse answers with the events a
