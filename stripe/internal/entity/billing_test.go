@@ -51,13 +51,41 @@ func TestSeatsToFill(t *testing.T) {
 }
 
 func TestNotAdminError(t *testing.T) {
-	const open, closed = string(ErrNotAdmin), "Nothing runs until this organization has a plan, which only an admin can choose."
 	for want, e := range map[string]NotAdminError{
-		open: {}, closed: {Closed: true}, open + " Ask Ada.": {Admins: []string{"Ada"}}, closed + " Ask Ada or Bob.": {Admins: []string{"Ada", "Bob"}, Closed: true},
-		open + " Ask Ada, Bob or Cy.": {Admins: []string{"Ada", "Bob", "Cy"}},
+		"Only an admin of the organization can see and change its plan. Ask an admin of your organization.":                   {},
+		"Nothing runs until this organization has a plan, which only an admin can choose. Ask an admin of your organization.": {Closed: true},
 	} {
 		if e.Error() != want || !errors.Is(e, ErrNotAdmin) || errors.Is(e, ErrUndecided) {
 			t.Errorf("%+v says %q, want %q", e, e, want)
+		}
+	}
+}
+
+func TestPromises(t *testing.T) {
+	const later = "35 days before each later payment. In the United Kingdom also "
+	for _, tc := range []struct {
+		period Period
+		days   int
+		want   string
+	}{
+		{PeriodMonth, 0, "In the United Kingdom by email about every six months, 7 days before a payment."},
+		{PeriodMonth, 3, "By email as soon as the trial begins. In the United Kingdom also about every six months, 7 days before a payment."},
+		{PeriodMonth, 14, "By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment."},
+		{PeriodYear, 0, "By email " + later + "7 days before each later one."},
+		{PeriodYear, 3, "By email as soon as the trial begins, and " + later + "7 days before each later one."},
+		{PeriodYear, 5, "By email 3 days before the first payment, and " + later + "7 days before each later one."},
+		{PeriodYear, 6, "By email 3 days before the first payment, and " + later + "5 days before the first, and 7 days before each later one."},
+		{PeriodYear, 7, "By email 3 days before the first payment, and " + later + "6 days before the first, and 7 days before each later one."},
+		{PeriodYear, 8, "By email 3 days before the first payment, and " + later + "7 days before each."},
+		{PeriodYear, 14, "By email 3 days before the first payment, and " + later + "7 days before each."},
+	} {
+		if got := PromisesOf(tc.period, tc.days, true); got != (Promises{newPrice, tc.want}) {
+			t.Errorf("%v after %d days: %q", tc.period, tc.days, got)
+		}
+	}
+	for _, none := range []Promises{PromisesOf(PeriodYear, 14, false), PromisesOf(0, 14, true)} {
+		if none != (Promises{NewPrice: newPrice}) {
+			t.Errorf("reminders of nobody: %q", none)
 		}
 	}
 }

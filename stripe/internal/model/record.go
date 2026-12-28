@@ -59,11 +59,16 @@ type Consent struct {
 	// before this column was there, which was: "I agree that this renews by
 	// itself every month, and that I pay for it each time, until I cancel.", or
 	// every year.
-	Renewal  string `gorm:"type:varchar(255);not null;default:''"`
-	PlanID   int16  `gorm:"not null"`
-	PlanName string `gorm:"type:varchar(64);not null"`
-	Period   Period `gorm:"not null"`
-	Seats    int64  `gorm:"not null"`
+	Renewal string `gorm:"type:varchar(255);not null;default:''"`
+	// NewPrice and Reminders are what they were promised to be told before the
+	// price changes and before they pay; '' for nothing, or from before these
+	// columns were there.
+	NewPrice  string `gorm:"type:varchar(255);not null;default:''"`
+	Reminders string `gorm:"type:varchar(512);not null;default:''"`
+	PlanID    int16  `gorm:"not null"`
+	PlanName  string `gorm:"type:varchar(64);not null"`
+	Period    Period `gorm:"not null"`
+	Seats     int64  `gorm:"not null"`
 	// SeatAmount and AgentAmount are for one of each, in cents of a US dollar.
 	SeatAmount  int64 `gorm:"not null"`
 	AgentAmount int64 `gorm:"not null"`

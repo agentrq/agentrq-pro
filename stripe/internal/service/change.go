@@ -133,7 +133,7 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 	}
 	if own != nil && own.Status == stripe.InvoiceStatusPaid && own.StatusTransitions != nil {
 		// What was charged, after a credit, as NextPayment has it.
-		out.Paid, out.PaidAt = own.AmountDue, unix(own.StatusTransitions.PaidAt)
+		out.Paid, out.Taxed, out.PaidAt = own.AmountDue, withoutTax(own, own.AmountDue).Taxed, unix(own.StatusTransitions.PaidAt)
 	}
 	// Where they live now: an invoice may be a year old.
 	one := &stripe.SubscriptionRetrieveParams{}

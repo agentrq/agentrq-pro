@@ -102,6 +102,7 @@ describe('what is paid', () => {
       { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month + tax' },
       { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month + tax' },
     ])
+    expect(lines(active, { amount: 2500, taxed: true, currency: 'GBP' })[0].under).toBe('Paid in GBP, at the exchange rate of that day.')
     // None is added: no word about it.
     expect(lines(active, { amount: 2500, taxed: false })).toEqual([
       { label: 'Next payment', value: '$25.00 on January 27, 2027', under: '' },
@@ -134,31 +135,32 @@ describe('what is paid', () => {
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })
-    const facts = (...of) => Object.fromEntries(orderFacts(pro, ...of))
-    expect(orderFacts(pro, 'month', 3, 14, ' + tax', true)).toEqual([
-      ['You pay', 'Nothing for 14 days, then $60.00 a month + tax, until you cancel. The first payment is on January 11, 2027, if you start today.'],
+    const sold = { ...pro, promises: { month: { newPrice: 'Told of it.', reminders: 'Before each.' }, year: { newPrice: 'Told of it.', reminders: '' } } }
+    const now = Date.now(), tax = ' + tax'
+    expect(orderFacts(sold, 'month', 3, { days: 14, tax, now, back: true })).toEqual([
+      ['Due today', 'Nothing.', true],
+      ['First payment', 'On January 11, 2027, if you start today: $60.00 + tax.', true],
+      ['After that', 'The same every month, until you cancel.', true],
       ['At least', 'Nothing, if you cancel before the first payment.'],
       ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
-      ['New price', 'You are told 30 days before it changes.'],
-      ['Reminders', 'By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.'],
+      ['New price', 'Told of it.'],
+      ['Reminders', 'Before each.'],
     ])
     // A year also says what it is by the month, and a server without email promises none.
-    expect(facts('year', 1, 0, '', false)).toMatchObject({ 'You pay': '$200.00 a year, until you cancel. The first payment is today. That is about $16.67 a month.', 'At least': '$200.00, if you cancel before the next payment.' })
-    expect(facts('year', 1, 0, ' + tax', false)['You pay']).toMatch(/ That is about \$16\.67 a month, before tax\.$/)
-    expect(facts('year', 1, 0, '', false)).not.toHaveProperty('Reminders')
-    expect(facts('year', 1, 14, '', true).Reminders).toBe('By email 3 days before the first payment, and 35 days before each later payment. In the United Kingdom also 7 days before each.')
-    expect(facts('year', 1, 7, '', true).Reminders).toBe('By email 3 days before the first payment, and 35 days before each later payment. In the United Kingdom also once more before the first, and 7 days before each later one.')
-    expect(facts('year', 1, 5, '', true).Reminders).toBe('By email 3 days before the first payment, and 35 days before each later payment. In the United Kingdom also 7 days before each later one.')
-    expect(facts('month', 1, 3, '', true).Reminders).toMatch(/^By email as soon as the trial begins\. In /)
-    expect(facts('year', 1, 0, '', true).Reminders).toBe('By email 35 days before each later payment. In the United Kingdom also 7 days before each later one.')
-    expect(facts('month', 1, 0, '', true).Reminders).toBe('In the United Kingdom by email about every six months, 7 days before a payment.')
+    const facts = (o) => Object.fromEntries(orderFacts(sold, 'year', 1, { days: 0, tax: '', now, ...o }))
+    expect(facts({})).toEqual({
+      'Due today': '$200.00.', 'After that': 'The same every year, until you cancel. That is about $16.67 a month.', 'At least': '$200.00, if you cancel before the next payment.',
+      'To cancel': expect.any(String), 'New price': 'Told of it.',
+    })
+    expect(facts({ tax, back: true })).toMatchObject({ 'Due today': '$200.00 + tax, less a credit if you have one.', 'After that': expect.stringMatching(/ That is about \$16\.67 a month, before tax\.$/) })
+    expect(orderFacts(pro, 'month', 1, { days: 0, tax, now })).toHaveLength(4)
     vi.useRealTimers()
   })
   it('says the same during the trial, unless nothing will be paid', () => {
     const b = { ...active, status: 'trial', seats: 3 }
     expect(trialSays(b, { amount: 500, taxed: true })).toMatch(/^Your trial ends on January 27, 2027 at \d+:\d\d.*\. You then pay \$5\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.$/)
     // Not known, or nothing: no amount of ours.
-    expect(trialSays(b, null)).toMatch(/M\. Your subscription then begins\. To pay nothing, cancel before then/)
+    expect(trialSays(b, null)).toMatch(/M\. You then pay for the first month, and by the month from then on\. To pay nothing, cancel before then/)
     expect(trialSays(b, null)).not.toContain('$')
     for (const no of [{ endsAt: at }, { status: 'active' }, { unknownPrice: true }]) expect(trialSays({ ...b, ...no }, null)).toBe('')
   })

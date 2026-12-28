@@ -89,7 +89,7 @@ If the server sends email, every admin of the organization gets one, once each:
 
 The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does. Whoever subscribed before that day gets the reminders, but not the two emails that name the money back.
 
-- **At once after they subscribed: all that they agreed to**, for the person who did to keep: the plan, the seats, the price and the terms as they were then, what they pay next, how to cancel, and until when they get money back.
+- **At once after they subscribed: all that they agreed to**, for the person who did to keep: the plan, the seats, the price and the terms as they were then, what they paid and pay next, what the page promised to tell them later, how to cancel, and until when they get money back. It goes once the payment is through, and is tried again until it can go.
 - **The two reminders above say more**: the amount with the tax, what was paid for the period that runs, when the payment after it is due and what is paid at least.
 - **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
 - **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
@@ -98,7 +98,7 @@ The law there asks for more, for contracts with private buyers from January 1, 2
 
 ### What Stripe sends
 
-Stripe, as the seller, sends the others itself: that a trial has begun, that one of more than 7 days ends, receipts, and one 15 days before a yearly renewal. So before the end of a longer trial there are two, one from Stripe and one from this server. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
+Stripe, as the seller, sends the others itself: that a trial has begun, that one of more than 7 days ends, receipts, and one 15 days before a yearly renewal. So before the end of a longer trial there are two, one from Stripe and one from this server. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself. If a server stops right after it sent an email, that one can come twice.
 
 ## After a subscription has ended
 
@@ -135,7 +135,7 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 
 ## Subscribing
 
-An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told whom to ask.
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told to ask an admin. When somebody is no admin any more, a payment page that they left open is closed within five minutes.
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 

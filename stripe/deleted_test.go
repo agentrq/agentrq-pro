@@ -17,6 +17,12 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
+// order is one of Pro by the month, as the page sends it from a server without
+// email and terms.
+func order(seats, trialDays int) string {
+	return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.","newPrice":"You are told 30 days before it changes."}`, seats, trialDays)
+}
+
 // Whoever deletes their own organization pays for it no longer, can buy
 // nothing for it, works in it no more, and is remembered to have had a trial.
 // Who else pays is left alone.
@@ -33,14 +39,11 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		// The order names the trial that the plan has, whatever a new plan starts with.
 		var trial int
 		must(t, s.DB().Table("addon_stripe_plans").Select("trial_days").Where("id = 2").Scan(&trial).Error)
-		order := func(seats int) string {
-			return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`, seats, trial)
-		}
 		// Ada works in Bob's too.
 		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
 		subscribes := func(who int64, n int) string {
 			t.Helper()
-			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", order(n)); status != http.StatusOK {
+			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", order(n, trial)); status != http.StatusOK {
 				t.Fatalf("%d %s", status, body)
 			}
 			made := pretend.Checkouts()
@@ -80,7 +83,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("%d %s", status, body)
 		}
-		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1)); status != http.StatusForbidden {
+		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, trial)); status != http.StatusForbidden {
 			t.Errorf("a new checkout for a deleted organization: %d %s", status, body)
 		}
 		// The person stays, and had their trial: a new organization of theirs

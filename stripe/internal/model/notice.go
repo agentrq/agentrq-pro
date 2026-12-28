@@ -29,10 +29,12 @@ type Notice struct {
 	OrganizationID int64      `gorm:"primaryKey;autoIncrement:false"`
 	Kind           NoticeKind `gorm:"primaryKey;autoIncrement:false"`
 	About          time.Time  `gorm:"primaryKey"`
-	// ClaimedUntil is until when, in seconds, one server sees to it, and SentAt
-	// when it was sent; null for not yet.
+	// ClaimedUntil is until when, in seconds, one server sees to it, or nobody
+	// needs to look again. SentAt is when it was sent, and SkippedAt when it was
+	// clear that nobody is to be told; with neither it is still open.
 	ClaimedUntil int64 `gorm:"not null"`
 	SentAt       *time.Time
+	SkippedAt    *time.Time
 }
 
 // TableName is the notices' table.
@@ -46,6 +48,9 @@ type NoticesDue struct {
 	StripeAccount string
 	Now, Until    time.Time
 	Most          int
+	// Law is how long before the first payment after a trial the reminder of the
+	// law can go at the latest, and Apart how far two emails are from another.
+	Law, Apart time.Duration
 	// Since is after when whoever subscribed or was reminded is not again, for the
 	// kind NoticeReminds, and after when a payment came or the subscription began,
 	// for NoticeCoolingOff and NoticeBegun.

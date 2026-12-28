@@ -93,9 +93,13 @@ type (
 		ChangeLater(ctx context.Context, c Change, yearly bool) error
 		TakeBack(ctx context.Context, scheduleID string) error
 		Drop(ctx context.Context, invoiceID string) error
-		// CheckoutOf is the id of the page that a subscription was bought on; ""
-		// for one that was made in Stripe itself.
-		CheckoutOf(ctx context.Context, subscriptionID string) (string, error)
+		// CheckoutOf is the page that a subscription was bought on, without an
+		// id for one that Stripe has none of: it was made in Stripe itself, or
+		// Stripe does not have the two together yet.
+		CheckoutOf(ctx context.Context, subscriptionID string) (Ordered, error)
+		// EndCheckout has nobody pay on this page any more. It does nothing to
+		// one that was paid, or is over.
+		EndCheckout(ctx context.Context, id string) error
 		// NextPayment is what is paid next.
 		NextPayment(ctx context.Context, subscriptionID string) (Amount, error)
 		// Payer is who pays a subscription whose period began at from; zero for

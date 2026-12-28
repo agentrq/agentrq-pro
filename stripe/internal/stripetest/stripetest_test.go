@@ -188,6 +188,7 @@ func TestCheckouts(t *testing.T) {
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
 		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1", "", 200, `"payment_status":"paid","status":"open"`},
 		{"GET", "/v1/checkout/sessions?subscription=sub_9", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
@@ -205,6 +206,12 @@ func TestCheckouts(t *testing.T) {
 	}
 	if !s.Pay("cs_1") || !s.Pay("cs_2") || s.Pay("cs_3") || s.Pay("cs_9") {
 		t.Errorf("paid: %+v", s.Checkouts())
+	}
+	for _, says := range []string{"unpaid", "paid"} {
+		s.PaymentIs(says)
+		if _, body := send("GET", "/v1/checkout/sessions?subscription=sub_of_cs_2", ""); !strings.Contains(body, `"payment_status":"`+says+`","status":"complete"`) {
+			t.Errorf("not %s: %s", says, body)
+		}
 	}
 	held := s.Held("cus_new_1")
 	if len(held) != 2 || held[0].Status != "trialing" || !held[0].Trial || held[1].Status != "active" || held[1].Seats != 2 || held[1].Price != "price_1" {
