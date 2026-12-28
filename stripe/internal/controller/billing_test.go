@@ -22,7 +22,7 @@ import (
 
 var (
 	ada      = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
-	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: accepted, AgreesToRenew: true}
+	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, PlanName: "Pro", AddsTax: true, Terms: accepted, Refunds: entity.Refunds, AgreesToRenew: true}
 	accepted = entity.Terms{URL: "https://agentrq.example/terms", Version: "January 2027"}
 )
 
@@ -80,7 +80,7 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 			o.PlanName, o.SeatAmount, o.AgentAmount, o.TrialDays = p.Name, p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
-	o.Seats, o.AddsTax, o.Terms, o.AgreesToRenew = max(o.Seats, b.People), b.AddsTax, b.Terms, true
+	o.Seats, o.AddsTax, o.Terms, o.Refunds, o.AgreesToRenew = max(o.Seats, b.People), b.AddsTax, b.Terms, entity.ToldWith(b.Terms), true
 	return o
 }
 
@@ -158,7 +158,7 @@ func TestSubscribing(t *testing.T) {
 		t.Fatalf("before: %+v, %v", b, err)
 	}
 	c := w.buy(t, monthly)
-	if c.Seats != 1 || c.TrialDays != 7 || !c.Managed || c.Expires != now.Add(time.Hour).Unix() ||
+	if c.Seats != 1 || c.TrialDays != 14 || !c.Managed || c.Expires != now.Add(time.Hour).Unix() ||
 		c.Done != "https://app.example/settings?tab=addon-stripe-billing&account=00000000007&checkout=done" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&account=00000000007&checkout=back" {
 		t.Errorf("%+v", c)
 	}
@@ -393,7 +393,7 @@ func TestWhoCannotSubscribe(t *testing.T) {
 		"none": {Period: entity.PeriodMonth}, "one that is not there": {PlanID: 9, Period: entity.PeriodMonth},
 		"Free": {PlanID: entity.PlanFree, Period: entity.PeriodMonth}, "no period": {PlanID: entity.PlanPro},
 	} {
-		o.Terms, o.AgreesToRenew = accepted, true
+		o.Terms, o.Refunds, o.AgreesToRenew = accepted, entity.Refunds, true
 		if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNotOffered) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -811,6 +811,7 @@ func TestConsent(t *testing.T) {
 	}
 	for name, o := range map[string]func(*entity.Order){
 		"not to renew": func(o *entity.Order) { o.AgreesToRenew = false }, "no terms": func(o *entity.Order) { o.Terms = entity.Terms{} }, "older terms": func(o *entity.Order) { o.Terms.Version = "June 2026" },
+		"other words on refunds": func(o *entity.Order) { o.Refunds = "Payments are not refunded." }, "no words on them": func(o *entity.Order) { o.Refunds = "" },
 		"terms elsewhere": func(o *entity.Order) { o.Terms.URL = "https://old.example/terms" },
 	} {
 		order := monthly
@@ -833,8 +834,8 @@ func TestConsent(t *testing.T) {
 	w.repo.fails = ""
 	page := w.buy(t, monthly)
 	want := model.Consent{
-		CheckoutID: page.ID, CreatedAt: now, OrganizationID: 1, UserID: ada.UserID, TermsURL: accepted.URL, TermsVersion: accepted.Version, AgreedToRenew: true,
-		PlanID: entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, AddsTax: true,
+		CheckoutID: page.ID, CreatedAt: now, OrganizationID: 1, UserID: ada.UserID, TermsURL: accepted.URL, TermsVersion: accepted.Version, Refunds: "Payments are not refunded, except where the law gives you that right.", AgreedToRenew: true,
+		PlanID: entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, AddsTax: true,
 	}
 	if got := consents(); len(got) != 1 || !got[0].CreatedAt.Equal(now) {
 		t.Fatalf("kept %+v", got)

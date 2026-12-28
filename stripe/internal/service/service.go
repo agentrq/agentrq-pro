@@ -95,6 +95,10 @@ type (
 		Drop(ctx context.Context, invoiceID string) error
 		// NextPayment is what is paid next.
 		NextPayment(ctx context.Context, subscriptionID string) (Amount, error)
+		// Payer is who pays a subscription whose period began at from; zero for
+		// one that nothing is paid for yet. With ErrRefused the key may not read
+		// where they live now, and the rest is right.
+		Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
 		// Portal is the address of Stripe's page to manage the customer's
@@ -236,7 +240,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 	out := Subscription{
 		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
-		EndsAt: unix(sub.CancelAt),
+		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
 	}
 	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
 		out.InvoiceID = sub.LatestInvoice.ID

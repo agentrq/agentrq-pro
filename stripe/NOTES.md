@@ -101,6 +101,27 @@
 - **An email about a payment goes once for each date** (`Notice`): its row is the
   claim of one server and the proof that it was sent. The amount is Stripe's,
   not reckoned here. What Stripe sends by itself is not sent again (`notices`).
+- **The emails for the United Kingdom are the law's, not ours to shorten**
+  (`asTheLawHasIt`, `canTakeBack`; the sections stand at `contractsFrom`). The
+  notice that a payment can be taken back goes alone: with anything else in it,
+  it does not count, and they have a year longer. The payment it is about
+  (`renewed_at`) stays known while others follow, so one that could not go still
+  goes, late.
+- **The buyer's country is asked at Stripe, never stored.** Each address counts,
+  not the newest one alone: at a renewal the last invoice is a year old, and one
+  email too many costs less than one that never came. Whoever lives
+  elsewhere has their notice marked as sent, and is so asked about every six
+  months only. Whoever no country is known of is told: they may live there, and
+  a notice that never came gives them a year.
+- **A change to the year in the middle of a month renews nothing**
+  (`renewedAt`): a renewal begins when the period known before ended. The end of
+  a trial counts whenever it is first read, or a server that was off then would
+  never tell.
+- **Two emails about one payment never go on one day** (`toldBefore`): they say
+  the same, and the law wants two that are apart.
+- **The words on refunds are the server's** (`entity.Refunds`): the page shows
+  what it was sent and sends it back, and a page with older words sells nothing.
+  So the proof holds what stood there.
 - **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
   box is for the terms alone, and it does not keep which version they were. It
   is stored before the page's address is given out, for pages nobody pays too,
@@ -271,8 +292,9 @@
   tax may be another one by the day it is paid. Whether there is one is Stripe's
   to say, of its preview: a subscription keeps its seller when the setting
   changes, so the setting counts only where Stripe was not asked yet.
-- **`Amount.Total` is compared and never shown**: with a credit, "$0.00 + tax"
-  can be 1 dollar when it is shown and 3 when it is charged.
+- **`Amount.Total` is compared, and shown in the reminders for the United
+  Kingdom alone**, where the law wants what is charged: with a credit,
+  "$0.00 + tax" can be 1 dollar when it is shown and 3 when it is charged.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.

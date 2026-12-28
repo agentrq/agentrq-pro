@@ -59,6 +59,9 @@ type (
 		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// Support is the email address that whoever wants their money back is to
+		// write to; "" for none.
+		Support string
 		// Terms are what whoever subscribes has to accept.
 		Terms entity.Terms
 		// Deletes is whether the data of an organization is deleted some time
@@ -353,6 +356,9 @@ func (c *controller) Start(ctx context.Context) error {
 	} else if n > 0 {
 		zlog.Warn().Int64("organizations", n).Msg("[stripe] no admin has decided on these organizations yet: they stay open until one does, on the Plans page")
 	}
+	if c.Support == "" && !c.Managed {
+		zlog.Warn().Msg("[stripe] supportEmail is not set, so buyers in the United Kingdom are not told an address to write to when they want their money back")
+	}
 	if err := c.warnOfMissing(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] whether the plans on sale can be bought is not known")
 	}
@@ -439,16 +445,20 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 }
 
 // nextReading is when Stripe is asked again after a reading at the time at: a
-// day later, or right after what changes by itself: an end, a planned change, a
-// checkout that can no longer be paid, for who pays there and does not come
+// day later, or right after what changes by itself: a payment, which some are told
+// of on that day, an end, a planned change, a checkout that can no longer be paid, for who pays there and does not come
 // back, and a change being made, for one that cannot be read when it is. While a
 // change waits for its payment, or what was to come is late, it is asked soon.
 func nextReading(s entity.Subscription, at time.Time) time.Time {
 	next := at.Add(nightly)
-	if s.PendingUntil.After(at) || cameSince(s, at) {
+	paid := time.Time{}
+	if runs(s.Status) && !s.UnknownPrice && s.PaidUntil.After(at.Add(-day)) {
+		paid = s.PaidUntil // of a price not made here it is not known any more
+	}
+	if s.PendingUntil.After(at) || cameSince(s, at) || !paid.IsZero() && !paid.After(at) {
 		next = at.Add(soon)
 	}
-	for _, comes := range []time.Time{s.Next.From, s.EndsAt, s.PayableUntil, s.ChangingUntil} {
+	for _, comes := range []time.Time{paid, s.Next.From, s.EndsAt, s.PayableUntil, s.ChangingUntil} {
 		if after := comes.Add(time.Minute); after.After(at) && after.Before(next) {
 			next = after
 		}

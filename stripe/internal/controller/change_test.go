@@ -34,7 +34,7 @@ func subscribed(t *testing.T, period entity.Period) *world {
 	w := selling(t)
 	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Studio", AgentsIncluded: 50, AgentsMost: 500, SeatMonth: 6000, SeatYear: 60000, AgentMonth: 100, AgentYear: 1000}), w.change(t, studio, onSale))
 	w.pay(t, w.buy(t, entity.Order{PlanID: entity.PlanPro, Period: period}))
-	w.hold(t, func(s *stripetest.Subscription) { s.Status = "active" })
+	w.hold(t, func(s *stripetest.Subscription) { s.Status, s.Country = "active", "US" })
 	return w
 }
 

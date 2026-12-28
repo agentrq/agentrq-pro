@@ -71,7 +71,28 @@ type (
 		// PaidUntil is when the next payment is due, PaidFrom when that period
 		// began, CancelAt when it ends, and AtPeriodEnd whether it ends then.
 		PaidFrom, PaidUntil, CancelAt int64
-		AtPeriodEnd                   bool
+		// PaysUntil is until when the next payment is for.
+		PaysUntil int64
+		// TrialEnd is when its trial ended, Country of whoever pays, Lives that
+		// of the customer alone and Card that of their card, which is the
+		// customer's with ByCustomer. Paid are their invoices, the newest
+		// first, and Managed is whether Stripe is the seller.
+		TrialEnd             int64
+		Country, Lives, Card string
+		ByCustomer, Managed  bool
+		Paid                 []Invoice
+		AtPeriodEnd          bool
+	}
+
+	// Invoice is one of a subscription, and whether it was for a renewal.
+	Invoice struct {
+		// Total is before Credit, At when it was made and PaidAt when it was paid,
+		// 0 for not yet. Void is that nobody has to pay it, and Change that it
+		// is for a change and not for the period. Country is the address then; ""
+		// for the one now.
+		Total, Credit, At, PaidAt int64
+		Country                   string
+		Void, Change              bool
 	}
 
 	// Customer is one that was made, and Checkout a page to subscribe on.
@@ -144,6 +165,8 @@ type (
 		path   string
 		status int
 		done   bool
+		// read is for a GET, and else for any other.
+		read bool
 	}
 )
 
@@ -271,7 +294,15 @@ func (s *Stripe) Pay(checkout string) bool {
 func (s *Stripe) Break(path string, status int, done bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.breaks = append(s.breaks, breaking{path, status, done})
+	s.breaks = append(s.breaks, breaking{path: path, status: status, done: done})
+}
+
+// BreakRead has the next GET of a path that begins with path answered with
+// status, once.
+func (s *Stripe) BreakRead(path string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.breaks = append(s.breaks, breaking{path: path, status: status, read: true})
 }
 
 // Products are those made, by id, and Prices those made, the first first.
@@ -344,7 +375,13 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	if r.Header.Get("Authorization") != "Bearer "+Key {
 		return wrong(http.StatusBadRequest, "not_pretended")
 	}
-	if r.Method != http.MethodGet {
+	if r.Method == http.MethodGet {
+		if i := slices.IndexFunc(s.breaks, func(b breaking) bool { return b.read && strings.HasPrefix(r.URL.Path, b.path) }); i >= 0 {
+			status := s.breaks[i].status
+			s.breaks = slices.Delete(s.breaks, i, i+1)
+			return wrong(status, "pretend_failure")
+		}
+	} else {
 		// A key that comes again gets the first answer, an error too.
 		key := r.Header.Get("Idempotency-Key")
 		if was, again := s.said[key]; again {
@@ -370,6 +407,51 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	}
 	if r.URL.Path == "/v1/billing_portal/configurations" && r.URL.Query().Get("active") == "true" {
 		return s.configurations()
+	}
+	if id, one := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); one {
+		sub := s.find(func(sub *Subscription) bool { return sub.ID == id })
+		if sub == nil {
+			return wrong(http.StatusNotFound, "resource_missing")
+		}
+		out, by := sub.json(), map[string]any{}
+		_ = json.Unmarshal([]byte(Payer), &by)
+		by["billing_details"], by["card"] = map[string]any{"address": map[string]any{"country": sub.Country}}, map[string]any{"country": sub.Card}
+		// Without an address there is none at all.
+		customer := map[string]any{"object": "customer", "id": "cus_of_" + sub.ID}
+		if sub.Lives != "" {
+			customer["address"] = map[string]any{"country": sub.Lives}
+		}
+		if sub.ByCustomer {
+			out["default_payment_method"], customer["invoice_settings"] = nil, map[string]any{"default_payment_method": by}
+		} else {
+			out["default_payment_method"] = by
+		}
+		out["customer"] = customer
+		body, _ := json.Marshal(out)
+		return http.StatusOK, body
+	}
+	if r.URL.Path == "/v1/invoices" && r.URL.Query().Has("subscription") {
+		sub := s.find(func(sub *Subscription) bool { return sub.ID == r.URL.Query().Get("subscription") })
+		if sub == nil {
+			return wrong(http.StatusNotFound, "resource_missing")
+		}
+		paid := []map[string]any{}
+		for i, one := range sub.Paid {
+			status := "paid"
+			if one.PaidAt == 0 {
+				status = "open"
+			}
+			why := "subscription_cycle"
+			if one.Change {
+				why = "subscription_update"
+			}
+			if one.Void {
+				status = "void"
+			}
+			paid = append(paid, map[string]any{"object": "invoice", "id": fmt.Sprintf("in_%d", i), "total": one.Total, "amount_due": one.Total - one.Credit, "created": one.At, "status": status, "billing_reason": why, "status_transitions": map[string]any{"paid_at": one.PaidAt}, "customer_address": map[string]any{"country": cmp.Or(one.Country, sub.Country)}})
+		}
+		body, _ := json.Marshal(map[string]any{"object": "list", "data": paid, "has_more": false})
+		return http.StatusOK, body
 	}
 	if r.URL.Path != "/v1/subscriptions" || r.URL.Query().Get("status") != "all" {
 		return wrong(http.StatusBadRequest, "not_pretended")
@@ -397,7 +479,7 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 // post does a POST or DELETE, unless it is to go wrong.
 func (s *Stripe) post(r *http.Request) (int, []byte) {
 	for i, b := range s.breaks {
-		if strings.HasPrefix(r.URL.Path, b.path) {
+		if !b.read && strings.HasPrefix(r.URL.Path, b.path) {
 			s.breaks = slices.Delete(s.breaks, i, i+1)
 			if b.done {
 				s.make(r)
@@ -742,8 +824,8 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	} else if form.Get("preview_mode") == "" && sub.Next != nil {
 		due = s.costs(*sub.Next)
 	}
-	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}]}`,
-		s.currency, due, max(due-s.credit, 0), s.tax)
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}],"lines":{"object":"list","data":[{"object":"line_item","period":{"start":%d,"end":%d}}]}}`,
+		s.currency, due, max(due-s.credit, 0), s.tax, sub.PaidUntil, sub.PaysUntil)
 }
 
 func (s *Stripe) due(was, is Subscription) int64 {
@@ -874,11 +956,12 @@ func (s Subscription) json() map[string]any {
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
 	out["default_payment_method"] = json.RawMessage(Payer)
+	out["managed_payments"] = map[string]any{"enabled": s.Managed}
 	if s.Status == "incomplete" {
 		out["latest_invoice"] = "in_of_" + s.ID
 	}
 	if s.Trial {
-		out["trial_start"] = 1
+		out["trial_start"], out["trial_end"] = 1, s.TrialEnd
 	}
 	if s.Schedule != "" {
 		out["schedule"] = s.scheduleJSON()

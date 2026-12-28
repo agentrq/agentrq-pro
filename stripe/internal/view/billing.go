@@ -18,9 +18,11 @@ type Order struct {
 	TrialDays   int    `json:"trialDays"`
 	PlanName    string `json:"planName"`
 	AddsTax     bool   `json:"addsTax"`
-	// Terms are those they accepted, missing for none, and AgreesToRenew is
-	// whether they agreed that it renews by itself.
+	// Terms are those they accepted, missing for none, Refunds is what was said
+	// with them of getting money back, and AgreesToRenew is whether they agreed
+	// that it renews by itself.
 	Terms         *Terms `json:"terms"`
+	Refunds       string `json:"refunds"`
 	AgreesToRenew bool   `json:"agreesToRenew"`
 }
 
@@ -68,10 +70,12 @@ type Billing struct {
 	AgentAmount  int64 `json:"agentAmount"`
 	// AddsTax is whether tax may come on top of what is bought now.
 	AddsTax bool `json:"addsTax"`
-	// Terms is missing where there are none to accept.
-	Terms  *Terms  `json:"terms,omitempty"`
-	Next   *Next   `json:"next,omitempty"`
-	Offers []Offer `json:"offers"`
+	// Terms is missing where there are none to accept, and Refunds is to be
+	// said with them, of getting money back.
+	Terms   *Terms  `json:"terms,omitempty"`
+	Refunds string  `json:"refunds,omitempty"`
+	Next    *Next   `json:"next,omitempty"`
+	Offers  []Offer `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }

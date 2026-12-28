@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -29,11 +30,17 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		comes(t, s, ada, "Ada")
 		comes(t, s, bob, "Bob")
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		// The order names the trial that the plan has, whatever a new plan starts with.
+		var trial int
+		must(t, s.DB().Table("addon_stripe_plans").Select("trial_days").Where("id = 2").Scan(&trial).Error)
+		order := func(seats int) string {
+			return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true}`, seats, trial)
+		}
 		// Ada works in Bob's too.
 		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
 		subscribes := func(who int64, n int) string {
 			t.Helper()
-			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":`+string(rune('0'+n))+`,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusOK {
+			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", order(n)); status != http.StatusOK {
 				t.Fatalf("%d %s", status, body)
 			}
 			made := pretend.Checkouts()
@@ -73,7 +80,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("%d %s", status, body)
 		}
-		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusForbidden {
+		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1)); status != http.StatusForbidden {
 			t.Errorf("a new checkout for a deleted organization: %d %s", status, body)
 		}
 		// The person stays, and had their trial: a new organization of theirs

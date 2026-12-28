@@ -11,11 +11,15 @@ import "time"
 type NoticeKind int8
 
 // The kinds: the first payment after a trial, the next one of a subscription
-// that is paid by the year, and a subscription that somebody cancelled.
+// that is paid by the year, a subscription that somebody cancelled, and a
+// payment that can be taken back for some days, and a renewal that the law has a
+// reminder of.
 const (
-	NoticeTrialEnds NoticeKind = 1
-	NoticeRenews    NoticeKind = 2
-	NoticeCanceled  NoticeKind = 3
+	NoticeTrialEnds  NoticeKind = 1
+	NoticeRenews     NoticeKind = 2
+	NoticeCanceled   NoticeKind = 3
+	NoticeCoolingOff NoticeKind = 4
+	NoticeReminds    NoticeKind = 5
 )
 
 // Notice is an email about About, the time of the payment or of the end, to the
@@ -34,10 +38,14 @@ type Notice struct {
 func (Notice) TableName() string { return "addon_stripe_notices" }
 
 // NoticesDue asks for the subscriptions with a notice of Kind to send: about a
-// payment after Now and not after Until, or about an end after Now.
+// payment after Now and not after Until, about an end after Now, or about a
+// payment that came.
 type NoticesDue struct {
 	Kind          NoticeKind
 	StripeAccount string
 	Now, Until    time.Time
 	Most          int
+	// Since is after when whoever subscribed or was reminded is not again, for the kind
+	// NoticeReminds, and after when a payment came, for NoticeCoolingOff.
+	Since time.Time
 }

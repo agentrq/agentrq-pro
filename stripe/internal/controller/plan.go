@@ -20,7 +20,7 @@ var free = entity.Plan{ID: entity.PlanFree, Name: "Free", Kind: entity.PlanGiven
 // others are the plans a server starts with beside it. Pro waits for an admin
 // to put it on sale. From then on the plans are what the admins make of them.
 var others = []entity.Plan{{
-	ID: entity.PlanPro, Name: "Pro", Kind: entity.PlanSold, State: entity.PlanDraft, Position: 2, TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500,
+	ID: entity.PlanPro, Name: "Pro", Kind: entity.PlanSold, State: entity.PlanDraft, Position: 2, TrialDays: 14, AgentsIncluded: 10, AgentsMost: 500,
 	SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000,
 }}
 
