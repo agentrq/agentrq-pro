@@ -59,7 +59,7 @@ func (h *handler) searchProjects() fiber.Handler {
 		if rq == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		page, err := h.projects.SearchProjects(ctx, *rq)
 		return projectmapper.FromProjectPageEntityToHTTPResponse(page), err
@@ -68,7 +68,7 @@ func (h *handler) searchProjects() fiber.Handler {
 
 func (h *handler) getProject() fiber.Handler {
 	return teamRoute(projectPath, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.projects.GetProject(ctx, h.projectRef(c, ids))
 		return projectmapper.FromProjectDetailEntityToHTTPResponse(d), err
@@ -92,7 +92,7 @@ func (h *handler) createProject() fiber.Handler {
 		if !ok || !valid {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		d, err := h.projects.CreateProject(ctx, projectmapper.FromProjectRequestViewToCreateProjectRequestEntity(rq, *f, h.sessionUser(c), ids[0]))
 		return created(c, projectmapper.FromProjectDetailEntityToHTTPResponse(d), err)
@@ -105,7 +105,7 @@ func (h *handler) updateProject() fiber.Handler {
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		p, err := h.projects.UpdateProject(ctx, projectmapper.FromProjectRequestViewToUpdateProjectRequestEntity(rq, *f, h.sessionUser(c), ids))
 		return projectmapper.FromProjectEntityToHTTPResponse(p), err
@@ -114,7 +114,7 @@ func (h *handler) updateProject() fiber.Handler {
 
 func (h *handler) deleteProject() fiber.Handler {
 	return teamRoute(projectPath, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.projects.DeleteProject(ctx, h.projectRef(c, ids))
 	})
@@ -133,7 +133,7 @@ func (h *handler) createMilestone() fiber.Handler {
 		if !ok || !valid {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		m, err := h.projects.CreateMilestone(ctx, h.projectRef(c, ids), projectmapper.FromMilestoneRequestViewToMilestoneFieldsEntity(rq))
 		return created(c, projectmapper.FromProjectMilestoneEntityToHTTPResponse(m), err)
@@ -148,7 +148,7 @@ func (h *handler) updateMilestone() fiber.Handler {
 		}
 		ref := h.projectRef(c, ids)
 		ref.Version = rq.Version
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		m, err := h.projects.UpdateMilestone(ctx, ref, projectmapper.FromMilestoneRequestViewToMilestoneFieldsEntity(rq))
 		return projectmapper.FromProjectMilestoneEntityToHTTPResponse(m), err
@@ -157,7 +157,7 @@ func (h *handler) updateMilestone() fiber.Handler {
 
 func (h *handler) deleteMilestone() fiber.Handler {
 	return teamRoute(projectMilestonePath, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.projects.DeleteMilestone(ctx, h.projectRef(c, ids))
 	})
@@ -174,7 +174,7 @@ func (h *handler) addProjectLink() fiber.Handler {
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		l, err := h.projects.AddLink(ctx, *rq)
 		return created(c, projectmapper.FromProjectLinkEntityToHTTPResponse(l), err)
@@ -183,7 +183,7 @@ func (h *handler) addProjectLink() fiber.Handler {
 
 func (h *handler) removeProjectLink() fiber.Handler {
 	return teamRoute(projectLinkPath, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.projects.RemoveLink(ctx, h.projectRef(c, ids))
 	})
@@ -200,7 +200,7 @@ func (h *handler) addProjectWorkspace() fiber.Handler {
 		if ref.ID = projectmapper.FromStringToIDEntity(v.WorkspaceID); ref.ID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		w, err := h.projects.AddWorkspace(ctx, ref)
 		return created(c, projectmapper.FromProjectWorkspaceEntityToHTTPResponse(w), err)
@@ -209,7 +209,7 @@ func (h *handler) addProjectWorkspace() fiber.Handler {
 
 func (h *handler) removeProjectWorkspace() fiber.Handler {
 	return teamRoute(projectWorkspacePath, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		return nil, h.projects.RemoveWorkspace(ctx, h.projectRef(c, ids))
 	})
