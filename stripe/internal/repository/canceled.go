@@ -6,6 +6,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -39,7 +40,9 @@ func (r *repository) ListCanceled(ctx context.Context, most int) (out []model.Ca
 
 func (r *repository) ListCanceledDue(ctx context.Context, now time.Time, most int) (out []model.Subscription, err error) {
 	db := r.conn(ctx)
-	other := canceled(db).Select("organization_id").Where("canceled_ended_at IS NULL OR canceled_ended_at <> ended_at")
+	// Also whoever was told nothing, and nobody is to look at: what they had may
+	// have been deleted before they could work again.
+	other := canceled(db).Select("organization_id").Where("canceled_ended_at IS NULL OR canceled_ended_at <> ended_at OR canceled_told = ? AND canceled_notice_at = 0", model.CanceledUntold)
 	// What a later release wrote is left to that release.
 	err = db.Where("status <= ? AND canceled_told <= ?", model.StatusLast, model.CanceledLast).
 		Where("canceled_notice_at > 0 AND canceled_notice_at <= ? OR organization_id IN (?)", now.Unix(), other).
@@ -57,6 +60,13 @@ func canceledColumns(s model.Subscription) map[string]any {
 		"updated_at": s.UpdatedAt, "canceled_ended_at": s.CanceledEndedAt, "canceled_told": s.CanceledTold, "canceled_deletes_at": s.CanceledDeletesAt, "canceled_would_delete_at": s.CanceledWouldDeleteAt, "canceled_confirmed_at": s.CanceledConfirmedAt, "canceled_would_warn": s.CanceledWouldWarn, "canceled_notice_at": s.CanceledNoticeAt,
 		"canceled_due_at": s.CanceledDueAt, "canceled_deleting_at": s.CanceledDeletingAt, "canceled_deleted_at": s.CanceledDeletedAt,
 	}
+}
+
+// goneColumns are for one whose data was deleted, and that could work since:
+// that it was stays known whatever else is forgotten, or an email would say that
+// it is there. Whether there is any again is looked at before the next one.
+func goneColumns(now time.Time) map[string]any {
+	return map[string]any{"updated_at": now, "canceled_told": model.CanceledUntold, "canceled_notice_at": 0}
 }
 
 func (r *repository) ClaimCanceled(ctx context.Context, was, is model.Subscription) (bool, error) {
@@ -129,6 +139,11 @@ func (r *repository) SaveDeletedAgain(ctx context.Context, now time.Time) error 
 }
 
 func (r *repository) ForgetCanceled(ctx context.Context, organizationID int64, now time.Time) error {
-	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ?", organizationID).
-		UpdateColumns(canceledColumns(model.Subscription{UpdatedAt: now})).Error
+	row := func() *gorm.DB {
+		return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ?", organizationID)
+	}
+	return errors.Join(
+		row().Where("canceled_deleted_at IS NULL").UpdateColumns(canceledColumns(model.Subscription{UpdatedAt: now})).Error,
+		row().Where("canceled_deleted_at IS NOT NULL").UpdateColumns(goneColumns(now)).Error,
+	)
 }

@@ -154,6 +154,11 @@ type (
 		// did: false where it never ran.
 		SaveSeen(ctx context.Context, plan int16, now time.Time) error
 		SaveSeenAgain(ctx context.Context, plan int16, now, before time.Time) (bool, error)
+		// SaveAway writes in the plan's row that Stripe does not answer now, if
+		// it did before, and is whether it has not since before. SaveAnswered
+		// writes that it does.
+		SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error)
+		SaveAnswered(ctx context.Context, plan int16) error
 		// CountOfOtherAccounts is how many rows have a customer of another
 		// account in Stripe than account.
 		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
@@ -232,7 +237,8 @@ type (
 		SaveCanceledAnew(ctx context.Context, now time.Time) error
 		SaveCanceledMissed(ctx context.Context, now time.Time, waiting bool) error
 		SaveDeletedAgain(ctx context.Context, now time.Time) error
-		// ForgetCanceled drops all that an organization was told of an end.
+		// ForgetCanceled drops all that an organization was told of an end, but
+		// for that its data was deleted.
 		ForgetCanceled(ctx context.Context, organizationID int64, now time.Time) error
 		// SaveCanceledDue has those that were told one of told last be seen to
 		// at now, where that is due never, or only later than after. So are

@@ -54,6 +54,20 @@ func (b *broken) SaveSeenAgain(ctx context.Context, plan int16, now, before time
 	return b.Repository.SaveSeenAgain(ctx, plan, now, before)
 }
 
+func (b *broken) SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error) {
+	if err := b.fail("SaveAway"); err != nil {
+		return false, err
+	}
+	return b.Repository.SaveAway(ctx, plan, now, before)
+}
+
+func (b *broken) SaveAnswered(ctx context.Context, plan int16) error {
+	if err := b.fail("SaveAnswered"); err != nil {
+		return err
+	}
+	return b.Repository.SaveAnswered(ctx, plan)
+}
+
 func (b *broken) SaveCanceledMissed(ctx context.Context, now time.Time, waiting bool) error {
 	if err := b.fail("SaveCanceledMissed"); err != nil {
 		return err
@@ -202,7 +216,6 @@ func TestDataStaysWithoutAClearAnswer(t *testing.T) {
 		return s
 	}
 	for why, change := range map[string]func(w *world){
-		"it is away":           func(w *world) { w.stripe.Fail(500) },
 		"it knows of none":     func(w *world) { w.stripe.Hold("cus_1") },
 		"the customer is gone": func(w *world) { w.stripe.Delete("cus_1") },
 		"it names another one": func(w *world) { s := ended(); s.ID, s.Price = "sub_other", "price_other"; w.stripe.Hold("cus_1", s) },
@@ -222,40 +235,11 @@ func TestDataStaysWithoutAClearAnswer(t *testing.T) {
 		if why == "the customer is gone" {
 			continue
 		}
-		if why == "it is away" {
-			// Nor could they subscribe.
-			w.tells(t, theDay+2*time.Hour, warned(now.Add(theDay+2*time.Hour+warnsAhead)))
-			w.spared(t, why, theDay+warnsAhead)
-			w.dies(t, "three days after "+why, theDay+2*time.Hour+warnsAhead)
-			continue
-		}
 		w.dies(t, "once clear after "+why, theDay+2*time.Hour)
 	}
-	// So it is for all others whose day it was, of whom nobody asked once two
-	// had no answer.
-	w := crowd(t)
-	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_due_at = ?", now.Add(theDay-time.Hour)).Error) // they wait already
-	w.stripe.Fail(500)
-	if err := w.seeToAt(theDay); err == nil {
-		t.Error("Stripe is away, and nobody says so")
-	}
-	w.stripe.Fail(0)
-	if got := w.told(t, theDay+2*time.Hour); len(got) != 12 || len(w.emptied) != 0 {
-		t.Errorf("told %v, deleted %v", got, w.emptied)
-	}
-	// Also those that wait for their turn.
-	w = crowd(t)
-	w.told(t, theDay)
-	w.stripe.Fail(500)
-	if err := w.seeToAt(theDay + time.Hour); err == nil || len(w.emptied) != mostDeleted {
-		t.Errorf("%v, deleted %d", err, len(w.emptied))
-	}
-	w.stripe.Fail(0)
-	if got := w.told(t, theDay+day+2*time.Hour); len(got) != 2 || len(w.emptied) != mostDeleted {
-		t.Errorf("told %v, deleted %d", got, len(w.emptied))
-	}
-	// A server that stops while it asks has no answer either.
-	w = dying(t)
+	// A server that stops while it asks has no answer either. That is not
+	// Stripe being away, however often it happens: nobody hears of it.
+	w := dying(t)
 	stops, stop := context.WithCancel(ctx)
 	w.at = now.Add(theDay)
 	w.stripe.BeforeAnswer(stop)
@@ -263,8 +247,17 @@ func TestDataStaysWithoutAClearAnswer(t *testing.T) {
 	if err := w.seeToCanceled(stops); !errors.Is(err, context.Canceled) {
 		t.Errorf("stopped: %v", err)
 	}
+	stops, stop = context.WithCancel(ctx)
+	w.at, w.mails = now.Add(theDay+time.Hour), nil
+	w.stripe.BeforeAnswer(stop)
+	if err := w.seeToCanceled(stops); !errors.Is(err, context.Canceled) || len(w.mails) != 0 {
+		t.Errorf("stopped again: %v, told %v", err, w.mails)
+	}
 	w.Pause = 0
-	w.tells(t, theDay+time.Hour, warned(now.Add(theDay+time.Hour+warnsAhead)))
+	w.dies(t, "once it runs", theDay+2*time.Hour)
+	if len(w.mails) != 0 {
+		t.Errorf("told %v", w.mails)
+	}
 	// It runs again, though nobody read it.
 	w = dying(t)
 	w.stripe.Hold("cus_1", sub("active"))
@@ -275,6 +268,116 @@ func TestDataStaysWithoutAClearAnswer(t *testing.T) {
 	w.endsAt(now.Add(theDay - day))
 	w.spared(t, "another end", theDay)
 	w.spared(t, "another end", theDay+warnsAhead)
+}
+
+// isAway sees to it, d after now, while Stripe is away.
+func (w *world) isAway(t *testing.T, d time.Duration) {
+	t.Helper()
+	w.mails, w.bodies = nil, nil
+	w.stripe.Fail(500)
+	_ = w.seeToAt(d) // is an error once two in a row fail
+	w.stripe.Fail(0)
+	if len(w.mails) != 0 {
+		t.Errorf("told %v", w.mails)
+	}
+}
+
+// Nobody could subscribe to keep their data while Stripe was away: whoever's
+// day came meanwhile is warned again. A request that failed is not that.
+func TestStripeIsAwayOnTheDay(t *testing.T) {
+	w := dying(t)
+	w.isAway(t, theDay)
+	w.dies(t, "an hour after one request failed", theDay+time.Hour)
+	if len(w.mails) != 0 {
+		t.Errorf("one request failed: told %v", w.mails)
+	}
+
+	// Two that failed, and it answered somebody else in between.
+	w = dying(t)
+	w.isAway(t, theDay)
+	w.at = now.Add(theDay + 30*time.Minute)
+	_, err := w.Refresh(ctx, 1)
+	must(t, err)
+	w.isAway(t, theDay+time.Hour)
+	w.dies(t, "after two that failed", theDay+2*time.Hour)
+	if len(w.mails) != 0 {
+		t.Errorf("two requests failed: told %v", w.mails)
+	}
+
+	// For an hour, whoever it was that found out first.
+	for why, first := range map[string]func(w *world){
+		"it was away on the day": func(w *world) { w.isAway(t, theDay) },
+		"it was before": func(w *world) {
+			w.at = now.Add(theDay - time.Hour)
+			w.stripe.Fail(500)
+			if _, err := w.Refresh(ctx, 1); err == nil {
+				t.Error("it answers")
+			}
+			w.stripe.Fail(0)
+			w.isAway(t, theDay)
+		},
+	} {
+		w := dying(t)
+		first(w)
+		w.isAway(t, theDay+time.Hour)
+		if len(w.emptied) != 0 {
+			t.Errorf("%s: deleted %v", why, w.emptied)
+		}
+		w.tells(t, theDay+2*time.Hour, warned(now.Add(theDay+2*time.Hour+warnsAhead)))
+		w.spared(t, why, theDay+warnsAhead)
+		w.dies(t, "three days after "+why, theDay+2*time.Hour+warnsAhead)
+	}
+
+	// So it is for all others whose day it was, of whom nobody asked once two
+	// had no answer, and for those that wait for their turn already.
+	for _, waits := range []any{nil, now.Add(theDay - time.Hour)} {
+		w = crowd(t)
+		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET canceled_due_at = ?", waits).Error)
+		w.stripe.Fail(500)
+		for _, d := range []time.Duration{theDay, theDay + time.Hour} {
+			if err := w.seeToAt(d); err == nil {
+				t.Error("Stripe is away, and nobody says so")
+			}
+		}
+		w.stripe.Fail(0)
+		if got := w.told(t, theDay+2*time.Hour); len(got) != 12 || len(w.emptied) != 0 {
+			t.Errorf("told %v, deleted %v", got, w.emptied)
+		}
+	}
+	// After a request that failed they keep their turn, and hear nothing.
+	for away, tells := range map[time.Duration]int{time.Hour: 0, 2 * time.Hour: 2} {
+		w = crowd(t)
+		w.told(t, theDay)
+		for h := time.Hour; h <= day+time.Hour; h += time.Hour {
+			if h <= away {
+				w.isAway(t, theDay+h)
+				continue
+			}
+			if n := len(w.told(t, theDay+h)); n != 0 && (n != tells || h != away+time.Hour) {
+				t.Errorf("away for %v: %d were told after %v", away, n, h)
+			}
+		}
+		if want := 12 - tells; len(w.emptied) != want {
+			t.Errorf("away for %v: deleted %d, want %d", away, len(w.emptied), want)
+		}
+	}
+}
+
+// Without knowing since when Stripe is away nothing is deleted.
+func TestThatStripeIsAwayIsNotWrittenDown(t *testing.T) {
+	for call, status := range map[string]int{"SaveAway": 500, "SaveCanceledMissed": 500, "SaveAnswered": 0} {
+		w := dying(t)
+		w.isAway(t, theDay)
+		w.repo.fails = call
+		w.at = now.Add(theDay + time.Hour)
+		w.stripe.Fail(status)
+		if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) {
+			t.Errorf("%s: %v", call, err)
+		}
+		if err := w.seeToAt(theDay + time.Hour); err != nil || len(w.emptied) != 0 {
+			t.Errorf("%s: %v, deleted %v", call, err, w.emptied)
+		}
+	}
 }
 
 // Somebody pays, or reads it, at the very moment.
@@ -794,6 +897,58 @@ func TestDataAfterTheDeletion(t *testing.T) {
 			}
 			w.tells(t, d+later, isEnded)
 			w.deletes(t, inFull(d+later+keeps))
+			if !w.deletedAt(t).IsZero() {
+				t.Errorf("%s: there is data, and the page says it was deleted", why)
+			}
+		}
+	}
+}
+
+// However they could work again, no email says that data is there which was
+// deleted before.
+func TestTheDeletionStaysKnown(t *testing.T) {
+	for why, again := range map[string]func(t *testing.T, w *world){
+		"the terms lacked something, and the add-on was off for days": func(t *testing.T, w *world) {
+			w.Terms = entity.Terms{URL: accepted.URL}
+			must(t, w.dropDates(ctx))
+			must(t, w.repo.SaveSeen(ctx, entity.PlanFree, w.at))
+			w.at, w.Terms = w.at.Add(3*day), accepted
+			must(t, w.reopen(ctx))
+			_, err := w.Decide(ctx, entity.Decision{Selling: true})
+			must(t, err)
+		},
+		"they had a subscription made by hand": func(t *testing.T, w *world) {
+			ours, theirs := w.stripe.Held("cus_1")[0], sub("active")
+			theirs.ID, theirs.Price = "sub_hand", "price_hand"
+			w.stripe.Hold("cus_1", ours, theirs)
+			for range 2 { // each day it is read
+				w.at = w.at.Add(day)
+				_, err := w.Refresh(ctx, 1)
+				must(t, err)
+				w.tells(t, w.at.Sub(now))
+			}
+			w.stripe.Hold("cus_1", ours)
+			w.at = w.at.Add(day)
+			_, err := w.Refresh(ctx, 1)
+			must(t, err)
+		},
+	} {
+		for _, has := range []bool{true, false} {
+			w := dying(t)
+			w.dies(t, why, theDay)
+			w.nothing = !has
+			again(t, w)
+			d := w.at.Sub(now)
+			if !has {
+				w.tells(t, d)
+				if !w.deletedAt(t).Equal(now.Add(theDay)) {
+					t.Errorf("%s: deleted at %v", why, w.deletedAt(t))
+				}
+				w.tells(t, d+30*day)
+				continue
+			}
+			w.tells(t, d, isEnded)
+			w.deletes(t, inFull(d+keeps))
 			if !w.deletedAt(t).IsZero() {
 				t.Errorf("%s: there is data, and the page says it was deleted", why)
 			}

@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
@@ -37,6 +38,10 @@ const (
 	// clocks is how far the servers' clocks and Stripe's may be apart: a page
 	// can still be paid for that long after its time.
 	clocks = 10 * time.Minute
+	// outage is how long Stripe has not answered before it counts as away, and
+	// not as a request that failed. Whoever fails is asked about again after
+	// later, by which time a second one that fails is to show it.
+	outage = later - clocks
 )
 
 // errNotDue is that the data is not to be deleted after all.
@@ -180,8 +185,7 @@ func (c *controller) seeToCanceled(ctx context.Context) error {
 		}
 		err = c.tellCanceled(ctx, s, claim, r)
 		if r.away > 1 {
-			// The others wait too, and could not subscribe either.
-			return errors.Join(err, c.Repository.SaveCanceledMissed(ctx, c.Now(), true))
+			return err // the others wait too
 		}
 		if err != nil {
 			zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] an organization whose subscription ended could not be seen to, so nothing of it is deleted; it is tried again in an hour")
@@ -293,10 +297,10 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 	// Also for one that waits for its turn.
 	is, b, err := c.readCanceled(ctx, s.OrganizationID, r)
 	if err != nil {
-		// Nor could they subscribe to keep it, who knows since when: once
-		// Stripe answers they are warned again.
-		s.Canceled.Told, s.Canceled.DueAt = entity.CanceledToldDate, time.Time{}
-		return errors.Join(err, c.keepCanceled(ctx, s, c.Now().Add(later), claim))
+		// As before the claim, which stands: it is tried again once that is
+		// over. Whether they are warned again is for heard to say.
+		s.Canceled = mapper.SubscriptionToEntity(claim).Canceled
+		return errors.Join(err, c.keepCanceled(ctx, s, time.Unix(claim.CanceledNoticeAt, 0), claim))
 	}
 	is.Canceled.DeletingAt = time.Time{}
 	now := c.Now()
@@ -361,6 +365,25 @@ func (c *controller) beginDeletion(ctx context.Context, s entity.Subscription, c
 		return r.SaveCanceled(ctx, mapper.CanceledToModel(s, time.Unix(claim.CanceledNoticeAt, 0), now), claim)
 	})
 	return mine && err == nil, err
+}
+
+// heard writes down whether Stripe answered, with err. Once it has not for
+// longer than outage, whoever's data was to be deleted meanwhile is warned again:
+// they could not subscribe to keep it. One request that fails says nothing yet,
+// and one that this server broke off itself, as it stops, nothing at all.
+func (c *controller) heard(ctx context.Context, err error) error {
+	if !errors.Is(err, service.ErrAway) {
+		return c.Repository.SaveAnswered(ctx, entity.PlanFree)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	now := c.Now()
+	long, err := c.Repository.SaveAway(ctx, entity.PlanFree, now, now.Add(-outage))
+	if err != nil || !long {
+		return err
+	}
+	return c.Repository.SaveCanceledMissed(ctx, now, true)
 }
 
 // readCanceled asks Stripe how it stands, and leaves some of Stripe's limit of

@@ -82,11 +82,17 @@
   before Stripe was asked after that (`checkout_plan_id` is 0 then).
 - **A date counts only while they could have acted on it.** Nothing on sale
   (`SavePlan`), or terms that lack something (`dropDates`): the date goes, and
-  all have the full time anew, as they worked on. No answer from Stripe on the
-  day, or no server for an hour (`seen`): only whoever's date came meanwhile is
-  warned again, or a server that is off each night warns them for ever. Going on
-  with a subscription made by hand: all is forgotten (`ForgetCanceled`), as the
-  end before it counts again once that one is over.
+  all have the full time anew, as they worked on. No answer from Stripe for about
+  an hour (`heard`), or no server for one (`seen`): only whoever's date came
+  meanwhile is warned again, or a server that is off each night warns them for
+  ever. Going on with a subscription made by hand: all is forgotten
+  (`ForgetCanceled`), as the end before it counts again once that one is over.
+- **One request that failed is not Stripe being away**, nor is one that a server
+  broke off as it stopped: each would be an email too many. `away_since` is
+  since when none was answered, whoever asked, on all servers together.
+- **`canceled_deleted_at` outlives whatever else is forgotten** (`goneColumns`):
+  only a server that saw data again (`hasData`), or a new end, drops it. Without
+  it an email says that data is there which was deleted.
 - **`dropDates` runs once in a server's life**, not each round: another server
   that still has complete terms writes new dates, and the two would send an email
   every five minutes. What it drops is due `later`, for the same reason.

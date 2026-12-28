@@ -264,8 +264,12 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		}
 		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
+		heard := c.heard(ctx, err)
 		if err != nil {
-			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+			err = fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+		}
+		if err = errors.Join(err, heard); err != nil {
+			return was, entity.Bought{}, err
 		}
 		bought := mapper.BoughtToEntity(subs)
 		prices, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), was.PriceID, was.AgentPriceID))

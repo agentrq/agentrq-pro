@@ -44,6 +44,9 @@ type Plan struct {
 	// SeenAt is when, in seconds, a server ran with the add-on on last: of the
 	// Free plan alone, 0 for the others.
 	SeenAt int64 `gorm:"not null;default:0"`
+	// AwaySince is since when, in seconds, Stripe has not answered, 0 while it
+	// does: of the Free plan alone, as well.
+	AwaySince int64 `gorm:"not null;default:0"`
 	// Revision goes up with each save.
 	Revision int64 `gorm:"not null;default:0"`
 }

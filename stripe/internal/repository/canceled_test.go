@@ -240,8 +240,14 @@ func TestDeletions(t *testing.T) {
 		if got, _ := r.GetByOrganization(ctx, 3); got.CanceledTold != model.CanceledUntold || got.CanceledNoticeAt != now.Unix() || got.CanceledEndedAt == nil {
 			t.Errorf("after the deletion it stands at %+v", got)
 		}
-		must(t, r.ForgetCanceled(ctx, 1, now))
-		stand(1, model.CanceledUntold, false, false)
+		for _, id := range []int64{1, 3} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_deleted_at = CASE organization_id WHEN 3 THEN canceled_ended_at END, canceled_notice_at = 5 WHERE organization_id = ?", id).Error)
+			must(t, r.ForgetCanceled(ctx, id, now))
+			// But for that the data was deleted, after which end.
+			if got, _ := r.GetByOrganization(ctx, id); got.CanceledTold != model.CanceledUntold || got.CanceledNoticeAt != 0 || (got.CanceledEndedAt != nil) != (id == 3) || (got.CanceledDeletedAt != nil) != (id == 3) {
+				t.Errorf("%d is forgotten: %+v", id, got)
+			}
+		}
 		stand(2, model.CanceledToldDate, false, true)
 
 		// The one that is deleted is counted, as is one that a server is at.

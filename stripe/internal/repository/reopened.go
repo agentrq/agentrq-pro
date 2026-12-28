@@ -24,6 +24,19 @@ func (r *repository) SaveSeenAgain(ctx context.Context, plan int16, now, before 
 	return res.RowsAffected == 1, res.Error
 }
 
+func (r *repository) SaveAway(ctx context.Context, plan int16, now, before time.Time) (bool, error) {
+	var n int64
+	err := errors.Join(
+		r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since = 0", plan).UpdateColumn("away_since", now.Unix()).Error,
+		r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since > 0 AND away_since <= ?", plan, before.Unix()).Count(&n).Error,
+	)
+	return n == 1 && err == nil, err
+}
+
+func (r *repository) SaveAnswered(ctx context.Context, plan int16) error {
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND away_since > 0", plan).UpdateColumn("away_since", 0).Error
+}
+
 // closed are the organizations at one of statuses, but for those that pay a
 // price not known here, and those that an admin has yet to decide on. That of a
 // deleted account stays until Stripe has ended its customer, and is of nobody.
@@ -41,12 +54,12 @@ func (r *repository) SaveReopened(ctx context.Context, statuses []model.Status, 
 	// and once an admin has decided they are told anew.
 	set := canceledColumns(model.Subscription{UpdatedAt: now})
 	set["reopened"], set["readings"] = true, gorm.Expr("readings + 1")
+	gone := goneColumns(now)
+	gone["reopened"], gone["readings"] = true, set["readings"]
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		return errors.Join(
-			closed(tx, statuses).Where("canceled_told <> ?", model.CanceledDeleted).UpdateColumns(set).Error,
-			// Data that is gone stays so, and they are to know. Whether there
-			// is any again is looked at once an admin has decided.
-			closed(tx, statuses).UpdateColumns(map[string]any{"reopened": true, "readings": set["readings"], "updated_at": now, "canceled_told": model.CanceledUntold, "canceled_notice_at": 0}).Error,
+			closed(tx, statuses).Where("canceled_deleted_at IS NULL").UpdateColumns(set).Error,
+			closed(tx, statuses).UpdateColumns(gone).Error,
 		)
 	})
 }
