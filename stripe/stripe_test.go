@@ -444,6 +444,16 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		if status, body := callOn(t, s, bob, ada, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"closed":true`) || !strings.Contains(body, `"people":2`) {
 			t.Errorf("an admin of hers: %d %s", status, body)
 		}
+
+		// With his own deleted, he makes a new one from hers, closed as it is.
+		joins(2)
+		if status, body := s.Call(bob, "DELETE", "/organization", `{"name":"Personal"}`); status != 204 {
+			t.Fatalf("%d %s", status, body)
+		}
+		must(t, s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-time.Hour)).Error)
+		if status, body := callOn(t, s, bob, ada, "POST", "/organization", ""); status != 200 {
+			t.Errorf("creating one from a closed account: %d %s", status, body)
+		}
 	})
 }
 

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,7 +180,8 @@ func (s *site) emptied(account int64) {
 	}
 }
 
-// files are the stored files, with their size.
+// files are the stored files, with their size. The server may be deleting some
+// meanwhile: what is gone by the time it is looked at is not stored.
 func files(t *testing.T, dir string) []string {
 	var out []string
 	must(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -187,10 +189,16 @@ func files(t *testing.T, dir string) []string {
 		if err == nil && d.IsDir() && d.Name() == "queues" {
 			return fs.SkipDir
 		}
+		if path != dir && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.IsDir() || strings.Contains(d.Name(), "agentrq.db") {
 			return err
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -531,6 +539,41 @@ func TestSomebodyWhoDeletedTheirOrganizationMakesANewOne(t *testing.T) {
 			// And deleted again, as the first was, once they are in another.
 			s.join(902, pat, fay, 2)
 			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+		})
+	})
+}
+
+// Somebody with no organization of their own, while in another's, creates one
+// there: many requests at once, as of two presses or two servers, make one.
+func TestManyAtOnceMakeOneOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.withTeams("p", func(t *testing.T, s *site) {
+			s.twoOrganizations(st.dir())
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+			var made atomic.Int32
+			var all sync.WaitGroup
+			for range 8 {
+				all.Add(1)
+				go func() {
+					defer all.Done()
+					if status, _ := s.callOn(pat, fay, http.MethodPost, organizationPath, ""); status == http.StatusOK {
+						made.Add(1)
+					}
+				}()
+			}
+			all.Wait()
+			if made.Load() == 0 {
+				t.Fatal("none of them made it")
+			}
+			body := s.want(pat, fay, http.MethodGet, "/organizations", "", http.StatusOK, `"name":"Fay"`)
+			if n := strings.Count(body, `"name":"Personal"`); n != 1 {
+				t.Errorf("pat is in %d organizations of their own: %s", n, body)
+			}
+			var rows int64
+			must(t, s.DB().Table("addon_authn_members").Where("id = ?", pat).Count(&rows).Error)
+			if rows != 1 {
+				t.Errorf("pat founded %d times", rows)
+			}
 		})
 	})
 }

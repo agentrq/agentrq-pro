@@ -187,7 +187,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. A machine of the account that is off just then has to be confirmed by the account's person before it connects again. So does one marked **Ask first** by the admin who removes somebody; the others renew themselves.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
-The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
+The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists the accounts a person can work on, and the invitations they have not answered. Whoever has no organization of their own, having deleted it or only ever joined others', also finds **Create organization** there: it says what happens at `/new-organization`, and the new one is then where they work. A person has at most one of their own. The invitation's page is at `/organization-invitation`, and opens signed out.
 
 Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
 
@@ -226,7 +226,7 @@ The person whose account it is can delete their organization, on the **Organizat
 
 It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.
 
-Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can create a new organization, which starts empty, export their data, delete their account, or be invited again. A new one can be made from a minute after the deletion.
+Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can create a new organization, which starts empty, export their data, delete their account, or be invited again. A new one can be made from a minute after the deletion. While they are still in another organization, **Create organization** in the profile menu makes it.
 
 ## What a sign-in needs
 
