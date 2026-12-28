@@ -41,7 +41,7 @@ func TestAlsoClose(t *testing.T) {
 	s.organization(pat)
 
 	s.want(pat, pat, "GET", "/workspaces", "", 403, "This account needs a plan.")
-	if got := closing.accounts; !slices.Equal(got.Pages, []string{"/plans"}) || !slices.Equal(got.Open, []string{"closer:read", OrganizationList, OrganizationRead}) {
+	if got := closing.accounts; !slices.Equal(got.Pages, []string{"/plans"}) || !slices.Equal(got.Open, append([]string{"closer:read", OrganizationList, OrganizationRead}, AnswerRoutes()...)) {
 		t.Errorf("closed with %+v", got)
 	}
 	s.want(fay, fay, "DELETE", "/organization", named("Personal"), 204, "")

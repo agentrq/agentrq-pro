@@ -32,7 +32,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
 		subscribes := func(who int64, n int) string {
 			t.Helper()
-			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":`+string(rune('0'+n))+`,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != http.StatusOK {
+			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":`+string(rune('0'+n))+`,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusOK {
 				t.Fatalf("%d %s", status, body)
 			}
 			made := pretend.Checkouts()
@@ -76,7 +76,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		if json.Unmarshal([]byte(body), &refused); status != http.StatusForbidden || !strings.Contains(body, `"account_closed"`) {
 			t.Errorf("%d %s", status, body)
 		}
-		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != http.StatusForbidden {
+		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusForbidden {
 			t.Errorf("a new checkout for a deleted organization: %d %s", status, body)
 		}
 		// The person stays, and had their trial: a new organization of theirs

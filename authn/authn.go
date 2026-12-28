@@ -32,7 +32,7 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted, AccountEmptied: accountEmptied},
 	SignsIn:    true,
@@ -97,6 +97,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		Organizations: orgs,
 		People:        people,
 		Inviting:      cfg.InvitePeople,
+		Origin:        h.Origin,
+		Mail:          h.Mail,
 		NextID:        h.NextID,
 		Count:         h.Count,
 		Seats:         h.Seats,
@@ -113,13 +115,13 @@ func build(h addon.Host) (addon.Parts, error) {
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{
-			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),
+			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
 		// The server takes one add-on's closed accounts, so those another

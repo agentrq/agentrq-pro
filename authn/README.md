@@ -171,8 +171,12 @@ A person who is in somebody else's organization can work on that account, on the
 
 With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
 
-- **Who is invited** joins at their next sign-in with that address, or when their list of accounts is read. They keep the organization of their own. No email is sent: tell them yourself.
+- **Nobody is in before they said yes.** The invitation's email has a link to a page that says who invites them, to what, as what and until when. A sign-in started there is the yes. Somebody who is signed in answers with a button. Only the invited address counts: the link alone lets nobody in.
+- **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
+- **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
+- **Sending again** makes a new link, and the one before is of no use. An organization sends at most 50 invitations a day, and the same one again after a minute.
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
+- **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
 - **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
@@ -180,12 +184,23 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 | Route, under `/api/v1/organization` | |
 |---|---|
 | `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
-| `POST /invitations` | `{email, role}`, the role `admin` or `member` |
+| `POST /invitations` | `{email, role}`, the role `admin` or `member`. Answers `{invitation, link}`, the link only when no email was sent |
+| `POST /invitations/:id/send` | Sends it again, and answers the same |
 | `DELETE /invitations/:id` | Takes an invitation back |
 | `PUT /members/:userId` | `{role}` |
 | `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans.
+
+| Route, under `/api/v1/organization-invitations` | The signed-in person's side, whichever account they work on |
+|---|---|
+| `GET /` | `{invitations: [{id, organizationName, invitedByName, role, email, expiresAt}]}`, the open ones to their address, which is masked |
+| `POST /open` | `{token}`, the part of the link after `#`. Answers `{invitation, emailMatches}` |
+| `POST /:id/accept` | Joins, and answers the `accountId` to work on |
+| `POST /:id/decline` | Ends the invitation |
+| `POST /later` | Signing in does not ask about the open ones again |
+
+Before a sign-in, `POST /api/v1/auth/invitation` with `{token}` answers the invitation of a link, and `POST /api/v1/auth/invitation/yes` keeps the yes for the sign-in that is started next with `invitation=yes`. A link that is of no use, for whatever reason, is answered with 410 and `invitationGone`.
 
 While the database cannot be read, requests are refused with a 503 and nobody is signed out.
 

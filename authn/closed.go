@@ -27,8 +27,8 @@ func closeDeleted(d controller.Deletions) *addon.ClosedAccounts {
 		List:    d.ClosedAccounts,
 		Message: "This organization was deleted. Nothing runs in it.",
 		Pages:   []string{"/settings"},
-		// To leave it for another.
-		Open: []string{OrganizationList, OrganizationRead},
+		// To leave it for another, or to say yes to one that invites them.
+		Open: append([]string{OrganizationList, OrganizationRead}, AnswerRoutes()...),
 	}
 	return closing.accounts
 }

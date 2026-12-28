@@ -64,9 +64,39 @@ func (f fakeMembers) Invitations(_ context.Context, by entity.Acting) (entity.In
 	return entity.Invitations{On: true, People: 1}, f.err
 }
 
-func (f fakeMembers) Invite(_ context.Context, by entity.Acting, email string, role entity.Role) (entity.Invitation, error) {
+func (f fakeMembers) Invite(_ context.Context, by entity.Acting, email string, role entity.Role) (entity.Sent, error) {
 	f.ask("invite", by, email, role)
-	return entity.Invitation{ID: 3, Email: email, Role: role}, f.err
+	return entity.Sent{Invitation: entity.Invitation{ID: 3, Email: email, Role: role}, Link: "https://app/l#t"}, f.err
+}
+
+func (f fakeMembers) SendAgain(_ context.Context, by entity.Acting, id int64) (entity.Sent, error) {
+	f.ask("send", by, id)
+	return entity.Sent{Invitation: entity.Invitation{ID: id}}, f.err
+}
+
+func (f fakeMembers) ReadAs(_ context.Context, personID int64, token string) (entity.Invited, bool, error) {
+	f.ask("open", personID, token)
+	return entity.Invited{ID: 5, OrganizationName: "Ada"}, token == "mine", f.err
+}
+
+func (f fakeMembers) InvitedTo(_ context.Context, personID int64) ([]entity.Invited, error) {
+	f.ask("invited", personID)
+	return nil, f.err
+}
+
+func (f fakeMembers) Accept(_ context.Context, personID, id int64) (int64, error) {
+	f.ask("accept", personID, id)
+	return 7, f.err
+}
+
+func (f fakeMembers) Decline(_ context.Context, personID, id int64) error {
+	f.ask("decline", personID, id)
+	return f.err
+}
+
+func (f fakeMembers) Later(_ context.Context, personID int64) error {
+	f.ask("later", personID)
+	return f.err
 }
 
 func (f fakeMembers) TakeBack(_ context.Context, by entity.Acting, id int64) error {
@@ -84,7 +114,7 @@ func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) e
 	return f.err
 }
 
-func (f fakeMembers) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
+func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
 	return []entity.Workplace{{AccountID: personID, Name: "Personal", Role: entity.RoleAdmin}}, f.err
 }
 
@@ -123,7 +153,9 @@ func answered(t *testing.T, err error, method, path, payload string) (status int
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 	})(app)
-	res, failed := app.Test(httptest.NewRequest(method, path, strings.NewReader(payload)))
+	r := httptest.NewRequest(method, path, strings.NewReader(payload))
+	r.Header.Set("Content-Type", "application/json; charset=utf-8")
+	res, failed := app.Test(r)
 	if failed != nil {
 		t.Fatal(failed)
 	}
@@ -139,7 +171,8 @@ func TestMembersRoutes(t *testing.T) {
 		body, asked           string
 	}{
 		{http.MethodGet, invitations, "", http.StatusOK, `{"invitePeople":true,"people":1,"seats":0,"invitations":[]}`, "list {8 7}"},
-		{http.MethodPost, invitations, `{"email":"e@example.com","role":"admin"}`, http.StatusCreated, `{"invitation":{"id":"00000000003","email":"e@example.com","role":"admin","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "invite {8 7} e@example.com admin"},
+		{http.MethodPost, invitations, `{"email":"e@example.com","role":"admin"}`, http.StatusCreated, `{"invitation":{"id":"00000000003","email":"e@example.com","role":"admin","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"},"link":"https://app/l#t"}`, "invite {8 7} e@example.com admin"},
+		{http.MethodPost, invitation + "/send", "", http.StatusOK, `{"invitation":{"id":"00000000005","email":"","role":"unknown","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "send {8 7} 5"},
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
@@ -163,7 +196,9 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrInvitingOff:    `403 {"error":{"message":"inviting people is off on this server","code":403,"reason":"invitingOff"}}`,
 		controller.ErrNoSeat:         `403 {"error":{"message":"every seat of the organization is taken or invited","code":403,"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"}}`,
 		controller.ErrTooManyOpen:    `429 {"error":{"message":"too many invitations are open: take some back, or wait until somebody joins","code":429,"reason":"tooManyInvitations"}}`,
-		controller.ErrLicenseFull:    `403 {"error":{"message":"every account this server's license allows is taken or invited","code":403,"reason":"licenseUserLimit"}}`,
+		controller.ErrTooManySends:   `429 {"error":{"message":"the organization has sent as many invitations as it may in a day","code":429,"reason":"tooManyInvitations"}}`,
+		controller.ErrSentRecently:   `429 {"error":{"message":"this invitation was sent a moment ago: wait a minute","code":429,"reason":"sentRecently"}}`,
+		controller.ErrGone:           `410 {"error":{"message":"this invitation is no longer valid: ask for a new one","code":410,"reason":"invitationGone"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
 		controller.ErrAlreadyIn:      `409 {"error":{"message":"this person is in the organization already","code":409,"reason":"alreadyIn"}}`,

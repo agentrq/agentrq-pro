@@ -125,6 +125,25 @@
   `HoldOrganization`** and reads after it. Without it two take the last seat,
   or somebody removed meanwhile still invites. Ask the server for accounts and
   its license before the transaction: they come on another connection.
+- **A member's row is written only at their yes** (`Invitees`), never by a
+  sign-in or a list being read, and only for an address a provider verified. A
+  link's token is a secret that proves no address.
+- **A token stays out of addresses, logs and the sign-in's state**, which the
+  provider sees: in the link it is in the fragment, then in a body or in the
+  cookie of a yes. The database has its hash.
+- **A yes is for the sign-in it was said by**: its cookie is bound to that
+  one's state, or another in the same browser would join.
+- **Inviting answers the same whether the address has an account or not**, also
+  with the license full: anybody may invite to their own organization, and could
+  ask for any address. (With exactly one account free, signing up a second
+  person still tells: the server counts a kept place only without an account.)
+  An invitation made without room is `Unreserved`, or those
+  kept would lock each other out as they sign in.
+- **An answer by button passes `ownPage`**: it has no body, and a sibling host's
+  page sends the session's cookie too.
+- **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which
+  two mailboxes can be one.
+- **A link of no use has one answer**, whatever the reason: anybody may ask.
 - **An admin's open invitations go with their role**, or they come back by one
   made to another address of theirs.
 - **Invitations end, and where no plan has seats their number is limited**: each
@@ -139,6 +158,8 @@
   join does: so none lands in a deleted one.
 - **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
   adds its own to it (`AlsoClose`).
+- **A closed account keeps the routes that answer invitations**: a yes is the
+  only way back for one whose organization is deleted and who is in no other.
 - **The mark is the job**: every server empties what is marked, at its start
   and every minute, and `EmptyAccount` asks for the mark again inside its
   transaction.

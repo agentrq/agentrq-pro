@@ -31,6 +31,10 @@ type memory struct {
 	invitations     map[int64]model.Invitation
 	// seats is how many people any organization has room for.
 	seats int64
+	// sends are how many invitations were sent within the day.
+	sends int64
+	// emails are how many went to an address, by its hash.
+	emails map[string]int64
 	// fail is the error a step answers, after skip calls of it.
 	fail  map[string]error
 	skip  map[string]int
@@ -41,7 +45,7 @@ type memory struct {
 
 func newMemory(accounts ...int64) *memory {
 	return &memory{
-		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{},
+		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{}, emails: map[string]int64{},
 		fail: map[string]error{}, skip: map[string]int{},
 	}
 }
@@ -472,4 +476,13 @@ func TestOfMembersNotRead(t *testing.T) {
 	if !errors.Is(err, errDown) || org.ID != 0 {
 		t.Errorf("%+v, %v", org, err)
 	}
+}
+
+func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
+	for _, member := range m.members {
+		if member.UserID == userID && member.OrganizationID == 1000+accountID {
+			return true, m.call("HasMember")
+		}
+	}
+	return false, m.call("HasMember")
 }

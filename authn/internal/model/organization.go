@@ -36,6 +36,10 @@ type Organization struct {
 	// EmptiedAt is when the account of a deleted one was emptied for the last
 	// time, nil until a while after the deletion.
 	EmptiedAt *time.Time
+	// Sends are the invitations sent since SendsSince, for the most there may
+	// be in a day.
+	Sends      int64 `gorm:"not null;default:0"`
+	SendsSince *time.Time
 }
 
 // Member is a person in an organization.

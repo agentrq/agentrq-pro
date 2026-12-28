@@ -360,26 +360,48 @@ func TestJoiningAsAnOrganizationIsDeleted(t *testing.T) {
 				s.organization(founder)
 				s.organization(invited)
 				s.join(1000+i, founder, invited, 2)
-				s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"i`+fmt.Sprint(i)+`@example.com","role":"member"}`, http.StatusCreated, "")
+				invitation, _ := s.invite(founder, founder, "i"+fmt.Sprint(i)+"@example.com", "member")
 				var wg sync.WaitGroup
-				var deleted int
+				var deleted, joined int
 				wg.Go(func() {
 					deleted, _ = s.callOn(founder, founder, http.MethodDelete, organizationPath, named("Personal"))
 				})
-				// The invited one's list joins them.
-				wg.Go(func() { s.Call(invited, http.MethodGet, "/organizations", "") })
+				wg.Go(func() { joined, _ = s.callOn(invited, invited, http.MethodPost, invitedPath+"/"+invitation+"/accept", "") })
 				wg.Wait()
 				var members, gone int64
 				organization := monoflake.IDFromBase62(s.ownOrganization(founder)).Int64()
 				must(t, s.DB().Table("addon_authn_members").Where("organization_id = ?", organization).Count(&members).Error)
 				must(t, s.DB().Table("addon_authn_organizations").Where("id = ? AND deleted_at IS NOT NULL", organization).Count(&gone).Error)
 				switch {
-				case deleted == http.StatusNoContent && gone == 1 && members == 1:
-				case deleted == http.StatusConflict && gone == 0 && members == 2:
+				case deleted == http.StatusNoContent && joined == http.StatusNotFound && gone == 1 && members == 1:
+				case deleted == http.StatusConflict && joined == http.StatusOK && gone == 0 && members == 2:
 				default:
-					t.Errorf("round %d: deleting answers %d, deleted %d, with %d members", i, deleted, gone, members)
+					t.Errorf("round %d: deleting answers %d and accepting %d, deleted %d, with %d members", i, deleted, joined, gone, members)
 				}
 			}
+		})
+	})
+}
+
+// Somebody who deleted their organization and was then removed from their last
+// other one is on a closed account, and says yes to whoever invites them next.
+func TestSomebodyInNoOrganizationAcceptsAnInvitation(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.inviting(func(t *testing.T, s *site) {
+			const sam = 9
+			for id, name := range map[int64]string{fay: "Fay", pat: "Pat", sam: "Sam"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.join(900, pat, fay, 2)
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+			s.want(fay, fay, http.MethodDelete, membersPath(pat), "", http.StatusNoContent, "")
+			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
+
+			invitation, _ := s.invite(sam, sam, "pat@example.com", "member")
+			s.want(pat, pat, http.MethodGet, invitedPath, "", http.StatusOK, invitation)
+			s.want(pat, pat, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, b62(sam))
+			s.want(pat, sam, http.MethodGet, "/workspaces", "", http.StatusOK, "")
 		})
 	})
 }
