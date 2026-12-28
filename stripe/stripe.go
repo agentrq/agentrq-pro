@@ -170,8 +170,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		// Said of every account on the list, those of deleted organizations too,
 		// so it has to be true of each.
 		Message: "Nothing runs in this account: it has no plan that is paid for.",
-		// The person still answers their invitations, and people still go.
-		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete},
+		// The person still answers their invitations, and creates an organization
+		// of their own; people still go.
+		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})

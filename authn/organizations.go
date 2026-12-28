@@ -76,7 +76,8 @@ const OrganizationList = handler.OrganizationList
 const OrganizationDelete = handler.OrganizationDelete
 
 // OrganizationCreate is the name of the route by which somebody without an
-// organization of their own makes it.
+// organization of their own makes it. An add-on that closes accounts leaves it
+// open: theirs can be made from a closed one they are in.
 const OrganizationCreate = handler.OrganizationCreate
 
 // RemovalRoutes are the names of the routes by which people go from an

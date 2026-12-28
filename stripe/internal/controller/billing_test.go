@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -1372,5 +1373,16 @@ func TestAnOlderCheckout(t *testing.T) {
 	}
 	if all := w.stripe.Checkouts(); len(all) != 3 || all[2].Status != "open" {
 		t.Errorf("%+v", all)
+	}
+}
+
+// The web app says before a deletion how long the records are kept.
+func TestTheWebAppSaysHowLongRecordsAreKept(t *testing.T) {
+	said, err := os.ReadFile("../../frontend/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("are kept for %d years,", recordYears); !strings.Contains(string(said), want) {
+		t.Errorf("the add-on's keptAtDeletion does not say %q", want)
 	}
 }
