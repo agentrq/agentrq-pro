@@ -110,8 +110,12 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	// whose first workspace comes before the person's organization.
 	o := object{r.ObjectType, r.ObjectID}
 	if at, ok := c.tried.Load(o); !ok || c.Now().Sub(at.(time.Time)) >= retryAfter {
-		if there := c.relate(ctx, r); !there {
-			return true, nil // the server answers for what is not there
+		if owned := c.relate(ctx, r); !owned {
+			// What is not there is refused as another's is, so no answer
+			// tells the two apart: not every route looks before it reads a
+			// request. What is nobody's is everybody's to ask about.
+			n, err := c.Repository.CountNobodys(ctx, stored, r.ObjectID)
+			return n > 0, err
 		}
 	}
 	// Not by the relation, which may not have been written.

@@ -42,6 +42,9 @@ type fake struct {
 	createErr error
 	asked     []string
 	any       bool // another object, too
+
+	nobodys    bool
+	nobodysErr error
 }
 
 func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
@@ -61,6 +64,14 @@ func (f *fake) CountOwned(_ context.Context, userID int64, t model.ObjectType, i
 		return 1, f.ownersErr
 	}
 	return 0, f.ownersErr
+}
+
+func (f *fake) CountNobodys(context.Context, model.ObjectType, int64) (int64, error) {
+	f.asked = append(f.asked, "nobodys")
+	if f.nobodys {
+		return 1, f.nobodysErr
+	}
+	return 0, f.nobodysErr
 }
 
 func (f *fake) GetOwner(_ context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -95,6 +106,7 @@ func logged(t *testing.T) *bytes.Buffer {
 func TestCheck(t *testing.T) {
 	none := repository.ErrNotFound
 	once, all := []string{"member"}, []string{"member", "relate", "owners"}
+	nobodys := []string{"member", "relate", "nobodys"}
 	for name, c := range map[string]struct {
 		fake   fake
 		want   bool
@@ -109,7 +121,9 @@ func TestCheck(t *testing.T) {
 		"no relation, the owner":    {fake{memberErr: none, owners: true, created: 3}, true, nil, all, 1, 1},
 		"no relation, another":      {fake{memberErr: none, created: 3}, false, nil, all, 1, 1},
 		"another request was first": {fake{memberErr: none, owners: true}, true, nil, all, 0, 0},
-		"no object":                 {fake{memberErr: none, ownerErr: repository.ErrNotFound}, true, nil, all[:2], 0, 0},
+		"no object":                 {fake{memberErr: none, ownerErr: repository.ErrNotFound}, false, nil, nobodys, 0, 0},
+		"nobody's object":           {fake{memberErr: none, ownerErr: repository.ErrNotFound, nobodys: true}, true, nil, nobodys, 0, 0},
+		"nobody's not read":         {fake{memberErr: none, ownerErr: repository.ErrNotFound, nobodysErr: down}, false, down, nobodys, 0, 0},
 		"not written, the owner":    {fake{memberErr: none, owners: true, createErr: down}, true, nil, all, 0, 1},
 		"not written, another":      {fake{memberErr: none, createErr: down}, false, nil, all, 0, 1},
 		"the owner not read":        {fake{memberErr: none, ownersErr: down}, false, down, all, 0, 0},

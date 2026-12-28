@@ -45,6 +45,9 @@ type (
 		// GetOwner is who the object is of; ErrNotFound for one that is not
 		// there, or is nobody's.
 		GetOwner(ctx context.Context, t model.ObjectType, id int64) (int64, error)
+		// CountNobodys is how many objects of type t with that id are
+		// nobody's, as a built-in hook is.
+		CountNobodys(ctx context.Context, t model.ObjectType, id int64) (int64, error)
 		// CountObjects are the objects of type t whose owner has a Personal
 		// organization, and those of them with a relation that counts.
 		CountObjects(ctx context.Context, t model.ObjectType) (model.Counts, error)
@@ -187,6 +190,15 @@ func (r *repository) GetOwner(ctx context.Context, t model.ObjectType, id int64)
 		return 0, ErrNotFound
 	}
 	return owner[0], nil
+}
+
+func (r *repository) CountNobodys(ctx context.Context, t model.ObjectType, id int64) (n int64, err error) {
+	name, err := table(t)
+	if err != nil {
+		return 0, err
+	}
+	err = r.conn(ctx).Table(name).Where("id = ? AND user_id = 0", id).Count(&n).Error
+	return n, err
 }
 
 // CountObjects is one statement, which sees one moment: what is made meanwhile

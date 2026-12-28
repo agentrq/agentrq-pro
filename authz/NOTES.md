@@ -27,6 +27,9 @@
   its owner's at once, so a person of an older release costs one write, not
   one a page. The owner's organization then answers, whether the relation was written or not.
   An object that got none is tried again once a minute, not by every request.
+- **What is not there is refused**, as another's object is: an add-on's route
+  may read a request before it looks for the object, so only the check can
+  answer both alike. What is nobody's, as a built-in hook is, is not refused.
 - **A relation counts only while the object's owner is in its organization.**
   Any other is wrong today: the check takes it for none, and the request, or
   the next start, replaces it. What lets a person leave an organization has to give the objects

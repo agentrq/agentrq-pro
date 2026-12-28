@@ -117,6 +117,7 @@ func TestAnUnknownType(t *testing.T) {
 		"GetMembership": func() error { _, err := r.GetMembership(ctx, ada, 9, 1); return err },
 		"CountOwned":    func() error { _, err := r.CountOwned(ctx, ada, 9, 1); return err },
 		"GetOwner":      func() error { _, err := r.GetOwner(ctx, 9, 1); return err },
+		"CountNobodys":  func() error { _, err := r.CountNobodys(ctx, 9, 1); return err },
 		"CountObjects":  func() error { _, err := r.CountObjects(ctx, 9); return err },
 		"ListUnrelated": func() error { _, err := r.ListUnrelated(ctx, 9, 0, 1); return err },
 		"CreateRelation": func() error {
@@ -213,6 +214,12 @@ func TestReads(t *testing.T) {
 		}
 		if _, err := r.GetOwner(ctx, ws, 999); !errors.Is(err, ErrNotFound) {
 			t.Errorf("no object: %v", err)
+		}
+		must(t, db.Table("workspaces").Create(map[string]any{"id": 104, "user_id": 0, "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		for id, want := range map[int64]int64{104: 1, 102: 0, 999: 0} {
+			if n, err := r.CountNobodys(ctx, ws, id); n != want || err != nil {
+				t.Errorf("%d of nobody: %d, %v", id, n, err)
+			}
 		}
 		if n, err := r.CountObjects(ctx, ws); n != (model.Counts{Objects: 3, Related: 1}) || err != nil {
 			t.Errorf("%+v, %v", n, err)
