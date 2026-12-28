@@ -104,7 +104,8 @@ type lockedTask struct {
 // row in addon_projects_issue_tasks: every change to that takes it first.
 func lockTasks(tx, q *gorm.DB) ([]lockedTask, error) {
 	var held []coremodel.Task
-	if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
+	q.Statement.AddClauseIfNotExists(clause.Locking{Strength: "UPDATE"})
+	if err := q.Select("id").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
 		return nil, err
 	}
 	ids := make([]int64, len(held))
@@ -361,14 +362,41 @@ func workspaceAndForks(tx *gorm.DB, workspaceID int64) *gorm.DB {
 	return tx.Model(&coremodel.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", workspaceID, workspaceID)
 }
 
-// unlinkWorkspaceTasks takes the tasks of a workspace and its forks off
-// the issues of a team, or of every team when teamID is 0.
-func unlinkWorkspaceTasks(tx *gorm.DB, workspaceID, teamID int64, who issueActor) error {
+// busyTasks lets Teams wait for just these linked tasks after rolling
+// back the share, without holding the team or workspace while it waits.
+type busyTasks struct {
+	error
+	workspaceID, teamID int64
+}
+
+func (b busyTasks) Unwrap() error { return b.error }
+
+func (b busyTasks) WaitForTasks(db *gorm.DB) error {
+	var ids []int64
+	return workspaceIssueTasks(db, b.workspaceID, b.teamID).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Order("id").Pluck("id", &ids).Error
+}
+
+func workspaceIssueTasks(tx *gorm.DB, workspaceID, teamID int64) *gorm.DB {
 	q := tx.Model(&coremodel.Task{}).Where("workspace_id IN (?)", workspaceAndForks(tx, workspaceID))
 	if teamID != 0 {
 		q = q.Where("id IN (?)", tasksOnIssues(tx, teamIssues(tx, teamID)))
 	}
+	return q
+}
+
+// unlinkWorkspaceTasks takes the tasks of a workspace and its forks off
+// the issues of a team, or of every team when teamID is 0.
+func unlinkWorkspaceTasks(tx *gorm.DB, workspaceID, teamID int64, who issueActor) error {
+	q := workspaceIssueTasks(tx, workspaceID, teamID)
+	if teamID != 0 {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
+	}
 	_, err := unlinkTasks(tx, q, who)
+	var pg interface{ SQLState() string }
+	if teamID != 0 && errors.As(err, &pg) && pg.SQLState() == "55P03" {
+		return busyTasks{err, workspaceID, teamID}
+	}
 	return err
 }
 

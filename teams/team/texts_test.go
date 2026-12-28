@@ -91,3 +91,12 @@ func TestAnotherTeamsTextInUseIsInvalid(t *testing.T) {
 		}
 	}
 }
+
+// A share that found the workspace busy every time is one to try again.
+func TestABusyWorkspaceIsToBeTriedAgain(t *testing.T) {
+	var te *teamentity.TeamError
+	err := fromRepo(fmt.Errorf("share: %w", teamrepo.ErrWorkspaceBusy))
+	if !errors.As(err, &te) || te.Kind != teamentity.TeamConflict || te.Message != "the workspace stayed busy: try again" {
+		t.Errorf("answered %v", err)
+	}
+}

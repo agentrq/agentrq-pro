@@ -261,6 +261,9 @@ func fromRepo(err error) error {
 		}
 		return teamErr(teamentity.TeamInvalid, "this workspace already uses the team %s of %s: turn it off there first", what, ti.TeamName)
 	}
+	if errors.Is(err, teamrepo.ErrWorkspaceBusy) {
+		return teamErr(teamentity.TeamConflict, "the workspace stayed busy: try again")
+	}
 	return err
 }
 

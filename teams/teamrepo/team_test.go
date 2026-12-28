@@ -1337,6 +1337,10 @@ func TestTeamStatementFailures(t *testing.T) {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
+		{"locking the workspace before writing", "query", "workspaces", 0, nil, func(r *Repo) error {
+			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
+			return err
+		}},
 		{"holding the workspace", "update", "workspaces", 0, nil, func(r *Repo) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
@@ -1375,6 +1379,10 @@ func TestTeamStatementFailures(t *testing.T) {
 		}},
 		{"recording a share change", "create", "addon_teams_management_activities", 0, shareOnce, func(r *Repo) error {
 			_, _, err := r.SetWorkspaceShare(ctx, holdTasks, sharedIn(), testIDs, 2, act())
+			return err
+		}},
+		{"holding the workspace to unshare", "query", "workspaces", 0, nil, func(r *Repo) error {
+			_, err := deleteWorkspaceShare(ctx, r, 5, 1, 11, 1, act())
 			return err
 		}},
 		{"deleting a share", "delete", "addon_teams_workspace_shares", 0, nil, func(r *Repo) error {

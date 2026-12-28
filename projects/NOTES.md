@@ -36,6 +36,9 @@ them, which a member's task works on.
   on every path, AgentRQ's hooks included. A task's row lock guards its
   `addon_projects_issue_tasks` row. Anything else deadlocks against the task
   follower or an issue move.
+- **A share change is the one exception** (`WorkspaceUnshared`): it holds the
+  team and workspace, so it takes the linked tasks with NOWAIT and Teams
+  releases both before waiting. Blocking there deadlocks.
 - **A task paused as somebody left is still to be begun**: its issue stays
   "Not started" and keeps it. `followTaskChange` locks no issue for one, as a
   removal pauses many in task order, not issue order. A paused schedule reads

@@ -784,8 +784,8 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 	var out WorkspaceShareWithTeam
 	var next int64
 	asked, by := s, act
-	err := r.changeAgain(ctx, func(tx *gorm.DB) error {
-		s, act := asked, by
+	err := r.changeAgain(ctx, s.WorkspaceID, s.UserID, func(tx *gorm.DB) error {
+		s, tw, act := asked, tw, by
 		var err error
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
 			return err
@@ -806,16 +806,13 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			s.OwnSelfLearningNote = old.OwnSelfLearningNote
 		}
 		hides := !isNew && old.UserID == s.UserID && !old.HideTasks && s.HideTasks
-		// The workspace comes before its tasks, as in its delete and archive. An
-		// account being emptied holds them the other way round, so it is held
-		// only where rows are added for it, or a text of the team's is started
-		// (oneTeamText).
-		optsIn := s.ManualTeamSkills && !old.ManualTeamSkills
-		startsText := !s.OwnMission && old.OwnMission || !s.OwnSelfLearningNote && old.OwnSelfLearningNote
-		if !hides || optsIn || startsText {
-			if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
-				return err
-			}
+		if err := lockShareWorkspace(tx, s.WorkspaceID, s.UserID, "NOWAIT"); err != nil {
+			return err
+		}
+		// Write it too: an account being emptied from an earlier snapshot
+		// must start again to see the new share and its log.
+		if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
+			return err
 		}
 		if hides {
 			// Its tasks held back now, the team can no longer follow its work.
@@ -981,9 +978,12 @@ func (r *Repo) ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]Work
 // in the team or it was not shared there.
 func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB, at time.Time) error) (int64, error) {
 	var next int64
-	err := r.changeAgain(ctx, func(tx *gorm.DB) error {
+	err := r.changeAgain(ctx, workspaceID, userID, func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
+			return err
+		}
+		if err := lockShareWorkspace(tx, workspaceID, userID, "NOWAIT"); err != nil {
 			return err
 		}
 		// Before the share's row, which whatever deletes it takes last.

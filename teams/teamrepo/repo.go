@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -97,21 +98,59 @@ func (r *Repo) change(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return err
 }
 
-// changeTries is how many times changeAgain runs a change.
-const changeTries = 3
+// changeTries is how many times changeAgain runs a change that ends in a
+// deadlock, and busyTries one that finds a row busy. A busy row is waited
+// for in between, and an agent writing to a linked task can be in the way
+// several times running.
+const (
+	changeTries = 3
+	busyTries   = 20
+)
 
-// changeAgain is change, run again when it ended in a deadlock: an account
-// being emptied holds its tasks, then its workspaces and the team it is alone
-// in, which the change holds the other way round. Every run starts from what
-// is committed.
-func (r *Repo) changeAgain(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	for try := 1; ; try++ {
+// ErrWorkspaceBusy is a share change that found the workspace or a linked
+// task busy every time.
+const ErrWorkspaceBusy err = "the workspace stayed busy"
+
+// A share may wait for the team, but never for a workspace or task
+// while holding the team. Emptying an account takes those locks first.
+// On contention roll back, wait on the busy rows alone, then recheck.
+func (r *Repo) changeAgain(ctx context.Context, workspaceID, userID int64, fn func(tx *gorm.DB) error) error {
+	deadlocks, busy := 0, 0
+	for {
 		err := r.change(ctx, fn)
 		var pg interface{ SQLState() string }
-		if try == changeTries || !errors.As(err, &pg) || pg.SQLState() != "40P01" {
+		if !errors.As(err, &pg) {
+			return err
+		}
+		switch pg.SQLState() {
+		case "40P01":
+			if deadlocks++; deadlocks == changeTries {
+				return err
+			}
+		case "55P03":
+			if busy++; busy == busyTries {
+				return ErrWorkspaceBusy
+			}
+			wait := func(db *gorm.DB) error {
+				return lockShareWorkspace(db, workspaceID, userID, "")
+			}
+			var tasks interface{ WaitForTasks(*gorm.DB) error }
+			if errors.As(err, &tasks) {
+				wait = tasks.WaitForTasks
+			}
+			if err := wait(r.conn(ctx)); err != nil {
+				return err
+			}
+		default:
 			return err
 		}
 	}
+}
+
+func lockShareWorkspace(tx *gorm.DB, workspaceID, userID int64, options string) error {
+	var ids []int64
+	return tx.Model(&Workspace{}).Clauses(clause.Locking{Strength: "UPDATE", Options: options}).
+		Where("id = ? AND user_id = ?", workspaceID, userID).Pluck("id", &ids).Error
 }
 
 // workspaceRow is a server workspace, as the team rows' reads join it.

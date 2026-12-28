@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -1679,4 +1680,24 @@ func TestIssueHistoryNamesTheAgent(t *testing.T) {
 			t.Errorf("the sub-issue's agents %v", got)
 		}
 	})
+}
+
+func TestUnsharingWaitsForBusyTasksAfterRollback(t *testing.T) {
+	db := memDB(t)
+	conflict := &pgconn.PgError{Code: "55P03"}
+	if err := db.Callback().Query().Before("gorm:query").Register("test:busy", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tasks" {
+			_ = tx.AddError(conflict)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := unlinkWorkspaceTasks(db, 100, 1, issueActor{})
+	var busy busyTasks
+	if !errors.Is(err, conflict) || !errors.As(err, &busy) {
+		t.Fatalf("unsharing returned %v", err)
+	}
+	if err := busy.WaitForTasks(memDB(t)); err != nil {
+		t.Fatal(err)
+	}
 }
