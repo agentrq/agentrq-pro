@@ -154,6 +154,14 @@ func TestAcceptNeedsASeat(t *testing.T) {
 	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada {
 		t.Errorf("Bob, who is in: %d, %v", account, err)
 	}
+	// The list has root's organization too, which works all the same.
+	w.personal(addon.RootAccountID)
+	w.broke = []int64{addon.RootAccountID}
+	w.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1000 + addon.RootAccountID, Email: "cy@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
+	if account, err := w.Accept(ctx, cy, 5); err != nil || account != addon.RootAccountID {
+		t.Errorf("root's: %d, %v", account, err)
+	}
+	w.broke = nil
 	// One seat for two invitations: the first yes has it.
 	w.seats = 4
 	if account, err := w.Accept(ctx, di, 1); err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {

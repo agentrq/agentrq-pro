@@ -27,7 +27,7 @@ func TestPlanOf(t *testing.T) {
 	since := now.Add(-time.Hour)
 	pro := limit.Plan{ID: entity.PlanPro, Agents: 10, People: 3, Seats: 3, Extra: 4, Since: since}
 	kept := pro
-	kept.KeepsData = true
+	kept.KeepsData, kept.Seats = true, 0
 	for name, c := range map[string]struct {
 		status  model.Status
 		plan    int16
@@ -58,12 +58,13 @@ func TestPlanOf(t *testing.T) {
 	}
 	// Seats that go with the next payment still count for the agents, and
 	// nobody new gets one.
-	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusActive, "plan_id": entity.PlanPro, "next_from": now.Add(time.Hour), "next_seats": 2}).Error)
+	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusActive, "plan_id": entity.PlanPro, "unknown_price": false, "next_from": now.Add(time.Hour), "next_seats": 2}).Error)
 	if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.People != 3 || got.Seats != 2 {
 		t.Errorf("with fewer to come: %+v, %v", got, err)
 	}
-	// How many there will be is not known while a change is at Stripe.
-	for until, want := range map[time.Time]bool{now.Add(time.Second): true, now: false} {
+	// How many there will be is not known while a change is at Stripe, nor when
+	// its time is over and nobody has read Stripe since.
+	for until, want := range map[time.Time]bool{now.Add(time.Second): true, since.Add(time.Second): true, since: false, time.Unix(0, 0): false} {
 		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", until.Unix()).Error)
 		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsChange != want {
 			t.Errorf("changed until %v: %+v, %v", until, got, err)

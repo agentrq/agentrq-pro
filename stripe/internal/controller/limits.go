@@ -71,7 +71,12 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
-	out.SeatsChange = s.ChangingUntil.After(now)
+	// Also once the hold ran out, until somebody read what came of the change.
+	out.SeatsChange = s.ChangingUntil.After(s.SyncedAt)
+	if s.UnknownPrice {
+		// What was set up in Stripe says nothing here of seats.
+		out.Seats = 0
+	}
 	return out, nil
 }
 

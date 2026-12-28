@@ -183,7 +183,8 @@ func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (bo
 	if err != nil {
 		return false, err
 	}
-	if slices.Contains(closed, o.AccountID) {
+	// The server never closes root's, whatever the list says.
+	if o.AccountID != addon.RootAccountID && slices.Contains(closed, o.AccountID) {
 		return false, ErrFull
 	}
 	joined, err := join(ctx, m.Repository, o.AccountID, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})

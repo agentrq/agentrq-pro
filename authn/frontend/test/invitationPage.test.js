@@ -291,6 +291,7 @@ describe('signed in with the invited address', () => {
     expect(title()).toBe('Fay invites you to join Acme')
     expect(said()).toContain('You would join as a member. You keep your own account, and switch between the two in the profile menu. The invitation holds until Jan 4, 2027.')
     expect(all('invitation-signin')).toHaveLength(0)
+    expect(button('Not now')).toBeUndefined()
     expect(state.calls).toEqual([`POST /organization-invitations/open {"token":"${TOKEN}"}`])
     await press('Join')
     expect(state.calls).toContain('POST /organization-invitations/30/accept')
@@ -325,6 +326,10 @@ describe('signed in with the invited address', () => {
     await press('Join')
     expect(said(one('invitation-problem'))).toBe(NO_SEAT)
     expect(goToAccount).not.toHaveBeenCalled()
+    // A way on that keeps the invitation, as it says that it does.
+    await press('Not now')
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(state.calls.filter((c) => /decline|later/.test(c))).toEqual([])
     delete state.refuse['POST /organization-invitations/30/accept']
     await press('Join')
     expect(goToAccount).toHaveBeenCalledWith('7')

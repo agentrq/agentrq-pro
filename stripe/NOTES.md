@@ -208,7 +208,10 @@
   Not while `authn.invitePeople` is off: nobody can take one back then.
 - **A change holds the organization as it begins** (`HoldChange`), and nobody
   joins until it is through (`limit.Plan.SeatsChange`): whoever joins at that
-  moment is counted by it, or waits. Else they could take a seat that goes.
+  moment is counted by it, or waits. Else they could take a seat that goes. After
+  `ErrUnclear` that lasts until Stripe was read, not only while it is held.
+- **A price that is not known here sets no limit of seats** (`UnknownPrice`):
+  what is stored is from before it, and nobody could add one on Billing.
 - **People can still join while a first order is on Stripe's page**, where
   nothing closed the organization, as on Free: they are more than the seats
   then, which both tabs say, and nobody else joins.

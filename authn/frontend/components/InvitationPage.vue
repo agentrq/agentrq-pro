@@ -74,6 +74,8 @@
             <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" @click="join(invitation)">Join</button>
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="decline(invitation)">No, thanks</button>
           </div>
+          <!-- They cannot join now, and need not say no to go on. -->
+          <button v-if="problem" type="button" :disabled="busy" :class="QUIET_BUTTON" @click="goOn">Not now</button>
         </template>
 
         <p v-if="problem" data-test="invitation-problem" role="alert" :class="ERROR">{{ problem }}</p>

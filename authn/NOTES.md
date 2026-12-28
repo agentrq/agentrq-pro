@@ -153,7 +153,8 @@
   was in already is never refused. Invitations are not counted there: with more
   of them than seats, nobody could join.
 - **A closed account lets nobody join** (`Closed`): its plan says no number of
-  seats, so everybody invited could be in before one seat is paid for.
+  seats, so everybody invited could be in before one seat is paid for. Root's is
+  on that list and never closed.
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
 - **Who has no organization of their own has a row in `addon_authn_guests`.**
