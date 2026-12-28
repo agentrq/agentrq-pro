@@ -32,6 +32,11 @@ type old struct {
 	fail    map[string]error
 	at      map[string]func() // done as the operation begins
 	counted time.Duration     // how long one count takes
+	// plans are the organizations' by their accounts, and noPlans whether the
+	// add-on with them does not run.
+	plans   map[int64]limit.Plan
+	noPlans bool
+	asked   []string // whose tasks were deleted, and how old
 }
 
 // errSlow makes a count last until its context ends, and errList a step fail
@@ -71,12 +76,12 @@ func (o *old) SaveStaleJobSeen(_ context.Context, name string, before, now time.
 	return o.unseen, nil
 }
 
-func (o *old) SaveDefaultTime(ctx context.Context, kind string, least int64, now time.Time) (bool, error) {
+func (o *old) SaveLimitTimes(ctx context.Context, kind string, least int64, now time.Time) (bool, error) {
 	if kind != "data" || least != 0 {
 		return false, errors.New("watched as another")
 	}
 	o.unseen = false
-	return o.fake.SaveDefaultTime(ctx, kind, least, now)
+	return o.fake.SaveLimitTimes(ctx, kind, least, now)
 }
 
 func (o *old) HoldDueJob(_ context.Context, name string, by int64, now, until time.Time) (bool, error) {
@@ -100,6 +105,10 @@ func (o *old) SaveJobEnd(_ context.Context, _ string, by int64, next time.Time) 
 
 func (o *old) data() *Data {
 	return NewData(DataParams{Repository: o, NextID: func() int64 { return 5 }, Now: func() time.Time { return o.now }, Every: time.Millisecond, Patience: 50 * time.Millisecond,
+		PlanOf: func(_ context.Context, id int64) (limit.Plan, error) {
+			return o.plans[id], o.fail[fmt.Sprintf("plan of %d", id)]
+		},
+		PlansAway: func(context.Context) (bool, error) { return o.noPlans, o.fail["plans"] },
 		Count: func(ctx context.Context, user int64, before time.Time) (int64, error) {
 			err := o.did(fmt.Sprintf("count %d", user))
 			if err == errSlow {
@@ -112,9 +121,10 @@ func (o *old) data() *Data {
 			return int64(len(o.tasks[user])), nil
 		},
 		Delete: func(ctx context.Context, user int64, before time.Time, after int64, most int) (int, int64, error) {
-			if want := at.Add(-30 * day); !before.Equal(want) || most != atOnce {
+			if want := at.Add(-30 * day); o.plans == nil && !before.Equal(want) || most != atOnce {
 				return 0, 0, fmt.Errorf("asked for %s, %d", before, most)
 			}
+			o.asked = append(o.asked, fmt.Sprintf("%d of %d days", user, at.Sub(before)/day))
 			if !limit.IsExpiring(ctx) {
 				return 0, 0, errors.New("deleted as by a person")
 			}
@@ -148,7 +158,7 @@ func TestOldTasksAreDeletedOnceADay(t *testing.T) {
 	if !slices.Equal(o.ops, want) || !o.next.Equal(at.Add(day)) {
 		t.Errorf("did %q, due again %s", o.ops, o.next)
 	}
-	if !strings.Contains(line, `"tasks":4,"organizations":2,"days":30`) || strings.Index(line, "deleting the finished") > strings.Index(line, "deleted old") {
+	if !strings.Contains(line, `"tasks":4,"organizations":2`) || strings.Index(line, "deleting the finished") > strings.Index(line, "deleted old") {
 		t.Errorf("logged %s", line)
 	}
 	// And how many went for whom.
@@ -394,16 +404,16 @@ func TestPreview(t *testing.T) {
 		want  entity.Preview
 		err   error
 	}{
-		{"data", 90, now, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil}, {"data", 90, model.Unlimited, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
-		{"data", entity.MaxValue, 0, nil, entity.Preview{Shorter: true, Tasks: 4, All: true}, nil},
-		{"data", 90, now, errSlow, entity.Preview{Shorter: true, Tasks: 3}, nil}, {"data", 90, now, down, entity.Preview{Shorter: true, Tasks: 3}, down},
+		{"data", 90, now, nil, entity.Preview{Shorter: true, Days: 90, Tasks: 4, All: true}, nil}, {"data", 90, model.Unlimited, nil, entity.Preview{Shorter: true, Days: 90, Tasks: 4, All: true}, nil},
+		{"data", entity.MaxValue, 0, nil, entity.Preview{Shorter: true, Days: int64(entity.MaxValue), Tasks: 4, All: true}, nil},
+		{"data", 90, now, errSlow, entity.Preview{Shorter: true, Days: 90, Tasks: 3}, nil}, {"data", 90, now, down, entity.Preview{Shorter: true, Days: 90, Tasks: 3}, down},
 		{"data", now, now, down, entity.Preview{}, nil}, {"data", 366, now, down, entity.Preview{}, nil}, {"data", entity.Unlimited, now, nil, entity.Preview{}, nil},
-		{"data", 0, now, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, now, nil, entity.Preview{}, ErrValue}, {"agents", 3, now, nil, entity.Preview{}, ErrNoKind},
+		{"data", 0, now, nil, entity.Preview{}, ErrLeast}, {"data", entity.Unknown, now, nil, entity.Preview{}, ErrValue}, {"agents", 3, now, nil, entity.Preview{}, ErrNoKind}, {"data", entity.Default, now, nil, entity.Preview{}, ErrDefault},
 	} {
 		o := newOld()
 		o.rows = []model.Limit{{Kind: "data", Value: c.now, UpdatedAt: at.Add(-day)}}
 		o.fail["count 8"] = c.fail
-		got, err := o.data().Preview(ctx, c.kind, c.value)
+		got, err := o.data().Preview(ctx, 0, c.kind, c.value)
 		if got != c.want || !errors.Is(err, c.err) || err == nil != (c.err == nil) {
 			t.Errorf("%s of %d, now %d: %+v, %v", c.kind, c.value, c.now, got, err)
 		}
@@ -415,13 +425,152 @@ func TestPreview(t *testing.T) {
 	// it is counted too, longer or not.
 	o := newOld()
 	o.rows = []model.Limit{{Kind: "data", Value: 3, UpdatedAt: at.Add(time.Second - day)}}
-	if got, err := o.data().Preview(ctx, "data", 30); err != nil || got != (entity.Preview{Shorter: true, Tasks: 4, All: true}) {
+	if got, err := o.data().Preview(ctx, 0, "data", 30); err != nil || got != (entity.Preview{Shorter: true, Days: 30, Tasks: 4, All: true}) {
 		t.Errorf("30 days instead of a slip: %+v, %v", got, err)
 	}
 	o = newOld()
 	o.err = down
-	if _, err := o.data().Preview(ctx, "data", 90); !errors.Is(err, down) {
+	if _, err := o.data().Preview(ctx, 0, "data", 90); !errors.Is(err, down) {
 		t.Errorf("the time now is not read: %v", err)
+	}
+}
+
+// limitsOf are what each plan keeps, set long ago but where a test says else.
+func limitsOf(days map[int16]int64) (rows []model.Limit) {
+	for plan, n := range days {
+		rows = append(rows, model.Limit{Plan: plan, Kind: "data", Value: n, UpdatedAt: at.Add(-9 * day)})
+	}
+	slices.SortFunc(rows, func(a, b model.Limit) int { return int(a.Plan - b.Plan) })
+	return rows
+}
+
+// Each organization's tasks are kept as long as its plan says, or else the
+// system default, and those of one that nobody can work in are not deleted.
+func TestEachPlanKeepsItsOwn(t *testing.T) {
+	const free, pro, other = 1, 2, 3
+	since := func(id int16, ago time.Duration) limit.Plan { return limit.Plan{ID: id, Since: at.Add(-ago)} }
+	for name, c := range map[string]struct {
+		days  map[int16]int64
+		plans map[int64]limit.Plan
+		want  []string
+	}{
+		"each its own":              {map[int16]int64{0: 30, free: 365, pro: 90}, map[int64]limit.Plan{7: since(pro, 9*day), 9: since(free, 9*day)}, []string{"7 of 90 days", "9 of 365 days"}},
+		"for ever":                  {map[int16]int64{0: 30, pro: model.Unlimited}, map[int64]limit.Plan{7: since(pro, 9*day)}, []string{"9 of 30 days"}},
+		"only a plan has one":       {map[int16]int64{pro: 90}, map[int64]limit.Plan{7: since(pro, 9*day)}, []string{"7 of 90 days"}},
+		"follows the system":        {map[int16]int64{0: 30, pro: model.Default}, map[int64]limit.Plan{7: since(pro, 9*day), 9: since(other, 9*day)}, []string{"7 of 30 days", "9 of 30 days"}},
+		"another plan since today":  {map[int16]int64{0: 30, free: 60}, map[int64]limit.Plan{7: since(free, day-time.Second), 9: since(pro, day)}, []string{"9 of 30 days"}},
+		"closed, or not known what": {map[int16]int64{0: 30}, map[int64]limit.Plan{7: {KeepsData: true}, 9: {}}, []string{"9 of 30 days"}},
+	} {
+		o := newOld()
+		o.rows, o.plans = limitsOf(c.days), c.plans
+		if err := o.data().once(ctx); err != nil || !slices.Equal(o.asked, c.want) {
+			t.Errorf("%s: %v, deleted %q, want %q", name, err, o.asked, c.want)
+		}
+	}
+	// A plan that begins to follow the system waits a day too, however long ago
+	// the system's was set.
+	o := newOld()
+	o.rows, o.plans = limitsOf(map[int16]int64{0: 30, pro: model.Default}), map[int64]limit.Plan{7: since(pro, 9*day)}
+	o.rows[1].UpdatedAt = at.Add(time.Second - day)
+	if err := o.data().once(ctx); err != nil || !slices.Equal(o.asked, []string{"9 of 30 days"}) {
+		t.Errorf("follows it since today: %v, deleted %q", err, o.asked)
+	}
+}
+
+// Without the add-on that knows who has which plan nothing goes, whatever is
+// set, and the number of days waits again when it is back.
+func TestPlansThatNobodyKnows(t *testing.T) {
+	o := newOld()
+	d := o.data()
+	line := logged(t, func() {
+		o.noPlans = true
+		for range 2 {
+			if err := d.once(ctx); err != nil || len(o.tasks[7]) == 0 || len(o.tasks[9]) == 0 || !o.next.IsZero() {
+				t.Errorf("away: %v, left %v, due %s", err, o.tasks, o.next)
+			}
+		}
+		if got, err := d.Preview(ctx, 0, "data", 3); err != nil || got != (entity.Preview{Shorter: true, Days: 3, PlansAway: true}) {
+			t.Errorf("a shorter time: %+v, %v", got, err)
+		}
+		if got, err := d.Preview(ctx, 0, "data", 60); err != nil || got != (entity.Preview{}) {
+			t.Errorf("a longer time: %+v, %v", got, err)
+		}
+		o.noPlans = false
+		if err := d.once(ctx); err != nil || len(o.tasks[7])+len(o.tasks[9]) != 0 {
+			t.Errorf("back: %v, left %v", err, o.tasks)
+		}
+	})
+	if strings.Count(line, "the add-on that knows them does not run") != 1 {
+		t.Errorf("logged %s", line)
+	}
+	o.fail["plans"] = down
+	if err := d.once(ctx); !errors.Is(err, down) {
+		t.Errorf("the job: %v", err)
+	}
+	if got, err := d.Preview(ctx, 0, "data", 3); !errors.Is(err, down) || got != (entity.Preview{}) {
+		t.Errorf("the count: %+v, %v", got, err)
+	}
+}
+
+// What is not known, or is another by the time it is deleted, is left for the
+// next day, and the others' go.
+func TestAPlanThatChangesMeanwhile(t *testing.T) {
+	for name, do := range map[string]func(o *old){
+		"changed":            func(o *old) { o.at["count 9"] = func() { o.plans[7] = limit.Plan{ID: 2, Since: at} } },
+		"not known":          func(o *old) { o.fail["plan of 7"] = down },
+		"not known any more": func(o *old) { o.at["count 9"] = func() { o.fail["plan of 7"] = down } },
+	} {
+		o := newOld()
+		o.plans = map[int64]limit.Plan{}
+		do(o)
+		line := logged(t, func() {
+			if err := o.data().once(ctx); err != nil || !o.next.Equal(at.Add(day)) {
+				t.Errorf("%s: %v, due %s", name, err, o.next)
+			}
+		})
+		if len(o.tasks[7]) != 3 || len(o.tasks[9]) != 0 || strings.Contains(line, "trying again tomorrow") != (name != "changed") {
+			t.Errorf("%s: left %v, logged %s", name, o.tasks, line)
+		}
+	}
+}
+
+// A number counts those it would be for, and nobody else's.
+func TestPreviewOfAPlan(t *testing.T) {
+	const pro = 2
+	of := func(id int16) map[int64]limit.Plan { return map[int64]limit.Plan{7: {ID: id}} }
+	for name, c := range map[string]struct {
+		days  map[int16]int64
+		plans map[int64]limit.Plan
+		plan  int16
+		value entity.Value
+		want  int64 // -1 for no shorter
+	}{
+		"the plan's":                         {map[int16]int64{pro: 90}, of(pro), pro, 30, 3},
+		"the plan's first":                   {nil, of(pro), pro, 30, 3},
+		"the plan's, longer":                 {map[int16]int64{pro: 90}, of(pro), pro, 100, -1},
+		"the plan's, for ever":               {map[int16]int64{0: 30}, of(pro), pro, entity.Unlimited, -1},
+		"no shorter than the system's":       {map[int16]int64{0: 30}, of(pro), pro, 40, -1},
+		"back to a shorter system's":         {map[int16]int64{0: 30, pro: 90}, of(pro), pro, entity.Default, 3},
+		"back to the system's, which is not": {map[int16]int64{pro: 90}, of(pro), pro, entity.Default, -1},
+		"the system's":                       {map[int16]int64{0: 90}, of(pro), 0, 30, 4},
+		"the system's, not the plan's own":   {map[int16]int64{0: 90, pro: 100}, of(pro), 0, 30, 1},
+		"the system's, not one that is kept": {map[int16]int64{0: 90}, map[int64]limit.Plan{7: {KeepsData: true}}, 0, 30, 1},
+	} {
+		o := newOld()
+		o.rows, o.plans = limitsOf(c.days), c.plans
+		// Each is 30 days, typed or the system default.
+		want := entity.Preview{Shorter: true, Days: 30, Tasks: c.want, All: true}
+		if c.want < 0 {
+			want = entity.Preview{}
+		}
+		if got, err := o.data().Preview(ctx, c.plan, "data", c.value); err != nil || got != want {
+			t.Errorf("%s: %+v, %v, want %+v", name, got, err, want)
+		}
+	}
+	o := newOld()
+	o.fail["plan of 7"] = down
+	if _, err := o.data().Preview(ctx, 0, "data", 3); !errors.Is(err, down) {
+		t.Errorf("a plan is not known: %v", err)
 	}
 }
 

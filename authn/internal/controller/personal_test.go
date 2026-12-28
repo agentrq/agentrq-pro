@@ -30,6 +30,8 @@ type memory struct {
 	fail  map[string]error
 	skip  map[string]int
 	calls []string
+	// told are the organizations another add-on heard of.
+	told []int64
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -41,7 +43,7 @@ func newMemory(accounts ...int64) *memory {
 
 // personal gives the account a Personal organization of the id 1000 more.
 func (m *memory) personal(userID int64) {
-	m.organizations[userID+1000] = model.Organization{ID: userID + 1000}
+	m.organizations[userID+1000] = model.Organization{ID: userID + 1000, Plan: model.PlanFree}
 	m.members[userID] = model.Member{ID: userID, OrganizationID: userID + 1000, UserID: userID, Role: model.RoleAdmin}
 }
 
@@ -186,6 +188,11 @@ func (m *memory) CreateOrganizations(_ context.Context, os []model.Organization)
 	return nil
 }
 
+func (m *memory) TellNew(_ context.Context, id int64) error {
+	m.told = append(m.told, id)
+	return m.call("TellNew")
+}
+
 func (m *memory) SaveMemberID(_ context.Context, oldID, newID int64) error {
 	if err := m.call("SaveMemberID"); err != nil {
 		return err
@@ -262,7 +269,11 @@ func TestCreatePersonal(t *testing.T) {
 		t.Errorf("no account: %v, %v", made, err)
 	}
 	m.want(t, 1, 7)
-	for _, step := range []string{"Transaction", "CreateMember", "CountAccounts", "CreateOrganization"} {
+	// Another add-on hears of the one that was made, and of no other.
+	if !slices.Equal(m.told, []int64{1007}) {
+		t.Errorf("told of %v", m.told)
+	}
+	for _, step := range []string{"Transaction", "CreateMember", "CountAccounts", "CreateOrganization", "TellNew"} {
 		m := newMemory(7)
 		m.fail[step] = errDown
 		if made, err := CreatePersonal(ctx, m, organizationOf(7)); made || !errors.Is(err, errDown) {
@@ -317,6 +328,10 @@ func TestCreateMissingPersonal(t *testing.T) {
 		if _, err := CreateMissingPersonal(ctx, m, organizationOf); !errors.Is(err, c.err) || strings.Count(strings.Join(m.calls, " "), "SnapshotTransaction") != c.tries {
 			t.Errorf("%v: %v, asked %q", c.err, err, m.calls)
 		}
+	}
+	m = newMemory(7)
+	if _, err := CreateMissingPersonal(context.Background(), m, organizationOf); err != nil || m.told != nil {
+		t.Errorf("a start: %v, told of %v", err, m.told)
 	}
 }
 
@@ -406,14 +421,27 @@ func TestLicensed(t *testing.T) {
 		if key != "good" {
 			return license.License{}, license.ErrNotThisServer
 		}
-		return license.License{}, nil
+		return license.License{Type: license.NonCommercial}, nil
 	}
-	if ended, err := Licensed(license.Choice{Keys: []string{"good"}, Now: time.Now(), Cover: cover}); ended || err != nil {
-		t.Errorf("%v, %v", ended, err)
+	if of, ended, err := Licensed(license.Choice{Keys: []string{"good"}, Now: time.Now(), Cover: cover}); of != entity.LicenseNoncommercial || ended || err != nil {
+		t.Errorf("%s, %v, %v", of, ended, err)
 	}
-	_, err := Licensed(license.Choice{Keys: []string{"bad"}, Now: time.Now(), Cover: cover})
-	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") {
-		t.Errorf("%v", err)
+	of, _, err := Licensed(license.Choice{Keys: []string{"bad"}, Now: time.Now(), Cover: cover})
+	if !errors.Is(err, addon.ErrNotLicensed) || !errors.Is(err, license.ErrNotThisServer) || !strings.Contains(err.Error(), "email license@agentrq.com") || of != entity.LicenseUnknown {
+		t.Errorf("%s, %v", of, err)
+	}
+}
+
+// The plan is told only while no other add-on has the plans: it is then the
+// server's license, with its type.
+func TestPlanOfAnOrganization(t *testing.T) {
+	m := newMemory()
+	m.personal(7)
+	for has, want := range map[bool]entity.Plan{false: entity.PlanLicensed, true: entity.PlanUnknown} {
+		org, err := NewOrganizations(OrganizationsParams{Repository: m, People: fakePeople{}, LicenseType: entity.LicenseCommercial, HasPlans: func() bool { return has }}).Of(context.Background(), 7)
+		if err != nil || org.Plan != want || (org.LicenseType == entity.LicenseCommercial) == has {
+			t.Errorf("with plans %v: %v %v, %v", has, org.Plan, org.LicenseType, err)
+		}
 	}
 }
 

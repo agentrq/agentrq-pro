@@ -12,6 +12,7 @@ turns on from the admin config page.
 | [Sign-in](authn/README.md) | Signs people in with Google, GitHub and any OAuth2 or OpenID Connect provider. |
 | [Authorization](authz/README.md) | Checks each request for a workspace, a machine, a document and the like against the organization it belongs to. Needs Sign-in. |
 | [Limits](limits/README.md) | Lets an admin set how many active agents, machines and other things an organization may have. Needs Sign-in. |
+| [Stripe](stripe/README.md) | Keeps what an organization bought through Stripe. Needs Sign-in. Not finished yet. |
 
 ## Running it
 
@@ -127,11 +128,12 @@ The same key licenses AgentRQ itself, as the server's license key
 key of its own uses that one; one with a key of its own
 (`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_TEAMS_LICENSE_KEY`,
 `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`, or its block on the admin config page)
-uses that. Teams, with neither, use the key set for Projects. `-type` is the server's
-edition, `commercial` or `polyform-noncommercial`; `-max-users` limits the
-server's accounts, and `-max-running-agents-per-user` the agents one account
-runs at once (0, or left out, is no limit). Keys issued without a number of
-people keep working, with no limit.
+uses that. The config page does not show the add-on's own key while the
+server's covers it. Teams, with neither, use the key set for Projects. `-type`
+is the server's edition, `commercial` or `polyform-noncommercial`;
+`-max-users` limits the server's accounts, and `-max-running-agents-per-user`
+the agents one account runs at once (0, or left out, is no limit). Keys issued
+without a number of people keep working, with no limit.
 
 At each start an add-on checks the server's edition, and the key: genuine,
 covering the add-on and naming the server's host, and current or no more than 7 days

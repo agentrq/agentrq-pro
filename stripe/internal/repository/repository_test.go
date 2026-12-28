@@ -1,0 +1,382 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+)
+
+var (
+	ctx = context.Background()
+	now = time.Unix(1700000000, 0).UTC()
+)
+
+func must(t testing.TB, errs ...error) {
+	t.Helper()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// onEachDatabase runs run on SQLite, and on Postgres when
+// AGENTRQ_TEST_POSTGRES_DSN names one, with the server's tables, the sign-in
+// add-on's and this one's.
+func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
+	quiet := &gorm.Config{Logger: logger.Discard, TranslateError: true}
+	start := func(t *testing.T, d gorm.Dialector) {
+		db, err := columnstest.Open(d, quiet)
+		must(t, err)
+		conns, err := db.DB()
+		must(t, err)
+		t.Cleanup(func() { _ = conns.Close() })
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}))
+		run(t, db)
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		start(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("AGENTRQ_TEST_POSTGRES_DSN is not set")
+		}
+		admin, err := columnstest.Open(postgres.Open(dsn), quiet)
+		must(t, err)
+		name := fmt.Sprintf("stripe_repo_%d", time.Now().UnixNano())
+		must(t, admin.Exec("CREATE DATABASE "+name).Error)
+		t.Cleanup(func() {
+			admin.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+			conns, _ := admin.DB()
+			_ = conns.Close()
+		})
+		start(t, postgres.Open(dsn+" dbname="+name))
+	})
+}
+
+func organization(t testing.TB, db *gorm.DB, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		must(t, db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, 'Personal', 1)", id, now, now).Error)
+	}
+}
+
+func repo(db *gorm.DB) Repository { return New(func(context.Context) *gorm.DB { return db }) }
+
+func status(t testing.TB, r Repository, id int64) model.Status {
+	t.Helper()
+	row, err := r.GetByOrganization(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return 0
+	}
+	must(t, err)
+	return row.Status
+}
+
+func rows(ids ...int64) []model.Subscription {
+	out := make([]model.Subscription, len(ids))
+	for i, id := range ids {
+		out[i] = model.Subscription{OrganizationID: id, CreatedAt: now, UpdatedAt: now, Status: model.StatusFree, PlanID: 1}
+	}
+	return out
+}
+
+func TestOrganizationsAndRows(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		organization(t, db, 1, 2, 3, 4)
+		if n, err := r.Create(ctx, rows(2, 9)); err != nil || n != 2 {
+			t.Errorf("created %d, %v", n, err)
+		}
+		// One that is there stays as it is.
+		again := rows(2, 3)
+		again[0].Status = model.StatusNone
+		if n, err := r.Create(ctx, again); err != nil || n != 1 || status(t, r, 2) != model.StatusFree {
+			t.Errorf("created %d again, %v", n, err)
+		}
+		if n, err := r.CountOrganizationsWithoutRow(ctx); err != nil || n != 2 {
+			t.Errorf("without a row: %d, %v", n, err)
+		}
+		for after, want := range map[int64][]int64{0: {1}, 1: {4}, 4: nil} {
+			if ids, err := r.ListOrganizationsWithoutRow(ctx, after, 1); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("without a row after %d: %v, %v", after, ids, err)
+			}
+		}
+		if gone, err := r.ListWithoutOrganization(ctx); err != nil || len(gone) != 1 || gone[0].OrganizationID != 9 {
+			t.Errorf("without an organization: %+v, %v", gone, err)
+		}
+		if err := r.Delete(ctx, []int64{9, 3}); err != nil || status(t, r, 9) != 0 || status(t, r, 3) != 0 || status(t, r, 2) != model.StatusFree {
+			t.Errorf("deleted: %v", err)
+		}
+	})
+}
+
+// All steps are done, or none, and one that reads first waits for the others:
+// SQLite does not refuse it.
+func TestTransaction(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		down := errors.New("down")
+		if err := r.Transaction(ctx, func(r Repository) error {
+			_, err := r.Create(ctx, rows(1))
+			return errors.Join(err, down)
+		}); !errors.Is(err, down) || status(t, r, 1) != 0 {
+			t.Errorf("undone: %v", err)
+		}
+		must(t, db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(down) }))
+		if err := r.Transaction(ctx, func(Repository) error { t.Error("went on"); return nil }); !errors.Is(err, down) {
+			t.Errorf("no write: %v", err)
+		}
+		must(t, db.Callback().Update().Remove("fail"))
+		var wg sync.WaitGroup
+		for id := int64(1); id <= 8; id++ {
+			wg.Go(func() {
+				if err := r.Transaction(ctx, func(r Repository) error {
+					if _, err := r.CountOrganizationsWithoutRow(ctx); err != nil {
+						return err
+					}
+					_, err := r.Create(ctx, rows(id))
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if gone, err := r.ListWithoutOrganization(ctx); err != nil || len(gone) != 8 {
+			t.Errorf("then %d, %v", len(gone), err)
+		}
+	})
+}
+
+func TestPlansAndPrices(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		if made, err := r.CreatePlan(ctx, model.Plan{ID: 1, Name: "Free"}); err != nil || !made {
+			t.Errorf("created %v, %v", made, err)
+		}
+		if made, err := r.CreatePlan(ctx, model.Plan{ID: 1, Name: "Other"}); err != nil || made {
+			t.Errorf("an id that is taken: created %v, %v", made, err)
+		}
+		must(t, db.Create(&[]model.Price{{ID: "a", PlanID: 2}, {ID: "b", PlanID: 2}}).Error)
+		if got, err := r.ListPrices(ctx, []string{"b", "c", ""}); err != nil || len(got) != 1 || got[0].ID != "b" || got[0].PlanID != 2 {
+			t.Errorf("prices %+v, %v", got, err)
+		}
+		if got, err := r.ListPrices(ctx, nil); err != nil || len(got) != 0 {
+			t.Errorf("no prices: %+v, %v", got, err)
+		}
+	})
+}
+
+func TestReadings(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		one, two := "cus_1", "cus_2"
+		if any, err := r.HasSubscriptions(ctx); err != nil || any {
+			t.Errorf("before the first: %v, %v", any, err)
+		}
+		must(t, db.Create(&[]model.Subscription{
+			{OrganizationID: 1, StripeAccount: "acct_1", CustomerID: &one, Status: model.StatusFree, NextSyncAt: 5, FreeEndsAt: &now},
+			{OrganizationID: 2, StripeAccount: "acct_1", CustomerID: &two, Status: model.StatusFree, NextSyncAt: 3},
+			{OrganizationID: 3, Status: model.StatusFree}, {OrganizationID: 4, Status: model.StatusFree},
+		}).Error)
+		if any, err := r.HasSubscriptions(ctx); err != nil || !any {
+			t.Errorf("with some: %v, %v", any, err)
+		}
+		// One of another account in Stripe is not due here, only counted.
+		if due, err := r.ListDue(ctx, "acct_2", time.Unix(5, 0), 9); err != nil || len(due) != 0 {
+			t.Errorf("due in another account: %+v, %v", due, err)
+		}
+		for account, want := range map[string]int64{"acct_1": 0, "acct_2": 2} {
+			if n, err := r.CountOfOtherAccounts(ctx, account); err != nil || n != want {
+				t.Errorf("of others than %s: %d, %v", account, n, err)
+			}
+		}
+		if row, err := r.GetByCustomer(ctx, "cus_1"); err != nil || row.OrganizationID != 1 {
+			t.Errorf("by customer: %+v, %v", row, err)
+		}
+		if _, err := r.GetByCustomer(ctx, "cus_9"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("nobody's customer: %v", err)
+		}
+		if err := db.Create(&model.Subscription{OrganizationID: 5, CustomerID: &one, Status: model.StatusFree}).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {
+			t.Errorf("a customer of two: %v", err)
+		}
+
+		// Who waits longest comes first, and nobody without a customer.
+		rows, err := r.ListDue(ctx, "acct_1", time.Unix(5, 0), 9)
+		if err != nil || len(rows) != 2 || rows[0].OrganizationID != 2 || rows[1].OrganizationID != 1 {
+			t.Fatalf("due: %+v, %v", rows, err)
+		}
+		if rows, err := r.ListDue(ctx, "acct_1", time.Unix(4, 0), 9); err != nil || len(rows) != 1 {
+			t.Errorf("due a second before: %+v, %v", rows, err)
+		}
+		first, err := r.SaveNextSync(ctx, rows[0], time.Unix(60, 0))
+		second, again := r.SaveNextSync(ctx, rows[0], time.Unix(60, 0))
+		if err != nil || again != nil || !first || second {
+			t.Errorf("claimed %v and %v: %v, %v", first, second, err, again)
+		}
+
+		// Of two changes at once one alone holds the row, until it lets it go or
+		// its time is over.
+		at, until := time.Unix(100, 0), time.Unix(200, 0)
+		for i, hold := range []struct {
+			now, until time.Time
+			want       bool
+		}{{at, until, true}, {at, until, false}, {until.Add(-time.Second), until.Add(time.Minute), false}, {until, until.Add(time.Minute), true}} {
+			if got, err := r.HoldChange(ctx, 1, hold.now, hold.until); err != nil || got != hold.want {
+				t.Errorf("hold %d: %v, %v", i, got, err)
+			}
+		}
+		must(t, r.EndHold(ctx, 1, until)) // it is another's by now
+		if got, err := r.HoldChange(ctx, 1, until, until.Add(time.Minute)); err != nil || got {
+			t.Errorf("another's hold was ended: %v", err)
+		}
+		must(t, r.EndHold(ctx, 1, until.Add(time.Minute)))
+		if got, err := r.HoldChange(ctx, 1, at, until); err != nil || !got {
+			t.Errorf("held for ever: %v", err)
+		}
+		if got, err := r.HoldChange(ctx, 99, at, until); err != nil || got {
+			t.Errorf("one that is not there: %v, %v", got, err)
+		}
+
+		// Of two readings that began alike, the first to be saved stands.
+		read := rows[1]
+		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
+		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
+		read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, now, 77, &now, &now, &now
+		read.NextFrom, read.NextPlanID, read.NextPriceID, read.NextSeats, read.NextExtraAgents = &now, 3, "price_2", 4, 5
+		read.PendingUntil, read.AgentPriceID, read.PlanSince = &now, "price_a", &now
+		older := rows[1]
+		older.Status = model.StatusActive
+		if ok, err := r.SaveReading(ctx, read); err != nil || !ok {
+			t.Errorf("saved %v, %v", ok, err)
+		}
+		if ok, err := r.SaveReading(ctx, older); err != nil || ok {
+			t.Errorf("the older one saved %v, %v", ok, err)
+		}
+		row, err := r.GetByOrganization(ctx, 1)
+		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
+			!row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != 1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			t.Errorf("then %+v, %v", row, err)
+		}
+	})
+}
+
+// Every call says that the database is away.
+func TestCustomerAndPeople(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		must(t, db.Create(&model.Subscription{OrganizationID: 1, Status: model.StatusNone}).Error)
+		row, err := r.GetByOrganization(ctx, 1)
+		must(t, err)
+		id := "cus_1"
+		row.StripeAccount, row.CustomerID, row.UpdatedAt, row.NextSyncAt, row.Status = "acct_1", &id, now, 9, model.StatusActive
+		first, err := r.SaveCustomer(ctx, row)
+		second, again := r.SaveCustomer(ctx, row)
+		if err != nil || again != nil || !first || second {
+			t.Errorf("saved %v and %v: %v, %v", first, second, err, again)
+		}
+		row, err = r.GetByCustomer(ctx, id)
+		if err != nil || row.StripeAccount != "acct_1" || row.NextSyncAt != 9 || row.Readings != 1 || row.Status != model.StatusNone {
+			t.Errorf("then %+v, %v", row, err)
+		}
+
+		organization(t, db, 1, 2)
+		for i, m := range [][3]int64{{1, 7, 1}, {1, 8, 2}, {2, 8, 1}} {
+			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", i+1, now, m[0], m[1], m[2]).Error)
+		}
+		for who, want := range map[[2]int64]bool{{1, 7}: true, {1, 8}: false, {2, 8}: true, {2, 7}: false, {0, 7}: false} {
+			if is, err := r.IsAdmin(ctx, who[0], who[1]); err != nil || is != want {
+				t.Errorf("%d an admin of %d: %v, %v", who[1], who[0], is, err)
+			}
+		}
+		// A membership has the account's id for its Personal organization.
+		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
+			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {
+				t.Errorf("of %d: %d, %v", user, id, err)
+			}
+		}
+		for id, want := range map[int64]int64{1: 2, 2: 1, 3: 0} {
+			if n, err := r.CountPeople(ctx, id); err != nil || n != want {
+				t.Errorf("people in %d: %d, %v", id, n, err)
+			}
+		}
+
+		// Only who has a Personal organization there, and not at a price that is
+		// not known here.
+		for id, of := range map[int64]int64{11: 1, 13: 2} {
+			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", id, now, of, id).Error)
+		}
+		must(t, db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusEnded}).Error)
+		listed := func(want []int64, statuses ...model.Status) {
+			t.Helper()
+			if ids, err := r.ListAccounts(ctx, statuses, ""); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("accounts at %v: %v, %v, want %v", statuses, ids, err, want)
+			}
+		}
+		listed([]int64{11, 13}, model.StatusNone, model.StatusEnded)
+		listed([]int64{13}, model.StatusEnded)
+		// An unpaid one of the account that is asked about, and no other.
+		for account, want := range map[string][]int64{"acct_1": {13}, "acct_2": nil} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, stripe_account = 'acct_1' WHERE organization_id = 2", model.StatusUnpaid).Error)
+			if ids, err := r.ListAccounts(ctx, []model.Status{model.StatusUnpaid}, account); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("unpaid in %s: %v, %v", account, ids, err)
+			}
+		}
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ? WHERE organization_id = 2", model.StatusEnded).Error)
+		listed(nil, model.StatusFree)
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", true).Error)
+		listed([]int64{11}, model.StatusNone, model.StatusEnded)
+	})
+}
+
+func TestAway(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		conns, err := db.DB()
+		must(t, err, conns.Close())
+		r := repo(db)
+		calls := map[string]error{
+			"Transaction": r.Transaction(ctx, func(Repository) error { return nil }), "Delete": r.Delete(ctx, []int64{1}),
+		}
+		_, calls["CreatePlan"] = r.CreatePlan(ctx, model.Plan{ID: 1})
+		_, calls["ListPrices"] = r.ListPrices(ctx, []string{"a"})
+		_, calls["CountOrganizationsWithoutRow"] = r.CountOrganizationsWithoutRow(ctx)
+		_, calls["ListOrganizationsWithoutRow"] = r.ListOrganizationsWithoutRow(ctx, 0, 1)
+		_, calls["ListWithoutOrganization"] = r.ListWithoutOrganization(ctx)
+		_, calls["Create"] = r.Create(ctx, rows(1))
+		_, calls["GetByOrganization"] = r.GetByOrganization(ctx, 1)
+		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
+		_, calls["CountOfOtherAccounts"] = r.CountOfOtherAccounts(ctx, "acct_1")
+		_, calls["ListDue"] = r.ListDue(ctx, "acct_1", now, 1)
+		_, calls["HoldChange"] = r.HoldChange(ctx, 1, now, now)
+		calls["EndHold"] = r.EndHold(ctx, 1, now)
+		_, calls["SaveNextSync"] = r.SaveNextSync(ctx, model.Subscription{}, now)
+		for name, err := range calls {
+			if err == nil || errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if ErrNotFound.Error() == "" {
+			t.Error("an error with no text")
+		}
+	})
+}

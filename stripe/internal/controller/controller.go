@@ -1,0 +1,434 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package controller keeps what the organizations bought as Stripe has it.
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+)
+
+const (
+	// nightly is how long a reading stands before Stripe is asked again,
+	// and later when after one that failed.
+	nightly, later = 24 * time.Hour, time.Hour
+	// soon is when it is asked again while a payment is waited for.
+	soon = 5 * time.Minute
+	// tries is how often a reading that another one overtook is done again.
+	tries = 3
+)
+
+type (
+	// Params are what New makes a Controller from.
+	Params struct {
+		Repository repository.Repository
+		Service    service.Service
+		Now        func() time.Time
+		// NewID is an id for a product in Stripe that nobody else has.
+		NewID func() string
+		// Origin is the web app's address, where Stripe's pages lead back to.
+		Origin string
+		// Allowed is what a plan allows of each kind of limit, by its key: -1
+		// for all there are, and nothing at all while nothing is limited.
+		// ActiveAgents is how many agents of a person's run or start, -1 where
+		// nothing counts them.
+		Allowed      func(ctx context.Context, plan int16) (map[string]int64, error)
+		ActiveAgents func(ctx context.Context, userID int64) (int64, error)
+		// Email writes to an account, and does nothing for one without an
+		// address. MailOn is whether the server sends email. UserByEmail is
+		// the account with an address, ErrNobody for none.
+		Email       func(ctx context.Context, userID int64, subject, body string) error
+		MailOn      func() bool
+		UserByEmail func(ctx context.Context, email string) (int64, error)
+		// Emails are the addresses of accounts, without those that have none.
+		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
+		// Managed is whether Stripe is the seller, with Managed Payments.
+		Managed bool
+		// Deletes is whether the data of an organization is deleted some time
+		// after its subscription ended. Its admins are told a date only then.
+		Deletes bool
+		// Every is how often a server looks for readings that are due, and
+		// Pause how long it waits after each, so Stripe's limit of requests
+		// is left to people.
+		Every, Pause time.Duration
+		// ClosedChanged has every server read ClosedAccounts at once.
+		ClosedChanged func(ctx context.Context) error
+		// Deleted says that an account was deleted just now, and may be nil.
+		Deleted <-chan struct{}
+		// Grace is how long a server that stops waits for a reading.
+		Grace time.Duration
+	}
+
+	// Controller keeps what the organizations bought as Stripe has it.
+	Controller interface {
+		// LimitedPlans are the plans that limits can be set for.
+		LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error)
+		// Webhook reads the subscription anew that a webhook tells of. The
+		// webhook's own words are not used: they come late, twice and in any
+		// order. ErrForged for one that Stripe did not sign; after any other
+		// error, Stripe is to send it again.
+		Webhook(ctx context.Context, w entity.Webhook) error
+		// Refresh reads an organization's subscription from Stripe and saves
+		// it. Without a clear answer nothing changes, and the error says so.
+		Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error)
+		// Billing is what an organization has and can buy, for an admin of it,
+		// and RefreshBilling the same once Stripe was asked: whoever comes
+		// back from Stripe waits for no webhook.
+		Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error)
+		// Checkout is the address of Stripe's page to subscribe on, and
+		// Portal the one to manage the subscription: how it is paid, its
+		// invoices and cancelling.
+		Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error)
+		Portal(ctx context.Context, who entity.Buyer) (string, error)
+		// Quote is what a change of the subscription costs, and Change makes it
+		// at that price. payURL is Stripe's page for a payment that did not go
+		// through: the change is made once it is paid there. TakeBack has a
+		// change that waits not be made.
+		Quote(ctx context.Context, who entity.Buyer, ch entity.Change) (entity.Quote, error)
+		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
+		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
+		// NextPayment is what is paid at PaidUntil; 0 for nothing.
+		NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error)
+		// ClosedAccounts are the accounts that cannot work until their
+		// organization has a plan, by what was last read from Stripe: Stripe
+		// itself is not asked, so that its silence closes nobody.
+		ClosedAccounts(ctx context.Context) ([]int64, error)
+		// ReadClosed has the servers read them now, after one more or one less.
+		// They do so by themselves too, a little later.
+		ReadClosed(ctx context.Context)
+		// Undecided is how many organizations no admin has decided on: they
+		// were there before the add-on was turned on. reopened of them had no
+		// plan, and worked while it was off.
+		Undecided(ctx context.Context) (all, reopened int64, err error)
+		// Decide gives each of those the Free plan, or no plan, and is how
+		// many. It is all of them or, with an error, none.
+		Decide(ctx context.Context, d entity.Decision) (int, error)
+		// FreePlan is who has the Free plan, and when it ends. FindFree are the
+		// organizations on it that the person with an email address is an
+		// admin of; ErrNobody for no such person. EndFree has it end, or go on
+		// after all, and is for how many organizations. Their admins are told
+		// by email, at once and 7 days and 1 day before.
+		FreePlan(ctx context.Context) (entity.FreePlan, error)
+		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
+		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
+		// Canceled is whose subscription ended, and when their data is deleted.
+		// Their admins are told by email, at once and 3 days before that.
+		Canceled(ctx context.Context) (entity.CanceledPlan, error)
+		// Plans are those that are not deleted, in their order, without Free
+		// once nobody has it or can get it.
+		Plans(ctx context.Context) (entity.Plans, error)
+		// CreatePlan adds a draft, which is not in Stripe. SavePlan changes a
+		// plan, and has Stripe make the product and the prices of one on sale:
+		// a new price is for new customers, who bought keeps theirs.
+		// Where Stripe does not do its part, nothing is saved. DeletePlan
+		// deletes one that no organization has or had last, as it was at
+		// revision: ErrChanged for one saved since. WrongError says
+		// which field cannot be saved so.
+		CreatePlan(ctx context.Context, p entity.Plan) error
+		SavePlan(ctx context.Context, p entity.Plan) error
+		DeletePlan(ctx context.Context, id int16, revision int64) error
+		// Start makes the first plans where there are none yet. Then, until ctx
+		// ends, it reads every subscription once a day, ends what the
+		// organizations that are gone bought, and the Free plans at their date. Stop waits for the step in
+		// progress.
+		Start(ctx context.Context) error
+		Stop(ctx context.Context) error
+	}
+
+	controller struct {
+		Params
+		done chan struct{}
+		// notices says that somebody may be to be told of an end.
+		notices chan struct{}
+		// mailTime is how long one email can take.
+		mailTime time.Duration
+		// tried is the last organization that endGone could not end: it goes
+		// on after it.
+		tried int64
+		// said are the closed accounts that this server was told last.
+		said atomic.Pointer[[]int64]
+	}
+)
+
+// New is a Controller on p.
+func New(p Params) Controller {
+	// In UTC, as SQLite compares the text of times.
+	local := p.Now
+	p.Now = func() time.Time { return local().UTC() }
+	return &controller{Params: p, mailTime: time.Minute, done: make(chan struct{}), notices: make(chan struct{}, 1)}
+}
+
+func (c *controller) Webhook(ctx context.Context, w entity.Webhook) error {
+	customer, err := c.Service.Customer(w.Body, w.Signature)
+	if err != nil {
+		return entity.ErrForged
+	}
+	if customer == "" {
+		return nil
+	}
+	row, err := c.Repository.GetByCustomer(ctx, customer)
+	if errors.Is(err, repository.ErrNotFound) {
+		// Somebody else's in the same Stripe account.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = c.Refresh(ctx, row.OrganizationID); unclear(err) {
+		// Sent again it would be no clearer, and Stripe turns off an address
+		// that keeps failing, for everybody. The daily reading goes on.
+		zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a webhook told of a subscription that is not clear; the last known state stands")
+		return nil
+	}
+	return err
+}
+
+// unclear is whether err is about the one that Stripe was asked about, and says
+// nothing of the others.
+func unclear(err error) bool {
+	return errors.Is(err, entity.ErrNoAnswer) && !errors.Is(err, service.ErrAway)
+}
+
+func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.Subscription, error) {
+	s, _, err := c.refresh(ctx, organizationID, checkout{})
+	return s, err
+}
+
+// checkout is a page of Stripe's for a plan, which can be paid until a time.
+type checkout struct {
+	planID int16
+	until  time.Time
+}
+
+// refresh is Refresh, after made was made, or, with none, as any other time. It
+// is also the subscription in Stripe that counts, if there is one.
+func (c *controller) refresh(ctx context.Context, organizationID int64, made checkout) (entity.Subscription, entity.Bought, error) {
+	for range tries {
+		row, err := c.Repository.GetByOrganization(ctx, organizationID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return entity.Subscription{}, entity.Bought{}, entity.ErrNotFound
+		}
+		if err != nil {
+			return entity.Subscription{}, entity.Bought{}, err
+		}
+		was := mapper.SubscriptionToEntity(row)
+		if !c.readable(was) {
+			return was, entity.Bought{}, nil
+		}
+		asked := c.Now()
+		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
+		if err != nil {
+			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+		}
+		bought := mapper.BoughtToEntity(subs)
+		prices, err := c.Repository.ListPrices(ctx, priceIDs(bought))
+		if err != nil {
+			return was, entity.Bought{}, err
+		}
+		if asked.After(was.PayableUntil) {
+			was.CheckoutPlanID = entity.PlanNone
+		}
+		if made.planID != entity.PlanNone {
+			was.CheckoutPlanID, was.PayableUntil = made.planID, made.until
+		}
+		now := c.Now()
+		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)
+		if err != nil {
+			return was, entity.Bought{}, err
+		}
+		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, nextReading(is, now)))
+		if err != nil {
+			return was, entity.Bought{}, err
+		}
+		if saved {
+			if is.UnknownPrice {
+				zlog.Warn().Int64("organization_id", organizationID).Msg("[stripe] a subscription is at a price that was not made here; the last known state stands")
+			}
+			if is.Status != was.Status {
+				zlog.Info().Int64("organization_id", organizationID).Uint8("from", uint8(was.Status)).Uint8("to", uint8(is.Status)).Msg("[stripe] a subscription changed")
+			}
+			if stops(was) && !stops(is) {
+				c.ReadClosed(ctx)
+			}
+			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) {
+				c.look()
+			}
+			is.Readings++
+			return is, b, nil
+		}
+		// Another reading was saved since: this answer may be the older one.
+	}
+	return entity.Subscription{}, entity.Bought{}, entity.ErrBusy
+}
+
+// readable is whether Stripe can be asked about s: it has a customer, of the
+// Stripe account that is asked now, and this release knows its status. A later
+// release's row is left to that release.
+func (c *controller) readable(s entity.Subscription) bool {
+	return s.CustomerID != "" && s.StripeAccount == c.Service.Account() && s.Status != entity.StatusUnknown
+}
+
+func (c *controller) Start(ctx context.Context) error {
+	if err := c.firstPlans(ctx); err != nil {
+		return err
+	}
+	if err := c.reopen(ctx); err != nil {
+		return err
+	}
+	if n, _, err := c.Undecided(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations that no admin has decided on could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] no admin has decided on these organizations yet: they stay open until one does, on the Plans page")
+	}
+	if err := c.warnOfMissing(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] whether the plans on sale can be bought is not known")
+	}
+	if n, err := c.Repository.CountOfOtherAccounts(ctx, c.Service.Account()); err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the organizations of another Stripe account could not be counted")
+	} else if n > 0 {
+		zlog.Warn().Int64("organizations", n).Msg("[stripe] these organizations subscribed in another Stripe account, or in a sandbox: they cannot be read with this key, and keep the last known state")
+	}
+	go func() {
+		defer close(c.done)
+		var both sync.WaitGroup
+		both.Go(func() { c.runNotices(ctx) })
+		c.run(ctx)
+		both.Wait()
+	}()
+	return nil
+}
+
+func (c *controller) Stop(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.Grace)
+	defer cancel()
+	select {
+	case <-c.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *controller) run(ctx context.Context) {
+	t := time.NewTicker(c.Every)
+	defer t.Stop()
+	for {
+		c.endAll(ctx)
+		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
+		}
+		if !c.rest(ctx, t.C) {
+			return
+		}
+	}
+}
+
+func (c *controller) endAll(ctx context.Context) {
+	if err := c.endGone(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] what deleted accounts bought could not be cancelled yet; it is tried again")
+	}
+}
+
+// rest waits for tick, and is false once ctx ends. What a deleted account
+// bought is ended meanwhile, at once.
+func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick:
+			return true
+		case <-c.Deleted:
+			c.endAll(ctx)
+		}
+	}
+}
+
+// nextReading is when Stripe is asked again after a reading at the time at: a
+// day later, or right after what changes by itself: an end, a planned change, a
+// checkout that can no longer be paid, for who pays there and does not come
+// back, and a change being made, for one that cannot be read when it is. While a
+// change waits for its payment, or what was to come is late, it is asked soon.
+func nextReading(s entity.Subscription, at time.Time) time.Time {
+	next := at.Add(nightly)
+	if s.PendingUntil.After(at) || cameSince(s, at) {
+		next = at.Add(soon)
+	}
+	for _, comes := range []time.Time{s.Next.From, s.EndsAt, s.PayableUntil, s.ChangingUntil} {
+		if after := comes.Add(time.Minute); after.After(at) && after.Before(next) {
+			next = after
+		}
+	}
+	return next
+}
+
+func wait(ctx context.Context, c <-chan time.Time) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-c:
+		return true
+	}
+}
+
+// readDue reads the subscriptions that nobody read for a day. One that Stripe
+// says nothing clear of waits for an hour and holds up no other, however many
+// there are; once two in a row fail as Stripe is away, the others wait too.
+func (c *controller) readDue(ctx context.Context) error {
+	failed, start := 0, c.Now()
+	for {
+		// Each time, as a round can take long.
+		if err := c.Repository.SaveSeen(ctx, entity.PlanFree, c.Now()); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] that the add-on runs could not be written down; it is tried again")
+		}
+		// Those that are due again by then are of the next round: this one ends.
+		rows, err := c.Repository.ListDue(ctx, c.Service.Account(), start, page)
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		for _, row := range rows {
+			// A round can take long, and a deleted account must not be charged
+			// meanwhile.
+			select {
+			case <-c.Deleted:
+				c.endAll(ctx)
+			default:
+			}
+			// The server that moves it is the one that reads it.
+			mine, err := c.Repository.SaveNextSync(ctx, row, c.Now().Add(later))
+			if err != nil {
+				return err
+			}
+			if !mine {
+				continue
+			}
+			_, err = c.Refresh(ctx, row.OrganizationID)
+			if err == nil || unclear(err) {
+				failed = 0
+			} else if failed++; failed > 1 {
+				return err
+			}
+			if err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] a subscription could not be read; the last known state stands, and it is tried again")
+			}
+			if !wait(ctx, time.After(c.Pause)) {
+				return ctx.Err()
+			}
+		}
+	}
+}

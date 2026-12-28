@@ -1,0 +1,288 @@
+# Stripe: notes for maintainers
+
+> Read before changing the table, a reading or the webhook.
+> The add-on was never released: there is no older page, server or row to care for.
+
+- **No row means that no admin has decided, and is never closed.** Do not write
+  rows for organizations that are there already, at a start or anywhere else
+  but in an admin's answer: turning the add-on on would lock people out.
+- **An organization made while the add-on is on gets its row in the
+  transaction that makes it** (`authn.OnNewOrganization`). Those that Sign-in
+  makes at a start, for accounts already there, do not.
+- **A webhook only says whose subscription to read.** What it says of the
+  subscription is not used: webhooks come late, twice and in any order.
+- **A reading is saved only if no other was since it began** (`readings`).
+  Without that, a slow answer from before an end opens the organization again.
+- **Anything but a clear answer is `ErrNoAnswer`, and changes nothing**: a
+  status this release does not know, a customer Stripe does not know, a
+  subscription without a price of ours. Never take one for "ended".
+- **A price is recognized by `addon_stripe_prices` alone**, not by what is
+  written at it in Stripe. A row there is never deleted while somebody may pay
+  that price.
+- **A plan's id is never used again**: the Limits add-on keeps the plan's
+  limits under it, as a smallint, where 0 is no plan's. So a deleted plan's row
+  stays, as `PlanDeleted`.
+- **A product's id is ours, stored before Stripe is asked** (`products`), and a
+  price's lookup key is made of it, the period and the amounts. That is what
+  makes a save that broke off safe to do again. Do not send an idempotency key
+  of ours instead: Stripe forgets it after a day, and until then repeats its
+  first answer, also when that was an error.
+- **Stripe is asked before the plan is saved, and outside a transaction**: a
+  plan on sale that is not in Stripe could not be bought, and SQLite would hold
+  up everybody while Stripe thinks. A save that then loses to another one has
+  Stripe hold the stored plan again (`putBack`).
+- **Every change of a plan holds Free's row** (`changePlans`): on Postgres two
+  admins could otherwise give two plans one name.
+- **A deleted plan is archived in Stripe after it is deleted here**, never
+  before: a plan that stays would be on sale here and off sale there.
+- **A price in the table is never changed**: a new amount is a new row, as who
+  bought at the old one is recognized by it. Of two for the same the one offered
+  last (`offered_at`) is sold.
+- **A person's price says what an extra agent cost with it** (`AgentAmount`),
+  so another price of the agents makes another price for people too. That is how
+  who subscribed before gets the first extra agent at their old price
+  (`BoughtAt`), however the plan came to them: later, or after a payment. The
+  price in Stripe says it too, in its metadata, as two of them cost the same.
+- **A save asks Stripe for every price of the plan, and compares it** (`fits`):
+  a lookup key can be moved to another price in the dashboard, and an archived
+  price keeps it. Do not trust the key, or our row, for what is charged.
+- **Free's row is never deleted**: it tells a later start that the first plans
+  were made, so that a deleted Pro does not come back.
+- **Free that an admin ended is not a subscription that ended.** The two have
+  a status each. After the first nothing is ever deleted, however long ago it
+  was: do not add a number of days.
+- **What the admins of a cancelled organization were told is of one end**
+  (`canceled_ended_at`), and counts for that one alone (`DeletesAt`). Without
+  that, who subscribed and cancelled again while the server was away would lose
+  their data by the date of the first time.
+- **There is a date only once an email told it**, and never less than 14 days
+  after the first or 3 after the second (`stepCanceled`). A date that passed
+  while the add-on was off does not count: they are warned again.
+- **Nobody is told a date while `Params.Deletes` is off.** It is not a setting
+  yet: do not make it one before something deletes at that date, nor delete
+  anything that has none.
+- **Root's organization never gets a date** (`deletes`): root is never closed
+  out, so nothing would tell them on their screen.
+- **Whoever sees to the end of a Free plan claims its row first**
+  (`free_notice_at`), and saves only while the claim is theirs: of two servers
+  one writes the emails, and a date moved meanwhile is not written over.
+- **The first email comes before the end, not only before the date**: with email
+  on, `stepFree` ends nothing that nobody was told of.
+- **What was told is saved though a reading came between, the end is not**: the
+  email went, and would go again, but who subscribed meanwhile has no end.
+- **Do not wait for the mail server without a limit** (`send`): AgentRQ's sender
+  ignores its context, and one silent server would keep Free from ending. One
+  address that hangs is not the server: only the second stops a round.
+- **`Host.Email` answers nil for somebody without an address**: that is nobody
+  told, not somebody (`ErrNoAddress`).
+- **An organization's id of 0 in a request is refused**, never read as none: no
+  id means all of them.
+- **The keys are read from the environment in `Build`, never named in
+  `Defaults`**: the server stores a block's settings, placeholders filled in,
+  and shows them to admins.
+- **Never log an error of Stripe's library as it is**: its text can hold a part
+  of the key. `noAnswer` says what may be said.
+- **The row of an organization that is gone stays while it has a customer**, also
+  one that bought nothing: a page of Stripe's may still be open. `endGone` ends
+  the open pages first and the subscriptions after, and deletes the row only
+  once Stripe shows that nothing is left.
+- **The address of a checkout is given out last**, after the older pages are
+  ended and the subscriptions read again (`Checkout`). In another order two tabs
+  can buy two subscriptions, or somebody pays for an account just deleted.
+  Whatever fails before that needs no undoing: nobody knows the address.
+  That the person is still an admin is asked last of all: a deleted account's
+  row stays until `endGone` was there, so the row alone does not tell.
+- **A plan is sold for what the page showed alone** (`ErrAmount`): the order
+  says for how many people, the price of one, the price of an extra agent, which
+  they keep, and the days of the trial. A change of plan or period names that
+  price before it is confirmed.
+- **Of two pages made in the same second the greater id is the newer one**
+  (`openCheckouts`): Stripe's times are whole seconds, and by the list's order
+  two servers could each give out a page.
+- **`checkout_plan_id` stays until Stripe was read after the page was over**:
+  until then somebody may have paid that no row tells of. Archiving does not
+  close an open page: tried in the sandbox, it was paid with its product, its
+  price or both archived, and the subscription ran. So its plan is not
+  deleted, and a customer of another live account is not replaced.
+- **An unfinished subscription is ended by voiding its invoice, not by
+  cancelling it**: Stripe refuses that once it is paid, and cancels one that
+  was paid this second.
+- **`endGone` goes on after the last one that failed**: beginning anew each
+  time, two that always fail would keep all others paying.
+- **No reading is moved past the end of a page that can be paid**
+  (`payable_until`): who pays there and closes the tab is known by it alone.
+- **Never write the address of a checkout or of the portal to the log**: whoever
+  has it can pay, or cancel.
+- **A price is always sent with its quantity**: Stripe takes a new price without
+  one for 1, and the bought agents would be gone.
+- **What is charged is what was shown** (`Change`): the change is reckoned again
+  from the moment of the quote, with which Stripe comes to the same amount, and
+  any other amount is shown again. In a trial `Due` is never asked: where a
+  change makes no invoice, Stripe previews the next regular one.
+- **A change for less is a subscription schedule in Stripe**, so it comes also
+  while this server is away. Stripe replaces the phases with what it is sent:
+  whatever `phase` leaves out, such as a discount, is gone.
+- **A schedule stays for a period after its change came**, and while there is
+  one, Stripe lets nobody cancel and its dates are not those of what is bought
+  next. So one with nothing to come goes before a change and before the portal.
+- **An empty schedule may be one that is being made** by another request:
+  `ChangeLater` takes two steps. So it is let go only once it is some minutes
+  old (`leftOver`).
+- **Nobody is told "taken back" where nothing waited**: the change may have been
+  made meanwhile.
+- **A schedule that was made in Stripe by hand is left alone** (`Ours`): it may
+  end the subscription on a day.
+- **An error of a change does not say that nothing changed**: its answer may
+  have been lost after the card was charged. Stripe is read again first.
+- **Compare plans by what the organization pays**, not by what its plan costs
+  others today, and only by prices of one period (`smaller`).
+- **Two changes at once charge once**: a second item at the same price is
+  refused by Stripe, and a repeated one costs nothing.
+- **One change at a time has the row** (`alone`, `changing_until`), from the
+  reading to the last write: each sends all that the subscription is to have,
+  and would undo another that was paid in between. The hold has an end, as its
+  server may die, and is left to run out after `ErrUnclear`: Stripe may still
+  be at work.
+- **"Nothing was charged" is said for Stripe's own refusal alone**
+  (`ErrUnsure`): after a lost connection, a 409 or a 5xx it may have been.
+- **A schedule names no card**: the subscription's is charged when the change
+  comes, also one that was given meanwhile.
+- **A declined change is dropped before a deleted account's subscription is
+  cancelled**: its invoice has a page of its own, which still takes money.
+- **Without Managed Payments only cards are taken** (`CreateCheckout`): a change
+  is paid at once or not made, which a bank debit cannot do.
+- **The portal cannot change people, agents or the plan**: Stripe knows none of
+  their rules. A change of what it allows needs a new `portalVersion`.
+- **"Not clear" is not "away"** (`service.ErrAway`). One customer that Stripe
+  says nothing clear of must not end a round of readings, and its webhook is
+  answered with success: Stripe turns off an address that keeps failing.
+- **Only a trial of a plan here uses up the one trial**: the customer may have
+  tried another product of the same Stripe account.
+- **What an admin decided stands against a subscription that was over before**
+  (`apply`): Stripe goes on naming the old one at every reading.
+- **A customer and a price are of one Stripe account**, sandbox or live
+  (`stripe_account`). Another account's are never asked for or closed: that a
+  key does not know them says nothing of them.
+- **Whose the key is, is asked before the first thing is made in Stripe and
+  before a customer is taken for gone** (`own`). A key of another account knows
+  no customer either: a deleted account's row would go, and its subscription
+  would be charged on.
+- **Of a customer deleted in Stripe, its ended subscriptions are still listed**,
+  and only a new checkout or the portal is refused. So `Checkout` makes a new
+  one then.
+- **Root's session names no organization** (`admin`): it is found by the
+  account.
+- **What is decided is decided in `internal/controller`**: which subscription
+  counts (`reading.go`), who gets which row (`organization.go`), when a plan is
+  made (`plan.go`), what an admin may save (`plans.go`), and who may buy what
+  (`billing.go`), and what a change is (`change.go`). The repository is storage with small steps, the service
+  only asks Stripe, and the mapper only maps.
+- **The limits ask for an organization's plan in the transaction that takes a
+  place** (`PlanOf`), so it reads the row here and never asks Stripe.
+- **Only a plan that runs has limits.** Whoever has none any more, or a price
+  that is not known here, `KeepsData`: how old data goes is not the limits' to
+  decide then.
+- **So does one that may have another plan by now** (`unsure`): a checkout
+  that was not read after, a payment that waits, a change whose answer was lost,
+  or a plan that runs and was not read for two days. The row may say a plan that
+  keeps data for less long than the one paid for, and a deleted task stays
+  deleted.
+- **What was to come counts as come at its time** (`cameSince`): a subscription
+  that was cancelled deletes nothing from its end on, read or not.
+- **A change that was made and not read keeps its hold** (`alone`), and each
+  reading during a hold plans one right after it. Ended early, the old plan's
+  number of days would go on deleting.
+- **Two plans are compared by what they allow the organization** (`agents`), not
+  by the number on the plan: 0 there is the system default, and may be no limit.
+- **`plan_since` is set when a subscription begins to give a plan, not only when
+  the plan is another**: who comes back to a plan with fewer days than their
+  data is old has a day to see it. A price that is known again counts as a
+  new plan too: nothing was deleted while it was not.
+- **The library's own types stay in `internal/service`** (the lint checks it).
+- **`handler.Public` is not on the server yet**: AgentRQ has no public routes
+  for an add-on so far.
+- **After an unclear answer to a change the page does not offer it again**
+  (`ChangeDialog`): it may have been made, and paid. The person looks first.
+  Only a 4xx other than 424 says for certain that it was not made.
+- **The Billing page asks Stripe at each opening** where there is a customer:
+  people cancel and pay on Stripe's pages, and do not always come back by its
+  link. Until the webhook has an address the row alone is up to a day old.
+- **Whoever is leaving for Stripe can click nothing more**: a second checkout
+  ends the first, which is the page that is opening.
+- **The amount on the button is the server's quote**, and goes back with the
+  change. Never add one up in the page.
+- **On the Plans page the plan is saved first, and its limits after it**: Stripe
+  may refuse the plan. When only the limits fail, the page says so, and the next
+  save makes no second plan.
+- **A form is compared with the stored plan read back as a form** (`stored`):
+  the two differ where a number is empty, and Save would be on at once.
+- **What a save sends is taken before its first request**, and the fields are
+  disabled meanwhile (`save`): a limit typed while Stripe thinks would be stored
+  without the question.
+- **A number of agents per person is never compared with the system default**
+  (`lowered`): that is for the whole organization, so the server's count tells.
+- **A new card in the portal's wallet is not charged, although it says
+  "Default" there**: the subscription has its own, which a checkout sets. With
+  Managed Payments the API may not change it, only the customer, at the plan in
+  the portal. Stripe's direct link (`payment_method_update`) does not help: it
+  says "added successfully" and the old one is charged. So the button opens the
+  whole portal. Without Managed Payments the link would work.
+- **Nothing of how somebody pays is kept, logged or shown.**
+  `TestNothingOfThePayerIsKept` looks through every table.
+- **An amount is told without its tax, and that there is one** (`Amount`): the
+  tax may be another one by the day it is paid. Whether there is one is Stripe's
+  to say, of its preview: a subscription keeps its seller when the setting
+  changes, so the setting counts only where Stripe was not asked yet.
+- **`Amount.Total` is compared and never shown**: with a credit, "$0.00 + tax"
+  can be 1 dollar when it is shown and 3 when it is charged.
+- **What was unsure on the Billing page stays so until Stripe has answered**
+  (`fresh`), and `changing` says it in every other window: offered again too
+  early, a change could be made twice.
+- **A change is taken back by what was shown of it** (`waits`): an older page
+  would otherwise drop one that was planned since. The id of the price tells the
+  plan, the period and what extra agents cost.
+- **The prices of the agents are stored before those of a person** (`wanted`):
+  whoever has a price for a person can buy agents at the one that it names, also
+  if making them broke off and the plan is off sale by then.
+- **Who is closed is read from the database alone** (`ClosedAccounts`), never
+  from Stripe: a Stripe that does not answer would close everybody.
+- **Nobody is closed while no plan is on sale** (`closing`): there would be no
+  way back in.
+- **That the add-on was off is told by `seen_at` alone**, which each round
+  writes: nothing of the add-on runs while it is off. So a server that is down
+  for longer than `away` reads as one that ran without it, which leaves people
+  open, not closed. Do not make `away` shorter than a night.
+- **The ends of Free are moved in the same step** (`delayFree`). The first round
+  would otherwise end those that came meanwhile, and close people who heard of
+  it long ago or never.
+- **The Organization tab names no plan while this add-on runs** (`limit.HasPlans`):
+  the one in the row of `authn` is what everybody began with, "Free" also for
+  who pays or has none.
+- **`reopened` is also set on those with a subscription that runs**, as it may
+  have ended in Stripe meanwhile. It counts only once they have no plan.
+- **An unpaid subscription of another account of Stripe's closes nobody**
+  (`stuck`): it can neither be paid here nor another one be bought beside it.
+- **It also takes back the date of a deletion** (`SaveReopened`): they worked
+  on. After an admin's decision they are told anew, with the full time.
+- **An admin's answer names what the dialog said** (`Decision.Selling`,
+  `Plan.Warned`), checked where no plan can change. Of two admins, one gives no
+  plan while nothing is on sale, the other puts the first plan on sale: the
+  organizations would stop working, and neither read so.
+- **While nothing is deleted, the date it would have been is another column**
+  (`canceled_would_delete_at`, `stepKept`). In `canceled_deletes_at` it would
+  reach the organization's page, and turning the deletion on would find a date
+  that nobody was told.
+- **Nobody is told that a subscription ended while no plan is on sale**
+  (`stepCanceled`): everything works without one, and nobody could keep their
+  data by choosing one. The first plan on sale has them be told.
+- **`reopened` goes with the first plan that runs** (`apply`). Left on the row it
+  would keep the organization open for good once that plan is over.
+- **`ReadClosed` runs after the commit** (`addon.AfterCommit`): inside a
+  transaction SQLite answers that it is locked, and Postgres with the state
+  before.
+- **The webhook's secret goes into the file and nowhere else** (`SetUp`): not on
+  the screen, into a log or an error. The place for it is made before the
+  webhook, as Stripe tells a secret only once.
+- **A replaced webhook stays until the script is run again**: the server knows
+  one secret, the old one's, until it is restarted, and refuses the new one's
+  events so long.

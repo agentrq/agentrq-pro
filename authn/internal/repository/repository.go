@@ -10,11 +10,13 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"sync/atomic"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // batch is how many rows one INSERT writes.
@@ -62,6 +64,9 @@ type (
 		CreateMembers(ctx context.Context, ms []model.Member) error
 		CreateOrganization(ctx context.Context, o model.Organization) error
 		CreateOrganizations(ctx context.Context, os []model.Organization) error
+		// TellNew runs what another add-on does about the new organization id,
+		// in the transaction r is on.
+		TellNew(ctx context.Context, id int64) error
 
 		// SaveMemberID gives the membership oldID the id newID, and
 		// SaveMemberUser every membership of the account oldID to newID.
@@ -109,6 +114,11 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
 }
 
+// Admins selects the admins among them: organization_id and user_id.
+func Admins(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Member{}).Select("organization_id", "user_id").Where("role = ?", model.RoleAdmin)
+}
+
 // HoldPersonal holds the account's Personal organization until tx ends, and is
 // whether it has one. The write changes nothing: on Postgres it locks the row,
 // and on SQLite it takes the one writer's lock.
@@ -124,6 +134,11 @@ func Organizations(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Organization{}).Select("id")
 }
 
+// OrganizationNames selects every organization's id and name.
+func OrganizationNames(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Organization{}).Select("id", "name")
+}
+
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.DB(ctx).WithContext(ctx) }
 
 func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
@@ -135,14 +150,25 @@ func (r *repository) SnapshotTransaction(ctx context.Context, steps func(Reposit
 }
 
 func (r *repository) transaction(ctx context.Context, steps func(Repository) error, options ...*sql.TxOptions) error {
+	// What another add-on does after a change waits for the commit.
+	ctx, done := addon.WithAfterCommit(ctx)
 	db := r.conn(ctx)
 	if r.joins {
 		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
 		return steps(&repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: r.Accounts}, joins: r.joins})
 	}, options...)
+	done(err)
+	return err
 }
+
+// onNewOrganization is OnNewOrganization's.
+var onNewOrganization atomic.Pointer[func(tx *gorm.DB, id int64) error]
+
+// OnNewOrganization has f run in the transaction that makes an organization
+// for somebody who has just come; nil for none.
+func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { onNewOrganization.Store(&f) }
 
 // snapshot has a Postgres transaction see one moment, so that an account
 // signing up meanwhile is in all of its counts or in none. SQLite's always
@@ -241,6 +267,14 @@ func (r *repository) CreateOrganization(ctx context.Context, o model.Organizatio
 
 func (r *repository) CreateOrganizations(ctx context.Context, os []model.Organization) error {
 	return r.conn(ctx).CreateInBatches(os, batch).Error
+}
+
+func (r *repository) TellNew(ctx context.Context, id int64) error {
+	if made := onNewOrganization.Load(); made != nil && *made != nil {
+		// In the context of the transaction, which knows what is to follow it.
+		return (*made)(r.DB(ctx), id)
+	}
+	return nil
 }
 
 func (r *repository) SaveMemberID(ctx context.Context, oldID, newID int64) error {

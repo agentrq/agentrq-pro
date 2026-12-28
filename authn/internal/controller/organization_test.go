@@ -96,6 +96,8 @@ func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organizat
 	return nil
 }
 
+func (f *fakeRepository) TellNew(context.Context, int64) error { return nil }
+
 func (f *fakeRepository) ListAccountsWithoutPersonal(context.Context) ([]int64, error) {
 	return []int64{8}, nil
 }
@@ -170,6 +172,7 @@ func orgsOn(f *fakeRepository, people error, resets func() ([]addon.AccountIDRes
 		NextID:          func() int64 { next++; return next },
 		Count:           func(_ context.Context, c addon.Count) { *counted = append(*counted, c) },
 		AccountIDResets: func(_ context.Context, since time.Time) ([]addon.AccountIDReset, error) { return resets() },
+		HasPlans:        func() bool { return false },
 	}), counted
 }
 
@@ -240,7 +243,7 @@ func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
 	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
-	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanFree || !reflect.DeepEqual(org.Members, want) {
+	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanLicensed || !reflect.DeepEqual(org.Members, want) {
 		t.Errorf("answered %+v, %v", org, err)
 	}
 	for name, c := range map[string]struct {

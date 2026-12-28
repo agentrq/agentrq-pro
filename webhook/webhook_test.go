@@ -363,7 +363,7 @@ func host(t *testing.T, c addon.Config) addon.Host {
 		LicenseEdition: "commercial", LicenseKey: "good", Origin: "https://agentrq.example.com", LicenseNames: []string{"agentrq.example.com"},
 		Config:          c,
 		DataDir:         t.TempDir(),
-		UserID:          func(fiber.Ctx) string { return "" },
+		AccountID:       func(fiber.Ctx) string { return "" },
 		HTTPClient:      func(addon.HTTPOptions) *http.Client { return http.DefaultClient },
 		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 	}
@@ -505,5 +505,34 @@ func TestBuildGivesEachServerAPlaceOfItsOwn(t *testing.T) {
 	defer s.Release()
 	if s.Dir() != h.DataDir {
 		t.Errorf("the first place is still taken: %s", s.Dir())
+	}
+}
+
+// The config page is told of the server's license what the start finds of it,
+// for a server with no other key; and it asks often, so nothing is logged.
+func TestTheServersLicenseIsJudgedAsAtTheStart(t *testing.T) {
+	log := logtest.Of(t, "[webhook]")
+	fakeCover(t)
+	if AddOn.LicenseField != "licenseKey" {
+		t.Errorf("its own key is in %q", AddOn.LicenseField)
+	}
+	for _, c := range []struct {
+		name, edition, key, server string
+		want                       bool
+	}{
+		{"a key that covers it", "commercial", "good", "agentrq.example", true},
+		{"one for other add-ons", "commercial", "others", "agentrq.example", false},
+		{"no key", "commercial", "", "agentrq.example", false},
+		{"no licensed edition", "agplv3", "good", "agentrq.example", false},
+	} {
+		h := addon.Host{}
+		h.LicenseEdition, h.LicenseKey, h.LicenseNames = c.edition, c.key, []string{c.server}
+		log.Next()
+		if got := AddOn.LicensedBy(c.edition, c.key, h.LicenseNames); got != c.want || log.Next() != "" {
+			t.Errorf("%s: %t, or it logged", c.name, got)
+		}
+		if err := licensed(h, ""); (err == nil) != c.want {
+			t.Errorf("%s: at the start: %v", c.name, err)
+		}
 	}
 }

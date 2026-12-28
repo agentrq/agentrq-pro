@@ -49,6 +49,9 @@ var AddOn = addon.AddOn{
 	// Whom to ask for a commercial license.
 	LicenseEmail:   "license@agentrq.com",
 	LicenseSubject: "Commercial License for Teams Add-on",
+	// Its own key, which the config page leaves out while the server's covers it.
+	LicenseField: "licenseKey",
+	LicensedBy:   licensedBy,
 }
 
 func init() {
@@ -115,7 +118,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	parts.GitSync = teamparts.GitSync(store, skills.GitFiles, gitSyncPushed(h))
 	parts.Routes = teamapi.Routes(teamapi.Params{
 		Teams: teams, View: view, Skills: skills, Git: git,
-		UserID:       h.UserID,
+		// A member is an account here, as is the owner of what is shared with a
+		// team: the two are joined, and the server asks by a workspace's owner.
+		UserID:       h.AccountID,
 		Request:      h.Request,
 		Audit:        h.Audit,
 		AuditRefused: h.AuditRefused,

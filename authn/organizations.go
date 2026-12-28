@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
 
@@ -30,12 +31,29 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// Admins selects who is an admin of which organization: organization_id and
+// user_id.
+func Admins(db *gorm.DB) *gorm.DB { return repository.Admins(db) }
+
 // HoldOrganization keeps everyone else who holds the organization that what
 // account makes belongs to waiting until tx ends, on every server on the
 // database. It is whether there is one.
 func HoldOrganization(tx *gorm.DB, account int64) (bool, error) {
 	return repository.HoldPersonal(tx, account)
 }
+
+// OnNewOrganization has f run in the transaction that makes an organization
+// for somebody who has just come, whose error undoes it. Those that a start
+// makes for accounts that were there already do not run it. One add-on's
+// alone, and to be set at each start: a start begins with none.
+func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOrganization(f) }
+
+// OrganizationRead is the name of the route that the Organization tab of the
+// settings reads, for an add-on that keeps the settings open.
+const OrganizationRead = handler.OrganizationRead
+
+// OrganizationNames selects every organization's id and name.
+func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
 
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {

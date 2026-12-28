@@ -1,0 +1,163 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package mapper turns what one layer of the Stripe add-on holds into what
+// the next one takes.
+package mapper
+
+import (
+	"time"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+)
+
+// The pairs of a status, as worked on and as stored.
+var statuses = map[entity.Status]model.Status{
+	entity.StatusFreeEnded: model.StatusFreeEnded,
+	entity.StatusNone:      model.StatusNone,
+	entity.StatusFree:      model.StatusFree,
+	entity.StatusTrial:     model.StatusTrial,
+	entity.StatusActive:    model.StatusActive,
+	entity.StatusPastDue:   model.StatusPastDue,
+	entity.StatusUnpaid:    model.StatusUnpaid,
+	entity.StatusEnded:     model.StatusEnded,
+}
+
+// StatusToModel is s as stored; 0, which no row has, for one nobody decided.
+func StatusToModel(s entity.Status) model.Status { return statuses[s] }
+
+// StatusToEntity is a stored status; one that a later release wrote is
+// unknown, which closes nobody.
+func StatusToEntity(s model.Status) entity.Status {
+	for e, m := range statuses {
+		if m == s {
+			return e
+		}
+	}
+	return entity.StatusUnknown
+}
+
+// unixToEntity is a time stored in seconds, 0 for none.
+func unixToEntity(s int64) time.Time {
+	if s == 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0)
+}
+
+func timeToEntity(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+func timeToModel(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// SubscriptionToEntity is a row as it is worked on.
+func SubscriptionToEntity(m model.Subscription) entity.Subscription {
+	out := entity.Subscription{
+		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
+		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
+		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
+		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), EndsAt: timeToEntity(m.EndsAt),
+		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID,
+		Canceled:     entity.Canceled{EndedAt: timeToEntity(m.CanceledEndedAt), Told: canceledToEntity[m.CanceledTold], DeletesAt: timeToEntity(m.CanceledDeletesAt), WouldDeleteAt: timeToEntity(m.CanceledWouldDeleteAt), ConfirmedAt: timeToEntity(m.CanceledConfirmedAt), WouldWarn: m.CanceledWouldWarn},
+		PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings, Reopened: m.Reopened,
+	}
+	if m.CustomerID != nil {
+		out.CustomerID = *m.CustomerID
+	}
+	return out
+}
+
+// ReadingToModel are the columns that a reading writes of s: not the customer,
+// nor what an admin decides.
+func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
+	return model.Subscription{
+		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
+		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
+		PlanID: s.PlanID, PlanSince: timeToModel(s.PlanSince), PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
+		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), EndsAt: timeToModel(s.EndsAt),
+		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
+		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings, Reopened: s.Reopened,
+	}
+}
+
+// WebhookToEntity is a request to the webhook's address.
+func WebhookToEntity(body []byte, signature string) entity.Webhook {
+	return entity.Webhook{Body: body, Signature: signature}
+}
+
+// bought are the statuses of a subscription in Stripe; any other is
+// StatusUnknown.
+var bought = map[service.Status]entity.Status{
+	service.StatusNotBegun: entity.StatusNone,
+	service.StatusTrialing: entity.StatusTrial,
+	service.StatusActive:   entity.StatusActive,
+	service.StatusPastDue:  entity.StatusPastDue,
+	service.StatusUnpaid:   entity.StatusUnpaid,
+	service.StatusEnded:    entity.StatusEnded,
+}
+
+// BoughtToEntity are a customer's subscriptions, as Stripe has them.
+func BoughtToEntity(subs []service.Subscription) []entity.Bought {
+	out := make([]entity.Bought, len(subs))
+	for i, s := range subs {
+		out[i] = entity.Bought{
+			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
+			EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, Over: s.Over,
+			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
+			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
+		}
+	}
+	return out
+}
+
+func paidToEntity(items []service.Item) []entity.Paid {
+	out := make([]entity.Paid, len(items))
+	for i, item := range items {
+		out[i] = entity.Paid{ItemID: item.ID, PriceID: item.PriceID, Quantity: item.Quantity}
+	}
+	return out
+}
+
+// PaidToService are the items that a subscription is to have.
+func PaidToService(paid []entity.Paid) []service.Item {
+	out := make([]service.Item, len(paid))
+	for i, p := range paid {
+		out[i] = service.Item{ID: p.ItemID, PriceID: p.PriceID, Quantity: p.Quantity, WasPriceID: p.WasPriceID}
+	}
+	return out
+}
+
+// PricesToEntity are stored prices, by Stripe's id.
+func PricesToEntity(prices []model.Price) map[string]entity.Price {
+	out := make(map[string]entity.Price, len(prices))
+	for _, p := range prices {
+		out[p.ID] = PriceToEntity(p)
+	}
+	return out
+}
+
+// NewToModel are new rows for the organizations ids, which stand at status
+// with plan, made at the time at.
+func NewToModel(ids []int64, status entity.Status, plan int16, at time.Time) []model.Subscription {
+	out := make([]model.Subscription, len(ids))
+	for i, id := range ids {
+		out[i] = model.Subscription{OrganizationID: id, CreatedAt: at, UpdatedAt: at, Status: StatusToModel(status), PlanID: plan}
+		if plan != entity.PlanNone {
+			out[i].PlanSince = &at
+		}
+	}
+	return out
+}

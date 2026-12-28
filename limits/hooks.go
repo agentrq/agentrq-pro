@@ -33,7 +33,11 @@ func counted(kind limit.Kind, count func(context.Context, repository.Repository,
 
 // place is the limit.Keeper.
 func place(tx *gorm.DB, account int64, others []int64, k limit.Kind) (places, over int64, err error) {
-	return controller.Place(repository.ContextOf(tx), repository.Within(tx), account, others, k.Key, func() (int64, error) { return k.Count(tx, account) })
+	plan, err := limit.PlanOf(tx, account)
+	if err != nil {
+		return 0, 0, err
+	}
+	return controller.Place(repository.ContextOf(tx), repository.Within(tx), account, others, plan, k.Key, func() (int64, error) { return k.Count(tx, account) })
 }
 
 // hooks ask for a place for what the server makes, in its transaction. They

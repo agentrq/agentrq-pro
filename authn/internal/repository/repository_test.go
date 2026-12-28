@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const errDown err = "database unavailable"
@@ -290,6 +291,17 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		if len(ids) != 1 || ids[0] != p.Organization.ID {
 			t.Errorf("the organizations are %v", ids)
 		}
+		var named model.Organization
+		s.must(OrganizationNames(s.db).Scan(&named).Error)
+		if named.ID != p.Organization.ID || named.Name != p.Organization.Name || named.Name == "" {
+			t.Errorf("it is called %+v", named)
+		}
+		s.must(s.db.Create(&model.Member{ID: 9, OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember}).Error)
+		var admins []model.Member
+		s.must(Admins(s.db).Scan(&admins).Error)
+		if len(admins) != 1 || admins[0] != (model.Member{OrganizationID: p.Organization.ID, UserID: 7}) {
+			t.Errorf("the admins are %+v", admins)
+		}
 	})
 }
 
@@ -309,6 +321,64 @@ func TestHoldPersonal(t *testing.T) {
 		s.must(s.db.Take(&after).Error)
 		if after != before {
 			t.Errorf("holding made %+v of %+v", after, before)
+		}
+	})
+}
+
+// Another add-on's step runs in the transaction that makes an organization, and
+// its error undoes it.
+func TestTellNew(t *testing.T) {
+	t.Cleanup(func() { OnNewOrganization(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		OnNewOrganization(nil)
+		p := personal(7)
+		create := func() error {
+			return s.Transaction(ctx, func(r Repository) error {
+				if err := r.CreateOrganization(ctx, p.Organization); err != nil {
+					return err
+				}
+				return r.TellNew(ctx, p.Organization.ID)
+			})
+		}
+		there := func() (n int64) { s.must(Organizations(s.db).Count(&n).Error); return n }
+		OnNewOrganization(func(*gorm.DB, int64) error { return errDown })
+		if err := create(); !errors.Is(err, errDown) || there() != 0 {
+			t.Errorf("refused: %v, %d there", err, there())
+		}
+		// What is to follow the commit follows it, and nothing follows none.
+		after := 0
+		follow := func(refuse error) {
+			OnNewOrganization(func(tx *gorm.DB, _ int64) error {
+				addon.AfterCommit(tx, func(context.Context) {
+					if after++; there() != 1 {
+						t.Error("before the organization is there")
+					}
+				})
+				return refuse
+			})
+		}
+		follow(errDown)
+		if err := create(); !errors.Is(err, errDown) || after != 0 {
+			t.Errorf("refused: %v, and followed %d times", err, after)
+		}
+		follow(nil)
+		if err := create(); err != nil || after != 1 {
+			t.Errorf("made: %v, and followed %d times", err, after)
+		}
+		s.must(s.db.Exec("DELETE FROM addon_authn_organizations").Error)
+		OnNewOrganization(func(tx *gorm.DB, id int64) error {
+			var n int64
+			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 || id != p.Organization.ID {
+				t.Errorf("told of %d before it is there: %v", id, err)
+			}
+			return nil
+		})
+		if err := create(); err != nil || there() != 1 {
+			t.Errorf("made: %v, %d there", err, there())
+		}
+		OnNewOrganization(nil)
+		if err := s.TellNew(ctx, 1); err != nil {
+			t.Errorf("nobody to tell: %v", err)
 		}
 	})
 }

@@ -376,13 +376,15 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
 		Origin:          "https://agentrq.example.com",
 		LicenseNames:    []string{"agentrq.example.com"},
-		UserID:          func(c fiber.Ctx) string { return c.Get("X-Test-User") },
-		Users:           peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
-		Caller:          func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
-		Count:           func(context.Context, addon.Count) {},
-		Live:            func(_ int64, e addon.LiveEvent) { live = append(live, e) },
-		Listening:       func(int64) bool { return true },
-		AnyListening:    func() bool { return true },
+		// The two ids differ, so that a route that asks for the wrong one finds nothing.
+		PersonID:     func(fiber.Ctx) string { return "person" },
+		AccountID:    func(c fiber.Ctx) string { return c.Get("X-Test-User") },
+		Users:        peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 3, Name: "Dave"}),
+		Caller:       func(context.Context) addon.Caller { return addon.Caller{Origin: "api"} },
+		Count:        func(context.Context, addon.Count) {},
+		Live:         func(_ int64, e addon.LiveEvent) { live = append(live, e) },
+		Listening:    func(int64) bool { return true },
+		AnyListening: func() bool { return true },
 		Events: func(ctx context.Context) (<-chan addon.Event, error) {
 			ch := make(chan addon.Event)
 			go func() { <-ctx.Done(); close(ch) }()
@@ -640,5 +642,34 @@ func TestAgentNamesAskTheHost(t *testing.T) {
 	}
 	if _, _, err := names.Names(context.Background(), []int64{8}, nil); !errors.Is(err, failing) {
 		t.Errorf("the failure is %v", err)
+	}
+}
+
+// The config page is told of the server's license what the start finds of it,
+// for a server with no other key; and it asks often, so nothing is logged.
+func TestTheServersLicenseIsJudgedAsAtTheStart(t *testing.T) {
+	log := logtest.Of(t, "[projects]")
+	fakeCover(t)
+	if AddOn.LicenseField != "licenseKey" {
+		t.Errorf("its own key is in %q", AddOn.LicenseField)
+	}
+	for _, c := range []struct {
+		name, edition, key, server string
+		want                       bool
+	}{
+		{"a key that covers it", "commercial", "good", "agentrq.example", true},
+		{"one for other add-ons", "commercial", "others", "agentrq.example", false},
+		{"no key", "commercial", "", "agentrq.example", false},
+		{"no licensed edition", "agplv3", "good", "agentrq.example", false},
+	} {
+		h := addon.Host{}
+		h.LicenseEdition, h.LicenseKey, h.LicenseNames = c.edition, c.key, []string{c.server}
+		log.Next()
+		if got := AddOn.LicensedBy(c.edition, c.key, h.LicenseNames); got != c.want || log.Next() != "" {
+			t.Errorf("%s: %t, or it logged", c.name, got)
+		}
+		if err := licensed(h, ""); (err == nil) != c.want {
+			t.Errorf("%s: at the start: %v", c.name, err)
+		}
 	}
 }

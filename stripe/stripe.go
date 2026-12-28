@@ -1,0 +1,229 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package stripe is the Stripe add-on: an organization buys a plan through
+// Stripe. The sign-in add-on, which it needs, has the organizations. A server
+// built with it imports it for its init.
+package stripe
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/handler"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// block is the config block the add-on reads.
+const block = "stripe"
+
+// The secrets come from the environment alone. They are not in the block, whose
+// settings are stored and shown to the admins.
+const (
+	accountEnv       = "AGENTRQ_STRIPE_ACCOUNT_ID"
+	keyEnv           = "AGENTRQ_STRIPE_ACCOUNT_SECRET"
+	webhookSecretEnv = "AGENTRQ_STRIPE_WEBHOOK_SECRET"
+)
+
+// AddOn is the add-on as it registers.
+var AddOn = addon.AddOn{
+	Name:       "stripe",
+	Block:      block,
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\n"),
+	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}},
+	Sealed:     &addon.Sealed{}, // no table holds anything sealed
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Check:      check,
+	Build:      build,
+	License:    "PolyForm Noncommercial License 1.0.0",
+	LicenseURL: "https://github.com/agentrq/agentrq-pro/blob/main/LICENSE.md",
+	// Whom to ask for a commercial license.
+	LicenseEmail:   "license@agentrq.com",
+	LicenseSubject: "Commercial License for Stripe Add-on",
+}
+
+func init() {
+	addon.Register(AddOn)
+	limit.HadPlans(hadPlans)
+}
+
+// config is the add-on's block.
+type config struct {
+	// AllowLiveKey allows a key that charges real money.
+	AllowLiveKey bool `yaml:"allowLiveKey"`
+	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
+	ManagedPayments bool `yaml:"managedPayments"`
+}
+
+// These are what a test replaces: whether the sign-in add-on was built in this
+// start, and Stripe's address, "" for its own.
+var (
+	authnBuilt = authn.Built
+	stripeURL  = ""
+)
+
+// errAuthnOff is Build's answer when the sign-in add-on, which has the
+// organizations, does not run. The server then starts, and nobody needs a
+// plan. It checks no license itself: any key that covers one covers the other.
+var errAuthnOff = fmt.Errorf("stripe: the Sign-in add-on does not run, and it has the organizations; turn it on (authn.enabled, or AGENTRQ_AUTHN_ENABLED=true), with a valid license key. Until then nobody needs a plan: %w", addon.ErrDependencyOff)
+
+func load(c addon.Config) (config, error) {
+	var cfg config
+	err := c.Populate(block, &cfg)
+	return cfg, err
+}
+
+// check refuses a block that would stop the next start. A key that cannot be
+// used does not: the server then starts without the add-on.
+func check(c addon.Config) error {
+	_, err := load(c)
+	return err
+}
+
+func build(h addon.Host) (addon.Parts, error) {
+	limit.HavePlans(nil)
+	if !authnBuilt() {
+		return addon.Parts{}, errAuthnOff
+	}
+	cfg, err := load(h.Config)
+	if err != nil {
+		return addon.Parts{}, err
+	}
+	asked, err := service.New(service.Params{
+		Account: os.Getenv(accountEnv), Key: os.Getenv(keyEnv), WebhookSecret: os.Getenv(webhookSecretEnv), AllowLive: cfg.AllowLiveKey, URL: stripeURL,
+	})
+	if err != nil {
+		return addon.Parts{}, fmt.Errorf("stripe: the account in %s and its key in %s cannot be used: %w. Until then nobody needs a plan (a live key needs stripe.allowLiveKey): %w", accountEnv, keyEnv, err, addon.ErrDependencyOff)
+	}
+	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
+		zlog.Warn().Msg(missing)
+	}
+	c := controller.New(controller.Params{
+		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
+		Allowed: limit.ValuesOf,
+		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
+			return limit.Count(h.DB(ctx), limit.Agents, userID)
+		},
+		Email: mailer(h), MailOn: h.MailOn,
+		UserByEmail: func(ctx context.Context, email string) (int64, error) {
+			u, err := h.UserByEmail(ctx, email)
+			if errors.Is(err, addon.ErrNotFound) {
+				return 0, entity.ErrNobody
+			}
+			return u.ID, err
+		},
+		ClosedChanged: h.ClosedAccountsChanged,
+		Emails:        func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
+		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
+	})
+	// From here on, whoever comes has no plan yet. Those who were there have no
+	// row, and stay open until an admin decides on them.
+	authn.OnNewOrganization(func(tx *gorm.DB, id int64) error {
+		// Without a plan it cannot work: better known before the first page than
+		// half a minute after it.
+		addon.AfterCommit(tx, c.ReadClosed)
+		return organizationMade(tx, id)
+	})
+	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
+	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
+	return addon.Parts{
+		Routes:       handler.Billing(routes),
+		AdminRoutes:  handler.Admin(routes),
+		PublicRoutes: handler.Public(routes),
+		ClosedAccounts: &addon.ClosedAccounts{
+			List:    c.ClosedAccounts,
+			Pages:   []string{"/billing"},
+			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
+			Open:    append([]string{authn.OrganizationRead}, handler.BillingRoutes...),
+		},
+		Start: c.Start,
+		Stop:  c.Stop,
+	}, nil
+}
+
+func emails(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]string, len(users))
+	for id, u := range users {
+		out[id] = u.Email
+	}
+	return out, err
+}
+
+// mailer is h.Email, but for who has no address: it sends them nothing and says
+// nothing, and here that is ErrNoAddress.
+func mailer(h addon.Host) func(ctx context.Context, userID int64, subject, body string) error {
+	return func(ctx context.Context, userID int64, subject, body string) error {
+		users, err := h.Users(ctx, []int64{userID})
+		if err != nil {
+			return err
+		}
+		if users[userID].Email == "" {
+			return entity.ErrNoAddress
+		}
+		return h.Email(ctx, userID, subject, body)
+	}
+}
+
+// newID is an id for a product in Stripe. The random part keeps the products of
+// several servers on one Stripe account apart.
+func newID() string { return "agentrq_" + rand.Text() }
+
+// missingSecret is what to say at the start without the webhooks' secret, as
+// nothing else shows that they are refused; "" with one.
+func missingSecret(secret string) string {
+	if secret != "" {
+		return ""
+	}
+	return "[stripe] there is no signing secret in " + webhookSecretEnv + ": every webhook is refused, and what changes in Stripe is only seen once a day"
+}
+
+// The server calls these in a transaction of its own.
+
+func organizationMade(tx *gorm.DB, id int64) error {
+	ctx, r := repository.In(tx)
+	return controller.OrganizationMade(ctx, r, id, time.Now())
+}
+
+// planOf is the plan whose limits count for what account makes.
+func planOf(tx *gorm.DB, account int64) (limit.Plan, error) {
+	ctx, r := repository.In(tx)
+	return controller.PlanOf(ctx, r, account, time.Now())
+}
+
+// hadPlans is whether any organization's plan is known here, also while the
+// add-on does not run.
+func hadPlans(tx *gorm.DB) (bool, error) {
+	ctx, r := repository.In(tx)
+	return r.HasSubscriptions(ctx)
+}
+
+// deleted says that an account is gone, to the add-on if it runs.
+var deleted = make(chan struct{}, 1)
+
+func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+	addon.AfterCommit(tx, func(context.Context) {
+		select {
+		case deleted <- struct{}{}:
+		default: // it is about to look anyway
+		}
+	})
+	ctx, r := repository.In(tx)
+	return controller.AccountDeleted(ctx, r)
+}

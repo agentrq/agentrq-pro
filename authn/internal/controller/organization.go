@@ -73,6 +73,12 @@ type (
 		NextID          func() int64
 		Count           func(ctx context.Context, c addon.Count)
 		AccountIDResets func(ctx context.Context, since time.Time) ([]addon.AccountIDReset, error)
+		// LicenseType is the type of the license the add-on runs on.
+		LicenseType entity.LicenseType
+		// HasPlans is whether another add-on has the plans, which are not told
+		// here then. Without one everybody works on the server's license. The
+		// plan in the row is what everybody began with, and is never told.
+		HasPlans func() bool
 	}
 
 	organizations struct{ OrganizationsParams }
@@ -132,7 +138,12 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 	if err != nil {
 		return entity.Organization{}, err
 	}
-	return mapper.OrganizationToEntity(org, members, people), nil
+	out := mapper.OrganizationToEntity(org, members, people)
+	out.Plan, out.LicenseType = entity.PlanLicensed, o.LicenseType
+	if o.HasPlans() {
+		out.Plan, out.LicenseType = entity.PlanUnknown, entity.LicenseUnknown
+	}
+	return out, nil
 }
 
 func (o *organizations) CatchUp(ctx context.Context) error {

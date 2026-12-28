@@ -25,10 +25,10 @@ type Change struct {
 	Row model.Limit
 }
 
-// SaveDefaults makes the changes, all of them or none, in one transaction, and
-// is what each did. stale are the kinds whose value is neither the one the
+// SaveLimits makes the changes, all of them or none, in one transaction, and is
+// what each did. stale are the kinds whose value is neither the one the
 // change was made over nor the one it sets: with any, nothing is written.
-func SaveDefaults(ctx context.Context, r repository.Repository, changes []Change) (done []entity.Outcome, stale []string, err error) {
+func SaveLimits(ctx context.Context, r repository.Repository, changes []Change) (done []entity.Outcome, stale []string, err error) {
 	// Rows are held in one order, so that two saves never wait for each other.
 	order := make([]int, len(changes))
 	for i := range order {
@@ -68,35 +68,40 @@ func SaveDefaults(ctx context.Context, r repository.Repository, changes []Change
 // save makes one change in tx; changed is that it is refused, as its value is
 // another by now.
 func save(ctx context.Context, tx repository.Repository, c Change) (out entity.Outcome, changed bool, err error) {
-	c.Row.Plan = model.SystemDefault
+	// Where no row is, the system limits nothing, and a plan follows it.
+	none := entity.Unlimited
+	if c.Row.Plan != model.SystemDefault {
+		none = entity.Default
+	}
 	// Twice at most: a row another admin makes meanwhile is read.
 	for {
-		row, err := tx.HoldDefault(ctx, c.Kind)
+		row, err := tx.HoldLimit(ctx, c.Row.Plan, c.Kind)
 		there := !errors.Is(err, repository.ErrNotFound)
 		if there && err != nil {
 			return out, false, err
 		}
-		before := entity.Unlimited
+		before := none
 		if there {
-			before = mapper.ValueToEntityFromModel(row.Value)
+			before = mapper.ValueToEntityFromModel(row)
 		}
 		out = entity.Outcome{Before: before, Written: true}
 		switch {
 		case c.Was != nil && before != *c.Was:
 			// Who sets what is there already overwrites nothing.
 			return entity.Outcome{}, before != c.Value, nil
-		case c.Value == entity.Unlimited:
-			if !there {
-				return entity.Outcome{}, false, nil
-			}
-			return out, false, tx.DeleteDefault(ctx, c.Kind)
+		case c.Value == none && !there:
+			return entity.Outcome{}, false, nil
+		case c.Value == none && none == entity.Unlimited:
+			return out, false, tx.DeleteLimit(ctx, c.Row.Plan, c.Kind)
 		case there && before == c.Value:
 			// No change: a number of days waits a day from when it changed.
 			return entity.Outcome{}, false, nil
 		case there:
-			return out, false, tx.SaveDefault(ctx, c.Row)
+			// A plan's row stays when it follows the system's again: a number
+			// of days counts a day from now then, however old the system's is.
+			return out, false, tx.SaveLimit(ctx, c.Row)
 		}
-		created, err := tx.CreateDefault(ctx, c.Row)
+		created, err := tx.CreateLimit(ctx, c.Row)
 		if err != nil || created {
 			return out, false, err
 		}

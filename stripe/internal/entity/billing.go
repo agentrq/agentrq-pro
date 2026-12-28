@@ -1,0 +1,138 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package entity
+
+import "time"
+
+// Buyer is a signed-in person and the organization they work in.
+type Buyer struct {
+	OrganizationID, UserID int64
+	// Email is where Stripe sends the receipts.
+	Email string
+}
+
+// Order is what they want to subscribe to.
+type Order struct {
+	PlanID int16
+	Period Period
+	// Seats are the people to pay for, never fewer than are in the
+	// organization. SeatAmount is what they were shown for each of them, in
+	// cents, and TrialDays for how long they were told that nothing is paid.
+	Seats, SeatAmount int64
+	// AgentAmount is what they were shown for an extra agent, which they can buy
+	// at that price from then on.
+	AgentAmount int64
+	TrialDays   int
+}
+
+// Billing is what an organization has and can buy.
+type Billing struct {
+	// Its Seats are all the people of one that is on Free.
+	Subscription
+	// Plan is the plan they have, or had, and Period how often it is paid;
+	// both zero for none.
+	Plan   Plan
+	Period Period
+	// SeatAmount is what they pay for a person each period, in cents. It may be
+	// an older price than the plan's.
+	SeatAmount int64
+	// AgentAmount is the same for an extra agent, whether they have one or
+	// not.
+	AgentAmount int64
+	// AddsTax is whether tax may come on top of what is bought now: Stripe is
+	// the seller.
+	AddsTax bool
+	// NextPlan and NextPeriod are what Next is of.
+	NextPlan   Plan
+	NextPeriod Period
+	// Changing is whether a change is being made at this moment, or may be: no
+	// other can be made until it is over.
+	Changing bool
+	// Closed is whether the organization cannot work until this is seen to.
+	Closed bool
+	// People are in the organization, and paid for with each of Offers.
+	People int64
+	// Offers are the plans they can subscribe to.
+	Offers []Plan
+	// Allowed is what each of these plans allows of each kind of limit, by the
+	// plan's id and the kind's key: -1 for all there are. A plan is missing
+	// while nothing is limited.
+	Allowed map[int16]map[string]int64
+	// ActiveAgents is how many of theirs run or start; -1 for not known.
+	ActiveAgents int64
+}
+
+// Trial is for how many days the organization pays nothing if it subscribes to
+// p: it has one trial for all time.
+func (s Subscription) Trial(p Plan) int {
+	if s.TrialUsed {
+		return 0
+	}
+	return p.TrialDays
+}
+
+// CanSubscribe is whether an organization that stands so can buy a plan: it
+// has none that runs, or that waits for a payment.
+func (s Subscription) CanSubscribe() bool {
+	switch s.Status {
+	case StatusNone, StatusFree, StatusFreeEnded, StatusEnded:
+		return !s.UnknownPrice
+	}
+	return false
+}
+
+// PaysAgain is whether a payment comes when the paid period is over. Whoever
+// has it end later still, as can be set in Stripe, pays until then.
+func (s Subscription) PaysAgain() bool {
+	return s.EndsAt.IsZero() || s.EndsAt.After(s.PaidUntil)
+}
+
+// Waiting is a change that is still to come, as it was shown: the one that waits
+// for its payment until PendingUntil, or else what the subscription becomes,
+// with no PlanID: its PriceID tells that, the period and every amount.
+type Waiting struct {
+	PendingUntil time.Time
+	Next         Next
+}
+
+// Change is what an organization wants its subscription to be.
+type Change struct {
+	PlanID int16
+	Period Period
+	// Seats are the people to pay for; 0 is as many as now. ExtraAgents are
+	// those on top of what the plan brings.
+	Seats, ExtraAgents int64
+}
+
+// Amount is what is paid, in cents of a US dollar, without the tax, and whether
+// Stripe adds one to it. How much that is, Stripe's page and the invoice say.
+type Amount struct {
+	Cents int64
+	Taxed bool
+	// Total is what is charged, with the tax: to tell one amount from another,
+	// never to be shown.
+	Total int64
+}
+
+// Quote is what a change costs, as Stripe reckons it.
+type Quote struct {
+	// AtOnce is whether it counts at once, and Due is what is charged for it
+	// then. Any other counts from From on, and nothing is charged before.
+	AtOnce bool
+	Due    Amount
+	// At is when it was reckoned.
+	At time.Time
+	// Recurring is what each payment is from From on.
+	Recurring Amount
+	From      time.Time
+	// Seats are the people it pays for: everybody there is by now.
+	Seats int64
+	// AgentAmount is what an extra agent costs from then on, also where none is
+	// bought yet; 0 for a plan that sells none.
+	AgentAmount int64
+	// Revision is of the plan that is bought: what it brings may change, and
+	// not only its price.
+	Revision int64
+}

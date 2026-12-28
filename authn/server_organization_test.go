@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
@@ -256,12 +257,46 @@ func TestAFirstSignInMakesAnOrganization(t *testing.T) {
 	owners = owners[1:] // root's was there
 	first := s.organizations()
 	got := s.organization(owners[0])
-	if got.Name != "Personal" || got.Plan != "free" || len(got.Members) != 1 || got.Members[0] != (struct{ UserID, Name, Email, Role string }{b62(owners[0]), ada.name, ada.email, "admin"}) {
+	if got.Name != "Personal" || got.Plan != "licensed" || len(got.Members) != 1 || got.Members[0] != (struct{ UserID, Name, Email, Role string }{b62(owners[0]), ada.name, ada.email, "admin"}) {
 		t.Errorf("their organization is %+v", got)
 	}
 	s.browser().signIn("github", "")
 	if again := s.organizations(); !slices.Equal(again, first) {
 		t.Errorf("signed in again, they have %v, want %v", again, first)
+	}
+}
+
+// The Organization tab says what everybody works on: the license the add-on
+// runs on, with its type alone. What is stored stays, for an add-on with plans
+// that is turned on later.
+func TestThePlanIsTheLicense(t *testing.T) {
+	good := map[string]license.License{
+		"commercial-key":    {Type: license.Commercial, ServerName: "agentrq.example"},
+		"noncommercial-key": {Type: license.NonCommercial, ServerName: "agentrq.example"},
+		"older-key":         {ServerName: "agentrq.example"},
+	}
+	for name, c := range map[string]struct{ server, teams, want string }{
+		"a commercial key":                 {"commercial-key", "", `"licensed","licenseType":"commercial"`},
+		"a noncommercial key":              {"noncommercial-key", "", `"licensed","licenseType":"noncommercial"`},
+		"a key whose type cannot be read":  {"older-key", "", `"licensed"`},
+		"Teams' own, none of the server's": {"", "noncommercial-key", `"licensed","licenseType":"noncommercial"`},
+		"the server's goes before Teams'":  {"commercial-key", "noncommercial-key", `"licensed","licenseType":"commercial"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := serve(t, map[string]string{"teams": "licenseKey: " + c.teams}, func(h *addon.Host) {
+				fakeCover(t, good)
+				h.LicenseEdition, h.LicenseKey = license.NonCommercial, c.server
+			})
+			s.AddUser(101, "Ada")
+			status, body := s.Call(101, http.MethodGet, "/organization", "")
+			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","plan":`+c.want+`,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
+				t.Errorf("%d %s", status, body)
+			}
+			var plans []int
+			if must(t, s.DB().Table("addon_authn_organizations").Distinct().Pluck("plan", &plans).Error); !slices.Equal(plans, []int{int(model.PlanFree)}) {
+				t.Errorf("stored as %v", plans)
+			}
+		})
 	}
 }
 
@@ -502,10 +537,39 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			if len(members) != 2 || members[1].ID != 7 || members[1].UserID != 7 || len(orgs) != 2 || !slices.Contains(orgs, members[1].OrganizationID) {
 				t.Errorf("the memberships are %+v, and the organizations %v", members, orgs)
 			}
+			var names []string
+			if must(t, OrganizationNames(s.DB()).Pluck("name", &names).Error); len(names) != 2 || names[0] == "" {
+				t.Errorf("they are called %q", names)
+			}
+			var admins []int64
+			if must(t, Admins(s.DB()).Pluck("user_id", &admins).Error); len(admins) != 2 || !slices.Contains(admins, 7) {
+				t.Errorf("the admins are %v", admins)
+			}
 			for user, want := range map[int64]bool{7: true, 8: false} {
 				if held, err := HoldOrganization(s.DB(), user); held != want || err != nil {
 					t.Errorf("the organization of %d is held: %v, %v", user, held, err)
 				}
+			}
+		})
+	})
+}
+
+// A start forgets who was to be told of new organizations, so an add-on that
+// was turned off is told of none; who asks after it is told.
+func TestOnNewOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		told := 0
+		tell := func(*gorm.DB, int64) error { told++; return nil }
+		OnNewOrganization(tell)
+		t.Cleanup(func() { OnNewOrganization(nil) })
+		st.start("on", true, func(t *testing.T, s *site) {
+			for i, want := range []int{0, 1} {
+				id := int64(7 + i)
+				s.AddUser(id, "Ada"+strings.Repeat("a", i))
+				if status, body := s.Call(id, "GET", "/organization", ""); status != http.StatusOK || told != want {
+					t.Errorf("%d: %d %s, told of %d, want %d", id, status, body, told, want)
+				}
+				OnNewOrganization(tell)
 			}
 		})
 	})

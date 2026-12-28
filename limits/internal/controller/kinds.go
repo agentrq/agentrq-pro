@@ -22,7 +22,7 @@ var (
 	// license counts them. One that is away is not among them: it waits to be
 	// started again, or its machine has not been heard from for half an hour.
 	// Neither is refused as it comes back, for it was let start already.
-	Agents = limit.Kind{Key: "agents", Label: "Active agents", Help: "Agents that AgentRQ started on a machine, while they start or run.", Free: "Stop", Else: "remove the machine of one that does not answer", Category: agentsAndMachines, Order: 10}
+	Agents = limit.Kind{Key: limit.Agents, Label: "Active agents", Help: "Agents that AgentRQ started on a machine, while they start or run.", Free: "Stop", Else: "remove the machine of one that does not answer", Category: agentsAndMachines, Order: 10}
 	// Machines are those connected to the account, online or not.
 	Machines = limit.Kind{Key: "machines", Label: "Machines", Help: "Machines connected to an organization, online or not.", Free: "Remove", Category: agentsAndMachines, Order: 20}
 	// DataKept is how many days a finished task is kept that nobody touches.

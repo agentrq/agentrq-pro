@@ -29,6 +29,7 @@ import (
 	_ "github.com/agentrq/agentrq-pro/authz"
 	_ "github.com/agentrq/agentrq-pro/limits"
 	_ "github.com/agentrq/agentrq-pro/projects"
+	_ "github.com/agentrq/agentrq-pro/stripe"
 	_ "github.com/agentrq/agentrq-pro/teams"
 	_ "github.com/agentrq/agentrq-pro/webhook"
 )

@@ -10,7 +10,7 @@ import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
 
 const personal = {
-  id: '00000000018', name: 'Personal', plan: 'free',
+  id: '00000000018', name: 'Personal', plan: 'licensed',
   members: [{ userId: '00000000007', name: 'Ada', email: 'ada@example.com', picture: '', role: 'admin' }],
 }
 const answer = (organization) => ({ ok: true, status: 200, json: async () => ({ organization }) })
@@ -53,8 +53,20 @@ describe('the Organization tab', () => {
     await open()
     expect(asked()).toEqual(['/api/v1/organization'])
     expect(text('organization-name')).toEqual(['Personal'])
-    expect(text('organization-plan')).toEqual(['Free'])
+    expect(text('organization-plan')).toEqual(['Licensed'])
     expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])
+  })
+
+  it.each([['commercial', 'Licensed (Commercial)'], ['noncommercial', 'Licensed (Noncommercial)']])('names the type of the license: %s', async (licenseType, says) => {
+    reply = answer({ ...personal, licenseType })
+    await open()
+    expect(text('organization-plan')).toEqual([says])
+  })
+
+  it('names no plan where another add-on has the plans', async () => {
+    reply = answer({ ...personal, plan: 'unknown' })
+    await open()
+    expect([text('organization-name'), text('organization-plan')]).toEqual([['Personal'], []])
   })
 
   it('names a person with no name by their address, once', async () => {

@@ -220,10 +220,10 @@ Before it answers any request, the server:
    `addon_authn_users`, with the same ids, compares them row by row, and drops
    `users`. This is one transaction: on any difference nothing is moved, the
    server does not start, and the log says why.
-4. Gives everyone an organization of their own, named Personal, on the Free
-   plan, and counts them. If any account would be left without one, the server
-   does not start, and the log says why. **The accounts are moved by then**:
-   see [Going back](#going-back) before you start an older version.
+4. Gives everyone an organization of their own, named Personal, and counts
+   them. If any account would be left without one, the server does not start,
+   and the log says why. **The accounts are moved by then**: see [Going
+   back](#going-back) before you start an older version.
 
 A later start moves nothing. It only makes an organization for an account
 that has none.

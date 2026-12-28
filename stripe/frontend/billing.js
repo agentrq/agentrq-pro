@@ -1,0 +1,200 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// What the Billing tab says of an organization's plan, from the server's answer.
+import { withClock } from '../../agentrq/frontend/src/composables/useTimeFormat'
+import { agentPrice, money, pays, plural, seatPrice } from './money'
+
+const DAY = { year: 'numeric', month: 'long', day: 'numeric' }
+export const day = (at) => new Date(at).toLocaleDateString('en-US', DAY)
+export const time = (at) => new Date(at).toLocaleString('en-US', withClock({ ...DAY, hour: 'numeric', minute: '2-digit' }))
+
+const BY = { month: 'by the month', year: 'by the year' }
+const EACH = { month: 'a month', year: 'a year' }
+export const by = (period) => BY[period]
+export const each = (period) => EACH[period]
+
+/** Whether the plan is one that is paid for, or tried first. */
+export const subscribed = (b) => ['trial', 'active', 'pastDue', 'unpaid'].includes(b.status)
+
+// Cancelled for a day after the next payment, as only Stripe's dashboard can:
+// it is paid until then.
+const paysOn = (b) => !!b.endsAt && !!b.paidUntil && new Date(b.endsAt) > new Date(b.paidUntil)
+
+/** Whether a payment comes when the paid period is over. */
+export const paysNext = (b) => subscribed(b) && !b.unknownPrice && b.status !== 'unpaid' && !!b.paidUntil && (!b.endsAt || paysOn(b))
+
+// As many as a change pays for: everybody there is by now.
+const everybody = (b) => Math.max(b.seats, b.people)
+
+/** Whether it can be changed here now; `notice`, `next` or `changing` says why not. */
+export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil && !b.changing
+
+/** For how many days nothing is paid: one trial for all time. */
+export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
+
+/** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
+export const orderOf = (b, offer, period) => ({ planId: offer.id, period, seats: b.people, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer) })
+
+const planName = (b) => b.plan?.name ?? 'Your'
+
+/** The heading, and the sentence under it. */
+export function headline(b) {
+  if (b.unknownPrice) {
+    return { title: 'A subscription made in Stripe', says: 'It is none of the plans here, and can only be changed in Stripe. Everything works as before.' }
+  }
+  if (subscribed(b)) {
+    const title = `${planName(b)} plan`
+    if (b.endsAt) {
+      const until = `Cancelled. It works until ${day(b.endsAt)}`
+      if (b.status === 'unpaid') return { title, says: 'Cancelled. The open invoice is still to be paid.' }
+      if (b.status === 'pastDue') return { title, says: `${until}. The open invoice is still to be paid.` }
+      if (paysOn(b)) return { title, says: `${until}, and is paid ${by(b.period)} until then.` }
+      return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Manage subscription.` }
+    }
+    if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}.` }
+    return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
+  }
+  // Not closed: no plan is on sale, or no admin has decided on them.
+  const says = b.closed ? '' : 'Everything works without one for now.'
+  switch (b.status) {
+    case 'undecided':
+      return { title: 'No plan needed yet', says: 'Everything works as before.' }
+    case 'free':
+      return {
+        title: `${planName(b)} plan`,
+        says: b.freeEndsAt ? `It ends on ${day(b.freeEndsAt)}. Choose a plan before then to go on working. Your data stays.` : 'You pay nothing for it.',
+      }
+    case 'freeEnded':
+      return { title: 'No plan', says: `Your free plan has ended. ${says || 'Choose a plan to go on working.'} Your data stays, however long you take.` }
+    case 'ended':
+      return { title: 'Cancelled', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}${b.deletesAt ? '' : ' Your data is still here.'}` }
+  }
+  return { title: 'No plan yet', says: says || 'Choose a plan to start working. Nothing runs until then, and nothing is deleted.' }
+}
+
+/** What becomes of the data once the subscription ended; '' where it stays. */
+export const deletion = (b) => (b.deletesAt ? `Your data is deleted on ${time(b.deletesAt)}, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
+
+/** Whether a change is paid for at once. After a credit it may be the tax alone. */
+export const costsNow = (quote) => Boolean(quote.due || quote.dueTaxed)
+
+/** Whether tax comes on top of a price, as words after it: what Stripe says of the next payment, or that it may. */
+export function plusTax(b, payment) {
+  if (payment) return payment.taxed ? ' + tax' : ''
+  return b.addsTax ? ' + tax where it applies' : ''
+}
+
+/** What needs doing about a payment, '' for nothing. */
+export function notice(b) {
+  // What is kept of the payments is of the subscription before.
+  if (b.unknownPrice) return ''
+  if (b.pendingUntil) return `Your change waits for its payment. Pay the open invoice under Manage subscription until ${time(b.pendingUntil)}, or take the change back.`
+  if (b.status === 'pastDue') return 'The last payment did not go through. Everything works while Stripe tries it again. To pay it now, open Manage subscription.'
+  if (b.status === 'unpaid') return 'The last payment did not go through, and Stripe has stopped trying. Open Manage subscription and pay the open invoice to go on working.'
+  return ''
+}
+
+// What a plan allows of a kind of limit: a number, Infinity for all there are,
+// or undefined while nothing is limited.
+const allowed = (plan, kind) => (plan.limits?.[kind] === 'unlimited' ? Infinity : plan.limits?.[kind] && Number(plan.limits[kind]))
+
+/** How long a plan keeps finished tasks, '' while nothing is said of it. */
+export function keptFor(plan) {
+  const days = allowed(plan, 'data')
+  return days && (days === Infinity ? 'with no time limit' : `for ${plural(days, 'day')}`)
+}
+
+// Whether a plan has as many agents as they want. One that says no number has
+// the server's, however many people there are.
+const endless = (plan) => !plan.agentsIncluded && [undefined, Infinity].includes(allowed(plan, 'agents'))
+
+/** What a plan gives, one line each. */
+export function features(plan, period) {
+  const sells = mostExtra(plan, period, 1), kept = keptFor(plan)
+  const most = allowed(plan, 'agents')
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
+  return [agents, sells && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
+}
+
+/** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
+function agentsLine(b, counts, tax) {
+  const included = counts ? (b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')) : undefined
+  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period, tax) : ''
+  if (included === undefined) return extra ? { label: 'Extra agents', value: extra, under: '' } : null
+  const label = 'Active agents'
+  if (included === Infinity) {
+    // Extra ones are paid for all the same.
+    if (b.activeAgents === undefined) return { label, value: 'No limit', under: extra }
+    return { label, value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
+  }
+  const most = (included + b.extraAgents).toLocaleString('en-US')
+  return {
+    label,
+    value: b.activeAgents === undefined ? `Up to ${most}` : `${b.activeAgents.toLocaleString('en-US')} of ${most} active`,
+    under: extra && `${included.toLocaleString('en-US')} included, ${extra}`,
+  }
+}
+
+const paid = (n, one, many, amount, period, tax) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}${tax}`
+
+/** What an organization has and pays: [{ label, value, under }]. payment is the next one, null while it is not known. */
+export function lines(b, payment) {
+  if (!(subscribed(b) || b.status === 'free') || !b.plan || b.unknownPrice) return []
+  const out = [], tax = payment ? plusTax(b, payment) : ''
+  if (paysNext(b)) {
+    out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${pays(payment.amount, payment.taxed)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' })
+  }
+  if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period, tax) })
+  // While it is not paid the server's own limits count, and nothing is deleted.
+  const counts = b.status !== 'unpaid'
+  const agents = agentsLine(b, counts, tax), kept = counts && keptFor(b.plan)
+  if (agents) out.push(agents)
+  if (kept) out.push({ label: 'Finished tasks', value: `Kept ${kept}` })
+  return out
+}
+
+/** The change that is still to come, in a sentence. */
+export function nextSays({ from, plan, period, extraAgents }) {
+  if (!plan) return `From ${day(from)} it changes to something that was set up in Stripe.`
+  return `From ${day(from)} you have ${plan.name}, paid ${by(period)}${extraAgents ? `, with ${plural(extraAgents, 'extra agent')}` : ''}.`
+}
+
+/** What says which change is shown, to take back that one. */
+export const waitingOf = (b) => (b.pendingUntil ? { pendingUntil: b.pendingUntil } : { from: b.next.from, priceId: b.next.priceId, seats: b.next.seats, extraAgents: b.next.extraAgents })
+
+/** The most extra agents with a plan in a period: none where they allow nothing more. */
+export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? room(plan, seats) : 0)
+const room = (plan, seats) => (endless(plan) ? 0 : Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats)
+
+/** The change to another plan or period: the extra agents come along as far as it sells them. */
+export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, everybody(b))) })
+
+/** The most they can have now, at the price that is theirs. Who has more than the plan allows by now keeps them. */
+export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, everybody(b)) : 0, b.extraAgents)
+
+// What extra agents cost with another plan or period: they keep that price, also who buys none yet.
+const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) =>
+  agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
+
+// A change pays for everybody there is by then.
+const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])
+
+// What becomes of the extra agents with another plan or period.
+function agentsSay(b, { planId, period, extraAgents }) {
+  const other = planId !== b.plan?.id
+  if (!b.extraAgents || (!other && period === b.period)) return []
+  if (!extraAgents) return [`Your ${plural(b.extraAgents, 'extra agent')} ${b.extraAgents === 1 ? 'does' : 'do'} not come along: none are sold with it.`]
+  if (extraAgents < b.extraAgents) return [`Of your ${plural(b.extraAgents, 'extra agent')} only ${extraAgents.toLocaleString('en-US')} can come along.`]
+  return other ? [`It comes with your ${plural(extraAgents, 'extra agent')}.`] : []
+}
+
+/** What a quoted change does, one sentence each. */
+export function changeSays(b, change, quote) {
+  const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
+  const agents = [...peopleSay(b, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
+  if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
+  const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
+  return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]
+}

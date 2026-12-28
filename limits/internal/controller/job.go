@@ -13,7 +13,7 @@ import (
 
 // WatchJob records that a server looks at the job name now. Where none has for
 // longer than away, as with the add-on off, the servers down or their clock
-// moved on, the system default for kind counts as set now, and that is what it
+// moved on, every limit of kind counts as set now, and that is what it
 // answers.
 func WatchJob(ctx context.Context, r repository.Repository, name, kind string, now time.Time, away time.Duration) (bool, error) {
 	again := false
@@ -31,7 +31,7 @@ func WatchJob(ctx context.Context, r repository.Repository, name, kind string, n
 			return tx.SaveJobSeen(ctx, name, now)
 		}
 		// A value below 0 is no number, so there is nothing to wait for.
-		again, err = tx.SaveDefaultTime(ctx, kind, 0, now)
+		again, err = tx.SaveLimitTimes(ctx, kind, 0, now)
 		return err
 	})
 	return again && err == nil, err

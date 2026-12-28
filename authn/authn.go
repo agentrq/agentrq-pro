@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -46,6 +47,7 @@ func init() { addon.Register(AddOn) }
 
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
+	OnNewOrganization(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -53,7 +55,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, err
 	}
-	ended, err := licensed(h)
+	licenseType, ended, err := licensed(h)
 	if err != nil {
 		return addon.Parts{}, accountsMove(h).WayBack(err)
 	}
@@ -68,6 +70,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		NextID:          h.NextID,
 		Count:           h.Count,
 		AccountIDResets: h.AccountIDResets,
+		LicenseType:     licenseType,
+		HasPlans:        limit.HasPlans,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -84,7 +88,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.UserID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.PersonID, Request: h.Request}),
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil

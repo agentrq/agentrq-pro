@@ -39,8 +39,11 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 		if there == 0 {
 			return repository.ErrNotFound
 		}
+		if err := tx.CreateOrganization(ctx, row.Organization); err != nil {
+			return err
+		}
 		created = true
-		return tx.CreateOrganization(ctx, row.Organization)
+		return tx.TellNew(ctx, row.Organization.ID)
 	})
 	return created && err == nil, err
 }

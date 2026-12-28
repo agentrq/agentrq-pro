@@ -1,0 +1,412 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// Package repository reads and writes the Stripe add-on's tables, in small
+// steps. What to read and write is the controller's to decide.
+package repository
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+)
+
+type (
+	// Repository reads and writes the plans, their prices, and what the
+	// organizations bought.
+	Repository interface {
+		// Transaction runs steps in one transaction: all that they do through
+		// the Repository they get is done, or, after an error, none of it.
+		Transaction(ctx context.Context, steps func(Repository) error) error
+
+		// CreatePlan stores p, unless its id is taken, and is whether it did.
+		// Another transaction that is adding it is waited for.
+		CreatePlan(ctx context.Context, p model.Plan) (bool, error)
+		// LastPlanID is the highest id a plan has or had; 0 for none.
+		LastPlanID(ctx context.Context) (int16, error)
+		// ListPlans are all of them in their order, also the deleted.
+		ListPlans(ctx context.Context) ([]model.Plan, error)
+		// GetPlan is the plan id; ErrNotFound for none.
+		GetPlan(ctx context.Context, id int16) (model.Plan, error)
+		// HoldPlan keeps other transactions that hold the plan id waiting until
+		// this one ends.
+		HoldPlan(ctx context.Context, id int16) error
+		// SavePlan writes what an admin can change of p, if nobody saved the
+		// plan since p was read, and is whether it did.
+		SavePlan(ctx context.Context, p model.Plan) (bool, error)
+		// ListPlanCounts are how many organizations stand at one of statuses,
+		// by plan. CountOfPlan is how many have the plan id at any, are about
+		// to, or have a checkout for it.
+		ListPlanCounts(ctx context.Context, statuses []model.Status) ([]model.PlanCount, error)
+		CountOfPlan(ctx context.Context, id int16) (int64, error)
+		// CountOfUnknownPrice is how many pay a price that is not known here,
+		// also those that had no plan before.
+		CountOfUnknownPrice(ctx context.Context) (int64, error)
+		// HasSubscriptions is whether there is a row of any organization.
+		HasSubscriptions(ctx context.Context) (bool, error)
+
+		// CreateProducts stores those of rows whose plan and item have none in
+		// their account, and ListProducts are a plan's in account.
+		CreateProducts(ctx context.Context, rows []model.Product) error
+		ListProducts(ctx context.Context, account string, planID int16) ([]model.Product, error)
+		// SavePrice stores p, or when it was offered last if it is there.
+		// ListPricesOfPlan are a plan's in account, those offered last first.
+		SavePrice(ctx context.Context, p model.Price) error
+		ListPricesOfPlan(ctx context.Context, account string, planID int16) ([]model.Price, error)
+		// ListPrices are the stored ones of ids.
+		ListPrices(ctx context.Context, ids []string) ([]model.Price, error)
+
+		// CountOrganizationsWithoutRow is how many organizations have no row, and
+		// ListOrganizationsWithoutRow the ids of the next of them after an id, up to most.
+		CountOrganizationsWithoutRow(ctx context.Context) (int64, error)
+		ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) ([]int64, error)
+		// ListWithoutOrganization are the rows whose organization is gone, by its
+		// id.
+		ListWithoutOrganization(ctx context.Context) ([]model.Subscription, error)
+		// Create stores those of rows whose organization has none, and is how
+		// many. Delete deletes the rows of the organizations ids.
+		Create(ctx context.Context, rows []model.Subscription) (int, error)
+		Delete(ctx context.Context, ids []int64) error
+
+		// GetByOrganization and GetByCustomer are a row; ErrNotFound for none.
+		GetByOrganization(ctx context.Context, id int64) (model.Subscription, error)
+		GetByCustomer(ctx context.Context, customerID string) (model.Subscription, error)
+		// SaveReading writes what was read from Stripe, if nobody saved a
+		// reading since s was read, and is whether it did.
+		SaveReading(ctx context.Context, s model.Subscription) (bool, error)
+		// SaveCustomer writes whom Stripe knows the organization of s as, if
+		// nobody saved the row since s was read, and is whether it did.
+		SaveCustomer(ctx context.Context, s model.Subscription) (bool, error)
+		// IsAdmin is whether a person is an admin of an organization, and
+		// CountPeople how many are in it.
+		IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error)
+		// PersonalOrganization is the organization that what the person makes
+		// belongs to, 0 for none.
+		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
+		CountPeople(ctx context.Context, organizationID int64) (int64, error)
+		// ListAccounts are the accounts whose Personal organization stands at
+		// one of statuses, of those that CountClosed counts.
+		// An unpaid one counts only in the account of Stripe's named.
+		ListAccounts(ctx context.Context, statuses []model.Status, account string) ([]int64, error)
+		// CountClosed is how many organizations stand at one of statuses, without
+		// those that pay a price not known here and those an admin has yet to
+		// decide on. SaveReopened leaves them all to an admin.
+		CountClosed(ctx context.Context, statuses []model.Status) (int64, error)
+		SaveReopened(ctx context.Context, statuses []model.Status, now time.Time) error
+		// CountReopened is how many of them are left at one of statuses.
+		// SaveDecided gives them all
+		// what free says, nil for no more than they have, and is how many.
+		CountReopened(ctx context.Context, statuses []model.Status) (int64, error)
+		SaveDecided(ctx context.Context, statuses []model.Status, free *model.Subscription, now time.Time) (int64, error)
+		// SaveSeen writes in the plan's row that the add-on runs now.
+		// SaveSeenAgain does so if it last ran before a time, and is whether it
+		// did: false where it never ran.
+		SaveSeen(ctx context.Context, plan int16, now time.Time) error
+		SaveSeenAgain(ctx context.Context, plan int16, now, before time.Time) (bool, error)
+		// CountOfOtherAccounts is how many rows have a customer of another
+		// account in Stripe than account.
+		CountOfOtherAccounts(ctx context.Context, account string) (int64, error)
+		// ListDue are the rows with a customer of account whose next reading is not after
+		// now, up to most, those that wait longest first.
+		ListDue(ctx context.Context, account string, now time.Time, most int) ([]model.Subscription, error)
+		// SaveNextSync moves the next reading of s to next, if nobody moved it
+		// since s was read, and is whether it did.
+		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
+		// HoldChange holds the organization's row for a change until a time, and
+		// is whether nobody else holds it at now. EndHold ends that hold.
+		HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error)
+		EndHold(ctx context.Context, organizationID int64, until time.Time) error
+
+		// ListFreeEndings are the dates that the Free plan of organizations
+		// ends at, the first one first, with null for those that keep it.
+		ListFreeEndings(ctx context.Context) ([]model.FreeEnding, error)
+		// ListFreeOf are the organizations on the Free plan that a person is an
+		// admin of.
+		ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrganization, error)
+		// SaveFreeEnd has the Free plan of those that which names end at
+		// endsAt, null for never, and is for how many that is new. It is seen to
+		// at now.
+		SaveFreeEnd(ctx context.Context, which model.FreeWhich, endsAt *time.Time, now time.Time) (int64, error)
+		// ListFreeDue are the rows whose Free plan is to be seen to at now, up
+		// to most, those that wait longest first. ClaimFree moves that of s to
+		// until, if nobody moved it since s was read, and is whether it did.
+		// SaveFreeUntoldDue has those whose date no admin was told of be seen to
+		// at now, where that is due only later than after.
+		SaveFreeUntoldDue(ctx context.Context, now, after time.Time) error
+		// SaveFreeTold writes what was told of a claimed one, also if a reading
+		// was saved meanwhile, unless the claim was overtaken. SaveFreeEnded
+		// writes its end, unless either was, and is whether it did.
+		ListFreeDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error)
+		SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error
+		SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error)
+
+		// CountCanceled is how many organizations have a subscription that
+		// ended, and ListCanceled those of them whose data is deleted first, up
+		// to most.
+		CountCanceled(ctx context.Context) (int64, error)
+		ListCanceled(ctx context.Context, most int) ([]model.CanceledOrganization, error)
+		// ListAdminsOf are the admins of all of these organizations.
+		ListAdminsOf(ctx context.Context, organizations []int64) ([]model.Admin, error)
+		// ListCanceledDue are the rows whose admins are to be told at now that
+		// it ended, or more of it, up to most, and those of another end than
+		// they were told of. ClaimCanceled writes what was told in is, if
+		// nobody saved the row since was was read, and is whether it did.
+		// SaveCanceled does so while the claim stands, which is of one end, also
+		// if a reading was saved meanwhile.
+		ListCanceledDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
+		ClaimCanceled(ctx context.Context, was, is model.Subscription) (bool, error)
+		SaveCanceled(ctx context.Context, is, claim model.Subscription) error
+		// SaveCanceledDue has those that were told one of told last be seen to
+		// at now, where that is due never, or only later than after. So are
+		// those told of the end alone without a date it would have been on, or
+		// with one that nobody is to look at again.
+		SaveCanceledDue(ctx context.Context, told []model.CanceledTold, now, after time.Time) error
+
+		// ListAdmins are the accounts of an organization's admins, and
+		// OrganizationName what it is called.
+		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
+		OrganizationName(ctx context.Context, organizationID int64) (string, error)
+	}
+
+	repository struct {
+		db func(ctx context.Context) *gorm.DB
+	}
+)
+
+// New is a Repository on db, the server's database, in the transaction ctx
+// carries if any.
+func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{db} }
+
+// In is a Repository in tx, a transaction of the server's, and the context it
+// runs in.
+func In(tx *gorm.DB) (context.Context, Repository) {
+	return tx.Statement.Context, New(func(context.Context) *gorm.DB { return tx })
+}
+
+func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// A write of nothing first: SQLite then waits for another's write,
+		// where a transaction begun with a read fails with "database is locked".
+		if err := tx.Model(&model.Subscription{}).Where("organization_id = 0").UpdateColumn("readings", 0).Error; err != nil {
+			return err
+		}
+		_, r := In(tx)
+		return steps(r)
+	})
+}
+
+func (r *repository) CreatePlan(ctx context.Context, p model.Plan) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) LastPlanID(ctx context.Context) (id int16, err error) {
+	err = r.conn(ctx).Model(&model.Plan{}).Select("COALESCE(MAX(id), 0)").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) ListPlans(ctx context.Context) (out []model.Plan, err error) {
+	err = r.conn(ctx).Order("position, id").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
+	var rows []model.Plan
+	err := r.conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Plan{}, err
+	}
+	return rows[0], nil
+}
+
+func (r *repository) HoldPlan(ctx context.Context, id int16) error {
+	// A write that changes nothing, as SQLite has no lock to ask for.
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", id).UpdateColumn("position", gorm.Expr("position")).Error
+}
+
+func (r *repository) SavePlan(ctx context.Context, p model.Plan) (bool, error) {
+	res := r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND revision = ?", p.ID, p.Revision).UpdateColumns(map[string]any{
+		"updated_at": p.UpdatedAt, "name": p.Name, "description": p.Description, "state": p.State, "position": p.Position, "trial_days": p.TrialDays,
+		"agents_included": p.AgentsIncluded, "agents_most": p.AgentsMost,
+		"seat_month": p.SeatMonth, "seat_year": p.SeatYear, "agent_month": p.AgentMonth, "agent_year": p.AgentYear, "revision": p.Revision + 1,
+	})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) ListPlanCounts(ctx context.Context, statuses []model.Status) (out []model.PlanCount, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Select("plan_id, COUNT(1) AS organizations").Where("status IN ?", statuses).Group("plan_id").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) CountOfPlan(ctx context.Context, id int16) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("plan_id = ? OR next_plan_id = ? OR checkout_plan_id = ?", id, id, id).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CountOfUnknownPrice(ctx context.Context) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("unknown_price = ?", true).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) HasSubscriptions(ctx context.Context) (bool, error) {
+	var ids []int64
+	err := r.conn(ctx).Model(&model.Subscription{}).Select("organization_id").Limit(1).Find(&ids).Error
+	return len(ids) > 0, err
+}
+
+func (r *repository) CreateProducts(ctx context.Context, rows []model.Product) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+}
+
+func (r *repository) ListProducts(ctx context.Context, account string, planID int16) (out []model.Product, err error) {
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("item").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) SavePrice(ctx context.Context, p model.Price) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"offered_at"})}).Create(&p).Error
+}
+
+func (r *repository) ListPricesOfPlan(ctx context.Context, account string, planID int16) (out []model.Price, err error) {
+	err = r.conn(ctx).Where("stripe_account = ? AND plan_id = ?", account, planID).Order("offered_at DESC, id").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) ListPrices(ctx context.Context, ids []string) (out []model.Price, err error) {
+	err = r.conn(ctx).Where("id IN ?", ids).Find(&out).Error
+	return out, err
+}
+
+func withoutRow(db *gorm.DB) *gorm.DB {
+	return db.Table("(?) AS o", authn.Organizations(db)).
+		Where("NOT EXISTS (?)", db.Model(&model.Subscription{}).Select("1").Where("addon_stripe_subscriptions.organization_id = o.id"))
+}
+
+func (r *repository) CountOrganizationsWithoutRow(ctx context.Context) (n int64, err error) {
+	err = withoutRow(r.conn(ctx)).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListOrganizationsWithoutRow(ctx context.Context, after int64, most int) (ids []int64, err error) {
+	err = withoutRow(r.conn(ctx)).Where("o.id > ?", after).Order("o.id").Limit(most).Pluck("o.id", &ids).Error
+	return ids, err
+}
+
+func (r *repository) ListWithoutOrganization(ctx context.Context) (out []model.Subscription, err error) {
+	db := r.conn(ctx)
+	err = db.Where("NOT EXISTS (?)",
+		db.Table("(?) AS o", authn.Organizations(db)).Select("1").Where("o.id = addon_stripe_subscriptions.organization_id")).
+		Order("organization_id").Find(&out).Error
+	return out, err
+}
+
+func (r *repository) Create(ctx context.Context, rows []model.Subscription) (int, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+	return int(res.RowsAffected), res.Error
+}
+
+func (r *repository) Delete(ctx context.Context, ids []int64) error {
+	return r.conn(ctx).Where("organization_id IN ?", ids).Delete(&model.Subscription{}).Error
+}
+
+func (r *repository) one(ctx context.Context, where string, value any) (model.Subscription, error) {
+	var rows []model.Subscription
+	err := r.conn(ctx).Where(where, value).Limit(1).Find(&rows).Error
+	if err == nil && len(rows) == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return model.Subscription{}, err
+	}
+	return rows[0], nil
+}
+
+func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	return r.one(ctx, "organization_id = ?", id)
+}
+
+func (r *repository) GetByCustomer(ctx context.Context, customerID string) (model.Subscription, error) {
+	return r.one(ctx, "customer_id = ?", customerID)
+}
+
+func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "subscription_id": s.SubscriptionID, "plan_id": s.PlanID, "plan_since": s.PlanSince, "price_id": s.PriceID, "agent_price_id": s.AgentPriceID, "unknown_price": s.UnknownPrice,
+			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
+			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
+			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
+		UpdateColumns(map[string]any{
+			"updated_at": s.UpdatedAt, "stripe_account": s.StripeAccount, "customer_id": s.CustomerID, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
+	var n int64
+	err := authn.Admins(r.conn(ctx)).Where("organization_id = ? AND user_id = ?", organizationID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListAccounts(ctx context.Context, statuses []model.Status, account string) (ids []int64, err error) {
+	at := closed(r.conn(ctx), statuses).Where("status <> ? OR stripe_account = ?", model.StatusUnpaid, account).Select("organization_id")
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id IN (?)", at).Order("m.user_id").Pluck("m.user_id", &ids).Error
+	return ids, err
+}
+
+func (r *repository) CountOfOtherAccounts(ctx context.Context, account string) (n int64, err error) {
+	err = r.conn(ctx).Model(&model.Subscription{}).Where("customer_id IS NOT NULL AND stripe_account <> ?", account).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) ListDue(ctx context.Context, account string, now time.Time, most int) (out []model.Subscription, err error) {
+	err = r.conn(ctx).Where("next_sync_at <= ? AND customer_id IS NOT NULL AND stripe_account = ?", now.Unix(), account).
+		Order("next_sync_at, organization_id").Limit(most).Find(&out).Error
+	return out, err
+}
+
+func (r *repository) HoldChange(ctx context.Context, organizationID int64, now, until time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until <= ?", organizationID, now.Unix()).
+		UpdateColumn("changing_until", until.Unix())
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) EndHold(ctx context.Context, organizationID int64, until time.Time) error {
+	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND changing_until = ?", organizationID, until.Unix()).
+		UpdateColumn("changing_until", 0).Error
+}
+
+func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND next_sync_at = ?", s.OrganizationID, s.NextSyncAt).
+		UpdateColumn("next_sync_at", next.Unix())
+	return res.RowsAffected == 1, res.Error
+}

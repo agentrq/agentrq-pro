@@ -136,14 +136,19 @@ func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 		return fmt.Errorf("limit: %s: %w", k.Key, err)
 	}
 	if over > 0 {
-		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over)}
+		plan, err := PlanOf(tx, account)
+		if err != nil {
+			return fmt.Errorf("limit: %s: %w", k.Key, err)
+		}
+		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over, plan.ID != 0)}
 	}
 	return nil
 }
 
 // refusal is what the person is told: over is how many have to go before one
-// more fits, which is more than one after a limit was lowered, say.
-func refusal(k Kind, places, over int64) string {
+// more fits, which is more than one after a limit was lowered, say. Who has a
+// plan can get another.
+func refusal(k Kind, places, over int64, hasPlan bool) string {
 	msg := fmt.Sprintf("Your organization has reached its limit of %s (%d). ", strings.ToLower(k.Label), places)
 	if k.Note != "" {
 		msg += k.Note + " "
@@ -155,6 +160,9 @@ func refusal(k Kind, places, over int64) string {
 	msg += k.Free + " " + many + " first, "
 	if k.Else != "" && places > 0 {
 		msg += k.Else + ", "
+	}
+	if hasPlan {
+		return msg + "or get more under Settings, Billing."
 	}
 	return msg + "or ask the admin of this server for more."
 }

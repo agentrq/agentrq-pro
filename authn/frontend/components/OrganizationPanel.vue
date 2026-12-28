@@ -21,9 +21,10 @@
           <label for="organization-name" :class="LABEL">Organization</label>
           <input id="organization-name" data-test="organization-name" :value="organization.name" :title="organization.name" type="text" readonly :class="READONLY_FIELD" />
         </div>
-        <div class="space-y-2 min-w-0">
+        <!-- With an add-on that has the plans, its own tab says it. -->
+        <div v-if="organization.plan !== 'unknown'" class="space-y-2 min-w-0">
           <label for="organization-plan" :class="LABEL">Plan</label>
-          <input id="organization-plan" data-test="organization-plan" :value="named(organization.plan)" type="text" readonly :class="READONLY_FIELD" />
+          <input id="organization-plan" data-test="organization-plan" :value="plan" type="text" readonly :class="READONLY_FIELD" />
         </div>
       </div>
 
@@ -46,7 +47,7 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { fetchUser } from '../../../agentrq/frontend/src/api'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
@@ -57,8 +58,12 @@ import { fetchOrganization } from '../api'
 const organization = ref(null)
 const loading = ref(true)
 
-// A plan or a role as a person reads it: free is Free, admin is Admin.
+// A plan or a role as a person reads it: licensed is Licensed, admin is Admin.
 const named = (word) => word.charAt(0).toUpperCase() + word.slice(1)
+const plan = computed(() => {
+  const { plan: name, licenseType } = organization.value
+  return licenseType ? `${named(name)} (${named(licenseType)})` : named(name)
+})
 
 // Tried again while the server is away; Try again is for an answer.
 const { read, waiting } = useServerWait()
