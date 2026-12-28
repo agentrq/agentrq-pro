@@ -139,12 +139,15 @@ describe('not signed in', () => {
     expect(assign).toHaveBeenCalledWith('/api/v1/auth/oauth2/ac%20me/login?invitation=yes')
   })
 
-  it('goes to each provider’s own sign-in', async () => {
-    await open()
+  it('goes to each provider’s own sign-in, with a yes for every press', async () => {
+    // The server binds a yes to the sign-in started next, so one does not do
+    // for two tries.
+    const state = await open()
     await press('Continue with Google')
     expect(assign).toHaveBeenLastCalledWith('/api/v1/auth/google/login?invitation=yes')
     await press('Continue with GitHub')
     expect(assign).toHaveBeenLastCalledWith('/api/v1/auth/github/login?invitation=yes')
+    expect(state.calls.filter((c) => c.startsWith('POST /auth/invitation/yes'))).toHaveLength(2)
   })
 
   it('stays, and says why, when the yes is refused', async () => {
