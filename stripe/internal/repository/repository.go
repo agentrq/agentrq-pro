@@ -87,6 +87,18 @@ type (
 		// those of organizations of which nothing else is left.
 		CreateConsent(ctx context.Context, c model.Consent) error
 		DeleteConsents(ctx context.Context) error
+
+		// ListNoticesDue are the subscriptions that d asks for, but for those
+		// whose notice was sent or is claimed.
+		ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error)
+		// ClaimNotice has one server see to n until its ClaimedUntil, and is
+		// whether it is this one. SaveNoticeSent stores that it was sent, and
+		// DeleteNotices deletes those of organizations without a row.
+		ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error)
+		SaveNoticeSent(ctx context.Context, n model.Notice) error
+		// DeleteNoticesOf forgets those of a kind to one organization.
+		DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error
+		DeleteNotices(ctx context.Context) error
 		// CreateTrial stores that a person had their trial, unless that is
 		// there, and HasTrial is whether it is. ForgetPerson deletes it, and the
 		// person from a checkout they made; a reading that began before is not
@@ -193,6 +205,9 @@ type (
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
 		OrganizationName(ctx context.Context, organizationID int64) (string, error)
+		// AccountOf is the account that people work on in an organization; 0 for
+		// none.
+		AccountOf(ctx context.Context, organizationID int64) (int64, error)
 	}
 
 	repository struct {
@@ -429,6 +444,11 @@ func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bo
 
 func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
+	return id, err
+}
+
+func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id int64, err error) {
+	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id = ?", organizationID).Select("m.user_id").Scan(&id).Error
 	return id, err
 }
 

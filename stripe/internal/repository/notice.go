@@ -1,0 +1,60 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+)
+
+// unsent are the subscriptions whose notice nobody sent and nobody sees to now:
+// of the kind and the time that the condition before it has.
+const (
+	paidUnsent  = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.paid_until AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	endedUnsent = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.ends_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+)
+
+func (r *repository) ListNoticesDue(ctx context.Context, d model.NoticesDue) (out []model.Subscription, err error) {
+	db := r.conn(ctx).Where("stripe_account = ? AND unknown_price = ?", d.StripeAccount, false).Order("organization_id").Limit(d.Most)
+	now, until := d.Now.UTC(), d.Until.UTC()
+	if d.Kind == model.NoticeCanceled {
+		db = db.Where("status IN ? AND ends_at > ?", []model.Status{model.StatusTrial, model.StatusActive, model.StatusPastDue}, now).Where(endedUnsent, d.Kind, now.Unix())
+	} else {
+		db = db.Where("paid_until > ? AND paid_until <= ? AND (ends_at IS NULL OR ends_at > paid_until)", now, until).Where(paidUnsent, d.Kind, now.Unix())
+	}
+	switch d.Kind {
+	case model.NoticeTrialEnds:
+		db = db.Where("status = ?", model.StatusTrial)
+	case model.NoticeRenews:
+		db = db.Where("status = ? AND price_id IN (?)", model.StatusActive, r.conn(ctx).Model(&model.Price{}).Select("id").Where("period = ?", model.PeriodYear))
+	}
+	err = db.Find(&out).Error
+	return out, err
+}
+
+func (r *repository) ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "organization_id"}, {Name: "kind"}, {Name: "about"}},
+		DoUpdates: clause.AssignmentColumns([]string{"claimed_until"}),
+		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "addon_stripe_notices.sent_at IS NULL AND addon_stripe_notices.claimed_until <= ?", Vars: []any{now.Unix()}}}},
+	}).Create(&n)
+	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) SaveNoticeSent(ctx context.Context, n model.Notice) error {
+	return r.conn(ctx).Model(&model.Notice{}).Where("organization_id = ? AND kind = ? AND about = ?", n.OrganizationID, n.Kind, n.About).UpdateColumn("sent_at", n.SentAt).Error
+}
+
+func (r *repository) DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error {
+	return r.conn(ctx).Where("organization_id = ? AND kind = ?", organizationID, kind).Delete(&model.Notice{}).Error
+}
+
+func (r *repository) DeleteNotices(ctx context.Context) error {
+	return r.conn(ctx).Where("organization_id NOT IN (?)", r.conn(ctx).Model(&model.Subscription{}).Select("organization_id")).Delete(&model.Notice{}).Error
+}
