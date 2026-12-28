@@ -93,13 +93,19 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           BRANCH: ${{ steps.release.outputs.branch }}
         run: |
-          # Checks appear a little after the pull request.
-          for i in $(seq 1 20); do
-            [ "$(gh pr view "$BRANCH" --json statusCheckRollup --jq '.statusCheckRollup | length' 2>/dev/null || echo 0)" -gt 0 ] && break
-            sleep 15
+          # Dependent jobs may not be listed yet. Wait for the final gate
+          # on the commit we pushed, then check the rest of the pull request.
+          sha=$(git rev-parse HEAD)
+          while :; do
+            gate=$(gh pr view "$BRANCH" --json headRefOid,statusCheckRollup --jq '
+              .headRefOid as $head | .statusCheckRollup[]
+              | select(.name == "Test and build" and .status == "COMPLETED")
+              | "\($head) \(.conclusion)"')
+            [ -n "$gate" ] && break
+            sleep 30
           done
-          if gh pr checks "$BRANCH" --watch --interval 30; then
-            gh pr merge "$BRANCH" --squash --delete-branch
+          if [ "$gate" = "$sha SUCCESS" ] && gh pr checks "$BRANCH" --watch --interval 30; then
+            gh pr merge "$BRANCH" --squash --delete-branch --match-head-commit "$sha"
             echo "Merged agentrq $TAG." >> "$GITHUB_STEP_SUMMARY"
           else
             gh pr comment "$BRANCH" --body "A check failed on agentrq $TAG, so this was not merged and nothing was released. Fix the add-ons on this branch, then merge it."
