@@ -212,6 +212,7 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID), Status: stripe.String("all")}
 	params.Limit = stripe.Int64(page)
 	params.AddExpand("data.schedule")
+	params.AddExpand("data.latest_invoice")
 	var out []Subscription
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if is(err, stripe.ErrorCodeResourceMissing) {
@@ -269,6 +270,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 	if sub.CancelAtPeriodEnd && out.EndsAt.IsZero() {
 		out.EndsAt = out.PaidUntil
 	}
+	// While a change waits for its payment, that is told of it. An invoice that
+	// Stripe emails is open until somebody pays it.
+	out.OnItsWay = sub.Status == stripe.SubscriptionStatusActive && sub.CollectionMethod == stripe.SubscriptionCollectionMethodChargeAutomatically && sub.PendingUpdate == nil && sub.LatestInvoice != nil && sub.LatestInvoice.Status == stripe.InvoiceStatusOpen
 	if sub.PendingUpdate != nil && sub.LatestInvoice != nil {
 		out.PendingUntil, out.InvoiceID = unix(sub.PendingUpdate.ExpiresAt), sub.LatestInvoice.ID
 	}

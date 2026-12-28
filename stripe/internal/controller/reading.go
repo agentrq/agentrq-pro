@@ -6,6 +6,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -103,7 +104,7 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	if has.PlanID != s.PlanID || runs(b.Status) != runs(s.Status) {
 		s.PlanSince = at
 	}
-	if at := renewedAt(s, b, prices[has.PriceID].Period); !at.IsZero() || b.ID != s.SubscriptionID {
+	if at := renewedAt(s, b, prices[s.PriceID].Period, prices[has.PriceID].Period); !at.IsZero() || b.ID != s.SubscriptionID {
 		s.RenewedAt = at
 	}
 	s.SubscriptionID, s.Status, s.BeganAt, s.EndedAt = b.ID, b.Status, b.BeganAt, b.EndedAt
@@ -121,18 +122,32 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 // renewedAt is when b was paid for, if that was the first payment after its trial
 // or one for another year, s being what was known before; zero for nothing new. A
 // change to the year begins one too, but renews nothing: a renewal begins when the
-// last period ended. It counts before it is paid too: by then s has the new
+// last period ended, or whole years later if nobody read it since and it was paid
+// by the year already. It counts before it is paid too: by then s has the new
 // period. The end of a trial counts however long ago nobody read it, and so does
 // that of a second one; Stripe's times of the same are a second apart.
-func renewedAt(s entity.Subscription, b entity.Bought, period entity.Period) time.Time {
+func renewedAt(s entity.Subscription, b entity.Bought, was, is entity.Period) time.Time {
+	if b.Status == entity.StatusTrial {
+		return time.Time{}
+	}
 	same := b.ID == s.SubscriptionID
-	if period == entity.PeriodYear && same && b.PaidFrom.Sub(s.PaidUntil).Abs() <= time.Minute {
+	if is == entity.PeriodYear && same && (b.PaidFrom.Sub(s.PaidUntil).Abs() <= time.Minute || was == entity.PeriodYear && yearsLater(s.PaidUntil, b.PaidFrom)) {
 		return b.PaidFrom
 	}
-	if b.Status != entity.StatusTrial && (!same || b.TrialEnded.After(s.RenewedAt.Add(time.Minute))) {
+	if !same || b.TrialEnded.After(s.RenewedAt.Add(time.Minute)) {
 		return b.TrialEnded
 	}
 	return time.Time{}
+}
+
+// leap is how far apart two renewals can be from whole years: what began on
+// February 29 is renewed on the 28th.
+const leap = 25 * time.Hour
+
+// yearsLater is whether at is one or more whole years after from.
+func yearsLater(from, at time.Time) bool {
+	years := int(math.Round(at.Sub(from).Hours() / (365.2425 * 24)))
+	return years > 0 && at.Sub(from.AddDate(years, 0, 0)).Abs() <= leap
 }
 
 // whatFor is what is paid for with items, and false unless it is people, with

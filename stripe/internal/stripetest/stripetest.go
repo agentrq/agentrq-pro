@@ -71,14 +71,19 @@ type (
 		// PaidUntil is when the next payment is due, PaidFrom when that period
 		// began, CancelAt when it ends, and AtPeriodEnd whether it ends then.
 		PaidFrom, PaidUntil, CancelAt int64
-		// PaysUntil is until when the next payment is for.
-		PaysUntil int64
+		// PaysUntil is until when the next payment is for, and ByHand until
+		// when an item is that somebody added to it by hand; 0 for none.
+		PaysUntil, ByHand int64
 		// TrialEnd is when its trial ended, Country of whoever pays, Lives that
 		// of the customer alone and Card that of their card, which is the
 		// customer's with ByCustomer. Paid are their invoices, the newest
 		// first, and Managed is whether Stripe is the seller.
 		TrialEnd             int64
 		Country, Lives, Card string
+		// OnItsWay is whether its newest invoice is not paid yet.
+		OnItsWay bool
+		// ByInvoice is whether Stripe emails its invoices to be paid by hand.
+		ByInvoice bool
 		// Pays is the currency that Stripe turns its payments into; "" for none.
 		Pays                string
 		ByCustomer, Managed bool
@@ -870,8 +875,12 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	} else if form.Get("preview_mode") == "" && sub.Next != nil {
 		due = s.costs(*sub.Next)
 	}
-	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}],"lines":{"object":"list","data":[{"object":"line_item","period":{"start":%d,"end":%d}}]}}`,
-		s.currency, due, max(due-s.credit, 0), s.tax, sub.PaidUntil, sub.PaysUntil)
+	lines := fmt.Sprintf(`{"object":"line_item","parent":{"type":"subscription_item_details"},"period":{"start":%d,"end":%d}}`, sub.PaidUntil, sub.PaysUntil)
+	if sub.ByHand > 0 {
+		lines += fmt.Sprintf(`,{"object":"line_item","parent":{"type":"invoice_item_details"},"period":{"start":%d,"end":%d}}`, sub.PaidUntil, sub.ByHand)
+	}
+	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","currency":%q,"total":%d,"amount_due":%d,"total_taxes":[{"amount":%d,"tax_behavior":"exclusive"},{"amount":1,"tax_behavior":"inclusive"}],"lines":{"object":"list","data":[%s]}}`,
+		s.currency, due, max(due-s.credit, 0), s.tax, lines)
 }
 
 func (s *Stripe) due(was, is Subscription) int64 {
@@ -1002,10 +1011,12 @@ func (s Subscription) json() map[string]any {
 	}
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
 	out["default_payment_method"] = json.RawMessage(Payer)
+	out["collection_method"] = map[bool]string{true: "send_invoice", false: "charge_automatically"}[s.ByInvoice]
 	out["managed_payments"] = map[string]any{"enabled": s.Managed}
 	if out["currency"] = "usd"; s.Pays != "" {
 		out["presentment_details"] = map[string]any{"presentment_currency": s.Pays}
 	}
+	out["latest_invoice"] = map[string]any{"object": "invoice", "id": "in_of_" + s.ID, "status": map[bool]string{true: "open", false: "paid"}[s.OnItsWay]}
 	if s.Status == "incomplete" {
 		out["latest_invoice"] = "in_of_" + s.ID
 	}

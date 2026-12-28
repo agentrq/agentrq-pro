@@ -49,7 +49,11 @@ func (c *controller) Canceled(ctx context.Context) (entity.CanceledPlan, error) 
 			out.Organizations[i].WouldDeleteAt, out.Organizations[i].ConfirmedAt = time.Time{}, time.Time{}
 		}
 	}
-	return out, c.nameAdmins(ctx, out.Organizations)
+	called := map[int64]*string{}
+	for i, o := range out.Organizations {
+		called[o.ID] = &out.Organizations[i].Name
+	}
+	return out, errors.Join(c.call(ctx, called), c.nameAdmins(ctx, out.Organizations))
 }
 
 func (c *controller) CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error) {

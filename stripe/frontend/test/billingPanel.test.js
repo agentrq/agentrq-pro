@@ -532,6 +532,14 @@ describe('the Billing tab', () => {
       expect(document.getElementById('billing-extra').value).toBe('7')
     })
 
+    it('says that they pay in another currency', async () => {
+      server['GET /payment'] = { amount: 2500, taxed: true, currency: 'GBP' }
+      await open(active)
+      await type('7')
+      await save()
+      expect(text('billing-change')[0]).toContain('You pay in GBP, each time at the exchange rate of that day.')
+    })
+
     it('is to more seats, or to fewer, but never to fewer than people', async () => {
       await open({ ...active, seats: 5, people: 3 })
       expect(text('billing-line')[1]).toBe('Seats3 of 5 seats taken5 seats for $100 a month + tax')
@@ -985,6 +993,23 @@ describe('the Billing tab', () => {
       server['POST /refresh'] = says(424)
       await open()
       expect(text('billing-portal')).toEqual(['Manage subscription'])
+    })
+
+    it('says of a payment that takes days that it is on its way, until it is there', async () => {
+      const says = 'Your payment is on its way, which can take a few days. Everything works meanwhile, and you get the receipt by email when it has arrived.'
+      at_('/settings?checkout=done')
+      server['POST /refresh'] = active
+      server['GET /payment'] = { amount: 0, taxed: false, onItsWay: true }
+      await open()
+      expect(text('billing-news')).toEqual([`Thank you. ${says}Open your workspaces`])
+      expect(one('billing-on-its-way')).toBeUndefined()
+      app.unmount()
+      await open(active)
+      expect(text('billing-on-its-way')).toEqual([says])
+      app.unmount()
+      server['GET /payment'] = { amount: 2000, taxed: false }
+      await open(active)
+      expect(one('billing-on-its-way')).toBeUndefined()
     })
 
     it('does not wait for ever, nor for somebody who left', async () => {

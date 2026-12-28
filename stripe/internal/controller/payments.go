@@ -100,7 +100,7 @@ func (c *controller) seeToPayments(ctx context.Context) error {
 			if err != nil || !mine {
 				return err
 			}
-			err = c.tellOfPayment(ctx, n, claim, r)
+			err = c.tellOfPayment(ctx, n, s, claim, r)
 			if r.away > 1 {
 				return err // the others wait too
 			}
@@ -116,9 +116,9 @@ func (c *controller) seeToPayments(ctx context.Context) error {
 	return nil
 }
 
-// tellOfPayment sends n, which this server claimed, unless Stripe says that it
-// is not so any more.
-func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.Notice, r *round) error {
+// tellOfPayment sends n, which this server claimed for was, unless Stripe says
+// that it is not so any more.
+func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Subscription, claim model.Notice, r *round) error {
 	if r.silent() {
 		return errSilent
 	}
@@ -164,7 +164,7 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		if l.Changes = l.Waits && !s.Next.From.After(s.PaidUntil); l.Changes {
 			price = s.Next.PriceID
 		}
-		rows, err := c.Repository.ListPrices(ctx, []string{s.PriceID, price})
+		rows, err := c.Repository.ListPrices(ctx, []string{s.PriceID, price, was.PriceID, was.Next.PriceID})
 		if err != nil {
 			return err
 		}
@@ -172,6 +172,9 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		l.Amount, l.Period = mapper.AmountToEntity(amount), prices[price].Period
 		if n.kind == entity.NoticeRenews && l.Period != entity.PeriodYear && prices[s.PriceID].Period != entity.PeriodYear {
 			return nil // a change to the year was planned, and is not any more
+		}
+		if n.kind == entity.NoticeReminds && yearNext(was, prices) != yearNext(s, prices) && s.PaidUntil.Sub(c.Now()) > later {
+			return nil // It was changed in Stripe: the other email about a year goes first, if there is time.
 		}
 		if !s.EndsAt.IsZero() && !s.EndsAt.After(l.Amount.Until) {
 			l.Last = s.EndsAt
@@ -217,6 +220,41 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	now := c.Now()
 	claim.SentAt = &now
 	return c.saveNotice(ctx, claim)
+}
+
+// yearNext is whether the next payment of s is for a year or ends one, as the
+// repository asks it of what is stored.
+func yearNext(s entity.Subscription, prices map[string]entity.Price) bool {
+	return prices[s.PriceID].Period == entity.PeriodYear || s.Next.From.Equal(s.PaidUntil) && prices[s.Next.PriceID].Period == entity.PeriodYear
+}
+
+// warnOfUntold names in the log what an organization paid before the newest
+// payment and may never have been told that it can take back, as only the newest
+// is told of: email or the server was off until then.
+func (c *controller) warnOfUntold(ctx context.Context, was, is entity.Subscription, period entity.Period) {
+	// Of a subscription before this one nobody is told any more.
+	same := is.SubscriptionID == was.SubscriptionID
+	if same && !is.RenewedAt.After(was.RenewedAt) || was.BeganAt.Before(contractsFrom) {
+		return
+	}
+	paid := []time.Time{was.RenewedAt}
+	if same && period == entity.PeriodYear {
+		// Those that nobody read of at all.
+		for at := was.PaidUntil; !at.IsZero() && at.Before(is.RenewedAt.Add(-leap)); at = at.AddDate(1, 0, 0) {
+			paid = append(paid, at)
+		}
+	}
+	for _, at := range paid {
+		if at.Before(c.Now().AddDate(-1, 0, -coolingOff)) {
+			continue // Nobody can take it back any more, or there was none.
+		}
+		over, err := c.Repository.IsNoticeOver(ctx, is.OrganizationID, mapper.NoticeKindToModel(entity.NoticeCoolingOff), at)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("organization_id", is.OrganizationID).Msg("[stripe] whether an organization was told of an earlier payment could not be looked up")
+		} else if !over {
+			zlog.Warn().Int64("organization_id", is.OrganizationID).Time("paid", at).Msg("[stripe] an organization was never told whether it can take back this payment, and no email will say so: if it paid from the United Kingdom, write to its admins yourself, their 14 days begin when they are told")
+		}
+	}
 }
 
 // skipped keeps that nobody is to be told of claim, now or later.

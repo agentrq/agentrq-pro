@@ -98,7 +98,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 		if got := w.reminded(t, paid.Add(-tc.ahead)); !slices.Equal(got, want) {
 			t.Fatalf("%s: %q, want %q", name, got, want)
 		}
-		for _, says := range append(tc.says, date(paid), `"Personal"`, "cancel before then", "https://app.example/settings?tab=addon-stripe-billing&account=00000000007\n", "Manage subscription") {
+		for _, says := range append(tc.says, date(paid), `"Person 7’s organization"`, "cancel before then", "https://app.example/settings?tab=addon-stripe-billing&account=00000000007\n", "Manage subscription") {
 			if !strings.Contains(w.bodies[0], says) {
 				t.Errorf("%s does not say %q: %s", name, says, w.bodies[0])
 			}
@@ -309,16 +309,18 @@ func TestAPaymentIsToldLater(t *testing.T) {
 	}
 	w.repo.fails = ""
 	claim := model.Notice{OrganizationID: 1, Kind: model.NoticeTrialEnds, About: paid}
-	if err := w.tellOfPayment(ctx, notices[1], claim, &round{hung: 2}); !errors.Is(err, errSilent) || w.mails != nil {
+	if err := w.tellOfPayment(ctx, notices[1], entity.Subscription{}, claim, &round{hung: 2}); !errors.Is(err, errSilent) || w.mails != nil {
 		t.Errorf("while the mail server hangs: %v", err)
 	}
-	w.repo.fails = "AccountOf"
-	if err := w.tellOfPayment(ctx, notices[1], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
-		t.Errorf("without the account for the link: %v", err)
+	for _, fails := range []string{"AccountOf", "ListAccountsOf"} {
+		w.repo.fails = fails
+		if err := w.tellOfPayment(ctx, notices[1], entity.Subscription{}, claim, &round{}); !errors.Is(err, down) || w.mails != nil {
+			t.Errorf("without the account for the link and the name: %v", err)
+		}
 	}
 	w.repo.fails, w.repo.spares = "ListPrices", new(int)
 	*w.repo.spares = 1 // the reading
-	if err := w.tellOfPayment(ctx, notices[1], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
+	if err := w.tellOfPayment(ctx, notices[1], entity.Subscription{}, claim, &round{}); !errors.Is(err, down) || w.mails != nil {
 		t.Errorf("without its price: %v", err)
 	}
 	w.repo.fails, w.repo.spares = "", nil
