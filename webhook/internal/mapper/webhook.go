@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	view "github.com/agentrq/agentrq-pro/webhook/internal/view"
@@ -71,14 +74,39 @@ func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {
 	return &entity.WebhookRequest{URL: v.URL, Description: v.Description, Events: v.Events, Enabled: v.Enabled}
 }
 
+// ASCIIHost is name as a request looks it up: "bücher。test" is
+// "xn--bcher-kva.test". One that cannot be looked up is answered as it is.
+func ASCIIHost(name string) string {
+	if !isASCII(name) {
+		if a, err := idna.Lookup.ToASCII(name); err == nil {
+			return a
+		}
+	}
+	return name
+}
+
+func isASCII(s string) bool { return len(s) == utf8.RuneCountInString(s) }
+
 // ShortHost is the last two parts of a host's name: a receiver may have put a
 // token before them. An IP address is whole.
 func ShortHost(name string) string {
-	parts := strings.Split(name, ".")
-	if len(parts) < 3 || net.ParseIP(name) != nil {
+	// The parts are those of the name looked up: "。" splits them too.
+	ascii := ASCIIHost(name)
+	if !isASCII(ascii) {
+		return "…"
+	}
+	parts := strings.Split(ascii, ".")
+	if len(parts) < 3 || net.ParseIP(ascii) != nil {
 		return name
 	}
-	return "…." + strings.Join(parts[len(parts)-2:], ".")
+	end := strings.Join(parts[len(parts)-2:], ".")
+	if ascii != name {
+		// A name that was converted is shown in its own letters.
+		if u, err := idna.ToUnicode(end); err == nil && !isASCII(name) {
+			end = u
+		}
+	}
+	return "…." + end
 }
 
 // shortURL is raw with no more than the end of its host: what is before and

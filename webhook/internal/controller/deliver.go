@@ -508,9 +508,13 @@ func (c *controller) send(ctx context.Context, w entity.StoredWebhook, m message
 	req.Header.Set(headerSignature, sig)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		// It names the host, such as when that is not found, and an agent is told it.
-		name := req.URL.Hostname()
-		return result{err: truncate(strings.ReplaceAll(describe(err, timeout), name, mapper.ShortHost(name)), maxErrorKept)}
+		// It names the host, such as when that is not found, and an agent is
+		// told it: as typed, or as it was looked up.
+		name, said := req.URL.Hostname(), describe(err, timeout)
+		for _, n := range []string{name, mapper.ASCIIHost(name)} {
+			said = strings.ReplaceAll(said, n, mapper.ShortHost(name))
+		}
+		return result{err: truncate(said, maxErrorKept)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyKept))

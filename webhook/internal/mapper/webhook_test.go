@@ -132,6 +132,10 @@ func TestAShortenedURLHoldsNoToken(t *testing.T) {
 		"http://[fd00::5]:8443/s3cret":                              "http://[fd00::5]:8443/…",
 		"https://u:s3cret@hooks.example.com/s3cret#s3cret":          "https://….example.com/…",
 		"https://hooks.example.com:s3cret/":                         "…",
+		"https://s3cret。hooks。example．com/s3cret":                   "https://….example.com/…",
+		"https://s3cret.hooks.ｅxample.com/s3cret":                   "https://….example.com/…",
+		"https://s3cret.bücher.example/s3cret":                      "https://….bücher.example/…",
+		"https://s3cret.ex\u2488mple.com/s3cret":                    "https://…/…",
 	} {
 		w := entity.Webhook{ID: 3, WorkspaceID: 2, URL: url}
 		for _, got := range []string{string(FromWebhookEntityToHTTPResponse(w, true)), string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{w}, true)),
