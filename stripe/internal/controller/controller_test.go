@@ -397,6 +397,13 @@ func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, 
 	return b.Repository.CountPeople(ctx, organizationID)
 }
 
+func (b *broken) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("CountTaken"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountTaken(ctx, organizationID)
+}
+
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
 	if err := b.fail("CountOfOtherAccounts"); err != nil {
 		return 0, err
@@ -463,6 +470,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
+		Inviting:   true,
 		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true, Terms: accepted,
 		Every: time.Hour, Grace: 5 * time.Second,
 		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {

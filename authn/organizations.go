@@ -24,6 +24,13 @@ var built atomic.Bool
 // setting alone does not say it.
 func Built() bool { return built.Load() }
 
+// inviting is this start's authn.invitePeople.
+var inviting atomic.Bool
+
+// Inviting is whether people can be invited, once the add-on was built. While
+// they cannot, nobody joins either: the invitations there are hold no seat.
+func Inviting() bool { return inviting.Load() }
+
 // Memberships selects who is in which organization: id, organization_id and
 // user_id. id is the account's own for its Personal organization, the one
 // that what they make belongs to, and any other id for the others.

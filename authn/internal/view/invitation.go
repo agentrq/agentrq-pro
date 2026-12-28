@@ -19,6 +19,12 @@ type (
 		Role string `json:"role"`
 	}
 
+	// RemoveRequest is what may come with a removal: the machines, by id, that
+	// wait to be confirmed instead of renewing themselves.
+	RemoveRequest struct {
+		AskMachineIDs []string `json:"askMachineIds"`
+	}
+
 	// RenameRequest names an organization.
 	RenameRequest struct {
 		Name string `json:"name"`
