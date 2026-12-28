@@ -24,12 +24,20 @@ const invitation = (more = {}) => ({ id: '30', organizationName: 'Engine Works',
 // The server as the page calls it. `refuse[method path]` answers that call
 // with [status, error] instead.
 function server({ user = PAT, mine = [] } = {}) {
-  const state = { mine: [...mine], refuse: {}, calls: [], signedIn: user, asked: {} }
+  const state = { mine: [...mine], refuse: {}, calls: [], signedIn: user, asked: {}, joined: null, renewed: [] }
   const res = (status, body, headers = {}) => ({ ok: status < 300, status, headers: new Headers(headers), json: async () => body, blob: async () => new Blob(['x']) })
   state.fetch = vi.fn(async (url, init) => {
     const method = init?.method ?? 'GET'
     const path = url.replace('/api/v1', '')
-    if (path === '/auth/refresh') return res(401, {})
+    // A renewal puts the session of who joined, and never switched, where they
+    // joined.
+    if (path === '/auth/refresh') {
+      if (!state.signedIn) return res(401, {})
+      state.renewed.push(new Headers(init?.headers).get('X-Requested-With'))
+      if (state.refuse['POST /auth/refresh']) return res(state.refuse['POST /auth/refresh'][0], {})
+      state.signedIn = state.joined ?? state.signedIn
+      return res(200, {})
+    }
     if (path.startsWith('/push')) return res(404, {})
     const refusal = state.refuse[`${method} ${path}`]
     if (path === '/auth/user') {
@@ -271,6 +279,45 @@ describe('somebody in no organization', () => {
     await press('Create an organization')
     expect(said(one('no-organization-problem'))).toBe('The server did not answer. Try again.')
     expect(state.calls).not.toContain('POST /organization')
+  })
+
+  // Joined, then left the page before the app switched to the organization.
+  it('goes into the app for who joined and whose session never followed', async () => {
+    const state = await open({}, (s) => { s.joined = { id: '8', email: 'pat@example.com', accountId: '70' } })
+    expect(state.renewed).toEqual(['fetch'])
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(state.calls).toEqual([])
+  })
+
+  it.each([
+    ['is refused', (s) => { s.refuse['POST /auth/refresh'] = [500, {}] }],
+    ['never gets there', (s) => {
+      const served = s.fetch.getMockImplementation()
+      s.fetch.mockImplementation(async (url, init) => {
+        if (url.endsWith('/auth/refresh')) throw new TypeError('offline')
+        return served(url, init)
+      })
+    }],
+  ])('shows the page all the same when renewing the session %s', async (_, set) => {
+    await open({}, set)
+    expect(title()).toBe('You are not in an organization')
+  })
+
+  // Another tab joined them to one: nothing here is theirs to do any more.
+  it.each([
+    ['creating', async () => press('Create an organization')],
+    ['deleting', async () => {
+      await press('Delete my account')
+      await typed('DELETE ALL MY DATA')
+      await press('Delete my account', dialog())
+    }],
+  ])('goes into the app instead of %s once they have an organization', async (_, act) => {
+    const state = await open()
+    state.signedIn = { id: '8', email: 'pat@example.com', accountId: '70' }
+    await act()
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(state.calls.filter((c) => !c.startsWith('GET'))).toEqual([])
+    expect(one('no-organization-problem')).toBeNull()
   })
 
   // Removed from their last organization, their session is still on it.

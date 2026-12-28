@@ -71,7 +71,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { deleteAccount, exportAccountData, fetchUser, forgetUser } from '../../../agentrq/frontend/src/api'
+import { API_BASE_URL, apiFetch, deleteAccount, exportAccountData, fetchUser, forgetUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
@@ -113,6 +113,9 @@ function ask() {
   return fetchUser()
 }
 
+// Renews the session; one that cannot be is left as it is.
+const renew = () => apiFetch(`${API_BASE_URL}/auth/refresh`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } }).catch(() => {})
+
 // Whether this page is still theirs: else they are sent where they belong.
 function stays(who) {
   if (!who) return toSignIn(), false
@@ -132,7 +135,13 @@ async function readInvitations() {
 async function load() {
   view.value = 'loading'
   try {
-    const who = await read(ask)
+    let who = await read(ask)
+    // Joined, and never switched there: the session is still on themselves,
+    // which a renewal moves.
+    if (who?.noAccount) {
+      await renew()
+      who = await read(ask)
+    }
     if (!stays(who)) return
     user.value = who
   } catch (err) {
@@ -155,6 +164,8 @@ async function act(call) {
       throw new Error('The server did not answer. Try again.')
     })
     if (now?.id !== user.value.id) return window.location.reload()
+    // Or joined them to an organization.
+    if (!stays(now)) return
     await call()
   } catch (err) {
     problem.value = sentence(err.message)
