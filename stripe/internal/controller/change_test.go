@@ -226,6 +226,58 @@ func TestSeatsBoughtAndGivenBack(t *testing.T) {
 	}
 }
 
+// An open invitation holds a seat: whoever accepts it is in, so it is not given
+// back under them. More can be bought all the same.
+func TestInvitationsHoldSeats(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	seats := func(n int64) entity.Change {
+		return entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: n}
+	}
+	w.make(t, seats(4))
+	w.invited(t, 1, 2)
+	if b, err := w.Billing(ctx, ada); err != nil || b.People != 1 || b.Invited != 2 {
+		t.Errorf("%d people and %d invited, %v", b.People, b.Invited, err)
+	}
+	var wrong entity.WrongError
+	if _, err := w.Quote(ctx, ada, seats(2)); !errors.As(err, &wrong) || wrong.Field != "seats" || !strings.Contains(wrong.Text, "2 open invitations hold a seat each") {
+		t.Errorf("2 seats: %v", err)
+	}
+	if q, b := w.make(t, seats(3)); q.Seats != 3 || b.Next.Seats != 3 {
+		t.Errorf("3 seats: %+v, %+v", q, b)
+	}
+
+	must(t, w.takesBack(ada))
+	// While nobody can be invited, nobody joins or takes one back: none holds.
+	w.Inviting = false
+	if _, err := w.Quote(ctx, ada, seats(1)); err != nil {
+		t.Errorf("inviting is off: %v", err)
+	}
+	w.Inviting = true
+	w.repo.fails = "CountTaken"
+	if _, err := w.Quote(ctx, ada, seats(3)); !errors.Is(err, down) {
+		t.Errorf("without a count: %v", err)
+	}
+
+	// Stripe's own pages know nothing of them: what is set there counts, nobody
+	// goes for it, and the page says that there are more than seats.
+	w.hold(t, func(s *stripetest.Subscription) { s.Seats = 1 })
+	w.repo.fails = ""
+	if b, err := w.RefreshBilling(ctx, ada); err != nil || b.Seats != 1 || b.People != 1 || b.Invited != 2 {
+		t.Errorf("lowered in Stripe: %d seats, %d people and %d invited, %v", b.Seats, b.People, b.Invited, err)
+	}
+
+	// Invited before there was a plan, they are more than the seats.
+	w = subscribed(t, entity.PeriodMonth)
+	w.invited(t, 1, 4)
+	if q, b := w.make(t, seats(2)); q.Seats != 2 || b.Seats != 2 {
+		t.Errorf("one more seat: %+v, %+v", q, b)
+	}
+	// What names no seats buys none for them.
+	if q, b := w.make(t, pro(1)); q.Seats != 2 || b.Seats != 2 {
+		t.Errorf("another change: %+v, %+v", q, b)
+	}
+}
+
 // Nothing is paid in a trial: every change counts at once, and the trial stays.
 func TestChangeInATrial(t *testing.T) {
 	w := subscribed(t, entity.PeriodYear)

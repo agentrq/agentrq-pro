@@ -53,7 +53,7 @@
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
 
         <div v-if="billing.next && !billing.unknownPrice" data-test="billing-next" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
-          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next) }}</p>
+          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ nextSays(billing.next, billing.seats) }}</p>
           <button v-if="billing.next.plan" type="button" data-test="billing-take-back" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy || billing.changing" @click="undo">Take it back</button>
         </div>
 
@@ -71,7 +71,7 @@
           <p class="text-xs/5 text-quiet text-pretty">{{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }} You see what it costs before anything changes.</p>
         </div>
         <div class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
-          <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="billing.people" :most="billing.seatsMost" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent')}` : '' }}. Each person needs one.</AmountForm>
+          <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="leastSeats(billing)" :most="billing.seatsMost" :why="heldSays(billing)" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent')}` : '' }}. Each person needs one{{ billing.invited ? ', and each open invitation holds one' : '' }}.</AmountForm>
           <AmountForm v-if="most" id="billing-extra" label="Extra agents" unit="agents" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
         </div>
       </section>
@@ -95,7 +95,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, firstPayment, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
 import { money, plural } from '../money'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
