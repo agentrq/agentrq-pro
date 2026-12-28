@@ -174,6 +174,10 @@ func (t tools) get(ctx context.Context, call addon.ToolCall, p OneParams) (strin
 }
 
 func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, err := id("workspaceId", p.WorkspaceID)
 	if err != nil {
 		return "", err
@@ -186,6 +190,10 @@ func (t tools) create(ctx context.Context, call addon.ToolCall, p CreateParams) 
 }
 
 func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err
@@ -199,6 +207,10 @@ func (t tools) update(ctx context.Context, call addon.ToolCall, p UpdateParams) 
 }
 
 func (t tools) delete(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err
@@ -210,6 +222,10 @@ func (t tools) delete(ctx context.Context, call addon.ToolCall, p OneParams) (st
 }
 
 func (t tools) test(ctx context.Context, call addon.ToolCall, p OneParams) (string, error) {
+	if call.MemberID != 0 {
+		// A webhook goes on being sent events once a member has left.
+		return "", entity.ErrOwnAccountOnly
+	}
 	ws, hook, err := ids(p.WorkspaceID, p.WebhookID)
 	if err != nil {
 		return "", err

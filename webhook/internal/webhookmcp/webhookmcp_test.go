@@ -335,11 +335,17 @@ func TestPluginsCopyTheReference(t *testing.T) {
 	}
 }
 
-// The tool changes webhooks, as only the account's own person may. When agentrq
-// says that a member's agent is asking, it has to refuse as the routes do; that
-// work replaces this test.
-func TestOnlyTheAccountItselfCanAsk(t *testing.T) {
-	if _, ok := reflect.TypeOf(addon.ToolCall{}).FieldByName("MemberID"); ok {
-		t.Error("a member's agent can call the tool: refuse its changes")
+// A webhook goes on being sent events once a member has left, so an agent a
+// member connected changes none. The tool has nothing to run them on here.
+func TestAMembersAgentChangesNoWebhook(t *testing.T) {
+	for _, a := range Tool(nil).Actions {
+		if a.Reads {
+			continue
+		}
+		payload := reflect.New(a.Payload()).Elem().Interface()
+		call := addon.ToolCall{UserID: user, MemberID: user + 1}
+		if _, err := a.Run(context.Background(), call, payload); !errors.Is(err, entity.ErrOwnAccountOnly) {
+			t.Errorf("%s: %v", a.Name, err)
+		}
 	}
 }
