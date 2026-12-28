@@ -76,7 +76,7 @@ describe('creating an organization', () => {
   it('says what happens, with what the add-ons that are on add, and makes nothing by opening', async () => {
     await open()
     expect(said(page.querySelector('h1'))).toBe('Create an organization')
-    expect(said()).toContain('You get an organization of your own, named Personal. It starts empty, and you stay a member of the organizations you are in.')
+    expect(said()).toContain('You get an organization of your own, named Personal, and move to it. It starts empty, and you stay a member of the organizations you are in.')
     expect(page.querySelector('[data-test="new-organization-note"]').textContent).toBe('It costs a plan.')
     expect(state.made).toBe(0)
     expect(assign).not.toHaveBeenCalled()

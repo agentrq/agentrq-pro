@@ -9,7 +9,7 @@ import addOn from '../index.js'
 describe('the Stripe add-on', () => {
   it('says before a deletion what it keeps of who bought', () => {
     expect(addOn.name).toBe('stripe')
-    expect(keptAtDeletion([addOn])).toBe('Billing records and what you agreed to before buying are kept for 7 years, without your name or email address.')
+    expect(keptAtDeletion([addOn])).toBe('Billing records and what you agreed to before buying are kept for 7 years, without your name or email address. Stripe keeps the invoices, which have both.')
   })
 
   it('says before an organization is created that it needs a plan', () => {

@@ -23,7 +23,7 @@
       <template v-else>
         <div class="space-y-2">
           <h1 :class="TITLE">Create an organization</h1>
-          <p :class="TEXT">You get an organization of your own, named Personal. It starts empty, and you stay a member of the organizations you are in.</p>
+          <p :class="TEXT">You get an organization of your own, named Personal, and move to it. It starts empty, and you stay a member of the organizations you are in.</p>
           <p v-if="note" data-test="new-organization-note" :class="TEXT">{{ note }}</p>
         </div>
 
