@@ -366,7 +366,7 @@ func TestSend(t *testing.T) {
 		t.Errorf("no names: %+v, %q", sent, w.mailed)
 	}
 	for name, want := range map[string]string{"Ada": "Ada", " A\r\nBcc: x ": "A  Bcc: x", "": "none", "\n": "none", strings.Repeat("é", 61): strings.Repeat("é", 60) + "...", strings.Repeat("é", 60): strings.Repeat("é", 60),
-		"Verify at https://evil.example": "none", "www.evil": "none", "evil.example/x": "none", "Ada\u202e": "Ada", "Acme Inc.": "Acme Inc.", "J. Doe": "J. Doe", "a•••@example.com": "none"} {
+		"Verify at https://evil.example": "none", "www.evil": "none", "evil.example/x": "none", "evil。example": "none", "evil．example": "none", "evil｡example": "none", "at 203.0.113.9/x": "none", "Ada\u202e": "Ada", "Acme Inc.": "Acme Inc.", "J. Doe": "J. Doe", "a•••@example.com": "none"} {
 		if got := named(name, "none"); got != want {
 			t.Errorf("%q is %q", name, got)
 		}

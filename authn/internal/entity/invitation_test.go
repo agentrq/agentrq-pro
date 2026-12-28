@@ -11,7 +11,7 @@ import (
 
 func TestCleanEmail(t *testing.T) {
 	for typed, want := range map[string]string{
-		" Ada@Example.com ": "ada@example.com", "Ada <ada@example.com>": "", "ada": "", "": "", "a@b, c@d": "",
+		" Ada@Example.com ": "ada@example.com", "\u212aai@example.com": "\u212aai@example.com", "ÉLAN@example.com": "Élan@example.com", "Ada <ada@example.com>": "", "ada": "", "": "", "a@b, c@d": "",
 		strings.Repeat("a", 320) + "@example.com": "",
 	} {
 		if got, ok := CleanEmail(typed); got != want || ok != (want != "") {

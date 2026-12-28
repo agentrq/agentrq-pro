@@ -75,21 +75,34 @@ func TestInvitationByLink(t *testing.T) {
 // ends says what came of it.
 func TestAYesThroughTheSignIn(t *testing.T) {
 	const cookies = "agentrq_invitation_yes=a; other=x; agentrq_invitation_yes=b; agentrq_invitation_yes=c; agentrq_invitation_yes=d; agentrq_invitation_yes=e"
-	for query, forgets := range map[string]bool{"": true, "?invitation=no": true, "?invitation=yes": false} {
-		r := httptest.NewRequest(http.MethodGet, "/google/login"+query, nil)
-		r.Header.Set("Cookie", cookies)
-		if res, _ := (&fake{}).send(t, r); res.StatusCode != http.StatusFound || strings.HasPrefix(res.Header.Get("Set-Cookie"), forgotten) != forgets {
-			t.Errorf("login%s: %d, cookie %q", query, res.StatusCode, res.Header.Get("Set-Cookie"))
+	// st and other are the hashes of two sign-ins' states.
+	st, other := entity.HashToken("st"), entity.HashToken("other")
+	for _, c := range []struct{ query, cookies, want string }{
+		{"", cookies, forgotten},
+		{"?invitation=no", cookies, forgotten},
+		{"?invitation=yes", cookies, "agentrq_invitation_yes=" + st + ".a.b.c.d; "},
+		{"?invitation=yes", "agentrq_invitation_yes=" + other + ".a", forgotten}, // which was another's
+		{"?invitation=yes", "", ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/google/login"+c.query, nil)
+		r.Header.Set("Cookie", c.cookies)
+		res, _ := (&fake{}).send(t, r)
+		if got := res.Header.Get("Set-Cookie"); res.StatusCode != http.StatusFound || !strings.HasPrefix(got, c.want) || (got == "") != (c.want == "") {
+			t.Errorf("%+v: %d, cookie %q", c, res.StatusCode, got)
 		}
 	}
+	bound := "agentrq_invitation_yes=x; agentrq_invitation_yes=" + st + ".a.b"
 	for _, c := range []struct {
 		cookies string
 		in      entity.SignedIn
 		to, end string
 		asked   []string
 	}{
-		{cookies, entity.SignedIn{Joined: 7}, "", "/base/organization-invitation?joined=00000000007", []string{"a", "b", "c", "d"}},
-		{cookies, entity.SignedIn{}, "", "/base/organization-invitation", []string{"a", "b", "c", "d"}},
+		{bound, entity.SignedIn{Joined: 7}, "", "/base/organization-invitation?joined=00000000007", []string{"a", "b"}},
+		{bound, entity.SignedIn{}, "", "/base/organization-invitation", []string{"a", "b"}},
+		// Of no sign-in yet, or of another in this browser.
+		{cookies, entity.SignedIn{}, "", "/pano", nil},
+		{"agentrq_invitation_yes=" + other + ".a", entity.SignedIn{}, "", "/pano", nil},
 		{"", entity.SignedIn{}, "", "/pano", nil},
 		{"", entity.SignedIn{Asks: true}, "/pano?a=1&b=2", "/base/organization-invitation?ask=1&redirect_url=%2Fpano%3Fa%3D1%26b%3D2", nil},
 		{"", entity.SignedIn{Asks: true}, "https://app/pano?a=1#b", "/base/organization-invitation?ask=1&redirect_url=%2Fpano%3Fa%3D1%23b", nil},
@@ -142,5 +155,47 @@ func TestAnswerRoutes(t *testing.T) {
 	}
 	if named != len(AnswerRoutes()) {
 		t.Errorf("%d routes for %q", named, AnswerRoutes())
+	}
+}
+
+// Another site's page answers nothing for a person, a sibling host's neither.
+func TestOnlyTheOwnPageAnswers(t *testing.T) {
+	for _, c := range []struct {
+		site, origin, with string
+		passes             bool
+	}{
+		{"", "", "", true},
+		{"same-origin", "https://app.example.com", "", true},
+		{"none", "", "", true},
+		{"", "http://example.com", "", true}, // the request's own host
+		{"same-site", "https://App.example.com", "", true},
+		{"", "https://inside", "XMLHttpRequest", true},
+		{"same-site", "https://evil.example.com", "", false},
+		{"cross-site", "https://evil.example", "XMLHttpRequest", false},
+		{"cross-site", "null", "", false},
+		{"", "https://evil.example", "", false},
+	} {
+		for _, path := range []string{"/00000000005/accept", "/00000000005/decline", "/later"} {
+			var asked []string
+			app := fiber.New()
+			OrganizationRoutes(OrganizationParams{
+				Members: fakeMembers{asked: &asked}, Origins: []string{"https://app.example.com"},
+				PersonID: func(fiber.Ctx) string { return "8" },
+				Request:  func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+			})(app)
+			r := httptest.NewRequest(http.MethodPost, "/organization-invitations"+path, nil)
+			for name, value := range map[string]string{"Sec-Fetch-Site": c.site, "Origin": c.origin, "X-Requested-With": c.with} {
+				if value != "" {
+					r.Header.Set(name, value)
+				}
+			}
+			res, err := app.Test(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if passes := res.StatusCode < 300; passes != c.passes || (len(asked) == 1) != c.passes || !c.passes && res.StatusCode != http.StatusForbidden {
+				t.Errorf("%+v %s: %d, asked %q", c, path, res.StatusCode, asked)
+			}
+		}
 	}
 }

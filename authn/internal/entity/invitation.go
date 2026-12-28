@@ -86,7 +86,19 @@ func CleanEmail(typed string) (string, bool) {
 	if err != nil || a.Address != typed || len(typed) > maxEmail {
 		return "", false
 	}
-	return strings.ToLower(typed), true
+	return FoldEmail(typed), true
+}
+
+// FoldEmail is an address as invitations have it, which two are compared by.
+// Letters beyond ASCII stay: some become an ASCII one in lower case, and
+// another mailbox's address with them.
+func FoldEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.TrimSpace(email))
 }
 
 // RoleOf is the role the API calls name, or RoleUnknown.

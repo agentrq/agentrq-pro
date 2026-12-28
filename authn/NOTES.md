@@ -131,8 +131,12 @@
 - **A token stays out of addresses, logs and the sign-in's state**, which the
   provider sees: in the link it is in the fragment, then in a body or in the
   cookie of a yes. The database has its hash.
-- **A yes is for the sign-in it was said by**: one started without
-  `invitation=yes` drops the cookie, or a yes from before joins later.
+- **A yes is for the sign-in it was said by**: its cookie is bound to that
+  one's state, or another in the same browser would join.
+- **An answer by button passes `ownPage`**: it has no body, and a sibling host's
+  page sends the session's cookie too.
+- **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which
+  two mailboxes can be one.
 - **A link of no use has one answer**, whatever the reason: anybody may ask.
 - **An admin's open invitations go with their role**, or they come back by one
   made to another address of theirs.

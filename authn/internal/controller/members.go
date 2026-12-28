@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -480,7 +479,7 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 			return err
 		}
 	}
-	return r.DeleteInvitationsTo(ctx, strings.ToLower(strings.TrimSpace(email)))
+	return r.DeleteInvitationsTo(ctx, entity.FoldEmail(email))
 }
 
 // alone is ErrOthersIn while anybody else with an account is in the
