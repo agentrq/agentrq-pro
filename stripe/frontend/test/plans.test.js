@@ -5,7 +5,7 @@
 /** The admins' plans without their page: a form from a plan and back, and what a change means. */
 
 import { describe, expect, it } from 'vitest'
-import { copyOf, defaultSays, freeEnds, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
+import { contentsSay, copyOf, defaultSays, freeEnds, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
 
 const KINDS = [
   { key: 'agents', label: 'Active agents', least: 0, deletes: false },
@@ -134,4 +134,11 @@ it('says what the system default is', () => {
 
 it('writes the prices of a plan', () => {
   expect([FREE, PRO, { ...PRO, seatMonth: 0 }].map(prices)).toEqual(['No price', '$20.50 a month, $200 a year', '$200 a year'])
+})
+
+it('says what is in an organization', () => {
+  const none = { workspaces: 0, tasks: 0, files: 0, others: 0 }
+  expect(contentsSay(none)).toBe('Nothing but what add-ons may keep for it.')
+  expect(contentsSay({ ...none, files: 1 })).toBe('1 file, and what add-ons keep for it.')
+  expect(contentsSay({ workspaces: 2, tasks: 3, files: 4, others: 5 })).toBe('2 workspaces, 3 tasks, 4 files and 5 other records, and what add-ons keep for it.')
 })

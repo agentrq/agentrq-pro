@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -49,6 +50,29 @@ func (c *controller) Canceled(ctx context.Context) (entity.CanceledPlan, error) 
 		}
 	}
 	return out, c.nameAdmins(ctx, out.Organizations)
+}
+
+func (c *controller) CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error) {
+	row, err := c.Repository.GetByOrganization(ctx, organizationID)
+	if errors.Is(err, repository.ErrNotFound) || err == nil && !mapper.SubscriptionToEntity(row).IsCanceled() {
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	if err != nil {
+		return entity.Contents{}, err
+	}
+	account, err := c.Repository.AccountOf(ctx, organizationID)
+	if err != nil {
+		return entity.Contents{}, err
+	}
+	if account == 0 || account == addon.RootAccountID {
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	counts, err := c.Contents(ctx, account)
+	if errors.Is(err, addon.ErrNotFound) {
+		// Deleted just now: its organization goes a little later.
+		return entity.Contents{}, entity.ErrNotFound
+	}
+	return mapper.ContentsToEntity(counts), err
 }
 
 // nameAdmins adds the admins' addresses, as many organizations have one name.

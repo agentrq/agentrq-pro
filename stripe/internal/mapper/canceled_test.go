@@ -52,3 +52,18 @@ func TestCanceledOrganizations(t *testing.T) {
 		t.Errorf("shown as %+v", got)
 	}
 }
+
+// What the server counts goes by the names of its tables, and those that are
+// not named here are still told of.
+func TestContents(t *testing.T) {
+	got := ContentsToEntity(map[string]int64{"workspaces": 1, "tasks": 2, "files": 3, "messages": 4, "events": 5})
+	if got != (entity.Contents{Workspaces: 1, Tasks: 2, Files: 3, Others: 9}) {
+		t.Errorf("%+v", got)
+	}
+	if v := ContentsToView(got); v != (view.ContentsResponse{Workspaces: 1, Tasks: 2, Files: 3, Others: 9}) {
+		t.Errorf("%+v", v)
+	}
+	if id := OrganizationIDToEntity(IDToView(7)); id != 7 {
+		t.Errorf("an id comes back as %d", id)
+	}
+}
