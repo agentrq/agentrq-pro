@@ -7,6 +7,7 @@ package stripetest
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -420,6 +421,33 @@ func TestDelete(t *testing.T) {
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `"param":"customer"`) {
 			t.Errorf("%s: %d %s", path, res.StatusCode, body)
+		}
+	}
+}
+
+// Canceled has a subscription once for each time it was cancelled, and Breaks
+// is so until the request that goes wrong has come.
+func TestWhatWasCanceled(t *testing.T) {
+	s := New(t)
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active"})
+	const path = "/v1/subscriptions/sub_1"
+	s.Break(path, http.StatusServiceUnavailable, false)
+	for i, want := range []struct {
+		status   int
+		canceled []string
+	}{{http.StatusServiceUnavailable, nil}, {http.StatusOK, []string{"sub_1"}}, {http.StatusNotFound, []string{"sub_1"}}} {
+		if breaks := s.Breaks(path); breaks != (i == 0) || s.Breaks("/v1/subscriptions") {
+			t.Errorf("before request %d it breaks: %v", i, breaks)
+		}
+		r, _ := http.NewRequest(http.MethodDelete, s.URL+path, nil)
+		r.Header.Set("Authorization", "Bearer "+Key)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got := s.Canceled(); res.StatusCode != want.status || !slices.Equal(got, want.canceled) {
+			t.Errorf("request %d: %d, cancelled %v, want %+v", i, res.StatusCode, got, want)
 		}
 	}
 }

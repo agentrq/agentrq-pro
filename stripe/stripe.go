@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -106,6 +107,9 @@ func check(c addon.Config) error {
 	return err
 }
 
+// every is how often what waits for Stripe is looked for. Tests change it.
+var every = 5 * time.Minute
+
 func build(h addon.Host) (addon.Parts, error) {
 	limit.HavePlans(nil)
 	if !authnBuilt() {
@@ -145,7 +149,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		},
 		ClosedChanged: h.ClosedAccountsChanged, Inviting: authn.Inviting(),
 		Emails: func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
-		Every:  5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
+		Every:  every, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.
@@ -163,9 +167,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	authn.AlsoClose(addon.ClosedAccounts{
 		List:  c.ClosedAccounts,
 		Pages: []string{"/billing"},
-		// Said to agents of deleted organizations too, which join this list.
-		Message: "Nothing runs in this account: it needs a plan, or its organization was deleted. A missing plan deletes nothing.",
-		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
+		// Said of every account on the list, those of deleted organizations too,
+		// so it has to be true of each.
+		Message: "Nothing runs in this account: it has no plan that is paid for.",
+		// The person still answers their invitations, and people still go.
+		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete},
+			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}

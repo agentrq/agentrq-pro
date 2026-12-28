@@ -9,6 +9,10 @@ import { createApp, nextTick } from 'vue'
 import { closedAccount, noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 
+// The sign-in add-on's read of the invitations waiting for the person.
+const fetchMyInvitations = vi.hoisted(() => vi.fn())
+vi.mock('../../../authn/frontend/api', () => ({ fetchMyInvitations }))
+
 const promises = { month: { newPrice: 'You are told.', reminders: 'By email.' }, year: { newPrice: 'You are told.', reminders: 'By email, each year.' } }
 const pro = { promises, id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
@@ -30,6 +34,7 @@ describe('the Billing tab', () => {
   // server answers "METHOD /path" with a body, { status, body }, or the next of a
   // list. Asked at Stripe it is as the server has it, unless a test says else.
   beforeEach(() => {
+    fetchMyInvitations.mockReset().mockResolvedValue([])
     asked = []
     went = ''
     server = { 'GET ': none, 'GET /payment': { amount: 2500, taxed: true }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'POST /change/undo': {} }
@@ -71,6 +76,32 @@ describe('the Billing tab', () => {
   const all = (name) => [...document.querySelectorAll(`[data-test="${name}"]`)]
   const one = (name) => all(name)[0]
   const text = (name) => all(name).map((e) => e.textContent.trim())
+  // Somebody whose account has no plan is kept on this page: an invitation to
+  // them is said here too.
+  it('says who has invited them, with the way to answer', async () => {
+    fetchMyInvitations.mockResolvedValue([{ id: 'i1', organizationName: 'Engine Works', invitedByName: 'Ada', role: 'member', expiresAt: at }])
+    await open()
+    expect(text('waiting-invitations')[0]).toMatch(/You are invited to join an organization\.\s*Engine Works\s*Ada · as a member · until/)
+    expect(one('waiting-invitations-answer').getAttribute('to')).toBe('/organization-invitation?list=1')
+    app.unmount()
+    document.body.innerHTML = ''
+
+    const invited = (n) => ({ id: `i${n}`, organizationName: `Org ${n}`, invitedByName: '', role: 'admin', expiresAt: at })
+    fetchMyInvitations.mockResolvedValue([invited(1), invited(2)])
+    // A member of a closed organization is refused its billing, not this.
+    await open(says(403, 'Only an admin can choose.'))
+    expect(text('waiting-invitations')[0]).toMatch(/to join organizations\.\s*Org 1.*Org 2/s)
+    expect(one('billing-failed')).toBeDefined()
+  })
+  it('says nothing of invitations where there are none to read', async () => {
+    await open()
+    expect(one('waiting-invitations')).toBeUndefined()
+    app.unmount()
+    document.body.innerHTML = ''
+    fetchMyInvitations.mockRejectedValue(new Error('no such route'))
+    await open()
+    expect([one('waiting-invitations'), one('billing-failed')]).toEqual([undefined, undefined])
+  })
   // They agree to what has to be agreed to before they pay.
   const agree = async () => { for (const box of document.querySelectorAll('input[type="checkbox"]:not(:checked)')) { box.click(); await nextTick() } }
   const click = async (name, i = 0) => {
@@ -250,16 +281,38 @@ describe('the Billing tab', () => {
     await click('billing-take')
     expect([document.getElementById('billing-start-seats').value, text('billing-total')[0]]).toEqual(['6', '$120 a month for 6 seats'])
   })
-  it('names the first payment during the trial, with the way out beside it', async () => {
+  // Once, and not as a warning: nothing is wrong on the way they came.
+  it('says once, calmly, when the trial ends, with the way out beside it', async () => {
     await open({ ...active, status: 'trial' })
-    expect(text('billing-first')[0]).toMatch(/You then pay \$25\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.\s*Manage subscription$/)
-    expect(all('billing-portal')).toHaveLength(1)
+    expect(page.textContent).toMatch(/Trial until January 27, 2027 at [\d:]+.[AP]M\. To pay nothing, cancel before then under Manage subscription\./)
+    expect(page.textContent.match(/January 27, 2027/g)).toHaveLength(1)
+    expect(text('billing-line')[0]).toBe('First payment$25.00 + tax, when the trial ends')
+    expect(page.innerHTML).not.toContain('amber')
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
-    app.unmount()
-    document.body.innerHTML = ''
-    await open({ ...active, status: 'trial', endsAt: at })
-    expect([one('billing-first'), all('billing-portal').length]).toEqual([undefined, 1])
+  })
+  // A checkout that was left has made them known to Stripe, with nothing to manage.
+  it.each([
+    ['backed out of the checkout', { status: 'none' }, []],
+    ['on Free who never paid', { status: 'free', plan: { ...pro, name: 'Free' } }, []],
+    ['whose free plan ended', { status: 'freeEnded' }, []],
+    ['whose subscription ended', { status: 'ended', billed: true, plan: pro, endedAt: at }, ['Invoices']],
+    // An admin's decision moves who paid before to Free: their invoices stay.
+    ['who paid and is on Free now', { status: 'free', billed: true, plan: { ...pro, name: 'Free' } }, ['Invoices']],
+    ['who paid, and whose free plan ended since', { status: 'freeEnded', billed: true }, ['Invoices']],
+  ])('offers no subscription to manage to one %s', async (_, billing, buttons) => {
+    await open({ ...none, hasCustomer: true, ...billing })
+    expect(text('billing-portal')).toEqual(buttons)
+  })
+  it('leads to the invoices of a subscription that ended', async () => {
+    await open({ ...none, status: 'ended', billed: true, plan: pro, endedAt: at, hasCustomer: true })
+    await click('billing-portal')
+    expect(went).toBe('https://stripe.example/portal')
+  })
+  it('manages in Stripe what was made there', async () => {
+    await open({ ...active, status: 'none', plan: null, unknownPrice: true })
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
   })
   it('asks once for two clicks', async () => {
     await open()
@@ -305,6 +358,18 @@ describe('the Billing tab', () => {
     at_(`/billing?period=${period}`)
     await open(none)
     expect(text('billing-offer')[0]).toContain(`${price}per person`)
+  })
+
+  // Not on the other one, although their plan is all there is for theirs.
+  it.each(['month', 'year'])('shows the other plans by the %s they pay by', async (period) => {
+    await open({ ...active, period, offers: [pro] })
+    expect(document.querySelector('input[type="radio"]:checked').value).toBe(period)
+    expect(text('billing-only')[0]).toContain(`sold by the ${period}`)
+  })
+  it('takes the period of a link over the one they pay by', async () => {
+    at_('/billing?period=year')
+    await open({ ...active, offers: [pro] })
+    expect(document.querySelector('input[type="radio"]:checked').value).toBe('year')
   })
 
   it('leaves a period that nothing is sold in any more', async () => {
@@ -551,12 +616,11 @@ describe('the Billing tab', () => {
       expect(calls('POST /quote')[1][1]).toEqual({ planId: 2, period: 'year', extraAgents: 5 })
     })
 
-    it('begins at the year where that is all there is to take', async () => {
+    it('begins at the period they pay by, also with nothing else to take there', async () => {
       await open({ ...active, offers: [pro] })
-      expect(text('billing-take')).toEqual(['Pay by the year'])
-      document.querySelector('input[type="radio"][value="month"]').click()
-      await settled()
       expect(text('billing-only')[0]).toContain('sold by the month')
+      await yearly()
+      expect(text('billing-take')).toEqual(['Pay by the year'])
     })
 
     it('shows the price anew when it is another one by then', async () => {
@@ -846,6 +910,23 @@ describe('the Billing tab', () => {
       server['POST /refresh'] = active
       await open()
       expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\. You can cancel at any time under Manage subscription\.\s*Open your workspaces$/)])
+    })
+
+    // They may have paid: what is stored does not say so yet.
+    it('keeps the way to Stripe while a payment may not show here', async () => {
+      at_('/settings?checkout=done')
+      server['POST /refresh'] = { ...none, hasCustomer: true }
+      vi.useFakeTimers()
+      open({ ...none, hasCustomer: true })
+      await vi.advanceTimersByTimeAsync(40000)
+      expect(text('billing-portal')).toEqual(['Manage subscription'])
+      app.unmount()
+      document.body.innerHTML = ''
+      vi.useRealTimers()
+      at_('/settings')
+      server['POST /refresh'] = says(424)
+      await open()
+      expect(text('billing-portal')).toEqual(['Manage subscription'])
     })
 
     it('does not wait for ever, nor for somebody who left', async () => {
