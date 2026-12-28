@@ -15,8 +15,11 @@ import (
 )
 
 func TestIdentityAndOrder(t *testing.T) {
-	if got := IdentityToEntity(addon.Identity{UserID: 7, OrganizationID: 1, Email: "ada@example.com"}); got != (entity.Buyer{OrganizationID: 1, UserID: 7, Email: "ada@example.com"}) {
+	if got := IdentityToEntity(addon.Identity{UserID: 7, OrganizationID: 1, Email: "ada@example.com"}, "8"); got != (entity.Buyer{UserID: 7, AccountID: 8, Email: "ada@example.com"}) {
 		t.Errorf("%+v", got)
+	}
+	if got := IdentityToEntity(addon.Identity{UserID: addon.RootAccountID, Email: "root@agentrq.local"}, "1"); got != (entity.Buyer{UserID: addon.RootAccountID, AccountID: addon.RootAccountID}) {
+		t.Errorf("root: %+v", got)
 	}
 	for body, want := range map[string]entity.Order{
 		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7},

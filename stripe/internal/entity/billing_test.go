@@ -5,6 +5,7 @@
 package entity
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -36,6 +37,18 @@ func TestPaysAgain(t *testing.T) {
 	for ends, want := range map[time.Time]bool{{}: true, paid: false, paid.Add(-time.Hour): false, paid.Add(time.Hour): true} {
 		if got := (Subscription{PaidUntil: paid, EndsAt: ends}).PaysAgain(); got != want {
 			t.Errorf("paid until %v, ending %v: %v", paid, ends, got)
+		}
+	}
+}
+
+func TestNotAdminError(t *testing.T) {
+	const open, closed = string(ErrNotAdmin), "Nothing runs until this organization has a plan, which only an admin can choose."
+	for want, e := range map[string]NotAdminError{
+		open: {}, closed: {Closed: true}, open + " Ask Ada.": {Admins: []string{"Ada"}}, closed + " Ask Ada or Bob.": {Admins: []string{"Ada", "Bob"}, Closed: true},
+		open + " Ask Ada, Bob or Cy.": {Admins: []string{"Ada", "Bob", "Cy"}},
+	} {
+		if e.Error() != want || !errors.Is(e, ErrNotAdmin) || errors.Is(e, ErrUndecided) {
+			t.Errorf("%+v says %q, want %q", e, e, want)
 		}
 	}
 }

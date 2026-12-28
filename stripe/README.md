@@ -109,7 +109,7 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 
 ## Subscribing
 
-An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told whom to ask.
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
