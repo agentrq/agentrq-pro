@@ -23,7 +23,7 @@
       </template>
 
       <template v-else>
-        <div class="space-y-2">
+        <div class="space-y-1">
           <h1 :class="TITLE">You are not in an organization</h1>
           <p :class="TEXT">Signed in as <span class="font-semibold break-words">{{ user.name ? `${user.name} · ${user.email}` : user.email }}</span></p>
           <button type="button" :disabled="busy" :class="QUIET_BUTTON" @click="askSignOut">Sign out</button>
@@ -54,7 +54,7 @@
           <p :class="HELP">If you were removed from one, what you made there stays with it, and its admins can invite you again.</p>
         </div>
 
-        <div class="pt-5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap gap-2">
+        <div class="pt-5 border-t border-gray-100 dark:border-zinc-800 grid gap-2 sm:flex">
           <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="exportData">Export my data</button>
           <button type="button" :disabled="busy" :class="[SECONDARY_BUTTON, DANGER_TEXT]" @click="askDelete">Delete my account</button>
         </div>
