@@ -179,11 +179,21 @@ func accountDeleting(tx *gorm.DB, userID int64, email string, _ time.Time) error
 	if errors.Is(err, controller.ErrOthersIn) {
 		return &addon.Refusal{Status: http.StatusConflict, Message: err.Error()}
 	}
+	return tryAgain(err)
+}
+
+// tryAgain is err, and for a wait that took too long what the person can do.
+// From accountDeleting on no wait of that transaction is a long one: somebody
+// who joins may wait for it.
+func tryAgain(err error) error {
+	if LockedOut(err) {
+		return &addon.Refusal{Status: http.StatusConflict, Message: controller.ErrBusy.Error()}
+	}
 	return err
 }
 
 // accountDeleted deletes a deleted account's organization and memberships,
 // whether the add-on is on or not.
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
-	return controller.DeleteAccount(repository.ContextOf(tx), repository.Within(tx), userID)
+	return tryAgain(controller.DeleteAccount(repository.ContextOf(tx), repository.Within(tx), userID))
 }

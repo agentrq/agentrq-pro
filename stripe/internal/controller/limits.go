@@ -71,8 +71,10 @@ func ordered(s entity.Subscription, now time.Time) int64 {
 }
 
 // closes is whether nobody can work in the organization of account until it
-// has seen to its plan, as ListClosed says it of all. One that is unpaid in
-// another account of Stripe's is not closed, but nobody pays for more there.
+// has seen to its plan, as ListClosed says it of all. It is so on purpose of
+// one that is unpaid in another account of Stripe's too, which is left open as
+// there would be no way back (stuck): nobody pays for one more there, so nobody
+// new joins, until an admin of the server has seen to it.
 func closes(ctx context.Context, r repository.Repository, account int64, s entity.Subscription) (bool, error) {
 	if account == addon.RootAccountID || !stops(s) {
 		return false, nil // the server never closes root's
