@@ -23,8 +23,8 @@ var (
 	anyTag = regexp.MustCompile(founderTag + `\d*`)
 	// A project's key, alone or before its issue's number, is each set's own.
 	issueKey = regexp.MustCompile(`\b[A-Z]{3}-\d+\b|"key":"[A-Z]{3}"`)
-	// Each of the two makes a flow under a name of its own.
-	flow = regexp.MustCompile(`own_flow_\d+`)
+	// Each of the two makes a flow and a preset under a name of its own.
+	flow = regexp.MustCompile(`own_flow_\d+|mine-\d+`)
 	// A terminal ticket is new each time it is asked for.
 	ticket = regexp.MustCompile(`"ticket":"[^"]*"`)
 	// And so is what names a commit of theirs.

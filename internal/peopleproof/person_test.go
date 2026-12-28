@@ -108,6 +108,12 @@ func TestAMembersOwnRoutesAreTheirs(t *testing.T) {
 	unmoved := func() map[string]int {
 		rows := s.lasting(theirs)
 		for row := range rows {
+			// A member who deletes their account leaves the organization, and
+			// whoever leaves ends the agent tokens of the account.
+			if strings.HasPrefix(row, "agent_token_numbers ") {
+				delete(rows, row)
+				continue
+			}
 			// Each member here is invited, which the row counts.
 			if strings.HasPrefix(row, "addon_authn_organizations ") {
 				delete(rows, row)

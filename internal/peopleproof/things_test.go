@@ -174,7 +174,9 @@ func (s *site) make(p *person, tag string) things {
 	m.call("POST", w+"/presets", `{"name":`+q(n+"-wp")+`,"body":`+q(n+" preset")+`}`)
 	of["preset"] = n + "-wp"
 	// An account keeps only so many: the last set's goes.
-	must(s.t, s.DB().Exec("DELETE FROM presets WHERE user_id = ? AND workspace_id = 0", p.id).Error)
+	// An account keeps only so many: all but the latest go, so that two sets
+	// made one after the other both have theirs.
+	must(s.t, s.DB().Exec("DELETE FROM presets WHERE user_id = ? AND workspace_id = 0 AND id NOT IN (SELECT id FROM presets WHERE user_id = ? AND workspace_id = 0 ORDER BY id DESC LIMIT 1)", p.id, p.id).Error)
 	m.call("POST", "/account/presets", `{"name":`+q(n+"-ap")+`,"body":`+q(n+" own preset")+`}`)
 	of["accountPreset"] = n + "-ap"
 

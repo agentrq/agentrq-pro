@@ -139,7 +139,7 @@ var routes = map[string]route{
 	"GET /api/v1/account/settings":         own,
 	"PUT /api/v1/account/settings":         {of: ofPerson, body: `{"display":{"timeFormat":"24h"}}`},
 	"GET /api/v1/account/presets":          list,
-	"POST /api/v1/account/presets":         {body: `{"name":"mine","body":"b"}`},
+	"POST /api/v1/account/presets":         {body: `{"name":"mine-$flow","body":"b"}`},
 	"PUT /api/v1/account/presets/:name":    {ids: "accountPreset", body: `{"body":"changed"}`},
 	"DELETE /api/v1/account/presets/:name": ids("accountPreset"),
 	"GET /api/v1/account/export":           own,
@@ -407,7 +407,7 @@ var routes = map[string]route{
 
 	// Webhooks.
 	"GET /api/v1/workspaces/:id/webhooks":                           ids(ws).but("it is read only", `,"readOnly":true`).shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
-	"POST /api/v1/workspaces/:id/webhooks":                          with(ws, `{"url":"https://hooks.example/new","events":["task.created"]}`).not("a webhook would outlive the membership"),
+	"POST /api/v1/workspaces/:id/webhooks":                          with(ws, `{"url":"https://hooks.example/new","events":["task.created"]}`).not("a webhook would outlive the membership").fails("the address does not answer here"),
 	"GET /api/v1/workspaces/:id/webhooks/:webhookId":                ids("workspace webhook").shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
 	"PATCH /api/v1/workspaces/:id/webhooks/:webhookId":              with("workspace webhook", `{"description":"changed"}`).not("a webhook would outlive the membership"),
 	"DELETE /api/v1/workspaces/:id/webhooks/:webhookId":             ids("workspace webhook").not("a webhook would outlive the membership"),
