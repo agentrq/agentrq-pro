@@ -472,7 +472,7 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 			return answer
 		}
 		// Ada buys two seats and invites Bob, who has no plan of his own.
-		const order = `{"planId":2,"period":"month","seats":2,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true}`
+		const order = `{"planId":2,"period":"month","seats":2,"seatAmount":2000,"agentAmount":100,"trialDays":14,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`
 		wants(ada, ada, "POST", "/billing/checkout", order, 200, "")
 		pretend.Pay(pretend.Checkouts()[had].ID)
 		wants(ada, ada, "POST", "/billing/refresh", "", 200, `"closed":false`)
