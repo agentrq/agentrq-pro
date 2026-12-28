@@ -103,6 +103,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		}
 	}
 	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
+	if out.Closed {
+		out.Ordered = 0 // Nobody can join it, whatever is ordered.
+	}
 	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
@@ -271,6 +274,15 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		made.userID = who.UserID
 	}
 	s, err = c.canSubscribe(ctx, who.OrganizationID, made)
+	if errors.Is(err, entity.ErrBusy) {
+		// Theirs may be of a page that was ended for this one before it was
+		// written down. With none open beside this one, whose address nobody
+		// gets either, theirs is over.
+		theirs, failed := c.Repository.GetByOrganization(ctx, who.OrganizationID)
+		if failed == nil && c.Service.EndCheckouts(ctx, order.CustomerID, page.ID) == nil {
+			made.seen = orderOf(mapper.SubscriptionToEntity(theirs))
+		}
+	}
 	if err != nil {
 		return "", err
 	}

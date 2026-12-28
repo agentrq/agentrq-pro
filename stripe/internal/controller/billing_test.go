@@ -1083,6 +1083,18 @@ func TestAnOpenOrderCounts(t *testing.T) {
 	counts("given up, and read", over, 0, 0, false)
 }
 
+// A closed organization is not told how many can be in while an order is open:
+// nobody can join it at all.
+func TestAClosedOrganizationWaitsForNoOrder(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusFreeEnded).Error)
+	b, err := w.Billing(ctx, ada)
+	if err != nil || !b.Closed || b.Ordered != 0 {
+		t.Errorf("closed: %v, %d ordered, %v", b.Closed, b.Ordered, err)
+	}
+}
+
 // written is the order that is written down.
 func (w *world) written(t *testing.T) (o order) {
 	t.Helper()
@@ -1221,6 +1233,41 @@ func TestTheOthersOrderStays(t *testing.T) {
 		if stays == 0 {
 			t.Errorf("%s: it never came to it", name)
 		}
+	}
+}
+
+// Who orders at the same time may have had their page ended by this one before
+// theirs was written down. This one's address is given to nobody either, so
+// theirs is not to hold anybody back.
+func TestAnOrderWrittenAfterItsPageWasEnded(t *testing.T) {
+	came := 0
+	for step := range 16 {
+		w := selling(t)
+		w.buy(t, monthly)
+		o := w.shown(t, monthly)
+		written := false
+		var after func(n int) func()
+		after = func(n int) func() {
+			if n > 0 {
+				return func() { w.stripe.BeforeAnswer(after(n - 1)) }
+			}
+			return func() {
+				written = true
+				must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_plan_id = ?, checkout_seats = 2, payable_until = ?, readings = readings + 1", entity.PlanPro, now.Add(open+time.Second)).Error)
+			}
+		}
+		w.afterPage(2, after(step))
+		url, err := w.Checkout(ctx, ada, o)
+		w.stripe.BeforeAnswer(nil)
+		if !written || !errors.Is(err, entity.ErrBusy) {
+			continue
+		}
+		if came++; url != "" || w.written(t) != (order{}) {
+			t.Errorf("step %d: %q, and %+v stays", step, url, w.written(t))
+		}
+	}
+	if came == 0 {
+		t.Error("it never came to it")
 	}
 }
 
