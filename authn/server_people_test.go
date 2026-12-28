@@ -182,6 +182,12 @@ const invitationsPath = "/organization/invitations"
 
 func membersPath(id int64) string { return "/organization/members/" + b62(id) }
 
+// name gives founder's organization the name anybody is invited to.
+func (s *site) name(founder int64) {
+	s.t.Helper()
+	s.want(founder, founder, http.MethodPut, "/organization", `{"name":"Engine Works"}`, http.StatusNoContent, "")
+}
+
 // invite has by, on account, invite the address, and is the invitation's id
 // and its link's token: the test's server sends no email.
 func (s *site) invite(by, account int64, email, role string) (id, token string) {
@@ -218,6 +224,13 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.AddWorkspace(700, founder, "Engine")
 
+			// Nobody is invited to an organization without a name of its own.
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal","unnamed":true`)
+			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"bob@example.com","role":"member"}`, http.StatusConflict, `"reason":"unnamed"`)
+			s.want(founder, founder, http.MethodPut, "/organization", `{"name":"evil.example"}`, http.StatusUnprocessableEntity, `"reason":"name"`)
+			s.want(outsider, founder, http.MethodPut, "/organization", `{"name":"Theirs"}`, http.StatusForbidden, "")
+			s.name(founder)
+
 			_, toAda := s.invite(founder, founder, strings.ToUpper(ada.email), "member")
 			toBob, _ := s.invite(founder, founder, "bob@example.com", "admin")
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"`+ada.email+`","role":"admin"}`, http.StatusConflict, "alreadyInvited")
@@ -237,10 +250,14 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 			s.want(bob, bob, http.MethodPost, "/organization-invitations/"+toBob+"/accept", "", http.StatusOK, `{"accountId":"`+b62(founder)+`"}`)
-			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Fay","role":"admin"}]}` {
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Engine Works","role":"admin"}]}` {
 				t.Errorf("Bob works on %s", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
+			// What a member's page shows: whose it is, and since when each is in.
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works"`)
 			// Ada signs in for the first time.
 			b := s.browser()
 			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
@@ -257,6 +274,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				{http.MethodGet, invitationsPath, ""}, {http.MethodPost, invitationsPath, `{"email":"e@example.com","role":"admin"}`},
 				{http.MethodDelete, invitationsPath + "/" + late.Invitation.ID, ""},
 				{http.MethodPut, membersPath(member), `{"role":"admin"}`}, {http.MethodDelete, membersPath(bob), ""},
+				{http.MethodPut, "/organization", `{"name":"Mine now"}`},
 			} {
 				s.want(member, founder, r[0], r[1], r[2], http.StatusForbidden, "notAdmin")
 				s.want(outsider, founder, r[0], r[1], r[2], http.StatusForbidden, "account_not_allowed")
@@ -324,6 +342,7 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 				return limit.Plan{Seats: map[int64]int64{founder: 3}[account]}, nil
 			}})
 			defer limit.HavePlans(nil)
+			s.name(founder)
 			var wg sync.WaitGroup
 			made := make([]int, 8)
 			for i := range made {
@@ -338,6 +357,7 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			}
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"q@example.com","role":"member"}`, http.StatusForbidden, `"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"`)
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":3`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
 			if n, err := CountPeople(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); n != 3 || err != nil {
 				t.Errorf("another add-on counts %d, %v", n, err)
 			}
@@ -418,10 +438,11 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 			}
 
 			// The page of a link, for anybody: no full address, and no id.
+			s.name(founder)
 			toAda, token := s.invite(founder, founder, ada.email, "member")
 			b := s.browser()
 			if status, body := b.public("/invitation", tokenBody(token)); status != http.StatusOK ||
-				!strings.Contains(body, `{"invitation":{"organizationName":"Fay","invitedByName":"Fay","role":"member","email":"a•••@example.com","expiresAt":"`) || strings.Contains(body, "emailMatches") {
+				!strings.Contains(body, `{"invitation":{"organizationName":"Engine Works","invitedByName":"Fay","role":"member","email":"a•••@example.com","expiresAt":"`) || strings.Contains(body, "emailMatches") {
 				t.Errorf("the page: %d %s", status, body)
 			}
 			gone("")
@@ -552,6 +573,7 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 		s.AddUser(id, name)
 		s.organization(id)
 	}
+	s.name(founder)
 	id := regexp.MustCompile(`"(id|email|createdAt|expiresAt)":"[^"]*"`)
 	var answers []string
 	for _, email := range []string{"bob@example.com", "new@example.com"} {

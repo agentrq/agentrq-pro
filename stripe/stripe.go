@@ -48,7 +48,7 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsUrl: \"\"\ntermsVersion: \"\"\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset},
 	Check:      check,

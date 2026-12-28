@@ -57,6 +57,16 @@ func (m *memory) CountSeats(context.Context, int64) (int64, error) {
 	return m.seats, m.call("CountSeats")
 }
 
+func (m *memory) SaveName(_ context.Context, organizationID int64, name string) error {
+	if err := m.call("SaveName"); err != nil {
+		return err
+	}
+	o := m.organizations[organizationID]
+	o.Name = name
+	m.organizations[organizationID] = o
+	return nil
+}
+
 func (m *memory) SaveRole(_ context.Context, organizationID, userID int64, role model.Role) error {
 	if err := m.call("SaveRole"); err != nil {
 		return err
@@ -671,4 +681,32 @@ func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined
 		}
 	}
 	return out, m.call("ListJoined")
+}
+
+// The organization is that of the account worked on, with what its page needs:
+// whether anybody is invited, how many places are taken and there are, and a
+// name that tells a member whose it is.
+func TestTheOrganizationsPage(t *testing.T) {
+	w := newTown()
+	w.seats = 5
+	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	// One with people in and no name of its own, as an older server let be.
+	w.organizations[1000+ada] = model.Organization{ID: 1000 + ada, Name: entity.PersonalName, Plan: model.PlanFree}
+	for person, name := range map[int64]string{ada: "Personal", bob: "Ada"} {
+		org, err := w.Organization(ctx, on(person))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if org.Name != name || !org.Inviting || org.People != 4 || org.Seats != 5 || len(org.Members) != 3 {
+			t.Errorf("person %d: %q, inviting %v, %d of %d, %d members", person, org.Name, org.Inviting, org.People, org.Seats, len(org.Members))
+		}
+	}
+	for _, step := range []string{"GetOrganization", "CountPeople", "CountSeats"} {
+		w.fail = map[string]error{step: errDown}
+		if _, err := w.Organization(ctx, on(ada)); !errors.Is(err, errDown) {
+			t.Errorf("%s broken: %v", step, err)
+		}
+	}
 }

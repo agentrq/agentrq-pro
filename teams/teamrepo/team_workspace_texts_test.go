@@ -94,6 +94,7 @@ func TestTheTeamTextsAWorkspaceGets(t *testing.T) {
 func TestASharesTeamTextsAndItsChoice(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
+		db.Create([]Workspace{{ID: 100, UserID: 10}, {ID: 200, UserID: 11}})
 		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 1, UserID: 11})
 		share := func(id, workspace, user int64) teammodel.WorkspaceShare {
 			return teammodel.WorkspaceShare{ID: id, TeamID: 1, WorkspaceID: workspace, UserID: user, CreatedAt: teamT0, UpdatedAt: teamT0}
@@ -203,7 +204,7 @@ func TestAWorkspaceUsesOneTeamsTexts(t *testing.T) {
 		for _, f := range []struct {
 			kind, table string
 			skip        int
-		}{{"row", "addon_teams_workspace_shares", 0}, {"raw", "", 1}} {
+		}{{"row", "addon_teams_workspace_shares", 0}, {"update", "workspaces", 0}} {
 			failTeamStatement(t, db, f.kind, f.table, f.skip)
 			if _, _, err := r.SetWorkspaceShare(ctx, on, infra, testIDs, v+1, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("%s failing answered %v", f.kind, err)

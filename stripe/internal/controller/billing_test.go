@@ -146,7 +146,7 @@ func TestSubscribing(t *testing.T) {
 	}
 	c := w.buy(t, monthly)
 	if c.Seats != 1 || c.TrialDays != 7 || !c.Managed || c.Expires != now.Add(time.Hour).Unix() ||
-		c.Done != "https://app.example/settings?tab=addon-stripe-billing&checkout=done&account=00000000007" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&checkout=back&account=00000000007" {
+		c.Done != "https://app.example/settings?tab=addon-stripe-billing&account=00000000007&checkout=done" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&account=00000000007&checkout=back" {
 		t.Errorf("%+v", c)
 	}
 	// Whoever closes the page and comes back is where they were.

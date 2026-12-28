@@ -250,7 +250,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, page)
 		}
 		made := pretend.Checkouts()[had:]
-		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done&account="+monoflake.ID(ada).String()) {
+		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&account="+monoflake.ID(ada).String()+"&checkout=done") {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)

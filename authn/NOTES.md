@@ -154,5 +154,7 @@
   somebody's own on purpose must store the row, or the next request makes it
   again.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **A name that reads as AgentRQ or a disguised Personal is refused**, our own
+  team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.

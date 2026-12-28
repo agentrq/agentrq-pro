@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -21,14 +22,10 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 )
 
-// fakeOrganizations gives everyone an organization of their own.
+// fakeOrganizations lists everyone's own.
 type fakeOrganizations struct {
 	controller.Organizations
 	err error
-}
-
-func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organization, error) {
-	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanLicensed, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
 // fakeMembers answers err to whatever is asked, and keeps what that was.
@@ -40,6 +37,14 @@ type fakeMembers struct {
 
 func (f fakeMembers) ask(what ...any) {
 	*f.asked = append(*f.asked, strings.TrimSpace(fmt.Sprintln(what...)))
+}
+
+func (f fakeMembers) Organization(_ context.Context, by entity.Acting) (entity.Organization, error) {
+	f.ask("organization", by)
+	return entity.Organization{
+		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 3,
+		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
+	}, f.err
 }
 
 func (f fakeMembers) Invitations(_ context.Context, by entity.Acting) (entity.Invitations, error) {
@@ -87,6 +92,11 @@ func (f fakeMembers) TakeBack(_ context.Context, by entity.Acting, id int64) err
 	return f.err
 }
 
+func (f fakeMembers) Rename(_ context.Context, by entity.Acting, name string) error {
+	f.ask("rename", by, name)
+	return f.err
+}
+
 func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, role entity.Role) error {
 	f.ask("role", by, userID, role)
 	return f.err
@@ -117,7 +127,7 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
@@ -178,6 +188,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPost, invitation + "/send", "", http.StatusOK, `{"invitation":{"id":"00000000005","email":"","role":"unknown","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "send {8 7} 5"},
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
+		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
 	}
 	for _, r := range routes {
@@ -204,6 +215,8 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrGone:           `410 {"error":{"message":"this invitation is no longer valid: ask for a new one","code":410,"reason":"invitationGone"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
+		controller.ErrName:           `422 {"error":{"message":"a name is 1 to 60 characters, not Personal or AgentRQ, without a web address or hidden characters","code":422,"reason":"name"}}`,
+		controller.ErrUnnamed:        `409 {"error":{"message":"name your organization before you invite anybody","code":409,"reason":"unnamed"}}`,
 		controller.ErrAlreadyIn:      `409 {"error":{"message":"this person is in the organization already","code":409,"reason":"alreadyIn"}}`,
 		controller.ErrAlreadyInvited: `409 {"error":{"message":"this address is invited already","code":409,"reason":"alreadyInvited"}}`,
 		controller.ErrFounder:        `409 {"error":{"message":"the account belongs to this person, who stays its admin","code":409,"reason":"founder"}}`,
