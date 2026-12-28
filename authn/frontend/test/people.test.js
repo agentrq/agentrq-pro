@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 import { goToAccount } from '../account.js'
 import { expiresIn, sentence } from '../words.js'
@@ -95,7 +96,7 @@ const dialog = () => document.body.querySelector('[role="dialog"]')
 const dialogButton = (label) => [...dialog().querySelectorAll('button')].find((b) => b.textContent.trim() === label)
 
 async function open(options) {
-  const state = server(options)
+  const state = options?.state ?? server(options)
   vi.stubGlobal('fetch', state.fetch)
   page = document.createElement('div')
   document.body.append(page)
@@ -124,6 +125,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   forgetUser()
+  noteAccount(null)
 })
 
 describe('what an admin sees', () => {
@@ -161,36 +163,93 @@ describe('what an admin sees', () => {
     expect(text('organization-founder')).toEqual(['The account is Fay’s, who stays its admin and cannot leave it or be removed.'])
   })
 
-  it('counts the places where there is a limit', async () => {
+  it('counts the seats where there is a limit', async () => {
     await open({ seats: 5, invitations })
-    expect(text('organization-places')).toEqual(['4 of 5 places taken'])
+    expect(text('organization-places')).toEqual(['4 of 5 seats taken'])
     expect(one('invite-form')).toBeDefined()
   })
 
-  it('counts apart where a plan has fewer places than are in already', async () => {
+  it('counts apart where a plan has fewer seats than are in already', async () => {
     await open({ seats: 2 })
-    expect(text('organization-places')).toEqual(['3 in or invited, 2 places'])
-    expect(text('organization-full')).toEqual(['There are more people and invitations than places.Add places'])
+    expect(text('organization-places')).toEqual(['3 in or invited, 2 seats'])
+    expect(text('organization-full')).toEqual(['There are more people and invitations than seats.Add seats'])
   })
 
-  it('counts apart for a single place too', async () => {
+  it('counts apart for a single seat too', async () => {
     await open({ seats: 1 })
-    expect(text('organization-places')).toEqual(['3 in or invited, 1 place'])
+    expect(text('organization-places')).toEqual(['3 in or invited, 1 seat'])
   })
 
-  it('says why nobody more can be invited when every place is taken, and leads to where there are more', async () => {
+  it('says why nobody more can be invited when every seat is taken, and leads to where there are more', async () => {
     await open({ seats: 3 })
     expect(one('invite-form')).toBeUndefined()
-    expect(text('organization-full')).toEqual(['All 3 places are taken or invited.Add places'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken.Add seats'])
     expect(one('organization-add-places').getAttribute('href')).toBe('/settings?tab=addon-stripe-billing')
   })
 })
 
-describe('a place of one', () => {
+describe('without a plan', () => {
+  const NO_PLAN = { message: 'It needs a plan.', pages: ['/billing'] }
+
+  it('leads to the plans instead of inviting, and asks for no invitations', async () => {
+    noteAccount(NO_PLAN)
+    const state = await open()
+    expect(state.calls).toEqual(['GET /organization'])
+    expect([one('invite-form'), one('organization-problem')]).toEqual([undefined, undefined])
+    expect(text('organization-no-plan')).toEqual(['You need a running plan to invite people.Billing'])
+    expect(one('organization-choose-plan').getAttribute('href')).toBe('/billing')
+    expect(all('organization-member')).toHaveLength(3)
+  })
+
+  it('says it too where the plan went while the page was open', async () => {
+    const state = server()
+    const answer = state.fetch
+    state.fetch = vi.fn(async (url, init) => {
+      if (!url.endsWith('/organization/invitations')) return answer(url, init)
+      noteAccount(NO_PLAN)
+      return { ok: false, status: 403, headers: new Headers(), json: async () => ({ error: { message: 'It needs a plan.' } }) }
+    })
+    await open({ state })
+    expect(one('organization-problem')).toBeUndefined()
+    expect(text('organization-no-plan')).toHaveLength(1)
+  })
+
+  it('reads everything again once there is a plan, and once it is gone', async () => {
+    noteAccount(NO_PLAN)
+    const state = await open({ invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
+    expect(all('invitation')).toHaveLength(0)
+    noteAccount(null)
+    await settled()
+    expect([all('invitation').length, !!one('invite-form')]).toEqual([1, true])
+    noteAccount(NO_PLAN)
+    await settled()
+    expect([all('invitation').length, one('invite-form')]).toEqual([0, undefined])
+    state.refuse['GET /organization'] = [500, { message: 'away' }]
+    noteAccount(null)
+    await settled()
+    expect(text('organization-problem')).toEqual(['The open invitations could not be loaded.'])
+  })
+
+  it('says nothing of it to a member, who can choose none', async () => {
+    noteAccount(NO_PLAN)
+    await open({ as: CY })
+    expect(one('organization-no-plan')).toBeUndefined()
+  })
+})
+
+describe('seats that invitations hold', () => {
+  it('are taken too', async () => {
+    await open({ people: [FAY], seats: 3, invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }, { id: '31', email: 'eve@example.com', role: 'member', expiresAt: soon() }] })
+    expect(text('organization-places')).toEqual(['3 of 3 seats taken'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken, open invitations included.Add seats'])
+  })
+})
+
+describe('a seat of one', () => {
   it('is written as one', async () => {
     await open({ people: [FAY], seats: 1 })
-    expect(text('organization-places')).toEqual(['1 of 1 place taken'])
-    expect(text('organization-full')).toEqual(['The only place is taken.Add places'])
+    expect(text('organization-places')).toEqual(['1 of 1 seat taken'])
+    expect(text('organization-full')).toEqual(['The only seat is taken.Add seats'])
   })
 })
 
@@ -202,13 +261,13 @@ describe('what a member sees', () => {
     expect(all('member-role')).toHaveLength(0)
     expect(all('member-remove')).toHaveLength(0)
     expect(all('member-leave')).toHaveLength(1)
-    expect(text('organization-places')).toEqual(['3 of 9 places taken'])
+    expect(text('organization-places')).toEqual(['3 of 9 seats taken'])
     expect(page.querySelectorAll('[data-test="organization-role"]')).toHaveLength(3)
   })
 
-  it('says whom to ask when no place is free', async () => {
+  it('says whom to ask when no seat is free', async () => {
     await open({ as: CY, seats: 3 })
-    expect(text('organization-full')).toEqual(['All 3 places are taken or invited. To add more, ask an admin: Fay, Bob.'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken. To add more, ask an admin: Fay, Bob.'])
     expect(one('organization-add-places')).toBeUndefined()
   })
 })
@@ -250,12 +309,12 @@ describe('inviting', () => {
     expect(one('invite-error')).toBeUndefined()
   })
 
-  it('shows the places taken when the last one went meanwhile', async () => {
+  it('shows the seats taken when the last one went meanwhile', async () => {
     const state = await open({ seats: 4 })
     state.refuse['POST /organization/invitations'] = [403, { message: 'every seat of the organization is taken or invited', reason: 'noSeat' }]
     state.people.push(person('10', 'Di', 'member'))
     await invite('ada@example.com')
-    expect(text('organization-full')).toEqual(['All 4 places are taken or invited.Add places'])
+    expect(text('organization-full')).toEqual(['All 4 seats are taken.Add seats'])
   })
 })
 
@@ -290,12 +349,12 @@ describe('open invitations', () => {
     expect(one('invite-link')).toBeDefined()
   })
 
-  it('takes one back, which frees its place', async () => {
+  it('takes one back, which frees its seat', async () => {
     const state = await open({ invitations, seats: 4 })
     await click(one('invitation-take-back'))
     expect(state.calls).toContain('DELETE /organization/invitations/30')
     expect(one('invitation')).toBeUndefined()
-    expect(text('organization-places')).toEqual(['3 of 4 places taken'])
+    expect(text('organization-places')).toEqual(['3 of 4 seats taken'])
   })
 
   it('says why one could not be sent or taken back, and reads them again', async () => {
@@ -405,11 +464,81 @@ describe('removing and leaving', () => {
     expect(state.calls).not.toContain('GET /machines')
   })
 
+  // Which of their machines are renewed by themselves, and which wait.
+  const machine = (id, name, more = {}) => ({ id, name, online: true, ...more })
+  const MACHINES = [
+    machine('m1', 'build-server'),
+    machine('m2', '', { hostname: 'fay-laptop' }),
+    machine('m3', 'old-mac', { online: false, willNeedConfirmation: true }),
+  ]
+  // As read, however it is wrapped.
+  const said = (el) => el.textContent.replace(/\s+/g, ' ')
+  const choices = () => [...dialog().querySelectorAll('input[type="checkbox"]')]
+  const removed = (state) => state.calls.find((c) => c.startsWith('DELETE /organization/members/'))
+
+  it('names the machines that renew themselves, each to be asked about, and those that wait', async () => {
+    const state = await open({ machines: MACHINES })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('These machines get a new login by themselves. If one of them is really switched off right now, tick Ask first.')
+    expect(choices().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['Ask first: build-server', false], ['Ask first: fay-laptop', false]])
+    expect(said(dialog())).toContain('old-mac gets its own when you confirm it on its page under Machines.')
+    await click(dialogButton('Remove'))
+    // Said to wait, so named too: one that connects meanwhile would renew itself.
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m3"]}`)
+  })
+
+  it('sends the machines ticked, and starts with none ticked each time', async () => {
+    const state = await open({ machines: MACHINES })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    await click(choices()[1])
+    await click(dialogButton('Cancel'))
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(choices().map((box) => box.checked)).toEqual([false, false])
+    await click(choices()[0])
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m1","m3"]}`)
+  })
+
+  it('names who confirms to an admin who is not the founder, and counts what does not fit', async () => {
+    const waiting = ['a', 'b', 'c', 'd', 'e'].map((n) => machine(n, n, { online: false, willNeedConfirmation: true }))
+    await open({ as: BOB, machines: waiting })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('a, b, c and 2 more get a new login when Fay confirms them on their page under Machines.')
+    expect(choices()).toEqual([])
+    expect(said(dialog())).not.toContain('Ask first')
+  })
+
+  it('names two that wait, and who confirms them for an admin', async () => {
+    await open({ as: BOB, machines: [machine('m1', 'build-server'), machine('m2', 'ci-box'), machine('x', 'x', { willNeedConfirmation: true }), machine('y', 'y', { willNeedConfirmation: true })] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('x and y get theirs when Fay confirms them on their page under Machines.')
+  })
+
+  it('speaks of one machine as one', async () => {
+    const state = await open({ machines: [machine('m1', 'build-server')] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('This machine gets a new login by itself. If it is really switched off right now, tick Ask first.')
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    // Alone, it has no other login to be compared with.
+    await open({ machines: [machine('x', 'x', { willNeedConfirmation: true })] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('x gets a new login when you confirm it on its page under Machines.')
+  })
+
   it('says it too where the machines cannot be read', async () => {
     const state = await open()
     state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(dialog().textContent).toContain(KEYS)
+    expect(dialog().textContent).toContain('Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.')
+    // None is known, so none is named.
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
   })
 
   it('leaves for one’s own account', async () => {
@@ -461,7 +590,7 @@ describe('with inviting off', () => {
     const state = await open({ people: [FAY], inviting: false })
     expect(state.calls).toEqual(['GET /organization'])
     expect(page.querySelectorAll('button, a, select, input:not([readonly])')).toHaveLength(0)
-    expect(page.textContent).not.toMatch(/invite|since|place/i)
+    expect(page.textContent).not.toMatch(/invite|since|seat/i)
   })
 
   it('still removes who is in, lists no invitations and counts nothing', async () => {

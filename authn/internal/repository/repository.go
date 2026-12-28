@@ -92,8 +92,9 @@ type (
 		// in the transaction r is on.
 		TellNew(ctx context.Context, id int64) error
 		// EndAgentTokens has the server end the tokens of every agent launched
-		// for the account, in the transaction r is on.
-		EndAgentTokens(ctx context.Context, accountID int64) error
+		// for the account, in the transaction r is on. The account's machines in
+		// ask then wait to be confirmed instead of renewing themselves.
+		EndAgentTokens(ctx context.Context, accountID int64, ask ...int64) error
 
 		// SaveMemberID gives the membership oldID the id newID, and
 		// SaveMemberUser every membership of the account oldID to newID.
@@ -400,9 +401,9 @@ func (r *repository) TellNew(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (r *repository) EndAgentTokens(ctx context.Context, accountID int64) error {
+func (r *repository) EndAgentTokens(ctx context.Context, accountID int64, ask ...int64) error {
 	if end := onMemberRemoved.Load(); end != nil && *end != nil {
-		return (*end)(r.DB(ctx), accountID)
+		return (*end)(r.DB(ctx), accountID, ask...)
 	}
 	return nil
 }

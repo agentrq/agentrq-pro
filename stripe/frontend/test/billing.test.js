@@ -99,13 +99,13 @@ describe('what is paid', () => {
   it('lists the next payment, the seats and the agents', () => {
     expect(lines(active, { amount: 2500, taxed: true })).toEqual([
       { label: 'Next payment', value: '$25.00 + tax on January 27, 2027', under: '' },
-      { label: 'Seats', value: '1 of 1 used', under: '1 seat for $20 a month + tax' },
+      { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month + tax' },
       { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month + tax' },
     ])
     // None is added: no word about it.
     expect(lines(active, { amount: 2500, taxed: false })).toEqual([
       { label: 'Next payment', value: '$25.00 on January 27, 2027', under: '' },
-      { label: 'Seats', value: '1 of 1 used', under: '1 seat for $20 a month' },
+      { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month' },
       { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month' },
     ])
   })
@@ -120,7 +120,7 @@ describe('what is paid', () => {
   it('counts for every seat, and names the day alone while the amount is not known', () => {
     expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, null)).toEqual([
       { label: 'First payment', value: 'When the trial ends', under: '' },
-      { label: 'Seats', value: '1 of 2 used', under: '2 seats for $40 a month' },
+      { label: 'Seats', value: '1 of 2 seats taken', under: '2 seats for $40 a month' },
       { label: 'Active agents', value: 'Up to 20', under: '' },
     ])
   })
@@ -135,8 +135,13 @@ describe('what is paid', () => {
     const [first] = lines({ ...active, status: 'trial', endsAt: later }, { amount: 2500, taxed: false })
     expect(first).toEqual({ label: 'First payment', value: '$25.00 on January 27, 2027', under: '' })
   })
+  it.each([
+    [{ seats: 3, people: 1, invited: 2 }, '3 of 3 seats taken: 1 person, 2 invited'],
+    [{ seats: 5, people: 2, invited: 1 }, '3 of 5 seats taken: 2 people, 1 invited'],
+    [{ seats: 2, people: 1, invited: 2 }, '3 in or invited, 2 seats: 1 person, 2 invited'],
+  ])('counts who is invited as the Organization tab does: %j', (has, says) => expect(lines({ ...active, ...has }, null)[1].value).toBe(says))
   it('says when more have joined than there are seats', () => {
-    expect(lines({ ...active, people: 3 }, null)[1]).toEqual({ label: 'Seats', value: '3 used, 1 paid for', under: '1 seat for $20 a month' })
+    expect(lines({ ...active, people: 3 }, null)[1]).toEqual({ label: 'Seats', value: '3 in or invited, 1 seat', under: '1 seat for $20 a month' })
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })

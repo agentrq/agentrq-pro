@@ -527,6 +527,9 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.start("off", false, func(t *testing.T, s *site) { accountidtest.AddUser(t, s.Server, 7, "Ada") })
 		st.start("on", true, func(t *testing.T, s *site) {
+			if Inviting() {
+				t.Error("nobody turned inviting on")
+			}
 			if !Built() {
 				t.Error("the add-on runs, and Built says it does not")
 			}
