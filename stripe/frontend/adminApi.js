@@ -8,12 +8,12 @@ import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
 
 const NOT_SAVED = 'The server could not confirm the save. Go back to the plans to see what is stored.'
 
-async function ask(path, method, body, fallback) {
+async function ask(path, method, body, fallback, waits = method === 'GET') {
   const res = await fetch(`${ADMIN_BASE_URL}/addons/stripe${path}`, {
     method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   }).catch((e) => {
     // A page's read waits for a server that is away, which it knows by this.
-    if (method === 'GET') throw e
+    if (waits) throw e
     // The browser's own words for a lost connection say nothing of the plan.
     throw new Error(fallback)
   })
@@ -51,7 +51,7 @@ export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load
 
 // How much of one of them would be deleted now: { workspaces, tasks, files,
 // others }, others being all other records. It can take seconds.
-export const fetchContents = (id) => ask(`/canceled/${id}/contents`, 'GET', null, 'It could not be counted. Try again.')
+export const fetchContents = (id) => ask(`/canceled/${id}/contents`, 'GET', null, 'It could not be counted. Try again.', false)
 
 // Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
 // organizations, untold }], mail }. mail is whether the server sends email, and

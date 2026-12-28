@@ -191,6 +191,9 @@ describe('the list', () => {
     expect(all('canceled-count').map((b) => [b.textContent, b.getAttribute('aria-label')])).toEqual([['Count what is in it', 'Count what is in Acme of ada@example.com']])
     await click('canceled-count')
     expect([text('canceled-contents'), text('canceled-count')]).toEqual(['It could not be counted. Try again.', 'Try again'])
+    over['GET /stripe/canceled/a/contents'] = lost
+    await click('canceled-count')
+    expect(text('canceled-contents')).toBe('It could not be counted. Try again.')
     over['GET /stripe/canceled/a/contents'] = () => json({ workspaces: 1, tasks: 1200, files: 0, others: 3 })
     await click('canceled-count')
     expect([text('canceled-contents'), one('canceled-count')]).toEqual(['1 workspace, 1,200 tasks and 3 other records, and what add-ons keep for it.', undefined])

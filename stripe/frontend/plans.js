@@ -148,7 +148,7 @@ export const canceledSays = (o, deletes) => ({
 /** What of an organization would be deleted, as one sentence. */
 export function contentsSay({ workspaces, tasks, files, others }) {
   const all = [[workspaces, 'workspace'], [tasks, 'task'], [files, 'file'], [others, 'other record']].filter(([n]) => n).map(([n, one]) => plural(n, one))
-  if (!all.length) return 'There is nothing in it.'
+  if (!all.length) return 'Nothing but what add-ons may keep for it.'
   const last = all.pop()
   return `${all.length ? `${all.join(', ')} and ` : ''}${last}, and what add-ons keep for it.`
 }

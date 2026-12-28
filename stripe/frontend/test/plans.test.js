@@ -138,7 +138,7 @@ it('writes the prices of a plan', () => {
 
 it('says what is in an organization', () => {
   const none = { workspaces: 0, tasks: 0, files: 0, others: 0 }
-  expect(contentsSay(none)).toBe('There is nothing in it.')
+  expect(contentsSay(none)).toBe('Nothing but what add-ons may keep for it.')
   expect(contentsSay({ ...none, files: 1 })).toBe('1 file, and what add-ons keep for it.')
   expect(contentsSay({ workspaces: 2, tasks: 3, files: 4, others: 5 })).toBe('2 workspaces, 3 tasks, 4 files and 5 other records, and what add-ons keep for it.')
 })

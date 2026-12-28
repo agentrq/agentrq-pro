@@ -68,6 +68,10 @@ func (c *controller) CanceledContents(ctx context.Context, organizationID int64)
 		return entity.Contents{}, entity.ErrNotFound
 	}
 	counts, err := c.Contents(ctx, account)
+	if errors.Is(err, addon.ErrNotFound) {
+		// Deleted just now: its organization goes a little later.
+		return entity.Contents{}, entity.ErrNotFound
+	}
 	return mapper.ContentsToEntity(counts), err
 }
 

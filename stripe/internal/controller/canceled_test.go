@@ -752,9 +752,11 @@ func TestCanceledContents(t *testing.T) {
 	if got, err := w.CanceledContents(ctx, 1); account == 0 || err != nil || got != want {
 		t.Errorf("%+v, %v", got, err)
 	}
-	w.uncounted = true
-	if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, down) {
-		t.Errorf("uncounted: %v", err)
+	for why, want := range map[error]error{down: down, addon.ErrNotFound: entity.ErrNotFound} {
+		w.uncounted = why
+		if _, err := w.CanceledContents(ctx, 1); !errors.Is(err, want) {
+			t.Errorf("uncounted for %v: %v", why, err)
+		}
 	}
 	for _, call := range []string{"GetByOrganization", "AccountOf"} {
 		w.repo.fails = call
@@ -762,7 +764,7 @@ func TestCanceledContents(t *testing.T) {
 			t.Errorf("%s: %v", call, err)
 		}
 	}
-	w.repo.fails, w.uncounted = "", false
+	w.repo.fails, w.uncounted = "", nil
 	if _, err := w.CanceledContents(ctx, 99); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("of nobody: %v", err)
 	}

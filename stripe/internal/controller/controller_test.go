@@ -427,8 +427,8 @@ type world struct {
 	// and noMail that the server sends none. An address in unreachable fails.
 	mails, bodies []string
 	noMail        bool
-	// uncounted has the server not count what is in an account.
-	uncounted   bool
+	// uncounted is why the server does not count what is in an account.
+	uncounted   error
 	unreachable map[int64]bool
 	// homeless have no address.
 	homeless map[int64]bool
@@ -479,8 +479,8 @@ func start(t *testing.T) *world {
 		ClosedChanged: func(context.Context) error { w.opened++; return w.notOpened },
 		MailOn:        func() bool { return !w.noMail },
 		Contents: func(_ context.Context, account int64) (map[string]int64, error) {
-			if w.uncounted {
-				return nil, down
+			if w.uncounted != nil {
+				return nil, w.uncounted
 			}
 			return map[string]int64{"workspaces": account, "tasks": 2, "files": 3, "messages": 4, "events": 5}, nil
 		},
