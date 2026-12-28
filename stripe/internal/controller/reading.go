@@ -103,7 +103,10 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	if has.PlanID != s.PlanID || runs(b.Status) != runs(s.Status) {
 		s.PlanSince = at
 	}
-	s.SubscriptionID, s.Status, s.EndedAt = b.ID, b.Status, b.EndedAt
+	if at := renewedAt(s, b, prices[has.PriceID].Period); !at.IsZero() || b.ID != s.SubscriptionID {
+		s.RenewedAt = at
+	}
+	s.SubscriptionID, s.Status, s.BeganAt, s.EndedAt = b.ID, b.Status, b.BeganAt, b.EndedAt
 	s.PaidUntil, s.EndsAt, s.PendingUntil, s.Next = b.PaidUntil, b.EndsAt, b.PendingUntil, entity.Next{}
 	if !b.NextFrom.IsZero() {
 		// One at a price that was not made here is of no plan.
@@ -113,6 +116,23 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	s.Reopened = s.Reopened && slices.Contains(planless, s.Status)
 	s.PlanID, s.PriceID, s.AgentPriceID, s.Seats, s.ExtraAgents = has.PlanID, has.PriceID, has.AgentPriceID, has.Seats, has.ExtraAgents
 	return s, b, nil
+}
+
+// renewedAt is when b was paid for, if that was the first payment after its trial
+// or one for another year, s being what was known before; zero for nothing new. A
+// change to the year begins one too, but renews nothing: a renewal begins when the
+// last period ended. It counts before it is paid too: by then s has the new
+// period. The end of a trial counts however long ago nobody read it, and so does
+// that of a second one; Stripe's times of the same are a second apart.
+func renewedAt(s entity.Subscription, b entity.Bought, period entity.Period) time.Time {
+	same := b.ID == s.SubscriptionID
+	if period == entity.PeriodYear && same && b.PaidFrom.Sub(s.PaidUntil).Abs() <= time.Minute {
+		return b.PaidFrom
+	}
+	if b.Status != entity.StatusTrial && (!same || b.TrialEnded.After(s.RenewedAt.Add(time.Minute))) {
+		return b.TrialEnded
+	}
+	return time.Time{}
 }
 
 // whatFor is what is paid for with items, and false unless it is people, with

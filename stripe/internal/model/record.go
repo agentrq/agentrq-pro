@@ -48,8 +48,12 @@ type Consent struct {
 	UserID         int64     `gorm:"not null"`
 	// TermsURL is where the terms were, and TermsVersion which they were; ''
 	// for a server that has none.
-	TermsURL      string `gorm:"type:varchar(255);not null"`
-	TermsVersion  string `gorm:"type:varchar(64);not null"`
+	TermsURL     string `gorm:"type:varchar(255);not null"`
+	TermsVersion string `gorm:"type:varchar(64);not null"`
+	// Refunds is what stood beside the terms of getting money back; '' for
+	// nothing. Of terms accepted before this column was there it is '' too, and
+	// "Payments are not refunded." stood there.
+	Refunds       string `gorm:"type:varchar(255);not null;default:''"`
 	AgreedToRenew bool   `gorm:"not null"`
 	PlanID        int16  `gorm:"not null"`
 	PlanName      string `gorm:"type:varchar(64);not null"`

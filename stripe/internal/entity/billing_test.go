@@ -62,7 +62,18 @@ func TestNotAdminError(t *testing.T) {
 	}
 }
 
+func TestSupport(t *testing.T) {
+	for address, good := range map[string]bool{"": true, "help@example.com": true, "help": false, "Help <help@example.com>": false, "https://example.com": false} {
+		if err := CheckSupport(address); (err == nil) != good {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}
+
 func TestTerms(t *testing.T) {
+	if ToldWith(Terms{}) != "" || ToldWith(Terms{Version: "v2"}) != Refunds {
+		t.Error("refunds are spoken of without terms, or not with them")
+	}
 	good := Terms{URL: "https://a.example/terms", Version: "v2"}
 	for _, terms := range []Terms{{}, good} {
 		if err := terms.Check(); err != nil {

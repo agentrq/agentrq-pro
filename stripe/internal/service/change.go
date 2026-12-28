@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/stripe/stripe-go/v87"
 )
@@ -83,8 +84,99 @@ func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amoun
 	if err != nil {
 		return Amount{}, err
 	}
-	return withoutTax(invoice, invoice.AmountDue), nil
+	out := withoutTax(invoice, invoice.AmountDue)
+	if invoice.Lines != nil {
+		for _, line := range invoice.Lines.Data {
+			if line.Period != nil && line.Period.End > out.Until.Unix() {
+				out.Until = unix(line.Period.End)
+			}
+		}
+	}
+	return out, nil
 }
+
+func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error) {
+	params := &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID)}
+	params.Limit = stripe.Int64(page)
+	var out Payer
+	// own is the newest that was made for the period that runs, void only if there
+	// is no other, and change the first of those made for a change in it. A trial
+	// that is ended by hand and a change to the year begin a period with a change.
+	var own, change *stripe.Invoice
+	for invoice, err := range s.client.V1Invoices.List(ctx, params).All(ctx) { // the newest comes first
+		if err != nil {
+			return Payer{}, noAnswer(err)
+		}
+		if len(out.Countries) == 0 && invoice.CustomerAddress != nil {
+			out.Countries = known(invoice.CustomerAddress.Country)
+		}
+		at, void := unix(invoice.Created), invoice.Status == stripe.InvoiceStatusVoid
+		this := !from.IsZero() && at.After(from.Add(-2*time.Second)) // Stripe's times are a second apart
+		if this && at.Before(from.Add(near)) {
+			switch invoice.BillingReason {
+			case stripe.InvoiceBillingReasonSubscriptionCycle, stripe.InvoiceBillingReasonSubscriptionCreate:
+				if own == nil || own.Status == stripe.InvoiceStatusVoid {
+					own = invoice
+				}
+			default:
+				if !void {
+					change = invoice
+				}
+			}
+		}
+		if !this && len(out.Countries) > 0 {
+			break
+		}
+	}
+	if own == nil {
+		own = change
+	}
+	if own != nil && own.Status == stripe.InvoiceStatusPaid && own.StatusTransitions != nil {
+		// What was charged, after a credit, as NextPayment has it.
+		out.Paid, out.PaidAt = own.AmountDue, unix(own.StatusTransitions.PaidAt)
+	}
+	// Where they live now: an invoice may be a year old.
+	one := &stripe.SubscriptionRetrieveParams{}
+	one.AddExpand("default_payment_method")
+	one.AddExpand("customer.invoice_settings.default_payment_method")
+	sub, err := s.client.V1Subscriptions.Retrieve(ctx, subscriptionID, one)
+	if err != nil {
+		return out, refused(err)
+	}
+	by := []*stripe.PaymentMethod{sub.DefaultPaymentMethod}
+	if sub.Customer != nil {
+		if sub.Customer.Address != nil {
+			out.Countries = append(out.Countries, known(sub.Customer.Address.Country)...)
+		}
+		if sub.Customer.InvoiceSettings != nil {
+			by = append(by, sub.Customer.InvoiceSettings.DefaultPaymentMethod)
+		}
+	}
+	var cards []string
+	for _, one := range by {
+		if one != nil && one.BillingDetails != nil && one.BillingDetails.Address != nil {
+			out.Countries = append(out.Countries, known(one.BillingDetails.Address.Country)...)
+		}
+		if one != nil && one.Card != nil {
+			cards = append(cards, known(one.Card.Country)...)
+		}
+	}
+	if len(out.Countries) == 0 {
+		out.Countries = cards
+	}
+	return out, nil
+}
+
+// known is country alone, or nothing for "".
+func known(country string) []string {
+	if country == "" {
+		return nil
+	}
+	return []string{country}
+}
+
+// near is how long after the start of a period the invoice for it is made at most.
+const near = 6 * time.Hour
 
 // withoutTax is cents, an amount of invoice, without the tax that Stripe added.
 // With a credit that paid all but some of the tax, nothing but tax is left.

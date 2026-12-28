@@ -100,12 +100,13 @@ describe('the Billing tab', () => {
 
   it('lets nobody pay who has not agreed, to each plan and period and to these terms', async () => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
-    await open({ ...none, terms })
+    const refunds = 'Payments are not refunded, except where the law gives you that right.'
+    await open({ ...none, terms, refunds })
     const boxes = () => [one('billing-agree-terms'), one('billing-agree-renewal')]
     const stands = () => [...boxes().map((b) => b.checked), one('billing-take').disabled]
     const tick = async (box) => { box.click(); await nextTick() }
     expect(stands()).toEqual([false, false, true])
-    expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded.', 'I agree that this renews by itself every month, and that I pay for it each time, until I cancel.'])
+    expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded, except where the law gives you that right.', 'I agree that this renews by itself every month, and that I pay for it each time, until I cancel.'])
     expect(boxes()[0].closest('label').querySelector('a')).toMatchObject({ href: terms.url, target: '_blank', rel: 'noopener' })
     for (const [i, blocked] of [[0, true], [1, false], [0, true], [0, false]]) {
       await tick(boxes()[i])
@@ -119,7 +120,7 @@ describe('the Billing tab', () => {
     await agree()
     one('billing-take').click()
     await settled()
-    expect(calls('POST /checkout')[0][1]).toMatchObject({ planName: 'Pro', terms, agreesToRenew: true })
+    expect(calls('POST /checkout')[0][1]).toMatchObject({ planName: 'Pro', terms, refunds, agreesToRenew: true })
     expect(text('billing-error')).toEqual(['Agree to the terms first.'])
     expect(stands()).toEqual([false, true, true])
   })
