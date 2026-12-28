@@ -64,6 +64,9 @@ type (
 		// Deletes is whether the data of an organization is deleted some time
 		// after its subscription ended. Its admins are told a date only then.
 		Deletes bool
+		// Contents counts what an account has that would be deleted, by the
+		// names of the tables, and "files".
+		Contents func(ctx context.Context, accountID int64) (map[string]int64, error)
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -134,6 +137,10 @@ type (
 		// Canceled is whose subscription ended, and when their data is deleted.
 		// Their admins are told by email, at once and 3 days before that.
 		Canceled(ctx context.Context) (entity.CanceledPlan, error)
+		// CanceledContents counts what would be deleted of one of them now, and
+		// deletes nothing. ErrNotFound for one that is not among them, and for
+		// root's, of which nothing ever is.
+		CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error)
 		// Plans are those that are not deleted, in their order, without Free
 		// once nobody has it or can get it.
 		Plans(ctx context.Context) (entity.Plans, error)

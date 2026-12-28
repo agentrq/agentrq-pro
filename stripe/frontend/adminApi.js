@@ -49,6 +49,10 @@ export const decide = (free, selling) => ask('/undecided', 'POST', { free, selli
 // would have been, and confirmed whether Stripe said then that it is over.
 export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load the cancelled organizations')
 
+// How much of one of them would be deleted now: { workspaces, tasks, files,
+// others }, others being all other records. It can take seconds.
+export const fetchContents = (id) => ask(`/canceled/${id}/contents`, 'GET', null, 'It could not be counted. Try again.')
+
 // Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
 // organizations, untold }], mail }. mail is whether the server sends email, and
 // untold how many no email went to so far.

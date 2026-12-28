@@ -318,11 +318,21 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 			t.Fatalf("%d %s", status, body)
 		}
 		stands(bob, 200)
+		if status, body := s.Call(bob, "POST", "/workspaces", `{"workspace":{"name":"Work"}}`); status >= 300 {
+			t.Fatalf("a workspace: %d %s", status, body)
+		}
 
 		// Once it is over, an admin sees whose it was.
 		must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = 7, ended_at = ? WHERE subscription_id <> ''", time.Now().UTC()).Error)
 		if status, body := s.CallAdmin("GET", "/addons/stripe/canceled", ""); status != 200 || !strings.Contains(body, `"count":1`) || !strings.Contains(body, `"admins":["bob@example.com"]`) || !strings.Contains(body, `"deletes":false`) {
 			t.Errorf("canceled: %d %s", status, body)
+		}
+		// The server's own names for what is counted are those known here.
+		var of int64
+		must(t, s.DB().Raw("SELECT organization_id FROM addon_stripe_subscriptions WHERE status = 7").Scan(&of).Error)
+		must(t, s.DB().Exec("INSERT INTO tasks (id, created_at, updated_at, user_id, workspace_id, title, status) VALUES (901, ?, ?, ?, 1, 'one', 'completed')", time.Now().UTC(), time.Now().UTC(), bob).Error)
+		if status, body := s.CallAdmin("GET", "/addons/stripe/canceled/"+monoflake.ID(of).String()+"/contents", ""); status != 200 || !strings.Contains(body, `"workspaces":1,"tasks":1,"files":0`) {
+			t.Errorf("contents: %d %s", status, body)
 		}
 
 		// Who closes the page after paying is let in by Stripe's webhook.

@@ -31,6 +31,7 @@ func Admin(p Params) func(fiber.Router) {
 		r.Put("/free", p.endFree)
 		r.Post("/free/find", p.findFree)
 		r.Get("/canceled", p.canceled)
+		r.Get("/canceled/:id/contents", p.canceledContents)
 	}
 }
 

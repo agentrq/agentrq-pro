@@ -135,14 +135,23 @@ export const prices = (p) => [p.seatMonth && `${money(p.seatMonth)} a month`, p.
 
 const date = (at) => new Date(at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
 
-/** Whose organization it is, since when it is cancelled, and what becomes of its data: { who, ended, data }. */
+/** Whose organization it is, since when it is cancelled, and what becomes of its data: { who, ended, data, dated }. dated is whether there is a date for that. */
 export const canceledSays = (o, deletes) => ({
   who: `${o.admins[0] ?? 'No email address'}${o.admins.length > 1 ? ` and ${o.admins.length - 1} more` : ''}`,
   ended: `Ended on ${date(o.endedAt)}`,
-  data: o.deletesAt ? `Deleted on ${date(o.deletesAt)}`
-    : o.wouldDeleteAt ? `Would ${o.confirmed ? 'have been' : 'be'} deleted on ${date(o.wouldDeleteAt)}`
+  dated: !!(o.deletesAt || o.wouldDeleteAt),
+  data: o.deletesAt ? `Deleted from ${date(o.deletesAt)} on`
+    : o.wouldDeleteAt ? `Would ${o.confirmed ? 'have been' : 'be'} deleted from ${date(o.wouldDeleteAt)} on`
       : deletes ? 'No date yet' : 'Its data stays',
 })
+
+/** What of an organization would be deleted, as one sentence. */
+export function contentsSay({ workspaces, tasks, files, others }) {
+  const all = [[workspaces, 'workspace'], [tasks, 'task'], [files, 'file'], [others, 'other record']].filter(([n]) => n).map(([n, one]) => plural(n, one))
+  if (!all.length) return 'There is nothing in it.'
+  const last = all.pop()
+  return `${all.length ? `${all.join(', ')} and ` : ''}${last}, and what add-ons keep for it.`
+}
 
 /** When Free ends, as the list says it: the first date, and for how many unless it is for all. '' for no date. */
 export function freeEnds({ freeEndsAt, freeEnding, freeEndsForAll }) {
