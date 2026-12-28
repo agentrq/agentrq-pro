@@ -9,8 +9,10 @@ package worksontest
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +36,9 @@ func AddOn(members map[int64]int64) addon.AddOn {
 				Authenticate: h.SignIn.Authenticate,
 				WorksOn: func(_ context.Context, person, account int64) (bool, error) {
 					return members[person] == account, nil
+				},
+				Shared: func(_ context.Context, account int64) (bool, error) {
+					return slices.Contains(slices.Collect(maps.Values(members)), account), nil
 				},
 				LoginPage: func(context.Context) addon.LoginPage { return addon.LoginPage{} },
 			}}, nil

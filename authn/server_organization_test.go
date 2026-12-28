@@ -102,7 +102,8 @@ func (s *site) forgetBlock() {
 func (s *site) putBack() {
 	s.t.Helper()
 	_, err := mover(s.Host("authn")).GiveBack()
-	must(s.t, err, s.DB().AutoMigrate(&model.Account{}))
+	must(s.t, err)
+	must(s.t, MakeTables(s.DB(), &model.Account{}))
 }
 
 // addRoot makes root's account, under id, as an earlier release kept it.

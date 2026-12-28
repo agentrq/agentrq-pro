@@ -46,6 +46,8 @@ type memory struct {
 	calls []string
 	// told are the organizations another add-on heard of.
 	told []int64
+	// ended are the accounts whose agents' tokens ended.
+	ended []int64
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -174,10 +176,10 @@ func (m *memory) GetGuest(_ context.Context, userID int64) (model.Guest, error) 
 	return model.Guest{}, repository.ErrNotFound
 }
 
-func (m *memory) IsGuest(_ context.Context, userID int64) (bool, error) {
+func (m *memory) HasNone(_ context.Context, userID int64) (bool, error) {
 	_, guest := m.guests[userID]
 	_, own := m.members[userID]
-	return guest && !own, m.call("IsGuest")
+	return guest && !own, m.call("HasNone")
 }
 
 func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {
@@ -266,6 +268,11 @@ func (m *memory) CreateOrganizations(_ context.Context, os []model.Organization)
 func (m *memory) TellNew(_ context.Context, id int64) error {
 	m.told = append(m.told, id)
 	return m.call("TellNew")
+}
+
+func (m *memory) EndAgentTokens(_ context.Context, accountID int64) error {
+	m.ended = append(m.ended, accountID)
+	return m.call("EndAgentTokens")
 }
 
 func (m *memory) SaveMemberID(_ context.Context, oldID, newID int64) error {
@@ -536,6 +543,15 @@ func TestOfMembersNotRead(t *testing.T) {
 	if !errors.Is(err, errDown) || org.ID != 0 {
 		t.Errorf("%+v, %v", org, err)
 	}
+}
+
+func (m *memory) HasOthers(_ context.Context, accountID int64) (bool, error) {
+	for _, member := range m.members {
+		if member.UserID != accountID && member.OrganizationID == 1000+accountID {
+			return true, m.call("HasOthers")
+		}
+	}
+	return false, m.call("HasOthers")
 }
 
 func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {

@@ -20,6 +20,15 @@ import (
 // the add-on whether they may work there.
 func TestCallIsThePersonOnTheAccount(t *testing.T) {
 	const alice, bob, carol = int64(482467435371298817), int64(482467435371298818), int64(482467435371298819)
+	parts, err := AddOn(map[int64]int64{bob: alice}).Build(addon.Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for account, want := range map[int64]bool{alice: true, bob: false} {
+		if shared, err := parts.Authn.Shared(t.Context(), account); shared != want || err != nil {
+			t.Errorf("others on %d: %v, %v", account, shared, err)
+		}
+	}
 	who := addon.AddOn{
 		Name: "who", Block: "who", Defaults: []byte("enabled: false\n"),
 		Build: func(h addon.Host) (addon.Parts, error) {

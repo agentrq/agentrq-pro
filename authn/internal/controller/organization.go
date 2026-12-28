@@ -46,7 +46,7 @@ const (
 )
 
 // Telemetry are the actions the add-on counts.
-var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}}
+var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}, {Name: ActionOrganizationDelete}}
 
 type (
 	// Organizations knows which organization a person works in.
@@ -61,6 +61,10 @@ type (
 		// WorksOn is whether personID may work on accountID, as the database
 		// has it now: somebody removed may not at once. An error is no answer.
 		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
+		// Shared is whether anybody besides the account accountID can work on
+		// it, as the database has it now: an invitation not yet answered is
+		// nobody. An error is no answer.
+		Shared(ctx context.Context, accountID int64) (bool, error)
 		// Welcome gives who signs in their own organization. Somebody new who
 		// comes with an invitation, if not 0, has none until they answer it.
 		Welcome(ctx context.Context, personID, invitationID int64) error
@@ -220,7 +224,7 @@ func (o *organizations) Settle(ctx context.Context, personID int64) error {
 }
 
 func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
-	return o.Repository.IsGuest(ctx, personID)
+	return o.Repository.HasNone(ctx, personID)
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {
@@ -261,6 +265,9 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 		return entity.Organization{}, err
 	}
 	org, err := o.Repository.GetOrganization(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return entity.Organization{}, ErrNoAccount // deleted
+	}
 	if err != nil {
 		return entity.Organization{}, err
 	}
@@ -286,6 +293,10 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 
 func (o *organizations) WorksOn(ctx context.Context, personID, accountID int64) (bool, error) {
 	return o.Repository.HasMember(ctx, personID, accountID)
+}
+
+func (o *organizations) Shared(ctx context.Context, accountID int64) (bool, error) {
+	return o.Repository.HasOthers(ctx, accountID)
 }
 
 func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {

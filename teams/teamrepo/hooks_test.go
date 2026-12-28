@@ -316,3 +316,64 @@ func TestHooksPanoDocDeletedDropsItsShares(t *testing.T) {
 		}
 	})
 }
+
+type deadlocked struct{}
+
+func (deadlocked) Error() string    { return "deadlock detected" }
+func (deadlocked) SQLState() string { return "40P01" }
+
+// A share's change that ends in a deadlock is made again, from what it was
+// asked, and as often as changeTries; any other failure is answered at once.
+func TestShareChangesAreMadeAgainAfterADeadlock(t *testing.T) {
+	for name, db := range teamDBs(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var fails []error
+			ran := 0
+			deps := (&hookRecorder{}).deps()
+			deps.WorkspaceUnshared = func(*gorm.DB, int64, int64, int64, time.Time) error {
+				ran++
+				if ran <= len(fails) {
+					return fails[ran-1]
+				}
+				return nil
+			}
+			r := storeOver(db, deps)
+			for _, row := range []any{
+				&Workspace{ID: 100, UserID: 10, Name: "api"}, &teammodel.Team{ID: 1, Name: "core", Version: 1}, &teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 10},
+				&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10},
+			} {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			hide := func() error {
+				_, _, err := r.SetWorkspaceShare(ctx, teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: 100, UserID: 10, HideTasks: true}, sharedIn(), testIDs, 1, act())
+				return err
+			}
+			end := func() error { _, err := deleteWorkspaceShare(ctx, r, 100, 1, 10, 2, act()); return err }
+			lock := error(deadlocked{})
+			for _, c := range []struct {
+				what  string
+				call  func() error
+				fails []error
+				want  error
+				runs  int
+			}{
+				{"hiding, refused", hide, []error{errHookRefused}, errHookRefused, 1},
+				{"hiding, deadlocked each time", hide, []error{lock, lock, lock, lock}, lock, changeTries},
+				{"hiding, deadlocked once", hide, []error{lock}, nil, 2},
+				{"unsharing, deadlocked twice", end, []error{lock, lock}, nil, 3},
+			} {
+				fails, ran = c.fails, 0
+				if err := c.call(); !errors.Is(err, c.want) || ran != c.runs {
+					t.Errorf("%s: %v after %d runs, want %v after %d", c.what, err, ran, c.want, c.runs)
+				}
+			}
+			var logged int64
+			if db.Model(&teammodel.TeamManagementActivity{}).Count(&logged); logged != 2 {
+				t.Errorf("%d lines in the team's log, want one for each change", logged)
+			}
+		})
+	}
+}

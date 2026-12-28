@@ -310,6 +310,19 @@ func TestWhereAPersonWorks(t *testing.T) {
 		may(8, 5, false) // no such account
 		may(5, 7, false)
 		may(8, 3, false) // a membership's own id is no account
+		shared := func(account int64, want bool) {
+			t.Helper()
+			for _, on := range []*store{s, other} {
+				if got, err := on.HasOthers(ctx, account); got != want || err != nil {
+					t.Errorf("others in %d's: %v, %v", account, got, err)
+				}
+			}
+		}
+		shared(7, true)
+		shared(9, true)
+		shared(8, false) // 8 works on others, nobody on theirs
+		shared(5, false) // no organization
+		shared(3, false) // a membership's own id is no account
 		joined, err := s.ListJoined(ctx, 8)
 		want := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 9, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Acme", Role: model.RoleMember}}
 		if err != nil || !slices.Equal(joined, want) {
@@ -321,9 +334,13 @@ func TestWhereAPersonWorks(t *testing.T) {
 		s.must(s.db.Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
 		may(8, 7, false)
 		may(8, 9, true)
+		shared(7, false)
 		s.fail("query", 1)
 		s.fail("row", 1)
 		if got, err := s.HasMember(ctx, 8, 9); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		if got, err := s.HasOthers(ctx, 9); got || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
 		}
 		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {
@@ -378,6 +395,37 @@ func TestHoldPersonal(t *testing.T) {
 		s.must(s.db.Take(&after).Error)
 		if after != before {
 			t.Errorf("holding made %+v of %+v", after, before)
+		}
+	})
+}
+
+// The server ends the tokens in the transaction, and its error undoes that.
+func TestEndAgentTokens(t *testing.T) {
+	t.Cleanup(func() { OnMemberRemoved(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		OnMemberRemoved(nil)
+		s.must(s.EndAgentTokens(ctx, 7))
+		leave := func() error {
+			return s.Transaction(ctx, func(r Repository) error {
+				if err := r.CreateOrganization(ctx, personal(7).Organization); err != nil {
+					return err
+				}
+				return r.EndAgentTokens(ctx, 7)
+			})
+		}
+		there := func(db *gorm.DB) (n int64) { s.must(Organizations(db).Count(&n).Error); return n }
+		var refuse error = errDown
+		var seen []int64
+		OnMemberRemoved(func(tx *gorm.DB, accountID int64, ask ...int64) error {
+			seen = append(seen, accountID, there(tx), int64(len(ask)))
+			return refuse
+		})
+		if err := leave(); !errors.Is(err, errDown) || there(s.db) != 0 {
+			t.Errorf("refused: %v, %d there", err, there(s.db))
+		}
+		refuse = nil
+		if err := leave(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []int64{7, 1, 0, 7, 1, 0}) {
+			t.Errorf("done: %v, %d there, seen %v", err, there(s.db), seen)
 		}
 	})
 }

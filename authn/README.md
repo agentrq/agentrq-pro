@@ -156,13 +156,15 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
+Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only, but for [deleting it](#deleting-an-organization). The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
 - **Deleting an account** deletes its Personal organization, with the add-on on or off. While others are in it, that is refused: remove them first.
 
 A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
+
+While anyone else is in an account's organization, its agents have no more than a member's rights, whoever started them, as anyone in it can give an agent a task. What only the account's own person may do, such as [a machine's enrolment code](https://github.com/agentrq/agentrq/blob/main/docs/DAEMON.md) or a [webhook](../webhook/README.md), is refused to an agent with a sentence that says so, and that person does it in the app. Once they are alone again, their agents do it as before. An enrolment code made before the second person joined still works until it runs out.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
@@ -182,7 +184,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. When a member leaves or is removed, the agents of the account are started again with new tokens.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. A machine of the account that is off just then has to be confirmed by the account's person before it connects again.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
 The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
@@ -212,6 +214,19 @@ They work on the account the person is on. A refusal has a `reason`, such as `no
 Before a sign-in, `POST /api/v1/auth/invitation` with `{token}` answers the invitation of a link, and `POST /api/v1/auth/invitation/yes` keeps the yes for the sign-in that is started next with `invitation=yes`. A link that is of no use, for whatever reason, is answered with 410 and `invitationGone`.
 
 While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+
+### Deleting an organization
+
+The person whose account it is can delete their organization, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
+
+- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything the account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
+- **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
+- **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
+- **The export** on the Profile tab holds the account's data. Take it first.
+
+It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.
+
+Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can create a new organization, which starts empty, export their data, delete their account, or be invited again. A new one can be made from a minute after the deletion.
 
 ## What a sign-in needs
 

@@ -9,6 +9,7 @@
 package authn
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -33,7 +34,7 @@ var AddOn = addon.AddOn{
 	Adopts:     adopts,
 	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted},
+	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted, AccountEmptied: accountEmptied},
 	SignsIn:    true,
 	Check:      check,
 	Build:      build,
@@ -47,9 +48,17 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
+// every is how often the accounts of deleted organizations are looked for,
+// settle how long after its deletion each goes on being emptied, and heard how
+// long every server takes to hear that it is closed. Tests shorten them.
+var every, settle, heard = time.Minute, 10 * time.Minute, time.Minute
+
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
+	repository.OnMemberRemoved(nil)
+	OnOrganizationDeleted(nil)
+	forgetClosed()
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -78,6 +87,14 @@ func build(h addon.Host) (addon.Parts, error) {
 		Inviting:        cfg.InvitePeople,
 		Closed:          limit.ClosedAccounts,
 	})
+	deletions := controller.NewDeletions(controller.DeletionsParams{
+		Repository:    repo,
+		Organizations: orgs,
+		Count:         h.Count,
+		EmptyAccount:  emptyAccount(h.EmptyAccount),
+		ClosedChanged: h.ClosedAccountsChanged,
+		Every:         every, Grace: 5 * time.Second, Heard: heard,
+	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
 		Organizations: orgs,
@@ -89,7 +106,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
-		MemberRemoved: h.MemberRemoved,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -99,23 +115,48 @@ func build(h addon.Host) (addon.Parts, error) {
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
 	})
+	repository.OnMemberRemoved(h.MemberRemovedIn)
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
+			Shared:       orgs.Shared,
 			StartsIn:     orgs.StartsIn,
 			NoAccount:    handler.NoAccount(orgs),
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
+		// The server takes one add-on's closed accounts, so those another
+		// closes go through here: see AlsoClose.
+		ClosedAccounts: closeDeleted(deletions),
 		// Before the server listens, so nobody is there without one.
-		Start: orgs.CatchUp,
+		Start: func(ctx context.Context) error {
+			if err := orgs.CatchUp(ctx); err != nil {
+				return err
+			}
+			return deletions.Start(ctx)
+		},
+		Stop: deletions.Stop,
 	}, nil
+}
+
+// emptyAccount is the server's, asking due with the repository on the
+// transaction that empties the account.
+func emptyAccount(empty func(ctx context.Context, userID int64, stillDue func(tx *gorm.DB) error) error) func(context.Context, int64, func(repository.Repository) error) error {
+	return func(ctx context.Context, account int64, due func(repository.Repository) error) error {
+		return empty(ctx, account, func(tx *gorm.DB) error { return due(repository.Within(tx)) })
+	}
+}
+
+// accountEmptied notes that a deleted organization's account was emptied,
+// whether the add-on is on or not.
+func accountEmptied(tx *gorm.DB, userID int64, at time.Time) error {
+	return controller.Emptied(repository.ContextOf(tx), repository.Within(tx), userID, at, settle)
 }
 
 // accountIDReset, accountCreated and accountDeleted are what the server calls

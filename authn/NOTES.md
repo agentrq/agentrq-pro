@@ -117,6 +117,8 @@
   every request on another's account, agents' too: a cache would let somebody
   removed go on, on the other instances most of all. A read that fails is an
   error, never a no, which would close what everybody has open.
+- **`Shared` is rows too, not the invite setting**: people joined before it was
+  turned off still give the account's agents their tasks.
 - **An organization's account is its founder's**: the one membership whose id
   is its `user_id`. Never take the first to join, or an admin, for it.
 - **An invitation is a row of its own, never a member's with a mark.**
@@ -153,11 +155,33 @@
   account from before and a write that failed get theirs. Whatever ends
   somebody's own on purpose must store the row, or the next request makes it
   again.
-- **Whoever is out may have copied an agent's token**, so a leave and a removal
-  call `Host.MemberRemoved` once committed. Deleting one's account does not yet:
-  `AccountDeleting` has only the server's transaction.
+- **Whoever is out may have copied an agent's token**, so whatever ends a
+  membership of another's account calls `EndAgentTokens` in its transaction, by
+  `Host.MemberRemovedIn`: nobody is out without it. A deleted person's do so in
+  `AccountDeleting`, as `AccountDeleted` comes later and more than once.
+  `MoveAccount` does not yet, where it drops a second Personal with others in.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **A name that reads as AgentRQ or a disguised Personal is refused**, our own
   team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.
+- **A deleted organization keeps its row and its founder's membership**, or
+  the next start makes the person a new one. It is marked, not removed, and
+  whatever lists or joins organizations leaves marked ones out.
+- **The deletion holds the organization before it counts the people**, as a
+  join does: so none lands in a deleted one.
+- **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
+  adds its own to it (`AlsoClose`).
+- **Whoever deleted theirs is in no organization** (`HasNone`), which the
+  server asks before anything a closed account is told: the routes left open to
+  them are `NoAccount`'s, not `ClosedAccounts`'.
+- **The mark is the job**: every server empties what is marked, at its start
+  and every minute, and `EmptyAccount` asks for the mark again inside its
+  transaction.
+- **An account is emptied again until ten minutes after the deletion**
+  (`settle`): another server hears of the closing late, and what it writes
+  behind the only emptying would stay for good.
+- **Making one anew empties and removes the old one first** (`Forget`), and
+  stores the guest row in the same transaction: a marked row left behind empties
+  the new organization's account too. Not for a minute after the deletion
+  (`heard`), while a server that has not heard may still write to it.
