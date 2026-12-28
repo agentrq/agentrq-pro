@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -26,7 +27,7 @@ import (
 func logged(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	out, was := &bytes.Buffer{}, zlog.Logger
-	zlog.Logger = zlog.Output(out)
+	zlog.Logger = zlog.Output(zerolog.SyncWriter(out)) // runNotices writes beside the test
 	t.Cleanup(func() { zlog.Logger = was })
 	return out
 }
