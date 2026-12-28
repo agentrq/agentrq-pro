@@ -7,6 +7,7 @@ package teamrepo
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,8 +65,8 @@ func (r *Repo) DeletedAccounts(ctx context.Context, ids []int64) (map[int64]time
 	return addon.AccountsDeletedAt(r.conn(ctx), ids)
 }
 
-// AccountTeams are the teams a deleted account left: Ended are those it was
-// the last member of, deleted with it.
+// AccountTeams are the teams a deleted or emptied account left: Ended are
+// those it was the last member of, deleted with it.
 type AccountTeams struct {
 	Left, Ended []int64
 }
@@ -77,12 +78,67 @@ type AccountTeams struct {
 // and repositories. Run again, it finds nothing. at is when it runs, which
 // may be long after the account was deleted.
 func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
-	var out AccountTeams
 	var in []teammodel.TeamMember
-	// By team, so two accounts deleted at once lock their teams in one order.
 	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
-		return out, err
+		return AccountTeams{}, err
 	}
+	out, err := r.leaveTeams(tx, in, at)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	// Only now: a member leaving is told of their shares.
+	return out, deleteAccountRows(tx, userID)
+}
+
+// EmptyAccount deletes what Teams keeps of an emptied account's work, in tx,
+// and answers the teams it left: those it is alone in, which end as with its
+// deletion. In every other it stays a member, with the invitations it sent,
+// and only its own things go. Run again, it finds nothing. at is when it runs.
+func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
+	alone, err := teamsAlone(tx, userID)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	out, err := r.leaveTeams(tx, alone, at)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	return out, deleteOwnThings(tx, userID)
+}
+
+// teamsAlone are an account's memberships of the teams nobody else is in, by
+// team. A deleted account is nobody, though its membership goes later: the
+// team then ends with that. It holds no team, as one that stays may be busy:
+// somebody who joins meanwhile changes the team's row, which refuses the
+// write that would end it, and the server empties the account again.
+func teamsAlone(tx *gorm.DB, userID int64) ([]teammodel.TeamMember, error) {
+	var in, others []teammodel.TeamMember
+	mine := tx.Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", userID)
+	if err := tx.Where("team_id IN (?) AND user_id <> ?", mine, userID).Find(&others).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(others))
+	for i, m := range others {
+		ids[i] = m.UserID
+	}
+	deleted, err := addon.AccountsDeletedAt(tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	shared := map[int64]bool{}
+	for _, m := range others {
+		if _, gone := deleted[m.UserID]; !gone {
+			shared[m.TeamID] = true
+		}
+	}
+	err = tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error
+	return slices.DeleteFunc(in, func(m teammodel.TeamMember) bool { return shared[m.TeamID] }), err
+}
+
+// leaveTeams takes an account out of the teams of its memberships in, which
+// are by team, so two accounts at once lock their teams in one order.
+func (r *Repo) leaveTeams(tx *gorm.DB, in []teammodel.TeamMember, at time.Time) (AccountTeams, error) {
+	var out AccountTeams
 	for _, m := range in {
 		left, ended, err := r.removeDeleted(tx, m, at)
 		if err != nil {
@@ -94,49 +150,12 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 			out.Left = append(out.Left, m.TeamID)
 		}
 	}
-	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID)
+	return out, nil
 }
 
-// EmptyAccount deletes what Teams keeps of an emptied account's work, in tx,
-// and answers the teams that ended: those it is the only member of, as with
-// its deletion. In every other it stays a member, with the invitations it
-// sent, and only its own things go. Run again, it finds nothing. at is when
-// it runs.
-func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) ([]int64, error) {
-	var in []teammodel.TeamMember
-	// By team, so two accounts emptied at once lock their teams in one order.
-	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
-		return nil, err
-	}
-	var ended []int64
-	for _, m := range in {
-		// Its lock orders the count with every change to the team's members,
-		// and leaves a team that stays at its version.
-		if err := LockTeam(tx, m.TeamID); err != nil && !errors.Is(err, addon.ErrNotFound) {
-			return nil, err
-		}
-		var others int64
-		if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id <> ?", m.TeamID, userID).Count(&others).Error; err != nil {
-			return nil, err
-		}
-		if others > 0 {
-			continue
-		}
-		_, end, err := r.removeDeleted(tx, m, at)
-		if err != nil {
-			return nil, err
-		}
-		if end {
-			ended = append(ended, m.TeamID)
-		}
-	}
-	return ended, deleteOwnThings(tx, userID)
-}
-
-// removeDeleted takes a deleted account out of a team, or an emptied one out
-// of a team it is alone in, and deletes the team when nobody is left in it. A
-// member somebody removed meanwhile, or whose team is gone, left it before.
+// removeDeleted takes a deleted account, or an emptied one, out of a team, and
+// deletes the team when nobody is left in it. A member somebody removed
+// meanwhile, or whose team is gone, left it before.
 func (r *Repo) removeDeleted(tx *gorm.DB, m teammodel.TeamMember, at time.Time) (left, ended bool, err error) {
 	// Its lock orders this with every other change to the team's members.
 	bumped := bumpTeam(tx, m.TeamID, at)

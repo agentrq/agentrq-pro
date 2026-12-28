@@ -146,12 +146,12 @@ func serverHooks() addon.Hooks {
 		return nil
 	}
 	h.AccountEmptied = func(tx *gorm.DB, userID int64, at time.Time) error {
-		ended, err := store.EmptyAccount(tx, userID, at)
+		teams, err := store.EmptyAccount(tx, userID, at)
 		if err != nil {
 			return err
 		}
 		addon.AfterCommit(tx, func(ctx context.Context) {
-			upkeep.AccountEmptied(ctx, userID, ended, wakePurge)
+			upkeep.AccountEmptied(ctx, userID, teams.Left, teams.Ended, wakePurge)
 		})
 		return nil
 	}

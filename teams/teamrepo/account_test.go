@@ -429,9 +429,9 @@ func TestEmptyAccountStaysInATeamWithOthers(t *testing.T) {
 		seedAccounts(t, db)
 		rec := &hookRecorder{}
 		for _, when := range []string{"once", "again"} {
-			ended, err := emptyAccount(db, rec.deps(), tsAlice)
-			if err != nil || len(ended) != 0 || rec.took() != "" {
-				t.Fatalf("%s: ended %v, %v", when, ended, err)
+			got, err := emptyAccount(db, rec.deps(), tsAlice)
+			if err != nil || len(got.Left)+len(got.Ended) != 0 || rec.took() != "" {
+				t.Fatalf("%s: left %+v, %v", when, got, err)
 			}
 			if got, want := kept(db), "teams 3 members 5 shares 3 docs 1 choices 1 syncs 1 exclusions 2 invitations 5 skills 4"; got != want {
 				t.Errorf("%s: kept %s\nwant %s", when, got, want)
@@ -454,9 +454,9 @@ func TestEmptyAccountEndsTheTeamItIsAloneIn(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
 		rec, log := &hookRecorder{}, activities(db, 1)
-		ended, err := emptyAccount(db, rec.deps(), tsCarol)
-		if err != nil || !slices.Equal(ended, []int64{2}) {
-			t.Fatalf("ended %v, %v", ended, err)
+		got, err := emptyAccount(db, rec.deps(), tsCarol)
+		if err != nil || len(got.Left) != 0 || !slices.Equal(got.Ended, []int64{2}) {
+			t.Fatalf("left %+v, %v", got, err)
 		}
 		if calls := rec.took(); !strings.HasPrefix(calls, "MemberLeaving 2 12 12") || !strings.Contains(calls, "TeamDeleting 2") {
 			t.Errorf("ran the hooks %q", calls)
@@ -472,19 +472,39 @@ func TestEmptyAccountEndsTheTeamItIsAloneIn(t *testing.T) {
 		}
 		// Again finds nothing.
 		before := kept(db)
-		if ended, err := emptyAccount(db, rec.deps(), tsCarol); err != nil || len(ended) != 0 || kept(db) != before || rec.took() != "" {
-			t.Errorf("again: %v, %v", ended, err)
+		if got, err := emptyAccount(db, rec.deps(), tsCarol); err != nil || len(got.Left)+len(got.Ended) != 0 || kept(db) != before || rec.took() != "" {
+			t.Errorf("again: %+v, %v", got, err)
+		}
+	})
+}
+
+// A team whose other member deleted their account ends with the two, though
+// that member's rows go only after the emptying.
+func TestEmptyAccountDoesNotCountADeletedMember(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		seedAccounts(t, db)
+		if err := markDeleted(db, tsBob); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := emptyAccount(db, noTeamHooks, tsAlice); err != nil || !slices.Equal(got.Left, []int64{1}) || len(got.Ended) != 0 {
+			t.Fatalf("left %+v, %v", got, err)
+		}
+		if got, err := deleteAccount(db, noTeamHooks, tsBob); err != nil || !slices.Contains(got.Ended, 1) {
+			t.Errorf("then Bob left %+v, %v", got, err)
+		}
+		if n := countTeamRows(db, &teammodel.Team{}, "id = 1"); n != 0 {
+			t.Error("the team has nobody left, and is still there")
 		}
 	})
 }
 
 // emptyAccount is the server's transaction emptying userID's account.
-func emptyAccount(db *gorm.DB, deps Deps, userID int64) ([]int64, error) {
-	var ended []int64
+func emptyAccount(db *gorm.DB, deps Deps, userID int64) (AccountTeams, error) {
+	var out AccountTeams
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		ended, err = New(nil, deps).EmptyAccount(tx, userID, teamT0.Add(25*time.Hour))
+		out, err = New(nil, deps).EmptyAccount(tx, userID, teamT0.Add(25*time.Hour))
 		return err
 	})
-	return ended, err
+	return out, err
 }

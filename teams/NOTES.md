@@ -85,8 +85,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   own things go (`deleteOwnThings`, which a deletion runs too).
 - **It never runs again by itself**, as a deletion does: what is written
   behind it is a new thing of an account that is still there.
-- **It cannot lock tasks and teams first**, as `lockDeleted` does for a
-  deletion: a deadlock with a teammate is the server's to retry.
+- **It holds no team that stays**: a busy one would refuse it again and again,
+  and a teammate would wait for a long emptying. A team that ends is written,
+  so somebody who joined meanwhile refuses that, and the server starts again.
+- **A share holds its workspace's or doc's row** (`holdOwn`): added while that
+  is deleted, it would stay behind, and nothing runs later to delete it.
 - **A new table of Teams, Projects or Webhooks says there what becomes of
   it**: `internal/accountid/emptied_test.go` fails until it does.
 

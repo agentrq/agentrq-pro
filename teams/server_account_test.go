@@ -105,36 +105,79 @@ func TestServer_EmptyingAnAccount(t *testing.T) {
 	}
 }
 
-// Somebody who joins the team just as its only member's account is emptied
-// keeps it: the emptying counts the members again. Only Postgres lets the two
-// overlap.
-func TestServer_JoiningATeamWhileItsMemberIsEmptied(t *testing.T) {
-	var host addon.Host
-	s := serve(t, serving{host: func(h *addon.Host) { host = *h }})
+// emptyWhile empties user's account, and runs meanwhile as it first comes to
+// op on table, its one moment taken. Only Postgres lets the two overlap.
+func (s *served) emptyWhile(host addon.Host, user int64, op, table string, meanwhile func(r *teamrepo.Repo) error) {
+	s.t.Helper()
 	if s.db.Name() != "postgres" {
-		t.Skip("SQLite takes one change at a time")
+		s.t.Skip("SQLite takes one change at a time")
 	}
-	now := time.Now()
-	s.rows(&teammodel.TeamInvitation{ID: 1, TeamID: ops, Email: "bob@example.com", InvitedBy: dave, TokenHash: "h", ExpiresAt: now.Add(time.Hour), CreatedAt: now})
-	var started atomic.Bool // joining asks about members too
-	joined := errors.New("nobody joined")
-	s.FailDB(func(op string, tx *gorm.DB) error {
-		// The first the emptying asks about its teams, its one moment taken.
-		if op == "query" && tx.Statement.Table == "addon_teams_members" && started.CompareAndSwap(false, true) {
-			joined = teamrepo.New(host.DB, hookDeps(nil)).AcceptTeamInvitation(context.Background(), 1,
-				teammodel.TeamMember{ID: 4, TeamID: ops, UserID: bob, CreatedAt: now, UpdatedAt: now}, now, 0, teammodel.TeamManagementActivity{ID: 1000, Details: "{}", CreatedAt: now})
+	var started atomic.Bool // meanwhile may come to the table too
+	during := errors.New("it never came to " + table)
+	s.FailDB(func(did string, tx *gorm.DB) error {
+		if did == op && tx.Statement.Table == table && started.CompareAndSwap(false, true) {
+			during = meanwhile(teamrepo.New(host.DB, hookDeps(nil)))
 		}
 		return nil
 	})
-	err := host.EmptyAccount(context.Background(), dave, func(*gorm.DB) error { return nil })
+	err := host.EmptyAccount(context.Background(), user, func(*gorm.DB) error { return nil })
 	s.FailDB(nil)
-	if err := errors.Join(err, joined); err != nil {
-		t.Fatal(err)
+	if err := errors.Join(err, during); err != nil {
+		s.t.Fatal(err)
 	}
+}
+
+// Somebody who joins the team just as its only member's account is emptied
+// keeps it: the emptying counts the members again.
+func TestServer_JoiningATeamWhileItsMemberIsEmptied(t *testing.T) {
+	var host addon.Host
+	s := serve(t, serving{host: func(h *addon.Host) { host = *h }})
+	now := time.Now()
+	s.rows(&teammodel.TeamInvitation{ID: 1, TeamID: ops, Email: "bob@example.com", InvitedBy: dave, TokenHash: "h", ExpiresAt: now.Add(time.Hour), CreatedAt: now})
+	s.emptyWhile(host, dave, "query", "addon_teams_members", func(r *teamrepo.Repo) error {
+		return r.AcceptTeamInvitation(context.Background(), 1, teammodel.TeamMember{ID: 4, TeamID: ops, UserID: bob, CreatedAt: now, UpdatedAt: now}, now, 0,
+			teammodel.TeamManagementActivity{ID: 1000, Details: "{}", CreatedAt: now})
+	})
 	var members []int64
 	s.db.Model(&teammodel.TeamMember{}).Where("team_id = ?", ops).Order("user_id").Pluck("user_id", &members)
 	if !slices.Equal(members, []int64{bob, dave}) {
 		t.Errorf("the team's members are %v, want Bob and Dave", members)
+	}
+}
+
+// A workspace or a doc shared just as its account is emptied leaves no share
+// behind, nor its name in the team's log.
+func TestServer_SharingWhileTheAccountIsEmptied(t *testing.T) {
+	now, doc := time.Now(), int64(700)
+	act := teammodel.TeamManagementActivity{ID: 1000, Details: `{"name":"gamma"}`, CreatedAt: now}
+	for table, share := range map[string]func(r *teamrepo.Repo) error{
+		"workspaces": func(r *teamrepo.Repo) error {
+			// With its own texts: nothing of the team's is asked for it.
+			_, _, err := r.SetWorkspaceShare(context.Background(), teammodel.WorkspaceShare{ID: 4, TeamID: core, WorkspaceID: gamma, UserID: alice, OwnMission: true, OwnSelfLearningNote: true, CreatedAt: now, UpdatedAt: now},
+				teammodel.TeamWorkspace{ID: 53, Name: "backend", NameKey: "backend"}, func() int64 { return 54 }, 1, act)
+			return err
+		},
+		"pano_docs": func(r *teamrepo.Repo) error {
+			_, _, err := r.SetPanoDocShare(context.Background(), teammodel.PanoDocShare{ID: 4, TeamID: core, DocID: doc, UserID: alice, CreatedAt: now}, 1, act)
+			return err
+		},
+	} {
+		t.Run(table, func(t *testing.T) {
+			var host addon.Host
+			s := serve(t, serving{host: func(h *addon.Host) { host = *h }})
+			s.rows(&teamrepo.PanoDoc{ID: doc, UserID: alice, Title: "gamma", ExpiresAt: now.Add(time.Hour)})
+			s.emptyWhile(host, alice, "delete", table, share)
+			for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}} {
+				var left int64
+				if s.db.Model(m).Where("user_id = ?", alice).Count(&left); left != 0 {
+					t.Errorf("%d rows of %T are left", left, m)
+				}
+			}
+			var named int64
+			if s.db.Model(&teammodel.TeamManagementActivity{}).Where("details LIKE '%gamma%'").Count(&named); named != 0 {
+				t.Errorf("%d lines of the log still name it", named)
+			}
+		})
 	}
 }
 
