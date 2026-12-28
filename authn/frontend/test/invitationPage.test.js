@@ -306,8 +306,13 @@ describe('signed in with the invited address', () => {
   })
 
   it('has a way on for who is invited with another address, and where the read fails', async () => {
-    await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    // Going on without it is what makes somebody new an organization of their
+    // own, so the server is told.
+    const eve = await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    // Refused or not, they go on.
+    eve.refuse['POST /organization-invitations/later'] = [500, {}]
     await press('Go to AgentRQ')
+    expect(eve.calls).toContain('POST /organization-invitations/later')
     expect(assign).toHaveBeenCalledWith('/')
     app.unmount()
     page.remove()
@@ -323,6 +328,7 @@ describe('signed in with the invited address', () => {
     await settled()
     assign.mockClear()
     await press('Go to AgentRQ')
+    expect(state.calls).not.toContain('POST /organization-invitations/later')
     expect(assign).toHaveBeenCalledWith('/')
   })
 

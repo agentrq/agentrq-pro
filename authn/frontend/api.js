@@ -15,6 +15,11 @@ export async function fetchOrganization() {
   return (await apiCall('/organization', 'Failed to load your organization')).organization
 }
 
+/** Their own, for a person in none. */
+export function createOrganization() {
+  return apiCall('/organization', 'Failed to create your organization', { method: 'POST' })
+}
+
 /** For its admins: `{ invitations: [{ id, email, role, expiresAt, … }] }`. */
 export function fetchInvitations() {
   return apiCall('/organization/invitations', 'Failed to load the invitations')

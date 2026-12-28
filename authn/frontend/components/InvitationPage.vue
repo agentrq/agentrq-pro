@@ -36,10 +36,7 @@
         <p v-if="problem" data-test="invitation-problem" role="alert" :class="ERROR">{{ problem }}</p>
         <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
           <li v-for="i in mine" :key="i.id" data-test="invitation-row" class="py-3 space-y-2">
-            <div class="min-w-0">
-              <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="i.organizationName">{{ i.organizationName }}</p>
-              <p :class="HELP">{{ i.invitedByName && !unnamed(i) ? `${i.invitedByName} · ${roleOf(i)}` : capital(roleOf(i)) }} · until {{ dayOf(i.expiresAt) }}</p>
-            </div>
+            <InvitationSummary :invitation="i" />
             <div class="flex gap-2">
               <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" :aria-label="`Join ${i.organizationName}`" @click="join(i)">Join</button>
               <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" :aria-label="`No, thanks, ${i.organizationName}`" @click="decline(i)">No, thanks</button>
@@ -66,7 +63,7 @@
           <p :class="TEXT">This invitation is for <span class="font-semibold break-words">{{ invitation.email }}</span>, and you are signed in as <span class="font-semibold break-words">{{ user.email }}</span>.</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="askSignOut">Sign in with another account</button>
-            <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="goOn">Go to AgentRQ</button>
+            <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="without">Go to AgentRQ</button>
           </div>
         </template>
 
@@ -87,20 +84,20 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
-import { countUnsent, forgetPerson } from '../../../agentrq/frontend/src/composables/useForgetPerson'
-import { usePushNotifications } from '../../../agentrq/frontend/src/composables/usePushNotifications'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
-import { ERROR, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { ERROR, FORM_CARD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
 import {
   acceptInvitation, agreeToInvitation, askLater, declineInvitation,
   fetchMyInvitations, fetchSignInConfig, openInvitation, previewInvitation,
 } from '../api'
-import { dayOf, named as capital, sentence } from '../words'
+import { useSignOut } from '../signOut'
+import { dayOf, sentence } from '../words'
+import InvitationSummary from './InvitationSummary.vue'
 
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
 const TEXT = 'text-sm text-gray-600 dark:text-zinc-300'
@@ -254,32 +251,13 @@ const signIn = (p) => answer(async () => {
   problem.value = sentence(err.message)
 })
 
-const { unsubscribe } = usePushNotifications()
+const { unsent, askSignOut, signOut } = useSignOut({ user, busy, problem })
 
-// Signing out deletes what is not sent yet, so it asks first when there is any.
-const unsent = ref(0)
-const modal = useTemplateRef('modal')
-async function askSignOut() {
-  unsent.value = countUnsent()
-  if (!unsent.value) return signOut()
-  await nextTick()
-  modal.value.focus()
-}
-
-async function signOut() {
-  unsent.value = 0
-  busy.value = true
-  problem.value = ''
-  // Before the session goes: taking it off the server needs it.
-  await unsubscribe()
-  const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } }).catch(() => null)
-  if (res?.ok) {
-    // As the app's own sign-out does: nothing of theirs stays in this browser.
-    await forgetPerson({ signedOut: true, userId: user.value.cacheKey ?? user.value.id })
-    return window.location.reload()
-  }
-  problem.value = 'You are still signed in. Try again.'
-  busy.value = false
+// Going on without one for another address: the server is told, which gives
+// somebody new an organization of their own.
+async function without() {
+  await answer(askLater, () => {})
+  goOn()
 }
 
 // Another link opened in this tab changes the fragment alone, which loads
