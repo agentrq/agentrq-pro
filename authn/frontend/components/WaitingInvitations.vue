@@ -19,12 +19,15 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchMyInvitations } from '../api'
 import InvitationSummary from './InvitationSummary.vue'
 
 const invitations = ref([])
+// Tried again while the server is away, as the page it is on is.
+const { read } = useServerWait()
 onMounted(async () => {
-  invitations.value = await fetchMyInvitations().catch(() => [])
+  invitations.value = await read(() => fetchMyInvitations()).catch(() => [])
 })
 </script>

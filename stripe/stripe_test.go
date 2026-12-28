@@ -511,6 +511,8 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 		joins()
 		wants(bob, bob, "GET", "/organization/invitations", "", 200, `"invitations":[]`)
 		wants(bob, bob, "DELETE", "/organization/invitations/0000000000z", "", 404, "")
+		// What the question before a removal reads, to choose who asks first.
+		wants(bob, bob, "GET", "/machines", "", 200, `"machines"`)
 		wants(bob, bob, "POST", "/organization/invitations", `{"email":"cy@example.com","role":"member"}`, 403, `"account_closed"`)
 		wants(bob, bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
 		joins()
