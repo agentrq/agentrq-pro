@@ -151,7 +151,7 @@ describe('the list', () => {
     expect([at(), page.querySelector('h1').textContent, one('plan-new')]).toEqual(['/admin/stripe?canceled=1', 'Plans/Cancelled', undefined])
     const rows = () => all('canceled-row').map((r) => [...r.children].map((c) => c.textContent.trim()))
     expect(rows()).toEqual([['Acmeada@example.com', 'Ended on Jan 27, 2027', 'Deleted on Feb 10, 2027'], ['Betabob@example.com and 1 more', 'Ended on Jan 28, 2027', 'No date yet']])
-    expect(text('canceled-more')).toBe('And 3 more organizations.')
+    expect([text('canceled-more'), one('canceled-off')]).toEqual(['And 3 more organizations.', undefined])
     await click('plans-back')
     expect([at(), one('canceled-list')]).toEqual(['/admin/stripe', undefined])
 
@@ -162,6 +162,13 @@ describe('the list', () => {
     over['GET /stripe/canceled'] = () => json(some)
     await click('canceled-retry')
     expect([rows()[0][0], rows()[0][2], one('canceled-more')]).toEqual(['BetaNo email address', 'Its data stays', undefined])
+    expect(text('canceled-off')).toContain('Nothing is deleted')
+    const would = { ...some.organizations[0], wouldDeleteAt: '2027-02-11T12:00:00Z' }
+    Object.assign(some, { count: 2, organizations: [would, { ...would, id: 'c', confirmed: true }] })
+    app.unmount()
+    page.remove()
+    await open('?canceled=1')
+    expect(rows().map((r) => r[2])).toEqual(['Would be deleted on Feb 11, 2027', 'Would have been deleted on Feb 11, 2027'])
     app.unmount()
     page.remove()
     Object.assign(some, { count: 0, organizations: [] })

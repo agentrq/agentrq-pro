@@ -52,13 +52,15 @@ const (
 )
 
 // CanceledOrganization is one of those with its name. DeletesAt is what its
-// admins were told of the end ToldOf.
+// admins were told of the end ToldOf, and the other two are as in Subscription.
 type CanceledOrganization struct {
 	ID        int64
 	Name      string
 	EndedAt   time.Time
 	ToldOf    *time.Time
 	DeletesAt *time.Time
+
+	WouldDeleteAt, ConfirmedAt *time.Time
 }
 
 // Admin is one who is an admin of an organization.
@@ -142,6 +144,11 @@ type Subscription struct {
 	CanceledEndedAt   *time.Time
 	CanceledTold      CanceledTold `gorm:"not null;default:0"`
 	CanceledDeletesAt *time.Time
+	// CanceledWouldDeleteAt is, while nothing is deleted, the date it would
+	// have been, and CanceledConfirmedAt when Stripe said then that it is over.
+	CanceledWouldDeleteAt *time.Time
+	CanceledConfirmedAt   *time.Time
+	CanceledWouldWarn     bool
 	// CanceledNoticeAt is from when on, in seconds, the next email is due; 0
 	// for never. It is also the claim of whoever sees to it.
 	CanceledNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_canceled_notice_at"`

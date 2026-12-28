@@ -40,9 +40,12 @@ func (c *controller) Canceled(ctx context.Context) (entity.CanceledPlan, error) 
 	}
 	out := entity.CanceledPlan{Organizations: mapper.CanceledOrganizationsToEntity(rows), Count: n, Deletes: c.Deletes}
 	for i, o := range out.Organizations {
-		// Where the setting is off, they are about to be told that it stays.
-		if !c.Deletes || !o.ToldOf.Equal(o.EndedAt) {
+		// Where the setting is another now, they are about to be told so.
+		if this := o.ToldOf.Equal(o.EndedAt); !this || !c.Deletes {
 			out.Organizations[i].DeletesAt = time.Time{}
+		}
+		if this := o.ToldOf.Equal(o.EndedAt); !this || c.Deletes || ofEarlier(o.WouldDeleteAt, o.EndedAt) {
+			out.Organizations[i].WouldDeleteAt, out.Organizations[i].ConfirmedAt = time.Time{}, time.Time{}
 		}
 	}
 	return out, c.nameAdmins(ctx, out.Organizations)
@@ -86,7 +89,7 @@ func (c *controller) canceledAnew(ctx context.Context) {
 	now := c.Now()
 	// A claim is never further ahead than later.
 	if err := c.Repository.SaveCanceledDue(ctx, mapper.CanceledToldToModel(told...), now, now.Add(later)); err != nil {
-		zlog.Warn().Err(err).Msg("[stripe] whom to tell of a subscription that ended could not be looked up; it is within a day, or at the next start")
+		zlog.Warn().Err(err).Msg("[stripe] whom to tell of a subscription that ended could not be looked up; it is tried again in a day")
 	}
 }
 
@@ -105,7 +108,7 @@ func (c *controller) seeToCanceled(ctx context.Context) error {
 			return err
 		}
 		if err != nil {
-			zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] the admins of an organization could not be told that its subscription ended, so nothing of it is deleted; it is tried again in an hour")
+			zlog.Warn().Err(err).Int64("organization_id", row.OrganizationID).Msg("[stripe] an organization whose subscription ended could not be seen to, so nothing of it is deleted; it is tried again in an hour")
 		}
 		return nil
 	})
@@ -118,26 +121,24 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		// nothing, and nothing happens.
 		return nil
 	}
-	deletes, err := c.deletes(ctx, s.OrganizationID)
+	t, err := c.terms(ctx, s.OrganizationID)
 	if err != nil {
 		return err
 	}
-	plans, err := c.Repository.ListPlans(ctx)
-	if err != nil {
-		return err
-	}
-	now, selling := c.Now(), slices.ContainsFunc(plansOf(plans), sells)
-	is, says, next := stepCanceled(s, now, deletes, selling)
-	if says != nil {
-		if !c.MailOn() {
+	now := c.Now()
+	is, says, next := stepCanceled(s, now, t)
+	confirms := s.Canceled.ConfirmedAt.IsZero() && !is.Canceled.ConfirmedAt.IsZero()
+	if says != nil || confirms {
+		if says != nil && !c.MailOn() {
 			return c.keepCanceled(ctx, s, now.Add(day), claim)
 		}
-		if r.silent() {
+		if says != nil && r.silent() {
 			return errSilent
 		}
 		// Somebody may have subscribed since.
 		was := s.EndedAt
-		if s, err = c.readCanceled(ctx, s.OrganizationID, r); err != nil {
+		s, err = c.readCanceled(ctx, s.OrganizationID, r)
+		if err != nil {
 			return err
 		}
 		if s.IsCanceled() && !s.EndedAt.Equal(was) {
@@ -145,7 +146,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 			// whoever claims it tells of it.
 			return nil
 		}
-		is, says, next = stepCanceled(s, now, deletes, selling)
+		is, says, next = stepCanceled(s, now, t)
 	}
 	if says != nil {
 		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt, Was: s.Canceled.DeletesAt}, says, r)
@@ -156,6 +157,9 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		if err != nil {
 			return err
 		}
+	}
+	if confirms && is.IsCanceled() {
+		zlog.Info().Int64("organization_id", s.OrganizationID).Time("ended_at", s.EndedAt).Msg("[stripe] the subscription of this organization is over, and its data would be deleted now; deleting is off")
 	}
 	return c.keepCanceled(ctx, is, next, claim)
 }
@@ -175,14 +179,21 @@ func (c *controller) readCanceled(ctx context.Context, organizationID int64, r *
 	return ofThisEnd(s), err
 }
 
-// deletes is whether the data of an organization may be deleted: never that of
-// root's, which is never closed either.
-func (c *controller) deletes(ctx context.Context, organizationID int64) (bool, error) {
-	if !c.Deletes {
-		return false, nil
-	}
+// terms are what the end of a subscription means for an organization: whether
+// data is deleted at all, whether that of this one never is, and whether a plan
+// is on sale.
+type terms struct{ deletes, never, selling bool }
+
+// terms are those of an organization now. The data of root's is never deleted,
+// as it is never closed either.
+func (c *controller) terms(ctx context.Context, organizationID int64) (terms, error) {
 	admins, err := c.Repository.ListAdmins(ctx, organizationID)
-	return err == nil && !slices.Contains(admins, addon.RootAccountID), err
+	if err != nil {
+		return terms{}, err
+	}
+	plans, err := c.Repository.ListPlans(ctx)
+	never := slices.Contains(admins, addon.RootAccountID)
+	return terms{deletes: c.Deletes && !never, never: never, selling: slices.ContainsFunc(plansOf(plans), sells)}, err
 }
 
 // keepCanceled keeps what was told, also by a server that stops: it would be
@@ -209,26 +220,18 @@ func ofThisEnd(s entity.Subscription) entity.Subscription {
 // than what they were told: whoever is told late has as long as anybody. While
 // no plan is on sale they go on working and could not keep their data by
 // choosing one: they are told once there is one.
-func stepCanceled(s entity.Subscription, now time.Time, deletes, selling bool) (_ entity.Subscription, says email, next time.Time) {
+func stepCanceled(s entity.Subscription, now time.Time, t terms) (_ entity.Subscription, says email, next time.Time) {
 	is := &s.Canceled
 	if !s.IsCanceled() {
 		return s, nil, time.Time{}
 	}
-	dated := is.Told == entity.CanceledToldDate || is.Told == entity.CanceledWarned
-	if !deletes {
-		switch {
-		case dated:
-			says = keptAfterAll
-		case is.Told == entity.CanceledUntold && !selling:
-			return s, nil, now.Add(day)
-		case is.Told == entity.CanceledUntold:
-			says = ended
-		}
-		is.Told, is.DeletesAt = entity.CanceledToldEnd, time.Time{}
-		return s, says, time.Time{}
+	if !t.deletes {
+		return stepKept(s, now, t)
 	}
+	dated := is.Told == entity.CanceledToldDate || is.Told == entity.CanceledWarned
+	is.WouldDeleteAt, is.ConfirmedAt, is.WouldWarn = time.Time{}, time.Time{}, false
 	switch warns := is.DeletesAt.Add(-warningDue); {
-	case !selling && (!dated || !now.Before(warns)):
+	case !t.selling && (!dated || !now.Before(warns)):
 		return s, nil, now.Add(day)
 	case !dated:
 		says, is.Told, is.DeletesAt = ended, entity.CanceledToldDate, fullHour(now.Add(keeps))
@@ -245,3 +248,48 @@ func stepCanceled(s entity.Subscription, now time.Time, deletes, selling bool) (
 	}
 	return s, says, is.DeletesAt.Add(day)
 }
+
+// stepKept is stepCanceled where nothing is deleted. The date on which it would
+// have been is kept for the server's admins, and goes the way of one that counts:
+// it moves where a warning would have gone out late, and once nobody saw to it.
+func stepKept(s entity.Subscription, now time.Time, t terms) (_ entity.Subscription, says email, next time.Time) {
+	is := &s.Canceled
+	switch is.Told {
+	case entity.CanceledUntold:
+		if !t.selling {
+			return s, nil, now.Add(day)
+		}
+		says = ended
+	case entity.CanceledToldDate, entity.CanceledWarned:
+		says = keptAfterAll
+	}
+	is.Told, is.DeletesAt = entity.CanceledToldEnd, time.Time{}
+	if t.never || ofEarlier(is.WouldDeleteAt, is.EndedAt) {
+		is.WouldDeleteAt, is.ConfirmedAt, is.WouldWarn = time.Time{}, time.Time{}, false
+	}
+	none := is.WouldDeleteAt.IsZero()
+	switch warns := is.WouldDeleteAt.Add(-warningDue); {
+	case t.never || !is.ConfirmedAt.IsZero():
+		return s, says, time.Time{}
+	case !t.selling && (none || !now.Before(warns)):
+		return s, says, now.Add(day)
+	case none:
+		is.WouldDeleteAt = fullHour(now.Add(keeps))
+		return s, says, is.WouldDeleteAt.Add(-warningDue)
+	case !is.WouldWarn && now.Before(warns):
+		return s, says, warns
+	case !is.WouldWarn, !now.Before(is.WouldDeleteAt.Add(day)):
+		is.WouldWarn = true
+		if least := now.Add(warnsAhead); is.WouldDeleteAt.Before(least) {
+			is.WouldDeleteAt = fullHour(least)
+		}
+	case !now.Before(is.WouldDeleteAt):
+		is.ConfirmedAt = now
+		return s, says, time.Time{}
+	}
+	return s, says, is.WouldDeleteAt
+}
+
+// ofEarlier is whether a date is of an earlier end: from the one at ended on
+// everybody has the full time.
+func ofEarlier(date, ended time.Time) bool { return date.Before(ended.Add(keeps)) }

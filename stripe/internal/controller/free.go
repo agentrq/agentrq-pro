@@ -102,10 +102,15 @@ func (c *controller) runNotices(ctx context.Context) {
 			zlog.Warn().Err(err).Msg("[stripe] whom nobody told of the end of the Free plan could not be looked up; they are at the date")
 		}
 	}
-	c.canceledAnew(ctx)
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
+	var anew time.Time
 	for {
+		// Again each day: an older server that still ran may have written over it.
+		if now := c.Now(); !now.Before(anew) {
+			c.canceledAnew(ctx)
+			anew = now.Add(day)
+		}
 		if err := c.seeToFree(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
 		}

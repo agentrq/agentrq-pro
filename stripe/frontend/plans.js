@@ -139,7 +139,9 @@ const date = (at) => new Date(at).toLocaleDateString('en-US', { year: 'numeric',
 export const canceledSays = (o, deletes) => ({
   who: `${o.admins[0] ?? 'No email address'}${o.admins.length > 1 ? ` and ${o.admins.length - 1} more` : ''}`,
   ended: `Ended on ${date(o.endedAt)}`,
-  data: o.deletesAt ? `Deleted on ${date(o.deletesAt)}` : deletes ? 'No date yet' : 'Its data stays',
+  data: o.deletesAt ? `Deleted on ${date(o.deletesAt)}`
+    : o.wouldDeleteAt ? `Would ${o.confirmed ? 'have been' : 'be'} deleted on ${date(o.wouldDeleteAt)}`
+      : deletes ? 'No date yet' : 'Its data stays',
 })
 
 /** When Free ends, as the list says it: the first date, and for how many unless it is for all. '' for no date. */

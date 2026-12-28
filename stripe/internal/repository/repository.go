@@ -164,7 +164,9 @@ type (
 		ClaimCanceled(ctx context.Context, was, is model.Subscription) (bool, error)
 		SaveCanceled(ctx context.Context, is, claim model.Subscription) error
 		// SaveCanceledDue has those that were told one of told last be seen to
-		// at now, where that is due never, or only later than after.
+		// at now, where that is due never, or only later than after. So are
+		// those told of the end alone without a date it would have been on, or
+		// with one that nobody is to look at again.
 		SaveCanceledDue(ctx context.Context, told []model.CanceledTold, now, after time.Time) error
 
 		// ListAdmins are the accounts of an organization's admins, and

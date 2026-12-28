@@ -56,7 +56,7 @@ func TestFree(t *testing.T) {
 	}{
 		{"GET", "/free", "", "", nil, 200, "", plan + "}"},
 		{"GET", "/free", "", "unread", nil, 500, "unread", `"code":500`},
-		{"GET", "/canceled", "", "", nil, 200, "", `{"organizations":[{"id":"00000000001","name":"Acme","admins":["ada@example.com"],"endedAt":"2023-11-14T22:13:20Z","deletesAt":"2023-11-14T23:13:20Z"},{"id":"00000000002","name":"Personal","admins":[],"endedAt":"2023-11-14T22:13:20Z","deletesAt":null}],"count":7,"deletes":true}`},
+		{"GET", "/canceled", "", "", nil, 200, "", `{"organizations":[{"id":"00000000001","name":"Acme","admins":["ada@example.com"],"endedAt":"2023-11-14T22:13:20Z","deletesAt":"2023-11-14T23:13:20Z","wouldDeleteAt":null,"confirmed":false},{"id":"00000000002","name":"Personal","admins":[],"endedAt":"2023-11-14T22:13:20Z","deletesAt":null,"wouldDeleteAt":null,"confirmed":false}],"count":7,"deletes":true}`},
 		{"GET", "/canceled", "", "", errors.New("down"), 500, "", `"code":500`},
 		{"PUT", "/free", `{"endsAt":"2023-11-14T22:13:20Z"}`, "", nil, 200, "end 0 at 1700000000 was 0", plan + `,"changed":2}`},
 		{"PUT", "/free", `{"organizationId":"00000000002","was":"2023-11-14T22:13:20Z"}`, "", nil, 200, "end 2 at 0 was 1700000000", `"changed":2`},

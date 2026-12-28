@@ -16,6 +16,10 @@ type (
 		Admins    []string   `json:"admins"`
 		EndedAt   time.Time  `json:"endedAt"`
 		DeletesAt *time.Time `json:"deletesAt"`
+		// WouldDeleteAt is, while nothing is deleted, the date it would have
+		// been, and Confirmed whether Stripe said then that it is over.
+		WouldDeleteAt *time.Time `json:"wouldDeleteAt"`
+		Confirmed     bool       `json:"confirmed"`
 	}
 
 	// CanceledResponse is those whose data is deleted first, how many there are

@@ -42,10 +42,11 @@ export const deletePlan = (id, revision) => ask(`/plans/${id}?revision=${revisio
 export const decide = (free, selling) => ask('/undecided', 'POST', { free, selling }, 'The server could not confirm it. Reload to see what is stored.')
 
 // Whose subscription ended, those that are deleted first: { organizations: [{ id,
-// name, admins, endedAt, deletesAt }], count, deletes }. admins are the admins'
+// name, admins, endedAt, deletesAt, wouldDeleteAt, confirmed }], count, deletes }. admins are the admins'
 // email addresses, count is all there are, and
 // deletes whether the data of any is deleted. deletesAt is null until an admin
-// of it was told by email.
+// of it was told by email. While nothing is deleted, wouldDeleteAt is the date it
+// would have been, and confirmed whether Stripe said then that it is over.
 export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load the cancelled organizations')
 
 // Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,

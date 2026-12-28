@@ -29,6 +29,12 @@ type Canceled struct {
 	Told    CanceledTold
 	// DeletesAt is the date that they were told; zero for none.
 	DeletesAt time.Time
+	// WouldDeleteAt is, while nothing is deleted, the date it would have been:
+	// the server's admins alone see it. ConfirmedAt is when Stripe said then
+	// that the subscription is over; zero before. WouldWarn is whether the
+	// second email would have gone out.
+	WouldDeleteAt, ConfirmedAt time.Time
+	WouldWarn                  bool
 }
 
 // IsCanceled is whether the subscription ended, and nothing else is known to
@@ -64,4 +70,5 @@ type CanceledOrganization struct {
 	Name                       string
 	Admins                     []string
 	EndedAt, ToldOf, DeletesAt time.Time
+	WouldDeleteAt, ConfirmedAt time.Time
 }

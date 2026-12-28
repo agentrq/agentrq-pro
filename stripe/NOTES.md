@@ -268,6 +268,10 @@
   `Plan.Warned`), checked where no plan can change. Of two admins, one gives no
   plan while nothing is on sale, the other puts the first plan on sale: the
   organizations would stop working, and neither read so.
+- **While nothing is deleted, the date it would have been is another column**
+  (`canceled_would_delete_at`, `stepKept`). In `canceled_deletes_at` it would
+  reach the organization's page, and turning the deletion on would find a date
+  that nobody was told.
 - **Nobody is told that a subscription ended while no plan is on sale**
   (`stepCanceled`): everything works without one, and nobody could keep their
   data by choosing one. The first plan on sale has them be told.

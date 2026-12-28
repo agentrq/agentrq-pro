@@ -16,8 +16,8 @@ import (
 
 func TestCanceledColumns(t *testing.T) {
 	now, ended, date := time.Unix(30, 0).UTC(), time.Unix(10, 0).UTC(), time.Unix(20, 0).UTC()
-	told := entity.Canceled{EndedAt: ended, Told: entity.CanceledToldDate, DeletesAt: date}
-	want := model.Subscription{OrganizationID: 1, UpdatedAt: now, CanceledEndedAt: &ended, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &date, CanceledNoticeAt: 20}
+	told := entity.Canceled{EndedAt: ended, Told: entity.CanceledToldDate, DeletesAt: date, WouldDeleteAt: now, ConfirmedAt: ended, WouldWarn: true}
+	want := model.Subscription{OrganizationID: 1, UpdatedAt: now, CanceledEndedAt: &ended, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &date, CanceledWouldDeleteAt: &now, CanceledConfirmedAt: &ended, CanceledWouldWarn: true, CanceledNoticeAt: 20}
 	stored := CanceledToModel(entity.Subscription{OrganizationID: 1, Status: entity.StatusEnded, Canceled: told}, date, now)
 	if !reflect.DeepEqual(stored, want) {
 		t.Errorf("stored %+v", stored)
@@ -41,13 +41,13 @@ func TestCanceledColumns(t *testing.T) {
 
 func TestCanceledOrganizations(t *testing.T) {
 	ended, date := time.Unix(10, 0).UTC(), time.Unix(20, 0).UTC()
-	list := CanceledOrganizationsToEntity([]model.CanceledOrganization{{ID: 1, Name: "Acme", EndedAt: ended, ToldOf: &ended, DeletesAt: &date}, {ID: 2, EndedAt: ended}})
-	if want := []entity.CanceledOrganization{{ID: 1, Name: "Acme", EndedAt: ended, ToldOf: ended, DeletesAt: date}, {ID: 2, EndedAt: ended}}; !reflect.DeepEqual(list, want) {
+	list := CanceledOrganizationsToEntity([]model.CanceledOrganization{{ID: 1, Name: "Acme", EndedAt: ended, ToldOf: &ended, DeletesAt: &date}, {ID: 2, EndedAt: ended, WouldDeleteAt: &date, ConfirmedAt: &ended}})
+	if want := []entity.CanceledOrganization{{ID: 1, Name: "Acme", EndedAt: ended, ToldOf: ended, DeletesAt: date}, {ID: 2, EndedAt: ended, WouldDeleteAt: date, ConfirmedAt: ended}}; !reflect.DeepEqual(list, want) {
 		t.Errorf("read as %+v", list)
 	}
 	list[0].Admins = []string{"ada@example.com"}
 	got := CanceledToView(entity.CanceledPlan{Organizations: list, Count: 5, Deletes: true})
-	want := view.CanceledResponse{Count: 5, Deletes: true, Organizations: []view.CanceledOrganization{{ID: "00000000001", Name: "Acme", Admins: []string{"ada@example.com"}, EndedAt: ended, DeletesAt: &date}, {ID: "00000000002", Admins: []string{}, EndedAt: ended}}}
+	want := view.CanceledResponse{Count: 5, Deletes: true, Organizations: []view.CanceledOrganization{{ID: "00000000001", Name: "Acme", Admins: []string{"ada@example.com"}, EndedAt: ended, DeletesAt: &date}, {ID: "00000000002", Admins: []string{}, EndedAt: ended, WouldDeleteAt: &date, Confirmed: true}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("shown as %+v", got)
 	}

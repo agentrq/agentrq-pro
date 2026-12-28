@@ -36,6 +36,7 @@ func CanceledToModel(s entity.Subscription, next, now time.Time) model.Subscript
 	out := model.Subscription{
 		OrganizationID: s.OrganizationID, UpdatedAt: now,
 		CanceledEndedAt: timeToModel(s.Canceled.EndedAt), CanceledTold: canceledToModel[s.Canceled.Told], CanceledDeletesAt: timeToModel(s.Canceled.DeletesAt),
+		CanceledWouldDeleteAt: timeToModel(s.Canceled.WouldDeleteAt), CanceledConfirmedAt: timeToModel(s.Canceled.ConfirmedAt), CanceledWouldWarn: s.Canceled.WouldWarn,
 	}
 	if !next.IsZero() {
 		out.CanceledNoticeAt = next.Unix()
@@ -47,7 +48,7 @@ func CanceledToModel(s entity.Subscription, next, now time.Time) model.Subscript
 func CanceledOrganizationsToEntity(rows []model.CanceledOrganization) []entity.CanceledOrganization {
 	out := make([]entity.CanceledOrganization, len(rows))
 	for i, r := range rows {
-		out[i] = entity.CanceledOrganization{ID: r.ID, Name: r.Name, EndedAt: r.EndedAt, ToldOf: timeToEntity(r.ToldOf), DeletesAt: timeToEntity(r.DeletesAt)}
+		out[i] = entity.CanceledOrganization{ID: r.ID, Name: r.Name, EndedAt: r.EndedAt, ToldOf: timeToEntity(r.ToldOf), DeletesAt: timeToEntity(r.DeletesAt), WouldDeleteAt: timeToEntity(r.WouldDeleteAt), ConfirmedAt: timeToEntity(r.ConfirmedAt)}
 	}
 	return out
 }
@@ -56,7 +57,7 @@ func CanceledOrganizationsToEntity(rows []model.CanceledOrganization) []entity.C
 func CanceledToView(p entity.CanceledPlan) view.CanceledResponse {
 	out := view.CanceledResponse{Count: p.Count, Deletes: p.Deletes, Organizations: make([]view.CanceledOrganization, len(p.Organizations))}
 	for i, o := range p.Organizations {
-		out.Organizations[i] = view.CanceledOrganization{ID: IDToView(o.ID), Name: o.Name, Admins: append([]string{}, o.Admins...), EndedAt: o.EndedAt, DeletesAt: timeToModel(o.DeletesAt)}
+		out.Organizations[i] = view.CanceledOrganization{ID: IDToView(o.ID), Name: o.Name, Admins: append([]string{}, o.Admins...), EndedAt: o.EndedAt, DeletesAt: timeToModel(o.DeletesAt), WouldDeleteAt: timeToModel(o.WouldDeleteAt), Confirmed: !o.ConfirmedAt.IsZero()}
 	}
 	return out
 }
