@@ -345,6 +345,10 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	}
 	if i, err := m.Read(ctx, token); err == nil {
 		inviter, organization = named(i.InvitedByName, inviter), named(i.OrganizationName, organization)
+		// One nobody named goes by its founder's name, who usually invites.
+		if i.OrganizationName == i.InvitedByName {
+			organization = "their organization"
+		}
 	}
 	// A proxy waits a minute at most, and the admin needs the answer.
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)

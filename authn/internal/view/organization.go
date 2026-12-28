@@ -5,6 +5,8 @@
 // Package view is what the sign-in add-on's REST routes answer.
 package view
 
+import "time"
+
 // Organization is an organization with its people.
 type Organization struct {
 	ID string `json:"id"`
@@ -13,8 +15,16 @@ type Organization struct {
 	// Plan is licensed, or unknown where another add-on has the plans.
 	Plan string `json:"plan"`
 	// LicenseType is commercial or noncommercial, beside a licensed plan.
-	LicenseType string   `json:"licenseType,omitempty"`
-	Members     []Member `json:"members"`
+	LicenseType string `json:"licenseType,omitempty"`
+	// InvitePeople is whether anybody can be invited on this server.
+	InvitePeople bool `json:"invitePeople"`
+	// People are those in the organization and those invited, and Seats how
+	// many may be; 0 is no limit. PlansURL is the page of the web app where
+	// there are more, where there is a limit.
+	People   int64    `json:"people"`
+	Seats    int64    `json:"seats"`
+	PlansURL string   `json:"plansUrl,omitempty"`
+	Members  []Member `json:"members"`
 }
 
 // Member is a person in an organization.
@@ -25,6 +35,8 @@ type Member struct {
 	Picture string `json:"picture"`
 	// Role is admin or member.
 	Role string `json:"role"`
+	// JoinedAt is since when they are in it.
+	JoinedAt time.Time `json:"joinedAt"`
 }
 
 // OrganizationResponse is one organization.
