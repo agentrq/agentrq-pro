@@ -169,9 +169,12 @@ const (
 // what happened to it. Details is a small JSON object, such as a rename's
 // old and new name.
 type TeamManagementActivity struct {
-	ID                int64     `gorm:"primaryKey;autoIncrement:false"`
-	TeamID            int64     `gorm:"not null;index:idx_team_management_activities_team_id_created_at,priority:1"`
+	ID     int64 `gorm:"primaryKey;autoIncrement:false"`
+	TeamID int64 `gorm:"not null;index:idx_team_management_activities_team_id_created_at,priority:1"`
+	// ActorUserID is the account, and ByUserID the person who did it where
+	// they worked in another account than their own; 0 when they are the same.
 	ActorUserID       int64     `gorm:"not null"`
+	ByUserID          int64     `gorm:"not null;default:0"`
 	Action            string    `gorm:"type:varchar(32);not null"`
 	TargetUserID      *int64    ``
 	TargetEmail       *string   `gorm:"type:varchar(255)"`
