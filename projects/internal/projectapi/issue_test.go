@@ -134,7 +134,7 @@ func (f *fakeIssues) RemoveBlocker(_ context.Context, rq projectentity.IssueBloc
 
 func issueApp(f *fakeIssues) *fiber.App {
 	app := fiber.New()
-	h := &handler{router: app.Group("/api/v1"), issues: f, person: testUser, account: testUser}
+	h := &handler{router: app.Group("/api/v1"), issues: f, person: testUser, account: testUser, request: testRequest}
 	h.registerIssueRoutes()
 	return app
 }

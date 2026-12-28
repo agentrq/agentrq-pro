@@ -77,7 +77,7 @@ func projectServer(t *testing.T) (*fiber.App, *gorm.DB) {
 		Users: peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 2, Name: "Bob"}, addon.User{ID: 3, Name: "Dave"}),
 		Caps:  projectctrl.Caps{MaxProjectsPerTeam: 5, MaxMilestonesPerProject: 1}})
 	app := fiber.New()
-	Routes(projects, nil, testUser, testUser)(app.Group("/api/v1"))
+	Routes(projects, nil, testUser, testUser, testRequest)(app.Group("/api/v1"))
 	return app, db
 }
 

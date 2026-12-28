@@ -5,6 +5,7 @@
 package projectapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -17,6 +18,11 @@ import (
 
 // testUser is the signed-in user a test request names.
 func testUser(c fiber.Ctx) string { return c.Get("X-Test-User") }
+
+// testRequest stands in for the server's Host.Request.
+func testRequest(c fiber.Ctx) (context.Context, context.CancelFunc) {
+	return context.WithCancel(c.Context())
+}
 
 var (
 	aliceID = monoflake.ID(1).String()
