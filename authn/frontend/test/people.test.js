@@ -427,7 +427,7 @@ describe('removing and leaving', () => {
     expect(remove.getAttribute('aria-label')).toBe('Remove Cy')
     await click(remove)
     expect(dialog().textContent).toContain('Remove Cy?')
-    expect(dialog().textContent).toContain('Their access ends at once. What they made here stays, and public links they created keep working.')
+    expect(dialog().textContent).toContain('Their access ends within seconds. What they made here stays, and public links they created keep working.')
     expect(document.activeElement).toBe(dialogButton('Cancel'))
     await click(dialogButton('Cancel'))
     expect(dialog()).toBeNull()
@@ -588,6 +588,40 @@ describe('removing and leaving', () => {
     expect(all('organization-paused')).toEqual([])
   })
 
+  it('tells two machines of one name apart', async () => {
+    await open({ machines: [
+      machine('m1', 'build', { hostname: 'east' }),
+      machine('m2', 'build', { hostname: 'west' }),
+      machine('00000000abc', 'ci', { hostname: 'ci' }),
+      machine('00000000xyz', 'ci', { hostname: 'ci' }),
+      machine('m5', 'only', { hostname: 'only-host' }),
+    ] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(choices().map((box) => box.getAttribute('aria-label'))).toEqual(['Ask first: build · east', 'Ask first: build · west', 'Ask first: ci · 0abc', 'Ask first: ci · 0xyz', 'Ask first: only'])
+    expect(said(dialog())).toContain('build · east')
+  })
+
+  it('says what is ticked will wait, and stops promising it a new login', async () => {
+    await open({ as: BOB, machines: [machine('m1', 'build'), machine('m2', 'ci'), machine('m3', 'old', { willNeedConfirmation: true })] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    await click(choices()[0])
+    expect(said(dialog())).toContain('Machines not ticked get a new login by themselves. If one of them is really switched off right now, tick Ask first.')
+    expect(said(dialog())).toContain('old and build get theirs when Fay confirms them on their page under Machines.')
+    await click(choices()[1])
+    expect(said(dialog())).not.toContain('by themselves')
+    expect(said(dialog())).toContain('old, build and ci get a new login when Fay confirms them on their page under Machines.')
+  })
+
+  it('tells who confirms the only machine once it is ticked', async () => {
+    await open({ as: BOB, machines: [machine('m1', 'build')] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    await click(choices()[0])
+    expect(said(dialog())).not.toContain('by itself')
+    expect(said(dialog())).toContain('build gets a new login when Fay confirms it on its page under Machines.')
+    await click(choices()[0])
+    expect(said(dialog())).toContain('This machine gets a new login by itself.')
+  })
+
   it('says it too where the machines cannot be read', async () => {
     const state = await open()
     state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
@@ -606,7 +640,7 @@ describe('removing and leaving', () => {
     await click(one('member-leave'))
     expect(dialog().textContent).toContain('Leave this organization?')
     expect(dialog().querySelector('[data-test="question-icon"]')).not.toBeNull()
-    expect(dialog().textContent).toContain('Your access ends at once. What you made here stays, and public links you created keep working.')
+    expect(dialog().textContent).toContain('Your access ends within seconds. What you made here stays, and public links you created keep working.')
     await click(dialogButton('Leave'))
     expect(state.calls).toContain('DELETE /organization/members/9')
     expect(assign).toHaveBeenCalled()
