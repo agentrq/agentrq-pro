@@ -1,0 +1,98 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+)
+
+func TestNotices(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, r := In(db.WithContext(ctx))
+		soon, late, past := now.Add(time.Hour), now.Add(100*time.Hour), now.Add(-time.Hour)
+		must(t, db.Create(&[]model.Price{{ID: "year", PlanID: 2, Period: model.PeriodYear}, {ID: "month", PlanID: 2, Period: model.PeriodMonth}}).Error)
+		has := func(id int64, status model.Status, change func(*model.Subscription)) {
+			s := model.Subscription{OrganizationID: id, StripeAccount: "acct_1", Status: status, PriceID: "year", PaidUntil: &soon}
+			change(&s)
+			must(t, db.Create(&s).Error)
+		}
+		as := func(*model.Subscription) {}
+		has(1, model.StatusTrial, as)
+		has(2, model.StatusTrial, func(s *model.Subscription) { s.PaidUntil = &late })
+		has(3, model.StatusTrial, func(s *model.Subscription) { s.PaidUntil = &past })
+		has(4, model.StatusTrial, func(s *model.Subscription) { s.EndsAt = &soon })
+		has(5, model.StatusTrial, func(s *model.Subscription) { s.EndsAt = &late }) // pays once more
+		has(6, model.StatusTrial, func(s *model.Subscription) { s.StripeAccount = "acct_2" })
+		has(7, model.StatusTrial, func(s *model.Subscription) { s.UnknownPrice = true })
+		has(8, model.StatusActive, as)
+		has(9, model.StatusActive, func(s *model.Subscription) { s.PriceID = "month" })
+		has(10, model.StatusActive, func(s *model.Subscription) { s.EndsAt = &soon })
+		has(11, model.StatusPastDue, func(s *model.Subscription) { s.EndsAt = &soon })
+		has(12, model.StatusEnded, func(s *model.Subscription) { s.EndsAt = &soon })
+		has(13, model.StatusActive, func(s *model.Subscription) { s.EndsAt = &past })
+
+		due := func(kind model.NoticeKind, at time.Time, most int) []int64 {
+			t.Helper()
+			rows, err := r.ListNoticesDue(ctx, model.NoticesDue{Kind: kind, StripeAccount: "acct_1", Now: at, Until: soon, Most: most})
+			must(t, err)
+			ids := make([]int64, len(rows))
+			for i, row := range rows {
+				ids[i] = row.OrganizationID
+			}
+			return ids
+		}
+		for kind, want := range map[model.NoticeKind][]int64{model.NoticeTrialEnds: {1, 5}, model.NoticeRenews: {8}, model.NoticeCanceled: {4, 5, 10, 11}} {
+			if got := due(kind, now, 9); !slices.Equal(got, want) {
+				t.Errorf("due of %d: %v, want %v", kind, got, want)
+			}
+		}
+		if got := due(model.NoticeCanceled, now, 2); !slices.Equal(got, []int64{4, 5}) {
+			t.Errorf("two of them: %v", got)
+		}
+
+		// Of two servers one has it, until its time is over.
+		at := now
+		claim := func(id int64, want bool) model.Notice {
+			t.Helper()
+			var row model.Subscription
+			must(t, db.Take(&row, id).Error)
+			n := model.Notice{OrganizationID: id, Kind: model.NoticeTrialEnds, About: row.PaidUntil.UTC(), ClaimedUntil: at.Add(10 * time.Minute).Unix()}
+			if mine, err := r.ClaimNotice(ctx, n, at); err != nil || mine != want {
+				t.Errorf("claimed at %v: %v, %v, want %v", at, mine, err, want)
+			}
+			return n
+		}
+		claim(1, true)
+		claim(1, false)
+		if got := due(model.NoticeTrialEnds, at, 9); !slices.Equal(got, []int64{5}) {
+			t.Errorf("while one is claimed: %v", got)
+		}
+		at = at.Add(10 * time.Minute)
+		if got := due(model.NoticeTrialEnds, at, 9); !slices.Equal(got, []int64{1, 5}) {
+			t.Errorf("once the claim is over: %v", got)
+		}
+		n := claim(1, true)
+		n.SentAt = &at
+		must(t, r.SaveNoticeSent(ctx, n))
+		at = at.Add(20 * time.Minute)
+		claim(1, false)
+		if got := due(model.NoticeTrialEnds, at, 9); !slices.Equal(got, []int64{5}) {
+			t.Errorf("once one was sent: %v", got)
+		}
+
+		must(t, db.Create(&model.Notice{OrganizationID: 99, Kind: model.NoticeRenews, About: now}).Error, r.DeleteNotices(ctx))
+		var left []int64
+		must(t, db.Model(&model.Notice{}).Pluck("organization_id", &left).Error)
+		if !slices.Equal(left, []int64{1}) {
+			t.Errorf("left of %v", left)
+		}
+	})
+}

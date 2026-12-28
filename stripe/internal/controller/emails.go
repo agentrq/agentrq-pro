@@ -7,6 +7,8 @@ package controller
 import (
 	"fmt"
 	"time"
+
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 )
 
 type (
@@ -18,6 +20,9 @@ type (
 		// DeletesAt is when the data is deleted, zero for never, and Was the
 		// date that they were told before.
 		DeletesAt, Was time.Time
+		// Amount is what is paid at EndsAt, and Period how often from then on.
+		Amount entity.Amount
+		Period entity.Period
 		// Origin is the server's address, and Billing the page to subscribe on.
 		Origin, Billing string
 	}
@@ -44,6 +49,38 @@ func endsFirst(l letter) (string, string) {
 func endsSoon(l letter) (string, string) {
 	return "Reminder: your Free plan ends on " + whole(l.EndsAt),
 		fmt.Sprintf("The Free plan of your organization %q on %s ends on %s.\n"+afterwards, l.Organization, l.Origin, date(l.EndsAt), l.Billing)
+}
+
+const howToCancel = `
+
+If you do not want that, cancel before then. Open this page and choose "Manage subscription":
+%s
+`
+
+func trialEnds(l letter) (string, string) {
+	return "Your trial ends on " + whole(l.EndsAt),
+		fmt.Sprintf("The trial of your organization %q on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself every %s until you cancel."+howToCancel, l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), periodNames[l.Period], l.Billing)
+}
+
+func renews(l letter) (string, string) {
+	return "Your subscription renews on " + whole(l.EndsAt),
+		fmt.Sprintf("The subscription of your organization %q on %s renews by itself on %s, and you then pay %s. To go on as before, you need not do anything."+howToCancel, l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), l.Billing)
+}
+
+func cancelled(l letter) (string, string) {
+	return "Your subscription is cancelled",
+		fmt.Sprintf("The subscription of your organization %q on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, open this page before then and choose \"Manage subscription\":\n%s\n", l.Organization, l.Origin, date(l.EndsAt), l.Billing)
+}
+
+var periodNames = map[entity.Period]string{entity.PeriodMonth: "month", entity.PeriodYear: "year"}
+
+// dollars is an amount as the Billing page has it.
+func dollars(a entity.Amount) string {
+	tax := ""
+	if a.Taxed {
+		tax = " + tax"
+	}
+	return fmt.Sprintf("$%d.%02d%s", a.Cents/100, a.Cents%100, tax)
 }
 
 func staysFree(l letter) (string, string) {

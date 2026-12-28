@@ -385,7 +385,7 @@ const recordYears = 7
 func (c *controller) dropRecords(ctx context.Context) {
 	n, err := c.Repository.DeleteRecords(ctx, c.Now().AddDate(-recordYears, 0, 0))
 	if err == nil {
-		err = c.Repository.DeleteConsents(ctx)
+		err = errors.Join(c.Repository.DeleteConsents(ctx), c.Repository.DeleteNotices(ctx))
 	}
 	switch {
 	case err != nil && ctx.Err() == nil:

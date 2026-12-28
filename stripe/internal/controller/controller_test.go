@@ -98,6 +98,27 @@ func (b *broken) CreateConsent(ctx context.Context, c model.Consent) error {
 	return b.Repository.CreateConsent(ctx, c)
 }
 
+func (b *broken) ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error) {
+	if err := b.fail("ListNoticesDue"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListNoticesDue(ctx, d)
+}
+
+func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error) {
+	if err := b.fail("ClaimNotice"); err != nil {
+		return false, err
+	}
+	return b.Repository.ClaimNotice(ctx, n, now)
+}
+
+func (b *broken) SaveNoticeSent(ctx context.Context, n model.Notice) error {
+	if err := b.fail("SaveNoticeSent"); err != nil {
+		return err
+	}
+	return b.Repository.SaveNoticeSent(ctx, n)
+}
+
 func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
 	if err := b.fail("CreateRecord"); err != nil {
 		return err
@@ -398,7 +419,7 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)

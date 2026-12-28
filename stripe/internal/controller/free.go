@@ -92,8 +92,8 @@ func (c *controller) look() {
 	}
 }
 
-// runNotices sees to the Free plans that end, and to the subscriptions that
-// did, until ctx ends.
+// runNotices sees to the Free plans that end, to the subscriptions that did and
+// to those that are paid soon or were cancelled, until ctx ends.
 func (c *controller) runNotices(ctx context.Context) {
 	if now := c.Now(); c.MailOn() {
 		// Email may have been off when a date was set. A claim is never further
@@ -116,6 +116,9 @@ func (c *controller) runNotices(ctx context.Context) {
 		}
 		if err := c.seeToCanceled(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
+		}
+		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
 		}
 		select {
 		case <-ctx.Done():

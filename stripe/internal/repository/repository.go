@@ -87,6 +87,16 @@ type (
 		// those of organizations of which nothing else is left.
 		CreateConsent(ctx context.Context, c model.Consent) error
 		DeleteConsents(ctx context.Context) error
+
+		// ListNoticesDue are the subscriptions that d asks for, but for those
+		// whose notice was sent or is claimed.
+		ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error)
+		// ClaimNotice has one server see to n until its ClaimedUntil, and is
+		// whether it is this one. SaveNoticeSent stores that it was sent, and
+		// DeleteNotices deletes those of organizations without a row.
+		ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error)
+		SaveNoticeSent(ctx context.Context, n model.Notice) error
+		DeleteNotices(ctx context.Context) error
 		// CreateTrial stores that a person had their trial, unless that is
 		// there, and HasTrial is whether it is. ForgetPerson deletes it, and the
 		// person from a checkout they made; a reading that began before is not
