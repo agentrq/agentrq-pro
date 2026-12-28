@@ -18,10 +18,14 @@ import (
 const memberTag = "zqmember"
 
 var (
-	anyID  = regexp.MustCompile(`\b0[a-zA-Z][0-9A-Za-z]{9}\b`)
+	anyID  = regexp.MustCompile(`\b0[0-9A-Za-z]{10}\b`)
 	anyTag = regexp.MustCompile(founderTag + `\d*`)
 	// A project's key, alone or before its issue's number, is each set's own.
 	issueKey = regexp.MustCompile(`\b[A-Z]{3}-\d+\b|"key":"[A-Z]{3}"`)
+	// Each of the two makes a flow under a name of its own.
+	flow = regexp.MustCompile(`own_flow_\d+`)
+	// A terminal ticket is new each time it is asked for.
+	ticket = regexp.MustCompile(`"ticket":"[^"]*"`)
 	// And so is what names a commit of theirs.
 	digest = regexp.MustCompile(`\b[0-9a-f]{40,64}\b`)
 )
@@ -39,7 +43,7 @@ func told(a answer, who ...*person) string {
 		name, _, _ := strings.Cut(p.email, "@")
 		text = strings.ReplaceAll(strings.ReplaceAll(text, name, "‹who›"), "‹tag›", "‹who›")
 	}
-	return digest.ReplaceAllString(issueKey.ReplaceAllString(text, "‹key›"), "‹digest›")
+	return flow.ReplaceAllString(ticket.ReplaceAllString(digest.ReplaceAllString(issueKey.ReplaceAllString(text, "‹key›"), "‹digest›"), "‹ticket›"), "own_flow")
 }
 
 // member is somebody who joined founder's organization, in a browser turned to

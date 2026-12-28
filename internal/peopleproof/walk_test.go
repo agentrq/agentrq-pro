@@ -522,6 +522,10 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 			rq, err := r.request(key, ids, of)
 			must(t, err)
 			got := s.send(founder, rq)
+			// Behind a server error, a row made here is not as the server makes it.
+			if got.status >= 500 {
+				t.Errorf("%s: the founder is answered %d %s", key, got.status, clip(got.body))
+			}
 			for i, kind := range kinds {
 				if slices.Contains(strings.Fields(r.blind), kind) {
 					continue

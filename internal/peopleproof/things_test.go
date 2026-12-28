@@ -226,6 +226,7 @@ func (s *site) make(p *person, tag string) things {
 	m.call("PUT", w+"/shares/"+of["team"], `{"version":`+version()+`,"tasks":true,"memory":true,"autoOptInSkills":true}`)
 	tws := m.call("GET", tm+"/workspaces", "")
 	of["teamWorkspace"] = m.pick(tws, "workspaces.0.teamWorkspaceId")
+	of["teamWorkspaceName"] = m.pick(tws, "workspaces.0.name")
 	m.call("PUT", "/pano/"+of["pano"]+"/shares/"+of["team"], `{"version":`+version()+`}`)
 	ts := m.call("POST", tm+"/team-workspaces/"+of["teamWorkspace"]+"/skills", `{"content":`+q("---\nname: "+n+"-teamskill\ndescription: "+n+" skill\n---\n"+n+" steps\n")+`}`)
 	of["teamSkill"] = m.pick(ts, "skill.id")
@@ -263,6 +264,9 @@ func (s *site) make(p *person, tag string) things {
 
 	// What a change names the version of.
 	of["$team"] = version()
+	// Two requests on one account do not make the same name.
+	of["$flow"] = strconv.FormatInt(made, 10)
+	of["$issue2"] = m.pick(m.call("GET", tm+"/issues/"+of["issue2"], ""), "issue.version")
 	of["$project"] = m.pick(m.call("GET", pj, ""), "project.version")
 	of["$milestone"] = m.pick(ms, "version")
 	of["$issue"] = m.pick(m.call("GET", is, ""), "issue.version")
@@ -278,11 +282,13 @@ func (s *site) make(p *person, tag string) things {
 	must(s.t, s.DB().Exec("UPDATE addon_authn_organizations SET sends = 0").Error)
 	must(s.t, s.DB().Exec(`DELETE FROM addon_authn_invitations WHERE id NOT IN (SELECT id FROM addon_authn_invitations ORDER BY id DESC LIMIT 4)`).Error)
 	of["orgInvitation"] = m.invite(p, n+"-org@"+at)
-	of["myInvitation"] = m.invite(s.signIn(n+"_"+name+"_host@"+at), p.email)
+	host := s.signIn(n + "_" + name + "_host@" + at)
+	of["myInvitation"] = m.invite(host, p.email)
+	of["myTeamInvitation"] = s.teamInvitation(host, p.email, n+" host team")
 
 	webhook, hooked := m.id(), m.id()
 	of["webhook"], of["webhookDelivery"] = b62(webhook), b62(hooked)
-	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://hooks.example/" + n, "description": n + " webhook", "events": "[]", "secret": "x", "prev_secret": "", "disabled_reason": "", "last_status": 0, "enabled": false, "created_at": now, "updated_at": now})
+	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://hooks.example/" + n, "description": n + " webhook", "events": "[]", "secret": sealed(s.t, "whsec_"+n), "prev_secret": "", "disabled_reason": "", "last_status": 0, "enabled": false, "created_at": now, "updated_at": now})
 	m.row("addon_webhook_webhook_deliveries", map[string]any{"id": hooked, "webhook_id": webhook, "event_type": 1, "status": 200, "created_at": now})
 	return of
 }
@@ -394,4 +400,14 @@ func sealed(t *testing.T, text string) string {
 	must(t, err)
 	nonce := make([]byte, gcm.NonceSize())
 	return hex.EncodeToString(nonce) + ":" + hex.EncodeToString(gcm.Seal(nil, nonce, []byte(text), nil))
+}
+
+// teamInvitation is by's invitation of email into a team of theirs.
+func (s *site) teamInvitation(by *person, email, name string) string {
+	s.t.Helper()
+	m := &maker{s: s, p: by}
+	team := m.pick(m.call("POST", "/teams", `{"name":"`+name+`"}`), "id")
+	version := m.pick(m.call("GET", "/teams/"+team, ""), "version")
+	invited := m.call("POST", "/teams/"+team+"/invitations", `{"email":"`+email+`","version":`+version+`}`)
+	return m.pick(invited, "invitation.id")
 }
