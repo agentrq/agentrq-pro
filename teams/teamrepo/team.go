@@ -778,15 +778,14 @@ func teamWorkspaceFor(tx *gorm.DB, tw teammodel.TeamWorkspace, act teammodel.Tea
 func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare, tw teammodel.TeamWorkspace, ids func() int64, version int64, act teammodel.TeamManagementActivity) (WorkspaceShareWithTeam, int64, error) {
 	var out WorkspaceShareWithTeam
 	var next int64
-	err := r.change(ctx, func(tx *gorm.DB) error {
+	asked, by := s, act
+	err := r.changeAgain(ctx, func(tx *gorm.DB) error {
+		s, act := asked, by
 		var err error
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
 			return err
 		}
 		if err := notInTeam(tx, s.TeamID); err != nil {
-			return err
-		}
-		if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID
@@ -800,6 +799,24 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 		}
 		if !isNew && s.KeepSelfLearningNote {
 			s.OwnSelfLearningNote = old.OwnSelfLearningNote
+		}
+		hides := !isNew && old.UserID == s.UserID && !old.HideTasks && s.HideTasks
+		if hides {
+			// Its tasks held back now, the team can no longer follow its work.
+			// Before the share's row, as the workspace's delete goes.
+			if err := r.deps.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
+				return err
+			}
+		}
+		// An archive holds the workspace, then its tasks, which are held here
+		// now: so the workspace only where rows are added for it, or a text of
+		// the team's is started (oneTeamText).
+		optsIn := s.ManualTeamSkills && !old.ManualTeamSkills
+		startsText := !s.OwnMission && old.OwnMission || !s.OwnSelfLearningNote && old.OwnSelfLearningNote
+		if !hides || optsIn || startsText {
+			if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
+				return err
+			}
 		}
 		if err := oneTeamText(tx, &s, old, isNew); err != nil {
 			return err
@@ -824,12 +841,12 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 				return err
 			}
 		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s)
-		if res.Error != nil {
-			return res.Error
-		}
-		act.Action, act.TargetWorkspaceID = teammodel.TeamActivityWorkspaceShared, &s.WorkspaceID
-		if res.RowsAffected == 0 {
+		var res *gorm.DB
+		act.TargetWorkspaceID = &s.WorkspaceID
+		if isNew {
+			act.Action = teammodel.TeamActivityWorkspaceShared
+			res = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s)
+		} else {
 			act.Action = teammodel.TeamActivityShareChanged
 			res = tx.Model(&teammodel.WorkspaceShare{}).
 				Where("team_id = ? AND workspace_id = ? AND user_id = ?", s.TeamID, s.WorkspaceID, s.UserID).
@@ -839,15 +856,9 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 					"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory, "manual_team_skills": s.ManualTeamSkills,
 					"own_mission": s.OwnMission, "own_self_learning_note": s.OwnSelfLearningNote, "updated_at": s.UpdatedAt,
 				})
-			if res.Error != nil {
-				return res.Error
-			}
 		}
-		if !isNew && !old.HideTasks && s.HideTasks {
-			// Its tasks held back now, the team can no longer follow its work.
-			if err := r.deps.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
-				return err
-			}
+		if res.Error != nil {
+			return res.Error
 		}
 		if res.RowsAffected > 0 {
 			if err := Record(tx, act); err != nil {
@@ -964,9 +975,13 @@ func (r *Repo) ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]Work
 // in the team or it was not shared there.
 func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB, at time.Time) error) (int64, error) {
 	var next int64
-	err := r.change(ctx, func(tx *gorm.DB) error {
+	err := r.changeAgain(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
+			return err
+		}
+		// Before the share's row, as the workspace's delete goes.
+		if err := r.deps.WorkspaceUnshared(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {
 			return err
 		}
 		if err := keep(tx, act.CreatedAt); err != nil {
@@ -980,9 +995,6 @@ func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, us
 			return addon.ErrNotFound
 		}
 		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
-			return err
-		}
-		if err := r.deps.WorkspaceUnshared(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, teammodel.TeamActivityWorkspaceUnshared, &workspaceID

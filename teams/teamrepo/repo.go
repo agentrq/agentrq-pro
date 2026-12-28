@@ -10,6 +10,7 @@ package teamrepo
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -94,6 +95,22 @@ func (r *Repo) change(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	err := r.conn(ctx).Transaction(fn)
 	done(err)
 	return err
+}
+
+// changeTries is how many times changeAgain runs a change.
+const changeTries = 3
+
+// changeAgain is change, run again when it ended in a deadlock: an account
+// being emptied holds its tasks, then the team it is alone in, which the
+// change holds the other way round. Every run starts from what is committed.
+func (r *Repo) changeAgain(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	for try := 1; ; try++ {
+		err := r.change(ctx, fn)
+		var pg interface{ SQLState() string }
+		if try == changeTries || !errors.As(err, &pg) || pg.SQLState() != "40P01" {
+			return err
+		}
+	}
 }
 
 // workspaceRow is a server workspace, as the team rows' reads join it.

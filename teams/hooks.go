@@ -38,7 +38,8 @@ type Hooks struct {
 	// already.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs when a workspace stops being shared with a
-	// team, or its tasks, shared until then, are held back from the team.
+	// team, or its tasks, shared until then, are held back from the team:
+	// before the share's row changes, so its tasks are held before that.
 	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
 	// PanoDocUnshared runs when a Pano doc leaves a team, its share gone. A
 	// doc deleted is told by the server's addon.Hooks.PanoDocDeleted, which
