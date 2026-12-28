@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/worksontest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -66,6 +67,8 @@ type serving struct {
 	// older keeps the cast in the users table of an earlier release, with no
 	// accounts add-on: where the server resets root's id.
 	older bool
+	// members lets each person who is a key work on the account named for them.
+	members map[int64]int64
 }
 
 // served is the released server with Teams on.
@@ -130,7 +133,11 @@ func serve(t *testing.T, o serving) *served {
 	for name, block := range o.config {
 		config[name] = block
 	}
-	addOns := []addon.AddOn{teams, addontest.SignInAddOn()}
+	signsIn := addontest.SignInAddOn()
+	if o.members != nil {
+		signsIn = worksontest.AddOn(o.members)
+	}
+	addOns := []addon.AddOn{teams, signsIn}
 	if !o.older {
 		addOns = append(addOns, addontest.AccountsAddOn())
 	}

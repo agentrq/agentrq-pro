@@ -134,6 +134,7 @@ What somebody did in a second account stays in the database, under that account'
 | `google.clientId`, `google.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
 | `github.clientId`, `github.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
 | `oauth2Providers` | none | Any other providers, each with a button. |
+| `invitePeople` | none | Off by default. On, the admins of an organization can invite others to it. |
 
 Each entry of `oauth2Providers` has:
 
@@ -159,12 +160,32 @@ Everyone has one organization, named **Personal**, and is its admin. The **Organ
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
-- **Deleting an account** deletes its Personal organization, with the add-on on or off.
+- **Deleting an account** deletes its Personal organization, with the add-on on or off. While others are in it, that is refused: remove them first.
 
 A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched.
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
+
+### Several people in one organization
+
+With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
+
+- **Who is invited** joins at their next sign-in with that address, or when their list of accounts is read. They keep the organization of their own. No email is sent: tell them yourself.
+- **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
+- **Where no plan limits the people**, an organization has at most 20 open invitations.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
+- **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
+
+| Route, under `/api/v1/organization` | |
+|---|---|
+| `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
+| `POST /invitations` | `{email, role}`, the role `admin` or `member` |
+| `DELETE /invitations/:id` | Takes an invitation back |
+| `PUT /members/:userId` | `{role}` |
+| `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
+
+They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans.
 
 While the database cannot be read, requests are refused with a 503 and nobody is signed out.
 

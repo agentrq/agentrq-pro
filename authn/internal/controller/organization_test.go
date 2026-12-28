@@ -159,6 +159,8 @@ func (f *fakeRepository) SaveMemberID(_ context.Context, oldID, newID int64) err
 
 func (f *fakeRepository) SaveMemberUser(context.Context, int64, int64) error { return nil }
 
+func (f *fakeRepository) SaveInviter(context.Context, int64, int64) error { return nil }
+
 // fakePeople knows account 7 alone.
 type fakePeople struct{ err error }
 
@@ -215,7 +217,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 1 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 4 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }
