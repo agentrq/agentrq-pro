@@ -129,7 +129,7 @@ describe('what is paid', () => {
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })
-    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. To pay nothing, cancel before then under Manage subscription.')
+    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. Cancel before then under Manage subscription and you pay nothing.')
     expect(firstPayment(pro, 'year', 1, 0, '')).toBe('You pay $200.00 today, and again every year. You can cancel at any time before the next payment.')
     vi.useRealTimers()
   })
