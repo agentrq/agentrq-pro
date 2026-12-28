@@ -195,7 +195,7 @@ func (s *supervisorTools) addProjectLink(ctx context.Context, call addon.ToolCal
 	if rq == nil {
 		return "", fmt.Errorf("docId %q is not an id", args.DocID)
 	}
-	l, err := s.projects.AddLink(ctx, *rq)
+	l, err := s.projects.AddLink(teamtools.Sharing(ctx, call), *rq)
 	return answer(projectmapper.FromProjectLinkEntityToHTTPResponse(l), err)
 }
 

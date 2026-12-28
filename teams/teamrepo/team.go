@@ -228,7 +228,12 @@ func TeamActivityDetails(v map[string]string) string {
 // or a skill given, from another account with a team its maker is in themself: they would read it still
 // after they stopped working there. A status of 422, not 403, which a page
 // takes for having lost the team.
+// An agent of an account several people work in shares nothing new with any
+// team: who gave it its task is not known, and may be in this one.
 func notInTeam(tx *gorm.DB, teamID int64) error {
+	if why := byperson.NoNewShares(tx.Statement.Context); why != nil {
+		return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: why.Error()}
+	}
 	person := byperson.Of(tx.Statement.Context)
 	if person == 0 {
 		return nil

@@ -110,7 +110,9 @@ them, which a member's task works on.
   `writeIssueActivity` and `AddIssueActivity` read it). A change made through
   a server's own route names no person. A page's "me" is the member row
   marked `you`, never the signed-in id. Linking a doc shares it, so it is
-  refused in a team the person is in themself (`teamrepo.notInTeam`).
+  refused in a team the person is in themself (`teamrepo.notInTeam`). An
+  agent's link too (`teamtools.Sharing`): while others work in the account,
+  its own shares nothing new, as who gave it the task is not known.
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.

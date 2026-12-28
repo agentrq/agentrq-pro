@@ -221,7 +221,7 @@ func (s *supervisorTools) addIssueLink(ctx context.Context, call addon.ToolCall,
 	if rq == nil {
 		return "", fmt.Errorf("docId %q is not an id", args.DocID)
 	}
-	l, err := s.issues.AddLink(ctx, *rq)
+	l, err := s.issues.AddLink(teamtools.Sharing(ctx, call), *rq)
 	return answer(projectmapper.FromIssueLinkEntityToHTTPResponse(l), err)
 }
 

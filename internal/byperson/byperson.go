@@ -26,3 +26,17 @@ func Of(ctx context.Context) int64 {
 	id, _ := ctx.Value(key{}).(int64)
 	return id
 }
+
+type noSharesKey struct{}
+
+// WithoutNewShares is the context of a change that may share nothing new with
+// a team, for why: what an agent is told.
+func WithoutNewShares(ctx context.Context, why error) context.Context {
+	return context.WithValue(ctx, noSharesKey{}, why)
+}
+
+// NoNewShares is why ctx's change may share nothing new; nil when it may.
+func NoNewShares(ctx context.Context) error {
+	why, _ := ctx.Value(noSharesKey{}).(error)
+	return why
+}
