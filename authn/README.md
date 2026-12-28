@@ -172,13 +172,14 @@ A person who is in somebody else's organization can work on that account, on the
 With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
 
 - **Who is invited** joins at their next sign-in with that address, or when their list of accounts is read. They keep the organization of their own. No email is sent: tell them yourself.
-- **An invitation** does not run out. It takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed.
+- **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
+- **Where no plan limits the people**, an organization has at most 20 open invitations.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
 | Route, under `/api/v1/organization` | |
 |---|---|
-| `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, createdAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
+| `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
 | `POST /invitations` | `{email, role}`, the role `admin` or `member` |
 | `DELETE /invitations/:id` | Takes an invitation back |
 | `PUT /members/:userId` | `{role}` |

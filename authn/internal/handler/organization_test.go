@@ -121,7 +121,7 @@ func TestMembersRoutes(t *testing.T) {
 		body, asked           string
 	}{
 		{http.MethodGet, invitations, "", http.StatusOK, `{"invitePeople":true,"people":1,"seats":0,"invitations":[]}`, "list {8 7}"},
-		{http.MethodPost, invitations, `{"email":"e@example.com","role":"admin"}`, http.StatusCreated, `{"invitation":{"id":"00000000003","email":"e@example.com","role":"admin","createdAt":"0001-01-01T00:00:00Z"}}`, "invite {8 7} e@example.com admin"},
+		{http.MethodPost, invitations, `{"email":"e@example.com","role":"admin"}`, http.StatusCreated, `{"invitation":{"id":"00000000003","email":"e@example.com","role":"admin","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "invite {8 7} e@example.com admin"},
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
@@ -144,6 +144,7 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrNotAdmin:       `403 {"error":{"message":"only an admin of the organization can do this","code":403,"reason":"notAdmin"}}`,
 		controller.ErrInvitingOff:    `403 {"error":{"message":"inviting people is off on this server","code":403,"reason":"invitingOff"}}`,
 		controller.ErrNoSeat:         `403 {"error":{"message":"every seat of the organization is taken or invited","code":403,"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"}}`,
+		controller.ErrTooManyOpen:    `429 {"error":{"message":"too many invitations are open: take some back, or wait until somebody joins","code":429,"reason":"tooManyInvitations"}}`,
 		controller.ErrLicenseFull:    `403 {"error":{"message":"every account this server's license allows is taken or invited","code":403,"reason":"licenseUserLimit"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
@@ -157,5 +158,22 @@ func TestMembersRoutes(t *testing.T) {
 		if status, body, _ := answered(t, err, http.MethodDelete, member, ""); fmt.Sprint(status, " ", body) != want {
 			t.Errorf("%v: %d %s", err, status, body)
 		}
+	}
+}
+
+// Each name is one of a route by which somebody goes, or is seen to.
+func TestRemovalRoutes(t *testing.T) {
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{})(app)
+	var found []string
+	for _, r := range app.GetRoutes() {
+		if slices.Contains(RemovalRoutes(), r.Name) && r.Method != http.MethodHead {
+			found = append(found, r.Method+" "+r.Path)
+		}
+	}
+	slices.Sort(found)
+	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations"}
+	if !slices.Equal(found, want) {
+		t.Errorf("%q, want %q", found, want)
 	}
 }

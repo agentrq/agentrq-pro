@@ -159,6 +159,8 @@ func (f *fakeRepository) SaveMemberID(_ context.Context, oldID, newID int64) err
 
 func (f *fakeRepository) SaveMemberUser(context.Context, int64, int64) error { return nil }
 
+func (f *fakeRepository) SaveInviter(context.Context, int64, int64) error { return nil }
+
 // fakePeople knows account 7 alone.
 type fakePeople struct{ err error }
 

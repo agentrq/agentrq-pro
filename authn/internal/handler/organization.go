@@ -37,7 +37,15 @@ const (
 	OrganizationRead = "organization:read"
 	// OrganizationList is that of the one that lists where they can work.
 	OrganizationList = "organization:list"
+
+	invitationList   = "organization_invitation:list"
+	invitationDelete = "organization_invitation:delete"
+	memberDelete     = "organization_member:delete"
 )
+
+// RemovalRoutes are the names of the routes by which people go: to leave, to
+// be removed, and to see and take back who is invited.
+func RemovalRoutes() []string { return []string{memberDelete, invitationList, invitationDelete} }
 
 // OrganizationRoutes registers the routes of a signed-in person's
 // organizations. None takes an organization's id: each answers those of the
@@ -46,11 +54,11 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
 		r.Get("/organizations", p.list).Name(OrganizationList)
-		r.Get("/organization/invitations", p.invitations).Name("organization_invitation:list")
+		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
-		r.Delete("/organization/invitations/:id", p.takeBack).Name("organization_invitation:delete")
+		r.Delete("/organization/invitations/:id", p.takeBack).Name(invitationDelete)
 		r.Put("/organization/members/:userId", p.setRole).Name("organization_member:update")
-		r.Delete("/organization/members/:userId", p.remove).Name("organization_member:delete")
+		r.Delete("/organization/members/:userId", p.remove).Name(memberDelete)
 	}
 }
 
@@ -153,6 +161,7 @@ var answers = []struct {
 	{controller.ErrNotAdmin, fiber.StatusForbidden, "notAdmin", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
+	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrLicenseFull, fiber.StatusForbidden, "licenseUserLimit", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},

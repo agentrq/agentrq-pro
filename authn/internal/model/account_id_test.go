@@ -15,7 +15,7 @@ import (
 // ...UserID or ...By, or says what it holds and what moves it.
 func TestEveryAccountColumnMoves(t *testing.T) {
 	for _, problem := range accountidtest.Problems([]any{&Account{}, &Organization{}, &Member{}, &Invitation{}}, accountidtest.Columns{
-		Accounts: []string{"addon_authn_members.user_id"},
+		Accounts: []string{"addon_authn_members.user_id", "addon_authn_invitations.invited_by"},
 		Unique:   []string{"addon_authn_members.user_id"},
 		Others: map[string]string{
 			"addon_authn_users.id":                    "a person's account, never root's, the only one whose id is reset",

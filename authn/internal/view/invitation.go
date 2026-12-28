@@ -21,10 +21,13 @@ type (
 
 	// Invitation is a place an organization keeps for an address.
 	Invitation struct {
-		ID        string    `json:"id"`
-		Email     string    `json:"email"`
-		Role      string    `json:"role"`
+		ID    string `json:"id"`
+		Email string `json:"email"`
+		Role  string `json:"role"`
+		// InvitedBy is the user id of who invited.
+		InvitedBy string    `json:"invitedBy"`
 		CreatedAt time.Time `json:"createdAt"`
+		ExpiresAt time.Time `json:"expiresAt"`
 	}
 
 	// InvitationResponse is one invitation.

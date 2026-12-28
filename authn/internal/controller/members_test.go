@@ -137,6 +137,36 @@ func (m *memory) DeleteInvitationsOf(_ context.Context, organizationID int64) er
 	return err
 }
 
+func (m *memory) DeleteInvitationsBy(_ context.Context, organizationID, userID int64) error {
+	_, err := m.deleteInvitations("DeleteInvitationsBy", func(i model.Invitation) bool { return i.OrganizationID == organizationID && i.InvitedBy == userID })
+	return err
+}
+
+func (m *memory) DeleteInvitationsFrom(_ context.Context, userID int64) error {
+	_, err := m.deleteInvitations("DeleteInvitationsFrom", func(i model.Invitation) bool { return i.InvitedBy == userID })
+	return err
+}
+
+func (m *memory) DeleteExpired(_ context.Context, organizationID int64) error {
+	_, err := m.deleteInvitations("DeleteExpired", func(i model.Invitation) bool {
+		return i.OrganizationID == organizationID && !i.ExpiresAt.After(time.Now())
+	})
+	return err
+}
+
+func (m *memory) SaveInviter(_ context.Context, oldID, newID int64) error {
+	if err := m.call("SaveInviter"); err != nil {
+		return err
+	}
+	for id, i := range m.invitations {
+		if i.InvitedBy == oldID {
+			i.InvitedBy = newID
+			m.invitations[id] = i
+		}
+	}
+	return nil
+}
+
 func (m *memory) DeleteInvitationsTo(_ context.Context, email string) error {
 	_, err := m.deleteInvitations("DeleteInvitationsTo", func(i model.Invitation) bool { return i.Email == email })
 	return err
@@ -217,7 +247,7 @@ func TestInvite(t *testing.T) {
 	for _, by := range []int64{ada, bob} {
 		email := fmt.Sprint("New", by, "@example.com")
 		inv, err := w.Invite(ctx, on(by), " "+email, entity.RoleAdmin)
-		if want := w.invitations[inv.ID]; err != nil || want.Email != strings.ToLower(email) || want.Role != model.RoleAdmin || want.OrganizationID != 1007 || want.CreatedAt.IsZero() || inv.Email != want.Email {
+		if want := w.invitations[inv.ID]; err != nil || want.Email != strings.ToLower(email) || want.Role != model.RoleAdmin || want.OrganizationID != 1007 || want.CreatedAt.IsZero() || want.ExpiresAt.Sub(want.CreatedAt) != 7*24*time.Hour || want.InvitedBy != by || inv.Email != want.Email {
 			t.Errorf("%+v, %v, stored %+v", inv, err, want)
 		}
 	}
@@ -259,8 +289,11 @@ func TestInvite(t *testing.T) {
 
 // Nothing is stored when any step fails, and the failure is not an answer.
 func TestInviteFails(t *testing.T) {
-	for _, step := range []string{"GetPersonalID", "GetRole", "GetRole 1", "GetRole 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "CreateInvitation", "CountSeats", "CountPeople"} {
+	for _, step := range []string{"GetPersonalID", "GetRole", "GetRole 1", "GetRole 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "DeleteExpired", "CreateInvitation", "CountSeats", "CountPeople", "ListInvitations"} {
 		w := newTown()
+		if step == "CountPeople" {
+			w.seats = 9 // counted where a plan says how many
+		}
 		name, skip, _ := strings.Cut(step, " ")
 		w.fail[name], w.skip[name] = errDown, len(skip)
 		if skip == "2" {
@@ -282,9 +315,25 @@ func TestSeats(t *testing.T) {
 	if _, err := w.Invite(ctx, on(ada), "f@example.com", entity.RoleMember); !errors.Is(err, ErrNoSeat) || len(w.invitations) != 1 {
 		t.Errorf("%v, %v", err, w.invitations)
 	}
+	// Where none says how many, so many are open at once, and one past its end
+	// is not.
 	w.seats = 0
-	if _, err := w.Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != nil {
-		t.Errorf("no limit: %v", err)
+	for i := range 19 {
+		if _, err := w.Invite(ctx, on(ada), fmt.Sprint("f", i, "@example.com"), entity.RoleMember); err != nil {
+			t.Errorf("no limit, %d: %v", i, err)
+		}
+	}
+	if _, err := w.Invite(ctx, on(ada), "g@example.com", entity.RoleMember); !errors.Is(err, ErrTooManyOpen) || len(w.invitations) != 20 {
+		t.Errorf("%v, %d invitations", err, len(w.invitations))
+	}
+	for id, i := range w.invitations {
+		if i.Email == "e@example.com" {
+			i.ExpiresAt = time.Now()
+			w.invitations[id] = i
+		}
+	}
+	if _, err := w.Invite(ctx, on(ada), "e@example.com", entity.RoleMember); err != nil || len(w.invitations) != 20 {
+		t.Errorf("again, once it ended: %v, %d invitations", err, len(w.invitations))
 	}
 }
 
@@ -417,6 +466,14 @@ func TestSetRole(t *testing.T) {
 	if err := w.SetRole(ctx, on(bob), cy, entity.RoleAdmin); err != nil || w.role(cy) != "admin" {
 		t.Errorf("%v, %s", err, w.role(cy))
 	}
+	// An admin made a member invites nobody any more, by what is open neither.
+	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, InvitedBy: cy}
+	if err := w.SetRole(ctx, on(ada), cy, entity.RoleAdmin); err != nil || len(w.invitations) != 1 {
+		t.Errorf("%v, open: %v", err, w.invitations)
+	}
+	if err := w.SetRole(ctx, on(ada), cy, entity.RoleMember); err != nil || w.role(cy) != "member" || len(w.invitations) != 0 {
+		t.Errorf("%v, %s, open: %v", err, w.role(cy), w.invitations)
+	}
 	if !strings.Contains(log.String(), `"action":"organization.member.update"`) || !strings.Contains(log.String(), `"member_id":"00000000009","role":"admin"`) {
 		t.Errorf("logged %s", log)
 	}
@@ -440,9 +497,14 @@ func TestRemove(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
-	w.fail = map[string]error{"DeleteMember": errDown}
-	if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || len(w.counted) != 0 || log.Len() != 0 {
-		t.Errorf("%v", err)
+	for id, by := range map[int64]int64{1: bob, 2: cy, 3: ada} {
+		w.invitations[id] = model.Invitation{ID: id, OrganizationID: 1000 + ada, Email: fmt.Sprint(id), InvitedBy: by}
+	}
+	for _, step := range []string{"DeleteMember", "DeleteInvitationsBy"} {
+		w.fail = map[string]error{step: errDown}
+		if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
+			t.Errorf("%s: %v", step, err)
+		}
 	}
 	w.fail = nil
 	if err := w.Remove(ctx, on(cy), cy); err != nil || w.role(cy) != "" {
@@ -458,6 +520,10 @@ func TestRemove(t *testing.T) {
 	}
 	if !slices.Equal(w.counted, []string{"organization_member_remove 9", "organization_member_remove 7"}) {
 		t.Errorf("counted %v", w.counted)
+	}
+	// Their open invitations went with them, or Bob is back by one of his own.
+	if len(w.invitations) != 1 || w.invitations[3].InvitedBy != ada {
+		t.Errorf("open: %v", w.invitations)
 	}
 	// Each has their own still.
 	if len(w.memory.members) != 4 {

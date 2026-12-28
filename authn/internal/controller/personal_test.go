@@ -351,13 +351,14 @@ func TestMoveAccounts(t *testing.T) {
 	ctx := context.Background()
 	m := newMemory(1, 42)
 	m.personal(42)
+	m.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1042, InvitedBy: 42}
 	moves := []entity.Move{{OldID: 0, NewID: 1}, {OldID: 1, NewID: 1}, {OldID: 42, NewID: 43}}
 	if err := MoveAccounts(ctx, m, moves); err != nil {
 		t.Fatal(err)
 	}
 	m.want(t, 1, 43)
-	if m.members[43].UserID != 43 {
-		t.Errorf("%+v", m.members[43])
+	if m.members[43].UserID != 43 || m.invitations[5].InvitedBy != 43 {
+		t.Errorf("%+v, %+v", m.members[43], m.invitations[5])
 	}
 	// Onto an account that has one already: that one stays.
 	m = newMemory()
@@ -372,7 +373,7 @@ func TestMoveAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.want(t, 1, 1)
-	for _, step := range []string{"Transaction", "HoldWrites", "CountMembers", "GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "SaveMemberID", "SaveMemberUser"} {
+	for _, step := range []string{"Transaction", "HoldWrites", "CountMembers", "GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "SaveMemberID", "SaveMemberUser", "SaveInviter"} {
 		m := newMemory()
 		m.personal(42)
 		m.personal(1)
@@ -391,13 +392,18 @@ func TestDeleteAccount(t *testing.T) {
 	m.personal(8)
 	m.members[900] = model.Member{ID: 900, OrganizationID: 1008, UserID: 7}
 	m.members[901] = model.Member{ID: 901, OrganizationID: 1007, UserID: 8}
+	m.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1008, InvitedBy: 7}
+	m.invitations[6] = model.Invitation{ID: 6, OrganizationID: 1008, InvitedBy: 8}
 	for range 2 {
 		if err := DeleteAccount(ctx, m, 7); err != nil {
 			t.Fatal(err)
 		}
 		m.want(t, 1, 8)
+		if len(m.invitations) != 1 || m.invitations[6].InvitedBy != 8 {
+			t.Errorf("invitations %v", m.invitations)
+		}
 	}
-	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships"} {
+	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships", "DeleteInvitationsFrom"} {
 		m := newMemory()
 		m.personal(7)
 		m.fail[step] = errDown

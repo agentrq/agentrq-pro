@@ -6,6 +6,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -23,7 +24,8 @@ type Members interface {
 	// GetRole is the role of userID in the organization; ErrNotFound when
 	// they are not in it.
 	GetRole(ctx context.Context, organizationID, userID int64) (model.Role, error)
-	// CountPeople is how many are in the organization or invited to it.
+	// CountPeople is how many are in the organization or invited to it. Here
+	// and below, an invitation past its end is none.
 	CountPeople(ctx context.Context, organizationID int64) (int64, error)
 	// CountSeats is how many may be, by the plan of the account whose
 	// organization it is; 0 is no limit.
@@ -42,17 +44,29 @@ type Members interface {
 	ListInvitationsTo(ctx context.Context, email string) ([]model.Invitation, error)
 	// ListInvitedEmails are all addresses with an invitation, each once.
 	ListInvitedEmails(ctx context.Context) ([]string, error)
+	// SaveInviter has the invitations of the account oldID be newID's.
+	SaveInviter(ctx context.Context, oldID, newID int64) error
 	// DeleteInvitation is whether there was one.
 	DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error)
 	DeleteInvitationsOf(ctx context.Context, organizationID int64) error
 	DeleteInvitationsTo(ctx context.Context, email string) error
+	// DeleteInvitationsBy deletes those userID made to the organization, and
+	// DeleteInvitationsFrom those they made to any.
+	DeleteInvitationsBy(ctx context.Context, organizationID, userID int64) error
+	DeleteInvitationsFrom(ctx context.Context, userID int64) error
+	// DeleteExpired deletes an organization's that are past their end, whose
+	// addresses can be invited again then.
+	DeleteExpired(ctx context.Context, organizationID int64) error
 }
+
+// open are the invitations that are not past their end.
+func open(db *gorm.DB) *gorm.DB { return db.Where("expires_at > ?", time.Now().UTC()) }
 
 // CountPeople is how many are in the organization or invited to it, in one
 // statement: somebody who joins meanwhile is counted once.
 func CountPeople(db *gorm.DB, organizationID int64) (n int64, err error) {
-	err = db.Raw("SELECT (SELECT COUNT(*) FROM addon_authn_members WHERE organization_id = ?) + (SELECT COUNT(*) FROM addon_authn_invitations WHERE organization_id = ?)",
-		organizationID, organizationID).Scan(&n).Error
+	err = db.Raw("SELECT (SELECT COUNT(*) FROM addon_authn_members WHERE organization_id = ?) + (SELECT COUNT(*) FROM addon_authn_invitations WHERE organization_id = ? AND expires_at > ?)",
+		organizationID, organizationID, time.Now().UTC()).Scan(&n).Error
 	return n, err
 }
 
@@ -95,18 +109,34 @@ func (r *repository) CreateInvitation(ctx context.Context, i model.Invitation) (
 }
 
 func (r *repository) ListInvitations(ctx context.Context, organizationID int64) (found []model.Invitation, err error) {
-	err = r.conn(ctx).Where("organization_id = ?", organizationID).Order("created_at, id").Find(&found).Error
+	err = open(r.conn(ctx)).Where("organization_id = ?", organizationID).Order("created_at, id").Find(&found).Error
 	return found, err
 }
 
 func (r *repository) ListInvitationsTo(ctx context.Context, email string) (found []model.Invitation, err error) {
-	err = r.conn(ctx).Where("email = ?", email).Order("created_at, id").Find(&found).Error
+	err = open(r.conn(ctx)).Where("email = ?", email).Order("created_at, id").Find(&found).Error
 	return found, err
 }
 
 func (r *repository) ListInvitedEmails(ctx context.Context) (emails []string, err error) {
-	err = r.conn(ctx).Model(&model.Invitation{}).Distinct("email").Order("email").Pluck("email", &emails).Error
+	err = open(r.conn(ctx)).Model(&model.Invitation{}).Distinct("email").Order("email").Pluck("email", &emails).Error
 	return emails, err
+}
+
+func (r *repository) SaveInviter(ctx context.Context, oldID, newID int64) error {
+	return r.conn(ctx).Model(&model.Invitation{}).Where("invited_by = ?", oldID).UpdateColumn("invited_by", newID).Error
+}
+
+func (r *repository) DeleteInvitationsBy(ctx context.Context, organizationID, userID int64) error {
+	return r.conn(ctx).Where("organization_id = ? AND invited_by = ?", organizationID, userID).Delete(&model.Invitation{}).Error
+}
+
+func (r *repository) DeleteInvitationsFrom(ctx context.Context, userID int64) error {
+	return r.conn(ctx).Where("invited_by = ?", userID).Delete(&model.Invitation{}).Error
+}
+
+func (r *repository) DeleteExpired(ctx context.Context, organizationID int64) error {
+	return r.conn(ctx).Where("organization_id = ? AND expires_at <= ?", organizationID, time.Now().UTC()).Delete(&model.Invitation{}).Error
 }
 
 func (r *repository) DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error) {

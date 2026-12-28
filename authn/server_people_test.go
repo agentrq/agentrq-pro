@@ -255,6 +255,13 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 
+			// The names another add-on keeps open are those of routes there are.
+			for _, name := range RemovalRoutes() {
+				if !strings.HasPrefix(name, "organization_") {
+					t.Errorf("a route %q", name)
+				}
+			}
+
 			// Alone again, with an address invited, which goes with the account.
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"e@example.com","role":"member"}`, http.StatusCreated, "")
 			if status, body := s.Call(founder, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
@@ -269,7 +276,8 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 	})
 }
 
-// The plan's seats and the license's hold, however many ask at once.
+// The plan's seats hold, however many ask at once, and an invited address keeps
+// a seat of the license.
 func TestNoSeatIsGivenTwice(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.config["webhooks"] = "{enabled: false, licenseKey: a-key}"
@@ -318,7 +326,7 @@ func TestInvitingIsOffAtFirst(t *testing.T) {
 	s.organization(founder)
 	s.organization(bob)
 	s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"e@example.com","role":"member"}`, http.StatusForbidden, "invitingOff")
-	must(t, s.DB().Exec("INSERT INTO addon_authn_invitations (id, created_at, organization_id, email, role) SELECT 1, ?, m.organization_id, u.email, 2 FROM addon_authn_members m, addon_authn_users u WHERE m.id = 7 AND u.id = 8", time.Now()).Error)
+	must(t, s.DB().Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) SELECT 1, ?, ?, 7, m.organization_id, u.email, 2 FROM addon_authn_members m, addon_authn_users u WHERE m.id = 7 AND u.id = 8", time.Now().UTC(), time.Now().UTC().Add(time.Hour)).Error)
 	if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); strings.Contains(body, b62(founder)) {
 		t.Errorf("Bob joined: %s", body)
 	}

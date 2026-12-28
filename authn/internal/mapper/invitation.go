@@ -14,21 +14,24 @@ import (
 
 // InvitationToModel is how an invitation is stored.
 func InvitationToModel(i entity.Invitation) model.Invitation {
-	return model.Invitation{ID: i.ID, CreatedAt: i.CreatedAt, OrganizationID: i.OrganizationID, Email: i.Email, Role: RoleToModel(i.Role)}
+	return model.Invitation{ID: i.ID, CreatedAt: i.CreatedAt, OrganizationID: i.OrganizationID, Email: i.Email, Role: RoleToModel(i.Role), InvitedBy: i.InvitedBy, ExpiresAt: i.ExpiresAt}
 }
 
 // InvitationsToEntity are the invitations rows hold.
 func InvitationsToEntity(rows []model.Invitation) []entity.Invitation {
 	out := make([]entity.Invitation, len(rows))
 	for i, r := range rows {
-		out[i] = entity.Invitation{ID: r.ID, CreatedAt: r.CreatedAt, OrganizationID: r.OrganizationID, Email: r.Email, Role: RoleToEntity(r.Role)}
+		out[i] = entity.Invitation{ID: r.ID, CreatedAt: r.CreatedAt, OrganizationID: r.OrganizationID, Email: r.Email, Role: RoleToEntity(r.Role), InvitedBy: r.InvitedBy, ExpiresAt: r.ExpiresAt}
 	}
 	return out
 }
 
 // InvitationToView is an invitation as the API answers it.
 func InvitationToView(i entity.Invitation) view.Invitation {
-	return view.Invitation{ID: monoflake.ID(i.ID).String(), Email: i.Email, Role: i.Role.String(), CreatedAt: i.CreatedAt}
+	return view.Invitation{
+		ID: monoflake.ID(i.ID).String(), Email: i.Email, Role: i.Role.String(),
+		InvitedBy: monoflake.ID(i.InvitedBy).String(), CreatedAt: i.CreatedAt, ExpiresAt: i.ExpiresAt,
+	}
 }
 
 // InvitationsToView are an organization's invitations as the API answers

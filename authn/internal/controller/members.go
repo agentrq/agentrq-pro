@@ -36,6 +36,9 @@ const (
 	ErrAlreadyInvited err = "this address is invited already"
 	// ErrNoSeat is an organization whose plan has no seat left.
 	ErrNoSeat err = "every seat of the organization is taken or invited"
+	// ErrTooManyOpen is an organization with as many open invitations as it
+	// may have.
+	ErrTooManyOpen err = "too many invitations are open: take some back, or wait until somebody joins"
 	// ErrLicenseFull is a server whose license has no room for another
 	// account.
 	ErrLicenseFull err = "every account this server's license allows is taken or invited"
@@ -201,7 +204,11 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	if err := m.licenseRoom(ctx, email, invitee); err != nil {
 		return none, err
 	}
-	inv := entity.Invitation{ID: m.NextID(), OrganizationID: id, Email: email, Role: role, CreatedAt: time.Now().UTC()}
+	now := time.Now().UTC()
+	inv := entity.Invitation{
+		ID: m.NextID(), OrganizationID: id, Email: email, Role: role, InvitedBy: by.PersonID,
+		CreatedAt: now, ExpiresAt: now.Add(entity.InvitationTTL),
+	}
 	_, err = m.change(ctx, by, func(tx repository.Repository, _ int64) error { return invite(ctx, tx, by, invitee, inv) })
 	if err != nil {
 		return none, err
@@ -225,6 +232,9 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
+	if err := tx.DeleteExpired(ctx, inv.OrganizationID); err != nil {
+		return err
+	}
 	made, err := tx.CreateInvitation(ctx, mapper.InvitationToModel(inv))
 	if err != nil {
 		return err
@@ -236,11 +246,18 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	if err != nil {
 		return err
 	}
+	if seats == 0 {
+		open, err := tx.ListInvitations(ctx, inv.OrganizationID)
+		if err == nil && len(open) > entity.MaxOpen {
+			err = ErrTooManyOpen
+		}
+		return err
+	}
 	people, err := tx.CountPeople(ctx, inv.OrganizationID)
 	if err != nil {
 		return err
 	}
-	if seats > 0 && people > seats {
+	if people > seats {
 		return ErrNoSeat
 	}
 	return nil
@@ -334,7 +351,10 @@ func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, r
 		if was, err = roleOf(ctx, tx, organizationID, userID); err != nil || was == role {
 			return err
 		}
-		return tx.SaveRole(ctx, organizationID, userID, mapper.RoleToModel(role))
+		if err := tx.SaveRole(ctx, organizationID, userID, mapper.RoleToModel(role)); err != nil || role == entity.RoleAdmin {
+			return err
+		}
+		return tx.DeleteInvitationsBy(ctx, organizationID, userID)
 	})
 	if err != nil || was == role {
 		return err
@@ -357,7 +377,11 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 		if _, err := roleOf(ctx, tx, organizationID, userID); err != nil {
 			return err
 		}
-		return tx.DeleteMember(ctx, organizationID, userID)
+		if err := tx.DeleteMember(ctx, organizationID, userID); err != nil {
+			return err
+		}
+		// Or they come back by one they made to another address of theirs.
+		return tx.DeleteInvitationsBy(ctx, organizationID, userID)
 	})
 	if err != nil {
 		return err

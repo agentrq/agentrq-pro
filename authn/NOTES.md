@@ -125,6 +125,10 @@
   `HoldOrganization`** and reads after it. Without it two take the last seat,
   or somebody removed meanwhile still invites. Ask the server for accounts and
   its license before the transaction: they come on another connection.
+- **An admin's open invitations go with their role**, or they come back by one
+  made to another address of theirs.
+- **Invitations end, and where no plan has seats their number is limited**: each
+  keeps an account of the license, and everybody has an organization to invite to.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.

@@ -19,7 +19,7 @@ import (
 )
 
 func invitationRow(id, organization int64, email string) model.Invitation {
-	return model.Invitation{ID: id, CreatedAt: at, OrganizationID: organization, Email: email, Role: model.RoleMember}
+	return model.Invitation{ID: id, CreatedAt: at, ExpiresAt: time.Now().UTC().Add(time.Hour), InvitedBy: 7, OrganizationID: organization, Email: email, Role: model.RoleMember}
 }
 
 func TestMembers(t *testing.T) {
@@ -81,6 +81,40 @@ func TestMembers(t *testing.T) {
 		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
+		// One past its end counts nowhere, and makes way for a new one.
+		past := invitationRow(5, 80, "old@example.com")
+		past.ExpiresAt = time.Now().UTC().Add(-time.Second)
+		s.must(s.db.Create(&past).Error)
+		people(80, 2)
+		is, err = s.ListInvitations(ctx, 80)
+		listed(is, err, 3)
+		is, err = s.ListInvitationsTo(ctx, "old@example.com")
+		listed(is, err)
+		if emails, err := s.ListInvitedEmails(ctx); len(emails) != 2 || err != nil {
+			t.Errorf("%v, %v", emails, err)
+		}
+		s.must(s.DeleteExpired(ctx, 70))
+		if made, err := s.CreateInvitation(ctx, invitationRow(6, 80, "old@example.com")); made || err != nil {
+			t.Errorf("another organization's sweep: %v, %v", made, err)
+		}
+		s.must(s.DeleteExpired(ctx, 80))
+		if made, err := s.CreateInvitation(ctx, invitationRow(6, 80, "old@example.com")); !made || err != nil {
+			t.Errorf("%v, %v", made, err)
+		}
+		// Who made them: 7, then 9, who then has none to 80.
+		s.must(s.SaveInviter(ctx, 8, 1))
+		s.must(s.SaveInviter(ctx, 7, 9))
+		s.must(s.DeleteInvitationsBy(ctx, 80, 7))
+		people(80, 3)
+		s.must(s.DeleteInvitationsBy(ctx, 80, 9))
+		people(80, 1)
+		people(70, 4)
+		if made, err := s.CreateInvitation(ctx, invitationRow(3, 80, "cy@example.com")); !made || err != nil {
+			t.Errorf("%v, %v", made, err)
+		}
+		s.must(s.DeleteInvitationsFrom(ctx, 7))
+		people(80, 1)
+		people(70, 4)
 		// Another organization's is not there to be taken back.
 		for _, d := range []struct {
 			organization, id int64

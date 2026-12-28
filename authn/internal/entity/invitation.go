@@ -20,7 +20,10 @@ type (
 		ID, OrganizationID int64
 		Email              string
 		Role               Role
-		CreatedAt          time.Time
+		// InvitedBy is the admin who made it: it goes when they are no longer
+		// one.
+		InvitedBy            int64
+		CreatedAt, ExpiresAt time.Time
 	}
 
 	// Invitations are an organization's, the oldest first.
@@ -32,6 +35,15 @@ type (
 		People, Seats int64
 		Open          []Invitation
 	}
+)
+
+const (
+	// InvitationTTL is how long an invitation keeps a place, as in Teams.
+	InvitationTTL = 7 * 24 * time.Hour
+	// MaxOpen is how many open invitations an organization has at most where
+	// no plan says how many may be in: each keeps an account of the server's
+	// license, which one person could otherwise use up for everybody.
+	MaxOpen = 20
 )
 
 // maxEmail is the longest address there can be.

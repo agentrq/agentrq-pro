@@ -11,9 +11,13 @@ import "time"
 // anything: what reads the members, an older server's too, must not find it
 // there.
 type Invitation struct {
-	ID             int64     `gorm:"primaryKey;autoIncrement:false"`
-	CreatedAt      time.Time `gorm:"not null"`
-	OrganizationID int64     `gorm:"not null;uniqueIndex:uk_addon_authn_invitations_organization_id_email,priority:1"`
+	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt time.Time `gorm:"not null"`
+	// ExpiresAt is when it counts for nothing any more, though the row stays.
+	ExpiresAt time.Time `gorm:"not null"`
+	// InvitedBy is the account of the admin whose invitation it is.
+	InvitedBy      int64 `gorm:"not null;index:idx_addon_authn_invitations_invited_by"`
+	OrganizationID int64 `gorm:"not null;uniqueIndex:uk_addon_authn_invitations_organization_id_email,priority:1"`
 	// Email is in lower case.
 	Email string `gorm:"type:varchar(320);not null;uniqueIndex:uk_addon_authn_invitations_organization_id_email,priority:2;index:idx_addon_authn_invitations_email"`
 	Role  Role   `gorm:"not null"`
