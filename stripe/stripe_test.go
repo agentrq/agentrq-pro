@@ -250,7 +250,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, page)
 		}
 		made := pretend.Checkouts()[had:]
-		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done&account="+monoflake.ID(ada).String()) {
+		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&account="+monoflake.ID(ada).String()+"&checkout=done") {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)
@@ -401,6 +401,9 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		}
 		joins(2)
 
+		if ids, err := limit.ClosedAccounts(t.Context()); err != nil || !slices.Contains(ids, ada) || slices.Contains(ids, bob) {
+			t.Errorf("closed are %v, %v", ids, err)
+		}
 		if status, body := callOn(t, s, bob, ada, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
 			t.Errorf("her account is open: %d %s", status, body)
 		}

@@ -19,6 +19,11 @@ type (
 		Role string `json:"role"`
 	}
 
+	// RenameRequest names an organization.
+	RenameRequest struct {
+		Name string `json:"name"`
+	}
+
 	// Invitation is a place an organization keeps for an address.
 	Invitation struct {
 		ID    string `json:"id"`

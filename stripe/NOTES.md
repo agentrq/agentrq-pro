@@ -98,6 +98,9 @@
   Where two admins of one organization open a page in the same second, the
   trial can be counted for the wrong one of them: which page Stripe kept is
   only known there, and our own clock does not tell.
+- **An email about a payment goes once for each date** (`Notice`): its row is the
+  claim of one server and the proof that it was sent. The amount is Stripe's,
+  not reckoned here. What Stripe sends by itself is not sent again (`notices`).
 - **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
   box is for the terms alone, and it does not keep which version they were. It
   is stored before the page's address is given out, for pages nobody pays too,

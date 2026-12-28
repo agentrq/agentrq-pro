@@ -130,7 +130,7 @@ func moveAccountID(tx *gorm.DB, oldID, newID int64) error {
 }
 
 // serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),
-// and in an account's deletion, whether Teams is on or not.
+// and in an account's deletion and emptying, whether Teams is on or not.
 func serverHooks() addon.Hooks {
 	h := teamrepo.Hooks()
 	// The hooks write in the server's transaction, and add no one to a team.
@@ -142,6 +142,16 @@ func serverHooks() addon.Hooks {
 		}
 		addon.AfterCommit(tx, func(ctx context.Context) {
 			upkeep.AccountLeft(ctx, userID, teams.Left, teams.Ended, wakePurge)
+		})
+		return nil
+	}
+	h.AccountEmptied = func(tx *gorm.DB, userID int64, at time.Time) error {
+		teams, err := store.EmptyAccount(tx, userID, at)
+		if err != nil {
+			return err
+		}
+		addon.AfterCommit(tx, func(ctx context.Context) {
+			upkeep.AccountEmptied(ctx, userID, teams.Left, teams.Ended, wakePurge)
 		})
 		return nil
 	}

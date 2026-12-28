@@ -97,6 +97,10 @@ func yesCookies(c fiber.Ctx) (values []string) {
 // it was started by it, and for none if not: another one in this browser may
 // end first. A bound yes is the state's hash and the tokens, with dots
 // between, which no token has.
+//
+// A server on a parent domain can set the cookie for a person and send them
+// here, so the yes counts only from the server's own page. Browsers say so on
+// HTTPS and localhost.
 func (h *handler) bindYes(c fiber.Ctx, state string) {
 	bound := []string{entity.HashToken(state)}
 	for _, value := range yesCookies(c) {
@@ -104,7 +108,8 @@ func (h *handler) bindYes(c fiber.Ctx, state string) {
 			bound = append(bound, value)
 		}
 	}
-	if c.Query("invitation") != "yes" || len(bound) == 1 {
+	site := c.Get("Sec-Fetch-Site")
+	if c.Query("invitation") != "yes" || len(bound) == 1 || site != "" && site != "same-origin" {
 		h.forgetYes(c)
 		return
 	}

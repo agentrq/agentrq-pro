@@ -57,6 +57,16 @@ func (m *memory) CountSeats(context.Context, int64) (int64, error) {
 	return m.seats, m.call("CountSeats")
 }
 
+func (m *memory) SaveName(_ context.Context, organizationID int64, name string) error {
+	if err := m.call("SaveName"); err != nil {
+		return err
+	}
+	o := m.organizations[organizationID]
+	o.Name = name
+	m.organizations[organizationID] = o
+	return nil
+}
+
 func (m *memory) SaveRole(_ context.Context, organizationID, userID int64, role model.Role) error {
 	if err := m.call("SaveRole"); err != nil {
 		return err
@@ -131,16 +141,16 @@ func (m *memory) GetOffer(_ context.Context, hash string) (model.Offer, error) {
 	return model.Offer{}, repository.ErrNotFound
 }
 
-func (m *memory) SaveToken(_ context.Context, id int64, hash string, expiresAt time.Time) (bool, error) {
-	if err := m.call("SaveToken"); err != nil {
+func (m *memory) SaveSent(_ context.Context, sent model.Invitation) (bool, error) {
+	if err := m.call("SaveSent"); err != nil {
 		return false, err
 	}
-	i, there := m.invitations[id]
+	i, there := m.invitations[sent.ID]
 	if !there {
 		return false, nil
 	}
-	i.TokenHash, i.ExpiresAt = hash, expiresAt
-	m.invitations[id] = i
+	i.TokenHash, i.ExpiresAt, i.Unreserved = sent.TokenHash, sent.ExpiresAt, sent.Unreserved
+	m.invitations[sent.ID] = i
 	return true, nil
 }
 
@@ -157,6 +167,11 @@ func (m *memory) SaveAsked(_ context.Context, email string, when time.Time) erro
 	return nil
 }
 
+func (m *memory) CountEmail(_ context.Context, hash string, _ time.Time) (int64, error) {
+	m.emails[hash]++
+	return m.emails[hash], m.call("CountEmail")
+}
+
 func (m *memory) CountSend(context.Context, int64, time.Time) (int64, error) {
 	m.sends++
 	return m.sends, m.call("CountSend")
@@ -164,7 +179,9 @@ func (m *memory) CountSend(context.Context, int64, time.Time) (int64, error) {
 
 func (m *memory) ListInvitedEmails(context.Context) (emails []string, err error) {
 	for _, i := range m.invitations {
-		emails = append(emails, i.Email)
+		if !i.Unreserved {
+			emails = append(emails, i.Email)
+		}
 	}
 	slices.Sort(emails)
 	return slices.Compact(emails), m.call("ListInvitedEmails")
@@ -234,9 +251,24 @@ type town struct {
 	params  MembersParams
 	counted []string
 	license addon.Seats
+	broke   []int64
 	// mailed are the emails sent, unless mail is what sending fails with.
 	mailed []string
 	mail   error
+}
+
+// organizationsOf is what knows w's organizations. Those in broke are
+// closed.
+func (w *town) organizationsOf() Organizations {
+	next := int64(2000)
+	return NewOrganizations(OrganizationsParams{
+		Repository: w.memory, People: w, NextID: func() int64 { next++; return next },
+		Count: func(_ context.Context, c addon.Count) {
+			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
+		},
+		HasPlans: func() bool { return true }, Inviting: true,
+		Closed: func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
+	})
 }
 
 func newTown() *town {
@@ -254,7 +286,7 @@ func newTown() *town {
 			w.mailed = append(w.mailed, to+"\n"+subject+"\n"+body)
 			return w.mail
 		},
-		Organizations: NewOrganizations(OrganizationsParams{Repository: w.memory, People: w}),
+		Organizations: w.organizationsOf(),
 		People:        w,
 		NextID:        func() int64 { next++; return next },
 		Count: func(_ context.Context, c addon.Count) {
@@ -277,7 +309,7 @@ func newTown() *town {
 
 func (w *town) People(_ context.Context, ids []int64) (map[int64]entity.Account, error) {
 	out := map[int64]entity.Account{}
-	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di"} {
+	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di", eve: "E", addon.RootAccountID: "Root"} {
 		if slices.Contains(ids, id) {
 			out[id] = entity.Account{ID: id, Name: name, Email: name + "@Example.com"}
 		}
@@ -398,41 +430,37 @@ func TestSeats(t *testing.T) {
 
 // An invited address with no account keeps a seat of the server's license.
 func TestTheLicensesSeats(t *testing.T) {
-	invite := func(w *town, email string) error {
-		_, err := w.Invite(ctx, on(ada), email, entity.RoleMember)
-		return err
-	}
 	w := newTown()
+	// The answer is the same whether there is room or not, and whether the
+	// address has an account or not.
+	invite := func(email string, keeps bool) {
+		t.Helper()
+		sent, err := w.Invite(ctx, on(ada), email, entity.RoleMember)
+		if err != nil || sent.Link != "" || w.invitations[sent.Invitation.ID].Unreserved == keeps {
+			t.Errorf("%s: %+v, %v, stored %+v", email, sent, err, w.invitations[sent.Invitation.ID])
+		}
+	}
 	w.license = addon.Seats{Max: 6, Taken: 4}
-	if err := invite(w, "e@example.com"); err != nil {
-		t.Error(err)
-	}
-	if err := invite(w, "di@example.com"); err != nil {
-		t.Errorf("one who has an account: %v", err)
-	}
-	if err := invite(w, "f@example.com"); err != nil {
-		t.Errorf("the last one: %v", err)
-	}
-	if err := invite(w, "g@example.com"); !errors.Is(err, ErrLicenseFull) {
-		t.Errorf("one too many: %v", err)
-	}
+	invite("e@example.com", true)
+	invite("di@example.com", true) // who has an account
+	invite("f@example.com", true)
+	invite("g@example.com", false)
+	delete(w.invitations, slices.Max(slices.Collect(maps.Keys(w.invitations))))
 	// Invited to another organization already, it has its seat.
 	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + di, Email: "g@example.com"}
 	w.license.Max = 7
-	if err := invite(w, "g@example.com"); err != nil {
-		t.Errorf("one invited elsewhere: %v", err)
-	}
+	invite("g@example.com", true)
 	w.license = addon.Seats{Max: 4, Taken: 4}
-	if err := invite(w, "h@example.com"); !errors.Is(err, ErrLicenseFull) {
-		t.Errorf("a full license: %v", err)
-	}
+	invite("h@example.com", false)
+	invite("cy2@example.com", false)
+
 	w.license = addon.Seats{Max: 6, Taken: 4}
 	w.fail["UserByEmail"], w.skip["UserByEmail"] = errDown, 1
-	if err := invite(w, "i@example.com"); !errors.Is(err, errDown) {
+	if _, err := w.Invite(ctx, on(ada), "i@example.com", entity.RoleMember); !errors.Is(err, errDown) {
 		t.Errorf("an account not read: %v", err)
 	}
 	w.fail = map[string]error{"ListInvitedEmails": errDown}
-	if err := invite(w, "i@example.com"); !errors.Is(err, errDown) {
+	if _, err := w.Invite(ctx, on(ada), "i@example.com", entity.RoleMember); !errors.Is(err, errDown) {
 		t.Errorf("the invited not read: %v", err)
 	}
 }
@@ -643,5 +671,42 @@ func TestBeforeDelete(t *testing.T) {
 	}
 	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
+	}
+}
+
+func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined, err error) {
+	for _, id := range slices.Sorted(maps.Keys(m.members)) {
+		if row := m.members[id]; row.UserID == userID {
+			out = append(out, model.Joined{AccountID: row.OrganizationID - 1000, Role: row.Role})
+		}
+	}
+	return out, m.call("ListJoined")
+}
+
+// The organization is that of the account worked on, with what its page needs:
+// whether anybody is invited, how many places are taken and there are, and a
+// name that tells a member whose it is.
+func TestTheOrganizationsPage(t *testing.T) {
+	w := newTown()
+	w.seats = 5
+	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	// One with people in and no name of its own, as an older server let be.
+	w.organizations[1000+ada] = model.Organization{ID: 1000 + ada, Name: entity.PersonalName, Plan: model.PlanFree}
+	for person, name := range map[int64]string{ada: "Personal", bob: "Ada"} {
+		org, err := w.Organization(ctx, on(person))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if org.Name != name || !org.Inviting || org.People != 4 || org.Seats != 5 || len(org.Members) != 3 {
+			t.Errorf("person %d: %q, inviting %v, %d of %d, %d members", person, org.Name, org.Inviting, org.People, org.Seats, len(org.Members))
+		}
+	}
+	for _, step := range []string{"GetOrganization", "CountPeople", "CountSeats"} {
+		w.fail = map[string]error{step: errDown}
+		if _, err := w.Organization(ctx, on(ada)); !errors.Is(err, errDown) {
+			t.Errorf("%s broken: %v", step, err)
+		}
 	}
 }

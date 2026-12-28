@@ -86,6 +86,12 @@ func (f *fakeRepository) CreateMember(_ context.Context, m model.Member) (bool, 
 	return true, nil
 }
 
+func (f *fakeRepository) GetGuest(context.Context, int64) (model.Guest, error) {
+	return model.Guest{}, repository.ErrNotFound
+}
+
+func (f *fakeRepository) DeleteGuest(context.Context, int64) error { return nil }
+
 func (f *fakeRepository) CountAccounts(context.Context, int64) (int64, error) { return 1, nil }
 
 func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organization) error {
@@ -217,7 +223,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 4 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 5 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }
@@ -255,6 +261,9 @@ func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
 	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
+	for i := range org.Members {
+		org.Members[i].JoinedAt = time.Time{} // TestOrganizationToEntity
+	}
 	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanLicensed || !reflect.DeepEqual(org.Members, want) {
 		t.Errorf("answered %+v, %v", org, err)
 	}
