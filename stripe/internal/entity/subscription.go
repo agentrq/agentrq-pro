@@ -110,9 +110,13 @@ type Subscription struct {
 	Reopened bool
 }
 
-// Unfinished is a subscription that begins once the invoice InvoiceID is paid;
-// empty for none.
-type Unfinished struct{ SubscriptionID, InvoiceID string }
+// Unfinished is a subscription to so many Seats of a plan that begins once the
+// invoice InvoiceID is paid; empty for none.
+type Unfinished struct {
+	SubscriptionID, InvoiceID string
+	PlanID                    int16
+	Seats                     int64
+}
 
 // Payer is who pays a subscription: the countries that they gave an address in,
 // two letters each, or that of their card; none for unknown. Paid is what they

@@ -184,7 +184,7 @@ func (c *controller) places(ctx context.Context, organizationID int64) (people, 
 // Checkout keeps an organization to one subscription, also when it is asked
 // twice at once: the newest page alone can be paid, and its address is given
 // out only once nothing was bought on an older one.
-func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error) {
+func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (url string, _ error) {
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
@@ -198,6 +198,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err != nil && !unheard {
 		return "", err
 	}
+	seen := orderOf(s)
 	p, price, err := c.offer(ctx, o)
 	if err != nil {
 		return "", err
@@ -250,7 +251,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	made := checkout{planID: p.ID, seats: o.Seats, until: until}
+	made := checkout{planID: p.ID, seats: o.Seats, until: until, seen: seen}
+	defer func() {
+		if url == "" {
+			c.forgetOrder(ctx, who.OrganizationID, made)
+		}
+	}()
 	if trial > 0 {
 		made.userID = who.UserID
 	}
@@ -262,14 +268,6 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	// each can sell a page.
 	if s.CustomerID != order.CustomerID || s.StripeAccount != account || trial > 0 && s.TrialUsed {
 		return "", entity.ErrBusy
-	}
-	// From here on nobody joins beyond the seats of the order. Somebody may have
-	// before, and would be in without one once it is paid.
-	if people, _, err = c.places(ctx, who.OrganizationID); err != nil {
-		return "", err
-	}
-	if o.Seats < people {
-		return "", entity.ErrAmount
 	}
 	if err := c.stillOffered(ctx, p.ID); err != nil {
 		return "", err
@@ -286,6 +284,16 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
+}
+
+// forgetOrder forgets made, whose page nobody got the address of, and the order
+// before it, whose page is over: neither is to keep somebody from joining. That
+// is only for as long as such a page is open, should it fail.
+func (c *controller) forgetOrder(ctx context.Context, organizationID int64, made checkout) {
+	made.refused = true
+	if _, _, err := c.refresh(context.WithoutCancel(ctx), organizationID, made); err != nil && !errors.Is(err, entity.ErrNotFound) {
+		zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] an order that was refused could not be forgotten: nobody joins beyond its seats until its page is over")
+	}
 }
 
 // back is where who comes back to from Stripe. It names the account they were

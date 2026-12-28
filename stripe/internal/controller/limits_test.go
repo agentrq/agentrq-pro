@@ -79,14 +79,6 @@ func TestPlanOf(t *testing.T) {
 	if got, err := PlanOf(ctx, w.repo, 7, now.Add(time.Hour)); err != nil || !got.SeatsUnknown {
 		t.Errorf("once fewer came: %+v, %v", got, err)
 	}
-	// Free counts no seats until the day that it ends, seen to or not.
-	for ends, want := range map[time.Time]bool{now: true, now.Add(time.Second): false} {
-		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusFree, "plan_id": entity.PlanFree, "free_ends_at": ends}).Error)
-		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsUnknown != want || got.Closed {
-			t.Errorf("Free until %v: %+v, %v", ends, got, err)
-		}
-	}
-	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusActive, "plan_id": entity.PlanPro, "free_ends_at": nil}).Error)
 	// Without a plan it is closed as long as it can buy one, and nobody has let
 	// it work without: that has no limit, and is not closed.
 	set := func(columns map[string]any) {

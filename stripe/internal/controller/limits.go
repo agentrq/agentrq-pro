@@ -42,16 +42,13 @@ func cameSince(s entity.Subscription, now time.Time) bool {
 // at the time now: a change is being made, or was and nobody has read Stripe
 // since; what was to come has come; it is paid at a price, or stands at
 // something, that is not known here; or an order is open and nobody wrote down
-// for how many. On Free there are no seats to count until the day it ends.
+// for how many. On Free there are no seats to count.
 func seatsUnknown(s entity.Subscription, now time.Time) bool {
 	if orders(s, now) && s.CheckoutSeats == 0 {
 		return true
 	}
-	if s.Status == entity.StatusFree {
-		return !s.FreeEndsAt.IsZero() && !s.FreeEndsAt.After(now)
-	}
 	known := s.Status == entity.StatusUnpaid || runs(s.Status) || slices.Contains(planless, s.Status)
-	return !known || s.UnknownPrice || s.ChangingUntil.After(s.SyncedAt) || cameSince(s, now)
+	return s.Status != entity.StatusFree && (!known || s.UnknownPrice || s.ChangingUntil.After(s.SyncedAt) || cameSince(s, now))
 }
 
 // orders is whether s, without a plan that runs, may get one at the time now

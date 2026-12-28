@@ -71,10 +71,10 @@ func apply(s entity.Subscription, bought []entity.Bought, prices map[string]enti
 	for _, one := range bought {
 		// Ours is one for all time, whatever became of it. Another product's
 		// takes it from nobody.
-		_, ours := whatFor(one.Items, prices)
+		has, ours := whatFor(one.Items, prices)
 		s.TrialUsed = s.TrialUsed || one.Trial && ours
 		if ours && one.Status == entity.StatusNone && !one.Over {
-			s.Unfinished = entity.Unfinished{SubscriptionID: one.ID, InvoiceID: one.InvoiceID}
+			s.Unfinished = entity.Unfinished{SubscriptionID: one.ID, InvoiceID: one.InvoiceID, PlanID: has.PlanID, Seats: has.Seats}
 		}
 	}
 	if b.Status == entity.StatusNone {

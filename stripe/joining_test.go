@@ -49,7 +49,6 @@ func TestAPlanThatChangesWhileSomebodyJoins(t *testing.T) {
 			"one seat is left":             {"seats": 1},
 			"a change begins":              {"changing_until": time.Now().Add(time.Minute).Unix()},
 			"its price is of no plan here": {"unknown_price": true},
-			"Free was to end":              {"status": model.StatusFree, "plan_id": 1, "seats": 0, "free_ends_at": time.Now().UTC()},
 			"one seat is ordered":          {"status": model.StatusFree, "plan_id": 1, "seats": 0, "checkout_plan_id": 2, "checkout_seats": 1, "payable_until": time.Now().UTC().Add(time.Hour)},
 		} {
 			tx := s.DB().Begin()
@@ -69,7 +68,7 @@ func TestAPlanThatChangesWhileSomebodyJoins(t *testing.T) {
 				t.Errorf("%s: %+v, and %d are in", name, got, people())
 			}
 			must(t, s.DB().Table("addon_stripe_subscriptions").Where("organization_id = ?", hers).
-				Updates(map[string]any{"status": model.StatusActive, "plan_id": 2, "seats": 2, "changing_until": 0, "unknown_price": false, "free_ends_at": nil, "checkout_plan_id": 0, "checkout_seats": 0, "payable_until": nil}).Error)
+				Updates(map[string]any{"status": model.StatusActive, "plan_id": 2, "seats": 2, "changing_until": 0, "unknown_price": false, "checkout_plan_id": 0, "checkout_seats": 0, "payable_until": nil}).Error)
 		}
 		if status, body := yes(); status != http.StatusOK || people() != 2 {
 			t.Errorf("a free seat: %d %s, and %d are in", status, body, people())

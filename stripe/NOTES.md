@@ -234,11 +234,12 @@
   organization): whoever is joining is in by then, or is measured against it.
 - **An order that can be paid counts** (`limit.Plan.Ordered`): on Free, or where
   no plan is needed, nobody joins beyond its seats, as they would be in without
-  one once it is paid. `Checkout` counts the people once more after the order is
-  written down. It counts until Stripe was read after the page is over, and for
-  two days at most, as one of another Stripe account is never read.
-- **Free counts no seats until the day it ends**, and nobody joins from then
-  until that was seen to, as with any end that is known.
+  one once it is paid. The people are counted in the transaction
+  that writes the order down, and one that is refused is forgotten. Of two made
+  at once the second gives up: Stripe's newest page may not be the last that was
+  written down. It counts until Stripe was read after the page is over, longer
+  while a first payment can still go through, and for two days at most, as one
+  of another Stripe account is never read.
 - **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
