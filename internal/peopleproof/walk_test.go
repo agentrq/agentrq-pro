@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,12 +257,25 @@ func (s *site) settled(of things, tag string) map[string]int {
 // theirs to lose: a document of the outsider's own, in whose text they typed
 // an id; and the note of which organization a founder's object is in, made the
 // first time anybody asks about it.
-func theirOwn(row string, outsider, founder, organization int64) bool {
+func theirOwn(row string, outsider, founder, organization, start int64) bool {
 	// A count of somebody else's doing, written after it was answered.
-	return strings.HasPrefix(row, "telemetries ") && !strings.Contains(row, fmt.Sprintf("user_id:%d ", outsider)) && !strings.Contains(row, fmt.Sprintf("user_id:%d ", founder)) ||
+	return strings.HasPrefix(row, "telemetries ") && !strings.Contains(row, fmt.Sprintf("user_id:%d ", outsider)) &&
+		(!strings.Contains(row, fmt.Sprintf("user_id:%d ", founder)) || countedBy(row, start)) ||
 		strings.HasPrefix(row, "pano_docs ") && strings.Contains(row, fmt.Sprintf("user_id:%d", outsider)) ||
 		strings.HasPrefix(row, "addon_authz_relations ") && strings.Contains(row, fmt.Sprintf("organization_id:%d]", organization))
 }
+
+// countedBy is whether a count is of something done by then.
+func countedBy(row string, then int64) bool {
+	at := occurred.FindStringSubmatch(row)
+	if at == nil {
+		return false
+	}
+	n, err := strconv.ParseInt(at[1], 10, 64)
+	return err == nil && n <= then
+}
+
+var occurred = regexp.MustCompile(`occurred_at:(\d+)`)
 
 // lists are the answers to p's requests that name nothing, by route.
 func (s *site) lists(p *person) map[string]string {
@@ -376,7 +390,9 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	t.Helper()
 	own := s.make(outsider, tag)
 	// What the outsider is told of their own, before anybody else has
-	// anything: a count that another's things are in would change.
+	// anything: a count that another's things are in would change. Their own
+	// are counted first, after the answers that made them.
+	s.settled(own, tag)
 	alone := s.lists(outsider)
 	theirs := s.make(founder, founderTag)
 	meanwhile()
@@ -388,6 +404,9 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	var organization []int64
 	must(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
 	before := s.settled(theirs, founderTag)
+	// What is counted from here on was not done before it.
+	start := time.Now().Unix()
+	time.Sleep(1100 * time.Millisecond)
 
 	for key, was := range s.lists(outsider) {
 		if now := alone[key]; now != was {
@@ -470,7 +489,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	}
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
-		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0]) {
+		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0], start) {
 			t.Errorf("a row is now there, of %s", table(row))
 		}
 	}
@@ -535,7 +554,9 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 			must(t, err)
 			got := s.send(founder, rq)
 			// Behind a server error, a row made here is not as the server makes it.
-			if got.status >= 500 {
+			// But one the server chose: a machine of an account somebody has left
+			// waits for its holder.
+			if got.status >= 500 && !strings.Contains(got.body, "confirm that machine") {
 				t.Errorf("%s: the founder is answered %d %s", key, got.status, clip(got.body))
 			}
 			for i, kind := range kinds {

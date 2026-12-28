@@ -199,6 +199,11 @@ func (s *site) make(p *person, tag string) things {
 	machine, session := m.id(), m.id()
 	of["machine"], of["session"], of["agent"] = b62(machine), b62(session), n+"-agent"
 	m.row("machines", map[string]any{"id": machine, "user_id": p.id, "name": n + "-machine", "token_hash": n + "-hash", "created_at": now, "updated_at": now})
+	// One the account's person can confirm: connected, from an address they
+	// name.
+	held := m.id()
+	of["heldMachine"] = b62(held)
+	m.row("machines", map[string]any{"id": held, "user_id": p.id, "name": n + "-held", "token_hash": n + "-held", "connected_from": "192.0.2.1", "instance_id": "walk", "created_at": now, "updated_at": now})
 	m.row("sessions", map[string]any{"id": session, "user_id": p.id, "machine_id": machine, "workspace_id": num(of["workspace"]), "kind": "claude-code", "status": "exited", "created_at": now, "updated_at": now})
 
 	hook, registration, delivery := m.id(), m.id(), m.id()

@@ -155,8 +155,17 @@ func (s *site) lasting(of things) map[string]int {
 	s.t.Helper()
 	rows := s.rows(of, founderTag)
 	for row := range rows {
-		if strings.HasPrefix(row, "telemetries ") || strings.HasPrefix(row, "addon_authz_relations ") {
+		switch name := table(row); {
+		case name == "telemetries" || name == "addon_authz_relations":
 			delete(rows, row)
+		case name == "sessions" && strings.Contains(row, "status:exited"):
+			// The server removes an ended session when it next looks.
+			delete(rows, row)
+		case strings.HasSuffix(name, "git_syncs"):
+			// The server syncs on its own, and writes how it went: what
+			// stays is where to.
+			delete(rows, row)
+			rows[name+" "+strings.Join(synced.FindAllString(row, -1), " ")]++
 		}
 	}
 	return rows
@@ -173,7 +182,7 @@ func (s *site) unchanged(key string, before map[string]int, of things) {
 		}
 	}
 	for row := range before {
-		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") && !strings.HasPrefix(row, "addon_authz_relations ") {
+		if after[row] == 0 {
 			s.t.Errorf("%s: refused, and a row is now gone, of %s", key, table(row))
 		}
 	}
@@ -214,8 +223,12 @@ var refusals = map[string]string{
 	"git sync is set up in one's own account":        "own account",
 	"only the account holder connects":               "own account",
 	"only the account holder's":                      "person whose account",
+	"only the founder's":                             "founder",
 	"people are invited from one's own account":      "own account",
 }
+
+// synced is what a row of Git sync says of where it syncs to.
+var synced = regexp.MustCompile(`\b(id|repo|branch|provider|workspace_id|team_workspace_id|user_id):[^ \]]*`)
 
 // table is whose a row is: a failure names no more of it.
 func table(row string) string {
