@@ -48,6 +48,9 @@ type (
 		// CountNobodys is how many objects of type t with that id are
 		// nobody's, as a built-in hook is.
 		CountNobodys(ctx context.Context, t model.ObjectType, id int64) (int64, error)
+		// CountSessions is how many sessions that name the workspace are the
+		// person's, or are of an owner whose Personal organization they are in.
+		CountSessions(ctx context.Context, userID, workspaceID int64) (int64, error)
 		// CountObjects are the objects of type t whose owner has a Personal
 		// organization, and those of them with a relation that counts.
 		CountObjects(ctx context.Context, t model.ObjectType) (model.Counts, error)
@@ -170,11 +173,16 @@ func (r *repository) CountOwned(ctx context.Context, userID int64, t model.Objec
 		return 0, err
 	}
 	db := r.conn(ctx)
-	err = db.Table(name+" AS o").
-		Joins("LEFT JOIN (?) AS own ON own.id = o.user_id", authn.Memberships(db)).
-		Joins("LEFT JOIN (?) AS m ON m.organization_id = own.organization_id AND m.user_id = ?", authn.Memberships(db), userID).
-		Where("o.id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", id, userID).Count(&n).Error
+	err = theirs(db, name, userID).Where("o.id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", id, userID).Count(&n).Error
 	return n, err
+}
+
+// theirs are the rows of table as o, each with m where the person is in the
+// Personal organization of its owner.
+func theirs(db *gorm.DB, table string, userID int64) *gorm.DB {
+	return db.Table(table+" AS o").
+		Joins("LEFT JOIN (?) AS own ON own.id = o.user_id", authn.Memberships(db)).
+		Joins("LEFT JOIN (?) AS m ON m.organization_id = own.organization_id AND m.user_id = ?", authn.Memberships(db), userID)
 }
 
 func (r *repository) GetOwner(ctx context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -198,6 +206,12 @@ func (r *repository) CountNobodys(ctx context.Context, t model.ObjectType, id in
 		return 0, err
 	}
 	err = r.conn(ctx).Table(name).Where("id = ? AND user_id = 0", id).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CountSessions(ctx context.Context, userID, workspaceID int64) (n int64, err error) {
+	db := r.conn(ctx)
+	err = theirs(db, "sessions", userID).Where("o.workspace_id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", workspaceID, userID).Count(&n).Error
 	return n, err
 }
 

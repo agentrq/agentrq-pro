@@ -306,6 +306,22 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 	})
 }
 
+// A session outlives its workspace: its owner still sees it, and can stop it.
+func TestASessionOfADeletedWorkspace(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, true)
+		ids := s.people()
+		if code, body := s.Call(ada, "DELETE", "/workspaces/"+b62(ids[addon.ObjectWorkspace]), ""); code >= 300 {
+			t.Fatalf("the workspace is not deleted: %d %s", code, body)
+		}
+		for who, want := range map[int64]int{ada: 200, bob: 404} {
+			if code, body := s.Call(who, "GET", "/sessions/"+b62(session), ""); code != want {
+				t.Errorf("%d is answered %d %s", who, code, body)
+			}
+		}
+	})
+}
+
 // For the owner, every route answers with the add-on as without it.
 func TestNothingChangesForTheOwner(t *testing.T) {
 	without := map[string][]string{}

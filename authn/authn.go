@@ -31,7 +31,7 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted},
 	SignsIn:    true,
@@ -75,6 +75,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		AccountIDResets: h.AccountIDResets,
 		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
+		Inviting:        cfg.InvitePeople,
+		Closed:          limit.ClosedAccounts,
 	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
@@ -102,6 +104,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
+			StartsIn:     orgs.StartsIn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},

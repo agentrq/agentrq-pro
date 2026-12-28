@@ -120,13 +120,23 @@ func Purge(ctx context.Context, files Files, remove func(storageID string) error
 // AccountLeft writes the audit line of each team a deleted account left, or
 // was the last member of, whose files purge then deletes.
 func AccountLeft(ctx context.Context, userID int64, left, ended []int64, purge func()) {
+	leaving(ctx, "a deleted account left its team", userID, left, ended, purge)
+}
+
+// AccountEmptied is AccountLeft for an emptied account, which leaves only the
+// teams it is alone in.
+func AccountEmptied(ctx context.Context, userID int64, left, ended []int64, purge func()) {
+	leaving(ctx, "an emptied account left its team", userID, left, ended, purge)
+}
+
+func leaving(ctx context.Context, message string, userID int64, left, ended []int64, purge func()) {
 	for _, t := range []struct {
 		action audit.Action
 		teams  []int64
 	}{{teamentity.AuditTeamLeave, left}, {teamentity.AuditTeamDelete, ended}} {
 		for _, id := range t.teams {
 			audit.SuccessFromContext(ctx, t.action).Str("user_id", monoflake.ID(userID).String()).Str("team_id", monoflake.ID(id).String()).
-				Msg("a deleted account left its team")
+				Msg(message)
 		}
 	}
 	if len(ended) > 0 {

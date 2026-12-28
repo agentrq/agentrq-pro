@@ -133,6 +133,12 @@
   cookie of a yes. The database has its hash.
 - **A yes is for the sign-in it was said by**: its cookie is bound to that
   one's state, or another in the same browser would join.
+- **Inviting answers the same whether the address has an account or not**, also
+  with the license full: anybody may invite to their own organization, and could
+  ask for any address. (With exactly one account free, signing up a second
+  person still tells: the server counts a kept place only without an account.)
+  An invitation made without room is `Unreserved`, or those
+  kept would lock each other out as they sign in.
 - **An answer by button passes `ownPage`**: it has no body, and a sibling host's
   page sends the session's cookie too.
 - **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which
@@ -142,6 +148,13 @@
   made to another address of theirs.
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
+- **Who has no organization of their own has a row in `addon_authn_guests`.**
+  With neither, it is made: at a sign-in, a request or a start, so that an
+  account from before and a write that failed get theirs. Whatever ends
+  somebody's own on purpose must store the row, or the next request makes it
+  again.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **A name that reads as AgentRQ or a disguised Personal is refused**, our own
+  team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.

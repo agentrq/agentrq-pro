@@ -7,6 +7,8 @@ package teamrepo
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,13 +118,33 @@ type TeamWorkspacePeer struct {
 const PendingInvitation = "accepted_at IS NULL AND revoked_at IS NULL"
 
 // InvitedEmails are the addresses, lowercase as invitations keep them, with
-// an open team invitation at now: the seats team invitations hold.
+// an open team invitation at now that holds an account of the server's license.
 func (r *Repo) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
 	var emails []string
 	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
-		Where("expires_at > ? AND "+PendingInvitation, now).
+		Where("expires_at > ? AND unreserved = ? AND "+PendingInvitation, now, false).
 		Distinct("email").Order("email").Pluck("email", &emails).Error
 	return emails, err
+}
+
+// hashEmail is how the emails to an address are counted: by its SHA-256, in hex.
+func hashEmail(email string) string {
+	sum := sha256.Sum256([]byte(email))
+	return hex.EncodeToString(sum[:])
+}
+
+// CountInvitationEmail counts an invitation emailed at now to the address,
+// lowercase, whichever team it is to, and answers how many went there within a
+// day.
+func (r *Repo) CountInvitationEmail(ctx context.Context, email string, now time.Time) (sends int64, err error) {
+	db := r.conn(ctx)
+	// The counts that are over go, everybody's.
+	if err := db.Where("since <= ?", now.Add(-24*time.Hour)).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
+		return 0, err
+	}
+	err = db.Raw("INSERT INTO addon_teams_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
+		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_teams_invitation_emails.sends + 1 RETURNING sends", hashEmail(email), now).Scan(&sends).Error
+	return sends, err
 }
 
 // changeTeam moves the team from version to the next, as the first
@@ -500,12 +522,11 @@ func (r *Repo) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvit
 		if next, err = ChangeTeam(tx, inv.TeamID, inv.InvitedBy, version, inv.CreatedAt); err != nil {
 			return err
 		}
-		if invitee != 0 {
-			if _, err := Member(tx, inv.TeamID, invitee); err == nil {
-				return ErrAlreadyTeamMember
-			} else if !errors.Is(err, addon.ErrNotFound) {
-				return err
-			}
+		// Asked for nobody too, or the time it takes would tell.
+		if _, err := Member(tx, inv.TeamID, invitee); err == nil {
+			return ErrAlreadyTeamMember
+		} else if !errors.Is(err, addon.ErrNotFound) {
+			return err
 		}
 		var n int64
 		if err := tx.Model(&teammodel.TeamInvitation{}).Where("team_id = ? AND created_at > ?", inv.TeamID, since).Count(&n).Error; err != nil {
@@ -745,7 +766,8 @@ func teamWorkspaceFor(tx *gorm.DB, tw teammodel.TeamWorkspace, act teammodel.Tea
 // SetWorkspaceShare shares a workspace with a team from version, and returns
 // the share and the new version. The sharer's membership is read under the
 // team's lock, so a removal committed meanwhile is seen and no share
-// outlives it: addon.ErrNotFound when the team is gone or the sharer is not in it.
+// outlives it: addon.ErrNotFound when the team is gone, the sharer is not in
+// it or the workspace is not theirs any more.
 // A new share goes into the team workspace of tw's name, created from tw
 // when the team has none. Sharing a workspace already shared sets what it
 // holds back from the team, its auto opt-in to team skills and whether it
@@ -762,6 +784,9 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			return err
 		}
 		if err := notInTeam(tx, s.TeamID); err != nil {
+			return err
+		}
+		if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID
@@ -873,16 +898,13 @@ func (e *TeamTextInUse) Error() string {
 // of one team at most. When s would start using one (a new share, or one
 // keeping its own until now) while another team's share of the workspace
 // uses it, a new share keeps its own instead and a change is refused. The
-// workspace's row is held until the transaction ends, so two teams' shares
-// cannot both pass.
+// caller holds the workspace's row (holdOwn), so two teams' shares cannot
+// both pass.
 func oneTeamText(tx *gorm.DB, s *teammodel.WorkspaceShare, old teammodel.WorkspaceShare, isNew bool) error {
 	mission := !s.OwnMission && (isNew || old.OwnMission)
 	note := !s.OwnSelfLearningNote && (isNew || old.OwnSelfLearningNote)
 	if !mission && !note {
 		return nil
-	}
-	if err := tx.Exec("UPDATE workspaces SET id = id WHERE id = ?", s.WorkspaceID).Error; err != nil {
-		return err
 	}
 	others := []WorkspaceShareWithTeam{}
 	if err := sharesWithTeams(tx).Where("addon_teams_workspace_shares.workspace_id = ? AND addon_teams_workspace_shares.team_id <> ?", s.WorkspaceID, s.TeamID).
@@ -1095,6 +1117,17 @@ func (Workspace) TableName() string { return "workspaces" }
 // none, or it is someone else's.
 func (r *Repo) OwnWorkspace(ctx context.Context, id, userID int64) (Workspace, error) {
 	return first[Workspace](r.conn(ctx).Where("id = ? AND user_id = ?", id, userID))
+}
+
+// holdOwn holds the row of an account's own workspace or doc, m, until tx
+// ends, so its delete waits for what is added for it here and takes that along,
+// or ran first: addon.ErrNotFound.
+func holdOwn(tx *gorm.DB, m any, id, userID int64) error {
+	res := tx.Model(m).Where("id = ? AND user_id = ?", id, userID).UpdateColumn("id", gorm.Expr("id"))
+	if res.Error == nil && res.RowsAffected == 0 {
+		return addon.ErrNotFound
+	}
+	return res.Error
 }
 
 // ErrSkillsChanged is a copy of the team skills a person is losing that no

@@ -89,8 +89,16 @@ Members join by invitation. An invitation goes by email when the server sends
 email (`AGENTRQ_SMTP_HOST`) and **emailInvites** is on; either way the inviter
 is given the link to share, which is the only way in without email. A link is
 `<AGENTRQ_BASE_URL>/invite#<token>` and works once, for the invited address,
-for 7 days. On a server whose license limits its accounts, an open invitation
-to a new address holds one of them.
+for 7 days.
+
+- **One address gets at most three invitation emails a day**, from all teams
+  together. Whoever invites it once more has only the link to share.
+- **On a server whose license limits its accounts**, an open invitation to a new
+  address holds one of them while there is one left. Without one, people can
+  still be invited: somebody new is told at the sign-in that there is no room,
+  and can sign in once there is. The inviter is not told, as the answer would
+  tell which addresses have an account. Revoke the invitation and invite again
+  to hold an account that is free by now.
 
 ### Limits
 

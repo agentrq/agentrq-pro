@@ -479,8 +479,9 @@ func TestAccountReadFailures(t *testing.T) {
 		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com"); !errors.Is(err, errDB) {
 			t.Errorf("inviting Eve, who may be a member, returned %v, want %v", err, errDB)
 		}
-		if inv := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "nobody@example.com")).Invitation; inv.InvitedByName != "" {
-			t.Errorf("a new invitation names its inviter %q", inv.InvitedByName)
+		// The same for one with no account, or the answer would tell.
+		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "nobody@example.com"); !errors.Is(err, errDB) {
+			t.Errorf("inviting nobody returned %v, want %v", err, errDB)
 		}
 		for _, method := range []string{"Seats", "UserByEmail"} {
 			f.accounts.fail = method

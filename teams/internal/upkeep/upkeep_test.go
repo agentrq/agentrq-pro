@@ -134,3 +134,13 @@ func TestAccountLeftWakesThePurgeForATeamThatEnded(t *testing.T) {
 		t.Errorf("woken %d times", woken)
 	}
 }
+
+func TestAccountEmptiedWakesThePurgeForATeamThatEnded(t *testing.T) {
+	woken := 0
+	purge := func() { woken++ }
+	AccountEmptied(context.Background(), 1, []int64{2}, nil, purge)
+	AccountEmptied(context.Background(), 1, nil, []int64{3, 4}, purge)
+	if woken != 1 {
+		t.Errorf("woken %d times", woken)
+	}
+}

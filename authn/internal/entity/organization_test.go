@@ -52,3 +52,22 @@ func TestNewPersonal(t *testing.T) {
 		t.Errorf("made %+v, want %+v", got, want)
 	}
 }
+
+func TestOrganizationNamedFor(t *testing.T) {
+	ada := Member{Account: Account{ID: 7, Name: "Ada"}, Role: RoleAdmin}
+	bob := Member{Account: Account{ID: 8, Name: "Bob"}, Role: RoleMember}
+	personal := Organization{ID: 70, Name: PersonalName, Members: []Member{bob, ada}}
+
+	for _, c := range []struct {
+		name   string
+		person int64
+		want   string
+	}{
+		{"one's own stays Personal", 7, PersonalName},
+		{"another's goes by whose it is", 8, "Ada"},
+	} {
+		if got := personal.NamedFor(c.person, 7).Name; got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

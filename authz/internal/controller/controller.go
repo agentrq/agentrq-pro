@@ -115,6 +115,12 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 			// tells the two apart: not every route looks before it reads a
 			// request. What is nobody's is everybody's to ask about.
 			n, err := c.Repository.CountNobodys(ctx, stored, r.ObjectID)
+			if n > 0 || err != nil || r.ObjectType != entity.ObjectWorkspace {
+				return n > 0, err
+			}
+			// A session outlives its workspace, and is asked about by it: its
+			// owner goes on to see and stop it.
+			n, err = c.Repository.CountSessions(ctx, r.UserID, r.ObjectID)
 			return n > 0, err
 		}
 	}

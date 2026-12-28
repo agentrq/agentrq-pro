@@ -336,6 +336,11 @@ func TestCheckOfWhatIsNotThere(t *testing.T) {
 				}
 			}
 		}
+		must(t, db.Table("sessions").Create(map[string]any{"id": 1, "user_id": ada, "machine_id": 100, "workspace_id": 998,
+			"kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		if !check(ada, kinds[0], 998) || check(bob, kinds[0], 998) {
+			t.Error("a workspace gone, with a session of Ada's, is not hers alone")
+		}
 		must(t, insert(db, kinds[6], 400, 0))
 		if !check(bob, kinds[6], 400) {
 			t.Error("a built-in hook is refused")
