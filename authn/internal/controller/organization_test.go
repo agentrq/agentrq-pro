@@ -106,7 +106,13 @@ func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organizat
 
 func (f *fakeRepository) TellNew(context.Context, int64) error { return nil }
 
-func (f *fakeRepository) EndAgentTokens(context.Context, int64, ...int64) error { return nil }
+func (f *fakeRepository) MemberLeft(context.Context, addon.MemberLeft) error { return nil }
+
+func (f *fakeRepository) MemberAdded(context.Context, int64, int64) error { return nil }
+
+func (f *fakeRepository) HasAdmin(_ context.Context, userID, accountID int64) (bool, error) {
+	return userID == 7 && accountID == 9, f.list
+}
 
 func (f *fakeRepository) ListAccountsWithoutPersonal(context.Context) ([]int64, error) {
 	return []int64{8}, nil
@@ -295,8 +301,16 @@ func TestWorksOn(t *testing.T) {
 			t.Errorf("on %d: %v, %v", account, may, err)
 		}
 	}
+	for account, want := range map[int64]bool{8: false, 9: true} {
+		if is, err := o.Admin(context.Background(), 7, account); is != want || err != nil {
+			t.Errorf("an admin on %d: %v, %v", account, is, err)
+		}
+	}
 	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
 	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
+		t.Errorf("not read, it answers %v", err)
+	}
+	if _, err := o.Admin(context.Background(), 7, 9); !errors.Is(err, errDown) {
 		t.Errorf("not read, it answers %v", err)
 	}
 }

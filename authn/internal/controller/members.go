@@ -113,6 +113,10 @@ type (
 		SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error
 		// Remove has a member work there no longer; by themselves, they leave.
 		Remove(ctx context.Context, by entity.Acting, userID int64, askMachines []int64) error
+		// Waiting is how much is paused when a member works there no longer:
+		// their schedules, and their agents' tasks not begun. An admin asks it
+		// of anybody, a member of themselves.
+		Waiting(ctx context.Context, by entity.Acting, userID int64) (int64, error)
 		// ReservedEmails are the invited addresses, which hold a seat of the
 		// server's license.
 		ReservedEmails(ctx context.Context, now time.Time) ([]string, error)
@@ -135,6 +139,9 @@ type (
 		Count       func(ctx context.Context, c addon.Count)
 		Seats       func(ctx context.Context) (addon.Seats, error)
 		UserByEmail func(ctx context.Context, email string) (addon.User, error)
+		// ToPause and Paused are its CountWorkToPause and CountPausedWork.
+		ToPause func(ctx context.Context, accountID, personID int64) (int64, error)
+		Paused  func(ctx context.Context, accountID int64) (int64, error)
 	}
 
 	members struct{ MembersParams }
@@ -187,9 +194,32 @@ func (m *members) Organization(ctx context.Context, by entity.Acting) (entity.Or
 	if org.Places, err = m.places(ctx, org.ID, by.AccountID); err != nil {
 		return entity.Organization{}, err
 	}
+	if org.IsAdmin(by.PersonID) {
+		if org.PausedWork, err = m.Paused(ctx, by.AccountID); err != nil {
+			return entity.Organization{}, err
+		}
+	}
 	return org.NamedFor(by.PersonID, by.AccountID), nil
 }
 
+func (m *members) Waiting(ctx context.Context, by entity.Acting, userID int64) (int64, error) {
+	organizationID, err := m.Organizations.IDOf(ctx, by.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	if userID != by.PersonID {
+		if err := admin(ctx, m.Repository, organizationID, by.PersonID); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := roleOf(ctx, m.Repository, organizationID, userID); err != nil {
+		return 0, err
+	}
+	return m.ToPause(ctx, by.AccountID, userID)
+}
+
+// places are how many are in the organization or invited to it, and how many
+// may be, 0 for no limit.
 func (m *members) places(ctx context.Context, organizationID, accountID int64) (entity.Places, error) {
 	in, invited, err := m.Repository.CountPlaces(ctx, organizationID)
 	if err != nil {
@@ -460,8 +490,8 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 		if err := tx.DeleteMember(ctx, organizationID, userID); err != nil {
 			return err
 		}
-		// They may have copied a token.
-		if err := tx.EndAgentTokens(ctx, by.AccountID, askMachines...); err != nil {
+		// They may have copied a token, and have work waiting here.
+		if err := tx.MemberLeft(ctx, addon.MemberLeft{AccountID: by.AccountID, PersonID: userID, Ask: askMachines}); err != nil {
 			return err
 		}
 		// Or they come back by one they made to another address of theirs.
@@ -480,8 +510,9 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 }
 
 // join puts member in the place of the invitation, and reports whether it did:
-// not when that was taken back or ended meanwhile, or its organization is gone. Without a
-// seat for them in the plan of accountID it is ErrNotNow, and nothing changes.
+// not when that was taken back or ended meanwhile, or its organization is gone.
+// Without a seat for them in the plan of accountID, which the organization is
+// worked on as, it is ErrNotNow, and nothing changes.
 func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
 		there, err := tx.HoldOrganization(ctx, member.OrganizationID)
@@ -498,6 +529,9 @@ func join(ctx context.Context, r repository.Repository, accountID, invitationID 
 		// Who was in already takes no seat more.
 		if joined {
 			if err := hasSeat(ctx, tx, accountID, member.OrganizationID); err != nil {
+				return err
+			}
+			if err := tx.MemberAdded(ctx, accountID, member.UserID); err != nil {
 				return err
 			}
 		}
@@ -550,8 +584,8 @@ func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, er
 // deleted, before the rest of it goes: ErrOthersIn while somebody else works
 // in its organization, whose work would go with it. It is the last to know
 // the address, which no invitation keeps, and whom they leave: the memberships
-// go later, but the tokens of those accounts' agents, which they may have
-// copied, end with this.
+// go later, but what they had waiting on those accounts, and the tokens of
+// their agents, which they may have copied, end with this.
 func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string) error {
 	id, err := r.GetPersonalID(ctx, userID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
@@ -579,7 +613,7 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 		if j.AccountID == userID {
 			continue
 		}
-		if err := r.EndAgentTokens(ctx, j.AccountID); err != nil {
+		if err := r.MemberLeft(ctx, addon.MemberLeft{AccountID: j.AccountID, PersonID: userID}); err != nil {
 			return err
 		}
 	}

@@ -50,10 +50,8 @@ type memory struct {
 	calls []string
 	// told are the organizations another add-on heard of.
 	told []int64
-	// ended are the accounts whose agents' tokens ended, and asked the machines
-	// named each time.
-	ended []int64
-	asked []string
+	// left and added are who the server heard left and came, and where.
+	left, added []string
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -276,10 +274,14 @@ func (m *memory) TellNew(_ context.Context, id int64) error {
 	return m.call("TellNew")
 }
 
-func (m *memory) EndAgentTokens(_ context.Context, accountID int64, ask ...int64) error {
-	m.ended = append(m.ended, accountID)
-	m.asked = append(m.asked, fmt.Sprint(ask))
-	return m.call("EndAgentTokens")
+func (m *memory) MemberLeft(_ context.Context, left addon.MemberLeft) error {
+	m.left = append(m.left, fmt.Sprint(left.PersonID, " left ", left.AccountID, left.Ask))
+	return m.call("MemberLeft")
+}
+
+func (m *memory) MemberAdded(_ context.Context, accountID, personID int64) error {
+	m.added = append(m.added, fmt.Sprint(personID, " on ", accountID))
+	return m.call("MemberAdded")
 }
 
 func (m *memory) SaveMemberID(_ context.Context, oldID, newID int64) error {
@@ -559,6 +561,10 @@ func (m *memory) HasOthers(_ context.Context, accountID int64) (bool, error) {
 		}
 	}
 	return false, m.call("HasOthers")
+}
+
+func (m *memory) HasAdmin(_ context.Context, userID, accountID int64) (bool, error) {
+	return m.members[accountID].UserID == userID, m.call("HasAdmin")
 }
 
 func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {

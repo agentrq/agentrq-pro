@@ -319,6 +319,10 @@ func newTown() *town {
 			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
 		},
 		Seats: func(context.Context) (addon.Seats, error) { return w.license, w.call("Seats") },
+		ToPause: func(_ context.Context, account, person int64) (int64, error) {
+			return account*100 + person, w.call("ToPause")
+		},
+		Paused: func(_ context.Context, account int64) (int64, error) { return account * 10, w.call("Paused") },
 		UserByEmail: func(_ context.Context, email string) (addon.User, error) {
 			if err := w.call("UserByEmail"); err != nil {
 				return addon.User{}, err
@@ -619,13 +623,13 @@ func TestRemove(t *testing.T) {
 	for id, by := range map[int64]int64{1: bob, 2: cy, 3: ada} {
 		w.invitations[id] = model.Invitation{ID: id, OrganizationID: 1000 + ada, Email: fmt.Sprint(id), InvitedBy: by}
 	}
-	for _, step := range []string{"DeleteMember", "EndAgentTokens", "DeleteInvitationsBy"} {
+	for _, step := range []string{"DeleteMember", "MemberLeft", "DeleteInvitationsBy"} {
 		w.fail = map[string]error{step: errDown}
 		if err := w.Remove(ctx, on(ada), cy, nil); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
-	w.fail, w.ended, w.asked = nil, nil, nil
+	w.fail, w.left = nil, nil
 	// Whoever leaves chooses no machines: they are the account's.
 	if err := w.Remove(ctx, on(cy), cy, []int64{5}); err != nil || w.role(cy) != "" {
 		t.Errorf("leaves: %v", err)
@@ -641,9 +645,10 @@ func TestRemove(t *testing.T) {
 	if !slices.Equal(w.counted, []string{"organization_member_remove 9", "organization_member_remove 7"}) {
 		t.Errorf("counted %v", w.counted)
 	}
-	// The tokens of the account's agents end each time.
-	if !slices.Equal(w.ended, []int64{ada, ada}) || !slices.Equal(w.asked, []string{"[]", "[5 6]"}) {
-		t.Errorf("ended those of %v, asking %v", w.ended, w.asked)
+	// The server is told who left each time, to pause their work and end the
+	// tokens of the account's agents.
+	if !slices.Equal(w.left, []string{"9 left 7 []", "8 left 7 [5 6]"}) {
+		t.Errorf("told %q", w.left)
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
 	if len(w.invitations) != 1 || w.invitations[3].InvitedBy != ada {
@@ -692,7 +697,7 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("others are in: %v", err)
 	}
 	w.accounts = []int64{ada, di} // those of the others are gone
-	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "ListJoined", "EndAgentTokens", "DeleteInvitationsTo", "DeleteEmails"} {
+	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "ListJoined", "MemberLeft", "DeleteInvitationsTo", "DeleteEmails"} {
 		m := newTown()
 		m.memory.members[102] = model.Member{ID: 102, OrganizationID: 1000 + di, UserID: ada, Role: model.RoleMember}
 		m.accounts = []int64{ada}
@@ -712,12 +717,12 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
 	}
 	// Only the accounts of others are left, in one order.
-	if len(w.ended) != 0 {
-		t.Errorf("ended those of %v", w.ended)
+	if len(w.left) != 0 {
+		t.Errorf("told %q", w.left)
 	}
 	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
-	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.ended, []int64{ada, di}) {
-		t.Errorf("a member: %v, ended those of %v", err, w.ended)
+	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.left, []string{"9 left 7 []", "9 left 10 []"}) {
+		t.Errorf("a member: %v, told %q", err, w.left)
 	}
 }
 
@@ -741,19 +746,42 @@ func TestTheOrganizationsPage(t *testing.T) {
 	}
 	// One with people in and no name of its own, as an older server let be.
 	w.organizations[1000+ada] = model.Organization{ID: 1000 + ada, Name: entity.PersonalName, Plan: model.PlanFree}
-	for person, name := range map[int64]string{ada: "Personal", bob: "Ada"} {
+	for person, name := range map[int64]string{ada: "Personal", bob: "Ada", cy: "Ada"} {
 		org, err := w.Organization(ctx, on(person))
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Cy is no admin, and is not told of what waits for one.
+		if want := map[int64]int64{ada: 70, bob: 70}[person]; org.PausedWork != want {
+			t.Errorf("person %d is told of %d paused, want %d", person, org.PausedWork, want)
 		}
 		if org.Name != name || !org.Inviting || org.In != 3 || org.Invited != 1 || org.Seats != 5 || len(org.Members) != 3 {
 			t.Errorf("person %d: %q, inviting %v, %+v, %d members", person, org.Name, org.Inviting, org.Places, len(org.Members))
 		}
 	}
-	for _, step := range []string{"GetOrganization", "CountPlaces", "PlanOf"} {
+	for _, step := range []string{"GetOrganization", "CountPlaces", "PlanOf", "Paused"} {
 		w.fail = map[string]error{step: errDown}
 		if _, err := w.Organization(ctx, on(ada)); !errors.Is(err, errDown) {
 			t.Errorf("%s broken: %v", step, err)
 		}
 	}
+}
+
+// An admin asks what waits of anybody, a member of themselves alone.
+func TestWaiting(t *testing.T) {
+	w := newTown()
+	for name, c := range map[string]struct {
+		by, user, want int64
+		err            error
+	}{
+		"an admin of a member":  {bob, cy, 709, nil},
+		"a member of their own": {cy, cy, 709, nil},
+		"a member of another":   {cy, bob, 0, ErrNotAdmin},
+		"nobody there":          {ada, di, 0, ErrNoMember},
+	} {
+		if got, err := w.Waiting(ctx, on(c.by), c.user); got != c.want || !errors.Is(err, c.err) {
+			t.Errorf("%s: %d, %v, want %d, %v", name, got, err, c.want, c.err)
+		}
+	}
+	w.failing(t, func() error { _, err := w.Waiting(ctx, on(ada), cy); return err }, "GetPersonalID", "GetRole", "ToPause")
 }

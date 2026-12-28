@@ -302,6 +302,16 @@ func TestWhereAPersonWorks(t *testing.T) {
 				}
 			}
 		}
+		admin := func(user, account int64, want bool) {
+			t.Helper()
+			if got, err := s.HasAdmin(ctx, user, account); got != want || err != nil {
+				t.Errorf("%d is an admin on %d: %v, %v", user, account, got, err)
+			}
+		}
+		admin(8, 7, false)
+		admin(8, 9, true)
+		admin(8, 8, true)
+		admin(9, 7, false)
 		may(8, 7, true)
 		may(8, 9, true)
 		may(8, 8, true)
@@ -338,6 +348,9 @@ func TestWhereAPersonWorks(t *testing.T) {
 		s.fail("query", 1)
 		s.fail("row", 1)
 		if got, err := s.HasMember(ctx, 8, 9); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		if got, err := s.HasAdmin(ctx, 8, 9); got || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
 		}
 		if got, err := s.HasOthers(ctx, 9); got || !errors.Is(err, errDown) {
@@ -399,38 +412,47 @@ func TestHoldPersonal(t *testing.T) {
 	})
 }
 
-// The server ends the tokens in the transaction, and its error undoes that.
-func TestEndAgentTokens(t *testing.T) {
-	t.Cleanup(func() { OnMemberRemoved(nil) })
+// The server hears who left and who came in the transaction, and its error
+// undoes that.
+func TestMembershipIsToldInTheTransaction(t *testing.T) {
+	t.Cleanup(func() { OnMembership(nil, nil) })
 	onEach(t, func(t *testing.T, s *store) {
-		OnMemberRemoved(nil)
-		s.must(s.EndAgentTokens(ctx, 7))
-		leave := func() error {
-			return s.Transaction(ctx, func(r Repository) error {
-				if err := r.CreateOrganization(ctx, personal(7).Organization); err != nil {
-					return err
-				}
-				return r.EndAgentTokens(ctx, 7)
-			})
-		}
+		left := addon.MemberLeft{AccountID: 7, PersonID: 8, Ask: []int64{5}}
+		OnMembership(nil, nil)
+		s.must(s.MemberLeft(ctx, left))
+		s.must(s.MemberAdded(ctx, 7, 8))
 		there := func(db *gorm.DB) (n int64) { s.must(Organizations(db).Count(&n).Error); return n }
-		var refuse error = errDown
-		var seen []int64
-		OnMemberRemoved(func(tx *gorm.DB, accountID int64, ask ...int64) error {
-			seen = append(seen, accountID, there(tx), int64(len(ask)))
+		var refuse error
+		var seen []string
+		OnMembership(func(tx *gorm.DB, left addon.MemberLeft) error {
+			seen = append(seen, fmt.Sprint("left ", left, there(tx)))
+			return refuse
+		}, func(tx *gorm.DB, accountID, personID int64) error {
+			seen = append(seen, fmt.Sprint("added ", accountID, personID, there(tx)))
 			return refuse
 		})
-		if err := leave(); !errors.Is(err, errDown) || there(s.db) != 0 {
-			t.Errorf("refused: %v, %d there", err, there(s.db))
-		}
-		refuse = nil
-		if err := leave(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []int64{7, 1, 0, 7, 1, 0}) {
-			t.Errorf("done: %v, %d there, seen %v", err, there(s.db), seen)
-		}
-		// The machines named are passed on.
-		s.must(s.EndAgentTokens(ctx, 7, 5, 6))
-		if seen[len(seen)-1] != 2 {
-			t.Errorf("seen %v", seen)
+		org := personal(7).Organization
+		for said, tell := range map[string]func(r Repository) error{
+			"left {7 8 [5]} 1": func(r Repository) error { return r.MemberLeft(ctx, left) },
+			"added 7 8 1":      func(r Repository) error { return r.MemberAdded(ctx, 7, 8) },
+		} {
+			change := func() error {
+				return s.Transaction(ctx, func(r Repository) error {
+					if err := r.CreateOrganization(ctx, org); err != nil {
+						return err
+					}
+					return tell(r)
+				})
+			}
+			seen, refuse = nil, errDown
+			if err := change(); !errors.Is(err, errDown) || there(s.db) != 0 {
+				t.Errorf("%s, refused: %v, %d there", said, err, there(s.db))
+			}
+			refuse = nil
+			if err := change(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []string{said, said}) {
+				t.Errorf("%s: %v, %d there, seen %q", said, err, there(s.db), seen)
+			}
+			s.must(s.DeleteOrganization(ctx, org.ID))
 		}
 	})
 }
