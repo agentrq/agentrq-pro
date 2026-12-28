@@ -224,8 +224,8 @@ func TeamActivityDetails(v map[string]string) string {
 	return string(b)
 }
 
-// notInTeam refuses, in the share's transaction, a share made from another
-// account with a team its maker is in themself: they would read it still
+// notInTeam refuses, in the share's transaction, a workspace or a doc shared,
+// or a skill given, from another account with a team its maker is in themself: they would read it still
 // after they stopped working there. A status of 422, not 403, which a page
 // takes for having lost the team.
 func notInTeam(tx *gorm.DB, teamID int64) error {

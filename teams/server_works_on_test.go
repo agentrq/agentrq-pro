@@ -164,11 +164,23 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 	ok("DELETE", share+"?version="+version(), "")
 	s.rows(&teammodel.TeamMember{ID: 90, TeamID: core, UserID: carol})
 	const mineToo = "you are in this team yourself, so only somebody working in their own account can share with it"
-	for _, path := range []string{share, "/pano/" + doc + "/shares/" + b62(core)} {
-		if status, v, raw := s.as("PUT", path, `{"version":`+version()+`}`); status != http.StatusUnprocessableEntity || at(v, "error", "message") != mineToo {
-			t.Errorf("PUT %s answered %d %s", path, status, raw)
+	s.keep(alpha, "skill://lint", md("lint", "Lint it."))
+	give, theTeams := "/workspaces/"+b62(alpha)+"/skills/lint/give", `{"teamWorkspaceId":"`+b62(backend)+`"}`
+	// Shared again above, alpha is in a team workspace of its own name.
+	if err := s.db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", alpha).UpdateColumn("team_workspace_id", backend).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][3]string{
+		{"PUT", share, `{"version":` + version() + `}`},
+		{"PUT", "/pano/" + doc + "/shares/" + b62(core), `{"version":` + version() + `}`},
+		{"POST", give, theTeams},
+	} {
+		if status, v, raw := s.as(c[0], c[1], c[2]); status != http.StatusUnprocessableEntity || at(v, "error", "message") != mineToo {
+			t.Errorf("%s %s answered %d %s", c[0], c[1], status, raw)
 		}
 	}
+	// The skill is still the account's, which gives it itself.
+	s.ok(alice, "POST", give, theTeams)
 	var shares, docs int64
 	if err := s.db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", gamma).Count(&shares).Error; err != nil || shares != 0 {
 		t.Errorf("%d shares of gamma, %v", shares, err)
