@@ -10,6 +10,7 @@ import (
 	"go/printer"
 	"go/token"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,6 +107,8 @@ const (
 // outside is every registration beside the REST router, and the test that
 // asks about it. A new one fails until it is named here.
 var outside = map[string]string{
+	app + `health.LivePath`:                                                       open,
+	app + `health.ReadyPath`:                                                      open,
 	coremcp + `"/.well-known/oauth-authorization-server"`:                         open,
 	coremcp + `"/.well-known/oauth-protected-resource"`:                           open,
 	coremcp + `"/.well-known/oauth-protected-resource/mcp"`:                       open,
@@ -168,4 +171,123 @@ func TestEveryRegistrationBesideTheRouterHasACase(t *testing.T) {
 			t.Errorf("%s is not registered any more", key)
 		}
 	}
+}
+
+// Each test the table above names is one there is.
+func TestEveryNamedTestIsThere(t *testing.T) {
+	files, err := filepath.Glob("*_test.go")
+	must(t, err)
+	var there []string
+	for _, path := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		must(t, err)
+		for _, decl := range file.Decls {
+			if function, ok := decl.(*ast.FuncDecl); ok {
+				there = append(there, function.Name.Name)
+			}
+		}
+	}
+	for key, by := range outside {
+		if name := by[strings.LastIndex(by, " ")+1:]; !slices.Contains(there, name) {
+			t.Errorf("%s: there is no test %s", key, name)
+		}
+	}
+}
+
+// What anybody is told is the same for the founder, for somebody of another
+// organization and for nobody, and holds nothing of the founder's.
+func TestWhatIsToldToAnybody(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	outsider := s.signIn(outsiderTag + "@example.org")
+	theirs := s.make(founder, founderTag)
+	hidden := secrets(theirs, founderTag)
+	workspace, none := theirs["workspace"], missing(theirs)["workspace"]
+	paths := []string{
+		"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+		"/mcp/.well-known/oauth-authorization-server", "/auth.md", "/.well-known/mcp.json", "/.well-known/openai-apps-challenge",
+		"/.well-known/oauth-protected-resource/mcp/workspace", "/mcp/workspace/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-authorization-server/mcp/workspace", "/mcp/workspace/.well-known/oauth-authorization-server",
+		"/mcp/{}", "/mcp/{}/more", "/.well-known/oauth-protected-resource/mcp/{}", "/.well-known/oauth-authorization-server/mcp/{}",
+		"/healthz", "/readyz",
+	}
+	for _, path := range paths {
+		at := strings.ReplaceAll(path, "{}", workspace)
+		want := s.send(nil, request{method: "GET", path: strings.ReplaceAll(path, "{}", none)})
+		for _, p := range []*person{nil, founder, outsider} {
+			got := s.send(p, request{method: "GET", path: at})
+			if a, b := timeless(shape(got, []string{workspace})), timeless(shape(want, []string{none})); a != b {
+				t.Errorf("GET %s:\n  one:   %s\n  other: %s", path, clip(a), clip(b))
+			}
+			if h := held(whole(got), []string{workspace}, hidden); h != nil {
+				t.Errorf("GET %s: the answer holds %v", path, h)
+			}
+		}
+	}
+}
+
+// What takes a credential of its own, a session not being one, is refused
+// without it.
+func TestNothingIsOpenedWithoutACredential(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	for _, c := range []struct {
+		method, path string
+		status       int
+	}{
+		{"POST", "/mcp", 401},
+		{"GET", "/mcp/oauth2/authorize", 400},
+		{"POST", "/mcp/oauth2/token", 400},
+		{"POST", "/mcp/workspace", 401},
+		{"GET", "/mcp/workspace/oauth2/authorize", 400},
+		{"POST", "/mcp/workspace/oauth2/token", 400},
+		{"GET", "/api/v1/browser/connect", 401},
+		{"GET", "/api/v1/daemon/connect", 401},
+		{"GET", "/api/v1/sessions/abc/terminal", 404},
+		{"GET", "/api/acp/v1", 401},
+		{"GET", "/slack/oauth/callback", 307},
+		{"POST", "/slack/commands", 401},
+		{"POST", "/slack/events", 401},
+		{"POST", "/slack/interactions", 401},
+	} {
+		body := ""
+		if c.method == "POST" {
+			body = "{}"
+		}
+		// A session is no credential for these.
+		for _, p := range []*person{nil, founder} {
+			if got := s.send(p, request{method: c.method, path: c.path, body: body}); got.status != c.status {
+				t.Errorf("%s %s: %d expected, answered %d %s", c.method, c.path, c.status, got.status, clip(got.body))
+			}
+		}
+	}
+}
+
+// Every route that is about a person or an account is refused without a
+// session.
+func TestNobodySignedInIsAnsweredNothing(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	theirs := s.make(founder, founderTag)
+	s.settled(theirs, founderTag)
+	before := s.lasting(theirs)
+	for _, key := range inOrder(s.listed()) {
+		r, ok := routes[key]
+		// Logging out without a session is nothing to refuse.
+		if !ok || r.of != ofAccount && r.of != ofPerson || key == "POST /api/v1/auth/logout" {
+			continue
+		}
+		for _, r := range r.variants() {
+			all := make([]things, len(r.kinds()))
+			for i := range all {
+				all[i] = theirs
+			}
+			rq, err := r.request(key, drawn(r.kinds(), all), theirs)
+			must(t, err)
+			if got := s.send(nil, rq); got.status != http.StatusUnauthorized {
+				t.Errorf("%s: 401 expected, answered %d %s", key, got.status, clip(got.body))
+			}
+		}
+	}
+	s.unchanged("with no session", before, theirs)
 }

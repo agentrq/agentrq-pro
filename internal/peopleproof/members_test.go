@@ -64,7 +64,7 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 	asked := 0
 	for _, key := range part(t, inOrder(s.listed())) {
 		r, ok := routes[key]
-		if !ok || r.of != ofAccount || strings.HasSuffix(key, "/routes") {
+		if !ok || r.of != ofAccount || key == ownRoute {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -86,7 +86,8 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 			refused := r.member != "" && r.apart == "" && r.whole == ""
 			var before map[string]int
 			if refused {
-				before = s.settled(mine, founderTag)
+				time.Sleep(200 * time.Millisecond)
+				before = s.lasting(mine)
 			}
 			got := ask(member, mine)
 			if refused {
@@ -128,21 +129,40 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 	t.Logf("%d requests of the member and of the founder", asked)
 }
 
+// lasting are the rows of of's things, but for what the server writes on its
+// own: its counts, and authz's note of which organization a thing is in.
+func (s *site) lasting(of things) map[string]int {
+	s.t.Helper()
+	rows := s.rows(of, founderTag)
+	for row := range rows {
+		if strings.HasPrefix(row, "telemetries ") || strings.HasPrefix(row, "addon_authz_relations ") {
+			delete(rows, row)
+		}
+	}
+	return rows
+}
+
 // unchanged fails when a row of of's things is another than it was before the
-// request of key. A count, written after an answer, is not one of them.
+// request of key.
 func (s *site) unchanged(key string, before map[string]int, of things) {
 	s.t.Helper()
-	after := s.settled(of, founderTag)
+	after := s.lasting(of)
 	for row, n := range after {
-		if before[row] != n && !strings.HasPrefix(row, "telemetries ") {
-			s.t.Errorf("%s: refused, and a row is now there: %s", key, clip(row))
+		if before[row] != n {
+			s.t.Errorf("%s: refused, and a row is now there, of %s", key, table(row))
 		}
 	}
 	for row := range before {
-		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") {
-			s.t.Errorf("%s: refused, and a row is now gone: %s", key, clip(row))
+		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") && !strings.HasPrefix(row, "addon_authz_relations ") {
+			s.t.Errorf("%s: refused, and a row is now gone, of %s", key, table(row))
 		}
 	}
+}
+
+// table is whose a row is: a failure names no more of it.
+func table(row string) string {
+	name, _, _ := strings.Cut(row, " ")
+	return name
 }
 
 // open is a stream of p's, and is closed when the server ends it.
@@ -203,7 +223,7 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 	before := s.settled(theirs, founderTag)
 	for _, key := range inOrder(s.listed()) {
 		r, ok := routes[key]
-		if !ok || r.of != ofAccount || strings.HasSuffix(key, "/routes") {
+		if !ok || r.of != ofAccount || key == ownRoute {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -222,12 +242,12 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
 		if before[row] != n {
-			t.Errorf("a row is now there: %s", clip(row))
+			t.Errorf("a row is now there, of %s", table(row))
 		}
 	}
 	for row := range before {
 		if after[row] == 0 {
-			t.Errorf("a row is now gone: %s", clip(row))
+			t.Errorf("a row is now gone, of %s", table(row))
 		}
 	}
 	for path, ended := range streams {

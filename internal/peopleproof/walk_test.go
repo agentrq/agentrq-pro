@@ -296,6 +296,9 @@ func inOrder(keys []string) []string {
 	return out
 }
 
+// ownRoute is the one this test added to the server, to list its routes.
+const ownRoute = "GET /api/v1/public/addons/lister/routes"
+
 // part is the routes this run walks: a walk too long for one job is split, as
 // PEOPLEPROOF_PART says, "2/4" for the second of four.
 func part(t *testing.T, keys []string) []string {
@@ -396,7 +399,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	asked := 0
 	for _, key := range listed {
 		r, ok := routes[key]
-		if !ok || r.of == ofOperator || strings.HasSuffix(key, "/routes") {
+		if !ok || r.of == ofOperator || key == ownRoute {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -468,12 +471,12 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
 		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0]) {
-			t.Errorf("a row is now there: %s", clip(row))
+			t.Errorf("a row is now there, of %s", table(row))
 		}
 	}
 	for row, n := range before {
 		if after[row] == 0 && n > 0 {
-			t.Errorf("a row is now gone: %s", clip(row))
+			t.Errorf("a row is now gone, of %s", table(row))
 		}
 	}
 	t.Logf("%d requests over %d routes; %d rows", asked, len(listed), len(before))
@@ -488,7 +491,7 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 	hidden := secrets(shared, founderTag)
 	for _, key := range part(t, inOrder(s.listed())) {
 		r, ok := routes[key]
-		if !ok || r.of == ofOperator || strings.HasSuffix(key, "/routes") {
+		if !ok || r.of == ofOperator || key == ownRoute {
 			continue
 		}
 		for _, r := range r.variants() {
