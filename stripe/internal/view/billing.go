@@ -33,6 +33,7 @@ type Billing struct {
 	Seats        int64      `json:"seats"`
 	ExtraAgents  int64      `json:"extraAgents"`
 	People       int64      `json:"people"`
+	SeatsMost    int64      `json:"seatsMost"`
 	TrialUsed    bool       `json:"trialUsed"`
 	CanSubscribe bool       `json:"canSubscribe"`
 	HasCustomer  bool       `json:"hasCustomer"`
@@ -88,7 +89,7 @@ type Next struct {
 }
 
 // Change is the request to change a subscription, and for what it costs. Seats
-// is 0 for as many as now. Quote is the answer it was shown with.
+// is 0 for as many as now, and one for each person there is. Quote is the answer it was shown with.
 type Change struct {
 	PlanID      int16  `json:"planId"`
 	Period      string `json:"period"`

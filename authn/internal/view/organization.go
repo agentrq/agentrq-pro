@@ -32,6 +32,21 @@ type OrganizationResponse struct {
 	Organization Organization `json:"organization"`
 }
 
+// Workplace is an account the person can work on.
+type Workplace struct {
+	AccountID string `json:"accountId"`
+	// Name is Personal for the person's own, and for another's the name of
+	// the person whose it is.
+	Name string `json:"name"`
+	// Role is admin or member.
+	Role string `json:"role"`
+}
+
+// WorkplacesResponse are the accounts the person can work on, their own first.
+type WorkplacesResponse struct {
+	Accounts []Workplace `json:"accounts"`
+}
+
 // ErrorResponse is a refused request's body, as the server's own routes
 // write one.
 type ErrorResponse struct {

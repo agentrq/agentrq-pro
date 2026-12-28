@@ -52,6 +52,10 @@ func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { repository.OnNewOr
 // settings reads, for an add-on that keeps the settings open.
 const OrganizationRead = handler.OrganizationRead
 
+// OrganizationList is the name of the route that lists the accounts a person
+// can work on, which they need to leave a closed one for another.
+const OrganizationList = handler.OrganizationList
+
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
 
