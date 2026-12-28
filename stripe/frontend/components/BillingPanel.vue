@@ -159,6 +159,8 @@ function label(o, period) {
 }
 
 const { read, waiting } = useServerWait()
+// Apart from those: the loading line says the server is away for Billing alone.
+const { read: readInvitations } = useServerWait()
 let left = false
 onUnmounted(() => {
   left = true
@@ -247,7 +249,7 @@ async function start() {
   failed.value = null
   // Read beside Billing, and tried again while the server is away. Where they
   // cannot be read, what was there stays.
-  const invited = read(fetchMyInvitations).then((found) => { invitations.value = found }, () => {})
+  const invited = readInvitations(fetchMyInvitations).then((found) => { invitations.value = found }, () => {})
   let answer
   try {
     answer = await read(fetchBilling)

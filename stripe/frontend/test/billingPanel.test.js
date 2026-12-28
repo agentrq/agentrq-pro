@@ -123,6 +123,14 @@ describe('the Billing tab', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect([fetchMyInvitations.mock.calls.length, !!one('waiting-invitations'), !!one('billing-take')]).toEqual([2, true, true])
   })
+  it('does not say the server is away where only the invitations are', async () => {
+    fetchMyInvitations.mockRejectedValue(new TypeError('offline'))
+    vi.useFakeTimers()
+    open()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(page.textContent).toContain('Loading')
+    expect(page.textContent).not.toContain('not available')
+  })
   it('does nothing more for who left while the invitations were read', async () => {
     fetchMyInvitations.mockReturnValue(new Promise(() => {}))
     vi.useFakeTimers()
