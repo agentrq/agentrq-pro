@@ -64,7 +64,7 @@ func TestRemindersAsTheLawHasThem(t *testing.T) {
 		says   []string
 	}{
 		"a trial": {entity.PeriodMonth, "trialing", 3 * day, func(s *stripetest.Subscription) { s.Paid = []stripetest.Invoice{{At: now.Unix(), PaidAt: now.Unix()}} }, []string{
-			"you pay $20.00 + tax.",
+			"You then pay $20.00 + tax for the first time.",
 		}},
 		"dearer": {entity.PeriodYear, "active", 35 * day, func(s *stripetest.Subscription) {
 			// Then a seat more, and before it a payment by the month.
@@ -543,32 +543,176 @@ func TestWhoAgreedIsTold(t *testing.T) {
 	}
 }
 
-// Stripe can say of a subscription before it says on which page it was bought:
-// that is asked again for a day.
-func TestPageComesLater(t *testing.T) {
-	w := subscribed(t, entity.PeriodMonth)
-	id := ""
+// begins has the subscription begin at now, with a trial of days, paid from the
+// United Kingdom.
+func (w *world) begins(t *testing.T, days int) {
+	t.Helper()
 	w.hold(t, func(s *stripetest.Subscription) {
-		s.Began, s.PaidUntil, s.Country = now.Unix(), now.Add(14*day).Unix(), "GB"
-		id, s.ID = s.ID, "sub_without_its_page"
+		s.Status, s.Trial, s.Began, s.PaidUntil, s.Country = "trialing", true, now.Unix(), now.AddDate(0, 0, days).Unix(), "GB"
 	})
 	_, err := w.Refresh(ctx, 1)
 	must(t, err)
-	if got := w.reminded(t, now); got != nil {
-		t.Errorf("without its page: %q", got)
+}
+
+// notice is what became of the one that a subscription has begun.
+func (w *world) notice(t *testing.T) string {
+	t.Helper()
+	var n model.Notice
+	must(t, w.db.Where("kind = ?", model.NoticeBegun).Find(&n).Error)
+	switch {
+	case n.SentAt != nil:
+		return "sent"
+	case n.SkippedAt != nil:
+		return "skipped"
 	}
-	w.hold(t, func(s *stripetest.Subscription) { s.ID = id })
+	return "open"
+}
+
+// Stripe can say of a subscription before it says on which page it was bought.
+// That is asked every few minutes at first, then each hour, and each day after the
+// first one: an order that is late gets its email all the same.
+func TestPageComesLater(t *testing.T) {
+	for name, tc := range map[string]struct{ after, asked time.Duration }{
+		"minutes": {soon, soon}, "hours": {5 * time.Hour, time.Hour}, "a day and more": {52 * time.Hour, day},
+	} {
+		w := subscribed(t, entity.PeriodMonth)
+		id := ""
+		w.hold(t, func(s *stripetest.Subscription) { id, s.ID = s.ID, "sub_without_its_page" })
+		w.begins(t, 14)
+		at := now
+		for ; at.Before(now.Add(tc.after)); at = at.Add(soon) {
+			if got := w.reminded(t, at); got != nil || w.notice(t) != "open" {
+				t.Fatalf("%s, without its page: %q, %s", name, got, w.notice(t))
+			}
+		}
+		w.hold(t, func(s *stripetest.Subscription) { s.ID = id })
+		_, err := w.Refresh(ctx, 1)
+		must(t, err)
+		until := at.Add(tc.asked)
+		var got []string
+		for ; !at.After(until); at = at.Add(soon) {
+			got = append(got, w.reminded(t, at)...)
+		}
+		if !slices.Equal(got, []string{bought}) || w.notice(t) != "sent" {
+			t.Errorf("%s, once it is there: %q, %s", name, got, w.notice(t))
+		}
+	}
+}
+
+// After the first day Stripe is asked once a day, and not at each round.
+func TestALatePageIsAskedForOnceADay(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) { s.ID = "sub_without_its_page" })
+	w.begins(t, 90)
+	w.reminded(t, now.Add(2*day))
+	before := w.stripe.Asked()
+	for at := now.Add(2*day + soon); at.Before(now.Add(3 * day)); at = at.Add(time.Hour) {
+		w.reminded(t, at)
+	}
+	if n := w.stripe.Asked() - before; n != 0 {
+		t.Errorf("Stripe was asked %d times more on that day", n)
+	}
+	w.reminded(t, now.Add(3*day))
+	if w.stripe.Asked() == before {
+		t.Error("nobody asks again")
+	}
+}
+
+// A payment that is still on its way is no order yet, and may never be one.
+func TestToldOnceItIsPaid(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	w.begins(t, 14)
+	w.stripe.PaymentIs("unpaid")
+	if got := w.reminded(t, now); got != nil || w.notice(t) != "open" {
+		t.Errorf("while the payment is on its way: %q, %s", got, w.notice(t))
+	}
+	w.stripe.PaymentIs("no_payment_required")
 	if got := w.reminded(t, now.Add(soon)); !slices.Equal(got, []string{bought}) {
-		t.Errorf("once it is there: %q", got)
+		t.Errorf("once it is through: %q", got)
 	}
+	// Later payments change nothing about the order.
 	must(t, w.db.Exec("DELETE FROM addon_stripe_notices").Error)
-	w.hold(t, func(s *stripetest.Subscription) { s.ID = "sub_by_hand" })
-	if got := w.reminded(t, now.Add(day)); got != nil {
-		t.Errorf("made by hand: %q", got)
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "past_due" })
+	_, err := w.Refresh(ctx, 1)
+	must(t, err)
+	if got := w.reminded(t, now.Add(20*day)); !slices.Contains(got, bought) {
+		t.Errorf("while a later payment is open: %q", got)
 	}
-	w.hold(t, func(s *stripetest.Subscription) { s.ID = id })
-	if got := w.reminded(t, now.Add(day+2*time.Hour)); got != nil {
-		t.Errorf("a day later nobody asks: %q", got)
+}
+
+// Whom nobody has to tell is not taken for somebody who was told.
+func TestNobodyIsToBeTold(t *testing.T) {
+	for name, tc := range map[string]struct {
+		so   func(w *world)
+		want string
+	}{
+		"no proof at all": {func(w *world) {
+			must(t, w.db.Exec("DELETE FROM addon_stripe_consents").Error)
+			w.hold(t, func(s *stripetest.Subscription) { s.ID = "sub_by_hand" })
+		}, "skipped"},
+		"a page that is not ours": {func(w *world) { must(t, w.db.Exec("UPDATE addon_stripe_consents SET checkout_id = 'cs_other'").Error) }, "skipped"},
+		"in France":               {func(w *world) { w.hold(t, func(s *stripetest.Subscription) { s.Country = "FR" }) }, "skipped"},
+		"no address":              {func(w *world) { w.homeless = map[int64]bool{ada.UserID: true} }, "open"},
+		"no answer": {func(w *world) {
+			w.repo.fails = "HasConsent"
+			w.hold(t, func(s *stripetest.Subscription) { s.ID = "sub_by_hand" })
+		}, "open"},
+	} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.begins(t, 14)
+		tc.so(w)
+		_, err := w.Refresh(ctx, 1)
+		must(t, err)
+		if got := w.reminded(t, now); got != nil || w.notice(t) != tc.want {
+			t.Errorf("%s: %q, %s, want %s", name, got, w.notice(t), tc.want)
+		}
+		if name == "no address" {
+			w.homeless = nil
+			if got := w.reminded(t, now.Add(30*day)); !slices.Contains(got, bought) {
+				t.Errorf("once she has one: %q", got)
+			}
+		}
+	}
+}
+
+// What the page promises is what is sent, and the email after the order says it
+// in the same words: for trials of each length, by the month and by the year.
+func TestTheRemindersThatWerePromised(t *testing.T) {
+	for _, period := range []entity.Period{entity.PeriodMonth, entity.PeriodYear} {
+		for _, days := range []int{1, 3, 4, 5, 6, 7, 8, 14, 30} {
+			for _, country := range []string{"GB", "US"} {
+				w := subscribed(t, period)
+				promised := entity.PromisesOf(period, days, true).Reminders
+				must(t, w.db.Exec("UPDATE addon_stripe_consents SET trial_days = ?, reminders = ?", days, promised).Error)
+				w.hold(t, func(s *stripetest.Subscription) { s.Country = country })
+				w.begins(t, days)
+				w.hold(t, func(s *stripetest.Subscription) { s.Country = country })
+				ends := now.AddDate(0, 0, days)
+				var got, want []time.Duration
+				begun := 0
+				for at := now; at.Before(ends); at = at.Add(6 * time.Hour) {
+					for i, mail := range w.reminded(t, at) {
+						switch {
+						case mail == bought:
+							if begun++; !strings.Contains(w.bodies[i], "- Reminders: "+promised+"\n") {
+								t.Errorf("%d days: not as promised: %s", days, w.bodies[i])
+							}
+						case !strings.Contains(mail, "Your trial ends on"):
+							t.Errorf("%d days: %q", days, mail)
+						default:
+							got = append(got, ends.Sub(at))
+						}
+					}
+				}
+				all, byLaw := entity.RemindsBeforeFirst(period, days)
+				if byLaw > 0 && country == "GB" {
+					want = append(want, time.Duration(byLaw)*day)
+				}
+				if want = append(want, time.Duration(all)*day); !slices.Equal(got, want) || begun != len(country)/2*map[string]int{"GB": 1}[country] {
+					t.Errorf("%v, %d days, %s: told %v before, want %v; %d emails after the order", period, days, country, got, want, begun)
+				}
+			}
+		}
 	}
 }
 
@@ -587,24 +731,44 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		not    string
 	}{
 		"in a trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, nil, now, []string{
-			"began on " + whole(now), "- Pro with 1 seat\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
-			"- then $20.00 + tax every month, until you cancel\n", "told 30 days before the price changes", "by email 3 days before the first payment, and about every six months, 7 days before a payment\n",
-			"The next payment is on " + date(paid) + ": $21.75, tax included.\n\nIf you do not want that, cancel before then. Open this page and choose \"Manage subscription\":\nhttps://",
+			"began on " + whole(now), "- Pro with 1 seat, for $20.00 a month each\n- no extra agents; one that you add costs $1.00 a month\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
+			"- then $20.00 + tax where it applies every month, until you cancel\n", "- New price: You are told 30 days before it changes.\n- Reminders: By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.\n",
+			"You have paid nothing yet. The next payment is on " + date(paid) + ": $21.75, tax included.\n\nIf you do not want that, cancel before then. Open this page and choose \"Manage subscription\":\nhttps://",
 			"from " + whole(now) + " until the end of " + whole(paid) + ".\n", again + "the first payment. You get an email", "less the share for the days until you cancel, within 14 days",
 			"To do it, write to help@example.com,", "- The whole text about this right: https://agentrq.example/terms\n", "the terms that you accepted (January 2027):\nhttps://agentrq.example/terms\n",
-		}, "a month\n"},
+		}, "about $"},
 		"a trial of a year": {entity.PeriodYear, func(*stripetest.Subscription) {}, nil, now, []string{
-			"- then $200.00 + tax every year, until you cancel; that is about $16.67 + tax a month\n", "by email 7 days and 3 days before the first payment, and 35 days and 7 days before each payment for another year\n", again + "the first payment, and of each for another year.",
-		}, "extra agent"},
-		"a year at once": {entity.PeriodYear, func(s *stripetest.Subscription) { s.Status, s.Trial = "active", false }, atOnce, now, []string{
-			"- $200.00 + tax every year", "by email 35 days", again + "each payment for another year.",
+			"- Pro with 1 seat, for $200.00 a year each\n- no extra agents; one that you add costs $10.00 a year\n", "- then $200.00 + tax where it applies every year, until you cancel; that is about $16.67 a month, before tax\n", again + "the first payment, and of each for another year.",
+		}, "nothing to pay for the first 1 "},
+		"a year at once": {entity.PeriodYear, func(s *stripetest.Subscription) {
+			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 20175, Tax: 175, At: now.Unix(), PaidAt: now.Unix()}}
+		}, atOnce, now, []string{
+			"- $200.00 + tax where it applies every year", "You paid $201.75 on " + whole(now) + ", tax included. The next payment is on " + date(paid), again + "each payment for another year.",
 		}, "nothing to pay"},
-		"a month at once": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status, s.Trial = "active", false }, atOnce, now, []string{"- $20.00 + tax every month", "by email about every six months"}, again},
+		"a month at once": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status, s.Trial = "active", false }, atOnce, now, []string{"- $20.00 + tax where it applies every month"}, again},
+		"without tax": {entity.PeriodMonth, func(s *stripetest.Subscription) {
+			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 2000, At: now.Unix(), PaidAt: now.Unix()}}
+		}, func(w *world) {
+			atOnce(w)
+			w.stripe.Tax(0)
+			w.db.Exec("UPDATE addon_stripe_consents SET adds_tax = ?, agent_amount = 0, new_price = '', reminders = ''", false)
+		}, now, []string{
+			"- Pro with 1 seat, for $20.00 a month each\n- $20.00 every month, until you cancel\n\nThe sentences", "You paid $20.00 on " + whole(now) + ". The next payment is on " + date(paid) + ": $20.00.\n",
+		}, "tax"},
 		"cancelled at once": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.CancelAt = now.Add(5 * day).Unix() }, func(w *world) {
 			w.stripe.Break("/v1/invoices/create_preview", http.StatusBadRequest, false) // Stripe has none to come
 		}, now, []string{
-			"It is cancelled already, and ends on " + date(now.Add(5*day)) + ".\n",
-		}, "next payment is"},
+			"You have paid nothing yet. It is cancelled already, and ends on " + date(now.Add(5*day)) + ".\n",
+		}, "again"},
+		"cancelled once it was paid in pounds": {entity.PeriodMonth, func(s *stripetest.Subscription) {
+			s.Status, s.Trial, s.Pays, s.CancelAt = "active", false, "gbp", now.Add(5*day).Unix()
+			s.Paid = []stripetest.Invoice{{Total: 2175, Tax: 175, At: now.Unix(), PaidAt: now.Unix()}}
+		}, func(w *world) {
+			atOnce(w)
+			w.stripe.Break("/v1/invoices/create_preview", http.StatusBadRequest, false)
+		}, now, []string{
+			"You paid $21.75 on " + whole(now) + ", tax included. It is cancelled already, and ends on " + date(now.Add(5*day)) + ".\n\nYou pay in GBP. ",
+		}, "again"},
 		"after the trial": {entity.PeriodMonth, func(s *stripetest.Subscription) {
 			s.Status, s.PaidFrom, s.PaidUntil = "active", paid.Unix(), paid.Add(30*day).Unix()
 		}, nil, paid.Add(day), []string{
@@ -614,7 +778,7 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		"told late, of other terms and more seats": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Seats, s.Agents = 3, 1 }, func(w *world) {
 			w.Terms = entity.Terms{URL: "https://agentrq.example/new", Version: "March 2027"}
 		}, now.Add(3 * day), []string{
-			"- Pro with 1 seat\n", "$62.75, tax included", "you accepted (January 2027):\nhttps://agentrq.example/terms\n",
+			"- Pro with 1 seat, for $20.00 a month each\n", "$62.75, tax included", "you accepted (January 2027):\nhttps://agentrq.example/terms\n",
 			"until the end of " + whole(now.Add(17*day)) + ". We should have told you earlier", "You get back what you paid, in full, as we told you late, within 14 days",
 		}, "less the share"},
 		"without terms": {entity.PeriodMonth, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET terms_url = '', terms_version = ''") }, now, []string{
@@ -623,10 +787,6 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		"with a change that waits": {entity.PeriodMonth, func(s *stripetest.Subscription) {
 			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
 		}, nil, now, []string{", with the change that is planned.\n\nIf you do not want that, ask the people who run https://app.example before then"}, "is cancelled"},
-		"a short trial": {entity.PeriodYear, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET trial_days = 7") }, now, []string{"by email twice before the first payment, the last time 3 days before it, and 35 days"}, "7 days and"},
-		"a very short trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, func(w *world) { w.db.Exec("UPDATE addon_stripe_consents SET trial_days = 3") }, now, []string{
-			"by email of the first payment as soon as the trial begins, and about every",
-		}, "3 days before"},
 		"made in Stripe": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.ID = "sub_by_hand" }, nil, now, nil, ""},
 		"elsewhere":      {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Country = "FR" }, nil, now, nil, ""},
 	} {

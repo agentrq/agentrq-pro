@@ -951,13 +951,21 @@ func TestNextPayment(t *testing.T) {
 	if _, err := w.RefreshBilling(ctx, ada); err != nil {
 		t.Fatal(err)
 	}
+	pays := ""
 	want := func(cents int64, what string) {
 		t.Helper()
-		if got, err := w.NextPayment(ctx, ada); err != nil || got != plain(cents) {
+		if got, err := w.NextPayment(ctx, ada); err != nil || got != (entity.Payment{Amount: plain(cents), Currency: pays}) {
 			t.Errorf("%s: %v, %v", what, got, err)
 		}
 	}
 	want(2000, "as it is")
+	pays = "GBP"
+	w.hold(t, func(s *stripetest.Subscription) { s.Pays = "gbp" })
+	want(2000, "in pounds")
+	pays = ""
+	w.hold(t, func(s *stripetest.Subscription) { s.Pays = "" })
+	w.stripe.BreakRead("/v1/subscriptions", http.StatusInternalServerError)
+	want(2000, "without its currency")
 	w.make(t, pro(5))
 	w.make(t, pro(1))
 	want(2100, "with a change that waits")

@@ -518,14 +518,24 @@ func waits(s entity.Subscription, shown entity.Waiting) error {
 	return nil
 }
 
-func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error) {
+func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (entity.Payment, error) {
 	b, err := c.Billing(ctx, who)
 	if err != nil || !runs(b.Status) || !b.PaysAgain() || b.StripeAccount != c.Service.Account() {
-		return entity.Amount{}, err
+		return entity.Payment{}, err
 	}
 	amount, err := c.Service.NextPayment(ctx, b.SubscriptionID)
 	if err != nil {
-		return entity.Amount{}, noAnswer(err)
+		return entity.Payment{}, noAnswer(err)
 	}
-	return mapper.AmountToEntity(amount), nil
+	out := entity.Payment{Amount: mapper.AmountToEntity(amount)}
+	subs, err := c.Service.Subscriptions(ctx, b.CustomerID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("organization_id", who.OrganizationID).Msg("[stripe] the currency of the next payment could not be read")
+	}
+	for _, s := range mapper.BoughtToEntity(subs) {
+		if s.ID == b.SubscriptionID {
+			out.Currency = s.Currency
+		}
+	}
+	return out, nil
 }
