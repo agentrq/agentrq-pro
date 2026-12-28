@@ -52,7 +52,7 @@ func TestStripe(t *testing.T) {
 			t.Errorf("%v: %d", wrong, status)
 		}
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Country: "GB", Card: "FR", Trial: true, TrialEnd: 6, Lives: "ES", Managed: true, Paid: []Invoice{{Total: 5}, {Total: 7, Credit: 3, At: 11, PaidAt: 12, Country: "IT"}, {Total: 9, Void: true, Change: true}}})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Country: "GB", Card: "FR", Trial: true, TrialEnd: 6, Lives: "ES", Managed: true, Pays: "gbp", Paid: []Invoice{{Total: 5}, {Total: 7, Credit: 3, At: 11, PaidAt: 12, Country: "IT"}, {Total: 9, Void: true, Change: true}}})
 	s.Hold("cus_2", Subscription{ID: "sub_2", Status: "active", Card: "PT", ByCustomer: true})
 	s.BreakRead("/v1/invoices", http.StatusServiceUnavailable)
 	for _, tc := range []struct {
@@ -63,7 +63,7 @@ func TestStripe(t *testing.T) {
 		{"/v1/invoices?subscription=sub_1", 503, []string{"pretend_failure"}},
 		{"/v1/invoices?subscription=sub_1", 200, []string{`"total":5`, `"total":7`, `"amount_due":4`, `"created":11`, `"country":"GB"`, `"country":"IT"`, `"paid_at":12`, `"status":"open"`, `"status":"paid"`, `"status":"void"`, `"billing_reason":"subscription_cycle"`, `"billing_reason":"subscription_update"`}},
 		{"/v1/invoices?subscription=sub_9", 404, []string{"resource_missing"}},
-		{"/v1/subscriptions/sub_1", 200, []string{`"country":"GB"`, `"country":"FR"`, `"country":"ES"`, `"trial_end":6`, `"managed_payments":{"enabled":true}`}},
+		{"/v1/subscriptions/sub_1", 200, []string{`"country":"GB"`, `"country":"FR"`, `"country":"ES"`, `"trial_end":6`, `"managed_payments":{"enabled":true}`, `"presentment_details":{"presentment_currency":"gbp"}`}},
 		{"/v1/subscriptions/sub_2", 200, []string{`"invoice_settings":{"default_payment_method":{`, `"country":"PT"`, `"default_payment_method":null`, `"managed_payments":{"enabled":false}`}},
 		{"/v1/subscriptions/sub_9", 404, []string{"resource_missing"}},
 	} {
@@ -188,6 +188,8 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_9", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
