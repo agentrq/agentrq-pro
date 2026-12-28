@@ -30,6 +30,8 @@
 - **What is not there is refused**, as another's object is: an add-on's route
   may read a request before it looks for the object, so only the check can
   answer both alike. What is nobody's, as a built-in hook is, is not refused.
+  Nor is a workspace that is gone, for who has a session that names it: the
+  server asks about a session by its workspace, and keeps the session.
 - **A relation counts only while the object's owner is in its organization.**
   Any other is wrong today: the check takes it for none, and the request, or
   the next start, replaces it. What lets a person leave an organization has to give the objects

@@ -45,6 +45,9 @@ type fake struct {
 
 	nobodys    bool
 	nobodysErr error
+
+	sessions    bool
+	sessionsErr error
 }
 
 func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
@@ -72,6 +75,14 @@ func (f *fake) CountNobodys(context.Context, model.ObjectType, int64) (int64, er
 		return 1, f.nobodysErr
 	}
 	return 0, f.nobodysErr
+}
+
+func (f *fake) CountSessions(context.Context, int64, int64) (int64, error) {
+	f.asked = append(f.asked, "sessions")
+	if f.sessions {
+		return 1, f.sessionsErr
+	}
+	return 0, f.sessionsErr
 }
 
 func (f *fake) GetOwner(_ context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -206,6 +217,39 @@ func TestCheckOnALockedDatabase(t *testing.T) {
 	if ok, err := ctl.Check(asked, entity.Request{UserID: 7, ObjectType: entity.ObjectPano, ObjectID: 100}); !ok || err != nil {
 		t.Errorf("%v, %v", ok, err)
 	}
+}
+
+// A workspace that is gone stays open to who has a session that names it.
+func TestCheckOfAWorkspaceThatIsGone(t *testing.T) {
+	gone := repository.ErrNotFound
+	for name, c := range map[string]struct {
+		fake fake
+		want bool
+		err  error
+	}{
+		"a session of theirs": {fake{sessions: true}, true, nil},
+		"none":                {fake{}, false, nil},
+		"not read":            {fake{sessionsErr: down}, false, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.fake.memberErr, c.fake.ownerErr, c.fake.any = gone, gone, true
+			got, err := New(Params{Repository: &workspaces{&c.fake}, Now: time.Now}).Check(ctx, entity.Request{UserID: 7, ObjectType: entity.ObjectWorkspace, ObjectID: 100})
+			if got != c.want || !errors.Is(err, c.err) {
+				t.Errorf("%v, %v, having asked %q", got, err, c.fake.asked)
+			}
+		})
+	}
+}
+
+// workspaces is fake asked about workspaces.
+type workspaces struct{ *fake }
+
+func (w *workspaces) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
+	return false, w.memberErr
+}
+
+func (w *workspaces) GetOwner(context.Context, model.ObjectType, int64) (int64, error) {
+	return 0, w.ownerErr
 }
 
 // A request that names no object asks the database nothing.

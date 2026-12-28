@@ -132,6 +132,10 @@ func (m *memory) CountNobodys(_ context.Context, t model.ObjectType, id int64) (
 	return 0, nil
 }
 
+func (m *memory) CountSessions(context.Context, int64, int64) (int64, error) {
+	return 0, nil
+}
+
 // ids are those of the objects of type t whose owner has an organization, in
 // order.
 func (m *memory) ids(t model.ObjectType) []int64 {

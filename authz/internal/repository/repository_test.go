@@ -221,6 +221,13 @@ func TestReads(t *testing.T) {
 				t.Errorf("%d of nobody: %d, %v", id, n, err)
 			}
 		}
+		must(t, db.Table("sessions").Create(map[string]any{"id": 1, "user_id": ada, "machine_id": 1, "workspace_id": 998,
+			"kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		for user, want := range map[int64]int64{ada: 1, bob: 0} {
+			if n, err := r.CountSessions(ctx, user, 998); n != want || err != nil {
+				t.Errorf("sessions of %d: %d, %v", user, n, err)
+			}
+		}
 		if n, err := r.CountObjects(ctx, ws); n != (model.Counts{Objects: 3, Related: 1}) || err != nil {
 			t.Errorf("%+v, %v", n, err)
 		}
