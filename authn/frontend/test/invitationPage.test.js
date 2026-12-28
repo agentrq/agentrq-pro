@@ -104,6 +104,16 @@ describe('the page’s place', () => {
     expect(replaced).toHaveBeenCalledWith(window.history.state, '', '/organization-invitation')
   })
 
+  it('reads again when another link is opened in the same tab, and stops listening with the page', async () => {
+    await open()
+    window.dispatchEvent(new Event('hashchange'))
+    expect(reload).toHaveBeenCalledTimes(1)
+    app.unmount()
+    app = null
+    window.dispatchEvent(new Event('hashchange'))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
   it('goes to sign in when there is nothing to show', async () => {
     const state = await open('/organization-invitation')
     expect(assign).toHaveBeenCalledWith('/login')

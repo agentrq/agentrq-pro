@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { usePushNotifications } from '../../../agentrq/frontend/src/composables/usePushNotifications'
@@ -247,7 +247,13 @@ async function signOut() {
   busy.value = false
 }
 
+// Another link opened in this tab changes the fragment alone, which loads
+// nothing by itself.
+const another = () => window.location.reload()
+onUnmounted(() => window.removeEventListener('hashchange', another))
+
 onMounted(async () => {
+  window.addEventListener('hashchange', another)
   const joined = query.get('joined')
   if (!joined) return load()
   forget()
