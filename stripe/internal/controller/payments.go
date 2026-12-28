@@ -92,11 +92,15 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		if err != nil {
 			return noAnswer(err)
 		}
-		prices, err := c.Repository.ListPrices(ctx, []string{s.PriceID})
+		price := s.PriceID
+		if !s.Next.From.IsZero() {
+			price, l.Planned, l.Foreign = s.Next.PriceID, true, s.Next.PlanID == entity.PlanNone
+		}
+		prices, err := c.Repository.ListPrices(ctx, []string{price})
 		if err != nil {
 			return err
 		}
-		l.Amount, l.Period = mapper.AmountToEntity(amount), mapper.PricesToEntity(prices)[s.PriceID].Period
+		l.Amount, l.Period = mapper.AmountToEntity(amount), mapper.PricesToEntity(prices)[price].Period
 	}
 	// Whoever has no address cannot be told, now or later.
 	if err := c.tell(ctx, s.OrganizationID, l, n.says, r); err != nil && !errors.Is(err, entity.ErrNoAddress) {

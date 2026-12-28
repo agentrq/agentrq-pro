@@ -832,6 +832,18 @@ describe('the Billing tab', () => {
       expect(text('billing-news')[0]).toContain('Your subscription has begun.')
     })
 
+    it('says so to who comes from an email about another organization', async () => {
+      at_('/settings?tab=addon-stripe-billing&account=8')
+      await open(active)
+      expect(text('billing-news')).toEqual(['This page shows the organization you work in now. Your email was about another one: nothing here changes that one.'])
+      expect(window.location.search).toBe('?tab=addon-stripe-billing')
+      app.unmount()
+      at_('/settings?tab=addon-stripe-billing&account=7')
+      await open(active)
+      expect(one('billing-news')).toBeUndefined()
+      expect(window.location.search).toBe('?tab=addon-stripe-billing')
+    })
+
     it('is not said again when they go back in the browser', async () => {
       at_('/settings?tab=addon-stripe-billing&checkout=back')
       await open()

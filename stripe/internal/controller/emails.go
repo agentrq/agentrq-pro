@@ -23,6 +23,9 @@ type (
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		Amount entity.Amount
 		Period entity.Period
+		// Planned is that a change counts from EndsAt on, and Foreign that it was
+		// set up in Stripe, so that it cannot be taken back here.
+		Planned, Foreign bool
 		// Origin is the server's address, and Billing the page to subscribe on.
 		Origin, Billing string
 	}
@@ -51,20 +54,38 @@ func endsSoon(l letter) (string, string) {
 		fmt.Sprintf("The Free plan of your organization %q on %s ends on %s.\n"+afterwards, l.Organization, l.Origin, date(l.EndsAt), l.Billing)
 }
 
-const howToCancel = `
-
-If you do not want that, cancel before then. Open this page and choose "Manage subscription":
-%s
-`
+// howToCancel is it for the subscription of l. Stripe allows no cancelling
+// while a change waits.
+func howToCancel(l letter) string {
+	does := `cancel before then. Open this page and choose "Manage subscription"`
+	switch {
+	case l.Foreign:
+		does = "ask the people who run " + l.Origin + " before then, as the change was set up by them. This page shows it"
+	case l.Planned:
+		does = `cancel before then. Open this page, take the planned change back, and then choose "Manage subscription"`
+	}
+	return fmt.Sprintf("\n\nIf you do not want that, %s:\n%s\n\nIf you are in several organizations, make sure that the page shows %q.\n", does, l.Billing, l.Organization)
+}
 
 func trialEnds(l letter) (string, string) {
+	every := ""
+	if p := periodNames[l.Period]; p != "" {
+		every = " every " + p
+	}
 	return "Your trial ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The trial of your organization %q on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself every %s until you cancel."+howToCancel, l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), periodNames[l.Period], l.Billing)
+		fmt.Sprintf("The trial of your organization %q on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + howToCancel(l)
 }
 
 func renews(l letter) (string, string) {
+	with, next := "", ""
+	if l.Planned {
+		with = ", with the change that is planned"
+	}
+	if p := periodNames[l.Period]; p != "" {
+		next = " for the next " + p
+	}
 	return "Your subscription renews on " + whole(l.EndsAt),
-		fmt.Sprintf("The subscription of your organization %q on %s renews by itself on %s, and you then pay %s. To go on as before, you need not do anything."+howToCancel, l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), l.Billing)
+		fmt.Sprintf("The subscription of your organization %q on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
 }
 
 func cancelled(l letter) (string, string) {

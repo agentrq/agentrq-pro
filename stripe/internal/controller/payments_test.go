@@ -37,7 +37,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 		says    []string
 	}{
 		"a trial":   {entity.PeriodMonth, "trialing", 3 * day, "Your trial ends on ", []string{"you pay $20.00 + tax. It renews by itself every month until you cancel."}},
-		"by a year": {entity.PeriodYear, "active", 35 * day, "Your subscription renews on ", []string{"you then pay $200.00 + tax."}},
+		"by a year": {entity.PeriodYear, "active", 35 * day, "Your subscription renews on ", []string{"You then pay $200.00 + tax for the next year, and need not do anything for it."}},
 	} {
 		w := subscribed(t, tc.period)
 		w.stripe.Tax(175)
@@ -52,7 +52,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 		if got := w.reminded(t, paid.Add(-tc.ahead)); !slices.Equal(got, want) {
 			t.Fatalf("%s: %q, want %q", name, got, want)
 		}
-		for _, says := range append(tc.says, date(paid), `"Personal"`, "cancel before then", "https://app.example/", "Manage subscription") {
+		for _, says := range append(tc.says, date(paid), `"Personal"`, "cancel before then", "https://app.example/settings?tab=addon-stripe-billing&account=00000000007\n", "Manage subscription") {
 			if !strings.Contains(w.bodies[0], says) {
 				t.Errorf("%s does not say %q: %s", name, says, w.bodies[0])
 			}
@@ -114,8 +114,60 @@ func TestToldOfACancel(t *testing.T) {
 	if got := w.reminded(t, now.Add(2*day)); !slices.Equal(got, want) {
 		t.Errorf("for another day: %q", got)
 	}
+	// Taken back and cancelled anew, for the same day.
+	w.at = now.Add(2 * day)
+	cancels(time.Time{})
+	if got := w.reminded(t, now.Add(2*day)); got != nil {
+		t.Errorf("taken back: %q", got)
+	}
+	cancels(ends.Add(day))
+	if got := w.reminded(t, now.Add(2*day)); !slices.Equal(got, want) {
+		t.Errorf("cancelled anew: %q", got)
+	}
+	w.repo.fails = "DeleteNoticesOf"
+	w.hold(t, func(s *stripetest.Subscription) { s.CancelAt = 0 })
+	if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) || w.row(t, 1).EndsAt == nil {
+		t.Errorf("taken back, and not forgotten: %v", err)
+	}
+	w.repo.fails = ""
 	if got := w.reminded(t, ends.Add(2*day)); got != nil {
 		t.Errorf("when it is over: %q", got)
+	}
+}
+
+// A change that waits for the payment has to be taken back before cancelling,
+// and what comes is paid at its price.
+func TestToldOfAPlannedChange(t *testing.T) {
+	w := subscribed(t, entity.PeriodYear)
+	_, err := w.Refresh(ctx, 1)
+	must(t, err)
+	w.make(t, entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1})
+	paid := w.row(t, 1).PaidUntil.UTC()
+	w.reminded(t, paid.Add(-day))
+	for _, says := range []string{"renews by itself on " + date(paid) + ", with the change that is planned. You then pay $20.00 for the next month,", `take the planned change back, and then choose "Manage subscription"`} {
+		if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], says) {
+			t.Errorf("a change planned here does not say %q: %q", says, w.bodies)
+		}
+	}
+
+	// One from Stripe's own dashboard, which nobody can take back here.
+	for period, want := range map[entity.Period]string{entity.PeriodYear: "with the change that is planned. You then pay $", entity.PeriodMonth: "renews by itself until you cancel."} {
+		w = subscribed(t, period)
+		w.hold(t, func(s *stripetest.Subscription) {
+			s.PaidUntil = paid.Unix()
+			if period == entity.PeriodMonth {
+				s.Status = "trialing"
+			}
+			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+		})
+		_, err := w.Refresh(ctx, 1)
+		must(t, err)
+		w.reminded(t, paid.Add(-day))
+		for _, says := range []string{want, "ask the people who run https://app.example before then"} {
+			if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], says) || strings.Contains(w.bodies[0], "Manage subscription") {
+				t.Errorf("a change from Stripe does not say %q: %q", says, w.bodies)
+			}
+		}
 	}
 }
 
@@ -186,6 +238,10 @@ func TestAPaymentIsToldLater(t *testing.T) {
 	claim := model.Notice{OrganizationID: 1, Kind: model.NoticeTrialEnds, About: paid}
 	if err := w.tellOfPayment(ctx, notices[0], claim, &round{hung: 2}); !errors.Is(err, errSilent) || w.mails != nil {
 		t.Errorf("while the mail server hangs: %v", err)
+	}
+	w.repo.fails = "AccountOf"
+	if err := w.tellOfPayment(ctx, notices[0], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
+		t.Errorf("without the account for the link: %v", err)
 	}
 	w.repo.fails, w.repo.spares = "ListPrices", new(int)
 	*w.repo.spares = 1 // the reading

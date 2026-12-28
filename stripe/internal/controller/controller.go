@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 )
@@ -258,7 +259,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
-		saved, err := c.saveReading(ctx, is, began(stored, is), now)
+		saved, err := c.saveReading(ctx, is, began(stored, is), !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -293,18 +294,26 @@ func began(stored, is entity.Subscription) int64 {
 }
 
 // saveReading stores s, read at now, and that the trial was userID's, unless
-// that is 0. It is false, and nothing is stored, if another was saved since.
-func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, now time.Time) (saved bool, _ error) {
+// that is 0. resumed is that it was cancelled and is not any more: whoever
+// cancels again is told again. It is false, and nothing is stored, if another
+// was saved since.
+func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, resumed bool, now time.Time) (saved bool, _ error) {
 	if s.TrialUsed {
 		// There is no other for them: nobody has to be named any more.
 		s.CheckoutUserID = 0
 	}
 	row := mapper.ReadingToModel(s, nextReading(s, now))
-	if userID == 0 {
+	if userID == 0 && !resumed {
 		return c.Repository.SaveReading(ctx, row)
 	}
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
 		if saved, err = r.SaveReading(ctx, row); err != nil || !saved {
+			return err
+		}
+		if resumed {
+			err = r.DeleteNoticesOf(ctx, s.OrganizationID, model.NoticeCanceled)
+		}
+		if err != nil || userID == 0 {
 			return err
 		}
 		return r.CreateTrial(ctx, mapper.TrialToModel(userID, now))

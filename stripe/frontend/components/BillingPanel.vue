@@ -238,6 +238,8 @@ async function start() {
   if (!billing.value) return
   const elsewhere = account && account !== billing.value.accountId
   if (back === 'done' && !elsewhere) return confirmed()
+  // An email about a subscription leads here with the account alone.
+  if (!back && elsewhere) await greet('This page shows the organization you work in now. Your email was about another one: nothing here changes that one.')
   if (back === 'done') await greet('You subscribed for another organization. This page shows the one you work in now.')
   // Whatever they did or paid at Stripe may not be here yet, however they came
   // back: nobody is told to pay what is paid.
@@ -265,7 +267,7 @@ onMounted(() => {
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
   account = here.searchParams.get('account')
-  if (back) {
+  if (back || account) {
     // Said once: not again when the page is loaded anew. The router keeps the
     // address in its state too, and would put it back.
     here.searchParams.delete('checkout')

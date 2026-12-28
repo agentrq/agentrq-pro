@@ -88,6 +88,7 @@ func TestNotices(t *testing.T) {
 			t.Errorf("once one was sent: %v", got)
 		}
 
+		must(t, db.Create(&model.Notice{OrganizationID: 1, Kind: model.NoticeCanceled, About: soon}).Error, r.DeleteNoticesOf(ctx, 1, model.NoticeCanceled), r.DeleteNoticesOf(ctx, 9, model.NoticeTrialEnds))
 		must(t, db.Create(&model.Notice{OrganizationID: 99, Kind: model.NoticeRenews, About: now}).Error, r.DeleteNotices(ctx))
 		var left []int64
 		must(t, db.Model(&model.Notice{}).Pluck("organization_id", &left).Error)

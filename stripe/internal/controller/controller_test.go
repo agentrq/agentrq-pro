@@ -105,6 +105,20 @@ func (b *broken) ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]mode
 	return b.Repository.ListNoticesDue(ctx, d)
 }
 
+func (b *broken) DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error {
+	if err := b.fail("DeleteNoticesOf"); err != nil {
+		return err
+	}
+	return b.Repository.DeleteNoticesOf(ctx, organizationID, kind)
+}
+
+func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("AccountOf"); err != nil {
+		return 0, err
+	}
+	return b.Repository.AccountOf(ctx, organizationID)
+}
+
 func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error) {
 	if err := b.fail("ClaimNotice"); err != nil {
 		return false, err

@@ -51,6 +51,10 @@ func (r *repository) SaveNoticeSent(ctx context.Context, n model.Notice) error {
 	return r.conn(ctx).Model(&model.Notice{}).Where("organization_id = ? AND kind = ? AND about = ?", n.OrganizationID, n.Kind, n.About).UpdateColumn("sent_at", n.SentAt).Error
 }
 
+func (r *repository) DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error {
+	return r.conn(ctx).Where("organization_id = ? AND kind = ?", organizationID, kind).Delete(&model.Notice{}).Error
+}
+
 func (r *repository) DeleteNotices(ctx context.Context) error {
 	return r.conn(ctx).Where("organization_id NOT IN (?)", r.conn(ctx).Model(&model.Subscription{}).Select("organization_id")).Delete(&model.Notice{}).Error
 }

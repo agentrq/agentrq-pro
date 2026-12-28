@@ -349,7 +349,11 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	if l.Organization, err = c.Repository.OrganizationName(ctx, organizationID); err != nil {
 		return err
 	}
-	l.Origin, l.Billing = c.Origin, c.Origin+billingPath
+	account, err := c.Repository.AccountOf(ctx, organizationID)
+	if err != nil {
+		return err
+	}
+	l.Origin, l.Billing = c.Origin, c.billingOf(account)
 	subject, body := says(l)
 	var failed error
 	told := 0
