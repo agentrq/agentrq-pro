@@ -16,7 +16,7 @@
 
     <template v-if="admin && organization.invitePeople">
       <div v-if="closedAccount" data-test="organization-no-plan" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <p class="text-xs text-gray-700 dark:text-zinc-300">Choose a plan to invite people.</p>
+        <p class="text-xs text-gray-700 dark:text-zinc-300">You need a running plan to invite people.</p>
         <router-link :to="closedAccount.pages[0]" data-test="organization-choose-plan" :class="SECONDARY_BUTTON">Billing</router-link>
       </div>
       <div v-else-if="full" data-test="organization-full" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

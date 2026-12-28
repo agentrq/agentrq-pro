@@ -116,6 +116,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		OAuth2:        cfg.oauth2(),
 	})
 	repository.OnMemberRemoved(h.MemberRemovedIn)
+	inviting.Store(cfg.InvitePeople)
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{

@@ -140,10 +140,10 @@ func build(h addon.Host) (addon.Parts, error) {
 			}
 			return u.ID, err
 		},
-		ClosedChanged: h.ClosedAccountsChanged,
-		Emails:        func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
-		Names:         func(ctx context.Context, ids []int64) (map[int64]string, error) { return names(ctx, h, ids) },
-		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
+		ClosedChanged: h.ClosedAccountsChanged, Inviting: authn.Inviting(),
+		Emails: func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
+		Names:  func(ctx context.Context, ids []int64) (map[int64]string, error) { return names(ctx, h, ids) },
+		Every:  5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
 	// row, and stay open until an admin decides on them.

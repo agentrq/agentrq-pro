@@ -463,6 +463,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
+		Inviting:   true,
 		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true, Terms: accepted,
 		Every: time.Hour, Grace: 5 * time.Second,
 		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {

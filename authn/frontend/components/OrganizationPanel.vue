@@ -62,7 +62,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { fetchUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
@@ -143,6 +143,12 @@ async function show(org) {
 }
 
 const refresh = async () => show(await fetchOrganization())
+
+// A plan was chosen in another tab, or ran out: the seats and the invitations
+// are other ones by now.
+watch(() => !!closedAccount.value, () => {
+  if (organization.value) refresh().catch(() => { unread.value = !closedAccount.value })
+})
 
 // Tried again while the server is away; Try again is for an answer.
 const { read, waiting } = useServerWait()

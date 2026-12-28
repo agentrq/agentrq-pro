@@ -247,9 +247,23 @@ func TestInvitationsHoldSeats(t *testing.T) {
 	}
 
 	must(t, w.takesBack(ada))
+	// While nobody can be invited, nobody joins or takes one back: none holds.
+	w.Inviting = false
+	if _, err := w.Quote(ctx, ada, seats(1)); err != nil {
+		t.Errorf("inviting is off: %v", err)
+	}
+	w.Inviting = true
 	w.repo.fails = "CountTaken"
 	if _, err := w.Quote(ctx, ada, seats(3)); !errors.Is(err, down) {
 		t.Errorf("without a count: %v", err)
+	}
+
+	// Stripe's own pages know nothing of them: what is set there counts, nobody
+	// goes for it, and the page says that there are more than seats.
+	w.hold(t, func(s *stripetest.Subscription) { s.Seats = 1 })
+	w.repo.fails = ""
+	if b, err := w.RefreshBilling(ctx, ada); err != nil || b.Seats != 1 || b.People != 1 || b.Invited != 2 {
+		t.Errorf("lowered in Stripe: %d seats, %d people and %d invited, %v", b.Seats, b.People, b.Invited, err)
 	}
 
 	// Invited before there was a plan, they are more than the seats.

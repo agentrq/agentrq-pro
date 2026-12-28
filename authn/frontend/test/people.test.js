@@ -196,7 +196,7 @@ describe('without a plan', () => {
     const state = await open()
     expect(state.calls).toEqual(['GET /organization'])
     expect([one('invite-form'), one('organization-problem')]).toEqual([undefined, undefined])
-    expect(text('organization-no-plan')).toEqual(['Choose a plan to invite people.Billing'])
+    expect(text('organization-no-plan')).toEqual(['You need a running plan to invite people.Billing'])
     expect(one('organization-choose-plan').getAttribute('href')).toBe('/billing')
     expect(all('organization-member')).toHaveLength(3)
   })
@@ -212,6 +212,22 @@ describe('without a plan', () => {
     await open({ state })
     expect(one('organization-problem')).toBeUndefined()
     expect(text('organization-no-plan')).toHaveLength(1)
+  })
+
+  it('reads everything again once there is a plan, and once it is gone', async () => {
+    noteAccount(NO_PLAN)
+    const state = await open({ invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
+    expect(all('invitation')).toHaveLength(0)
+    noteAccount(null)
+    await settled()
+    expect([all('invitation').length, !!one('invite-form')]).toEqual([1, true])
+    noteAccount(NO_PLAN)
+    await settled()
+    expect([all('invitation').length, one('invite-form')]).toEqual([0, undefined])
+    state.refuse['GET /organization'] = [500, { message: 'away' }]
+    noteAccount(null)
+    await settled()
+    expect(text('organization-problem')).toEqual(['The open invitations could not be loaded.'])
   })
 
   it('says nothing of it to a member, who can choose none', async () => {

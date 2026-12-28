@@ -184,6 +184,7 @@
 - **Seats are not given back while open invitations hold them** (`heldError`):
   accepting one looks at no seats, so more would be in than are paid for. More
   seats can still be bought while there are fewer than people and invitations.
+  Not while `authn.invitePeople` is off: nobody can take one back then.
 - **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.

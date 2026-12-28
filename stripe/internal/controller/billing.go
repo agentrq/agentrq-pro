@@ -177,8 +177,12 @@ func (c *controller) people(ctx context.Context, organizationID int64) (int64, e
 	return max(n, 1), err
 }
 
-// invited are how many are invited to an organization with people in it.
+// invited are how many seats invitations hold in an organization with people
+// in it.
 func (c *controller) invited(ctx context.Context, organizationID, people int64) (int64, error) {
+	if !c.Inviting {
+		return 0, nil
+	}
 	taken, err := c.Repository.CountTaken(ctx, organizationID)
 	return max(taken-people, 0), err
 }
