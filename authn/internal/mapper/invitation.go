@@ -14,7 +14,7 @@ import (
 
 // InvitationToModel is how an invitation is stored.
 func InvitationToModel(i entity.Invitation) model.Invitation {
-	return model.Invitation{ID: i.ID, CreatedAt: i.CreatedAt, OrganizationID: i.OrganizationID, Email: i.Email, Role: RoleToModel(i.Role), InvitedBy: i.InvitedBy, ExpiresAt: i.ExpiresAt, TokenHash: i.TokenHash}
+	return model.Invitation{ID: i.ID, CreatedAt: i.CreatedAt, OrganizationID: i.OrganizationID, Email: i.Email, Role: RoleToModel(i.Role), InvitedBy: i.InvitedBy, ExpiresAt: i.ExpiresAt, TokenHash: i.TokenHash, Unreserved: i.Unreserved}
 }
 
 // InvitationsToEntity are the invitations rows hold.

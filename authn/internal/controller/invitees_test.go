@@ -352,6 +352,19 @@ func (l late) Transaction(_ context.Context, steps func(tx repository.Repository
 // With no email the admin has the link, and a name fits one line.
 func TestSend(t *testing.T) {
 	log := logged(t)
+	// Three emails a day to one address, whoever invites it: the link of any
+	// more goes to the admin.
+	busy := newTown()
+	for i, by := range []int64{ada, di, cy, bob} {
+		sent, err := busy.Invite(ctx, entity.Acting{PersonID: by, AccountID: by}, "E@example.com", entity.RoleMember)
+		if err != nil || (sent.Link == "") != (i < 3) || len(busy.mailed) != min(i+1, 3) {
+			t.Errorf("email %d: %+v, %v", i+1, sent, err)
+		}
+	}
+	busy.fail = map[string]error{"CountEmail": errDown}
+	if sent, err := busy.Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != nil || sent.Link == "" || len(busy.mailed) != 3 {
+		t.Errorf("not counted: %+v, %v", sent, err)
+	}
 	w := offered()
 	inv := entity.Invitation{ID: 2, Email: "e@example.com", Role: entity.RoleAdmin}
 	m := w.Members.(*members)
@@ -361,6 +374,7 @@ func TestSend(t *testing.T) {
 			t.Errorf("%v: %+v, logged %s", err, sent, log)
 		}
 	}
+	w.emails = map[string]int64{}
 	w.mail, w.fail, w.mailed = nil, map[string]error{"GetOffer": errDown}, nil
 	if sent := m.send(ctx, inv, "e"); sent.Link != "" || !strings.Contains(w.mailed[0], "\nSomebody invites you to join an organization on AgentRQ\n") || !strings.Contains(w.mailed[0], " as an admin.") {
 		t.Errorf("no names: %+v, %q", sent, w.mailed)

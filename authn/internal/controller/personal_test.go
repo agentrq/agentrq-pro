@@ -33,6 +33,8 @@ type memory struct {
 	seats int64
 	// sends are how many invitations were sent within the day.
 	sends int64
+	// emails are how many went to an address, by its hash.
+	emails map[string]int64
 	// fail is the error a step answers, after skip calls of it.
 	fail  map[string]error
 	skip  map[string]int
@@ -43,7 +45,7 @@ type memory struct {
 
 func newMemory(accounts ...int64) *memory {
 	return &memory{
-		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{},
+		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{}, emails: map[string]int64{},
 		fail: map[string]error{}, skip: map[string]int{},
 	}
 }

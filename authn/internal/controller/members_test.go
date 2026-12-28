@@ -157,6 +157,11 @@ func (m *memory) SaveAsked(_ context.Context, email string, when time.Time) erro
 	return nil
 }
 
+func (m *memory) CountEmail(_ context.Context, hash string, _ time.Time) (int64, error) {
+	m.emails[hash]++
+	return m.emails[hash], m.call("CountEmail")
+}
+
 func (m *memory) CountSend(context.Context, int64, time.Time) (int64, error) {
 	m.sends++
 	return m.sends, m.call("CountSend")
@@ -164,7 +169,9 @@ func (m *memory) CountSend(context.Context, int64, time.Time) (int64, error) {
 
 func (m *memory) ListInvitedEmails(context.Context) (emails []string, err error) {
 	for _, i := range m.invitations {
-		emails = append(emails, i.Email)
+		if !i.Unreserved {
+			emails = append(emails, i.Email)
+		}
 	}
 	slices.Sort(emails)
 	return slices.Compact(emails), m.call("ListInvitedEmails")
@@ -398,41 +405,37 @@ func TestSeats(t *testing.T) {
 
 // An invited address with no account keeps a seat of the server's license.
 func TestTheLicensesSeats(t *testing.T) {
-	invite := func(w *town, email string) error {
-		_, err := w.Invite(ctx, on(ada), email, entity.RoleMember)
-		return err
-	}
 	w := newTown()
+	// The answer is the same whether there is room or not, and whether the
+	// address has an account or not.
+	invite := func(email string, keeps bool) {
+		t.Helper()
+		sent, err := w.Invite(ctx, on(ada), email, entity.RoleMember)
+		if err != nil || sent.Link != "" || w.invitations[sent.Invitation.ID].Unreserved == keeps {
+			t.Errorf("%s: %+v, %v, stored %+v", email, sent, err, w.invitations[sent.Invitation.ID])
+		}
+	}
 	w.license = addon.Seats{Max: 6, Taken: 4}
-	if err := invite(w, "e@example.com"); err != nil {
-		t.Error(err)
-	}
-	if err := invite(w, "di@example.com"); err != nil {
-		t.Errorf("one who has an account: %v", err)
-	}
-	if err := invite(w, "f@example.com"); err != nil {
-		t.Errorf("the last one: %v", err)
-	}
-	if err := invite(w, "g@example.com"); !errors.Is(err, ErrLicenseFull) {
-		t.Errorf("one too many: %v", err)
-	}
+	invite("e@example.com", true)
+	invite("di@example.com", true) // who has an account
+	invite("f@example.com", true)
+	invite("g@example.com", false)
+	delete(w.invitations, slices.Max(slices.Collect(maps.Keys(w.invitations))))
 	// Invited to another organization already, it has its seat.
 	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + di, Email: "g@example.com"}
 	w.license.Max = 7
-	if err := invite(w, "g@example.com"); err != nil {
-		t.Errorf("one invited elsewhere: %v", err)
-	}
+	invite("g@example.com", true)
 	w.license = addon.Seats{Max: 4, Taken: 4}
-	if err := invite(w, "h@example.com"); !errors.Is(err, ErrLicenseFull) {
-		t.Errorf("a full license: %v", err)
-	}
+	invite("h@example.com", false)
+	invite("cy2@example.com", false)
+
 	w.license = addon.Seats{Max: 6, Taken: 4}
 	w.fail["UserByEmail"], w.skip["UserByEmail"] = errDown, 1
-	if err := invite(w, "i@example.com"); !errors.Is(err, errDown) {
+	if _, err := w.Invite(ctx, on(ada), "i@example.com", entity.RoleMember); !errors.Is(err, errDown) {
 		t.Errorf("an account not read: %v", err)
 	}
 	w.fail = map[string]error{"ListInvitedEmails": errDown}
-	if err := invite(w, "i@example.com"); !errors.Is(err, errDown) {
+	if _, err := w.Invite(ctx, on(ada), "i@example.com", entity.RoleMember); !errors.Is(err, errDown) {
 		t.Errorf("the invited not read: %v", err)
 	}
 }

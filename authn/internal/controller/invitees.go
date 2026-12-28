@@ -321,9 +321,15 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	// A proxy waits a minute at most, and the admin needs the answer.
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	err := m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
-		"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
-			"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
+	sends, err := m.Repository.CountEmail(ctx, entity.HashToken(inv.Email), time.Now().UTC())
+	if err == nil && sends > entity.MaxEmails {
+		return entity.Sent{Invitation: inv, Link: link}
+	}
+	if err == nil {
+		err = m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
+			"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
+				"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
+	}
 	if err == nil {
 		return entity.Sent{Invitation: inv}
 	}
