@@ -14,6 +14,12 @@ const PLANS_ICON = 'M12 4l9 4.5-9 4.5-9-4.5L12 4zM3 12.5L12 17l9-4.5M3 16.5L12 2
 
 export default {
   name: 'stripe',
+  // The records and consents of a subscription, for the controller's
+  // recordYears after it ended: a test there holds this to it.
+  keptAtDeletion: 'Billing records and what you agreed to before buying are kept for 7 years, without your name or email address.',
+  // Said before somebody creates an organization of their own. "If", as none
+  // is needed while no plan is on sale.
+  newOrganizationNote: 'If it needs a plan before anything can run in it, choosing one comes next.',
   adminConfig,
   adminPage: { label: 'Plans', icon: PLANS_ICON, component: () => import('./views/PlansAdminView.vue') },
   // The server's address of this tab, where Stripe's pages lead back to, is

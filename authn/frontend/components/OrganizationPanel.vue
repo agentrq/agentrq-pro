@@ -55,6 +55,7 @@
         <p>Its workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good, agents on its machines that are online stop, and open invitations are taken back.</p>
         <!-- Only an add-on that has the plans sells any. -->
         <p v-if="organization.plan === 'unknown'" data-test="delete-organization-paid">A subscription of this organization ends today, and no money is paid back: time already paid for is lost.</p>
+        <p v-if="kept" data-test="delete-organization-kept">{{ kept }}</p>
         <p>You then work in your other organization.</p>
       </DeleteModal>
     </template>
@@ -71,6 +72,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { DANGER_BUTTON, ERROR, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { deleteOrganization, fetchAccounts, fetchInvitations, fetchOrganization, renameOrganization } from '../api'
+import { useAddOnSentences } from '../said'
 import { switchAccount } from '../switch'
 import { named, sentence } from '../words'
 import PeopleSection from './PeopleSection.vue'
@@ -83,6 +85,7 @@ const unread = ref(false)
 // unread, no row says so and nothing is offered.
 const user = ref(null)
 const loading = ref(true)
+const kept = useAddOnSentences('keptAtDeletion')
 
 const plan = computed(() => {
   const { plan: name, licenseType } = organization.value

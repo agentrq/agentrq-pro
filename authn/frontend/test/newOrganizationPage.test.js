@@ -1,0 +1,170 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+/** The page that confirms an organization of one's own, from the profile menu. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, nextTick } from 'vue'
+import { forgetUser } from '../../../agentrq/frontend/src/api'
+import '../../../agentrq/frontend/src/addons'
+import { bundledAddOns, setRegisteredAddOns } from '../../../agentrq/frontend/src/addOnRegistry'
+import NewOrganizationPage from '../components/NewOrganizationPage.vue'
+import { goToAccount } from '../account.js'
+
+vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
+
+const settled = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0))
+  await nextTick()
+}
+
+const PAT = { id: '8', accountId: '7', name: 'Pat Roe', email: 'pat@example.com', addons: ['paid', 'quiet'] }
+const fay = { accountId: '7', name: 'Fay', role: 'member' }
+const own = { accountId: '8', name: 'Personal', role: 'admin' }
+
+describe('creating an organization', () => {
+  let app, page, assign, reload, bundle, state
+
+  beforeEach(() => {
+    bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }, { name: 'quiet' }])
+    state = { user: PAT, accounts: [fay], refused: null, made: 0, broken: {} }
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
+      // Signed out, there is nothing to renew either.
+      if (url.endsWith('/auth/refresh')) return res(401, {})
+      const broken = Object.entries(state.broken).find(([path]) => url.endsWith(path))
+      if (broken) return res(broken[1], {})
+      if (url.endsWith('/auth/user')) return state.user ? res(200, state.user) : res(401, {})
+      if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts })
+      if (url.endsWith('/organization') && init?.method === 'POST') {
+        if (state.refused) return res(409, { error: { message: state.refused } })
+        state.made++
+        return res(200, { organization: {} })
+      }
+      return res(404, {})
+    }))
+    assign = vi.fn()
+    reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign, reload })
+    goToAccount.mockClear()
+    forgetUser()
+  })
+
+  afterEach(() => {
+    app?.unmount()
+    page?.remove()
+    setRegisteredAddOns(bundle)
+    vi.unstubAllGlobals()
+  })
+
+  const open = async () => {
+    page = document.createElement('div')
+    document.body.append(page)
+    app = createApp(NewOrganizationPage)
+    app.mount(page)
+    await settled()
+  }
+  const said = (el = page) => el.textContent.replace(/\s+/g, ' ').trim()
+  const button = (label) => [...page.querySelectorAll('button')].find((b) => said(b) === label)
+  const press = async (label) => {
+    button(label).click()
+    await settled()
+  }
+
+  it('says what happens, with what the add-ons that are on add, and makes nothing by opening', async () => {
+    await open()
+    expect(said(page.querySelector('h1'))).toBe('Create an organization')
+    expect(said()).toContain('You get an organization of your own, named Personal. It starts empty, and you stay a member of the organizations you are in.')
+    expect(page.querySelector('[data-test="new-organization-note"]').textContent).toBe('It costs a plan.')
+    expect(state.made).toBe(0)
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of an add-on that is off', async () => {
+    state.user = { ...PAT, addons: [] }
+    await open()
+    expect(page.querySelector('[data-test="new-organization-note"]')).toBeNull()
+  })
+
+  it('creates it once, however often the button is pressed, and goes to it', async () => {
+    await open()
+    button('Create organization').click()
+    button('Create organization').click()
+    await settled()
+    expect(state.made).toBe(1)
+    expect(goToAccount).toHaveBeenCalledTimes(1)
+    expect(goToAccount).toHaveBeenCalledWith('')
+  })
+
+  it('says why the server refused, and can be tried again', async () => {
+    await open()
+    state.refused = 'your organization is still being deleted: try again in a minute'
+    await press('Create organization')
+    expect(said(page.querySelector('[role="alert"]'))).toBe('Your organization is still being deleted: try again in a minute.')
+    expect(goToAccount).not.toHaveBeenCalled()
+    state.refused = null
+    await press('Create organization')
+    expect(state.made).toBe(1)
+  })
+
+  it('creates nothing for somebody else who signed in meanwhile', async () => {
+    await open()
+    state.user = { ...PAT, id: '9' }
+    await press('Create organization')
+    expect(state.made).toBe(0)
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('goes back on Cancel', async () => {
+    await open()
+    await press('Cancel')
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(state.made).toBe(0)
+  })
+
+  it('sends who has one already to the app, and who is signed out to the sign-in', async () => {
+    state.accounts = [own, fay]
+    await open()
+    expect(assign).toHaveBeenCalledWith('/')
+    app.unmount()
+    page.remove()
+    assign.mockClear()
+    state.user = null
+    forgetUser()
+    await open()
+    expect(assign).toHaveBeenCalledWith('/login')
+  })
+
+  it('says it could not be loaded, and reads again when asked', async () => {
+    state.broken = { '/organizations': 500 }
+    await open()
+    expect(said(page.querySelector('h1'))).toBe('This page could not be loaded')
+    state.broken = {}
+    await press('Try again')
+    expect(said(page.querySelector('h1'))).toBe('Create an organization')
+    expect(goToAccount).not.toHaveBeenCalled()
+  })
+
+  it('goes to their own account when removed from the organization they were on', async () => {
+    state.broken = { '/auth/user': 403 }
+    await open()
+    expect(goToAccount).toHaveBeenCalledWith('')
+  })
+
+  it('says the server did not answer when it cannot ask who is signed in', async () => {
+    await open()
+    state.broken = { '/auth/user': 500 }
+    await press('Create organization')
+    expect(said(page.querySelector('[role="alert"]'))).toBe('The server did not answer. Try again.')
+    expect(state.made).toBe(0)
+  })
+
+  it('waits out a server that is away, and says so', async () => {
+    state.broken = { '/auth/user': 503 }
+    await open()
+    expect(said()).toContain('The server is not available right now')
+    expect(said()).not.toContain('could not be loaded')
+  })
+})
