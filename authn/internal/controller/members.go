@@ -110,7 +110,7 @@ type (
 		// SetRole gives a member a role.
 		SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error
 		// Remove has a member work there no longer; by themselves, they leave.
-		Remove(ctx context.Context, by entity.Acting, userID int64) error
+		Remove(ctx context.Context, by entity.Acting, userID int64, askMachines []int64) error
 		// ReservedEmails are the invited addresses, which hold a seat of the
 		// server's license.
 		ReservedEmails(ctx context.Context, now time.Time) ([]string, error)
@@ -438,8 +438,12 @@ func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, r
 	return nil
 }
 
-func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) error {
+func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, askMachines []int64) error {
 	leaves := userID == by.PersonID
+	// The machines are the account's: whoever leaves chooses none.
+	if leaves {
+		askMachines = nil
+	}
 	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) error {
 		if !leaves {
 			if err := admin(ctx, tx, organizationID, by.PersonID); err != nil {
@@ -456,7 +460,7 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 			return err
 		}
 		// They may have copied a token.
-		if err := tx.EndAgentTokens(ctx, by.AccountID); err != nil {
+		if err := tx.EndAgentTokens(ctx, by.AccountID, askMachines...); err != nil {
 			return err
 		}
 		// Or they come back by one they made to another address of theirs.

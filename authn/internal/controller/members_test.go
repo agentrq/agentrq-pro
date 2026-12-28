@@ -605,7 +605,7 @@ func TestRemove(t *testing.T) {
 		"nobody there":   {ada, di, ErrNoMember},
 		"not in, leaves": {di, di, ErrNoMember},
 	} {
-		if err := w.Remove(ctx, on(c.by), c.user); !errors.Is(err, c.want) {
+		if err := w.Remove(ctx, on(c.by), c.user, nil); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
@@ -614,15 +614,16 @@ func TestRemove(t *testing.T) {
 	}
 	for _, step := range []string{"DeleteMember", "EndAgentTokens", "DeleteInvitationsBy"} {
 		w.fail = map[string]error{step: errDown}
-		if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
+		if err := w.Remove(ctx, on(ada), cy, nil); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
-	w.fail, w.ended = nil, nil
-	if err := w.Remove(ctx, on(cy), cy); err != nil || w.role(cy) != "" {
+	w.fail, w.ended, w.asked = nil, nil, nil
+	// Whoever leaves chooses no machines: they are the account's.
+	if err := w.Remove(ctx, on(cy), cy, []int64{5}); err != nil || w.role(cy) != "" {
 		t.Errorf("leaves: %v", err)
 	}
-	if err := w.Remove(ctx, on(ada), bob); err != nil || w.role(bob) != "" {
+	if err := w.Remove(ctx, on(ada), bob, []int64{5, 6}); err != nil || w.role(bob) != "" {
 		t.Errorf("removed: %v", err)
 	}
 	for _, want := range []string{`"action":"organization.leave"`, `"action":"organization.member.remove"`, `"member_id":"00000000008"`} {
@@ -634,8 +635,8 @@ func TestRemove(t *testing.T) {
 		t.Errorf("counted %v", w.counted)
 	}
 	// The tokens of the account's agents end each time.
-	if !slices.Equal(w.ended, []int64{ada, ada}) {
-		t.Errorf("ended those of %v", w.ended)
+	if !slices.Equal(w.ended, []int64{ada, ada}) || !slices.Equal(w.asked, []string{"[]", "[5 6]"}) {
+		t.Errorf("ended those of %v, asking %v", w.ended, w.asked)
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
 	if len(w.invitations) != 1 || w.invitations[3].InvitedBy != ada {
@@ -647,7 +648,7 @@ func TestRemove(t *testing.T) {
 	}
 	// The organization is gone meanwhile.
 	delete(w.organizations, 1000+ada)
-	if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, ErrNoAccount) {
+	if err := w.Remove(ctx, on(ada), cy, nil); !errors.Is(err, ErrNoAccount) {
 		t.Errorf("no organization: %v", err)
 	}
 }

@@ -6,10 +6,12 @@ package mapper
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/view"
 )
 
 func TestInvitations(t *testing.T) {
@@ -76,5 +78,22 @@ func TestOffers(t *testing.T) {
 	}
 	if body, _ := json.Marshal(InvitedListToView(nil)); string(body) != `{"invitations":[]}` {
 		t.Errorf("none: %s", body)
+	}
+}
+
+func TestRemoveRequestToMachines(t *testing.T) {
+	ids, ok := RemoveRequestToMachines(view.RemoveRequest{AskMachineIDs: []string{"00000000005", "00000000006"}})
+	if !ok || !slices.Equal(ids, []int64{5, 6}) {
+		t.Errorf("%v, %v", ids, ok)
+	}
+	if ids, ok := RemoveRequestToMachines(view.RemoveRequest{}); !ok || len(ids) != 0 {
+		t.Errorf("none named: %v, %v", ids, ok)
+	}
+	// An id is as the server lists it: a name or a mistyped one would ask about
+	// no machine.
+	for _, id := range []string{"", "old-mac", "00000000005!", "5", "00000000000"} {
+		if ids, ok := RemoveRequestToMachines(view.RemoveRequest{AskMachineIDs: []string{"00000000005", id}}); ok || ids != nil {
+			t.Errorf("%q: %v, %v", id, ids, ok)
+		}
 	}
 }
