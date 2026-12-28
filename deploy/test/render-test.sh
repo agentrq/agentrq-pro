@@ -1276,28 +1276,25 @@ boot() {
 	local parts
 	# shellcheck disable=SC2016
 	parts=$(sed -n '/^image_reads_key() {$/,/^# ---- writing$/p; /^if .*"\$looked" \]; then$/,/^fi$/p; /^units() {$/,/^}$/p; /^units$/,/^if \[ "\$START" = no \]; then$/p' "$SETUP" | sed '$d')
-	(
-		export FAKE DIR=$D IMAGE=img UP=$1 BREAKS=${2:-} PATH=$F/bin:$PATH
-		bash -ec "
-			HERE=$D RENDER= START=yes STANDBY=no UNIT_DIR=$FAKE VOLUME_CONF=$FAKE/v CONF_DIR=$FAKE NOFILE=1 VOLUME_BIN=$FAKE/v CONTAINERD_TMP=/run/x
-			die() { echo \"die: \$*\"; exit 1; }
-			say() { echo \"say: \$*\"; }
-			kv() { echo /x/y; }
-			writef() { cat >/dev/null; }
-			install() { :; }
-			ln() { :; }
-			operator() { :; }
-			firewall() { :; }
-			docker() { [ \"\$1\" != info ] || [ \$UP = up ]; }
-			docker_state() { [ -z \"\$BREAKS\" ] || die 'Docker did not start'; }
-			systemctl() {
-				case \"\$*\" in
-				enable*agentrq-rp-pro.service*) touch '$FAKE/enabled' ;;
-				disable*agentrq-rp-pro.service*) echo disabled >>'$FAKE/boots'; rm -f '$FAKE/enabled' ;;
-				esac
-			}
-			$parts"
-	) >"$FAKE/boot.log" 2>&1
+	env FAKE="$FAKE" DIR="$D" IMAGE=img UP="$1" BREAKS="${2:-}" PATH="$F/bin:$PATH" bash -ec "
+		HERE=$D RENDER= START=yes STANDBY=no UNIT_DIR=$FAKE VOLUME_CONF=$FAKE/v CONF_DIR=$FAKE NOFILE=1 VOLUME_BIN=$FAKE/v CONTAINERD_TMP=/run/x
+		die() { echo \"die: \$*\"; exit 1; }
+		say() { echo \"say: \$*\"; }
+		kv() { echo /x/y; }
+		writef() { cat >/dev/null; }
+		install() { :; }
+		ln() { :; }
+		operator() { :; }
+		firewall() { :; }
+		docker() { [ \"\$1\" != info ] || [ \$UP = up ]; }
+		docker_state() { [ -z \"\$BREAKS\" ] || die 'Docker did not start'; }
+		systemctl() {
+			case \"\$*\" in
+			enable*agentrq-rp-pro.service*) touch '$FAKE/enabled' ;;
+			disable*agentrq-rp-pro.service*) echo disabled >>'$FAKE/boots'; rm -f '$FAKE/enabled' ;;
+			esac
+		}
+		$parts" >"$FAKE/boot.log" 2>&1
 }
 for docker in up down; do
 	fresh "boot-$docker"
