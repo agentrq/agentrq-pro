@@ -1,0 +1,23 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package model
+
+import "time"
+
+// Invitation is a place an organization keeps for an address, until whoever
+// has it signs in or it is taken back. It is no membership, and gives nobody
+// anything: what reads the members, an older server's too, must not find it
+// there.
+type Invitation struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt      time.Time `gorm:"not null"`
+	OrganizationID int64     `gorm:"not null;uniqueIndex:uk_addon_authn_invitations_organization_id_email,priority:1"`
+	// Email is in lower case.
+	Email string `gorm:"type:varchar(320);not null;uniqueIndex:uk_addon_authn_invitations_organization_id_email,priority:2;index:idx_addon_authn_invitations_email"`
+	Role  Role   `gorm:"not null"`
+}
+
+// TableName is the invitations' table.
+func (Invitation) TableName() string { return "addon_authn_invitations" }

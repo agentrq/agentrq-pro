@@ -9,6 +9,8 @@
 package authn
 
 import (
+	"errors"
+	"net/http"
 	"os"
 	"time"
 
@@ -29,9 +31,9 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleted: accountDeleted},
+	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted},
 	SignsIn:    true,
 	Check:      check,
 	Build:      build,
@@ -64,17 +66,29 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	people := controller.ServerAccounts{Find: h.SignIn.Account, Users: h.Users}
+	repo := repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs, Seats: seats})
 	orgs := controller.NewOrganizations(controller.OrganizationsParams{
-		Repository:      repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs}),
+		Repository:      repo,
 		People:          people,
 		NextID:          h.NextID,
 		Count:           h.Count,
 		AccountIDResets: h.AccountIDResets,
 		HasPlans:        limit.HasPlans,
 	})
+	members := controller.NewMembers(controller.MembersParams{
+		Repository:    repo,
+		Organizations: orgs,
+		People:        people,
+		Inviting:      cfg.InvitePeople,
+		NextID:        h.NextID,
+		Count:         h.Count,
+		Seats:         h.Seats,
+		UserByEmail:   h.UserByEmail,
+	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
 		Organizations: orgs,
+		Members:       members,
 		Google:        cfg.Google.client(),
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
@@ -88,7 +102,9 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
+		// An invited address keeps its seat of the server's license.
+		ReservedSeats: members.ReservedEmails,
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil
@@ -104,6 +120,23 @@ func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
 // whether the add-on is on or not.
 func accountCreated(tx *gorm.DB, a addon.Account) error {
 	return controller.CheckNew(repository.ContextOf(tx), repository.Within(tx), a.ID)
+}
+
+// seats is how many people the plan of account's organization has room for, 0
+// for as many as they want.
+func seats(tx *gorm.DB, account int64) (int64, error) {
+	plan, err := limit.PlanOf(tx, account)
+	return plan.Seats, err
+}
+
+// accountDeleting refuses to delete an account others work on, and has no
+// invitation keep the address, whether the add-on is on or not.
+func accountDeleting(tx *gorm.DB, userID int64, email string, _ time.Time) error {
+	err := controller.BeforeDelete(repository.ContextOf(tx), repository.Within(tx), userID, email)
+	if errors.Is(err, controller.ErrOthersIn) {
+		return &addon.Refusal{Status: http.StatusConflict, Message: err.Error()}
+	}
+	return err
 }
 
 // accountDeleted deletes a deleted account's organization and memberships,

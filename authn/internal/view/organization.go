@@ -55,4 +55,8 @@ type ErrorResponse struct {
 type Error struct {
 	Message string `json:"message"`
 	Code    int    `json:"code"`
+	// Reason tells a page one refusal from others with its code, and URL is
+	// the page of the web app where something can be done about it.
+	Reason string `json:"reason,omitempty"`
+	URL    string `json:"url,omitempty"`
 }

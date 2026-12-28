@@ -6,9 +6,12 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -28,7 +31,43 @@ func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organizat
 	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanFree, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
-func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
+// fakeMembers answers err to whatever is asked, and keeps what that was.
+type fakeMembers struct {
+	controller.Members
+	err   error
+	asked *[]string
+}
+
+func (f fakeMembers) ask(what ...any) {
+	*f.asked = append(*f.asked, strings.TrimSpace(fmt.Sprintln(what...)))
+}
+
+func (f fakeMembers) Invitations(_ context.Context, by entity.Acting) (entity.Invitations, error) {
+	f.ask("list", by)
+	return entity.Invitations{On: true, People: 1}, f.err
+}
+
+func (f fakeMembers) Invite(_ context.Context, by entity.Acting, email string, role entity.Role) (entity.Invitation, error) {
+	f.ask("invite", by, email, role)
+	return entity.Invitation{ID: 3, Email: email, Role: role}, f.err
+}
+
+func (f fakeMembers) TakeBack(_ context.Context, by entity.Acting, id int64) error {
+	f.ask("take back", by, id)
+	return f.err
+}
+
+func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, role entity.Role) error {
+	f.ask("role", by, userID, role)
+	return f.err
+}
+
+func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) error {
+	f.ask("remove", by, userID)
+	return f.err
+}
+
+func (f fakeMembers) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
 	return []entity.Workplace{{AccountID: personID, Name: "Personal", Role: entity.RoleAdmin}}, f.err
 }
 
@@ -48,20 +87,75 @@ func TestOrganizations(t *testing.T) {
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
-		app := fiber.New()
-		OrganizationRoutes(OrganizationParams{
-			Organizations: fakeOrganizations{err: c.err},
-			PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
-			AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
-			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		})(app)
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, c.path, nil))
-		if err != nil {
-			t.Fatal(err)
+		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
+			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
 		}
-		body, _ := io.ReadAll(res.Body)
-		if res.StatusCode != c.status || string(body) != c.body {
-			t.Errorf("%s: %v: answered %d %s", c.path, c.err, res.StatusCode, body)
+	}
+}
+
+// answered is what the routes answer person 8 on the account 7, and what they
+// asked of the members, when the controllers answer err.
+func answered(t *testing.T, err error, method, path, payload string) (status int, body string, asked []string) {
+	t.Helper()
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{err: err},
+		Members:       fakeMembers{err: err, asked: &asked},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, failed := app.Test(httptest.NewRequest(method, path, strings.NewReader(payload)))
+	if failed != nil {
+		t.Fatal(failed)
+	}
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(out), asked
+}
+
+func TestMembersRoutes(t *testing.T) {
+	const invitations, invitation, member = "/organization/invitations", "/organization/invitations/00000000005", "/organization/members/00000000009"
+	routes := []struct {
+		method, path, payload string
+		status                int
+		body, asked           string
+	}{
+		{http.MethodGet, invitations, "", http.StatusOK, `{"invitePeople":true,"people":1,"seats":0,"invitations":[]}`, "list {8 7}"},
+		{http.MethodPost, invitations, `{"email":"e@example.com","role":"admin"}`, http.StatusCreated, `{"invitation":{"id":"00000000003","email":"e@example.com","role":"admin","createdAt":"0001-01-01T00:00:00Z"}}`, "invite {8 7} e@example.com admin"},
+		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
+		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
+		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
+	}
+	for _, r := range routes {
+		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
+			t.Errorf("%s %s: %d %s, asked %q", r.method, r.path, status, body, asked)
+		}
+		if status, body, _ := answered(t, io.ErrUnexpectedEOF, r.method, r.path, r.payload); status != http.StatusInternalServerError || strings.Contains(body, "EOF") {
+			t.Errorf("%s %s, broken: %d %s", r.method, r.path, status, body)
+		}
+		if r.payload != "" {
+			if status, _, asked := answered(t, nil, r.method, r.path, "{"); status != http.StatusUnprocessableEntity || asked != nil {
+				t.Errorf("%s %s, no JSON: %d, asked %q", r.method, r.path, status, asked)
+			}
+		}
+	}
+	// Each refusal says why, and one for want of seats where there are more.
+	for err, want := range map[error]string{
+		controller.ErrNotAdmin:       `403 {"error":{"message":"only an admin of the organization can do this","code":403,"reason":"notAdmin"}}`,
+		controller.ErrInvitingOff:    `403 {"error":{"message":"inviting people is off on this server","code":403,"reason":"invitingOff"}}`,
+		controller.ErrNoSeat:         `403 {"error":{"message":"every seat of the organization is taken or invited","code":403,"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"}}`,
+		controller.ErrLicenseFull:    `403 {"error":{"message":"every account this server's license allows is taken or invited","code":403,"reason":"licenseUserLimit"}}`,
+		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
+		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
+		controller.ErrAlreadyIn:      `409 {"error":{"message":"this person is in the organization already","code":409,"reason":"alreadyIn"}}`,
+		controller.ErrAlreadyInvited: `409 {"error":{"message":"this address is invited already","code":409,"reason":"alreadyInvited"}}`,
+		controller.ErrFounder:        `409 {"error":{"message":"the account belongs to this person, who stays its admin","code":409,"reason":"founder"}}`,
+		controller.ErrNoMember:       `404 {"error":{"message":"nobody with this id is in the organization","code":404}}`,
+		controller.ErrNoInvitation:   `404 {"error":{"message":"no such invitation","code":404}}`,
+		controller.ErrNoAccount:      `404 {"error":{"message":"not found","code":404}}`,
+	} {
+		if status, body, _ := answered(t, err, http.MethodDelete, member, ""); fmt.Sprint(status, " ", body) != want {
+			t.Errorf("%v: %d %s", err, status, body)
 		}
 	}
 }

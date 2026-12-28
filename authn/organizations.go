@@ -31,6 +31,13 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// CountPeople is how many are in the organization, or invited to it: those a
+// seat is taken by. In a transaction that holds the organization
+// (HoldOrganization) nobody is invited or joins meanwhile.
+func CountPeople(db *gorm.DB, organizationID int64) (int64, error) {
+	return repository.CountPeople(db, organizationID)
+}
+
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.
 func Admins(db *gorm.DB) *gorm.DB { return repository.Admins(db) }

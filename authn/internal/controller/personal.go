@@ -163,6 +163,9 @@ func deletePersonal(ctx context.Context, r repository.Repository, userID int64) 
 	if err := r.DeleteMembersOf(ctx, id); err != nil {
 		return err
 	}
+	if err := r.DeleteInvitationsOf(ctx, id); err != nil {
+		return err
+	}
 	return r.DeleteOrganization(ctx, id)
 }
 

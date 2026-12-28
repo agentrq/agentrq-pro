@@ -36,7 +36,7 @@ func TestItRegisters(t *testing.T) {
 	client := func(name string) map[string]any {
 		return map[string]any{"clientId": "${AGENTRQ_ACCOUNTS_OAUTH2_CLI_" + name + "_CLIENT_ID}", "clientSecret": "${AGENTRQ_ACCOUNTS_OAUTH2_CLI_" + name + "_CLIENT_SECRET}"}
 	}
-	want := map[string]any{"enabled": false, "google": client("GOOGLE"), "github": client("GITHUB"), "oauth2Providers": []any{}}
+	want := map[string]any{"enabled": false, "google": client("GOOGLE"), "github": client("GITHUB"), "oauth2Providers": []any{}, "invitePeople": false}
 	if !reflect.DeepEqual(def, want) {
 		t.Errorf("defaults = %v, want %v", def, want)
 	}
