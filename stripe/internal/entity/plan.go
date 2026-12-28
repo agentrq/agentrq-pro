@@ -111,6 +111,8 @@ func (p Plan) BoughtAt(seat Price) Plan {
 // Plans are what an admin sees of them.
 type Plans struct {
 	Plans []PlanInUse
+	// Lacks is why nobody can subscribe to those on sale; "" where they can.
+	Lacks string
 	// Undecided is how many organizations no admin has decided on, and Reopened
 	// how many of them worked without a plan while the add-on was off.
 	Undecided, Reopened int64

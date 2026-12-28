@@ -70,7 +70,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled}, mapper.PlanCountsToEntity(counts)
+	out, on := entity.Plans{Lacks: c.Terms.Lacks(), Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
 	all, dates := mapper.FreeEndingsToEntity(ends)
 	if len(dates) > 0 {
@@ -92,7 +92,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 		}
 		out.Plans = append(out.Plans, entity.PlanInUse{Plan: p, Organizations: on[p.ID], Missing: missing})
 	}
-	if !slices.ContainsFunc(out.Plans, func(p entity.PlanInUse) bool { return sells(p.Plan) }) {
+	if !c.selling(rows) {
 		out.Waiting, err = c.Repository.CountClosed(ctx, mapper.StatusesToModel(planless...))
 	}
 	return out, err
@@ -193,8 +193,8 @@ func checkName(ctx context.Context, r repository.Repository, p entity.Plan) erro
 
 // checkStops is ErrStops where p would be the first plan on sale, and more
 // organizations stop working with it than the admin who saves it was told.
-func checkStops(ctx context.Context, r repository.Repository, p, was entity.Plan) error {
-	if !sells(p) || sells(was) {
+func (c *controller) checkStops(ctx context.Context, r repository.Repository, p, was entity.Plan) error {
+	if !sells(p) || sells(was) || c.Terms.Lacks() != "" {
 		return nil
 	}
 	rows, err := r.ListPlans(ctx)
@@ -280,7 +280,7 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 	if err := checkName(ctx, c.Repository, p); err != nil {
 		return err
 	}
-	if err := checkStops(ctx, c.Repository, p, was); err != nil {
+	if err := c.checkStops(ctx, c.Repository, p, was); err != nil {
 		return err
 	}
 	if err := c.saveInStripe(ctx, p); err != nil {
@@ -291,7 +291,7 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		if err := checkName(ctx, r, p); err != nil {
 			return err
 		}
-		if err := checkStops(ctx, r, p, was); err != nil {
+		if err := c.checkStops(ctx, r, p, was); err != nil {
 			return err
 		}
 		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))

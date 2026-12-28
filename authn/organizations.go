@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 )
@@ -86,7 +87,8 @@ const OrganizationList = handler.OrganizationList
 const OrganizationDelete = handler.OrganizationDelete
 
 // OrganizationCreate is the name of the route by which somebody without an
-// organization of their own makes it.
+// organization of their own makes it. An add-on that closes accounts leaves it
+// open: theirs can be made from a closed one they are in.
 const OrganizationCreate = handler.OrganizationCreate
 
 // RemovalRoutes are the names of the routes by which people go from an
@@ -101,6 +103,10 @@ func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
+
+// Called is what an organization with that name is called wherever it stands
+// by itself, such as in an email: one still Personal by its owner's name.
+func Called(name, owner string) string { return entity.Called(name, owner) }
 
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {

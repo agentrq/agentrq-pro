@@ -95,11 +95,12 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		if p.ID == out.Next.PlanID {
 			out.NextPlan = p
 		}
-		if p.State == entity.PlanOnSale {
+		// Who has subscribed can change: nothing new is accepted for it.
+		if p.State == entity.PlanOnSale && (c.Terms.Lacks() == "" || runs(out.Status)) {
 			out.Offers = append(out.Offers, p)
 		}
 	}
-	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(out.Offers), out.Status) && !c.stuck(out.Subscription)
+	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
 	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
@@ -181,6 +182,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	unheard := errors.Is(err, service.ErrGone) && s.CanSubscribe()
 	if err != nil && !unheard {
 		return "", err
+	}
+	if c.Terms.Lacks() != "" {
+		return "", entity.ErrNotOffered
 	}
 	p, price, err := c.offer(ctx, o)
 	if err != nil {

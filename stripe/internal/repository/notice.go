@@ -78,6 +78,12 @@ func (r *repository) SaveNotice(ctx context.Context, n model.Notice) error {
 		UpdateColumns(map[string]any{"claimed_until": n.ClaimedUntil, "sent_at": n.SentAt, "skipped_at": n.SkippedAt}).Error
 }
 
+func (r *repository) IsNoticeOver(ctx context.Context, organizationID int64, kind model.NoticeKind, about time.Time) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Notice{}).Where("organization_id = ? AND kind = ? AND about = ? AND (sent_at IS NOT NULL OR skipped_at IS NOT NULL)", organizationID, kind, about.UTC()).Count(&n).Error
+	return n > 0, err
+}
+
 func (r *repository) DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error {
 	return r.conn(ctx).Where("organization_id = ? AND kind = ?", organizationID, kind).Delete(&model.Notice{}).Error
 }

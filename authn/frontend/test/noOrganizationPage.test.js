@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
+import '../../../agentrq/frontend/src/addons'
+import { bundledAddOns, setRegisteredAddOns } from '../../../agentrq/frontend/src/addOnRegistry'
 import NoOrganizationPage from '../components/NoOrganizationPage.vue'
 import { goToAccount } from '../account.js'
 
@@ -371,6 +373,30 @@ describe('their data', () => {
     await press('Delete my account')
     await press('Cancel', dialog())
     expect([dialog(), state.calls.some((c) => c.startsWith('DELETE'))]).toEqual([null, false])
+  })
+
+  it('says beside the button that creates one what the add-ons that are on add', async () => {
+    const bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }])
+    await open({ user: { ...PAT, addons: ['paid'] } })
+    expect(said(one('new-organization-note'))).toBe('It costs a plan.')
+    close()
+    await open()
+    expect(one('new-organization-note')).toBeNull()
+    setRegisteredAddOns(bundle)
+  })
+
+  it('says what the add-ons that are on keep, and nothing where none does', async () => {
+    const bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', keptAtDeletion: 'Receipts are kept.' }])
+    await open({ user: { ...PAT, addons: ['paid'] } })
+    await press('Delete my account')
+    expect(said(one('delete-account-kept'))).toBe('Receipts are kept.')
+    close()
+    await open()
+    await press('Delete my account')
+    expect(one('delete-account-kept')).toBeNull()
+    setRegisteredAddOns(bundle)
   })
 
   it('stays, and says why, when the server refuses', async () => {
