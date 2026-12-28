@@ -106,8 +106,9 @@ them, which a member's task works on.
   read ([Teams' notes](../teams/NOTES.md#people-internalpeople)).
 - **An add-on can let several people work in one account.** Everything a
   project or issue keeps goes by `AccountID`; `PersonID` is only who did it,
-  `by_user_id` in an issue's history (`newContext` names them,
-  `writeIssueActivity` and `AddIssueActivity` read it). A change made through
+  `by_user_id` in an issue's history (`newContext` names them, and
+  `teamtools.NewAction` for an agent of theirs, so make a tool's action with
+  it; `writeIssueActivity` and `AddIssueActivity` read it). A change made through
   a server's own route names no person. A page's "me" is the member row
   marked `you`, never the signed-in id. Linking a doc shares it, so it is
   refused in a team the person is in themself (`teamrepo.notInTeam`).

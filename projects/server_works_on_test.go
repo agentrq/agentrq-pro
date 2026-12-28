@@ -6,9 +6,14 @@ package projects
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -111,8 +116,67 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 			t.Errorf("%s answered %d %s", path, status, raw)
 		}
 	}
+	// So is an agent of theirs, which the history names them for too.
+	tool := agentOf(t, s, carol, alice)
+	if raw := tool("issue", "update", `{"issueId":"`+issue+`","version":2,"title":"Shipped"}`); !strings.Contains(raw, "Shipped") {
+		t.Errorf("the agent's change answered %s", raw)
+	}
+	var last projectmodel.IssueActivity
+	if err := db.Where("issue_id <> 0").Order("created_at DESC, id DESC").First(&last).Error; err != nil || last.ActorUserID != alice || last.ByUserID != carol {
+		t.Errorf("the agent's row = %+v, %v", last, err)
+	}
+	for name, payload := range map[string]string{"issue": `{"issueId":"` + issue + `","docId":"` + b62(7) + `"}`, "project": `{"projectId":"` + project + `","docId":"` + b62(7) + `"}`} {
+		if raw := tool(name, "addLink", payload); !strings.Contains(raw, "you are in this team yourself") {
+			t.Errorf("the agent's %s link answered %s", name, raw)
+		}
+	}
 	var docs int64
 	if err := db.Model(&teammodel.PanoDocShare{}).Count(&docs).Error; err != nil || docs != 0 {
 		t.Errorf("%d shared docs, %v", docs, err)
+	}
+}
+
+// agentOf is the account's tools as an agent calls them that person, working
+// on account, allowed on the consent page.
+func agentOf(t *testing.T, s *servertest.Server, person, account int64) func(tool, action, payload string) string {
+	t.Helper()
+	const verifier = "a-code-verifier-long-enough-for-the-check-0123456789"
+	sum := sha256.Sum256([]byte(verifier))
+	page := "http://localhost/mcp/oauth2/authorize?client_id=someone&redirect_uri=http://localhost:9999/cb&code_challenge_method=S256&code_challenge=" +
+		base64.RawURLEncoding.EncodeToString(sum[:])
+	form := func(to string, v url.Values) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, to, strings.NewReader(v.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return r
+	}
+	asked := worksontest.Send(s, person, account, httptest.NewRequest(http.MethodGet, page, nil))
+	consent := regexp.MustCompile(`name="consent" value="([^"]+)"`).FindStringSubmatch(asked.Body.String())
+	access := regexp.MustCompile(`name="access" value="([^"]+)" checked`).FindStringSubmatch(asked.Body.String())
+	if consent == nil || access == nil {
+		t.Fatalf("the consent page answered %d %s", asked.Code, asked.Body)
+	}
+	allowed := worksontest.Send(s, person, account, form(page, url.Values{"consent": {consent[1]}, "access": {access[1]}, "decision": {"allow"}}))
+	to, err := url.Parse(allowed.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, form("http://localhost/mcp/oauth2/token", url.Values{"grant_type": {"authorization_code"}, "code": {to.Query().Get("code")}, "code_verifier": {verifier}}))
+	var got struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Token == "" {
+		t.Fatalf("no token: %d %s", w.Code, w.Body)
+	}
+	return func(tool, action, payload string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":{"action":"`+action+`","payload":`+payload+`}}}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+got.Token)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Body.String()
 	}
 }
