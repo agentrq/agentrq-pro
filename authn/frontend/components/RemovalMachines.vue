@@ -52,10 +52,10 @@ const waiting = computed(() => [
 ])
 
 const renewedSaid = computed(() => {
-  if (renewed.value.length < choosable.value.length) return 'Machines not ticked get a new login by themselves. If one of them is really switched off right now, tick Ask first.'
+  if (renewed.value.length < choosable.value.length) return 'Machines not ticked get a new login by themselves. If you know one of them is switched off, tick Ask first: somebody may be using its login.'
   return choosable.value.length === 1
-    ? 'This machine gets a new login by itself. If it is really switched off right now, tick Ask first.'
-    : 'These machines get a new login by themselves. If one of them is really switched off right now, tick Ask first.'
+    ? 'This machine gets a new login by itself. If you know it is switched off, tick Ask first: somebody may be using its login.'
+    : 'These machines get a new login by themselves. If you know one of them is switched off, tick Ask first: somebody may be using its login.'
 })
 
 // A few by name, so that the question stays short.
@@ -77,6 +77,6 @@ const waitingSaid = computed(() => {
 // An older agentrqd cannot keep a new login, confirmed or not.
 const outdatedSaid = computed(() => {
   const outdated = props.machines.filter((m) => m.needsUpdate)
-  return outdated.length ? ` ${listed(outdated)} ${outdated.length === 1 ? 'needs' : 'need'} an agentrqd update.` : ''
+  return outdated.length ? ` ${listed(outdated)} ${outdated.length === 1 ? 'needs' : 'need'} an agentrqd update first.` : ''
 })
 </script>

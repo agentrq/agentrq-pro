@@ -504,7 +504,7 @@ describe('removing and leaving', () => {
   it('names the machines that renew themselves, each to be asked about, and those that wait', async () => {
     const state = await open({ machines: MACHINES })
     await click(within(rowOf('Cy'), 'member-remove'))
-    expect(said(dialog())).toContain('These machines get a new login by themselves. If one of them is really switched off right now, tick Ask first.')
+    expect(said(dialog())).toContain('These machines get a new login by themselves. If you know one of them is switched off, tick Ask first: somebody may be using its login.')
     expect(choices().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['Ask first: build-server', false], ['Ask first: fay-laptop', false]])
     expect(said(dialog())).toContain('old-mac gets its own when you confirm it on its page under Machines.')
     await click(dialogButton('Remove'))
@@ -542,7 +542,7 @@ describe('removing and leaving', () => {
   it('speaks of one machine as one', async () => {
     const state = await open({ machines: [machine('m1', 'build-server')] })
     await click(within(rowOf('Cy'), 'member-remove'))
-    expect(said(dialog())).toContain('This machine gets a new login by itself. If it is really switched off right now, tick Ask first.')
+    expect(said(dialog())).toContain('This machine gets a new login by itself. If you know it is switched off, tick Ask first: somebody may be using its login.')
     await click(dialogButton('Remove'))
     expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} ${renews('m1')}`)
     app.unmount()
@@ -628,7 +628,7 @@ describe('removing and leaving', () => {
     await open({ as: BOB, machines: [machine('m1', 'build'), machine('m2', 'ci'), machine('m3', 'old', { willNeedConfirmation: true })] })
     await click(within(rowOf('Cy'), 'member-remove'))
     await click(choices()[0])
-    expect(said(dialog())).toContain('Machines not ticked get a new login by themselves. If one of them is really switched off right now, tick Ask first.')
+    expect(said(dialog())).toContain('Machines not ticked get a new login by themselves. If you know one of them is switched off, tick Ask first: somebody may be using its login.')
     expect(said(dialog())).toContain('old and build get theirs when Fay confirms them on their page under Machines.')
     await click(choices()[1])
     expect(said(dialog())).not.toContain('by themselves')
@@ -650,7 +650,7 @@ describe('removing and leaving', () => {
     const old = (n) => machine(n, n, { willNeedConfirmation: true, needsUpdate: true })
     const state = await open({ machines: [old('old-mac')] })
     await click(within(rowOf('Cy'), 'member-remove'))
-    expect(said(dialog())).toContain('old-mac gets a new login when you confirm it on its page under Machines. old-mac needs an agentrqd update.')
+    expect(said(dialog())).toContain('old-mac gets a new login when you confirm it on its page under Machines. old-mac needs an agentrqd update first.')
     expect(choices()).toEqual([])
     await click(dialogButton('Remove'))
     expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
@@ -660,7 +660,7 @@ describe('removing and leaving', () => {
 
     await open({ machines: [machine('m1', 'ci'), old('a'), old('b')] })
     await click(within(rowOf('Cy'), 'member-remove'))
-    expect(said(dialog())).toContain('a and b need an agentrqd update.')
+    expect(said(dialog())).toContain('a and b need an agentrqd update first.')
   })
 
   it('says it too where the machines cannot be read', async () => {
