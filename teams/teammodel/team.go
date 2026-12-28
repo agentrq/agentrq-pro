@@ -56,7 +56,7 @@ type TeamInvitation struct {
 // InvitationEmails counts the invitations emailed to an address since Since,
 // from all teams. It is no part of a team, or deleting one would start it anew.
 type InvitationEmails struct {
-	// EmailHash is the SHA-256 of the address, which need not be kept.
+	// EmailHash is the SHA-256 of the address, lowercase, which need not be kept.
 	EmailHash string    `gorm:"type:char(64);primaryKey"`
 	Since     time.Time `gorm:"not null"`
 	Sends     int64     `gorm:"not null"`

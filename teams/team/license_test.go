@@ -20,11 +20,11 @@ func (f failing) InvitedEmails(ctx context.Context, now time.Time) ([]string, er
 	return f.Repository.InvitedEmails(ctx, now)
 }
 
-func (f failing) CountInvitationEmail(ctx context.Context, hash string, now time.Time) (int64, error) {
+func (f failing) CountInvitationEmail(ctx context.Context, email string, now time.Time) (int64, error) {
 	if f.method == "CountInvitationEmail" {
 		return 0, errDB
 	}
-	return f.Repository.CountInvitationEmail(ctx, hash, now)
+	return f.Repository.CountInvitationEmail(ctx, email, now)
 }
 
 // invites has alice invite the address, and is the answer without what is its
@@ -47,7 +47,7 @@ func (f *fixture) invites(email string) (teamentity.CreateTeamInvitationResponse
 func (f *fixture) held() string { return strings.Join(must(f.repo.InvitedEmails(f.ctx, f.now)), " ") }
 
 // With the license full an inviter does not learn who has an account: both are
-// invited, by the same answer and email, and the one without holds no account.
+// invited, by the same answer and email, and neither holds an account.
 // The fixture has five accounts: alice, bob, carol, dave and eve.
 func TestAFullLicenseTellsNobodyWhoHasAnAccount(t *testing.T) {
 	m := &mailbox{}
@@ -58,7 +58,7 @@ func TestAFullLicenseTellsNobodyWhoHasAnAccount(t *testing.T) {
 		if with != without || !without.EmailSent || len(m.sent) != 2 {
 			t.Errorf("the answers are %+v and %+v, with %d emails", with, without, len(m.sent))
 		}
-		if held := f.held(); held != "dave@example.com" {
+		if held := f.held(); held != "" { // Dave's would be looked up by the next one
 			t.Errorf("held for %q", held)
 		}
 		f.c.(*controller).repo = failing{f.repo, "InvitedEmails"}

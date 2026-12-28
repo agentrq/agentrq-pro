@@ -25,11 +25,14 @@ var ownThings = []string{
 }
 
 // eraseAddress erases an address that was an account's until until: the
-// invitations to it until then go, and the team log no longer names it. A
-// later one is to whoever has the address now.
+// invitations to it until then go, with the count of its emails, and the team
+// log no longer names it. A later one is to whoever has the address now.
 func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 	email = strings.ToLower(email)
 	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, until).UpdateColumn("target_email", nil).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("email_hash = ? AND since <= ?", hashEmail(email), until).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("email = ? AND created_at <= ?", email, until).Delete(&teammodel.TeamInvitation{}).Error

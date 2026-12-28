@@ -44,8 +44,7 @@ const (
 
 var errGone = teamErr(teamentity.TeamGone, "this invitation is no longer valid: ask for a new one")
 
-// HashToken is how an invitation token is stored: its SHA-256, in hex. The
-// addresses emailed are counted by theirs.
+// HashToken is how an invitation token is stored: its SHA-256, in hex.
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -107,7 +106,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
-	room, err := c.licenseRoom(ctx, email, invitee)
+	room, err := c.licenseRoom(ctx, email)
 	if err != nil {
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
@@ -137,7 +136,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	inviter := c.userName(ctx, ch.UserID)
 	rs := teamentity.CreateTeamInvitationResponse{Invitation: invitationEntity(inv, team.Name, inviter), Link: c.link(token), Version: next}
 	if c.mail != nil {
-		sends, err := c.repo.CountInvitationEmail(ctx, HashToken(email), now)
+		sends, err := c.repo.CountInvitationEmail(ctx, email, now)
 		if err == nil && sends > maxEmails {
 			zlog.Info().Int64("invitation", inv.ID).Msg("an address had its team invitation emails for today: the inviter has only the link")
 			return rs, nil
@@ -455,11 +454,12 @@ func (c *controller) invitee(ctx context.Context, teamID int64, email string) (i
 	return id, nil
 }
 
-// licenseRoom is whether the server's license has an account for the address,
-// whose account is invitee, or 0: not when they are all taken, or held by open
-// invitations. The inviter is not told, as that would tell which addresses have
-// an account; somebody new who finds no room is, as they sign in.
-func (c *controller) licenseRoom(ctx context.Context, email string, invitee int64) (bool, error) {
+// licenseRoom is whether the server's license has an account left for the
+// address: not when they are all taken, or held by open invitations. It does
+// not ask whether the address has one already, which then needs none, and the
+// inviter is not told: either would tell which addresses have an account.
+// Somebody new who finds no room is told as they sign in.
+func (c *controller) licenseRoom(ctx context.Context, email string) (bool, error) {
 	seats, err := c.accounts.Seats(ctx)
 	if err != nil {
 		return false, err
@@ -485,6 +485,5 @@ func (c *controller) licenseRoom(ctx context.Context, email string, invitee int6
 			free--
 		}
 	}
-	// Asked last, or the time it takes would tell.
-	return free > 0 || invitee != 0, nil
+	return free > 0, nil
 }
