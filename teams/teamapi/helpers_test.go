@@ -233,7 +233,14 @@ func withHost(p Params) Params {
 		}
 		return e
 	}
-	p.UserID = userID
+	p.PersonID = userID
+	// The account is the person's own, unless a request names another.
+	p.AccountID = func(c fiber.Ctx) string {
+		if id := c.Get("X-Test-Account"); id != "" {
+			return id
+		}
+		return userID(c)
+	}
 	p.Request = func(c fiber.Ctx) (context.Context, context.CancelFunc) {
 		client := audit.Client{Actor: audit.ActorUser, RequestSource: audit.RequestSourceAPI, UserID: userID(c), IP: c.IP()}
 		return context.WithCancel(audit.ContextWithClient(context.Background(), client))

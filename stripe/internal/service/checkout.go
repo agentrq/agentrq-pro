@@ -39,6 +39,17 @@ func (s *service) CreateCustomer(ctx context.Context, c Customer) (string, error
 	return made.ID, nil
 }
 
+func (s *service) SaveCustomerEmail(ctx context.Context, id, email string) error {
+	if err := s.own(ctx); err != nil {
+		return err
+	}
+	_, err := s.client.V1Customers.Update(ctx, id, &stripe.CustomerUpdateParams{Email: stripe.String(email)})
+	if is(err, stripe.ErrorCodeResourceMissing) {
+		return s.gone(ctx)
+	}
+	return refused(err)
+}
+
 func (s *service) CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage, error) {
 	params := &stripe.CheckoutSessionCreateParams{
 		Mode: stripe.String(stripe.CheckoutSessionModeSubscription), Customer: stripe.String(c.CustomerID),

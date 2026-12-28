@@ -37,10 +37,10 @@
                 <li v-for="m in members" :key="m.userId" data-test="member-row" class="py-2.5 flex items-center gap-3">
                   <OwnerAvatar :owner="m" size="md" />
                   <div class="flex-1 min-w-0">
-                    <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="isMe(m)" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
+                    <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="m.you" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
                     <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate">{{ m.email }}</p>
                   </div>
-                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || stale"
+                  <button v-if="!m.you" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || stale"
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
@@ -48,7 +48,8 @@
 
             <!-- Invitations: the form, then those not yet answered. -->
             <section v-else-if="tab === 'invitations'" class="space-y-5">
-              <form @submit.prevent="invite" data-test="invite-form" class="space-y-2">
+              <p v-if="elsewhere" data-test="invite-elsewhere" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">You are working in someone else’s account, so you can’t invite people to its teams.</p>
+              <form v-else @submit.prevent="invite" data-test="invite-form" class="space-y-2">
                 <label :class="LABEL" for="invite-email">Invite by email</label>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
@@ -68,7 +69,7 @@
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400"><template v-if="inviterName(i, members)">Sent by {{ inviterName(i, members) }} · </template>expires {{ expiresIn(i.expiresAt) }}</p>
                   </div>
                   <div class="flex gap-3 shrink-0">
-                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
+                    <button v-if="!elsewhere" type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
                     <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
                   </div>
                 </li>
@@ -154,7 +155,6 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchUser } from '../../../agentrq/frontend/src/api';
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
 import { rememberTeam, useTeamStore } from '../teamStore';
@@ -200,8 +200,9 @@ const navTabs = computed(() => [
 ]);
 const version = () => store.getTeam(teamId.value)?.version;
 
-const me = ref(null);
 const members = ref([]);
+// Somebody working in another account than their own invites nobody.
+const elsewhere = ref(false);
 const invitations = ref([]);
 const activities = ref(null);
 const moreActivity = ref(false);
@@ -220,8 +221,6 @@ const inviting = ref(false);
 const inviteErr = ref('');
 const inviteLink = ref({ link: '', email: '', emailSent: false });
 const emailRef = ref(null);
-
-const isMe = (m) => String(m.userId) === String(me.value?.id);
 
 const select = (id) => router.replace(teamSettings(teamId.value, id));
 
@@ -245,11 +244,9 @@ async function load() {
   stale.value = true;
   unread.value = false;
   try {
-    const [m, i] = await read(async () => {
-      me.value ??= await fetchUser();
-      return Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
-    });
+    const [m, i] = await read(() => Promise.all([listTeamMembers(id), listTeamInvitations(id)]));
     members.value = m?.members || [];
+    elsewhere.value = !!m?.elsewhere;
     invitations.value = i?.invitations || [];
     store.setVersion(id, i?.version ?? m?.version);
     stale.value = false;
