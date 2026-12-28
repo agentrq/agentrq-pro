@@ -1,0 +1,461 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+/** The people of an organization on the Settings page: who sees and changes what. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+import { forgetUser } from '../../../agentrq/frontend/src/api'
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import addOn from '../index.js'
+import { goToOwnAccount } from '../account.js'
+import { expiresIn } from '../words.js'
+
+vi.mock('../account.js', async (load) => {
+  const real = await load()
+  return { goToOwnAccount: vi.fn(real.goToOwnAccount) }
+})
+
+const [tab] = addOn.accountSettingsTabs
+const settled = async () => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0))
+  await nextTick()
+}
+
+const person = (userId, name, role, joinedAt = '2027-01-03T12:00:00Z') => ({ userId, name, email: `${name.toLowerCase()}@example.com`, picture: '', role, joinedAt })
+const FAY = person('7', 'Fay', 'admin')
+const BOB = person('8', 'Bob', 'admin', '2027-02-10T12:00:00Z')
+const CY = person('9', 'Cy', 'member', '2027-03-20T12:00:00Z')
+
+const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
+
+// The server, as the page reads and changes it. `refuse[method path]` answers
+// that call with [status, error] instead.
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '' } = {}) {
+  const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [] }
+  const organization = () => ({
+    id: '70', name: as === FAY ? 'Personal' : 'Fay', plan: 'unknown', invitePeople: inviting,
+    people: state.people.length + state.invitations.length, seats, members: state.people,
+    ...(seats ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
+  })
+  const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
+  state.fetch = vi.fn(async (url, init) => {
+    const method = init?.method ?? 'GET'
+    const path = url.replace('/api/v1', '')
+    if (path === '/auth/user') return res(200, { id: as.userId, ...(as === FAY ? {} : { accountId: FAY.userId }) })
+    state.calls.push(`${method} ${path}${init?.body ? ` ${init.body}` : ''}`)
+    const refusal = state.refuse[`${method} ${path}`]
+    if (refusal) return res(refusal[0], { error: refusal[1] })
+    if (path === '/organization') return res(200, { organization: organization() })
+    if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
+    if (path === '/organization/invitations' && method === 'GET') return res(200, { invitations: state.invitations })
+    if (path === '/organization/invitations') {
+      const { email, role } = JSON.parse(init.body)
+      const invitation = { id: '31', email, role, expiresAt: soon() }
+      state.invitations.push(invitation)
+      return res(201, { invitation, ...(link ? { link } : {}) })
+    }
+    if (path.endsWith('/send')) return res(200, { invitation: state.invitations[0], ...(link ? { link } : {}) })
+    const [, , kind, id] = path.split('/')
+    if (kind === 'invitations') state.invitations = state.invitations.filter((i) => i.id !== id)
+    else if (method === 'DELETE') state.people = state.people.filter((p) => p.userId !== id)
+    else state.people = state.people.map((p) => (p.userId === id ? { ...p, role: JSON.parse(init.body).role } : p))
+    return res(204)
+  })
+  return state
+}
+
+let app, page
+const toasts = () => useToasts().toasts.value.map((t) => t.message)
+const all = (name) => [...document.body.querySelectorAll(`[data-test="${name}"]`)]
+const one = (name) => all(name)[0]
+const text = (name) => all(name).map((e) => e.textContent.replace(/\s+/g, ' ').trim())
+const rowOf = (name) => all('organization-member').find((row) => row.textContent.includes(name))
+const within = (el, name) => el.querySelector(`[data-test="${name}"]`)
+const click = async (el) => {
+  el.focus()
+  el.click()
+  await settled()
+}
+const choose = async (select, value) => {
+  select.value = value
+  select.dispatchEvent(new Event('change'))
+  await settled()
+}
+const dialog = () => document.body.querySelector('[role="dialog"]')
+const dialogButton = (label) => [...dialog().querySelectorAll('button')].find((b) => b.textContent.trim() === label)
+
+async function open(options) {
+  const state = server(options)
+  vi.stubGlobal('fetch', state.fetch)
+  page = document.createElement('div')
+  document.body.append(page)
+  app = createApp(tab.component)
+  app.component('router-link', { props: ['to'], setup: (props, { slots, attrs }) => () => h('a', { ...attrs, href: props.to }, slots.default?.()) })
+  app.mount(page)
+  await settled()
+  return state
+}
+
+async function invite(email, role = 'member') {
+  const field = one('invite-email')
+  field.value = email
+  field.dispatchEvent(new Event('input'))
+  await choose(one('invite-role'), role)
+  one('invite-form').dispatchEvent(new Event('submit', { cancelable: true }))
+  await settled()
+}
+
+beforeEach(() => {
+  useToasts().toasts.value = []
+})
+afterEach(() => {
+  app?.unmount()
+  page?.remove()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+  forgetUser()
+})
+
+describe('what an admin sees', () => {
+  const invitations = [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }]
+
+  it('lists the people with since when they are in, and the open invitations', async () => {
+    await open({ invitations })
+    expect(text('organization-member')[1]).toContain('Bob')
+    expect(text('member-since')).toEqual(['Since Jan 3, 2027', 'Since Feb 10, 2027', 'Since Mar 20, 2027'])
+    expect(text('invitation')).toEqual(['ada@example.comMember · expires in 5 daysSend againTake back'])
+    expect(one('invite-form')).toBeDefined()
+    expect(one('organization-places')).toBeUndefined()
+  })
+
+  it('offers the founder nothing on their own row, and says why', async () => {
+    await open()
+    expect(within(rowOf('Fay'), 'member-role')).toBeNull()
+    expect(within(rowOf('Fay'), 'member-leave')).toBeNull()
+    expect(within(rowOf('Fay'), 'member-remove')).toBeNull()
+    expect(within(rowOf('Bob'), 'member-role').value).toBe('admin')
+    expect(within(rowOf('Cy'), 'member-remove')).not.toBeNull()
+    expect(text('organization-founder')).toEqual(['This account is yours, so you stay its admin and cannot leave it or be removed.'])
+  })
+
+  it('says whose account it is to an admin who is not the founder, who can leave', async () => {
+    await open({ as: BOB })
+    expect(within(rowOf('Bob'), 'member-leave')).not.toBeNull()
+    expect(within(rowOf('Fay'), 'member-remove')).toBeNull()
+    expect(text('organization-founder')).toEqual(['The account is Fay’s, who stays its admin and cannot leave it or be removed.'])
+  })
+
+  it('counts the places where there is a limit', async () => {
+    await open({ seats: 5, invitations })
+    expect(text('organization-places')).toEqual(['4 of 5 places taken'])
+    expect(one('invite-form')).toBeDefined()
+  })
+
+  it('says why nobody more can be invited when every place is taken, and leads to where there are more', async () => {
+    await open({ seats: 3 })
+    expect(one('invite-form')).toBeUndefined()
+    expect(text('organization-full')).toEqual(['All 3 places are taken or invited.Add places'])
+    expect(one('organization-add-places').getAttribute('href')).toBe('/settings?tab=addon-stripe-billing')
+  })
+})
+
+describe('a place of one', () => {
+  it('is written as one', async () => {
+    await open({ people: [FAY], seats: 1 })
+    expect(text('organization-places')).toEqual(['1 of 1 place taken'])
+    expect(text('organization-full')).toEqual(['The only place is taken.Add places'])
+  })
+})
+
+describe('what a member sees', () => {
+  it('reads the list and can leave, and nothing else', async () => {
+    const state = await open({ as: CY, seats: 9 })
+    expect(state.calls).toEqual(['GET /organization'])
+    expect(one('invite-form')).toBeUndefined()
+    expect(all('member-role')).toHaveLength(0)
+    expect(all('member-remove')).toHaveLength(0)
+    expect(all('member-leave')).toHaveLength(1)
+    expect(text('organization-places')).toEqual(['3 of 9 places taken'])
+    expect(page.querySelectorAll('[data-test="organization-role"]')).toHaveLength(3)
+  })
+
+  it('says whom to ask when no place is free', async () => {
+    await open({ as: CY, seats: 3 })
+    expect(text('organization-full')).toEqual(['All 3 places are taken or invited. To add more, ask an admin: Fay, Bob.'])
+    expect(one('organization-add-places')).toBeUndefined()
+  })
+})
+
+describe('inviting', () => {
+  it('posts the address with the role, and shows them invited', async () => {
+    const state = await open()
+    await invite('ada@example.com', 'admin')
+    expect(state.calls).toContain('POST /organization/invitations {"email":"ada@example.com","role":"admin"}')
+    expect(text('invitation')[0]).toContain('ada@example.comAdmin')
+    expect(one('invite-email').value).toBe('')
+    expect(toasts()).toEqual(['ada@example.com is invited'])
+    expect(one('invite-link')).toBeUndefined()
+  })
+
+  it('shows the link to share where the server sent no email, until it is closed', async () => {
+    await open({ link: 'https://example.com/organization-invitation#abc' })
+    await invite('ada@example.com')
+    expect(one('invite-link').value).toBe('https://example.com/organization-invitation#abc')
+    expect(text('invite-link-text')).toEqual(['No email was sent. Share this link with ada@example.com. It works once, for that address.'])
+    expect(toasts()).toEqual([])
+    await click(one('invite-link-done'))
+    expect(one('invite-link')).toBeUndefined()
+  })
+
+  it('says by the field why an address is refused, and keeps it', async () => {
+    const state = await open()
+    state.refuse['POST /organization/invitations'] = [409, { message: 'this address is invited already', reason: 'alreadyInvited' }]
+    await invite('ada@example.com')
+    expect(text('invite-error')).toEqual(['this address is invited already'])
+    expect(one('invite-email').value).toBe('ada@example.com')
+    delete state.refuse['POST /organization/invitations']
+    await invite('ada@example.com')
+    expect(one('invite-error')).toBeUndefined()
+  })
+
+  it('shows the places taken when the last one went meanwhile', async () => {
+    const state = await open({ seats: 4 })
+    state.refuse['POST /organization/invitations'] = [403, { message: 'every seat of the organization is taken or invited', reason: 'noSeat' }]
+    state.people.push(person('10', 'Di', 'member'))
+    await invite('ada@example.com')
+    expect(text('organization-full')).toEqual(['All 4 places are taken or invited.Add places'])
+  })
+})
+
+describe('open invitations', () => {
+  const invitations = [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }]
+
+  it('sends one again', async () => {
+    const state = await open({ invitations })
+    await click(one('invitation-send'))
+    expect(state.calls).toContain('POST /organization/invitations/30/send')
+    expect(toasts()).toEqual(['Sent again to ada@example.com'])
+  })
+
+  it('shows the new link where no email was sent', async () => {
+    await open({ invitations, link: 'https://example.com/organization-invitation#new' })
+    await click(one('invitation-send'))
+    expect(one('invite-link').value).toBe('https://example.com/organization-invitation#new')
+    expect(text('invite-link-text')[0]).toContain('Share this link with ada@example.com')
+  })
+
+  it('takes one back, which frees its place', async () => {
+    const state = await open({ invitations, seats: 4 })
+    await click(one('invitation-take-back'))
+    expect(state.calls).toContain('DELETE /organization/invitations/30')
+    expect(one('invitation')).toBeUndefined()
+    expect(text('organization-places')).toEqual(['3 of 4 places taken'])
+  })
+
+  it('says why one could not be sent or taken back, and reads them again', async () => {
+    const state = await open({ invitations })
+    state.refuse['POST /organization/invitations/30/send'] = [429, { message: 'sent a moment ago', reason: 'sentRecently' }]
+    await click(one('invitation-send'))
+    expect(text('organization-problem')).toEqual(['sent a moment ago'])
+    state.refuse['DELETE /organization/invitations/30'] = [404, { message: 'no such invitation' }]
+    state.invitations = []
+    await click(one('invitation-take-back'))
+    expect(text('organization-problem')).toEqual(['no such invitation'])
+    expect(one('invitation')).toBeUndefined()
+  })
+
+  it('says when they could not be read, with the people still shown', async () => {
+    const state = server()
+    state.refuse['GET /organization/invitations'] = [500, { message: 'internal server error' }]
+    vi.stubGlobal('fetch', state.fetch)
+    page = document.createElement('div')
+    document.body.append(page)
+    app = createApp(tab.component)
+    app.mount(page)
+    await settled()
+    expect(text('organization-problem')).toEqual(['The open invitations could not be loaded.'])
+    expect(all('organization-member')).toHaveLength(3)
+  })
+})
+
+describe('roles', () => {
+  it('changes another one at once', async () => {
+    const state = await open()
+    await choose(within(rowOf('Cy'), 'member-role'), 'admin')
+    expect(state.calls).toContain('PUT /organization/members/9 {"role":"admin"}')
+    expect(within(rowOf('Cy'), 'member-role').value).toBe('admin')
+  })
+
+  it('puts the old one back when the change is refused', async () => {
+    const state = await open()
+    state.refuse['PUT /organization/members/9'] = [403, { message: 'only an admin of the organization can do this', reason: 'notAdmin' }]
+    await choose(within(rowOf('Cy'), 'member-role'), 'admin')
+    expect(within(rowOf('Cy'), 'member-role').value).toBe('member')
+    expect(text('organization-problem')).toEqual(['only an admin of the organization can do this'])
+  })
+
+  it('asks before making oneself a member, who then manages nobody', async () => {
+    const state = await open({ as: BOB })
+    const own = within(rowOf('Bob'), 'member-role')
+    own.focus()
+    await choose(own, 'member')
+    expect(dialog().textContent).toContain('You will no longer invite, remove or change anybody.')
+    await click(dialogButton('Cancel'))
+    expect(own.value).toBe('admin')
+    expect(state.calls.some((c) => c.startsWith('PUT'))).toBe(false)
+
+    await choose(own, 'member')
+    await click(dialogButton('Become a member'))
+    expect(state.calls).toContain('PUT /organization/members/8 {"role":"member"}')
+    expect(one('invite-form')).toBeUndefined()
+  })
+})
+
+describe('removing and leaving', () => {
+  it('asks first, says what happens, and gives the keyboard back', async () => {
+    const state = await open()
+    const remove = within(rowOf('Cy'), 'member-remove')
+    expect(remove.getAttribute('aria-label')).toBe('Remove Cy')
+    await click(remove)
+    expect(dialog().textContent).toContain('Remove Cy?')
+    expect(dialog().textContent).toContain('Their access ends at once. What they made here stays, and public links they created keep working.')
+    expect(document.activeElement).toBe(dialogButton('Cancel'))
+    await click(dialogButton('Cancel'))
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(remove)
+    expect(state.calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+
+    await click(remove)
+    await click(dialogButton('Remove'))
+    expect(state.calls).toContain('DELETE /organization/members/9')
+    expect(rowOf('Cy')).toBeUndefined()
+    // The button went with its row: the keyboard goes on from the list.
+    expect(document.activeElement).toBe(one('organization-people'))
+  })
+
+  it('leaves for one’s own account', async () => {
+    const assign = vi.fn()
+    goToOwnAccount.mockImplementationOnce(async () => assign('/'))
+    const state = await open({ as: CY })
+    await click(one('member-leave'))
+    expect(dialog().textContent).toContain('Leave this organization?')
+    expect(dialog().textContent).toContain('Your access ends at once. What you made here stays, and public links you created keep working.')
+    await click(dialogButton('Leave'))
+    expect(state.calls).toContain('DELETE /organization/members/9')
+    expect(assign).toHaveBeenCalled()
+  })
+
+  it('stays, and says why, when leaving is refused', async () => {
+    const state = await open({ as: CY })
+    state.refuse['DELETE /organization/members/9'] = [500, { message: 'internal server error' }]
+    await click(one('member-leave'))
+    await click(dialogButton('Leave'))
+    expect(goToOwnAccount).not.toHaveBeenCalled()
+    expect(text('organization-problem')).toEqual(['internal server error'])
+  })
+
+  it('closes on Escape without doing anything', async () => {
+    const state = await open()
+    await click(within(rowOf('Cy'), 'member-remove'))
+    dialog().querySelector('[data-test="modal-close"]').click()
+    await settled()
+    expect(dialog()).toBeNull()
+    expect(state.calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+  })
+})
+
+describe('a change that could not be read back', () => {
+  it('keeps what is shown and says so', async () => {
+    const state = await open()
+    state.refuse['GET /organization'] = [500, { message: 'internal server error' }]
+    await choose(within(rowOf('Cy'), 'member-role'), 'admin')
+    expect(all('organization-member')).toHaveLength(3)
+    expect(text('organization-problem')).toEqual(['The page could not be refreshed. Reload it to see the latest.'])
+  })
+})
+
+describe('with inviting off', () => {
+  it('shows nothing of it while the person is alone', async () => {
+    const state = await open({ people: [FAY], inviting: false })
+    expect(state.calls).toEqual(['GET /organization'])
+    expect(page.querySelectorAll('button, a, select, input:not([readonly])')).toHaveLength(0)
+    expect(page.textContent).not.toMatch(/invite|since|place/i)
+  })
+
+  it('still removes who is in, invites nobody and counts nothing', async () => {
+    const state = await open({ inviting: false, seats: 3, invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
+    expect(one('invite-form')).toBeUndefined()
+    expect(one('organization-places')).toBeUndefined()
+    expect(one('organization-full')).toBeUndefined()
+    expect(one('invitation-send')).toBeUndefined()
+    await click(one('invitation-take-back'))
+    expect(state.calls).toContain('DELETE /organization/invitations/30')
+    await click(within(rowOf('Cy'), 'member-remove'))
+    await click(dialogButton('Remove'))
+    expect(state.calls).toContain('DELETE /organization/members/9')
+  })
+})
+
+describe('the accounts for the profile menu', () => {
+  it('lists each with the person’s part in it', async () => {
+    const state = server({ as: CY })
+    vi.stubGlobal('fetch', state.fetch)
+    expect(await addOn.accounts()).toEqual([
+      { id: '9', name: 'Personal', note: 'Admin' },
+      { id: '7', name: 'Fay', note: 'Member' },
+    ])
+  })
+
+  it('fails when they cannot be read, so that the menu says so', async () => {
+    const state = server()
+    state.refuse['GET /organizations'] = [500, { message: 'internal server error' }]
+    vi.stubGlobal('fetch', state.fetch)
+    await expect(addOn.accounts()).rejects.toThrow('internal server error')
+  })
+})
+
+describe('going back to one’s own account', () => {
+  const location = () => ({ assign: vi.fn() })
+
+  it('uses the app’s switch', async () => {
+    const at = location()
+    const switchAccount = vi.fn(async () => {})
+    await goToOwnAccount({ switchers: { x: async () => ({ switchAccount }) }, location: at })
+    expect(switchAccount).toHaveBeenCalledWith('')
+    expect(at.assign).not.toHaveBeenCalled()
+  })
+
+  it('goes by what this page has, when told nothing', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    await goToOwnAccount()
+    // The AgentRQ these pages are built with here has no switch to use.
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
+  it('loads the app at the path it is served under', async () => {
+    window.__AGENTRQ_BASE_PATH__ = '/rq/'
+    const at = location()
+    await goToOwnAccount({ switchers: {}, location: at })
+    delete window.__AGENTRQ_BASE_PATH__
+    expect(at.assign).toHaveBeenCalledWith('/rq/')
+  })
+
+  it('loads the app again where the switch fails or there is none', async () => {
+    for (const switchers of [{ x: async () => ({ switchAccount: async () => { throw new Error('away') } }) }, {}]) {
+      const at = location()
+      await goToOwnAccount({ switchers, location: at })
+      expect(at.assign).toHaveBeenCalledWith('/')
+    }
+  })
+})
+
+describe('how long an invitation counts', () => {
+  it('is said in days, or within a day', () => {
+    const now = Date.parse('2027-01-01T00:00:00Z')
+    expect(expiresIn('2027-01-08T00:00:00Z', now)).toBe('expires in 7 days')
+    expect(expiresIn('2027-01-01T20:00:00Z', now)).toBe('expires within a day')
+  })
+})

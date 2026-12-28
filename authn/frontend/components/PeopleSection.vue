@@ -1,0 +1,226 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+-->
+
+<!-- The people of an organization, and who is invited to it. Its admins invite,
+     change roles and remove; a member reads the list and can leave. While
+     nobody can be invited and nobody else is in, it is a list to read. -->
+<template>
+  <section ref="section" data-test="organization-people" tabindex="-1" class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3 outline-none" aria-labelledby="organization-people">
+    <div class="flex items-baseline justify-between gap-3">
+      <h2 id="organization-people" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">People</h2>
+      <p v-if="counted" data-test="organization-places" :class="HELP">{{ organization.people }} of {{ organization.seats }} {{ organization.seats === 1 ? 'place' : 'places' }} taken</p>
+    </div>
+
+    <template v-if="admin && organization.invitePeople">
+      <div v-if="full" data-test="organization-full" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }}</p>
+        <router-link :to="organization.plansUrl" data-test="organization-add-places" :class="SECONDARY_BUTTON">Add places</router-link>
+      </div>
+      <form v-else data-test="invite-form" class="space-y-2" @submit.prevent="invite">
+        <label :class="LABEL" for="invite-email">Invite by email</label>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com"
+                 :aria-describedby="refused ? 'invite-error' : undefined" :class="['min-w-0 flex-1', fieldClass(!!refused, { size: 'compact' })]" />
+          <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
+            <option value="member">Member</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button type="submit" :disabled="busy" :class="PRIMARY_BUTTON">Invite</button>
+        </div>
+        <p v-if="refused" id="invite-error" data-test="invite-error" role="alert" :class="ERROR">{{ refused }}</p>
+      </form>
+    </template>
+    <p v-else-if="full" data-test="organization-full" class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }} To add more, ask an admin: {{ admins }}.</p>
+
+    <div v-if="link" class="space-y-2">
+      <p data-test="invite-link-text" class="text-xs text-gray-700 dark:text-zinc-300">No email was sent. Share this link with <span class="font-semibold break-all">{{ link.email }}</span>. It works once, for that address.</p>
+      <div class="flex gap-2">
+        <CopyField class="min-w-0 flex-1" :value="link.url" label="Invitation link" copy-label="Copy link" input-test="invite-link" button-test="invite-copy" />
+        <button type="button" data-test="invite-link-done" :class="SECONDARY_BUTTON" @click="link = null">Done</button>
+      </div>
+    </div>
+
+    <p v-if="problem || unread" data-test="organization-problem" role="alert" :class="ERROR">{{ problem || 'The open invitations could not be loaded.' }}</p>
+
+    <!-- A team's members list, row for row. -->
+    <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
+      <li v-for="m in organization.members" :key="m.userId" data-test="organization-member" class="group py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1">
+        <div class="flex-1 min-w-0 flex items-center gap-3">
+          <OwnerAvatar :owner="m" size="md" />
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="personName(m)">{{ personName(m) }}<span v-if="m.userId === me" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
+            <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate" :title="m.email">{{ m.email }}</p>
+          </div>
+        </div>
+        <div :class="manage ? 'w-full sm:w-auto pl-9 sm:pl-0 flex items-center gap-3' : 'contents'">
+          <span v-if="manage" data-test="member-since" class="flex-1 sm:flex-none sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</span>
+          <select v-if="admin && m.userId !== account" data-test="member-role" :value="m.role" :disabled="busy" :aria-label="`Role of ${personName(m)}`"
+                  :class="[fieldClass(false, { size: 'compact' }), '!w-28 shrink-0']" @change="pick(m, $event.target)">
+            <option value="member">Member</option>
+            <option value="admin">Admin</option>
+          </select>
+          <span v-else data-test="organization-role" :class="['shrink-0 text-[11px] font-medium text-gray-500 dark:text-zinc-400', manage ? 'w-28 px-3' : 'w-16 text-right']">{{ named(m.role) }}</span>
+          <div v-if="manage" class="w-14 shrink-0 flex justify-end">
+            <button v-if="m.userId === me && m.userId !== account" type="button" data-test="member-leave" :disabled="busy" :class="ROW_ACTION" @click="ask('leave', m)">Leave</button>
+            <button v-else-if="admin && m.userId !== account" type="button" data-test="member-remove" :disabled="busy" :aria-label="`Remove ${personName(m)}`"
+                    :class="[ROW_ACTION, DANGER_TEXT, QUIET]" @click="ask('remove', m)">Remove</button>
+          </div>
+        </div>
+      </li>
+    </ul>
+    <p v-if="founder && organization.members.length > 1 && me" data-test="organization-founder" :class="HELP">{{ founderStays }}</p>
+
+    <div v-if="invitations.length" class="pt-3 space-y-1">
+      <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Invited</h3>
+      <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
+        <li v-for="i in invitations" :key="i.id" data-test="invitation" class="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="i.email">{{ i.email }}</p>
+            <p class="text-[11px] text-gray-500 dark:text-zinc-400">{{ named(i.role) }} · {{ expiresIn(i.expiresAt) }}</p>
+          </div>
+          <div class="flex gap-4 shrink-0">
+            <button v-if="organization.invitePeople" type="button" data-test="invitation-send" :disabled="busy" :aria-label="`Send the invitation to ${i.email} again`" :class="ROW_ACTION" @click="sendAgain(i)">Send again</button>
+            <button type="button" data-test="invitation-take-back" :disabled="busy" :aria-label="`Take back the invitation to ${i.email}`" :class="[ROW_ACTION, DANGER_TEXT]" @click="takeBack(i)">Take back</button>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <Teleport to="body">
+      <DeleteModal ref="modal" :show="!!asking" :title="question.title" :message="question.message" :confirm-label="question.confirm" @close="close" @confirm="confirmed" />
+    </Teleport>
+  </section>
+</template>
+
+<script setup>
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue'
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
+import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
+import { goToOwnAccount } from '../account'
+import { inviteMember, removeMember, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import { dayOf, expiresIn, named, personName } from '../words'
+
+const props = defineProps({
+  organization: { type: Object, required: true },
+  invitations: { type: Array, default: () => [] },
+  // Whether there may be invitations that could not be read.
+  unread: { type: Boolean, default: false },
+  // The person, and the account the organization is worked on as.
+  me: { type: String, default: '' },
+  account: { type: String, default: '' },
+  // Reads the organization and its invitations again, without a spinner.
+  refresh: { type: Function, required: true },
+})
+
+const ROW_ACTION = 'text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40 pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25'
+const DANGER_TEXT = '!text-red-600 dark:!text-red-400'
+// Out of the way until the row is pointed at or has the focus; a finger can't point.
+const QUIET = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'
+
+const manage = computed(() => props.organization.invitePeople || props.organization.members.length > 1)
+const myRole = computed(() => props.organization.members.find((m) => m.userId === props.me)?.role)
+const admin = computed(() => manage.value && myRole.value === 'admin')
+const founder = computed(() => manage.value && props.organization.members.find((m) => m.userId === props.account))
+const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0)
+const full = computed(() => counted.value && props.organization.people >= props.organization.seats)
+const allTaken = computed(() => (props.organization.seats === 1 ? 'The only place is taken.' : `All ${props.organization.seats} places are taken or invited.`))
+const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
+const founderStays = computed(() => (props.account === props.me
+  ? 'This account is yours, so you stay its admin and cannot leave it or be removed.'
+  : `The account is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
+
+const busy = ref(false)
+const problem = ref('')
+// The link of an invitation no email carried, with whose it is.
+const link = ref(null)
+const { notifySuccess } = useToasts()
+
+// One change at a time, then the page reads what there is now, also after a
+// refusal: somebody else may have changed it.
+async function change(call, failed = (err) => { problem.value = err.message }) {
+  busy.value = true
+  problem.value = ''
+  let done = true
+  try {
+    await call()
+  } catch (err) {
+    done = false
+    failed(err)
+  }
+  await props.refresh().catch(() => { problem.value = 'The page could not be refreshed. Reload it to see the latest.' })
+  busy.value = false
+  return done
+}
+
+const email = ref('')
+const role = ref('member')
+const refused = ref('')
+
+function sent(to, answer, said) {
+  link.value = answer.link ? { email: to, url: answer.link } : null
+  if (!answer.link) notifySuccess(said)
+}
+
+async function invite() {
+  refused.value = ''
+  const to = email.value.trim()
+  const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), (err) => { refused.value = err.message })
+  if (done) email.value = ''
+}
+
+const sendAgain = (i) => change(async () => sent(i.email, await sendInvitationAgain(i.id), `Sent again to ${i.email}`))
+const takeBack = (i) => change(() => takeBackInvitation(i.id))
+
+// What is asked before it is done: `{ kind, member }`.
+const asking = ref(null)
+const modal = useTemplateRef('modal')
+const section = useTemplateRef('section')
+let opener = null
+
+const QUESTIONS = {
+  remove: (m) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: 'Their access ends at once. What they made here stays, and public links they created keep working.' }),
+  leave: () => ({ title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
+  demote: () => ({ title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
+}
+const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member) : { title: '', confirm: '', message: '' }))
+
+async function ask(kind, member, from = document.activeElement) {
+  opener = from
+  asking.value = { kind, member }
+  await nextTick()
+  modal.value.focus()
+}
+
+// The keyboard goes back to what asked, or to the list when that is gone.
+async function close() {
+  asking.value = null
+  await nextTick()
+  if (opener?.isConnected) opener.focus()
+  else section.value.focus()
+}
+
+async function confirmed() {
+  const { kind, member } = asking.value
+  asking.value = null
+  if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
+  else if (await change(() => removeMember(member.userId)) && kind === 'leave') return goToOwnAccount()
+  await close()
+}
+
+// A role counts as soon as it is picked; one's own, to a smaller one, is asked about.
+async function pick(member, select) {
+  const to = select.value
+  if (member.userId === props.me && to === 'member') {
+    select.value = member.role
+    await ask('demote', member, select)
+    return
+  }
+  if (!await change(() => setMemberRole(member.userId, to))) select.value = member.role
+}
+</script>

@@ -79,7 +79,10 @@ describe('the Organization tab', () => {
     const bea = { userId: '00000000008', name: 'Bea', email: 'bea@example.com', picture: '', role: 'member' }
     reply = answer({ ...personal, members: [bea, ...personal.members] })
     await open()
-    expect(text('organization-member')).toEqual(['BBeabea@example.comMember', 'AAda(you)ada@example.comAdmin'])
+    // Ada's own is the account: a role she cannot change. Bea's she can.
+    expect(text('organization-role')).toEqual(['Admin'])
+    expect(page.querySelector('[data-test="member-role"]').getAttribute('aria-label')).toBe('Role of Bea')
+    expect(page.textContent).toContain('(you)')
     expect(one('organization-member').parentElement.classList).toContain('divide-y')
     app.unmount()
     page.remove()
