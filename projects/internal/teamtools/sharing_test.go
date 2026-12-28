@@ -24,7 +24,7 @@ func TestSharing(t *testing.T) {
 		"alone":                {addon.ToolCall{UserID: 1, OwnAccount: asks(nil)}, 0, nil},
 		"nothing to ask":       {addon.ToolCall{UserID: 1}, 0, nil},
 		"others work in it":    {addon.ToolCall{UserID: 1, OwnAccount: asks(why)}, 0, why},
-		"a member's own agent": {addon.ToolCall{UserID: 1, MemberID: 2, OwnAccount: asks(why)}, 2, nil},
+		"a member's own agent": {addon.ToolCall{UserID: 1, MemberID: 2, OwnAccount: asks(why)}, 2, why},
 	} {
 		ctx := Sharing(context.Background(), c.call)
 		if got := byperson.Of(ctx); got != c.person {

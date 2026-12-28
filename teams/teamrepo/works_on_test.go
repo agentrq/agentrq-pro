@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func TestNothingNewIsSharedByAChangeThatMayNot(t *testing.T) {
 
 		made, err := SharePanoDoc(db.WithContext(ctx), share, act())
 		var refused *addon.Refusal
-		if made && err == nil || !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity || refused.Message != "not by an agent" {
+		if made && err == nil || !errors.As(err, &refused) || refused.Status != http.StatusUnprocessableEntity || refused.Message != "linking a doc shares it: not by an agent" {
 			t.Errorf("a new share: %v, %v", made, err)
 		}
 		// The caller's transaction undoes the row; here it is made again.
@@ -74,6 +75,14 @@ func TestNothingNewIsSharedByAChangeThatMayNot(t *testing.T) {
 		}
 		if made, err := SharePanoDoc(db.WithContext(ctx), share, act()); made || err != nil {
 			t.Errorf("a doc already shared: %v, %v", made, err)
+		}
+
+		// Somebody in the team hears that first.
+		db.Where("doc_id = ?", 7).Delete(&teammodel.PanoDocShare{})
+		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 1, UserID: 11})
+		_, err = SharePanoDoc(db.WithContext(byperson.With(ctx, 11, 10)), share, act())
+		if !errors.As(err, &refused) || !strings.HasPrefix(refused.Message, "you are in this team yourself") {
+			t.Errorf("a person in the team: %v", err)
 		}
 	})
 }

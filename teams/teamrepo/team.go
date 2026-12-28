@@ -228,21 +228,21 @@ func TeamActivityDetails(v map[string]string) string {
 // or a skill given, from another account with a team its maker is in themself: they would read it still
 // after they stopped working there. A status of 422, not 403, which a page
 // takes for having lost the team.
-// An agent of an account several people work in shares nothing new with any
-// team: who gave it its task is not known, and may be in this one.
+// A change that may share nothing new, an agent's in an account several people
+// work in, is refused with any team.
 func notInTeam(tx *gorm.DB, teamID int64) error {
+	if person := byperson.Of(tx.Statement.Context); person != 0 {
+		var n int64
+		if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id = ?", teamID, person).Count(&n).Error; err != nil {
+			return err
+		} else if n != 0 {
+			return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "you are in this team yourself, so only somebody working in their own account can share with it"}
+		}
+	}
 	if why := byperson.NoNewShares(tx.Statement.Context); why != nil {
-		return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: why.Error()}
+		return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "linking a doc shares it: " + why.Error()}
 	}
-	person := byperson.Of(tx.Statement.Context)
-	if person == 0 {
-		return nil
-	}
-	var n int64
-	if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id = ?", teamID, person).Count(&n).Error; err != nil || n == 0 {
-		return err
-	}
-	return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "you are in this team yourself, so only somebody working in their own account can share with it"}
+	return nil
 }
 
 // record writes the activity of a change, in the change's transaction.

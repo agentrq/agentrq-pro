@@ -100,8 +100,13 @@ func TestServer_AnAgentOfASharedAccountSharesNoNewDoc(t *testing.T) {
 	if raw := link(`"url":"https://example.com/spec"`); strings.Contains(raw, `"isError":true`) {
 		t.Errorf("shared, an address: %s", raw)
 	}
-	if raw := tool("issue", "create", `{"projectId":"`+project+`","title":"Ship"}`); strings.Contains(raw, `"isError":true`) {
-		t.Errorf("shared, an issue: %s", raw)
+	created := tool("issue", "create", `{"projectId":"`+project+`","title":"Ship"}`)
+	if strings.Contains(created, `"isError":true`) {
+		t.Errorf("shared, an issue: %s", created)
+	}
+	issue := regexp.MustCompile(`ENG-[0-9]+`).FindString(created)
+	if raw := tool("issue", "addLink", `{"issueId":"`+issue+`","docId":"`+b62(8)+`"}`); !strings.Contains(raw, "linking a doc shares it: several people work in this account") || shared() != 1 {
+		t.Errorf("shared, a doc on %q: %s, %d shared", issue, raw, shared())
 	}
 
 	delete(members, carol)
