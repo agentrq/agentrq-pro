@@ -338,24 +338,10 @@ is replaced by a random one, and `setup.sh` says so.
 
 ### The encryption key
 
-**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name.** What the server has stored
-can be read with its value only, and with another one the server does not
-start: never edit it by hand.
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, in `secrets.env` and, for the server, in
+`pro.env`. What the server has stored can be read with this key only, and with
+another one the server does not start: **never edit it by hand**.
 [`agentrq-rp-pro rekey`](#change-the-encryption-key) changes it.
-
-Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
-`secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
-(`pro.env`, and the task in the AWS templates). **Leave both lines.** The
-server's log says at each start that the old name can be removed; here it
-cannot yet, as you may go back to a version that knows no other:
-
-- agentrq-pro v0.4.4 and older read the old name alone, and cannot read the
-  stored settings without it.
-- A kit from before this change knows the old name alone. Its `setup.sh`,
-  here or on a standby, makes a **new** key when it does not find it.
-
-A server set up by an earlier kit gets the new name when this kit's `setup.sh`
-runs again; the key stays the same. `--import-secrets` takes either name.
 
 `setup.sh` makes a key only for a new server. It stops, and changes nothing,
 when:

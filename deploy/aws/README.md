@@ -239,8 +239,8 @@ Keep the state in an encrypted backend all the same.
    then on, change them on `/admin/config`. Changing the JWT secret in
    Secrets Manager does nothing. A new root access token there counts from the
    service's next task. **Never edit the encryption key**, the secret behind
-   `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`WorkspaceTokenKeySecret`, or
-   `workspace-token-key`), on its own: it encrypts those settings, and without
+   `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`EncryptionKeySecret`, or
+   `encryption-key`), on its own: it encrypts those settings, and without
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
@@ -335,13 +335,6 @@ own](#put-a-restored-database-into-the-deployments-own)), then deploy the earlie
 you go back across [Sign-in](#the-sign-in-setting), set `SignInEnabled=false`
 (`sign_in_enabled = false`) in the first of these too: left `true`, it moves
 the accounts again.
-
-The task gets the encryption key under two names, from the one secret:
-`AGENTRQ_SECRETS_ENCRYPTION_KEY`, its current name, and
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, its old one, for images before agentrq-pro
-v0.4.5, which you may go back to. A newer server's log says the old one can be
-removed; leave it in the template. A stack or module updated from an earlier
-template keeps its secret and its value: only the task definition changes.
 
 **Turn [Sign-in](../../authn/README.md#before-the-upgrade) on after an update,
 never with it.** Its first start moves the accounts to where an older release
@@ -856,14 +849,14 @@ for CloudFormation:
 
 ```sh
 key=$(aws cloudformation describe-stack-resource --stack-name agentrq \
-  --logical-resource-id WorkspaceTokenKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
+  --logical-resource-id EncryptionKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
 ```
 
 For Terraform (`agentrq` there is the module's `name`):
 
 ```sh
 key=$(aws secretsmanager list-secrets --output text \
-  --query "SecretList[?starts_with(Name, 'agentrq/workspace-token-key-')].ARN")
+  --query "SecretList[?starts_with(Name, 'agentrq/') && ends_with(Description, 's encryption key.')].ARN")
 ```
 
 Then, for both. A key is waiting only when the secret's newest version is the
