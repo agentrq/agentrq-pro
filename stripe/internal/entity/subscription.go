@@ -125,6 +125,7 @@ type Unfinished struct {
 type Payer struct {
 	Countries []string
 	Paid      int64
+	Taxed     bool
 	PaidAt    time.Time
 }
 
@@ -253,6 +254,8 @@ const (
 	ErrSame err = "This is what you have."
 	// ErrAmount is an order or a change that costs something else than what was shown.
 	ErrAmount err = "The plan or its price changed meanwhile. Nothing was charged; look at it again."
+	// ErrOldPage is an order from a page of an earlier release.
+	ErrOldPage err = "This page is from before an update. Load it again. Nothing was charged."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

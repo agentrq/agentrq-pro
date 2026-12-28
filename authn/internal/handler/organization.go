@@ -49,6 +49,8 @@ const (
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
 	memberDelete     = "organization_member:delete"
+	// The server's: the question before a removal lists the machines.
+	machineList = "machine:list"
 
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
@@ -65,8 +67,11 @@ func AnswerRoutes() []string {
 }
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
-// be removed, and to see and take back who is invited.
-func RemovalRoutes() []string { return []string{memberDelete, invitationList, invitationDelete} }
+// be removed, to see and take back who is invited, and to choose which
+// machines ask first.
+func RemovalRoutes() []string {
+	return []string{memberDelete, invitationList, invitationDelete, machineList}
+}
 
 // noOrganizationPage is the web app's page for somebody in no organization.
 const noOrganizationPage = "/no-organization"

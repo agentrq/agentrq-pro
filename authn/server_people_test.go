@@ -328,7 +328,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 
 			// The names another add-on keeps open are those of routes there are.
 			for _, name := range RemovalRoutes() {
-				if !strings.HasPrefix(name, "organization_") {
+				if !strings.HasPrefix(name, "organization_") && name != "machine:list" {
 					t.Errorf("a route %q", name)
 				}
 			}

@@ -57,9 +57,9 @@ func (f *fake) TakeBack(_ context.Context, who entity.Buyer, shown entity.Waitin
 	return f.err
 }
 
-func (f *fake) NextPayment(_ context.Context, who entity.Buyer) (entity.Amount, error) {
+func (f *fake) NextPayment(_ context.Context, who entity.Buyer) (entity.Payment, error) {
 	f.body = fmt.Sprintf("payment of %d of %d", who.UserID, who.AccountID)
-	return entity.Amount{Cents: 2500, Taxed: true}, f.err
+	return entity.Payment{Amount: entity.Amount{Cents: 2500, Taxed: true}}, f.err
 }
 
 func TestBilling(t *testing.T) {
@@ -75,7 +75,7 @@ func TestBilling(t *testing.T) {
 		{"POST", "/billing/checkout", order, nil, 200, "checkout of 2 for 7 of 8, ada@example.com", `{"url":"https://checkout.example/1"}`},
 		{"POST", "/billing/checkout", "{", nil, 400, "", "not valid JSON"},
 		{"POST", "/billing/portal", "", nil, 200, "portal for 7 of 8", `{"url":"https://billing.example/1"}`},
-		{"GET", "/billing", "", entity.NotAdminError{Admins: []string{"Ada"}}, 403, "read for 7 of 8", "change its plan. Ask Ada."},
+		{"GET", "/billing", "", entity.NotAdminError{}, 403, "read for 7 of 8", "change its plan. Ask an admin of your organization."},
 		{"POST", "/billing/checkout", order, entity.ErrHasPlan, 409, "checkout of 2 for 7 of 8, ada@example.com", "already has a subscription"},
 		{"POST", "/billing/checkout", order, entity.ErrUndecided, 409, "checkout of 2 for 7 of 8, ada@example.com", "needs no plan"},
 		{"POST", "/billing/checkout", order, entity.ErrNotOffered, 409, "checkout of 2 for 7 of 8, ada@example.com", "not on sale"},

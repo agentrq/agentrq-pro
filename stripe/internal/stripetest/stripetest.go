@@ -91,18 +91,20 @@ type (
 		// Total is before Credit, At when it was made and PaidAt when it was paid,
 		// 0 for not yet. Void is that nobody has to pay it, and Change that it
 		// is for a change and not for the period. Country is the address then; ""
-		// for the one now.
-		Total, Credit, At, PaidAt int64
-		Country                   string
-		Void, Change              bool
+		// for the one now. Tax is that much of Total.
+		Total, Credit, At, PaidAt, Tax int64
+		Country                        string
+		Void, Change                   bool
 	}
 
-	// Customer is one that was made, and Checkout a page to subscribe on.
+	// Customer is one that was made, and Checkout a page to subscribe on. Payment is
+	// what Stripe says of it, "" for "paid", as it says of a trial too.
 	Customer struct{ ID, Email, Organization string }
 	Checkout struct {
 		ID, Customer, Status, Price, Done, Back, Only string
 		Seats, TrialDays, Expires, Made               int64
 		Managed                                       bool
+		Payment                                       string
 	}
 
 	// Product and Price are what it was asked to make.
@@ -137,6 +139,7 @@ type (
 
 		customers []Customer
 		checkouts []Checkout
+		canceled  []string
 		portals   []url.Values
 		// previews are what was asked for the price of, declined is whether
 		// the next payment does not go through, and tax what every invoice has
@@ -222,6 +225,14 @@ func (s *Stripe) Held(customer string) []Subscription {
 	return slices.Clone(s.held[customer])
 }
 
+// Canceled are the ids of the subscriptions that were cancelled when asked, one
+// for each time, the first first.
+func (s *Stripe) Canceled() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.canceled)
+}
+
 // SameSecond has every checkout that is made from now on be made in one
 // second, or not. Of two such, the list has the older one first.
 func (s *Stripe) SameSecond(is bool) {
@@ -290,6 +301,16 @@ func (s *Stripe) Pay(checkout string) bool {
 	return true
 }
 
+// PaymentIs has every page say of its payment that it is "unpaid", which is on its
+// way still, "paid" or "no_payment_required".
+func (s *Stripe) PaymentIs(status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.checkouts {
+		s.checkouts[i].Payment = status
+	}
+}
+
 // Break has the next POST or DELETE to a path that begins with path answered
 // with status, once: before anything is done, or with done after it was, as when only the
 // answer is lost.
@@ -305,6 +326,13 @@ func (s *Stripe) BreakRead(path string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.breaks = append(s.breaks, breaking{path: path, status: status, read: true})
+}
+
+// Breaks is whether a request to exactly path is still to go wrong.
+func (s *Stripe) Breaks(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.breaks, func(b breaking) bool { return b.path == path })
 }
 
 // Products are those made, by id, and Prices those made, the first first.
@@ -453,7 +481,7 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 			if one.Void {
 				status = "void"
 			}
-			paid = append(paid, map[string]any{"object": "invoice", "id": fmt.Sprintf("in_%d", i), "total": one.Total, "amount_due": one.Total - one.Credit, "created": one.At, "status": status, "billing_reason": why, "status_transitions": map[string]any{"paid_at": one.PaidAt}, "customer_address": map[string]any{"country": cmp.Or(one.Country, sub.Country)}})
+			paid = append(paid, map[string]any{"object": "invoice", "id": fmt.Sprintf("in_%d", i), "total": one.Total, "total_taxes": []map[string]any{{"amount": one.Tax, "tax_behavior": "exclusive"}}, "amount_due": one.Total - one.Credit, "created": one.At, "status": status, "billing_reason": why, "status_transitions": map[string]any{"paid_at": one.PaidAt}, "customer_address": map[string]any{"country": cmp.Or(one.Country, sub.Country)}})
 		}
 		body, _ := json.Marshal(map[string]any{"object": "list", "data": paid, "has_more": false})
 		return http.StatusOK, body
@@ -670,7 +698,7 @@ func (s *Stripe) checkoutOf(subscription string) (int, []byte) {
 	list := []map[string]any{}
 	for _, c := range s.checkouts {
 		if "sub_of_"+c.ID == subscription {
-			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made})
+			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made, "status": c.Status, "payment_status": cmp.Or(c.Payment, "paid")})
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": false})
@@ -731,6 +759,7 @@ func (s *Stripe) cancel(id string) (int, []byte) {
 			if subs[i].ID == id && subs[i].Status != "canceled" {
 				if !s.stubborn {
 					subs[i].Status, subs[i].Ended = "canceled", time.Now().Unix()
+					s.canceled = append(s.canceled, id)
 				}
 				return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription","id":%q}`, id)
 			}

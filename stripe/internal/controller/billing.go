@@ -39,11 +39,8 @@ const (
 	billingPath = "/settings?tab=addon-stripe-billing"
 )
 
-// asked is how many admins somebody who is none is told of.
-const asked = 3
-
 // admin refuses whoever is no admin of the organization of the account they
-// work on, and tells them who is.
+// work on.
 func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
 	id, err := c.Repository.PersonalOrganization(ctx, who.AccountID)
 	if err != nil {
@@ -54,18 +51,7 @@ func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
 	if err != nil || slices.Contains(admins, who.UserID) {
 		return err
 	}
-	admins = admins[:min(len(admins), asked)]
-	names, err := c.Names(ctx, admins)
-	if err != nil {
-		zlog.Warn().Err(err).Msg("[stripe] the names of an organization's admins could not be read")
-	}
-	refusal := entity.NotAdminError{Closed: c.saysClosed(who.AccountID)}
-	for _, id := range admins {
-		if names[id] != "" {
-			refusal.Admins = append(refusal.Admins, names[id])
-		}
-	}
-	return refusal
+	return entity.NotAdminError{Closed: c.saysClosed(who.AccountID)}
 }
 
 func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
@@ -211,8 +197,11 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if asks.TrialUsed, err = c.hadTrial(ctx, who, s); err != nil {
 		return "", err
 	}
+	if o.NewPrice == "" {
+		return "", entity.ErrOldPage // It asks for the same again, whatever is read anew.
+	}
 	trial := asks.Trial(p)
-	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial || o.PlanName != p.Name || o.AddsTax != c.Managed {
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial || o.PlanName != p.Name || o.AddsTax != c.Managed || o.Promises != entity.PromisesOf(o.Period, trial, c.MailOn()) {
 		return "", entity.ErrAmount
 	}
 	if err := checkSeats(o.Seats, people); err != nil {
@@ -224,9 +213,6 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		if customer, err = c.newCustomer(ctx, who, s); err != nil {
 			return "", err
 		}
-	} else if err := c.Service.SaveCustomerEmail(ctx, customer, who.Email); err != nil && !errors.Is(err, service.ErrGone) {
-		// The receipts go to who pays, not to who opened the first page.
-		return "", noAnswer(err)
 	}
 	until := c.Now().Add(open)
 	order := service.Checkout{
@@ -249,14 +235,34 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	} else if err != nil {
 		return "", noAnswer(err)
 	}
-	// Read again once the page is over, for whom neither the page nor a
-	// webhook tells of it.
 	made := checkout{planID: p.ID, seats: o.Seats, until: until, seen: seen}
 	defer func() {
 		if url == "" {
 			c.forgetOrder(ctx, who.OrganizationID, made)
 		}
 	}()
+	// The receipts go to who pays, not to who opened the first page. Only now can
+	// nobody pay on that one any more, with this address on it.
+	if err := c.Service.SaveCustomerEmail(ctx, order.CustomerID, who.Email); err != nil {
+		return "", noAnswer(err)
+	}
+	// Another admin's page that came in between has this address now. Nobody
+	// pays on it either: they open a new one.
+	if err := c.Service.EndCheckouts(ctx, order.CustomerID, page.ID); errors.Is(err, service.ErrReplaced) {
+		theirs, failed := c.Repository.GetByOrganization(ctx, who.OrganizationID)
+		if err := c.Service.EndCheckouts(ctx, order.CustomerID, ""); err != nil {
+			return "", noAnswer(err)
+		}
+		if failed != nil {
+			return "", failed
+		}
+		made.seen = orderOf(mapper.SubscriptionToEntity(theirs)) // It is over as well.
+		return "", entity.ErrBusy
+	} else if err != nil {
+		return "", noAnswer(err)
+	}
+	// Read again once the page is over, for whom neither the page nor a
+	// webhook tells of it.
 	if trial > 0 {
 		made.userID = who.UserID
 	}
@@ -294,6 +300,16 @@ func (c *controller) forgetOrder(ctx context.Context, organizationID int64, made
 	if _, _, err := c.refresh(context.WithoutCancel(ctx), organizationID, made); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] an order that was refused could not be forgotten: nobody joins beyond its seats until its page is over")
 	}
+}
+
+// endFormerAdmins has nobody pay on a page that somebody opened who is no admin
+// any more. Another admin's page stays.
+func (c *controller) endFormerAdmins(ctx context.Context) error {
+	pages, err := c.Repository.ListConsentsOfNoAdmin(ctx, c.Now().Add(-open))
+	for _, page := range pages {
+		err = errors.Join(err, c.Service.EndCheckout(ctx, page.CheckoutID))
+	}
+	return err
 }
 
 // back is where who comes back to from Stripe. It names the account they were

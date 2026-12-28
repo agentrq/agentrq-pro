@@ -444,6 +444,11 @@ func TestRecordsAndTrials(t *testing.T) {
 				t.Errorf("agreed to by %d on %s: %+v, %v, %v", tc.id, tc.page, got, found, err)
 			}
 		}
+		for id, want := range map[int64]bool{1: true, 2: true, 3: false} {
+			if has, err := r.HasConsent(ctx, id); err != nil || has != want {
+				t.Errorf("anything agreed to for %d: %v, %v", id, has, err)
+			}
+		}
 		if row, err := r.GetByOrganization(ctx, 2); err != nil || row.CheckoutUserID != 1 {
 			t.Errorf("after a new id the checkout is %d's, %v", row.CheckoutUserID, err)
 		}
@@ -485,6 +490,8 @@ func TestAway(t *testing.T) {
 		_, calls["ListOrganizationsWithoutRow"] = r.ListOrganizationsWithoutRow(ctx, 0, 1)
 		_, calls["ListWithoutOrganization"] = r.ListWithoutOrganization(ctx)
 		_, calls["Create"] = r.Create(ctx, rows(1))
+		_, calls["HasConsent"] = r.HasConsent(ctx, 1)
+		_, calls["ListConsentsOfNoAdmin"] = r.ListConsentsOfNoAdmin(ctx, now)
 		_, _, calls["GetConsent"] = r.GetConsent(ctx, 1, "cs_1")
 		_, calls["GetByOrganization"] = r.GetByOrganization(ctx, 1)
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})

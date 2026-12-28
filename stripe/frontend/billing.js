@@ -77,9 +77,11 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period] })
+export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], ...offer.promises?.[period] })
 
 const planName = (b) => b.plan?.name ?? 'Your'
+
+const CANCEL = 'cancel before then under Manage subscription'
 
 /** The heading, and the sentence under it. */
 export function headline(b) {
@@ -95,7 +97,8 @@ export function headline(b) {
       if (paysOn(b)) return { title, says: `${until}, and is paid ${by(b.period)} until then.` }
       return { title, says: `${until}, and nothing more is charged. To keep it, renew it under Manage subscription.` }
     }
-    if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}.` }
+    // Said here and nowhere else on the page: when it ends, and how to pay nothing.
+    if (b.status === 'trial') return { title, says: `Trial until ${time(b.paidUntil)}. To pay nothing, ${CANCEL}.` }
     return { title, says: b.status === 'active' ? `Active, paid ${by(b.period)}.` : `Paid ${by(b.period)}.` }
   }
   // Not closed: no plan is on sale, or no admin has decided on them.
@@ -128,48 +131,28 @@ export function whole(text, least, most) {
 /** What is wrong with a number outside of those. */
 export const wrongNumber = (least, most) => `Give a whole number from ${least.toLocaleString('en-US')} to ${most.toLocaleString('en-US')}.`
 
-const CANCEL = 'cancel before then under Manage subscription'
-
 /**
  * What somebody has to know before they order, together and in one place, as
- * [label, text] each: how much and when, what they pay at least, how it ends,
- * and when the server reminds them, if it sends email. Every text holds in
- * every country.
+ * [label, text, whether it is an amount to pay] each: what is due today, the first
+ * payment and those after it, what they pay at least, how it ends, and what the
+ * server tells them later, in its own words. Every text holds in every country.
+ * now is the time, and back whether Stripe knows them: they may have a credit.
  */
-export function orderFacts(offer, period, seats, days, tax, mail) {
+export function orderFacts(offer, period, seats, { days, tax, now, back }) {
   const cents = seats * seatPrice(offer, period), amount = `${pays(cents)}${tax}`
-  const at = new Date()
+  const at = new Date(now)
   at.setDate(at.getDate() + days)
-  const often = `${pays(cents)} a ${period}${tax}, until you cancel. The first payment is ${days ? `on ${day(at)}, if you start today` : 'today'}.`
   const month = period === 'year' ? ` That is about ${pays(Math.round(cents / 12))} a month${tax && ', before tax'}.` : ''
+  const told = offer.promises?.[period]
   return [
-    ['You pay', `${days ? `Nothing for ${plural(days, 'day')}, then ` : ''}${often}${month}`],
+    ['Due today', days ? 'Nothing.' : `${amount}${back ? ', less a credit if you have one' : ''}.`, true],
+    ...(days ? [['First payment', `On ${day(at)}, if you start today: ${amount}.`, true]] : []),
+    ['After that', `The same every ${period}, until you cancel.${month}`, true],
     ['At least', days ? 'Nothing, if you cancel before the first payment.' : `${amount}, if you cancel before the next payment.`],
     ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
-    ['New price', 'You are told 30 days before it changes.'],
-    ...(mail ? [['Reminders', reminders(period, days)]] : []),
-  ]
-}
-
-// When they come, as the server sends them: the one before the first payment goes
-// at once in a trial of up to 3 days, and the other one only in one of over 5, 7 days
-// before it if it can.
-function reminders(period, days) {
-  const first = days > 3 ? '3 days before the first payment' : 'as soon as the trial begins'
-  if (period === 'year') return `By email ${days ? `${first}, and ` : ''}35 days before each later payment. In the United Kingdom also ${days > 5 && days <= 7 ? 'once more before the first, and ' : ''}7 days before each${days > 7 ? '' : ' later one'}.`
-  if (days) return `By email ${first}. In the United Kingdom also about every six months, 7 days before a payment.`
-  return 'In the United Kingdom by email about every six months, 7 days before a payment.'
-}
-
-/**
- * The same during the trial; '' where nothing is about to be paid. The amount is
- * what Stripe says of the first payment, or none: added up here it would be wrong
- * for who has a credit or a discount, and so may be every payment after it.
- */
-export function trialSays(b, payment) {
-  if (b.status !== 'trial' || !paysNext(b)) return ''
-  const then = payment ? `You then pay ${pays(payment.amount, payment.taxed)} for the first ${b.period}, and ${by(b.period)} from then on.` : 'Your subscription then begins.'
-  return `Your trial ends on ${time(b.paidUntil)}. ${then} To pay nothing, ${CANCEL}.`
+    ['New price', told?.newPrice],
+    ['Reminders', told?.reminders],
+  ].filter(([, says]) => says)
 }
 
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */
@@ -234,13 +217,29 @@ function agentsLine(b, counts, tax) {
 
 const paid = (n, one, many, amount, period, tax) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}${tax}`
 
+// The amount is what Stripe says of it, or none: added up here it would be wrong
+// for who has a credit or a discount. When a trial ends stands in the headline,
+// but not in that of one that is cancelled for later.
+function nextPayment(b, payment) {
+  const amount = payment && pays(payment.amount, payment.taxed)
+  const under = payment?.currency ? `Paid in ${payment.currency}, at the exchange rate of that day.` : ''
+  const label = b.status === 'trial' ? 'First payment' : 'Next payment'
+  if (b.status === 'trial' && !b.endsAt) return { label, value: amount ? `${amount}, when the trial ends` : 'When the trial ends', under }
+  return { label, value: amount ? `${amount} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under }
+}
+
+/** The button to Stripe's page: '' for who has nothing there to see to. */
+export function portalSays(b) {
+  if (subscribed(b) || b.unknownPrice) return 'Manage subscription'
+  // The invoices of one before stay there. Who only left a checkout has none.
+  return b.billed ? 'Invoices' : ''
+}
+
 /** What an organization has and pays: [{ label, value, under }]. payment is the next one, null while it is not known. */
 export function lines(b, payment) {
   if (!(subscribed(b) || b.status === 'free') || !b.plan || b.unknownPrice) return []
   const out = [], tax = payment ? plusTax(b, payment) : ''
-  if (paysNext(b)) {
-    out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${pays(payment.amount, payment.taxed)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' })
-  }
+  if (paysNext(b)) out.push(nextPayment(b, payment))
   if (subscribed(b)) {
     out.push({ label: 'Seats', value: seatsTaken(b), under: paid(b.seats, 'seat', 'seats', b.seatAmount, b.period, tax) })
   }
