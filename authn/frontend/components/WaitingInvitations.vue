@@ -5,8 +5,8 @@
 -->
 
 <!-- The invitations waiting for the person's answer, for a page that somebody
-     with nowhere else to go is kept on. Nothing where there is none, or where
-     they cannot be read. -->
+     with nowhere else to go is kept on. Nothing where there is none. The page
+     reads them, so that the box is there when the rest of it is. -->
 <template>
   <div v-if="invitations.length" data-test="waiting-invitations" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
     <div class="flex-1 min-w-0 space-y-2">
@@ -18,16 +18,8 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
-import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { fetchMyInvitations } from '../api'
 import InvitationSummary from './InvitationSummary.vue'
 
-const invitations = ref([])
-// Tried again while the server is away, as the page it is on is.
-const { read } = useServerWait()
-onMounted(async () => {
-  invitations.value = await read(() => fetchMyInvitations()).catch(() => [])
-})
+defineProps({ invitations: { type: Array, required: true } })
 </script>
