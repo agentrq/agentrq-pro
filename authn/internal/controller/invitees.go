@@ -333,11 +333,7 @@ func (m *members) roomNow(ctx context.Context, by entity.Acting, id int64) (bool
 	if i < 0 {
 		return false, nil
 	}
-	invitee, err := m.accountAt(ctx, rows[i].Email)
-	if err != nil {
-		return false, err
-	}
-	return m.licenseRoom(ctx, rows[i].Email, invitee)
+	return m.licenseRoom(ctx, rows[i].Email)
 }
 
 // countSend is ErrTooManySends when the organization has sent its day's.

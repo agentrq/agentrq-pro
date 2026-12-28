@@ -307,6 +307,13 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			s.want(member, member, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
 			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
+			// Each time the tokens of the founder's agents made before it end,
+			// by a number the server keeps.
+			var raised []int64
+			must(t, s.DB().Table("agent_token_numbers").Where("user_id = ?", founder).Pluck("number", &raised).Error)
+			if !slices.Equal(raised, []int64{2}) {
+				t.Errorf("the agents' tokens ended %v times, want for each of the two", raised)
+			}
 
 			// The names another add-on keeps open are those of routes there are.
 			for _, name := range RemovalRoutes() {
