@@ -29,10 +29,10 @@ func TestStripe(t *testing.T) {
 	if status, body := get(path, Key); status != http.StatusBadRequest || !strings.Contains(body, "resource_missing") {
 		t.Errorf("nobody: %d %s", status, body)
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "canceled", Trial: true, Ended: 5, Seats: 2})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "canceled", Trial: true, Began: 4, Ended: 5, Seats: 2})
 	late := false
 	s.BeforeAnswer(func() { late = true; s.Hold("cus_1") })
-	if status, body := get(path, Key); status != http.StatusOK || !late || !strings.Contains(body, `"ended_at":5`) || !strings.Contains(body, `"trial_start":1`) {
+	if status, body := get(path, Key); status != http.StatusOK || !late || !strings.Contains(body, `"ended_at":5`) || !strings.Contains(body, `"start_date":4`) || !strings.Contains(body, `"trial_start":1`) {
 		t.Errorf("late: %d %s", status, body)
 	}
 	if status, body := get(path, Key); status != http.StatusOK || !strings.Contains(body, `"data":[]`) {

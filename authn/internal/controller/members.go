@@ -42,9 +42,6 @@ const (
 	// ErrTooManyOpen is an organization with as many open invitations as it
 	// may have.
 	ErrTooManyOpen err = "too many invitations are open: take some back, or wait until somebody joins"
-	// ErrLicenseFull is a server whose license has no room for another
-	// account.
-	ErrLicenseFull err = "every account this server's license allows is taken or invited"
 	// ErrFounder is a change that would leave an organization without the one
 	// whose account it is.
 	ErrFounder err = "the account belongs to this person, who stays its admin"
@@ -259,13 +256,14 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	if err != nil {
 		return none, err
 	}
-	if err := m.licenseRoom(ctx, email, invitee); err != nil {
+	room, err := m.licenseRoom(ctx, email, invitee)
+	if err != nil {
 		return none, err
 	}
 	now, token := time.Now().UTC(), entity.NewToken()
 	inv := entity.Invitation{
 		ID: m.NextID(), OrganizationID: id, Email: email, Role: role, InvitedBy: by.PersonID,
-		CreatedAt: now, ExpiresAt: now.Add(entity.InvitationTTL), TokenHash: entity.HashToken(token),
+		CreatedAt: now, ExpiresAt: now.Add(entity.InvitationTTL), TokenHash: entity.HashToken(token), Unreserved: !room,
 	}
 	_, err = m.change(ctx, by, func(tx repository.Repository, _ int64) error { return invite(ctx, tx, by, invitee, inv) })
 	if err != nil {
@@ -341,20 +339,21 @@ func (m *members) accountAt(ctx context.Context, email string) (int64, error) {
 	return u.ID, err
 }
 
-// licenseRoom is ErrLicenseFull for an address with no account when the
-// license's accounts are all taken, or kept for invited addresses: an
-// invitation is an account to be. invitee is the address's account, or 0.
-func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) error {
+// licenseRoom is whether the server's license has an account for the address,
+// whose account is invitee, or 0: not when they are all taken, or kept for
+// invited addresses. The admin is not told, as that would tell which addresses
+// have an account; somebody new who finds no room is, as they sign in.
+func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) (bool, error) {
 	seats, err := m.Seats(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if seats.Max <= 0 || invitee != 0 {
-		return nil
+	if seats.Max <= 0 {
+		return true, nil
 	}
 	invited, err := m.Repository.ListInvitedEmails(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	free := int64(seats.Max) - seats.Taken
 	// One that has an account by now holds no other seat. They are looked up
@@ -363,16 +362,14 @@ func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) 
 	for ; free > 0 && int64(len(invited)) >= free; invited = invited[1:] {
 		id, err := m.accountAt(ctx, invited[0])
 		if err != nil {
-			return err
+			return false, err
 		}
 		if id == 0 {
 			free--
 		}
 	}
-	if free <= 0 {
-		return ErrLicenseFull
-	}
-	return nil
+	// Asked last, or the time it takes would tell.
+	return free > 0 || invitee != 0, nil
 }
 
 func (m *members) TakeBack(ctx context.Context, by entity.Acting, id int64) error {

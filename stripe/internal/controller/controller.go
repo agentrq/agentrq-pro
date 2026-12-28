@@ -58,6 +58,8 @@ type (
 		Emails func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// Terms are what whoever subscribes has to accept.
+		Terms entity.Terms
 		// Deletes is whether the data of an organization is deleted some time
 		// after its subscription ended. Its admins are told a date only then.
 		Deletes bool
@@ -215,6 +217,8 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 type checkout struct {
 	planID int16
 	until  time.Time
+	// userID is who has the trial if it is paid; 0 for a page with none.
+	userID int64
 }
 
 // refresh is Refresh, after made was made, or, with none, as any other time. It
@@ -229,6 +233,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			return entity.Subscription{}, entity.Bought{}, err
 		}
 		was := mapper.SubscriptionToEntity(row)
+		stored := was
 		if !c.readable(was) {
 			return was, entity.Bought{}, nil
 		}
@@ -243,17 +248,17 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			return was, entity.Bought{}, err
 		}
 		if asked.After(was.PayableUntil) {
-			was.CheckoutPlanID = entity.PlanNone
+			was.CheckoutPlanID, was.CheckoutUserID = entity.PlanNone, 0
 		}
 		if made.planID != entity.PlanNone {
-			was.CheckoutPlanID, was.PayableUntil = made.planID, made.until
+			was.CheckoutPlanID, was.PayableUntil, was.CheckoutUserID = made.planID, made.until, made.userID
 		}
 		now := c.Now()
 		is, b, err := apply(was, bought, mapper.PricesToEntity(prices), now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
-		saved, err := c.Repository.SaveReading(ctx, mapper.ReadingToModel(is, nextReading(is, now)))
+		saved, err := c.saveReading(ctx, is, began(stored, is), now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -276,6 +281,35 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		// Another reading was saved since: this answer may be the older one.
 	}
 	return entity.Subscription{}, entity.Bought{}, entity.ErrBusy
+}
+
+// began is who has the trial that is new with is, a reading of stored: who made
+// the page that was paid; 0 for nobody.
+func began(stored, is entity.Subscription) int64 {
+	if stored.TrialUsed || !is.TrialUsed {
+		return 0
+	}
+	return stored.CheckoutUserID
+}
+
+// saveReading stores s, read at now, and that the trial was userID's, unless
+// that is 0. It is false, and nothing is stored, if another was saved since.
+func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, now time.Time) (saved bool, _ error) {
+	if s.TrialUsed {
+		// There is no other for them: nobody has to be named any more.
+		s.CheckoutUserID = 0
+	}
+	row := mapper.ReadingToModel(s, nextReading(s, now))
+	if userID == 0 {
+		return c.Repository.SaveReading(ctx, row)
+	}
+	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
+		if saved, err = r.SaveReading(ctx, row); err != nil || !saved {
+			return err
+		}
+		return r.CreateTrial(ctx, mapper.TrialToModel(userID, now))
+	})
+	return saved && err == nil, err
 }
 
 // readable is whether Stripe can be asked about s: it has a customer, of the
@@ -331,12 +365,33 @@ func (c *controller) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		c.endAll(ctx)
+		c.dropRecords(ctx)
 		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 		}
 		if !c.rest(ctx, t.C) {
 			return
 		}
+	}
+}
+
+// recordYears is how many years after its subscription ended the record of an
+// organization that is gone is deleted: as long as tax law generally asks for
+// it. Whoever changes it changes the README and the terms too.
+const recordYears = 7
+
+// dropRecords deletes the records that nobody has to keep any more, and with the
+// last of an organization what its people agreed to.
+func (c *controller) dropRecords(ctx context.Context) {
+	n, err := c.Repository.DeleteRecords(ctx, c.Now().AddDate(-recordYears, 0, 0))
+	if err == nil {
+		err = c.Repository.DeleteConsents(ctx)
+	}
+	switch {
+	case err != nil && ctx.Err() == nil:
+		zlog.Warn().Err(err).Msg("[stripe] the records whose time is over could not be deleted; it is tried again")
+	case n > 0:
+		zlog.Info().Int64("records", n).Int("years", recordYears).Msg("[stripe] the years that the records of deleted organizations are kept are over: they were deleted")
 	}
 }
 

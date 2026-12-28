@@ -85,8 +85,8 @@ func TestSubscriptions(t *testing.T) {
 		}
 		want = append(want, sub)
 	}
-	held = append(held, stripetest.Subscription{ID: "over", Status: "canceled", Seats: 1, Trial: true, Ended: ended.Unix()}, stripetest.Subscription{ID: "else", Status: "active", Foreign: true})
-	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid("over", 1, 0), Trial: true, EndedAt: ended, Over: true},
+	held = append(held, stripetest.Subscription{ID: "over", Status: "canceled", Seats: 1, Trial: true, Began: ended.Unix() - 60, Ended: ended.Unix()}, stripetest.Subscription{ID: "else", Status: "active", Foreign: true})
+	want = append(want, Subscription{ID: "over", Status: StatusEnded, Items: paid("over", 1, 0), Trial: true, BeganAt: ended.Add(-time.Minute), EndedAt: ended, Over: true},
 		Subscription{ID: "else", Status: StatusActive, Items: []Item{{Quantity: 1}, {ID: "else_seat", PriceID: "price_foreign", Quantity: 9}}})
 	held = append(held, stripetest.Subscription{ID: "to end", Status: "active", Seats: 1, PaidUntil: ended.Unix(), AtPeriodEnd: true},
 		stripetest.Subscription{ID: "to end sooner", Status: "active", Seats: 1, PaidUntil: ended.Unix(), CancelAt: ended.Unix() - 60})

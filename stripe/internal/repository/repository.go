@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 )
 
@@ -73,6 +74,28 @@ type (
 		// many. Delete deletes the rows of the organizations ids.
 		Create(ctx context.Context, rows []model.Subscription) (int, error)
 		Delete(ctx context.Context, ids []int64) error
+		// DeleteAsRead deletes s, unless another was saved since it was read,
+		// and is whether it did.
+		DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error)
+
+		// CreateRecord stores what stays of a subscription, unless that is
+		// there. DeleteRecords deletes those of what ended before a
+		// time, and is how many.
+		CreateRecord(ctx context.Context, rec model.Record) error
+		DeleteRecords(ctx context.Context, before time.Time) (int64, error)
+		// CreateConsent stores what somebody agreed to. DeleteConsents deletes
+		// those of organizations of which nothing else is left.
+		CreateConsent(ctx context.Context, c model.Consent) error
+		DeleteConsents(ctx context.Context) error
+		// CreateTrial stores that a person had their trial, unless that is
+		// there, and HasTrial is whether it is. ForgetPerson deletes it, and the
+		// person from a checkout they made; a reading that began before is not
+		// saved then.
+		CreateTrial(ctx context.Context, t model.Trial) error
+		HasTrial(ctx context.Context, userID int64) (bool, error)
+		ForgetPerson(ctx context.Context, userID int64) error
+		// SaveAccountID writes newID wherever the account oldID is named.
+		SaveAccountID(ctx context.Context, oldID, newID int64) error
 
 		// GetByOrganization and GetByCustomer are a row; ErrNotFound for none.
 		GetByOrganization(ctx context.Context, id int64) (model.Subscription, error)
@@ -318,6 +341,11 @@ func (r *repository) Delete(ctx context.Context, ids []int64) error {
 	return r.conn(ctx).Where("organization_id IN ?", ids).Delete(&model.Subscription{}).Error
 }
 
+func (r *repository) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error) {
+	res := r.conn(ctx).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).Delete(&model.Subscription{})
+	return res.RowsAffected == 1, res.Error
+}
+
 func (r *repository) one(ctx context.Context, where string, value any) (model.Subscription, error) {
 	var rows []model.Subscription
 	err := r.conn(ctx).Where(where, value).Limit(1).Find(&rows).Error
@@ -328,6 +356,47 @@ func (r *repository) one(ctx context.Context, where string, value any) (model.Su
 		return model.Subscription{}, err
 	}
 	return rows[0], nil
+}
+
+func (r *repository) CreateRecord(ctx context.Context, rec model.Record) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rec).Error
+}
+
+func (r *repository) DeleteRecords(ctx context.Context, before time.Time) (int64, error) {
+	res := r.conn(ctx).Where("ended_at < ?", before.UTC()).Delete(&model.Record{})
+	return res.RowsAffected, res.Error
+}
+
+func (r *repository) CreateConsent(ctx context.Context, c model.Consent) error {
+	return r.conn(ctx).Create(&c).Error
+}
+
+func (r *repository) DeleteConsents(ctx context.Context) error {
+	of := func(table any) *gorm.DB { return r.conn(ctx).Model(table).Select("organization_id") }
+	return r.conn(ctx).Where("organization_id NOT IN (?) AND organization_id NOT IN (?)", of(&model.Subscription{}), of(&model.Record{})).Delete(&model.Consent{}).Error
+}
+
+func (r *repository) CreateTrial(ctx context.Context, t model.Trial) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&t).Error
+}
+
+func (r *repository) HasTrial(ctx context.Context, userID int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Trial{}).Where("user_id = ?", userID).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
+	// The checkouts first: that waits for a reading that is storing the trial.
+	if err := r.conn(ctx).Model(&model.Subscription{}).Where("checkout_user_id = ?", userID).
+		UpdateColumns(map[string]any{"checkout_user_id": 0, "readings": gorm.Expr("readings + 1")}).Error; err != nil {
+		return err
+	}
+	return r.conn(ctx).Where("user_id = ?", userID).Delete(&model.Trial{}).Error
+}
+
+func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) error {
+	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}, &model.Consent{}))
 }
 
 func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
@@ -345,7 +414,7 @@ func (r *repository) SaveReading(ctx context.Context, s model.Subscription) (boo
 			"status": s.Status, "seats": s.Seats, "extra_agents": s.ExtraAgents, "trial_used": s.TrialUsed, "ended_at": s.EndedAt,
 			"paid_until": s.PaidUntil, "ends_at": s.EndsAt,
 			"next_from": s.NextFrom, "next_plan_id": s.NextPlanID, "next_price_id": s.NextPriceID, "next_seats": s.NextSeats, "next_extra_agents": s.NextExtraAgents,
-			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"payable_until": s.PayableUntil, "checkout_plan_id": s.CheckoutPlanID, "checkout_user_id": s.CheckoutUserID, "pending_until": s.PendingUntil, "reopened": s.Reopened, "synced_at": s.SyncedAt, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
 }

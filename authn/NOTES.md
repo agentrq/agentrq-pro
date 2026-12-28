@@ -133,6 +133,12 @@
   cookie of a yes. The database has its hash.
 - **A yes is for the sign-in it was said by**: its cookie is bound to that
   one's state, or another in the same browser would join.
+- **Inviting answers the same whether the address has an account or not**, also
+  with the license full: anybody may invite to their own organization, and could
+  ask for any address. (With exactly one account free, signing up a second
+  person still tells: the server counts a kept place only without an account.)
+  An invitation made without room is `Unreserved`, or those
+  kept would lock each other out as they sign in.
 - **An answer by button passes `ownPage`**: it has no body, and a sibling host's
   page sends the session's cookie too.
 - **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which

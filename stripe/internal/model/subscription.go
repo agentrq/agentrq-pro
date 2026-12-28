@@ -157,6 +157,9 @@ type Subscription struct {
 	// CheckoutPlanID is the plan it is for, until Stripe was read after it; 0
 	// from then on.
 	CheckoutPlanID int16 `gorm:"not null"`
+	// CheckoutUserID is who has a trial if it is paid; 0 for nobody, as when it
+	// comes with none.
+	CheckoutUserID int64 `gorm:"not null;default:0"`
 	SyncedAt       *time.Time
 	// NextSyncAt is from when on, in seconds, Stripe is asked again. It is
 	// also the claim of whoever asks: one server changes it.

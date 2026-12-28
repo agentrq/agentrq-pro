@@ -234,7 +234,7 @@ var statuses = map[stripe.SubscriptionStatus]Status{
 
 func subscription(sub *stripe.Subscription) Subscription {
 	out := Subscription{
-		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, EndedAt: unix(sub.EndedAt),
+		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt),
 	}

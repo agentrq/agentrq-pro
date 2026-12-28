@@ -42,8 +42,9 @@ type (
 		ID, Status    string
 		Seats, Agents int64
 		// Trial is whether it began with one, and Ended when it ended.
-		Trial bool
-		Ended int64
+		// Began is when it did.
+		Trial        bool
+		Ended, Began int64
 		// Live is one of the live mode, and Foreign one with prices that
 		// were not made here.
 		Live, Foreign bool
@@ -256,7 +257,7 @@ func (s *Stripe) Pay(checkout string) bool {
 	}
 	c := &s.checkouts[i]
 	c.Status = "complete"
-	sub := Subscription{ID: "sub_of_" + c.ID, Status: "active", Seats: c.Seats, Price: c.Price, PaidUntil: c.Expires}
+	sub := Subscription{ID: "sub_of_" + c.ID, Status: "active", Seats: c.Seats, Price: c.Price, PaidUntil: c.Expires, Began: c.Made}
 	if c.TrialDays > 0 {
 		sub.Status, sub.Trial = "trialing", true
 	}
@@ -887,6 +888,9 @@ func (s Subscription) json() map[string]any {
 	}
 	if s.Ended != 0 {
 		out["ended_at"] = s.Ended
+	}
+	if s.Began != 0 {
+		out["start_date"] = s.Began
 	}
 	return out
 }

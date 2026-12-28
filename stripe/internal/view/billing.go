@@ -7,8 +7,8 @@ package view
 import "time"
 
 // Order is the request for a checkout. Period is "month" or "year". SeatAmount,
-// in cents of a US dollar for a person, AgentAmount, for an extra agent, and
-// TrialDays are as they were shown: nothing is sold for anything else.
+// in cents of a US dollar for a person, AgentAmount, for an extra agent, and all
+// that follows are as they were shown: nothing is sold for anything else.
 type Order struct {
 	PlanID      int16  `json:"planId"`
 	Period      string `json:"period"`
@@ -16,6 +16,18 @@ type Order struct {
 	SeatAmount  int64  `json:"seatAmount"`
 	AgentAmount int64  `json:"agentAmount"`
 	TrialDays   int    `json:"trialDays"`
+	PlanName    string `json:"planName"`
+	AddsTax     bool   `json:"addsTax"`
+	// Terms are those they accepted, missing for none, and AgreesToRenew is
+	// whether they agreed that it renews by itself.
+	Terms         *Terms `json:"terms"`
+	AgreesToRenew bool   `json:"agreesToRenew"`
+}
+
+// Terms are those to accept before anything is bought.
+type Terms struct {
+	URL     string `json:"url"`
+	Version string `json:"version"`
 }
 
 // Page is the address of a page of Stripe's.
@@ -54,9 +66,11 @@ type Billing struct {
 	SeatAmount   int64 `json:"seatAmount"`
 	AgentAmount  int64 `json:"agentAmount"`
 	// AddsTax is whether tax may come on top of what is bought now.
-	AddsTax bool    `json:"addsTax"`
-	Next    *Next   `json:"next,omitempty"`
-	Offers  []Offer `json:"offers"`
+	AddsTax bool `json:"addsTax"`
+	// Terms is missing where there are none to accept.
+	Terms  *Terms  `json:"terms,omitempty"`
+	Next   *Next   `json:"next,omitempty"`
+	Offers []Offer `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }

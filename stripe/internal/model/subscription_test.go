@@ -12,7 +12,9 @@ import (
 
 // No column names an account, so nothing here moves when root's id does.
 func TestEveryAccountColumnMoves(t *testing.T) {
-	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}}, accountidtest.Columns{
+	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}, &Record{}, &Trial{}, &Consent{}}, accountidtest.Columns{
+		Accounts: []string{"addon_stripe_subscriptions.checkout_user_id", "addon_stripe_trials.user_id", "addon_stripe_consents.user_id"},
+		Unique:   []string{"addon_stripe_trials.user_id"},
 		Others: map[string]string{
 			"addon_stripe_subscriptions.organization_id":    "an organization",
 			"addon_stripe_subscriptions.stripe_account":     "Stripe's",
@@ -34,6 +36,22 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_subscriptions.checkout_plan_id":   "a plan",
 			"addon_stripe_subscriptions.free_notice_at":     "a time",
 			"addon_stripe_subscriptions.canceled_notice_at": "a time",
+			"addon_stripe_records.organization_id":          "an organization",
+			"addon_stripe_records.stripe_account":           "Stripe's",
+			"addon_stripe_records.customer_id":              "Stripe's",
+			"addon_stripe_records.subscription_id":          "Stripe's",
+			"addon_stripe_records.plan_id":                  "a plan",
+			"addon_stripe_records.plan_name":                "the plan's",
+			"addon_stripe_records.price_id":                 "Stripe's",
+			"addon_stripe_consents.organization_id":         "an organization",
+			"addon_stripe_consents.checkout_id":             "Stripe's",
+			"addon_stripe_consents.plan_id":                 "a plan",
+			"addon_stripe_consents.plan_name":               "the plan's",
+			"addon_stripe_consents.terms_url":               "an address",
+			"addon_stripe_consents.terms_version":           "which terms",
+			"addon_stripe_consents.seats":                   "a number of people",
+			"addon_stripe_consents.seat_amount":             "a price",
+			"addon_stripe_consents.agent_amount":            "a price",
 			"addon_stripe_plans.id":                         "a plan",
 			"addon_stripe_plans.agents_included":            "a number of agents",
 			"addon_stripe_plans.name":                       "the plan's",

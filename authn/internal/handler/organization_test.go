@@ -192,7 +192,6 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrTooManySends:   `429 {"error":{"message":"the organization has sent as many invitations as it may in a day","code":429,"reason":"tooManyInvitations"}}`,
 		controller.ErrSentRecently:   `429 {"error":{"message":"this invitation was sent a moment ago: wait a minute","code":429,"reason":"sentRecently"}}`,
 		controller.ErrGone:           `410 {"error":{"message":"this invitation is no longer valid: ask for a new one","code":410,"reason":"invitationGone"}}`,
-		controller.ErrLicenseFull:    `403 {"error":{"message":"every account this server's license allows is taken or invited","code":403,"reason":"licenseUserLimit"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
 		controller.ErrName:           `422 {"error":{"message":"a name is 1 to 60 characters, not Personal or AgentRQ, without a web address or hidden characters","code":422,"reason":"name"}}`,
