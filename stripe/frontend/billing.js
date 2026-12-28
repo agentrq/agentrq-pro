@@ -187,8 +187,9 @@ const paid = (n, one, many, amount, period, tax) => `${plural(n, one, many)} for
 // but not in that of one that is cancelled for later.
 function nextPayment(b, payment) {
   const amount = payment && pays(payment.amount, payment.taxed)
-  if (b.status === 'trial' && !b.endsAt) return { label: 'First payment', value: amount ? `${amount}, when the trial ends` : 'When the trial ends', under: '' }
-  return { label: 'Next payment', value: amount ? `${amount} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' }
+  const label = b.status === 'trial' ? 'First payment' : 'Next payment'
+  if (b.status === 'trial' && !b.endsAt) return { label, value: amount ? `${amount}, when the trial ends` : 'When the trial ends', under: '' }
+  return { label, value: amount ? `${amount} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' }
 }
 
 /** The button to Stripe's page: '' for who has nothing there to see to. */

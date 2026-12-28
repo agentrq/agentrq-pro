@@ -133,7 +133,7 @@ describe('what is paid', () => {
   // then says that, so the day of the first payment has to stand here.
   it('names the day of the first payment where the headline does not', () => {
     const [first] = lines({ ...active, status: 'trial', endsAt: later }, { amount: 2500, taxed: false })
-    expect(first.value).toBe('$25.00 on January 27, 2027')
+    expect(first).toEqual({ label: 'First payment', value: '$25.00 on January 27, 2027', under: '' })
   })
   it('says when more have joined than there are seats', () => {
     expect(lines({ ...active, people: 3 }, null)[1]).toEqual({ label: 'Seats', value: '3 used, 1 paid for', under: '1 seat for $20 a month' })
