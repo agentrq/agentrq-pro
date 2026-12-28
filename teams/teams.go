@@ -49,6 +49,9 @@ var AddOn = addon.AddOn{
 	// Whom to ask for a commercial license.
 	LicenseEmail:   "license@agentrq.com",
 	LicenseSubject: "Commercial License for Teams Add-on",
+	// Its own key, which the config page leaves out while the server's covers it.
+	LicenseField: "licenseKey",
+	LicensedBy:   licensedBy,
 }
 
 func init() {

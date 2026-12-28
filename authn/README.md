@@ -155,13 +155,18 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, on the **Free** plan, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only.
+Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
 - **Deleting an account** deletes its Personal organization, with the add-on on or off.
 
-`GET /api/v1/organization` answers the signed-in person's own organization, and no one else's. While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
+
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched.
+- `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
+
+While the database cannot be read, requests are refused with a 503 and nobody is signed out.
 
 ## What a sign-in needs
 

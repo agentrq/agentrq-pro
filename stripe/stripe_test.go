@@ -82,8 +82,13 @@ func statuses(t *testing.T, s *servertest.Server) map[int64]model.Status {
 func comes(t *testing.T, s *servertest.Server, id int64, name string) {
 	t.Helper()
 	s.AddUser(id, name)
-	// What its plan is only this add-on knows, on the Billing page.
-	if status, body := s.Call(id, "GET", "/organization", ""); status != 200 || strings.Contains(body, `"plan":"free"`) == limit.HasPlans() {
+	// What its plan is only this add-on knows, on the Billing page. Without it
+	// the server's license is what everybody works on.
+	plan := `"plan":"licensed"`
+	if limit.HasPlans() {
+		plan = `"plan":"unknown"`
+	}
+	if status, body := s.Call(id, "GET", "/organization", ""); status != 200 || !strings.Contains(body, plan) {
 		t.Fatalf("%s: %d %s", name, status, body)
 	}
 }

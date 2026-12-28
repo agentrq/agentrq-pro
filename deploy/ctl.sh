@@ -124,12 +124,12 @@ lock() {
 
 # ---- a change of the encryption key
 #
-# The server writes with AGENTRQ_SECRETS_ENCRYPTION_KEY and only reads with
-# the second one. While both are set it reads everything it stored, whichever
-# of the two wrote it, so a change stopped there loses nothing. The new key is
-# in rekey.state before anything uses it, the old one in old-keys.env for the
-# backups, and no key is ever on a command line.
-OTHER=AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY
+# While it changes, AGENTRQ_SECRETS_ENCRYPTION_KEY holds two, a comma between:
+# the server writes with the first and only reads with the second. It then
+# reads everything it stored, whichever of the two wrote it, so a change
+# stopped there loses nothing. The new key is in rekey.state before anything
+# uses it, the old one in old-keys.env for the backups, and no key is ever on a
+# command line.
 # What an earlier kit's files call the key. Read, and taken out by the next
 # write.
 FORMER=(WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY)
@@ -152,15 +152,26 @@ as_compose() {
 		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
 }
 same() { [ "$(as_compose "$1")" = "$(as_compose "$2")" ]; }
-# key_of TEXT: the encryption key in TEXT, under any of its names; two
-# different ones fail.
+# first VALUE, second VALUE: the key the server writes with, and while the key
+# changes the other one, only read with: 65 bytes with a comma after the 32nd
+# are two (as setup.sh has it).
+first() {
+	local LC_ALL=C
+	if [ -n "$(second "$1")" ]; then printf '%s' "${1:0:32}"; else printf '%s' "$1"; fi
+}
+second() {
+	local LC_ALL=C
+	[ "${#1}" -ne 65 ] || [ "${1:32:1}" != , ] || printf '%s' "${1:33}"
+}
+# key_of TEXT: the encryption key in TEXT, or both, under any of its names; two
+# different values fail.
 key_of() {
 	local line key=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
 		[ -n "$(as_compose "${line#*=}")" ] || continue
 		[ -z "$key" ] || same "$key" "${line#*=}" || return 1
-		key=${line#*=}
+		key=$(as_compose "${line#*=}")
 	done < <(printf '%s\n' "$1")
 	printf '%s' "$key"
 }
@@ -193,7 +204,7 @@ server_keys() {
 	id=$(dc ps -q app </dev/null) && [ -n "$id" ] || return 1
 	env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id") || return 1
 	key=$(key_of "$env") || return 1
-	same "$key" "$1" && same "$(value "$env" "$OTHER")" "$2"
+	same "$(first "$key")" "$1" && same "$(second "$key")" "$2"
 }
 
 # restart KEY OTHER HINT: the server again, with these two keys, and answering.
@@ -211,10 +222,10 @@ restart() {
 }
 
 check_exec() { dc exec -T app /agentrq rekey --check </dev/null; }
-# check_run OTHER: the same with OTHER as the second key, in a container of its
-# own, so that the server need not run.
+# check_run KEYS: the same with KEYS, in a container of its own, so that the
+# server need not run. An earlier kit's name for the key would contradict them.
 check_run() {
-	AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY=$(as_compose "$1") dc run --rm -T -e "$OTHER" --entrypoint /agentrq app rekey --check </dev/null
+	AGENTRQ_SECRETS_ENCRYPTION_KEY=$1 dc run --rm -T -e AGENTRQ_SECRETS_ENCRYPTION_KEY -e AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY= --entrypoint /agentrq app rekey --check </dev/null
 }
 
 # count_keys [CHECK...]: how many stored values are not under the current key, from
@@ -240,6 +251,7 @@ count_keys() {
 	}
 }
 
+newer="it is older than this kit, so get a newer one (agentrq-rp-pro update, or setup.sh --image)"
 # image: the one compose makes containers of.
 image() { kv "$DIR/.env" RP_PRO_IMAGE; }
 # in_image IMAGE TEXT: TEXT is in IMAGE's agentrq. That is read, never run: an
@@ -253,8 +265,9 @@ in_image() {
 	docker rm "$id" >/dev/null
 	return "$rc"
 }
-# has_rekey IMAGE: it can change a key.
-has_rekey() { in_image "$1" skip-unreadable; }
+# has_rekey IMAGE: it can change a key, given both in the one variable. The text
+# is from what agentrq says of a value it cannot use.
+has_rekey() { in_image "$1" "two such keys with only a comma"; }
 
 # on_image: the running server is on the image that a restart would take, so
 # that a change of key is never an upgrade as well.
@@ -298,31 +311,33 @@ save() {
 # Another one, put there since by hand or by a restore, is not for this to
 # take away.
 known() {
-	local f line
+	local f line v k
 	for f in "$DIR/pro.env" "$DIR/secrets.env"; do
 		while IFS= read -r line || [ -n "$line" ]; do
-			case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=* | "$OTHER"=*) ;; *) continue ;; esac
-			[ -n "$(as_compose "${line#*=}")" ] || continue
-			same "${line#*=}" "$old" || same "${line#*=}" "$new" ||
-				die "$f has a key that is neither the old nor the new one of this change (both are in $STATE): put one of them back. If the server's key was changed another way since, remove $STATE and run rekey again. Neither file was written"
+			case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
+			v=$(as_compose "${line#*=}")
+			for k in "$(first "$v")" "$(second "$v")"; do
+				[ -z "$k" ] || same "$k" "$old" || same "$k" "$new" ||
+					die "$f has a key that is neither the old nor the new one of this change (both are in $STATE): put one of them back. If the server's key was changed another way since, remove $STATE and run rekey again. Neither file was written"
+			done
 		done <"$f"
 	done
 }
 
 # begin: what is checked before a change, then its new key saved.
 begin() {
-	local pro secrets key second other
-	pro=$(<"$DIR/pro.env") secrets=$(<"$DIR/secrets.env")
-	key=$(key_of "$pro") || key=""
-	[ -n "$key" ] || die "pro.env has no single encryption key: run setup.sh"
-	second=$(key_of "$secrets") || second=""
-	same "$key" "$second" ||
+	local pro secrets key other
+	pro=$(key_of "$(<"$DIR/pro.env")") || pro=""
+	[ -n "$pro" ] || die "pro.env has no single encryption key: run setup.sh"
+	secrets=$(key_of "$(<"$DIR/secrets.env")") || secrets=""
+	key=$(first "$pro")
+	same "$key" "$(first "$secrets")" ||
 		die "secrets.env and pro.env do not have the same encryption key: run setup.sh first, which says which is right"
-	other=$(value "$pro" "$OTHER") second=$(value "$secrets" "$OTHER")
-	[ -n "$other" ] || other=$second
-	[ -z "$second" ] || same "$other" "$second" ||
-		die "secrets.env and pro.env have two different $OTHER: keep the one that opens the database"
-	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: it needs agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image). Nothing was changed"
+	other=$(second "$pro") secrets=$(second "$secrets")
+	[ -n "$other" ] || other=$secrets
+	[ -z "$secrets" ] || same "$other" "$secrets" ||
+		die "secrets.env and pro.env have two different keys after the comma: keep the one that opens the database"
+	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: $newer. Nothing was changed"
 	if [ -n "$other" ] && ! same "$other" "$key"; then
 		# A standby promoted during a change, or keys set by hand.
 		! healthy || on_image
@@ -350,21 +365,22 @@ begin() {
 # the second, and the change goes on as any other: from then on "old" is the
 # backup's key and "new" the server's.
 restored() {
-	local pro key k next keys=() best="" least="" moved=0 lost=0 openers=0
+	local pro secrets key k next keys=() best="" least="" moved=0 lost=0 openers=0
 	# A run stopped part way is finished as it was begun.
 	if [ -z "$skip" ] && [ "$(kv "$STATE" STANDBY)" = restored ]; then
 		skip=$(kv "$STATE" SKIP)
 		[ -z "$skip" ] || say "leaving the values no key opens, as the run that was stopped here was told to ($skip)"
 	fi
-	pro=$(<"$DIR/pro.env")
-	key=$(key_of "$pro") || key=""
-	if [ -z "$key" ] || ! same "$key" "$(key_of "$(<"$DIR/secrets.env")")"; then
+	pro=$(key_of "$(<"$DIR/pro.env")") || pro=""
+	secrets=$(key_of "$(<"$DIR/secrets.env")") || secrets=""
+	key=$(first "$pro")
+	if [ -z "$key" ] || ! same "$key" "$(first "$secrets")"; then
 		die "pro.env and secrets.env do not have one and the same encryption key: run setup.sh first, which says which is right. Nothing was changed"
 	fi
-	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: it needs agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image). Nothing was changed"
+	has_rekey "$(image)" || die "the image in $DIR/.env cannot change a key: $newer. Nothing was changed"
 	! healthy || on_image
 	# Every other key in these files is kept, before any of them is written.
-	for k in "$(value "$pro" "$OTHER")" "$(value "$(<"$DIR/secrets.env")" "$OTHER")" "$(kv "$STATE" OLD)" "$(kv "$STATE" NEW)"; do
+	for k in "$(second "$pro")" "$(second "$secrets")" "$(kv "$STATE" OLD)" "$(kv "$STATE" NEW)"; do
 		[ -z "$(as_compose "$k")" ] || same "$k" "$key" || keep_old "$k"
 	done
 	# The last one kept first.
@@ -377,7 +393,8 @@ restored() {
 	say "looking for the key that opens the restored database"
 	# With none kept, the server's key alone is checked.
 	for k in "${keys[@]:-}"; do
-		count_keys check_run "$k" || die "rekey --check failed (above). Nothing was changed"
+		k=$(as_compose "$k")
+		count_keys check_run "$key${k:+,$k}" || die "rekey --check failed (above). Nothing was changed"
 		[ "$OTHER_N" = 0 ] || openers=$((openers + 1))
 		# A key that opens more of the settings goes before one that opens
 		# more values: without them the server does not start.
@@ -415,8 +432,8 @@ restored() {
 	# A second key left by an earlier change is kept, and no part of this one.
 	# Off the files before this one is saved: a plain rekey would find a third
 	# key there, and stop.
-	edit "$DIR/pro.env" "$OTHER"
-	edit "$DIR/secrets.env" "$OTHER"
+	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}"
+	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}"
 	save made
 }
 
@@ -424,8 +441,8 @@ restored() {
 # and counted.
 change() {
 	local again="Both keys are set, so it reads everything it stored: fix that, and run agentrq-rp-pro rekey again"
-	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$old" "${FORMER[@]}"
-	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$old" "${FORMER[@]}"
+	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new,$old" "${FORMER[@]}"
+	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new,$old" "${FORMER[@]}"
 	say "restarting the server with both keys"
 	restart "$new" "$old" "$again"
 	say "encrypting what is stored with the new key"
@@ -487,8 +504,8 @@ rekey() {
 
 	if [ -e "$STATE" ]; then
 		text=$(<"$STATE")
-		old=$(value "$text" OLD)
-		new=$(value "$text" NEW)
+		old=$(as_compose "$(value "$text" OLD)")
+		new=$(as_compose "$(value "$text" NEW)")
 		stage=$(value "$text" STAGE)
 		standby=$(value "$text" STANDBY)
 		[ -n "$skip" ] || skip=$(value "$text" SKIP)
@@ -496,7 +513,7 @@ rekey() {
 			die "$STATE is damaged. The keys are in secrets.env and $OLD_KEYS; with it removed, rekey goes by what pro.env holds"
 		[ "$back" = yes ] || say "finishing the change of key begun earlier"
 		[ "$stage" = changed ] || has_rekey "$(image)" ||
-			die "the image in $DIR/.env cannot change a key: go to agentrq-pro v0.7.0 or later (agentrq-rp-pro update, or setup.sh --image), then run rekey again"
+			die "the image in $DIR/.env cannot change a key: $newer. Then run rekey again"
 		# A server that is down gets the image in .env: that may be the repair.
 		! healthy || on_image
 		# --skip-unreadable given now, for the runs after this one too.
@@ -504,7 +521,7 @@ rekey() {
 	else
 		begin
 	fi
-	say "until the change has finished, run no other release's setup.sh here or on a standby: an older one takes a key off the server"
+	say "until the change has finished, run no other release's setup.sh here or on a standby: an older one cannot read two keys"
 
 	if [ "$stage" = made ] && has_follower && [ -z "$standby" ]; then
 		if [ "$alone" = yes ]; then
@@ -526,8 +543,8 @@ rekey() {
 	known
 
 	# Every value is under the new key: the old one comes off the server.
-	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}" "$OTHER"
-	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}" "$OTHER"
+	edit "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}"
+	edit "$DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "${FORMER[@]}"
 	say "restarting the server with the new key alone"
 	restart "$new" "" "Everything it stored is encrypted with the new key, which it has: fix what the log says, and run agentrq-rp-pro rekey again"
 	# A restore stopped the server, and its certificate's renewer with it. The
@@ -590,7 +607,7 @@ health) dc exec -T app /agentrq-rp health ;;
 rekey) rekey "$@" ;;
 # For setup.sh on a standby: the image a promotion starts has to read two keys.
 can-rekey)
-	has_rekey "$(image)" || die "$(image) cannot change a key: it is older than agentrq-pro v0.7.0"
+	has_rekey "$(image)" || die "$(image) cannot change a key: it is older than this kit"
 	;;
 # For setup.sh, and before going back to an older IMAGE: it takes its key from
 # the name setup.sh writes; 3 when not.
@@ -619,7 +636,7 @@ follower-bundle)
 	# both keys, the new one as its own.
 	if [ -e "$STATE" ] && [ "$(kv "$STATE" STAGE)" = made ]; then
 		new=$(kv "$STATE" NEW)
-		edit "$tmp/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new" "$OTHER=$(kv "$STATE" OLD)" "${FORMER[@]}"
+		edit "$tmp/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_KEY="$new,$(as_compose "$(kv "$STATE" OLD)")" "${FORMER[@]}"
 	fi
 	[ ! -s "$DIR/licence.key" ] || cp "$DIR/licence.key" "$tmp/"
 	[ ! -s "$DIR/acme-ca.pem" ] || cp "$DIR/acme-ca.pem" "$tmp/"
@@ -643,7 +660,7 @@ promote)
 	fi
 	dc up -d --remove-orphans
 	say "agentrq-rp-pro is starting here: ctl.sh status. The old leader must never serve again: set it up anew as this host's follower"
-	[ -z "$(kv "$DIR/pro.env" "$OTHER")" ] ||
+	[ -z "$(second "$(key_of "$(<"$DIR/pro.env")")")" ] ||
 		say "this host has two encryption keys, from a change of key on the old leader: agentrq-rp-pro rekey finishes it"
 	;;
 help | -h | --help) sed -n '5,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;

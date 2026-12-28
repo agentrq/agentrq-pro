@@ -7,6 +7,7 @@ package license
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ import (
 func TestChoose(t *testing.T) {
 	day := 24 * time.Hour
 	good := map[string]License{
-		"good": {ServerName: "good"}, "until": {ServerName: "until", ExpiresAt: now.Add(day)},
+		"good": {ServerName: "good", Type: NonCommercial}, "until": {ServerName: "until", ExpiresAt: now.Add(day)},
 		"old": {ServerName: "old", ExpiresAt: now.Add(-day)}, "older": {ServerName: "older", ExpiresAt: now.Add(-2 * day)},
 	}
 	for name, c := range map[string]struct {
@@ -43,7 +44,7 @@ func TestChoose(t *testing.T) {
 			zlog.Logger = zerolog.New(&log)
 			defer func() { zlog.Logger = real }()
 			var tried []string
-			ended, err := Choose(Choice{Edition: Commercial, Keys: c.keys, Names: []string{"agentrq.example"}, Now: now, Cover: func(edition, key string, names []string, at time.Time) (License, error) {
+			l, ended, err := Choose(Choice{Edition: Commercial, Keys: c.keys, Names: []string{"agentrq.example"}, Now: now, Cover: func(edition, key string, names []string, at time.Time) (License, error) {
 				if edition != Commercial || !slices.Equal(names, []string{"agentrq.example"}) || at != now {
 					t.Errorf("asked for %s, %q at %s", edition, names, at)
 				}
@@ -56,6 +57,9 @@ func TestChoose(t *testing.T) {
 			}})
 			if ended != c.ended || !errors.Is(err, c.err) || !slices.Equal(tried, c.tried) {
 				t.Errorf("ended %v, %v, having tried %q", ended, err, tried)
+			}
+			if of := good[strings.TrimSpace(append(c.tried, "")[max(len(c.tried)-1, 0)])]; !c.ended && !reflect.DeepEqual(l, of) || c.ended && l.ServerName != "old" {
+				t.Errorf("licensed by %+v, want %+v", l, of)
 			}
 			if got := log.String(); !strings.Contains(got, c.log) || strings.Count(got, "\n") != min(len(c.log), 1) {
 				t.Errorf("logged %s", got)

@@ -25,6 +25,10 @@
           <button v-else type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
         <p v-if="deletes && !confirming" role="alert" data-test="billing-deletes" class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ deletes }}</p>
+        <div v-if="tells" data-test="billing-first" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
+          <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ tells }}</p>
+          <button type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
+        </div>
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
           <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
@@ -42,7 +46,7 @@
             <p class="text-sm/6 text-quiet text-pretty">{{ confirming ? 'Nothing else is needed from you.' : head.says }}</p>
             <p v-if="subscribed(billing)" data-test="billing-details" class="mt-1 text-xs/5 text-quiet text-pretty">Payment details and invoices are on Stripe's page.</p>
           </div>
-          <button v-if="billing.hasCustomer && !confirming && !(needs && !billing.pendingUntil)" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
+          <button v-if="billing.hasCustomer && !confirming && !tells && !(needs && !billing.pendingUntil)" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
 
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
@@ -60,22 +64,21 @@
         </dl>
       </section>
 
-      <form v-if="canChange && most" class="space-y-3" @submit.prevent="askAgents">
+      <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">
         <div>
-          <label for="billing-extra" class="block text-sm/6 font-bold text-ink">Extra agents</label>
-          <p id="billing-extra-help" class="text-xs/5 text-quiet text-pretty">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}. {{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }}</p>
+          <h2 id="billing-amounts" class="text-sm/6 font-bold text-ink">{{ most ? 'Seats and extra agents' : 'Seats' }}</h2>
+          <p class="text-xs/5 text-quiet text-pretty">{{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }} You see what it costs before anything changes.</p>
         </div>
-        <div class="flex flex-wrap items-center gap-3">
-          <NumberField id="billing-extra" v-model="extra" unit="agents" :invalid="!!wrong" :described-by="wrong ? 'billing-extra-help billing-extra-error' : 'billing-extra-help'" />
-          <button type="submit" data-test="billing-extra-save" :class="PRIMARY_BUTTON" :disabled="busy || extra.trim() === String(billing.extraAgents)">Change</button>
+        <div class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
+          <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="billing.people" :most="billing.seatsMost" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent')}` : '' }}. Each person needs one.</AmountForm>
+          <AmountForm v-if="most" id="billing-extra" label="Extra agents" unit="agents" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
         </div>
-        <p v-if="wrong" id="billing-extra-error" role="alert" data-test="billing-extra-error" :class="ERROR">{{ wrong }}</p>
-      </form>
+      </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :people="billing.people" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
-        <template v-else>{{ tax && `All prices${tax}. ` }}You pay on Stripe's page, which may show the price in your own currency. You can cancel at any time.</template>
+        <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
       </PlanOffers>
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
@@ -87,13 +90,13 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef } from 'vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
-import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
-import { ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, subscribed, time, trial, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, firstPayment, headline, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
 import { money, plural } from '../money'
+import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
 
@@ -123,13 +126,13 @@ const stale = ref(null)
 // to Stripe.
 const busy = ref(false)
 const confirming = ref(false)
-const extra = ref('')
-const wrong = ref('')
 // The change that is asked about: { title, to }.
 const change = ref(null)
 
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
+// What is paid at the end of the trial, unless something else needs doing.
+const tells = computed(() => (confirming.value || needs.value ? '' : trialSays(billing.value, payment.value)))
 const deletes = computed(() => deletion(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const tax = computed(() => plusTax(billing.value, payment.value))
@@ -155,8 +158,6 @@ function show(b) {
   emit('shown', b)
   // Open again: the app stops saying that it is closed, and loads the rest.
   if (!b.closed) noteAccount(null)
-  extra.value = String(b.extraAgents)
-  wrong.value = ''
   payment.value = null
 }
 
@@ -183,11 +184,7 @@ async function fresh(says, unsure = false) {
     stale.value = doubt
     return
   }
-  // What they are typing stays.
-  const typed = extra.value
-  const touched = typed !== String(billing.value.extraAgents)
   show(b)
-  if (touched && !busy.value) extra.value = typed
   stale.value = doubt = null
   price()
 }
@@ -213,7 +210,7 @@ async function confirmed() {
       show(b)
       price()
       confirming.value = false
-      news.value = { good: true, begun: true, says: b.status === 'trial' ? `Your trial has begun. You can cancel until ${time(b.paidUntil)} without paying.` : 'Thank you. Your subscription has begun.' }
+      news.value = { good: true, begun: true, says: b.status === 'trial' ? 'Your trial has begun.' : 'Thank you. Your subscription has begun.' }
       return
     }
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
@@ -311,17 +308,14 @@ const undo = () => act(async () => {
   await fresh(NOT_YET, true)
 })
 
-function take(offer, period) {
-  if (!canChange.value) return leave(() => openCheckout(orderOf(billing.value, offer, period)))
+function take(offer, period, seats) {
+  if (!canChange.value) return leave(() => openCheckout(orderOf(billing.value, offer, period, seats)))
   change.value = { title: offer.id === billing.value.plan.id ? `Pay for ${offer.name} ${by(period)}?` : `Change to ${offer.name}?`, to: changeTo(billing.value, offer, period) }
 }
 
-function askAgents() {
-  const n = /^\d+$/.test(extra.value.trim()) ? Number(extra.value) : -1
-  wrong.value = n < 0 || n > most.value ? `Give a whole number from 0 to ${most.value.toLocaleString('en-US')}.` : ''
-  if (wrong.value || n === billing.value.extraAgents) return
-  change.value = { title: n ? `Change to ${plural(n, 'extra agent')}?` : 'Go on without extra agents?', to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: n } }
-}
+const ask = (title, amounts) => { change.value = { title, to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: billing.value.extraAgents, ...amounts } } }
+const askSeats = (seats) => ask(`Change to ${plural(seats, 'seat')}?`, { seats })
+const askAgents = (n) => ask(n ? `Change to ${plural(n, 'extra agent')}?` : 'Go on without extra agents?', { extraAgents: n })
 
 function closeChange(seen) {
   change.value = null
