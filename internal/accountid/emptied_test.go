@@ -135,6 +135,8 @@ func ofAccount(w whose, first int64) []placed {
 		{table: "addon_webhook_webhooks", id: "id", set: map[string]any{"id": first, "workspace_id": w.workspace}, fate: goes},
 		{table: "addon_webhook_webhook_deliveries", id: "id", set: map[string]any{"id": first, "webhook_id": first}, fate: goes},
 		{table: "addon_teams_memory_exclusions", id: "workspace_id", set: map[string]any{"workspace_id": w.workspace, "excluded_user_id": w.other}, fate: goes},
+		// Of an address, which the account keeps.
+		{table: "addon_teams_invitation_emails", id: "email_hash", set: map[string]any{"email_hash": fmt.Sprintf("hash-%d", first)}},
 		// The server's: a start of it, and a file that is still to be deleted.
 		{table: "addon_teams_starts", id: "id", set: map[string]any{"id": first}},
 		{table: "addon_teams_deleted_files", id: "storage_id", set: map[string]any{"storage_id": fmt.Sprintf("old-%d", first)}},
