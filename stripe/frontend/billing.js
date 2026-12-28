@@ -25,8 +25,8 @@ const paysOn = (b) => !!b.endsAt && !!b.paidUntil && new Date(b.endsAt) > new Da
 /** Whether a payment comes when the paid period is over. */
 export const paysNext = (b) => subscribed(b) && !b.unknownPrice && b.status !== 'unpaid' && !!b.paidUntil && (!b.endsAt || paysOn(b))
 
-// As many as a change pays for: everybody there is by now.
-const everybody = (b) => Math.max(b.seats, b.people)
+/** As many seats as another change pays for: those there are, and one for everybody by now. */
+export const seatsNow = (b) => Math.max(b.seats, b.people)
 
 /** Whether it can be changed here now; `notice`, `next` or `changing` says why not. */
 export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil && !b.changing
@@ -35,7 +35,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period) => ({ planId: offer.id, period, seats: b.people, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer) })
+export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer) })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 
@@ -77,6 +77,37 @@ export function headline(b) {
 /** What becomes of the data once the subscription ended; '' where it stays. */
 export const deletion = (b) => (b.deletesAt ? `Your data is deleted on ${time(b.deletesAt)}, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
 
+/** The whole number that was typed, from least to most, or null. */
+export function whole(text, least, most) {
+  const n = /^\d+$/.test(text.trim()) ? Number(text) : -1
+  return n < least || n > most ? null : n
+}
+
+/** What is wrong with a number outside of those. */
+export const wrongNumber = (least, most) => `Give a whole number from ${least.toLocaleString('en-US')} to ${most.toLocaleString('en-US')}.`
+
+const CANCEL = 'cancel before then under Manage subscription'
+
+/** What is paid first with an offer, and when, and how not to: said before anybody gives a card. */
+export function firstPayment(offer, period, seats, days, tax) {
+  const amount = `${pays(seats * seatPrice(offer, period))}${tax}`
+  if (!days) return `You pay ${amount} today, and again every ${period}. You can cancel at any time before the next payment.`
+  const at = new Date()
+  at.setDate(at.getDate() + days)
+  return `${plural(days, 'day')} free. If you start today, you pay ${amount} on ${day(at)}, and again every ${period}. To pay nothing, ${CANCEL}.`
+}
+
+/**
+ * The same during the trial; '' where nothing is about to be paid. The amount is
+ * what Stripe says of the first payment, or none: added up here it would be wrong
+ * for who has a credit or a discount, and so may be every payment after it.
+ */
+export function trialSays(b, payment) {
+  if (b.status !== 'trial' || !paysNext(b)) return ''
+  const then = payment ? `You then pay ${pays(payment.amount, payment.taxed)} for the first ${b.period}, and ${by(b.period)} from then on.` : 'Your subscription then begins.'
+  return `Your trial ends on ${time(b.paidUntil)}. ${then} To pay nothing, ${CANCEL}.`
+}
+
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */
 export const costsNow = (quote) => Boolean(quote.due || quote.dueTaxed)
 
@@ -111,10 +142,10 @@ export function keptFor(plan) {
 const endless = (plan) => !plan.agentsIncluded && [undefined, Infinity].includes(allowed(plan, 'agents'))
 
 /** What a plan gives, one line each. */
-export function features(plan, period) {
+export function features(plan, period, seats = 1) {
   const sells = mostExtra(plan, period, 1), kept = keptFor(plan)
   const most = allowed(plan, 'agents')
-  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person${seats > 1 ? `, ${(plan.agentsIncluded * seats).toLocaleString('en-US')} with ${plural(seats, 'seat')}` : ''}` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
   return [agents, sells && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
 }
 
@@ -146,7 +177,12 @@ export function lines(b, payment) {
   if (paysNext(b)) {
     out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${pays(payment.amount, payment.taxed)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' })
   }
-  if (subscribed(b)) out.push({ label: 'People', value: paid(b.seats, 'person', 'people', b.seatAmount, b.period, tax) })
+  if (subscribed(b)) {
+    const n = (v) => v.toLocaleString('en-US')
+    // Who joined before there were seats to buy may have none yet.
+    const used = b.people > b.seats ? `${n(b.people)} used, ${n(b.seats)} paid for` : `${n(b.people)} of ${n(b.seats)} used`
+    out.push({ label: 'Seats', value: used, under: paid(b.seats, 'seat', 'seats', b.seatAmount, b.period, tax) })
+  }
   // While it is not paid the server's own limits count, and nothing is deleted.
   const counts = b.status !== 'unpaid'
   const agents = agentsLine(b, counts, tax), kept = counts && keptFor(b.plan)
@@ -156,9 +192,9 @@ export function lines(b, payment) {
 }
 
 /** The change that is still to come, in a sentence. */
-export function nextSays({ from, plan, period, extraAgents }) {
+export function nextSays({ from, plan, period, seats, extraAgents }) {
   if (!plan) return `From ${day(from)} it changes to something that was set up in Stripe.`
-  return `From ${day(from)} you have ${plan.name}, paid ${by(period)}${extraAgents ? `, with ${plural(extraAgents, 'extra agent')}` : ''}.`
+  return `From ${day(from)} you have ${plan.name} with ${plural(seats, 'seat')}${extraAgents ? ` and ${plural(extraAgents, 'extra agent')}` : ''}, paid ${by(period)}.`
 }
 
 /** What says which change is shown, to take back that one. */
@@ -169,17 +205,21 @@ export const mostExtra = (plan, period, seats) => (agentPrice(plan, period) ? ro
 const room = (plan, seats) => (endless(plan) ? 0 : Math.max(plan.agentsMost - plan.agentsIncluded, 0) * seats)
 
 /** The change to another plan or period: the extra agents come along as far as it sells them. */
-export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, everybody(b))) })
+export const changeTo = (b, plan, period) => ({ planId: plan.id, period, extraAgents: Math.min(b.extraAgents, mostExtra(plan, period, seatsNow(b))) })
 
 /** The most they can have now, at the price that is theirs. Who has more than the plan allows by now keeps them. */
-export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, everybody(b)) : 0, b.extraAgents)
+export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, seatsNow(b)) : 0, b.extraAgents)
 
 // What extra agents cost with another plan or period: they keep that price, also who buys none yet.
 const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) =>
   agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
 
-// A change pays for everybody there is by then.
-const peopleSay = (b, { seats }) => (seats > b.seats ? [`It is for ${plural(seats, 'person', 'people')}, as many as you are now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : [])
+// The seats that were asked for, or one more for everybody who joined since.
+function seatsSay(b, change, { seats }) {
+  if (!change.seats) return seats > b.seats ? [`It is for ${plural(seats, 'seat')}, as many as you are people now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : []
+  const agents = b.plan?.agentsIncluded
+  return agents ? [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`] : []
+}
 
 // What becomes of the extra agents with another plan or period.
 function agentsSay(b, { planId, period, extraAgents }) {
@@ -193,7 +233,7 @@ function agentsSay(b, { planId, period, extraAgents }) {
 /** What a quoted change does, one sentence each. */
 export function changeSays(b, change, quote) {
   const rate = pays(quote.recurring, quote.recurringTaxed, each(change.period))
-  const agents = [...peopleSay(b, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
+  const agents = [...seatsSay(b, change, quote), ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
   if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on you pay ${rate}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
   return [now, `From ${day(quote.from)} it is ${rate}.`, ...agents]

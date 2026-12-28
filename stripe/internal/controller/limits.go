@@ -61,14 +61,15 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	if err != nil {
 		return limit.Plan{}, err
 	}
-	people := s.Seats
+	people, seats := s.Seats, s.SeatsToFill()
 	if s.Status == entity.StatusFree {
 		// Nobody is paid for: it is for everybody there is.
+		seats = 0
 		if people, err = r.CountPeople(ctx, organization); err != nil {
 			return limit.Plan{}, err
 		}
 	}
-	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people)
+	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
 	return out, nil
 }

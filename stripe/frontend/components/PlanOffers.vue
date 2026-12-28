@@ -5,12 +5,19 @@
 -->
 
 <!-- The plans an organization can take, by the month or by the year. `label` is
-     what the button of one says. -->
+     what the button of one says. With `pays`, which says what is paid first and
+     when, the number of seats is chosen here too. -->
 <template>
   <section aria-labelledby="plan-offers" class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 id="plan-offers" class="text-sm/6 font-bold text-ink">{{ title }}</h2>
       <SegmentedControl v-if="periods.length > 1" v-model="period" :options="periods" aria-labelledby="plan-offers" />
+    </div>
+    <div v-if="pays" class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <label for="billing-start-seats" class="text-sm/6 font-semibold text-ink">Seats</label>
+      <NumberField id="billing-start-seats" v-model="typed" :invalid="wrong" described-by="billing-start-help" />
+      <!-- In one place, so that nothing moves while they type. -->
+      <p id="billing-start-help" data-test="billing-start-help" aria-live="polite" class="basis-full sm:basis-64 sm:flex-1 text-xs/5 text-pretty" :class="wrong ? 'text-red-600 dark:text-red-400' : 'text-quiet'">{{ wrong ? wrongNumber(seats, most) : `One for each person. You are ${plural(seats, 'person', 'people')} now, and can add seats later.` }}</p>
     </div>
     <ul v-if="shown.length" class="border-t border-line">
       <li v-for="o in shown" :key="o.id" data-test="billing-offer" class="py-5 border-b border-line grid gap-x-8 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -18,7 +25,7 @@
           <h3 class="text-base/7 font-semibold text-ink break-words">{{ o.name }}</h3>
           <p v-if="o.description" class="text-sm/6 text-quiet text-pretty break-words">{{ o.description }}</p>
           <ul class="mt-3 space-y-1.5">
-            <li v-for="f in features(o, period)" :key="f" class="flex gap-2 text-sm/6 text-ink">
+            <li v-for="f in features(o, period, count)" :key="f" class="flex gap-2 text-sm/6 text-ink">
               <svg class="w-4 h-6 shrink-0 text-quiet" fill="none" viewBox="0 0 16 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12.5l3.5 3.5L13 8.5" /></svg>
               {{ f }}
             </li>
@@ -28,10 +35,14 @@
           <p>
             <span class="text-2xl/8 font-black text-ink tabular-nums">{{ money(seatPrice(o, period)) }}</span>
             <span class="block text-xs/5 text-quiet">per person {{ each(period) }}</span>
-            <span v-if="people > 1" class="block text-xs/5 text-quiet">{{ money(people * seatPrice(o, period)) }} {{ each(period) }} for your {{ plural(people, 'person', 'people') }}</span>
+            <span v-if="pays || count > 1" data-test="billing-total" class="block text-sm/6 text-ink tabular-nums">{{ money(count * seatPrice(o, period)) }} {{ each(period) }} for {{ plural(count, 'seat') }}</span>
             <span v-if="other(o)" class="block text-xs/5 text-quiet">{{ other(o) }}</span>
           </p>
-          <button type="button" data-test="billing-take" :class="PRIMARY_BUTTON" class="w-full sm:w-auto" :disabled="busy" @click="emit('take', o, period)">{{ label(o, period) }}</button>
+          <button v-if="!pays" type="button" data-test="billing-take" :class="PRIMARY_BUTTON" class="w-full sm:w-auto" :disabled="busy" @click="emit('take', o, period, count)">{{ label(o, period) }}</button>
+        </div>
+        <div v-if="pays" class="sm:col-span-2 flex flex-col sm:flex-row sm:items-center gap-x-8 gap-y-3">
+          <p :id="`billing-pays-${o.id}`" data-test="billing-pays" class="flex-1 text-sm/6 font-semibold text-ink text-pretty">{{ pays(o, period, count) }}</p>
+          <button type="button" data-test="billing-take" :class="PRIMARY_BUTTON" class="w-full sm:w-auto shrink-0" :disabled="busy || !chosen" :aria-describedby="`billing-pays-${o.id}`" @click="emit('take', o, period, count)">{{ label(o, period) }}</button>
         </div>
       </li>
     </ul>
@@ -41,10 +52,11 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import NumberField from '../../../agentrq/frontend/src/components/NumberField.vue'
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { by, each, features } from '../billing'
+import { by, each, features, whole, wrongNumber } from '../billing'
 import { money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
@@ -53,8 +65,10 @@ const props = defineProps({
   label: { type: Function, required: true },
   // What the organization pays now, { id, period }: it is not offered again.
   current: { type: Object, default: null },
-  // Everybody in the organization is paid for.
-  people: { type: Number, default: 1 },
+  // As many as are paid for; with pays the fewest, and most the most.
+  seats: { type: Number, default: 1 },
+  most: { type: Number, default: 1 },
+  pays: { type: Function, default: null },
   busy: Boolean,
   // The period that is shown first, of an address: anything, or none.
   start: { type: String, default: '' },
@@ -82,6 +96,19 @@ const period = computed({
   set: (p) => { picked.value = p },
 })
 const shown = computed(() => takes(period.value))
+
+// null for what cannot be had: the last number that could is shown on.
+const typed = ref(String(props.seats))
+const chosen = computed(() => whole(typed.value, props.seats, props.most))
+// Not while they have only emptied it to type another.
+const wrong = computed(() => !chosen.value && !!typed.value.trim())
+const kept = ref(props.seats)
+watch(chosen, (n) => { if (n) kept.value = n })
+// Somebody joined meanwhile.
+watch(() => props.seats, (n) => {
+  if (!chosen.value) typed.value = String(n)
+})
+const count = computed(() => (props.pays ? Math.max(kept.value, props.seats) : props.seats))
 
 // The price of the other period, or what the year saves.
 const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)

@@ -73,14 +73,15 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 	if was, err = c.plan(ctx, s.PlanID); err != nil && !errors.Is(err, entity.ErrNoPlan) {
 		return m, err
 	}
-	people, err := c.Repository.CountPeople(ctx, who.OrganizationID)
+	people, err := c.people(ctx, who.OrganizationID)
 	if err != nil {
 		return m, err
 	}
 	if ch.Seats == 0 {
-		ch.Seats = s.Seats
+		ch.Seats = max(s.Seats, people)
+	} else if err := checkSeats(ch.Seats, people); err != nil {
+		return m, err
 	}
-	ch.Seats = max(ch.Seats, people)
 
 	// Who stays on a plan goes on at the price they have, on sale or not, also
 	// for the first extra agent.
@@ -185,6 +186,17 @@ func (c *controller) agents(ctx context.Context, p entity.Plan, people, extra in
 		return n + extra, nil
 	}
 	return endless, nil
+}
+
+// checkSeats is whether an organization with people in it can have seats.
+func checkSeats(seats, people int64) error {
+	switch most := max(entity.SeatsMost, people); {
+	case seats < people:
+		return entity.WrongError{Field: "seats", Text: fmt.Sprintf("Your organization has %d people by now, and each of them needs a seat.", people)}
+	case seats > most:
+		return entity.WrongError{Field: "seats", Text: fmt.Sprintf("At most %d seats can be bought.", most)}
+	}
+	return nil
 }
 
 // checkAgents is whether p can be had with as many extra agents as ch asks for.
@@ -377,7 +389,7 @@ func (c *controller) change(ctx context.Context, who entity.Buyer, ch entity.Cha
 		// hold is over.
 		zlog.Warn().Err(unread).Int64("organization_id", who.OrganizationID).Msg("[stripe] a change was made and could not be read yet")
 	}
-	audit.SuccessFromContext(ctx, AuditChange).Int64("organization_id", who.OrganizationID).Int16("plan", ch.PlanID).Int64("extra_agents", ch.ExtraAgents).
+	audit.SuccessFromContext(ctx, AuditChange).Int64("organization_id", who.OrganizationID).Int16("plan", ch.PlanID).Int64("seats", m.is.Seats).Int64("extra_agents", ch.ExtraAgents).
 		Bool("at_once", m.atOnce).Bool("waits_for_payment", payURL != "").Msg("a subscription was changed")
 	return payURL, unread != nil, nil
 }

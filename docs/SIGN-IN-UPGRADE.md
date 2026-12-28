@@ -112,7 +112,7 @@ again on `addon_authn_users`.
 **5. Back up the database.** Keep the server's secrets with the backup:
 without the encryption key, `AGENTRQ_SECRETS_ENCRYPTION_KEY`, the database
 cannot be read. **Do not change it during this upgrade**, and never edit it by
-hand: once you are on v0.7.0 or later it can be changed with the
+hand: after the upgrade it can be changed with the
 [deploy kit](../deploy/README.md#change-the-encryption-key), the
 [AWS templates](../deploy/aws/README.md#change-the-encryption-key) or
 [`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md).
@@ -220,10 +220,10 @@ Before it answers any request, the server:
    `addon_authn_users`, with the same ids, compares them row by row, and drops
    `users`. This is one transaction: on any difference nothing is moved, the
    server does not start, and the log says why.
-4. Gives everyone an organization of their own, named Personal, on the Free
-   plan, and counts them. If any account would be left without one, the server
-   does not start, and the log says why. **The accounts are moved by then**:
-   see [Going back](#going-back) before you start an older version.
+4. Gives everyone an organization of their own, named Personal, and counts
+   them. If any account would be left without one, the server does not start,
+   and the log says why. **The accounts are moved by then**: see [Going
+   back](#going-back) before you start an older version.
 
 A later start moves nothing. It only makes an organization for an account
 that has none.

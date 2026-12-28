@@ -38,6 +38,8 @@ type fakeRepository struct {
 	move                                error
 	did                                 []string
 	moved                               []entity.Move
+	joined                              []model.Joined
+	list                                error
 	snapshot                            bool
 }
 
@@ -138,6 +140,14 @@ func (f *fakeRepository) ListMembers(_ context.Context, id int64) ([]model.Membe
 		}
 	}
 	return nil, nil
+}
+
+func (f *fakeRepository) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
+	return userID == 7 && accountID == 8, f.list
+}
+
+func (f *fakeRepository) ListJoined(context.Context, int64) ([]model.Joined, error) {
+	return f.joined, f.list
 }
 
 func (f *fakeRepository) CountMembers(context.Context, int64) (int64, error) { return 0, nil }
@@ -243,7 +253,7 @@ func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
 	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
-	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanFree || !reflect.DeepEqual(org.Members, want) {
+	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanLicensed || !reflect.DeepEqual(org.Members, want) {
 		t.Errorf("answered %+v, %v", org, err)
 	}
 	for name, c := range map[string]struct {
@@ -253,6 +263,41 @@ func TestOf(t *testing.T) {
 		o, _ := orgsOn(&c.f, c.people, nil)
 		if org, err := o.Of(context.Background(), 7); !errors.Is(err, errDown) || org.ID != 0 {
 			t.Errorf("%s not read: %+v, %v", name, org, err)
+		}
+	}
+}
+
+func TestWorksOn(t *testing.T) {
+	o, _ := orgsOn(&fakeRepository{}, nil, nil)
+	for account, want := range map[int64]bool{8: true, 9: false} {
+		if may, err := o.WorksOn(context.Background(), 7, account); may != want || err != nil {
+			t.Errorf("on %d: %v, %v", account, may, err)
+		}
+	}
+	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
+	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
+		t.Errorf("not read, it answers %v", err)
+	}
+}
+
+// Where a person can work: their own is there from the first, and one whose
+// account is gone is not.
+func TestWorkplaces(t *testing.T) {
+	joined := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Personal", Role: model.RoleMember}, {AccountID: 5, Name: "Personal", Role: model.RoleMember}}
+	f := &fakeRepository{joined: joined}
+	o, counted := orgsOn(f, nil, nil)
+	got, err := o.Workplaces(context.Background(), 8)
+	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 7, Name: "Ada", Role: entity.RoleMember}}
+	if err != nil || !slices.Equal(got, want) || len(*counted) != 1 {
+		t.Errorf("answered %+v, %v, counted %v, want %+v", got, err, *counted, want)
+	}
+	for name, c := range map[string]struct {
+		f      fakeRepository
+		people error
+	}{"their own": {fakeRepository{read: errDown}, nil}, "the list": {fakeRepository{list: errDown}, nil}, "the people": {fakeRepository{joined: joined}, errDown}} {
+		o, _ := orgsOn(&c.f, c.people, nil)
+		if got, err := o.Workplaces(context.Background(), 8); got != nil || !errors.Is(err, errDown) {
+			t.Errorf("%s not read: %+v, %v", name, got, err)
 		}
 	}
 }

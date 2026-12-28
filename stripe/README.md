@@ -2,7 +2,7 @@
 
 An organization buys its plan through [Stripe](https://stripe.com). This add-on keeps what each one bought, as Stripe has it.
 
-**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. The server's admins make the plans on the **Plans** page. Nobody is told by email of a payment that failed, and nothing is done yet about somebody who leaves an organization they pay for.
+**It is not finished.** An admin of an organization subscribes under **Settings → Billing**. There an admin also chooses the number of seats, one for each person: more count at once, fewer from the next payment on, and in the trial both at once. The server's admins make the plans on the **Plans** page. Nobody is told by email of a payment that failed, and nothing is done yet about somebody who leaves an organization they pay for.
 
 Stripe is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Stripe Add-on".
 

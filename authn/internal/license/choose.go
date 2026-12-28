@@ -25,10 +25,10 @@ type Choice struct {
 	Cover func(edition, key string, names []string, now time.Time) (License, error)
 }
 
-// Choose has no error when one of the keys covers the add-on, and logs it;
+// Choose is the license of the first key that covers the add-on, and logs it;
 // ended is then whether that license is in its days of grace, as no other
-// covers it. Otherwise it is why none does. A key is tried once.
-func Choose(c Choice) (ended bool, err error) {
+// covers it. Without one the error is why none does. A key is tried once.
+func Choose(c Choice) (l License, ended bool, err error) {
 	var errs []error
 	var last License
 	for _, key := range distinct(c.Keys) {
@@ -48,12 +48,12 @@ func Choose(c Choice) (ended bool, err error) {
 			ev = ev.Time("until", l.ExpiresAt)
 		}
 		ev.Msg("[authn] licensed")
-		return false, nil
+		return l, false, nil
 	}
 	if !last.ExpiresAt.IsZero() {
 		zlog.Warn().Str("server", last.ServerName).Time("ended", last.ExpiresAt).Time("off after", last.ExpiresAt.Add(Grace)).Str("public_key", PublicKey()).
 			Msg("[authn] the license key has ended: renew it, or only root can sign in from the first start after its grace")
-		return true, nil
+		return last, true, nil
 	}
 	if len(errs) == 0 {
 		errs = append(errs, ErrNoKey)
@@ -63,7 +63,7 @@ func Choose(c Choice) (ended bool, err error) {
 		zlog.Warn().Err(err).Strs("accepted", c.Names).
 			Msg("[authn] off: the license key names another server; a key must name one of the names this server's own license accepts")
 	}
-	return false, err
+	return License{}, false, err
 }
 
 // distinct are the keys that are set, each once.
