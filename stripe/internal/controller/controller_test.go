@@ -195,6 +195,13 @@ func (b *broken) ListPlans(ctx context.Context) ([]model.Plan, error) {
 	return b.Repository.ListPlans(ctx)
 }
 
+func (b *broken) GetConsent(ctx context.Context, id int64, page string) (model.Consent, bool, error) {
+	if err := b.fail("GetConsent"); err != nil {
+		return model.Consent{}, false, err
+	}
+	return b.Repository.GetConsent(ctx, id, page)
+}
+
 func (b *broken) GetPlan(ctx context.Context, id int16) (model.Plan, error) {
 	if err := b.fail("GetPlan"); err != nil {
 		return model.Plan{}, err

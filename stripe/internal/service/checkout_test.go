@@ -79,6 +79,15 @@ func TestCheckout(t *testing.T) {
 	if err := s.EndCheckouts(ctx, id, ""); err != nil || !slices.Equal(states(pretend), []string{"expired", "expired", "complete", "expired"}) {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
+	for sub, want := range map[string]string{"sub_of_" + third: third, "sub_by_hand": ""} {
+		if page, err := s.CheckoutOf(ctx, sub); err != nil || page != want {
+			t.Errorf("%s was bought on %q, %v", sub, page, err)
+		}
+	}
+	pretend.BreakRead("/v1/checkout/sessions", http.StatusInternalServerError)
+	if page, err := s.CheckoutOf(ctx, "sub_of_"+third); !errors.Is(err, ErrNoAnswer) || page != "" {
+		t.Errorf("without an answer: %q, %v", page, err)
+	}
 	subs, err := s.Subscriptions(ctx, id)
 	if err != nil || len(subs) != 1 || !subs[0].PaidUntil.Equal(expires) {
 		t.Fatalf("%+v, %v", subs, err)

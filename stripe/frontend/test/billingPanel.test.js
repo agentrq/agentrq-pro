@@ -12,7 +12,8 @@ import addOn from '../index.js'
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
-const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
+const renewals = { month: 'I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.', year: 'I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel.' }
+const none = { renewals, reminds: true, status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -94,19 +95,20 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true, renewal: renewals.year }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
   it('lets nobody pay who has not agreed, to each plan and period and to these terms', async () => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
     const refunds = 'Payments are not refunded, except where the law gives you that right.'
-    await open({ ...none, terms, refunds })
+    await open({ ...none, terms, refunds, rights: 'https://a.example/terms#rights' })
     const boxes = () => [one('billing-agree-terms'), one('billing-agree-renewal')]
     const stands = () => [...boxes().map((b) => b.checked), one('billing-take').disabled]
     const tick = async (box) => { box.click(); await nextTick() }
     expect(stands()).toEqual([false, false, true])
-    expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded, except where the law gives you that right.', 'I agree that this renews by itself every month, and that I pay for it each time, until I cancel.'])
+    expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded, except where the law gives you that right.', renewals.month])
+    expect(one('billing-pays').querySelector('a')).toMatchObject({ href: 'https://a.example/terms#rights', target: '_blank', rel: 'noopener', textContent: 'Full information' })
     expect(boxes()[0].closest('label').querySelector('a')).toMatchObject({ href: terms.url, target: '_blank', rel: 'noopener' })
     for (const [i, blocked] of [[0, true], [1, false], [0, true], [0, false]]) {
       await tick(boxes()[i])
@@ -177,11 +179,11 @@ describe('the Billing tab', () => {
 
   it('says what everybody costs together, and asks for just that', async () => {
     await open({ ...none, people: 3, trialUsed: true })
-    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*You pay \$60\.00 today/s)
+    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*You pay\$60\.00 a month, until you cancel\. The first payment is today\./s)
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true, renewal: renewals.month })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
@@ -192,7 +194,7 @@ describe('the Billing tab', () => {
     await seats('5')
     expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
     expect(text('billing-offer')[0]).toContain('50 with 5 seats')
-    expect(text('billing-pays')[0]).toMatch(/^7 days free\. If you start today, you pay \$100\.00 on .* Cancel before then under Manage subscription and you pay nothing\.$/)
+    expect(text('billing-pays')[0]).toMatch(/^You payNothing for 7 days, then \$100\.00 a month, until you cancel\. The first payment is on .*Money backOnly where the law gives you that right\.$/)
     // While they type another nothing is wrong yet, and nothing moves.
     await seats('')
     expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])
@@ -358,8 +360,8 @@ describe('the Billing tab', () => {
 
   it('says at each plan that tax may come on top, before anybody has bought', async () => {
     await open({ ...none, addsTax: true, offers: [pro, studio] })
-    expect(text('billing-pays')).toEqual([expect.stringContaining('$20.00 + tax where it applies'), expect.stringContaining('$60.00 + tax where it applies')])
-    expect(page.textContent.match(/tax/g)).toHaveLength(2)
+    expect(text('billing-pays')).toEqual([expect.stringContaining('$20.00 a month + tax where it applies'), expect.stringContaining('$60.00 a month + tax where it applies')])
+    expect(page.textContent.match(/tax/g)).toHaveLength(3) // the second has no trial, and says what is paid at least
     app.unmount()
     await open(none)
     expect(page.textContent).not.toContain('tax')

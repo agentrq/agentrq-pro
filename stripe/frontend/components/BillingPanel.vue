@@ -87,9 +87,9 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :refunds="billing.refunds" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, trial(billing, o), tax, billing.reminds)" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
-        <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
+        <template v-else>The prices are in US dollars. If you pay in another currency on Stripe's page, each payment follows the exchange rate of its day.</template>
       </PlanOffers>
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
@@ -105,7 +105,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, unknownSays, waitingOf, waitingSays } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, unknownSays, waitingOf, waitingSays } from '../billing'
 import { money, plural } from '../money'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
