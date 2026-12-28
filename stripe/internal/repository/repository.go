@@ -83,11 +83,8 @@ type (
 		// SaveCustomer writes whom Stripe knows the organization of s as, if
 		// nobody saved the row since s was read, and is whether it did.
 		SaveCustomer(ctx context.Context, s model.Subscription) (bool, error)
-		// IsAdmin is whether a person is an admin of an organization, and
-		// CountPeople how many are in it.
-		IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error)
 		// PersonalOrganization is the organization that what the person makes
-		// belongs to, 0 for none.
+		// belongs to, 0 for none, and CountPeople how many are in one.
 		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
 		// ListAccounts are the accounts whose Personal organization stands at
@@ -359,12 +356,6 @@ func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bo
 			"updated_at": s.UpdatedAt, "stripe_account": s.StripeAccount, "customer_id": s.CustomerID, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
 		})
 	return res.RowsAffected == 1, res.Error
-}
-
-func (r *repository) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
-	var n int64
-	err := authn.Admins(r.conn(ctx)).Where("organization_id = ? AND user_id = ?", organizationID, userID).Count(&n).Error
-	return n > 0, err
 }
 
 func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {

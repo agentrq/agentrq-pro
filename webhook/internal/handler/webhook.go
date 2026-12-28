@@ -16,13 +16,13 @@ import (
 func (h *handler) registerWebhookRoutes(workspaces fiber.Router) {
 	h.router.Get("/webhooks/eventTypes", h.listWebhookEventTypes()).Name("webhook_event_type:list")
 	workspaces.Get("/:id/webhooks", h.listWebhooks()).Name("webhook:list")
-	workspaces.Post("/:id/webhooks", h.createWebhook()).Name("webhook:create")
+	workspaces.Post("/:id/webhooks", h.own(h.createWebhook())).Name("webhook:create")
 	workspaces.Get("/:id/webhooks/:webhookId", h.webhookAction(h.webhookGet)).Name("webhook:read")
-	workspaces.Patch("/:id/webhooks/:webhookId", h.updateWebhook()).Name("webhook:update")
-	workspaces.Delete("/:id/webhooks/:webhookId", h.deleteWebhook()).Name("webhook:delete")
-	workspaces.Post("/:id/webhooks/:webhookId/secret/reveal", h.webhookAction(h.webhookReveal)).Name("webhook_secret:reveal")
-	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.webhookAction(h.webhookRotate)).Name("webhook_secret:rotate")
-	workspaces.Post("/:id/webhooks/:webhookId/test", h.testWebhook()).Name("webhook:test")
+	workspaces.Patch("/:id/webhooks/:webhookId", h.own(h.updateWebhook())).Name("webhook:update")
+	workspaces.Delete("/:id/webhooks/:webhookId", h.own(h.deleteWebhook())).Name("webhook:delete")
+	workspaces.Post("/:id/webhooks/:webhookId/secret/reveal", h.own(h.webhookAction(h.webhookReveal))).Name("webhook_secret:reveal")
+	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.own(h.webhookAction(h.webhookRotate))).Name("webhook_secret:rotate")
+	workspaces.Post("/:id/webhooks/:webhookId/test", h.own(h.testWebhook())).Name("webhook:test")
 	workspaces.Get("/:id/webhooks/:webhookId/deliveries", h.listWebhookDeliveries()).Name("webhook_delivery:list")
 }
 
@@ -53,12 +53,12 @@ func (h *handler) listWebhooks() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		ws, err := h.webhooks.List(ctx, h.sessionUser(c), wsID)
+		ws, err := h.webhooks.List(ctx, h.sessionAccount(c), wsID)
 		if err != nil {
 			return webhookError(c, err)
 		}
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Send(mapper.FromWebhookEntitiesToHTTPResponse(ws))
+		return c.Send(mapper.FromWebhookEntitiesToHTTPResponse(ws, h.elsewhere(c)))
 	}
 }
 
@@ -71,7 +71,7 @@ func (h *handler) createWebhook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		w, err := h.webhooks.Create(ctx, h.sessionUser(c), wsID, *rq)
+		w, err := h.webhooks.Create(ctx, h.sessionAccount(c), wsID, *rq)
 		if err != nil {
 			return webhookError(c, err)
 		}
@@ -100,19 +100,19 @@ func (h *handler) webhookAction(run func(c fiber.Ctx, wsID, id int64) (entity.We
 func (h *handler) webhookGet(c fiber.Ctx, wsID, id int64) (entity.Webhook, error) {
 	ctx, cancel := newContext(c)
 	defer cancel()
-	return h.webhooks.Get(ctx, h.sessionUser(c), wsID, id)
+	return h.webhooks.Get(ctx, h.sessionAccount(c), wsID, id)
 }
 
 func (h *handler) webhookReveal(c fiber.Ctx, wsID, id int64) (entity.Webhook, error) {
 	ctx, cancel := newContext(c)
 	defer cancel()
-	return h.webhooks.RevealSecret(ctx, h.sessionUser(c), wsID, id)
+	return h.webhooks.RevealSecret(ctx, h.sessionAccount(c), wsID, id)
 }
 
 func (h *handler) webhookRotate(c fiber.Ctx, wsID, id int64) (entity.Webhook, error) {
 	ctx, cancel := newContext(c)
 	defer cancel()
-	return h.webhooks.RotateSecret(ctx, h.sessionUser(c), wsID, id)
+	return h.webhooks.RotateSecret(ctx, h.sessionAccount(c), wsID, id)
 }
 
 func (h *handler) updateWebhook() fiber.Handler {
@@ -123,7 +123,7 @@ func (h *handler) updateWebhook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.webhooks.Update(ctx, h.sessionUser(c), wsID, id, *rq)
+		return h.webhooks.Update(ctx, h.sessionAccount(c), wsID, id, *rq)
 	})
 }
 
@@ -135,7 +135,7 @@ func (h *handler) deleteWebhook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		if err := h.webhooks.Delete(ctx, h.sessionUser(c), wsID, id); err != nil {
+		if err := h.webhooks.Delete(ctx, h.sessionAccount(c), wsID, id); err != nil {
 			return webhookError(c, err)
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -150,7 +150,7 @@ func (h *handler) testWebhook() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		d, err := h.webhooks.Test(ctx, h.sessionUser(c), wsID, id)
+		d, err := h.webhooks.Test(ctx, h.sessionAccount(c), wsID, id)
 		if err != nil {
 			return webhookError(c, err)
 		}
@@ -169,7 +169,7 @@ func (h *handler) listWebhookDeliveries() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		ds, err := h.webhooks.ListDeliveries(ctx, h.sessionUser(c), wsID, id, before, limit)
+		ds, err := h.webhooks.ListDeliveries(ctx, h.sessionAccount(c), wsID, id, before, limit)
 		if err != nil {
 			return webhookError(c, err)
 		}

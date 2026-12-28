@@ -357,7 +357,7 @@ func TestChangesThatCannotBeMade(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	member := entity.Buyer{OrganizationID: 1, UserID: 8}
+	member := entity.Buyer{UserID: 8, AccountID: 7}
 	_, quoted := w.Quote(ctx, member, pro(1))
 	_, changed := w.Change(ctx, member, pro(1), entity.Quote{At: now})
 	_, next := w.NextPayment(ctx, member)
@@ -377,8 +377,8 @@ func TestChangesThatCannotBeMade(t *testing.T) {
 		}
 	}
 	w.organizations(t, 2)
-	w.member(t, 2, 7, 1)
-	undecided := entity.Buyer{OrganizationID: 2, UserID: 7}
+	w.member(t, 2, 9, 1)
+	undecided := entity.Buyer{UserID: 9, AccountID: 9}
 	if _, err := w.Quote(ctx, undecided, pro(1)); !errors.Is(err, entity.ErrNoSubscription) {
 		t.Errorf("undecided: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestThePortalWithoutAReading(t *testing.T) {
 }
 
 func TestChangeBreaksOff(t *testing.T) {
-	for _, fails := range []string{"IsAdmin", "GetByOrganization", "ListPrices", "GetPlan", "CountPeople", "ListPricesOfPlan"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "ListPrices", "GetPlan", "CountPeople", "ListPricesOfPlan"} {
 		w := subscribed(t, entity.PeriodMonth)
 		w.repo.fails = fails
 		if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth}); !errors.Is(err, down) {
@@ -925,34 +925,6 @@ func TestAChangeMadeInStripe(t *testing.T) {
 	b, err := w.RefreshBilling(ctx, ada)
 	if err != nil || b.Next.From.IsZero() || b.Next.PlanID != entity.PlanNone || b.NextPlan.ID != 0 || b.UnknownPrice {
 		t.Errorf("%+v, %v", b, err)
-	}
-}
-
-// Root's session names no organization, and a change is seen at once there too.
-func TestRootChanges(t *testing.T) {
-	log := logged(t)
-	w := subscribed(t, entity.PeriodMonth)
-	root := entity.Buyer{UserID: ada.UserID, Email: ada.Email}
-	must(t, w.db.Exec("UPDATE addon_authn_members SET id = ? WHERE user_id = ?", ada.UserID, ada.UserID).Error)
-	for _, agents := range []int64{5, 2} { // at once, and later
-		q, err := w.Quote(ctx, root, pro(agents))
-		must(t, err)
-		if url, err := w.Change(ctx, root, pro(agents), q); err != nil || url != "" {
-			t.Fatalf("%q, %v", url, err)
-		}
-	}
-	if b, err := w.Billing(ctx, root); err != nil || b.ExtraAgents != 5 || b.Next.ExtraAgents != 2 {
-		t.Errorf("%+v, %v", b, err)
-	}
-	if _, err := w.NextPayment(ctx, root); err != nil {
-		t.Error(err)
-	}
-	must(t, w.takesBack(root))
-	if b, err := w.Billing(ctx, root); err != nil || !b.Next.From.IsZero() {
-		t.Errorf("%+v, %v", b, err)
-	}
-	if strings.Contains(log.String(), `"organization_id":0`) {
-		t.Errorf("%s", log)
 	}
 }
 
