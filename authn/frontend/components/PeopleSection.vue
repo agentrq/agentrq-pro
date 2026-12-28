@@ -99,6 +99,10 @@
 
     <Teleport to="body">
       <DeleteModal ref="modal" :show="!!asking" :title="question.title" :message="question.message" :confirm-label="question.confirm" @close="close" @confirm="confirmed">
+        <template v-if="asking?.machines?.length" #default>
+          <p>{{ question.message }}</p>
+          <RemovalMachines v-model:ask="askFirst" :machines="asking.machines" :owner="owner" />
+        </template>
         <template v-if="question.icon" #icon>
           <svg data-test="question-icon" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="question.icon" /></svg>
         </template>
@@ -118,6 +122,7 @@ import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from
 import { goToAccount } from '../account'
 import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, personName, sentence } from '../words'
+import RemovalMachines from './RemovalMachines.vue'
 
 const props = defineProps({
   organization: { type: Object, required: true },
@@ -238,14 +243,18 @@ let asks = 0
 
 // What they saw on a machine they keep: only its owner can change that.
 const KEYS = ' If they could open a terminal on your machines, change the passwords and keys stored there.'
-// Unread, there may be some, and the sentence still holds.
-const hasMachines = () => fetchMachines().then(({ machines }) => machines.length > 0, () => true)
+// Unread is null: there may be some, and the sentence still holds.
+const readMachines = () => fetchMachines().then(({ machines }) => machines, () => null)
+const UNLISTED = ' Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.'
+// The machines to be asked about, by id, and who confirms one, if not the reader.
+const askFirst = ref([])
+const owner = computed(() => (props.account === props.me || !founder.value ? '' : personName(founder.value)))
 
 // The profile menu's Log out arrow, and a person with a minus.
 const LEAVE_ICON = 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9'
 const DEMOTE_ICON = 'M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 const QUESTIONS = {
-  remove: (m, { machines }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines ? KEYS : ''}` }),
+  remove: (m, { machines }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : KEYS}${machines ? '' : UNLISTED}` }),
   leave: () => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
   demote: () => ({ icon: DEMOTE_ICON, title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
@@ -255,10 +264,11 @@ async function ask(kind, member, from = document.activeElement) {
   opener = from
   const nth = ++asks
   // Read before the question is put, so its words do not change under it.
-  const machines = kind === 'remove' && await hasMachines()
+  const machines = kind === 'remove' ? await readMachines() : []
   // Something else was pressed meanwhile: its question is the one to put.
   if (nth !== asks) return
   asking.value = { kind, member, machines }
+  askFirst.value = []
   await nextTick()
   modal.value.focus()
 }
@@ -272,10 +282,13 @@ async function close() {
 }
 
 async function confirmed() {
-  const { kind, member } = asking.value
+  const { kind, member, machines } = asking.value
+  // Those listed as waiting are named too: one that connects meanwhile, or a
+  // copy of it, would renew itself.
+  const toAsk = [...askFirst.value, ...(machines ?? []).filter((m) => m.willNeedConfirmation).map((m) => m.id)]
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
+  else if (await change(() => removeMember(member.userId, toAsk), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 
