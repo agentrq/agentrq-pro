@@ -54,11 +54,11 @@
             <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="personName(m)">{{ personName(m) }}<span v-if="m.userId === me" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
             <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate" :title="m.email">{{ m.email }}</p>
             <!-- A phone has no room for it as a column of its own. -->
-            <p v-if="manage" class="sm:hidden text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</p>
+            <p v-if="manage && m.joinedAt" class="sm:hidden text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</p>
           </div>
         </div>
         <div :class="manage ? 'flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-3 shrink-0' : 'contents'">
-          <span v-if="manage" data-test="member-since" class="hidden sm:block sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">Since {{ dayOf(m.joinedAt) }}</span>
+          <span v-if="manage" data-test="member-since" class="hidden sm:block sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">{{ m.joinedAt ? `Since ${dayOf(m.joinedAt)}` : '' }}</span>
           <select v-if="admin && m.userId !== account" data-test="member-role" :value="m.role" :disabled="busy" :aria-label="`Role of ${personName(m)}`"
                   :class="[fieldClass(false, { size: 'compact' }), '!w-28 shrink-0']" @change="pick(m, $event.target)">
             <option value="member">Member</option>

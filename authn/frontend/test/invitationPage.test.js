@@ -181,10 +181,10 @@ describe('not signed in', () => {
 })
 
 describe('an invitation that no longer counts', () => {
-  it.each([410, 404])('says so, with one answer for every way it ended (%i)', async (status) => {
+  it('says so, with one answer for every way it ended', async () => {
     sessionStorage.setItem(KEY, 'old')
     const state = server()
-    state.refuse['POST /auth/invitation'] = [status, { message: 'this invitation is no longer valid', reason: 'invitationGone' }]
+    state.refuse['POST /auth/invitation'] = [410, { message: 'this invitation is no longer valid', reason: 'invitationGone' }]
     vi.stubGlobal('fetch', state.fetch)
     assign = vi.fn()
     vi.stubGlobal('location', { pathname: '/organization-invitation', search: '', hash: '', assign })
@@ -221,9 +221,9 @@ describe('an invitation that no longer counts', () => {
     expect(said()).toContain('The server is not available right now.')
   })
 
-  it('offers to try again where the server only failed', async () => {
+  it.each([500, 404])('keeps the link where the server only failed, or does not know the route (%i)', async (status) => {
     const state = server()
-    state.refuse['POST /auth/invitation'] = [500, { message: 'internal server error' }]
+    state.refuse['POST /auth/invitation'] = [status, { message: 'internal server error' }]
     vi.stubGlobal('fetch', state.fetch)
     vi.stubGlobal('location', { pathname: '/organization-invitation', search: '', hash: `#${TOKEN}` })
     page = document.createElement('div')

@@ -131,6 +131,12 @@ describe('what an admin sees', () => {
     expect(one('organization-places')).toBeUndefined()
   })
 
+  it('says nothing of since when to whom a server from before it answers', async () => {
+    await open({ people: [FAY, { ...BOB, joinedAt: undefined }] })
+    expect(text('member-since')).toEqual(['Since Jan 3, 2027', ''])
+    expect(page.textContent).not.toContain('Invalid Date')
+  })
+
   it('offers the founder nothing on their own row, and says why', async () => {
     await open()
     expect(within(rowOf('Fay'), 'member-role')).toBeNull()

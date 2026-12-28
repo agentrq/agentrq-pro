@@ -130,8 +130,9 @@ const problem = ref('')
 const { read, waiting } = useServerWait()
 
 const roleOf = (i) => (i.role === 'admin' ? 'as an admin' : 'as a member')
-// Ended every way it can, an invitation answers the same.
-const isGone = (err) => err.status === 410 || err.status === 404
+// Ended every way it can, a link's invitation answers the same. Not a 404: a
+// server from before them answers that too, and the link is still good.
+const isGone = (err) => err.status === 410
 
 // Where the sign-in was going, if that is a page of this server.
 function goOn() {
@@ -194,7 +195,8 @@ async function answer(call, refused) {
 // What a refused answer about one invitation leaves to show.
 async function refusedOne(err) {
   if (view.value !== 'list') {
-    if (isGone(err)) return gone()
+    // By its id, one answered meanwhile is not found.
+    if (isGone(err) || err.status === 404) return gone()
     problem.value = err.message
     return
   }
