@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 import { goToAccount } from '../account.js'
 import { expiresIn, sentence } from '../words.js'
@@ -95,7 +96,7 @@ const dialog = () => document.body.querySelector('[role="dialog"]')
 const dialogButton = (label) => [...dialog().querySelectorAll('button')].find((b) => b.textContent.trim() === label)
 
 async function open(options) {
-  const state = server(options)
+  const state = options?.state ?? server(options)
   vi.stubGlobal('fetch', state.fetch)
   page = document.createElement('div')
   document.body.append(page)
@@ -124,6 +125,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   forgetUser()
+  noteAccount(null)
 })
 
 describe('what an admin sees', () => {
@@ -161,36 +163,77 @@ describe('what an admin sees', () => {
     expect(text('organization-founder')).toEqual(['The account is Fay’s, who stays its admin and cannot leave it or be removed.'])
   })
 
-  it('counts the places where there is a limit', async () => {
+  it('counts the seats where there is a limit', async () => {
     await open({ seats: 5, invitations })
-    expect(text('organization-places')).toEqual(['4 of 5 places taken'])
+    expect(text('organization-places')).toEqual(['4 of 5 seats taken'])
     expect(one('invite-form')).toBeDefined()
   })
 
-  it('counts apart where a plan has fewer places than are in already', async () => {
+  it('counts apart where a plan has fewer seats than are in already', async () => {
     await open({ seats: 2 })
-    expect(text('organization-places')).toEqual(['3 in or invited, 2 places'])
-    expect(text('organization-full')).toEqual(['There are more people and invitations than places.Add places'])
+    expect(text('organization-places')).toEqual(['3 in or invited, 2 seats'])
+    expect(text('organization-full')).toEqual(['There are more people and invitations than seats.Add seats'])
   })
 
-  it('counts apart for a single place too', async () => {
+  it('counts apart for a single seat too', async () => {
     await open({ seats: 1 })
-    expect(text('organization-places')).toEqual(['3 in or invited, 1 place'])
+    expect(text('organization-places')).toEqual(['3 in or invited, 1 seat'])
   })
 
-  it('says why nobody more can be invited when every place is taken, and leads to where there are more', async () => {
+  it('says why nobody more can be invited when every seat is taken, and leads to where there are more', async () => {
     await open({ seats: 3 })
     expect(one('invite-form')).toBeUndefined()
-    expect(text('organization-full')).toEqual(['All 3 places are taken or invited.Add places'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken.Add seats'])
     expect(one('organization-add-places').getAttribute('href')).toBe('/settings?tab=addon-stripe-billing')
   })
 })
 
-describe('a place of one', () => {
+describe('without a plan', () => {
+  const NO_PLAN = { message: 'It needs a plan.', pages: ['/billing'] }
+
+  it('leads to the plans instead of inviting, and asks for no invitations', async () => {
+    noteAccount(NO_PLAN)
+    const state = await open()
+    expect(state.calls).toEqual(['GET /organization'])
+    expect([one('invite-form'), one('organization-problem')]).toEqual([undefined, undefined])
+    expect(text('organization-no-plan')).toEqual(['Choose a plan to invite people.Billing'])
+    expect(one('organization-choose-plan').getAttribute('href')).toBe('/billing')
+    expect(all('organization-member')).toHaveLength(3)
+  })
+
+  it('says it too where the plan went while the page was open', async () => {
+    const state = server()
+    const answer = state.fetch
+    state.fetch = vi.fn(async (url, init) => {
+      if (!url.endsWith('/organization/invitations')) return answer(url, init)
+      noteAccount(NO_PLAN)
+      return { ok: false, status: 403, headers: new Headers(), json: async () => ({ error: { message: 'It needs a plan.' } }) }
+    })
+    await open({ state })
+    expect(one('organization-problem')).toBeUndefined()
+    expect(text('organization-no-plan')).toHaveLength(1)
+  })
+
+  it('says nothing of it to a member, who can choose none', async () => {
+    noteAccount(NO_PLAN)
+    await open({ as: CY })
+    expect(one('organization-no-plan')).toBeUndefined()
+  })
+})
+
+describe('seats that invitations hold', () => {
+  it('are taken too', async () => {
+    await open({ people: [FAY], seats: 3, invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }, { id: '31', email: 'eve@example.com', role: 'member', expiresAt: soon() }] })
+    expect(text('organization-places')).toEqual(['3 of 3 seats taken'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken, open invitations included.Add seats'])
+  })
+})
+
+describe('a seat of one', () => {
   it('is written as one', async () => {
     await open({ people: [FAY], seats: 1 })
-    expect(text('organization-places')).toEqual(['1 of 1 place taken'])
-    expect(text('organization-full')).toEqual(['The only place is taken.Add places'])
+    expect(text('organization-places')).toEqual(['1 of 1 seat taken'])
+    expect(text('organization-full')).toEqual(['The only seat is taken.Add seats'])
   })
 })
 
@@ -202,13 +245,13 @@ describe('what a member sees', () => {
     expect(all('member-role')).toHaveLength(0)
     expect(all('member-remove')).toHaveLength(0)
     expect(all('member-leave')).toHaveLength(1)
-    expect(text('organization-places')).toEqual(['3 of 9 places taken'])
+    expect(text('organization-places')).toEqual(['3 of 9 seats taken'])
     expect(page.querySelectorAll('[data-test="organization-role"]')).toHaveLength(3)
   })
 
-  it('says whom to ask when no place is free', async () => {
+  it('says whom to ask when no seat is free', async () => {
     await open({ as: CY, seats: 3 })
-    expect(text('organization-full')).toEqual(['All 3 places are taken or invited. To add more, ask an admin: Fay, Bob.'])
+    expect(text('organization-full')).toEqual(['All 3 seats are taken. To add more, ask an admin: Fay, Bob.'])
     expect(one('organization-add-places')).toBeUndefined()
   })
 })
@@ -250,12 +293,12 @@ describe('inviting', () => {
     expect(one('invite-error')).toBeUndefined()
   })
 
-  it('shows the places taken when the last one went meanwhile', async () => {
+  it('shows the seats taken when the last one went meanwhile', async () => {
     const state = await open({ seats: 4 })
     state.refuse['POST /organization/invitations'] = [403, { message: 'every seat of the organization is taken or invited', reason: 'noSeat' }]
     state.people.push(person('10', 'Di', 'member'))
     await invite('ada@example.com')
-    expect(text('organization-full')).toEqual(['All 4 places are taken or invited.Add places'])
+    expect(text('organization-full')).toEqual(['All 4 seats are taken.Add seats'])
   })
 })
 
@@ -290,12 +333,12 @@ describe('open invitations', () => {
     expect(one('invite-link')).toBeDefined()
   })
 
-  it('takes one back, which frees its place', async () => {
+  it('takes one back, which frees its seat', async () => {
     const state = await open({ invitations, seats: 4 })
     await click(one('invitation-take-back'))
     expect(state.calls).toContain('DELETE /organization/invitations/30')
     expect(one('invitation')).toBeUndefined()
-    expect(text('organization-places')).toEqual(['3 of 4 places taken'])
+    expect(text('organization-places')).toEqual(['3 of 4 seats taken'])
   })
 
   it('says why one could not be sent or taken back, and reads them again', async () => {
@@ -461,7 +504,7 @@ describe('with inviting off', () => {
     const state = await open({ people: [FAY], inviting: false })
     expect(state.calls).toEqual(['GET /organization'])
     expect(page.querySelectorAll('button, a, select, input:not([readonly])')).toHaveLength(0)
-    expect(page.textContent).not.toMatch(/invite|since|place/i)
+    expect(page.textContent).not.toMatch(/invite|since|seat/i)
   })
 
   it('still removes who is in, lists no invitations and counts nothing', async () => {

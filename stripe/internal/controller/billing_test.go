@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -55,6 +56,18 @@ func (w *world) member(t *testing.T, organization, user, role int64) {
 		id = user
 	}
 	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", id, now, organization, user, role).Error)
+}
+
+// invited has open invitations to organization, and one that ended.
+func (w *world) invited(t *testing.T, organization int64, open int) {
+	t.Helper()
+	for i := range open + 1 {
+		ends := time.Now().UTC().Add(time.Hour)
+		if i == open {
+			ends = ends.Add(-2 * time.Hour)
+		}
+		must(t, w.db.Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) VALUES (?, ?, ?, 7, ?, ?, 2)", organization*1000+int64(i), now, ends, organization, fmt.Sprintf("p%d@example.com", i)).Error)
+	}
 }
 
 // shown is o as the page sends it, with what it shows.
@@ -549,7 +562,7 @@ func TestCheckoutBreaksOff(t *testing.T) {
 	if _, err := w.Portal(ctx, ada); !errors.Is(err, down) {
 		t.Errorf("the portal: %v", err)
 	}
-	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople", "HasTrial"} {
+	for _, fails := range []string{"GetByOrganization", "ListPlans", "ListPrices", "CountPeople", "CountTaken", "HasTrial"} {
 		w.repo.fails = fails
 		if _, err := w.Billing(ctx, ada); !errors.Is(err, down) {
 			t.Errorf("read without %s: %v", fails, err)

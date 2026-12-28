@@ -96,6 +96,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.People, err = c.people(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
+	if out.Invited, err = c.invited(ctx, who.OrganizationID, out.People); err != nil {
+		return entity.Billing{}, err
+	}
 	plans, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return entity.Billing{}, err
@@ -172,6 +175,12 @@ func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Su
 func (c *controller) people(ctx context.Context, organizationID int64) (int64, error) {
 	n, err := c.Repository.CountPeople(ctx, organizationID)
 	return max(n, 1), err
+}
+
+// invited are how many are invited to an organization with people in it.
+func (c *controller) invited(ctx context.Context, organizationID, people int64) (int64, error) {
+	taken, err := c.Repository.CountTaken(ctx, organizationID)
+	return max(taken-people, 0), err
 }
 
 // Checkout keeps an organization to one subscription, also when it is asked

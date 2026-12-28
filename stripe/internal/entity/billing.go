@@ -123,6 +123,8 @@ type Billing struct {
 	Closed bool
 	// People are in the organization, and paid for with each of Offers.
 	People int64
+	// Invited are the open invitations, each of which holds a seat.
+	Invited int64
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
 	// Allowed is what each of these plans allows of each kind of limit, by the

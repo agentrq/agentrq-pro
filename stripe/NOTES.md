@@ -181,6 +181,9 @@
 - **Fewer seats than people is refused, never raised to fit**: whoever asked for 3
   would pay for 5 without a word. Only a change that names no seats takes
   everybody there is.
+- **Seats are not given back while open invitations hold them** (`heldError`):
+  accepting one looks at no seats, so more would be in than are paid for. More
+  seats can still be bought while there are fewer than people and invitations.
 - **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.

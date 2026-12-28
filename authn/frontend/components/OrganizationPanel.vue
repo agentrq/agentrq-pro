@@ -68,6 +68,7 @@ import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vu
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { DANGER_BUTTON, ERROR, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { deleteOrganization, fetchAccounts, fetchInvitations, fetchOrganization, renameOrganization } from '../api'
 import { switchAccount } from '../switch'
@@ -120,15 +121,17 @@ async function rename() {
 }
 
 // The invitations are an admin's to read. While nobody can be invited their
-// links are of no use, and nothing of them shows.
+// links are of no use, and nothing of them shows. Without a plan the server
+// refuses them.
 async function readInvitations(org) {
   const mine = org.members.find((m) => m.userId === user.value?.id)
   unread.value = false
-  if (mine?.role !== 'admin' || !org.invitePeople) return []
+  if (mine?.role !== 'admin' || !org.invitePeople || closedAccount.value) return []
   try {
     return (await fetchInvitations()).invitations
   } catch {
-    unread.value = true
+    // Closed meanwhile, which the refusal said.
+    unread.value = !closedAccount.value
     return []
   }
 }

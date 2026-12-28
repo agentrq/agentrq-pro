@@ -315,6 +315,14 @@ func TestCustomerAndPeople(t *testing.T) {
 				t.Errorf("people in %d: %d, %v", id, n, err)
 			}
 		}
+		for i, ends := range []time.Duration{time.Hour, -time.Hour} {
+			must(t, db.Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) VALUES (?, ?, ?, 7, 1, ?, 2)", i+1, now, time.Now().UTC().Add(ends), fmt.Sprintf("p%d@example.com", i)).Error)
+		}
+		for id, want := range map[int64]int64{1: 3, 2: 1, 3: 0} {
+			if n, err := r.CountTaken(ctx, id); err != nil || n != want {
+				t.Errorf("seats taken in %d: %d, %v", id, n, err)
+			}
+		}
 
 		// Only who has a Personal organization there, and not at a price that is
 		// not known here.

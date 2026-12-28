@@ -390,6 +390,13 @@ func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, 
 	return b.Repository.CountPeople(ctx, organizationID)
 }
 
+func (b *broken) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("CountTaken"); err != nil {
+		return 0, err
+	}
+	return b.Repository.CountTaken(ctx, organizationID)
+}
+
 func (b *broken) CountOfOtherAccounts(ctx context.Context, account string) (int64, error) {
 	if err := b.fail("CountOfOtherAccounts"); err != nil {
 		return 0, err

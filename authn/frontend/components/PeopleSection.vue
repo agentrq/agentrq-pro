@@ -15,9 +15,13 @@
     </div>
 
     <template v-if="admin && organization.invitePeople">
-      <div v-if="full" data-test="organization-full" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div v-if="closedAccount" data-test="organization-no-plan" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p class="text-xs text-gray-700 dark:text-zinc-300">Choose a plan to invite people.</p>
+        <router-link :to="closedAccount.pages[0]" data-test="organization-choose-plan" :class="SECONDARY_BUTTON">Billing</router-link>
+      </div>
+      <div v-else-if="full" data-test="organization-full" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }}</p>
-        <router-link :to="organization.plansUrl" data-test="organization-add-places" :class="SECONDARY_BUTTON">Add places</router-link>
+        <router-link :to="organization.plansUrl" data-test="organization-add-places" :class="SECONDARY_BUTTON">Add seats</router-link>
       </div>
       <!-- One column on a phone. From sm the address, the role and the button are
            a row, and what else there is comes under it. -->
@@ -115,6 +119,7 @@ import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vu
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
+import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
 import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, personName, sentence } from '../words'
@@ -142,15 +147,16 @@ const admin = computed(() => manage.value && myRole.value === 'admin')
 const founder = computed(() => manage.value && props.organization.members.find((m) => m.userId === props.account))
 const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0)
 const full = computed(() => counted.value && props.organization.people >= props.organization.seats)
-// A plan may get fewer places than are in already.
+// A plan may get fewer seats than are in already.
 const over = computed(() => full.value && props.organization.people > props.organization.seats)
-const places = computed(() => (props.organization.seats === 1 ? 'place' : 'places'))
+const seats = computed(() => (props.organization.seats === 1 ? 'seat' : 'seats'))
 const taken = computed(() => (over.value
-  ? `${props.organization.people} in or invited, ${props.organization.seats} ${places.value}`
-  : `${props.organization.people} of ${props.organization.seats} ${places.value} taken`))
+  ? `${props.organization.people} in or invited, ${props.organization.seats} ${seats.value}`
+  : `${props.organization.people} of ${props.organization.seats} ${seats.value} taken`))
 const allTaken = computed(() => {
-  if (over.value) return 'There are more people and invitations than places.'
-  return props.organization.seats === 1 ? 'The only place is taken.' : `All ${props.organization.seats} places are taken or invited.`
+  if (over.value) return 'There are more people and invitations than seats.'
+  if (props.organization.seats === 1) return 'The only seat is taken.'
+  return `All ${props.organization.seats} seats are taken${props.organization.people > props.organization.members.length ? ', open invitations included' : ''}.`
 })
 const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
 const founderStays = computed(() => (props.account === props.me
