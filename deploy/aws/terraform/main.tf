@@ -206,6 +206,25 @@ resource "aws_secretsmanager_secret_version" "rp_licence" {
   secret_string_wo_version = var.licence_version
 }
 
+# The keys that an earlier module copied when a key was changed, and kept: an
+# old backup opens only with one of them. They stay in Secrets Manager, and the
+# module lets go of them. Without this, an apply would delete them.
+removed {
+  from = aws_secretsmanager_secret.earlier_key
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_secretsmanager_secret_version.earlier_key
+
+  lifecycle {
+    destroy = false
+  }
+}
+
 # Not RDS's managed password: that rotates, and agentrq-pro reads its
 # password at start only.
 resource "aws_secretsmanager_secret_version" "db_password" {

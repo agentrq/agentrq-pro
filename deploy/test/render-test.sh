@@ -1268,6 +1268,26 @@ for f in secrets.env pro.env; do
 	echo "AGENTRQ_SECRETS_ENCRYPTION_SECOND=$other" >>"$D/$f"
 	stops "a change begun by an earlier kit, in $f" "has a second encryption key.*Finish that first.*Nothing was changed" "$R"
 done
+# And its rekey on this image, which reads no such line: the server is down, and
+# the way out that setup.sh names ends the change.
+fresh earlier-change-new-image
+next=$other
+for f in secrets.env pro.env; do
+	sed -i "s/^\(AGENTRQ_SECRETS_ENCRYPTION_KEY\)=.*/\1=$next/" "$D/$f"
+	echo "AGENTRQ_SECRETS_ENCRYPTION_SECOND=$first" >>"$D/$f"
+done
+printf 'OLD=%s\nNEW=%s\nSTAGE=made\nSTANDBY=\nSKIP=\n' "$first" "$next" >"$D/rekey.state"
+printf 'AGENTRQ_SECRETS_ENCRYPTION_KEY=%s\n' "$first" >"$D/old-keys.env"
+chmod 0600 "$D/old-keys.env"
+stops "an earlier kit's rekey on this image" "does not start any more.*with only a comma between them" "$R"
+for f in secrets.env pro.env; do
+	sed -i "/^AGENTRQ_SECRETS_ENCRYPTION_SECOND=/d" "$D/$f"
+	add_other "$D/$f" "$first"
+done
+"$SETUP" --render "$R" --yes </dev/null >"$R/setup.log" 2>&1 || fail "an earlier kit's rekey on this image: setup.sh failed: $(cat "$R/setup.log")"
+check "an earlier kit's rekey on this image: both keys after setup.sh" readable
+ctl rekey || fail "an earlier kit's rekey on this image: rekey failed: $(cat "$FAKE/log")"
+check "an earlier kit's rekey on this image: finished" changed "$first"
 # The unit starts the server at boot. setup.sh's own order, with stand-ins for
 # all it does to the host: boot DOCKER [BREAKS] runs it from the first
 # look at the image to the last, with Docker up from the start or not, and the
@@ -1519,6 +1539,11 @@ done
 D=$ld FAKE=$lf
 bundle_to "$sb" || fail "rekey-standby: a bundle after the change failed"
 check "a bundle after the change: the old key gone from the standby" bash -c "! grep -q '_KEY=.*,' '$sb/deploy/pro.env' '$sb/deploy/secrets.env'"
+# A leader made a standby of another one still stops at a second key in its
+# pro.env: the database there needs it.
+fresh former-leader
+echo "AGENTRQ_SECRETS_ENCRYPTION_SECOND=$other" >>"$D/pro.env"
+stops "a leader with an earlier kit's change, made a standby" "pro.env has a second encryption key" "$R" --db follower --addr 10.0.0.32 --join-bundle-file "$T/rekey.bundle"
 # A standby is changed from its leader.
 fresh on-standby "$T/standby-before"
 if ctl rekey; then fail "rekey on a standby: it did not refuse"; fi

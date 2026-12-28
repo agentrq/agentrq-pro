@@ -490,7 +490,7 @@ key_in() {
 	while IFS= read -r line || [ -n "$line" ]; do
 		name=${line%%=*}
 		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=*) ;; AGENTRQ_SECRETS_ENCRYPTION_*=?*)
-			die "$2 has a second encryption key, of a change an earlier kit began. Finish that first, where it was begun: sudo agentrq-rp-pro rekey. Then run this again. Nothing was changed"
+			die "$2 has a second encryption key, of a change an earlier kit began. Finish that first, where it was begun: sudo agentrq-rp-pro rekey. Then run this again. If the server there does not start any more, its image is newer than that kit and reads both keys from one line: in secrets.env and in pro.env, put the second key after the first, with only a comma between them, and remove its own line. Then run this again, and sudo agentrq-rp-pro rekey. Nothing was changed"
 			;;
 		esac
 		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
@@ -631,7 +631,9 @@ fi
 # leader's in a new bundle, as its database is the leader's.
 had=""
 if [ -z "$LEADERS_KEY" ] || [ "$(saved DB)" != follower ] || [ "$(saved PROMOTED)" = yes ]; then
-	had=$(first "$(key_in "$DIR/pro.env" "$DIR/pro.env")")
+	# In two steps: what stops key_in would be lost inside another $(...).
+	had=$(key_in "$DIR/pro.env" "$DIR/pro.env")
+	had=$(first "$had")
 fi
 # database_here: a folder that cannot be read counts, as ls then says so.
 database_here() { [ -d "$DATA/postgres" ] && [ -n "$(ls -A "$DATA/postgres" 2>&1)" ]; }

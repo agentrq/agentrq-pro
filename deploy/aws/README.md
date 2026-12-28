@@ -327,6 +327,14 @@ Use `stop-first` instead, then `rolling` in a second deploy, for:
 - turning [Sign-in](../../docs/SIGN-IN-UPGRADE.md) on;
 - changing the database's address ([Run on a restored database](#run-on-a-restored-database)).
 
+**Not while the encryption key is being changed with an earlier template or
+module.** This one has none of its settings for that (`KeyChange`,
+`RestoredKeySecretArn`; `key_changes`, `key_changing`, `key_rollout`,
+`restored_key`), and would give the tasks one key alone. Finish the change
+first, as the guide of that release says, then update and leave these settings
+out. The earlier keys it copied stay in Secrets Manager, outside the stack or
+module: [old backups need them](#a-restored-database-from-before-a-change-of-the-key).
+
 **An image from before cluster mode needs the template from before it too.**
 Deploy this template with `stop-first` and the same image, so that one task
 runs (with `DatabaseAddress=`, or without `database_address`, if you have [put a
@@ -803,8 +811,11 @@ still be running: wait with `aws ecs wait tasks-stopped --cluster "$cluster"
 ### A restored database from before a change of the key
 
 It opens with the key of its time, `<earlier>`: the server does not start on it,
-and its log says `cannot decrypt it with auth.secretsEncryptionKey`. The server
-keeps its own key, `<current>`:
+and its log says `cannot decrypt it with auth.secretsEncryptionKey`. That key is
+in the secret you kept it in. If the change was made with an earlier template or
+module, it is in the secret that one made: its description has "earlier
+encryption key", and of several it is the first one made after the snapshot. The
+server keeps its own key, `<current>`:
 
 1. Restore it, steps 1 and 2 of [Run on a restored
    database](#run-on-a-restored-database).

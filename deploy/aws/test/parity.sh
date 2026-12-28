@@ -75,6 +75,14 @@ if [ "$(grep -A4 '^resource "aws_secretsmanager_secret_version" "encryption_key"
 	echo "parity: the encryption-key secret in $tf has changed: an apply could replace the key of a deployment that exists" >&2
 	failed=1
 fi
+# The keys an earlier module kept are let go of, never deleted: old backups open
+# only with them.
+for r in aws_secretsmanager_secret aws_secretsmanager_secret_version; do
+	if [ "$(grep -A5 "^  from = $r.earlier_key\$" "$tf" | tr -d ' \n')" != "from=$r.earlier_keylifecycle{destroy=false}}" ]; then
+		echo "parity: $tf must let go of $r.earlier_key without deleting it" >&2
+		failed=1
+	fi
+done
 # ---- a change of the encryption key (../README.md): a rekey task to run by
 # hand, which reaches the database as the server does and has its key.
 awk '/^  RekeyTaskDefinition:/ { f = 1; print; next } f && /^  # ----/ { exit } f' "$cfn" >"$work/cfn-rekey"

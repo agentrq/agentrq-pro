@@ -367,7 +367,10 @@ restarts the server twice on the way. Before it:
   `sudo agentrq-rp-pro update` (from a release before the new sign-in, read the
   [upgrade guide](../docs/SIGN-IN-UPGRADE.md) first).
 - `agentrq-rp-pro` is this kit's: run its `sudo ./setup.sh --yes --no-upgrade`
-  once, which installs it.
+  once, which installs it. **`update` brings a new image, not a new kit**, and
+  the `rekey` of an earlier kit stops a server on this image: it gives the
+  second key in a way the image does not read. Nothing is lost by it, and this
+  kit's `setup.sh` says how to go on.
 - Back up the database.
 
 While the key changes, `AGENTRQ_SECRETS_ENCRYPTION_KEY` holds both, `<new
