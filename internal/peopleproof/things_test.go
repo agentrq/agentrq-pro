@@ -291,7 +291,7 @@ func (s *site) make(p *person, tag string) things {
 
 	webhook, hooked := m.id(), m.id()
 	of["webhook"], of["webhookDelivery"] = b62(webhook), b62(hooked)
-	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://hooks.example/" + n, "description": n + " webhook", "events": "[]", "secret": sealed(s.t, "whsec_"+n), "prev_secret": "", "disabled_reason": "", "last_status": 0, "enabled": false, "created_at": now, "updated_at": now})
+	m.row("addon_webhook_webhooks", map[string]any{"id": webhook, "user_id": p.id, "workspace_id": num(of["workspace"]), "url": "https://" + n + ".hooks.example/in/" + n, "description": n + " webhook", "events": "[]", "secret": sealed(s.t, "whsec_"+n), "prev_secret": "", "disabled_reason": "", "last_status": 0, "enabled": false, "created_at": now, "updated_at": now})
 	m.row("addon_webhook_webhook_deliveries", map[string]any{"id": hooked, "webhook_id": webhook, "event_type": 1, "status": 200, "created_at": now})
 	return of
 }

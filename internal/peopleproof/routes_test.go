@@ -48,6 +48,15 @@ type route struct {
 	// apart, for a member who is answered but not as much, is all that the two
 	// answers differ by.
 	apart string
+	// whole is what the founder is answered in one place, and short what a
+	// member is answered there instead. Nothing else differs.
+	whole, short string
+}
+
+// shortened is a route that answers a member less of one value.
+func (r route) shortened(why, whole, short string) route {
+	r.member, r.whole, r.short = why, whole, short
+	return r
 }
 
 var (
@@ -73,6 +82,9 @@ const (
 	tmpj  = "team project"
 	tmis  = "team issue"
 	blank = "{}"
+	// A webhook's address as each is answered it, of who made it.
+	webhookWhole = `"url":"https://‹who›.hooks.example/in/‹who›"`
+	webhookShort = `"url":"https://….hooks.example/…"`
 )
 
 var routes = map[string]route{
@@ -372,9 +384,9 @@ var routes = map[string]route{
 	"DELETE /api/v1/teams/:teamId/issues/:issueId/blockers/:blockerId": ids("team issue issue2"),
 
 	// Webhooks.
-	"GET /api/v1/workspaces/:id/webhooks":                           ids(ws).but("it is read only", `,"readOnly":true`),
+	"GET /api/v1/workspaces/:id/webhooks":                           ids(ws).but("it is read only", `,"readOnly":true`).shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
 	"POST /api/v1/workspaces/:id/webhooks":                          with(ws, `{"webhook":{"url":"https://hooks.example/new","events":["task.created"]}}`).not("a webhook would outlive the membership"),
-	"GET /api/v1/workspaces/:id/webhooks/:webhookId":                ids("workspace webhook"),
+	"GET /api/v1/workspaces/:id/webhooks/:webhookId":                ids("workspace webhook").shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
 	"PATCH /api/v1/workspaces/:id/webhooks/:webhookId":              with("workspace webhook", `{"webhook":{"description":"changed"}}`).not("a webhook would outlive the membership"),
 	"DELETE /api/v1/workspaces/:id/webhooks/:webhookId":             ids("workspace webhook").not("a webhook would outlive the membership"),
 	"POST /api/v1/workspaces/:id/webhooks/:webhookId/secret/reveal": ids("workspace webhook").not("a webhook would outlive the membership"),

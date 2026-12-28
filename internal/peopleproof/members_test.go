@@ -85,13 +85,21 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 			}
 			got, want := ask(member, mine), ask(founder, theirs)
 			asked++
-			if r.member != "" && r.apart == "" {
+			if r.member != "" && r.apart == "" && r.whole == "" {
 				if got.status != http.StatusForbidden {
 					t.Errorf("%s: 403 expected (%s), answered %s", key, r.member, clip(told(got)))
 				}
 				continue
 			}
 			a, b := told(got, founder, member), told(want, founder, member)
+			if r.whole != "" {
+				// The founder's is there whole, and the member's is the same
+				// answer with the short value in its place, and nowhere whole.
+				if !strings.Contains(b, r.whole) {
+					t.Errorf("%s: %s is not in the answer: %s", key, r.whole, clip(b))
+				}
+				b = strings.ReplaceAll(b, r.whole, r.short)
+			}
 			if r.apart != "" {
 				// The two differ by this alone, and do differ.
 				apart := regexp.MustCompile(r.apart)
