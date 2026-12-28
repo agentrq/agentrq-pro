@@ -128,6 +128,8 @@ type (
 		Origin string
 		// Mail is addon.Host's.
 		Mail func(ctx context.Context, to, subject, body string) error
+		// Leavers is told of whoever leaves.
+		Leavers *Leavers
 		// NextID, Count, Seats and UserByEmail are the server's, as addon.Host
 		// has them.
 		NextID      func() int64
@@ -496,8 +498,7 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, re
 	m.Count(ctx, addon.Count{Action: ActionMemberRemove, UserID: by.PersonID, Actor: "human"})
 	if leaves {
 		line(ctx, AuditLeave, organizationID).Msg("a member left an organization")
-		// They are out: the email is sent though they are gone from the page.
-		Leavers{m.Repository, m.People, m.Mail, m.Origin}.Tell(context.WithoutCancel(ctx), by.AccountID, by.PersonID, "")
+		m.Leavers.Tell(ctx, by.AccountID, by.PersonID, "")
 		return nil
 	}
 	line(ctx, AuditMemberRemove, organizationID).Str("member_id", monoflake.ID(userID).String()).Msg("a member was removed from an organization")

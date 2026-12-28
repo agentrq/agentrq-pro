@@ -312,6 +312,7 @@ func newTown() *town {
 			return addon.User{}, addon.ErrNotFound
 		},
 	}
+	w.params.Leavers = &Leavers{Repository: w.memory, People: w, Mail: w.params.Mail, Origin: "https://app", Grace: time.Minute, run: func(f func()) { f() }}
 	w.Members = NewMembers(w.params)
 	return w
 }
