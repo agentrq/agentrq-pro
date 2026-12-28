@@ -156,7 +156,7 @@ describe('the Billing tab', () => {
   })
   it('names the first payment during the trial, with the way out beside it', async () => {
     await open({ ...active, status: 'trial' })
-    expect(text('billing-first')[0]).toMatch(/You then pay \$25\.00 \+ tax, and again every month\. To pay nothing, cancel before then under Manage subscription\.\s*Manage subscription$/)
+    expect(text('billing-first')[0]).toMatch(/You then pay \$25\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.\s*Manage subscription$/)
     expect(all('billing-portal')).toHaveLength(1)
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')

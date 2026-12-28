@@ -135,9 +135,11 @@ describe('what is paid', () => {
   })
   it('says the same during the trial, unless nothing will be paid', () => {
     const b = { ...active, status: 'trial', seats: 3 }
-    expect(trialSays(b, null, ' + tax where it applies')).toMatch(/^Your trial ends on January 27, 2027 at \d+:\d\d.*\. You then pay \$65\.00 \+ tax where it applies, and again every month\. To pay nothing, cancel before then under Manage subscription\.$/)
-    expect(trialSays(b, { amount: 6000, taxed: true }, ' + tax')).toContain('You then pay $60.00 + tax, and')
-    for (const no of [{ endsAt: at }, { status: 'active' }, { unknownPrice: true }]) expect(trialSays({ ...b, ...no }, null, '')).toBe('')
+    expect(trialSays(b, { amount: 500, taxed: true })).toMatch(/^Your trial ends on January 27, 2027 at \d+:\d\d.*\. You then pay \$5\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.$/)
+    // Not known, or nothing: no amount of ours.
+    expect(trialSays(b, null)).toMatch(/M\. Your subscription then begins\. To pay nothing, cancel before then/)
+    expect(trialSays(b, null)).not.toContain('$')
+    for (const no of [{ endsAt: at }, { status: 'active' }, { unknownPrice: true }]) expect(trialSays({ ...b, ...no }, null)).toBe('')
   })
   it.each([['3', 3], [' 5 ', 5], ['2', null], ['6', null], ['', null], ['3.5', null], ['-4', null], ['four', null]])('reads %j as a number from 3 to 5', (text, n) => expect(whole(text, 3, 5)).toBe(n))
   it('counts the agents of all seats', () => {

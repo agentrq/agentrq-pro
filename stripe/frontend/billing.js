@@ -97,11 +97,15 @@ export function firstPayment(offer, period, seats, days, tax) {
   return `${plural(days, 'day')} free. If you start today, you pay ${amount} on ${day(at)}, and again every ${period}. To pay nothing, ${CANCEL}.`
 }
 
-/** The same during the trial; '' where nothing is about to be paid. payment is what Stripe says of it. */
-export function trialSays(b, payment, tax) {
+/**
+ * The same during the trial; '' where nothing is about to be paid. The amount is
+ * what Stripe says of the first payment, or none: added up here it would be wrong
+ * for who has a credit or a discount, and so may be every payment after it.
+ */
+export function trialSays(b, payment) {
   if (b.status !== 'trial' || !paysNext(b)) return ''
-  const amount = payment ? pays(payment.amount, payment.taxed) : `${pays(b.seats * b.seatAmount + b.extraAgents * b.agentAmount)}${tax}`
-  return `Your trial ends on ${time(b.paidUntil)}. You then pay ${amount}, and again every ${b.period}. To pay nothing, ${CANCEL}.`
+  const then = payment ? `You then pay ${pays(payment.amount, payment.taxed)} for the first ${b.period}, and ${by(b.period)} from then on.` : 'Your subscription then begins.'
+  return `Your trial ends on ${time(b.paidUntil)}. ${then} To pay nothing, ${CANCEL}.`
 }
 
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */

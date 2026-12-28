@@ -132,7 +132,7 @@ const change = ref(null)
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
 // What is paid at the end of the trial, unless something else needs doing.
-const tells = computed(() => (confirming.value || needs.value ? '' : trialSays(billing.value, payment.value, tax.value)))
+const tells = computed(() => (confirming.value || needs.value ? '' : trialSays(billing.value, payment.value)))
 const deletes = computed(() => deletion(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const tax = computed(() => plusTax(billing.value, payment.value))
