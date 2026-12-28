@@ -41,6 +41,9 @@ type Subscription struct {
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, which stays so for all time.
 	Managed bool
+	// Currency is another one than the prices are in, such as "GBP", that Stripe
+	// turns each payment into; "" for none.
+	Currency string
 	// TrialEnded is when the trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for

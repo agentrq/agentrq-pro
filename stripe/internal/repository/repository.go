@@ -83,6 +83,9 @@ type (
 		// time, and is how many.
 		CreateRecord(ctx context.Context, rec model.Record) error
 		DeleteRecords(ctx context.Context, before time.Time) (int64, error)
+		// GetConsent is what was agreed to before the page checkoutID, and false
+		// for none of an organization's.
+		GetConsent(ctx context.Context, organizationID int64, checkoutID string) (model.Consent, bool, error)
 		// CreateConsent stores what somebody agreed to. DeleteConsents deletes
 		// those of organizations of which nothing else is left.
 		CreateConsent(ctx context.Context, c model.Consent) error
@@ -382,6 +385,15 @@ func (r *repository) CreateRecord(ctx context.Context, rec model.Record) error {
 func (r *repository) DeleteRecords(ctx context.Context, before time.Time) (int64, error) {
 	res := r.conn(ctx).Where("ended_at < ?", before.UTC()).Delete(&model.Record{})
 	return res.RowsAffected, res.Error
+}
+
+func (r *repository) GetConsent(ctx context.Context, organizationID int64, checkoutID string) (model.Consent, bool, error) {
+	var out []model.Consent
+	err := r.conn(ctx).Where("organization_id = ? AND checkout_id = ?", organizationID, checkoutID).Find(&out).Error
+	if err != nil || len(out) == 0 {
+		return model.Consent{}, false, err
+	}
+	return out[0], true, nil
 }
 
 func (r *repository) CreateConsent(ctx context.Context, c model.Consent) error {

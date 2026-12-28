@@ -67,10 +67,11 @@ type Order struct {
 	AddsTax  bool
 	// Terms are those they accepted, none if none were shown, Refunds what they
 	// were told with them of getting money back, and AgreesToRenew whether they
-	// agreed that it renews by itself.
+	// agreed that it renews by itself, in the words of Renewal.
 	Terms         Terms
 	Refunds       string
 	AgreesToRenew bool
+	Renewal       string
 }
 
 // Refunds is what whoever accepts terms is told of getting money back. It is
@@ -85,9 +86,30 @@ func ToldWith(t Terms) string {
 	return Refunds
 }
 
+// Renewal is what whoever subscribes for p agrees to beside the terms: "" for no
+// period. That it starts at once is part of it, as the law of the United Kingdom
+// has whoever takes a subscription back pay for the days used only then.
+func Renewal(p Period) string {
+	name := map[Period]string{PeriodMonth: "month", PeriodYear: "year"}[p]
+	if name == "" {
+		return ""
+	}
+	return "I agree that the subscription starts at once and renews by itself every " + name + ", and that I pay for it each time, until I cancel."
+}
+
 // Terms are what whoever subscribes has to accept: where they are, and which
 // version. Both are empty for none.
 type Terms struct{ URL, Version string }
+
+// Rights is where they say who gets money back; "" for no terms. Our own have a
+// section for it, those of another operator are opened from the top.
+func (t Terms) Rights() string {
+	if u, err := url.Parse(t.URL); err == nil && u.Hostname() == "agentrq.com" {
+		u.Fragment = "consumer-withdrawal-rights"
+		return u.String()
+	}
+	return t.URL
+}
 
 // Check is why these are no terms that can be shown and proved.
 func (t Terms) Check() error {
@@ -139,6 +161,9 @@ type Billing struct {
 	AddsTax bool
 	// Terms are those to accept before anything is bought.
 	Terms Terms
+	// Reminds is whether the server sends email, and so tells them of payments
+	// to come.
+	Reminds bool
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period
