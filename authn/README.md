@@ -175,6 +175,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
 - **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
 - **Somebody new who is invited** has no organization of their own. They get one when they answer no or later, go on without the invitation, or once it is gone. Somebody in no organization at all can make their own, and none is made by itself.
+- **Somebody in no organization** reaches only their invitations and making their own, beside what the server itself leaves them: exporting their data, deleting the account and signing out. Every other request is refused with `no_account`.
 - **A sign-in** starts in the only organization somebody has. With several, in their own if its plan lets it work, else in the first they joined that can. A browser keeps the one it was on last.
 - **Sending again** makes a new link, and the one before is of no use. An organization sends at most 50 invitations a day, and the same one again after a minute.
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
