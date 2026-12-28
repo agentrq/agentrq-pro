@@ -181,7 +181,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	if !o.AgreesToRenew || o.TermsVersion != c.Terms.Version {
+	if !o.AgreesToRenew || o.Terms != c.Terms {
 		return "", entity.ErrNotAgreed
 	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})
@@ -204,7 +204,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		return "", err
 	}
 	trial := asks.Trial(p)
-	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
+	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial || o.PlanName != p.Name || o.AddsTax != c.Managed {
 		return "", entity.ErrAmount
 	}
 	if err := checkSeats(o.Seats, people); err != nil {
@@ -264,7 +264,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	agreed := entity.Consent{CheckoutID: page.ID, Buyer: who, Order: o, Terms: c.Terms, PlanName: p.Name, AddsTax: c.Managed}
+	agreed := entity.Consent{CheckoutID: page.ID, Buyer: who, Order: o}
 	if err := c.Repository.CreateConsent(ctx, mapper.ConsentToModel(agreed, c.Now())); err != nil {
 		return "", err
 	}

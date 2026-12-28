@@ -43,7 +43,11 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if json.Unmarshal(body, &v) != nil {
 		return entity.Order{}, false
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, TermsVersion: v.TermsVersion, AgreesToRenew: v.AgreesToRenew}, true
+	var terms entity.Terms
+	if v.Terms != nil {
+		terms = entity.Terms{URL: v.Terms.URL, Version: v.Terms.Version}
+	}
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.

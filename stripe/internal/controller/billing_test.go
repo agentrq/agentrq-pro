@@ -21,7 +21,7 @@ import (
 
 var (
 	ada      = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
-	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, TermsVersion: accepted.Version, AgreesToRenew: true}
+	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: accepted, AgreesToRenew: true}
 	accepted = entity.Terms{URL: "https://agentrq.example/terms", Version: "January 2027"}
 )
 
@@ -64,10 +64,10 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 	must(t, err)
 	for _, p := range b.Offers {
 		if p.ID == o.PlanID {
-			o.SeatAmount, o.AgentAmount, o.TrialDays = p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
+			o.PlanName, o.SeatAmount, o.AgentAmount, o.TrialDays = p.Name, p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
-	o.Seats, o.TermsVersion, o.AgreesToRenew = max(o.Seats, b.People), b.Terms.Version, true
+	o.Seats, o.AddsTax, o.Terms, o.AgreesToRenew = max(o.Seats, b.People), b.AddsTax, b.Terms, true
 	return o
 }
 
@@ -380,7 +380,7 @@ func TestWhoCannotSubscribe(t *testing.T) {
 		"none": {Period: entity.PeriodMonth}, "one that is not there": {PlanID: 9, Period: entity.PeriodMonth},
 		"Free": {PlanID: entity.PlanFree, Period: entity.PeriodMonth}, "no period": {PlanID: entity.PlanPro},
 	} {
-		o.TermsVersion, o.AgreesToRenew = accepted.Version, true
+		o.Terms, o.AgreesToRenew = accepted, true
 		if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNotOffered) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -797,12 +797,20 @@ func TestConsent(t *testing.T) {
 		return all
 	}
 	for name, o := range map[string]func(*entity.Order){
-		"not to renew": func(o *entity.Order) { o.AgreesToRenew = false }, "no terms": func(o *entity.Order) { o.TermsVersion = "" }, "older terms": func(o *entity.Order) { o.TermsVersion = "June 2026" },
+		"not to renew": func(o *entity.Order) { o.AgreesToRenew = false }, "no terms": func(o *entity.Order) { o.Terms = entity.Terms{} }, "older terms": func(o *entity.Order) { o.Terms.Version = "June 2026" },
+		"terms elsewhere": func(o *entity.Order) { o.Terms.URL = "https://old.example/terms" },
 	} {
 		order := monthly
 		o(&order)
 		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrNotAgreed) || len(w.stripe.Checkouts()) != 0 {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, o := range map[string]func(*entity.Order){"no tax": func(o *entity.Order) { o.AddsTax = false }, "another name": func(o *entity.Order) { o.PlanName = "Plus" }} {
+		order := monthly
+		o(&order)
+		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrAmount) || len(w.stripe.Checkouts()) != 0 {
+			t.Errorf("shown %s: %v", name, err)
 		}
 	}
 	w.repo.fails = "CreateConsent"

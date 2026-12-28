@@ -75,8 +75,8 @@ func TestRecordAndTrial(t *testing.T) {
 func TestConsent(t *testing.T) {
 	at := time.Unix(9, 0)
 	c := entity.Consent{
-		CheckoutID: "cs_1", Buyer: entity.Buyer{UserID: 7, AccountID: 8, OrganizationID: 1, Email: "ada@example.com"}, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, PlanName: "Pro", AddsTax: true,
-		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, TermsVersion: "v2", AgreesToRenew: true},
+		CheckoutID: "cs_1", Buyer: entity.Buyer{UserID: 7, AccountID: 8, OrganizationID: 1, Email: "ada@example.com"},
+		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, AgreesToRenew: true},
 	}
 	want := model.Consent{
 		CheckoutID: "cs_1", CreatedAt: at, OrganizationID: 1, UserID: 7, TermsURL: "https://a.example/terms", TermsVersion: "v2", AgreedToRenew: true,

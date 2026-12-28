@@ -22,7 +22,7 @@ func TestIdentityAndOrder(t *testing.T) {
 		t.Errorf("root: %+v", got)
 	}
 	for body, want := range map[string]entity.Order{
-		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7,"termsVersion":"v2","agreesToRenew":true}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, TermsVersion: "v2", AgreesToRenew: true},
+		`{"planId":2,"period":"year","seats":3,"seatAmount":20000,"agentAmount":1000,"trialDays":7,"planName":"Pro","addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"agreesToRenew":true}`: {PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, PlanName: "Pro", AddsTax: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, AgreesToRenew: true},
 		`{"planId":2,"period":"month"}`: {PlanID: 2, Period: entity.PeriodMonth},
 		`{"planId":2,"period":"week"}`:  {PlanID: 2},
 	} {

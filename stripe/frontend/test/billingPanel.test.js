@@ -94,7 +94,7 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, termsVersion: '', agreesToRenew: true }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -119,7 +119,7 @@ describe('the Billing tab', () => {
     await agree()
     one('billing-take').click()
     await settled()
-    expect(calls('POST /checkout')[0][1]).toMatchObject({ termsVersion: 'January 2027', agreesToRenew: true })
+    expect(calls('POST /checkout')[0][1]).toMatchObject({ planName: 'Pro', terms, agreesToRenew: true })
     expect(text('billing-error')).toEqual(['Agree to the terms first.'])
     expect(stands()).toEqual([false, true, true])
   })
@@ -159,7 +159,7 @@ describe('the Billing tab', () => {
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, termsVersion: '', agreesToRenew: true })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 

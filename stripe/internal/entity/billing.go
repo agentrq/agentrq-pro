@@ -60,9 +60,13 @@ type Order struct {
 	// at that price from then on.
 	AgentAmount int64
 	TrialDays   int
-	// TermsVersion is of the terms they accepted, "" for none that were shown,
-	// and AgreesToRenew whether they agreed that it renews by itself.
-	TermsVersion  string
+	// PlanName is what the plan was called, and AddsTax whether they were told
+	// that tax comes on top.
+	PlanName string
+	AddsTax  bool
+	// Terms are those they accepted, none if none were shown, and AgreesToRenew
+	// whether they agreed that it renews by itself.
+	Terms         Terms
 	AgreesToRenew bool
 }
 
@@ -81,16 +85,12 @@ func (t Terms) Check() error {
 	return nil
 }
 
-// Consent is the proof of what somebody agreed to before they were sent to the
+// Consent is the proof of what somebody was shown and agreed to before they were sent to the
 // page CheckoutID of Stripe's to pay.
 type Consent struct {
 	CheckoutID string
 	Buyer
 	Order
-	Terms    Terms
-	PlanName string
-	// AddsTax is whether they were told that tax comes on top.
-	AddsTax bool
 }
 
 // Billing is what an organization has and can buy.
