@@ -49,8 +49,8 @@ export function setMemberRole(userId, role) {
 }
 
 /** By oneself, that is leaving. */
-export function removeMember(userId, askMachineIds = []) {
-  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE', body: askMachineIds.length ? { askMachineIds } : undefined })
+export function removeMember(userId, renewMachines = []) {
+  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE', body: renewMachines.length ? { renewMachines } : undefined })
 }
 
 /** How many of their schedules and waiting tasks a removal would pause now. */

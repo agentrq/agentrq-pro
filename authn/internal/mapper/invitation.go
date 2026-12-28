@@ -10,6 +10,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/view"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // InvitationToModel is how an invitation is stored.
@@ -90,14 +91,16 @@ func InvitedListToView(is []entity.Invited) view.InvitedListResponse {
 	return out
 }
 
-// RemoveRequestToMachines are the ids of the machines rq names, and false when
-// one of them is not written as the server writes an id.
-func RemoveRequestToMachines(rq view.RemoveRequest) ([]int64, bool) {
-	ids := make([]int64, len(rq.AskMachineIDs))
-	for i, id := range rq.AskMachineIDs {
-		if ids[i] = monoflake.IDFromBase62(id).Int64(); ids[i] <= 0 || monoflake.ID(ids[i]).String() != id {
+// RemoveRequestToConnections are the connections rq names, and false when the
+// id of one is not written as the server writes an id.
+func RemoveRequestToConnections(rq view.RemoveRequest) ([]addon.Connection, bool) {
+	out := make([]addon.Connection, len(rq.RenewMachines))
+	for i, m := range rq.RenewMachines {
+		id := monoflake.IDFromBase62(m.ID).Int64()
+		if id <= 0 || monoflake.ID(id).String() != m.ID {
 			return nil, false
 		}
+		out[i] = addon.Connection{MachineID: id, Since: m.ConnectedSince}
 	}
-	return ids, true
+	return out, true
 }

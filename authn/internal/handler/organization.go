@@ -249,11 +249,11 @@ func (p OrganizationParams) remove(c fiber.Ctx) error {
 	if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &rq) != nil {
 		return invalid(c)
 	}
-	ask, ok := mapper.RemoveRequestToMachines(rq)
+	renew, ok := mapper.RemoveRequestToConnections(rq)
 	if !ok {
 		return invalid(c)
 	}
-	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64(), ask); err != nil {
+	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64(), renew); err != nil {
 		return failed(c, err, "a member could not be removed")
 	}
 	return c.SendStatus(fiber.StatusNoContent)

@@ -165,6 +165,20 @@ describe('what an admin sees', () => {
     expect(text('organization-founder')).toEqual(['The account is Fay’s, who stays its admin and cannot leave it or be removed.'])
   })
 
+  it('says before an invitation what who is invited can reach', async () => {
+    await open()
+    const reach = () => one('invite-reach').textContent.replace(/\s+/g, ' ').trim()
+    expect(reach()).toBe('People you invite can give work to your agents and open their terminals. They can reach what your agents can reach on your machines.')
+    // Read out with the field, before anything is sent.
+    expect(one('invite-email').getAttribute('aria-describedby')).toBe(one('invite-reach').id)
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open({ as: BOB })
+    expect(reach()).toBe('People you invite can give work to Fay’s agents and open their terminals. They can reach what those agents can reach on Fay’s machines.')
+  })
+
   it('counts the seats where there is a limit', async () => {
     await open({ seats: 5, invitations })
     expect(text('organization-places')).toEqual(['4 of 5 seats taken'])
@@ -442,7 +456,7 @@ describe('removing and leaving', () => {
     expect(document.activeElement).toBe(one('organization-people'))
   })
 
-  const KEYS = 'If they could open a terminal on your machines, change the passwords and keys stored there.'
+  const KEYS = 'They could reach your machines through the agents: change the passwords and keys stored there.'
 
   it('says to change what is stored on machines, where there are any', async () => {
     await open({ machines: [{ id: 'm1' }] })
@@ -450,6 +464,12 @@ describe('removing and leaving', () => {
     expect(dialog().textContent).toContain(KEYS)
     expect(dialog().querySelector('[data-test="question-icon"]')).toBeNull()
     expect(document.activeElement).toBe(dialogButton('Cancel'))
+  })
+
+  it('names whose machines to an admin who is not the founder', async () => {
+    await open({ as: BOB, machines: [{ id: 'm1' }] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(dialog().textContent).toContain('They could reach Fay’s machines through the agents: change the passwords and keys stored there.')
   })
 
   it('says nothing of machines where there are none, or when leaving', async () => {
@@ -467,7 +487,10 @@ describe('removing and leaving', () => {
   })
 
   // Which of their machines are renewed by themselves, and which wait.
-  const machine = (id, name, more = {}) => ({ id, name, online: true, ...more })
+  // As the server gives it, to the nanosecond: it goes back as it came.
+  const since = (id) => `2026-01-02T03:04:05.123456789+02:00#${id}`
+  const machine = (id, name, more = {}) => ({ id, name, online: true, connectedSince: since(id), ...more })
+  const renews = (...ids) => JSON.stringify({ renewMachines: ids.map((id) => ({ id, connectedSince: since(id) })) })
   const MACHINES = [
     machine('m1', 'build-server'),
     machine('m2', '', { hostname: 'fay-laptop' }),
@@ -485,11 +508,11 @@ describe('removing and leaving', () => {
     expect(choices().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['Ask first: build-server', false], ['Ask first: fay-laptop', false]])
     expect(said(dialog())).toContain('old-mac gets its own when you confirm it on its page under Machines.')
     await click(dialogButton('Remove'))
-    // Said to wait, so named too: one that connects meanwhile would renew itself.
-    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m3"]}`)
+    // Only what was shown as connected renews: not m3, nor one that was not here.
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} ${renews('m1', 'm2')}`)
   })
 
-  it('sends the machines ticked, and starts with none ticked each time', async () => {
+  it('leaves out the machines ticked, and starts with none ticked each time', async () => {
     const state = await open({ machines: MACHINES })
     await click(within(rowOf('Cy'), 'member-remove'))
     await click(choices()[1])
@@ -498,7 +521,7 @@ describe('removing and leaving', () => {
     expect(choices().map((box) => box.checked)).toEqual([false, false])
     await click(choices()[0])
     await click(dialogButton('Remove'))
-    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m1","m3"]}`)
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} ${renews('m2')}`)
   })
 
   it('names who confirms to an admin who is not the founder, and counts what does not fit', async () => {
@@ -521,7 +544,7 @@ describe('removing and leaving', () => {
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(said(dialog())).toContain('This machine gets a new login by itself. If it is really switched off right now, tick Ask first.')
     await click(dialogButton('Remove'))
-    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} ${renews('m1')}`)
     app.unmount()
     page.remove()
     forgetUser()
@@ -620,6 +643,24 @@ describe('removing and leaving', () => {
     expect(said(dialog())).toContain('build gets a new login when Fay confirms it on its page under Machines.')
     await click(choices()[0])
     expect(said(dialog())).toContain('This machine gets a new login by itself.')
+    await click(choices()[0])
+  })
+
+  it('says which machines need an update before they can renew', async () => {
+    const old = (n) => machine(n, n, { willNeedConfirmation: true, needsUpdate: true })
+    const state = await open({ machines: [old('old-mac')] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('old-mac gets a new login when you confirm it on its page under Machines. old-mac needs an agentrqd update.')
+    expect(choices()).toEqual([])
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open({ machines: [machine('m1', 'ci'), old('a'), old('b')] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('a and b need an agentrqd update.')
   })
 
   it('says it too where the machines cannot be read', async () => {
@@ -627,10 +668,17 @@ describe('removing and leaving', () => {
     state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(dialog().textContent).toContain(KEYS)
-    expect(dialog().textContent).toContain('Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.')
-    // None is known, so none is named.
+    expect(said(dialog())).toContain('The machines could not be listed here, so each one waits until you confirm it on its page under Machines. To let them renew by themselves, press Cancel and try again.')
+    // None was shown, so none renews by itself.
     await click(dialogButton('Remove'))
     expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+  })
+
+  it('names who confirms in an unread list to an admin who is not the founder', async () => {
+    const state = await open({ as: BOB })
+    state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('so each one waits until Fay confirms it on its page under Machines.')
   })
 
   it('leaves for one’s own account', async () => {
@@ -948,7 +996,7 @@ describe('the name of an organization', () => {
     expect(changes(state)).toHaveLength(1)
     expect(text('invite-error')).toEqual(['No such name.'])
     expect(one('invite-name').getAttribute('aria-describedby')).toContain('invite-error')
-    expect(one('invite-email').getAttribute('aria-describedby')).toBeNull()
+    expect(one('invite-email').getAttribute('aria-describedby')).toBe('invite-reach')
     expect(one('invite-email').value).toBe('ada@example.com')
     await type('invite-name', 'Acme')
     expect(one('invite-error')).toBeUndefined()

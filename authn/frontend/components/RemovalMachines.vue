@@ -21,7 +21,7 @@
       </li>
     </ul>
   </div>
-  <p v-if="waiting.length" data-test="removal-waiting" class="break-words">{{ waitingSaid }}</p>
+  <p v-if="waiting.length" data-test="removal-waiting" class="break-words">{{ waitingSaid }}{{ outdatedSaid }}</p>
 </template>
 
 <script setup>
@@ -59,14 +59,24 @@ const renewedSaid = computed(() => {
 })
 
 // A few by name, so that the question stays short.
-const waitingSaid = computed(() => {
-  const names = waiting.value.map(labelOf)
-  const one = names.length === 1
+const listed = (machines) => {
+  const names = machines.map(labelOf)
   const more = names.length > SHOWN ? `${names.length - SHOWN} more` : names.pop()
-  const all = names.length ? `${names.slice(0, SHOWN).join(', ')} and ${more}` : more
+  return names.length ? `${names.slice(0, SHOWN).join(', ')} and ${more}` : more
+}
+
+const waitingSaid = computed(() => {
+  const one = waiting.value.length === 1
+  const all = listed(waiting.value)
   // "Theirs" only after the sentence that says what the others get.
   const what = renewed.value.length ? (one ? 'its own' : 'theirs') : 'a new login'
   const who = props.owner ? `${props.owner} confirms` : 'you confirm'
   return `${all} ${one ? 'gets' : 'get'} ${what} when ${who} ${one ? 'it on its' : 'them on their'} page under Machines.`
+})
+
+// An older agentrqd cannot keep a new login, confirmed or not.
+const outdatedSaid = computed(() => {
+  const outdated = props.machines.filter((m) => m.needsUpdate)
+  return outdated.length ? ` ${listed(outdated)} ${outdated.length === 1 ? 'needs' : 'need'} an agentrqd update.` : ''
 })
 </script>

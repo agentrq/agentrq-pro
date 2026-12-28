@@ -414,31 +414,70 @@ func TestTheWaitingWorkOfWhoIsRemovedWaitsForAnAdmin(t *testing.T) {
 	})
 }
 
-// Of the machines connected when somebody is removed, those named wait to be
-// confirmed, and the others renew themselves.
-func TestARemovalAsksAboutTheMachinesNamed(t *testing.T) {
+// A removal renews only the connections that were shown: a machine that came
+// later, one on another connection, one left out and one that was not connected
+// wait, as all do where nothing is named.
+func TestARemovalRenewsOnlyTheConnectionsShown(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.start("on", true, func(t *testing.T, s *site) {
-			const founder, member, asked, renewed = 7, 8, 501, 502
-			for id, name := range map[int64]string{founder: "Ada", member: "Bob"} {
+			const founder, member, other = 7, 8, 9
+			const renewed, unticked, reconnected, offline, late = 501, 502, 503, 504, 505
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob", other: "Cy"} {
 				s.AddUser(id, name)
 				s.organization(id)
 			}
 			s.join(3, member, founder, 2)
-			for _, id := range []int64{asked, renewed} {
-				must(t, s.DB().Table("machines").Create(map[string]any{
-					"id": id, "user_id": founder, "instance_id": "i", "last_seen_at": time.Now().UTC(),
-					"connected_from": "192.0.2.1", "token_number": 0, "renew_number": 0,
-				}).Error)
+			s.join(4, other, founder, 2)
+			// To the nanosecond, as a connection is stamped.
+			connected := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Add(123456789 * time.Nanosecond)
+			add := func(id int64, instance string) {
+				row := map[string]any{
+					"id": id, "user_id": founder, "instance_id": instance, "last_seen_at": time.Now().UTC(),
+					"connected_from": "192.0.2.1", "token_number": 0, "renew_number": 0, "enabled": true,
+				}
+				if instance != "" {
+					row["connected_at"] = connected
+				}
+				must(t, s.DB().Table("machines").Create(row).Error)
 			}
-			s.want(founder, founder, http.MethodDelete, membersPath(member), `{"askMachineIds":["`+b62(asked)+`"]}`, http.StatusNoContent, "")
-			for id, want := range map[int64]int64{asked: 0, renewed: 1} {
-				var number int64
-				must(t, s.DB().Table("machines").Where("id = ?", id).Pluck("renew_number", &number).Error)
-				if number != want {
-					t.Errorf("machine %d is to renew for %d, want %d", id, number, want)
+			for _, id := range []int64{renewed, unticked, reconnected} {
+				add(id, "i")
+			}
+			add(offline, "")
+			var preview struct {
+				Machines []struct {
+					ID                   string  `json:"id"`
+					ConnectedSince       *string `json:"connectedSince"`
+					WillNeedConfirmation bool    `json:"willNeedConfirmation"`
+				} `json:"machines"`
+			}
+			must(t, json.Unmarshal([]byte(s.want(founder, founder, http.MethodGet, "/machines", "", http.StatusOK, "")), &preview))
+			var shown []string
+			for _, m := range preview.Machines {
+				if m.ID != b62(unticked) && !m.WillNeedConfirmation && m.ConnectedSince != nil {
+					shown = append(shown, fmt.Sprintf(`{"id":%q,"connectedSince":%q}`, m.ID, *m.ConnectedSince))
 				}
 			}
+			if len(shown) != 2 {
+				t.Fatalf("shown to renew: %v of %v", shown, preview.Machines)
+			}
+			// While the question is open.
+			add(late, "i")
+			must(t, s.DB().Table("machines").Where("id = ?", reconnected).Update("connected_at", connected.Add(time.Second)).Error)
+			renewals := func(want map[int64]int64) {
+				for id, want := range want {
+					var number int64
+					must(t, s.DB().Table("machines").Where("id = ?", id).Pluck("renew_number", &number).Error)
+					if number != want {
+						t.Errorf("machine %d is to renew for %d, want %d", id, number, want)
+					}
+				}
+			}
+			s.want(founder, founder, http.MethodDelete, membersPath(member), `{"renewMachines":[`+strings.Join(shown, ",")+`]}`, http.StatusNoContent, "")
+			renewals(map[int64]int64{renewed: 1, unticked: 0, reconnected: 0, offline: 0, late: 0})
+			// Nothing named, as a list that could not be read: all wait.
+			s.want(founder, founder, http.MethodDelete, membersPath(other), "", http.StatusNoContent, "")
+			renewals(map[int64]int64{renewed: 1, unticked: 0, reconnected: 0, offline: 0, late: 0})
 		})
 	})
 }

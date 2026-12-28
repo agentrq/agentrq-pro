@@ -272,7 +272,15 @@ func (m *memory) TellNew(_ context.Context, id int64) error {
 }
 
 func (m *memory) MemberLeft(_ context.Context, left addon.MemberLeft) error {
-	m.left = append(m.left, fmt.Sprint(left.PersonID, " left ", left.AccountID, left.Ask))
+	shown := "no list"
+	if left.Renew != nil {
+		ids := []int64{}
+		for _, c := range *left.Renew {
+			ids = append(ids, c.MachineID)
+		}
+		shown = fmt.Sprint(ids)
+	}
+	m.left = append(m.left, fmt.Sprint(left.PersonID, " left ", left.AccountID, " ", shown))
 	return m.call("MemberLeft")
 }
 
