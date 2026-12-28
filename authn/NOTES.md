@@ -159,6 +159,7 @@
   membership of another's account calls `EndAgentTokens` in its transaction, by
   `Host.MemberRemovedIn`: nobody is out without it. A deleted person's do so in
   `AccountDeleting`, as `AccountDeleted` comes later and more than once.
+  `MoveAccount` does not yet, where it drops a second Personal with others in.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **A name that reads as AgentRQ or a disguised Personal is refused**, our own
   team's too: its invitation would seem to be from us, or to the invited's own.
