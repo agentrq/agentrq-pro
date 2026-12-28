@@ -9,6 +9,8 @@
      on Stripe's own pages, which lead back here with ?checkout=. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <WaitingInvitations />
+
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="!billing" data-test="billing-failed" role="alert">
@@ -97,6 +99,7 @@ import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/for
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
 import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
 import { money, plural } from '../money'
+import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'

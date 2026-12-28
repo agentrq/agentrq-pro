@@ -308,6 +308,10 @@
   (`organizationDeleted`), in the deletion's transaction.
 - **Who is closed is read from the database alone** (`ClosedAccounts`), never
   from Stripe: a Stripe that does not answer would close everybody.
+- **A closed account keeps the answers to its person's invitations and the ways
+  out** (`authn.AnswerRoutes`, `RemovalRoutes`): without them somebody who
+  signed up before saying yes can join nothing, and an organization with no
+  plan cannot be emptied.
 - **Nobody is closed while no plan is on sale** (`closing`): there would be no
   way back in.
 - **That the add-on was off is told by `seen_at` alone**, which each round

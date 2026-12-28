@@ -9,6 +9,10 @@ import { createApp, nextTick } from 'vue'
 import { closedAccount, noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 
+// The sign-in add-on's read of the invitations waiting for the person.
+const fetchMyInvitations = vi.hoisted(() => vi.fn())
+vi.mock('../../../authn/frontend/api', () => ({ fetchMyInvitations }))
+
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
@@ -28,6 +32,7 @@ describe('the Billing tab', () => {
   // server answers "METHOD /path" with a body, { status, body }, or the next of a
   // list. Asked at Stripe it is as the server has it, unless a test says else.
   beforeEach(() => {
+    fetchMyInvitations.mockReset().mockResolvedValue([])
     asked = []
     went = ''
     server = { 'GET ': none, 'GET /payment': { amount: 2500, taxed: true }, 'POST /portal': { url: 'https://stripe.example/portal' }, 'POST /checkout': { url: 'https://stripe.example/pay' }, 'POST /quote': quote, 'POST /change': {}, 'POST /change/undo': {} }
@@ -69,6 +74,32 @@ describe('the Billing tab', () => {
   const all = (name) => [...document.querySelectorAll(`[data-test="${name}"]`)]
   const one = (name) => all(name)[0]
   const text = (name) => all(name).map((e) => e.textContent.trim())
+  // Somebody whose account has no plan is kept on this page: an invitation to
+  // them is said here too.
+  it('says who has invited them, with the way to answer', async () => {
+    fetchMyInvitations.mockResolvedValue([{ id: 'i1', organizationName: 'Engine Works', invitedByName: 'Ada', role: 'member', expiresAt: at }])
+    await open()
+    expect(text('waiting-invitations')[0]).toMatch(/You are invited to join an organization\.\s*Engine Works\s*Ada · as a member · until/)
+    expect(one('waiting-invitations-answer').getAttribute('to')).toBe('/organization-invitation?list=1')
+    app.unmount()
+    document.body.innerHTML = ''
+
+    const invited = (n) => ({ id: `i${n}`, organizationName: `Org ${n}`, invitedByName: '', role: 'admin', expiresAt: at })
+    fetchMyInvitations.mockResolvedValue([invited(1), invited(2)])
+    // A member of a closed organization is refused its billing, not this.
+    await open(says(403, 'Only an admin can choose.'))
+    expect(text('waiting-invitations')[0]).toMatch(/to join organizations\.\s*Org 1.*Org 2/s)
+    expect(one('billing-failed')).toBeDefined()
+  })
+  it('says nothing of invitations where there are none to read', async () => {
+    await open()
+    expect(one('waiting-invitations')).toBeUndefined()
+    app.unmount()
+    document.body.innerHTML = ''
+    fetchMyInvitations.mockRejectedValue(new Error('no such route'))
+    await open()
+    expect([one('waiting-invitations'), one('billing-failed')]).toEqual([undefined, undefined])
+  })
   // They agree to what has to be agreed to before they pay.
   const agree = async () => { for (const box of document.querySelectorAll('input[type="checkbox"]:not(:checked)')) { box.click(); await nextTick() } }
   const click = async (name, i = 0) => {

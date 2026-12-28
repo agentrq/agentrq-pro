@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -167,7 +168,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		Pages: []string{"/billing"},
 		// Said to agents of deleted organizations too, which join this list.
 		Message: "Nothing runs in this account: it needs a plan, or its organization was deleted. A missing plan deletes nothing.",
-		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
+		// The person still answers their invitations, and people still go.
+		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete},
+			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
