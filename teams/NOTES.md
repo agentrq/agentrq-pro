@@ -94,8 +94,7 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **It holds no team that stays**: a busy one would refuse it again and again,
   and a teammate would wait for a long emptying. A team that ends is written,
   so somebody who joined meanwhile refuses that, and the server starts again.
-- **A share holds its workspace's or doc's row** (`holdOwn`): added while that
-  is deleted, it would stay behind, and nothing runs later to delete it.
+- **A share writes its workspace's or doc's row** (`holdOwn`). A lock alone lets an earlier repeatable-read snapshot miss the share and its log when emptying the account.
 - **A new table of Teams, Projects or Webhooks says there what becomes of
   it**: `internal/accountid/emptied_test.go` fails until it does.
 

@@ -116,8 +116,7 @@ func (r *Repo) changeAgain(ctx context.Context, workspaceID, userID int64, fn fu
 			continue
 		case "55P03":
 			wait := func(db *gorm.DB) error {
-				_, err := lockShareWorkspace(db, workspaceID, userID, "")
-				return err
+				return lockShareWorkspace(db, workspaceID, userID, "")
 			}
 			var tasks interface{ WaitForTasks(*gorm.DB) error }
 			if errors.As(err, &tasks) {
@@ -132,11 +131,10 @@ func (r *Repo) changeAgain(ctx context.Context, workspaceID, userID int64, fn fu
 	}
 }
 
-func lockShareWorkspace(tx *gorm.DB, workspaceID, userID int64, options string) (bool, error) {
+func lockShareWorkspace(tx *gorm.DB, workspaceID, userID int64, options string) error {
 	var ids []int64
-	err := tx.Model(&Workspace{}).Clauses(clause.Locking{Strength: "UPDATE", Options: options}).
+	return tx.Model(&Workspace{}).Clauses(clause.Locking{Strength: "UPDATE", Options: options}).
 		Where("id = ? AND user_id = ?", workspaceID, userID).Pluck("id", &ids).Error
-	return len(ids) != 0, err
 }
 
 // workspaceRow is a server workspace, as the team rows' reads join it.

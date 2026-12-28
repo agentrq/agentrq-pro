@@ -806,10 +806,13 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			s.OwnSelfLearningNote = old.OwnSelfLearningNote
 		}
 		hides := !isNew && old.UserID == s.UserID && !old.HideTasks && s.HideTasks
-		if found, err := lockShareWorkspace(tx, s.WorkspaceID, s.UserID, "NOWAIT"); err != nil {
+		if err := lockShareWorkspace(tx, s.WorkspaceID, s.UserID, "NOWAIT"); err != nil {
 			return err
-		} else if !found {
-			return addon.ErrNotFound
+		}
+		// Write it too: an account being emptied from an earlier snapshot
+		// must start again to see the new share and its log.
+		if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
+			return err
 		}
 		if hides {
 			// Its tasks held back now, the team can no longer follow its work.
@@ -980,7 +983,7 @@ func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, us
 		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
 			return err
 		}
-		if _, err := lockShareWorkspace(tx, workspaceID, userID, "NOWAIT"); err != nil {
+		if err := lockShareWorkspace(tx, workspaceID, userID, "NOWAIT"); err != nil {
 			return err
 		}
 		// Before the share's row, which whatever deletes it takes last.

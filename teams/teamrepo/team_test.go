@@ -1337,7 +1337,11 @@ func TestTeamStatementFailures(t *testing.T) {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"holding the workspace", "query", "workspaces", 0, nil, func(r *Repo) error {
+		{"locking the workspace before writing", "query", "workspaces", 0, nil, func(r *Repo) error {
+			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
+			return err
+		}},
+		{"holding the workspace", "update", "workspaces", 0, nil, func(r *Repo) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
