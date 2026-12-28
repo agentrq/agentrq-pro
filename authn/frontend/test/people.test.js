@@ -650,6 +650,32 @@ describe('the name of an organization', () => {
     expect(toasts()).toEqual(['Organization renamed'])
   })
 
+  it('follows the server again once typed back to what it is', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    await type('organization-name', 'Acme')
+    await type('organization-name', 'Personal')
+    await invite('ada@example.com')
+    expect([field().value, one('organization-save')]).toEqual(['Fay’s organization', undefined])
+    expect(changes(state)).toHaveLength(2)
+  })
+
+  it('takes no typing while it saves', async () => {
+    const state = await open()
+    let go
+    const gate = new Promise((resolve) => { go = resolve })
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => {
+      if (init?.method === 'PUT') await gate
+      return served(url, init)
+    })
+    await type('organization-name', 'Acme')
+    await save()
+    expect(field().readOnly).toBe(true)
+    go()
+    await settled()
+    expect(field().readOnly).toBe(false)
+  })
+
   it('says why a name is refused, and keeps what was typed', async () => {
     const state = await open()
     state.refuse['PUT /organization'] = [422, { reason: 'name', message: 'a name is 1 to 60 characters' }]
@@ -746,7 +772,7 @@ describe('the name of an organization', () => {
   })
 
   it('is not suggested where the server would refuse the suggestion', async () => {
-    for (const name of ['john.smith', 'J'.repeat(48)]) {
+    for (const name of ['john.smith', 'J'.repeat(48), 'Ali\u200cReza', 'AgentRQ']) {
       await open({ people: [{ ...FAY, name }], unnamed: true })
       await type('invite-email', 'ada@example.com')
       expect(one('invite-name').value).toBe('')

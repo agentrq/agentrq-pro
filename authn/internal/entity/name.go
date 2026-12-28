@@ -47,7 +47,11 @@ func readsAs(name string) string {
 			return l
 		}
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			return unicode.ToLower(r)
+			r = unicode.ToLower(r)
+			if l, ok := alike[r]; ok {
+				return l
+			}
+			return r
 		}
 		return -1
 	}, norm.NFKD.String(name))
@@ -58,9 +62,15 @@ func readsAs(name string) string {
 // turns text, shows nothing, or reads as what every organization begins as or
 // as our own name: an invitation would seem to be to theirs, or from us.
 func CleanName(typed string) (name string, ok bool) {
-	name = strings.TrimSpace(typed)
+	// One kind of space, as an email shows it.
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Zs, r) {
+			return ' '
+		}
+		return r
+	}, typed))
 	reads := readsAs(name)
-	if utf8.RuneCountInString(name) > MaxName || reads == readsAs(PersonalName) || strings.Contains(reads, "agentrq") || HasAddress(name) {
+	if utf8.RuneCountInString(name) > MaxName || strings.ReplaceAll(reads, "i", "l") == readsAs(PersonalName) || strings.Contains(reads, "agentrq") || HasAddress(name) {
 		return "", false
 	}
 	seen := false

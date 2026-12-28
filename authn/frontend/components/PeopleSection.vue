@@ -195,8 +195,9 @@ const newName = computed({
   get() {
     const first = founder.value?.name?.trim().split(/\s+/)[0]
     const suggested = first ? `${first}’s organization` : ''
-    // None where the server would refuse it: too long, or read as a web address.
-    return typed.value ?? (suggested.length > 60 || /\.\p{L}{2}/u.test(suggested) ? '' : suggested)
+    // None where the server would refuse it: too long, a web address, hidden
+    // characters or our own name.
+    return typed.value ?? (suggested.length > 60 || /\p{Cf}|agentrq|\.\p{L}{2}/iu.test(suggested) ? '' : suggested)
   },
   set: (name) => { typed.value = name },
 })

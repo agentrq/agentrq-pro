@@ -20,7 +20,7 @@
         <div class="space-y-2 min-w-0">
           <label for="organization-name" :class="LABEL">Organization</label>
           <form v-if="renames" data-test="organization-rename" class="flex gap-2" @submit.prevent="rename">
-            <input id="organization-name" v-model="name" data-test="organization-name" type="text" required maxlength="60" autocomplete="off" @input="refused = ''"
+            <input id="organization-name" v-model="name" data-test="organization-name" type="text" required maxlength="60" autocomplete="off" :readonly="saving" @input="refused = ''"
                    :aria-describedby="refused ? 'organization-name-error' : undefined" :class="['min-w-0 flex-1', fieldClass(!!refused)]" />
             <button v-if="changed" type="submit" data-test="organization-save" :disabled="saving" :class="PRIMARY_BUTTON">Save</button>
           </form>
@@ -72,7 +72,7 @@ const myRole = () => organization.value.members.find((m) => m.userId === user.va
 const renames = computed(() => (organization.value.invitePeople || organization.value.members.length > 1) && myRole() === 'admin')
 // What was typed, null for nothing: untouched, the field follows the server.
 const draft = ref(null)
-const name = computed({ get: () => draft.value ?? organization.value.name, set: (typed) => { draft.value = typed } })
+const name = computed({ get: () => draft.value ?? organization.value.name, set: (typed) => { draft.value = typed === organization.value.name ? null : typed } })
 const changed = computed(() => draft.value !== null && draft.value.trim() !== organization.value.name)
 const saving = ref(false)
 const refused = ref('')
