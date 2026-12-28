@@ -165,7 +165,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Message: "Nothing runs in this account: it needs a plan, or its organization was deleted. A missing plan deletes nothing.",
 		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
+	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),

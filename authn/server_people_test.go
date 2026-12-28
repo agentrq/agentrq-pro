@@ -5,6 +5,7 @@
 package authn
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,9 +42,13 @@ func (s *site) on(r *http.Request, person, account int64) {
 	r.Header.Set("X-AgentRQ-Page-Account", b62(account))
 }
 
-// callOn is Call of person's, who works on account.
+// callOn is Call of person's, who works on account. A session on one's own
+// names none.
 func (s *site) callOn(person, account int64, method, path, body string) (int, string) {
 	s.t.Helper()
+	if person == account {
+		return s.Call(person, method, path, body)
+	}
 	r := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
@@ -177,6 +182,12 @@ const invitationsPath = "/organization/invitations"
 
 func membersPath(id int64) string { return "/organization/members/" + b62(id) }
 
+// name gives founder's organization the name anybody is invited to.
+func (s *site) name(founder int64) {
+	s.t.Helper()
+	s.want(founder, founder, http.MethodPut, "/organization", `{"name":"Engine Works"}`, http.StatusNoContent, "")
+}
+
 // invite has by, on account, invite the address, and is the invitation's id
 // and its link's token: the test's server sends no email.
 func (s *site) invite(by, account int64, email, role string) (id, token string) {
@@ -213,6 +224,13 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.AddWorkspace(700, founder, "Engine")
 
+			// Nobody is invited to an organization without a name of its own.
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal","unnamed":true`)
+			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"bob@example.com","role":"member"}`, http.StatusConflict, `"reason":"unnamed"`)
+			s.want(founder, founder, http.MethodPut, "/organization", `{"name":"evil.example"}`, http.StatusUnprocessableEntity, `"reason":"name"`)
+			s.want(outsider, founder, http.MethodPut, "/organization", `{"name":"Theirs"}`, http.StatusForbidden, "")
+			s.name(founder)
+
 			_, toAda := s.invite(founder, founder, strings.ToUpper(ada.email), "member")
 			toBob, _ := s.invite(founder, founder, "bob@example.com", "admin")
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"`+ada.email+`","role":"admin"}`, http.StatusConflict, "alreadyInvited")
@@ -232,14 +250,14 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 			s.want(bob, bob, http.MethodPost, "/organization-invitations/"+toBob+"/accept", "", http.StatusOK, `{"accountId":"`+b62(founder)+`"}`)
-			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Fay","role":"admin"}]}` {
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Engine Works","role":"admin"}]}` {
 				t.Errorf("Bob works on %s", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
 			// What a member's page shows: whose it is, and since when each is in.
-			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Fay","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
 			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
-			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works"`)
 			// Ada signs in for the first time.
 			b := s.browser()
 			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
@@ -247,9 +265,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			member := monoflake.IDFromBase62(b.me().ID).Int64()
 			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
-			if own := s.organization(member); len(own.Members) != 1 || own.Members[0].Role != "admin" {
-				t.Errorf("Ada's own: %+v", own)
-			}
+			s.want(member, member, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":0,"invitations":[]`)
 
 			// Who may not change anything, on every route.
@@ -258,6 +274,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				{http.MethodGet, invitationsPath, ""}, {http.MethodPost, invitationsPath, `{"email":"e@example.com","role":"admin"}`},
 				{http.MethodDelete, invitationsPath + "/" + late.Invitation.ID, ""},
 				{http.MethodPut, membersPath(member), `{"role":"admin"}`}, {http.MethodDelete, membersPath(bob), ""},
+				{http.MethodPut, "/organization", `{"name":"Mine now"}`},
 			} {
 				s.want(member, founder, r[0], r[1], r[2], http.StatusForbidden, "notAdmin")
 				s.want(outsider, founder, r[0], r[1], r[2], http.StatusForbidden, "account_not_allowed")
@@ -327,6 +344,7 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 				return limit.Plan{Seats: map[int64]int64{founder: 3}[account]}, nil
 			}})
 			defer limit.HavePlans(nil)
+			s.name(founder)
 			var wg sync.WaitGroup
 			made := make([]int, 8)
 			for i := range made {
@@ -422,10 +440,11 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 			}
 
 			// The page of a link, for anybody: no full address, and no id.
+			s.name(founder)
 			toAda, token := s.invite(founder, founder, ada.email, "member")
 			b := s.browser()
 			if status, body := b.public("/invitation", tokenBody(token)); status != http.StatusOK ||
-				!strings.Contains(body, `{"invitation":{"organizationName":"Fay","invitedByName":"Fay","role":"member","email":"a•••@example.com","expiresAt":"`) || strings.Contains(body, "emailMatches") {
+				!strings.Contains(body, `{"invitation":{"organizationName":"Engine Works","invitedByName":"Fay","role":"member","email":"a•••@example.com","expiresAt":"`) || strings.Contains(body, "emailMatches") {
 				t.Errorf("the page: %d %s", status, body)
 			}
 			gone("")
@@ -556,6 +575,7 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 		s.AddUser(id, name)
 		s.organization(id)
 	}
+	s.name(founder)
 	id := regexp.MustCompile(`"(id|email|createdAt|expiresAt)":"[^"]*"`)
 	var answers []string
 	for _, email := range []string{"bob@example.com", "new@example.com"} {
@@ -581,4 +601,180 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 	if len(mailed) != 4 {
 		t.Errorf("mailed %q", mailed)
 	}
+}
+
+// Somebody new who is invited gets no organization of their own until they
+// answer, not by a start either, and starts where they are in.
+func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		const founder, bob = 7, 8
+		var member int64
+		id := func(b *browser) int64 { return monoflake.IDFromBase62(b.me().ID).Int64() }
+		// at are the names of the organization a browser is on, and of those it
+		// can be on.
+		at := func(b *browser) string {
+			_, user, _ := b.open(b.s.at + authPath + "user")
+			var who struct{ ID, AccountID string }
+			must(b.s.t, json.Unmarshal([]byte(user), &who))
+			read := func(path string) string {
+				// A page names the account it is of, which another's has to.
+				r, err := http.NewRequest(http.MethodGet, b.s.at+"/api/v1"+path, nil)
+				must(b.s.t, err)
+				r.Header.Set("X-AgentRQ-Page-Account", cmp.Or(who.AccountID, who.ID))
+				res, err := b.Do(r)
+				must(b.s.t, err)
+				defer res.Body.Close()
+				body, err := io.ReadAll(res.Body)
+				must(b.s.t, err)
+				return string(body)
+			}
+			on, list := read("/organization"), read("/organizations")
+			var one struct{ Organization organization }
+			var all struct{ Accounts []struct{ Name string } }
+			must(b.s.t, json.Unmarshal([]byte(on), &one), json.Unmarshal([]byte(list), &all))
+			names := []string{one.Organization.Name + " of"}
+			for _, a := range all.Accounts {
+				names = append(names, a.Name)
+			}
+			return strings.Join(names, " ")
+		}
+		as := func(s *site, name string) *browser {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.who = person{email: strings.ToLower(name) + "@example.com", name: name}
+			return s.browser()
+		}
+		st.inviting(func(t *testing.T, s *site) {
+			for id, name := range map[int64]string{founder: "Fay", bob: "Bob"} {
+				s.AddUser(id, name)
+				s.organization(id)
+				must(t, s.DB().Exec("UPDATE addon_authn_organizations SET name = ? WHERE id = (SELECT organization_id FROM addon_authn_members WHERE id = ?)", name+"s", id).Error)
+			}
+			fays, bobs := s.organization(founder).ID, s.organization(bob).ID
+			if fays == bobs {
+				t.Fatal("one organization")
+			}
+
+			// Yes: in the one that invited them, now and at the next sign-in.
+			_, token := s.invite(founder, founder, "gil@example.com", "member")
+			b := as(s, "Gil")
+			b.sayYes(token, "google")
+			member = id(b)
+			for _, b := range []*browser{b, as(s, "Gil")} {
+				b.signIn("google", "")
+				if got := at(b); got != "Fays of Fays" {
+					t.Errorf("Gil is in %q", got)
+				}
+			}
+
+			// Asked, and nothing is made before the answer; then their own is.
+			for name, answer := range map[string]string{"Hal": "/decline", "Ida": "later"} {
+				invitation, _ := s.invite(founder, founder, strings.ToLower(name)+"@example.com", "member")
+				b := as(s, name)
+				if end := b.signIn("google", ""); !strings.Contains(end, "?ask=1") {
+					t.Errorf("%s ends at %s", name, end)
+				}
+				person := id(b)
+				s.want(person, person, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[]}`)
+				if answer == "/decline" {
+					answer = invitation + answer
+				}
+				s.want(person, person, http.MethodPost, invitedPath+"/"+answer, "", http.StatusNoContent, "")
+				s.want(person, person, http.MethodGet, "/organizations", "", http.StatusOK, `"name":"Personal"`)
+			}
+
+			// Another address's link: none until they go on without it.
+			_, token = s.invite(founder, founder, "kim@example.com", "member")
+			b = as(s, "Leo")
+			if end := b.sayYes(token, "google"); !strings.HasSuffix(end, "/organization-invitation") {
+				t.Errorf("Leo ends at %s", end)
+			}
+			leo := id(b)
+			s.want(leo, leo, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
+			s.want(leo, leo, http.MethodPost, invitedPath+"/later", "", http.StatusNoContent, "")
+			s.want(leo, leo, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
+
+			// Somebody who left the page has their own once the invitation is
+			// gone, at the next request.
+			invitation, _ := s.invite(founder, founder, "max@example.com", "member")
+			b = as(s, "Max")
+			b.signIn("google", "")
+			max := id(b)
+			s.want(max, max, http.MethodGet, "/organization", "", http.StatusNotFound, "noOrganization")
+			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+invitation, "", http.StatusNoContent, "")
+			s.want(max, max, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Max is in %q", got)
+			}
+
+			// A link of no use is no invitation, and while it is not known who is
+			// invited nobody signs in.
+			b = as(s, "Pam")
+			invitation, token = s.invite(founder, founder, "pam@example.com", "member")
+			b.public("/invitation/yes", tokenBody(token))
+			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+invitation, "", http.StatusNoContent, "")
+			b.signIn("google", "?invitation=yes")
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Pam is in %q", got)
+			}
+			s.FailDB(func(op string, tx *gorm.DB) error {
+				if strings.Contains(fmt.Sprint(tx.Statement.TableExpr), "addon_authn_invitations") {
+					return errors.New("database unavailable")
+				}
+				return nil
+			})
+			b = as(s, "Quy")
+			if end := b.signIn("google", ""); end != "/login?error=signInFailed" {
+				t.Errorf("Quy's sign-in ends at %s", end)
+			}
+			s.FailDB(nil)
+			b.signIn("google", "")
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Quy is in %q", got)
+			}
+		})
+		// A start makes none either.
+		st.inviting(func(t *testing.T, s *site) {
+			s.want(member, founder, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Fays","role":"member"}]}`)
+			// Bob has his own, and is in Fay's too: his own while it can work.
+			_, token := s.invite(founder, founder, "bob@example.com", "member")
+			as(s, "Bob").sayYes(token, "google")
+			var closed []int64
+			limit.HavePlans(&limit.Plans{
+				Of:     func(*gorm.DB, int64) (limit.Plan, error) { return limit.Plan{}, nil },
+				All:    func(context.Context) ([]limit.NamedPlan, error) { return nil, nil },
+				Closed: func(context.Context) ([]int64, error) { return closed, nil },
+			})
+			t.Cleanup(func() { limit.HavePlans(nil) })
+			for _, c := range []struct {
+				closed []int64
+				want   string
+			}{{nil, "Bobs of Bobs Fays"}, {[]int64{bob}, "Fays of Bobs Fays"}, {[]int64{founder}, "Bobs of Bobs Fays"}, {[]int64{founder, bob}, "Bobs of Bobs Fays"}} {
+				closed = c.closed
+				b := as(s, "Bob")
+				b.signIn("google", "")
+				if got := at(b); got != c.want {
+					t.Errorf("Bob, with %v closed, is in %q, want %q", c.closed, got, c.want)
+				}
+			}
+
+			// Removed, Gil has none, and none is made but by themselves.
+			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
+			as(s, "Gil").signIn("google", "")
+			s.want(member, member, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[]}`)
+			for range 2 {
+				s.want(member, member, http.MethodPost, "/organization", "", http.StatusOK, `"name":"Personal"`)
+			}
+			b := as(s, "Gil")
+			b.signIn("google", "")
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Gil is in %q", got)
+			}
+			var guests int64
+			must(t, s.DB().Raw("SELECT COUNT(*) FROM addon_authn_guests").Scan(&guests).Error)
+			if guests != 0 {
+				t.Errorf("%d guests are left", guests)
+			}
+		})
+	})
 }

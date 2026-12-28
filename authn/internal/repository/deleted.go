@@ -34,6 +34,8 @@ type Deletions interface {
 	// ListToEmpty are the deleted organizations whose account is still to be
 	// emptied, the first deleted first.
 	ListToEmpty(ctx context.Context) ([]model.Deleted, error)
+	// HasDeleted is whether the organization of the account userID is deleted.
+	HasDeleted(ctx context.Context, userID int64) (bool, error)
 	// ListDeletedAccounts are the accounts of all deleted organizations.
 	ListDeletedAccounts(ctx context.Context) ([]int64, error)
 	// TellDeleted runs what another add-on does about the deletion of the
@@ -94,6 +96,12 @@ func (r *repository) ListToEmpty(ctx context.Context) (out []model.Deleted, err 
 	err = ofDeleted(r.conn(ctx)).Where("o.emptied_at IS NULL").Order("o.deleted_at, o.id").
 		Select("o.id AS organization_id, m.user_id AS account_id").Scan(&out).Error
 	return out, err
+}
+
+func (r *repository) HasDeleted(ctx context.Context, userID int64) (bool, error) {
+	var n int64
+	err := ofDeleted(r.conn(ctx)).Where("m.id = ?", userID).Count(&n).Error
+	return n > 0, err
 }
 
 func (r *repository) ListDeletedAccounts(ctx context.Context) (ids []int64, err error) {

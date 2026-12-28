@@ -86,6 +86,12 @@ func (f *fakeRepository) CreateMember(_ context.Context, m model.Member) (bool, 
 	return true, nil
 }
 
+func (f *fakeRepository) GetGuest(context.Context, int64) (model.Guest, error) {
+	return model.Guest{}, repository.ErrNotFound
+}
+
+func (f *fakeRepository) DeleteGuest(context.Context, int64) error { return nil }
+
 func (f *fakeRepository) CountAccounts(context.Context, int64) (int64, error) { return 1, nil }
 
 func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organization) error {
@@ -217,7 +223,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 5 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 6 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }

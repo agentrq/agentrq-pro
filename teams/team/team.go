@@ -111,6 +111,7 @@ type Controller interface {
 // Repository is what the controller reads and writes.
 type Repository interface {
 	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
+	CountInvitationEmail(ctx context.Context, email string, now time.Time) (int64, error)
 	OwnWorkspace(ctx context.Context, id, userID int64) (teamrepo.Workspace, error)
 
 	CreateTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, maxTeams int64, act teammodel.TeamManagementActivity) error

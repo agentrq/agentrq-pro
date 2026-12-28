@@ -56,6 +56,8 @@ type Members interface {
 	// CountEmail counts an invitation emailed at now to the address with the
 	// hash, whoever sends it, and answers how many went there within a day.
 	CountEmail(ctx context.Context, emailHash string, now time.Time) (int64, error)
+	// HasInvitation is whether the invitation is open.
+	HasInvitation(ctx context.Context, id int64) (bool, error)
 	// ListInvitedEmails are all addresses whose invitation keeps an account of
 	// the license, each once.
 	ListInvitedEmails(ctx context.Context) ([]string, error)
@@ -108,6 +110,10 @@ func (r *repository) CountPeople(ctx context.Context, organizationID int64) (int
 
 func (r *repository) CountSeats(ctx context.Context, accountID int64) (int64, error) {
 	return r.Seats(r.conn(ctx), accountID)
+}
+
+func (r *repository) SaveName(ctx context.Context, id int64, name string) error {
+	return r.conn(ctx).Model(&model.Organization{}).Where("id = ?", id).Update("name", name).Error
 }
 
 func (r *repository) SaveRole(ctx context.Context, organizationID, userID int64, role model.Role) error {
@@ -190,6 +196,12 @@ func (r *repository) CountEmail(ctx context.Context, emailHash string, now time.
 	err = db.Raw("INSERT INTO addon_authn_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
 		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_authn_invitation_emails.sends + 1 RETURNING sends", emailHash, now).Scan(&sends).Error
 	return sends, err
+}
+
+func (r *repository) HasInvitation(ctx context.Context, id int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Invitation{}).Where("id = ? AND expires_at > ?", id, time.Now().UTC()).Count(&n).Error
+	return n > 0, err
 }
 
 func (r *repository) ListInvitedEmails(ctx context.Context) (emails []string, err error) {

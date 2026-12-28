@@ -43,6 +43,8 @@ const (
 	OrganizationList = "organization:list"
 	// OrganizationDelete is that of the one that deletes it.
 	OrganizationDelete = "organization:delete"
+	// OrganizationCreate is that of the one that makes a person's own.
+	OrganizationCreate = "organization:create"
 
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
@@ -72,6 +74,8 @@ func RemovalRoutes() []string { return []string{memberDelete, invitationList, in
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
+		r.Post("/organization", p.ownPage, p.create).Name(OrganizationCreate)
+		r.Put("/organization", p.rename).Name("organization:update")
 		r.Get("/organizations", p.list).Name(OrganizationList)
 		r.Delete("/organization", p.delete).Name(OrganizationDelete)
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
@@ -98,9 +102,24 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 		return failed(c, err, "a person's organizations could not be read")
 	}
 	out := mapper.WorkplacesToView(places)
-	// Everyone's own account is among them until they delete its organization.
-	out.OwnDeleted = !slices.ContainsFunc(places, func(w entity.Workplace) bool { return w.AccountID == person })
+	// Missing their own, they are a guest, who never had one, or deleted it.
+	if !slices.ContainsFunc(places, func(w entity.Workplace) bool { return w.AccountID == person }) {
+		if out.OwnDeleted, err = p.Deletions.OwnDeleted(ctx, person); err != nil {
+			return failed(c, err, "whether an organization was deleted could not be read")
+		}
+	}
 	return c.JSON(out)
+}
+
+// create makes the person's own organization, whichever account they work on.
+func (p OrganizationParams) create(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	org, err := p.Organizations.Create(ctx, p.person(c))
+	if err != nil {
+		return failed(c, err, "a person's organization could not be made")
+	}
+	return c.JSON(mapper.OrganizationToView(org))
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {
@@ -129,6 +148,19 @@ func (p OrganizationParams) delete(c fiber.Ctx) error {
 	defer cancel()
 	if err := p.Deletions.Delete(ctx, p.acting(c), rq.Name); err != nil {
 		return failed(c, err, "an organization could not be deleted")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (p OrganizationParams) rename(c fiber.Ctx) error {
+	var rq view.RenameRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Members.Rename(ctx, p.acting(c), rq.Name); err != nil {
+		return failed(c, err, "an organization could not be renamed")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -220,6 +252,7 @@ var answers = []struct {
 	url    string
 }{
 	{controller.ErrNotAdmin, fiber.StatusForbidden, "notAdmin", ""},
+	{controller.ErrNoOrganization, fiber.StatusNotFound, "noOrganization", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
 	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
@@ -228,6 +261,8 @@ var answers = []struct {
 	{controller.ErrGone, fiber.StatusGone, "invitationGone", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},
+	{controller.ErrName, fiber.StatusUnprocessableEntity, "name", ""},
+	{controller.ErrUnnamed, fiber.StatusConflict, "unnamed", ""},
 	{controller.ErrAlreadyIn, fiber.StatusConflict, "alreadyIn", ""},
 	{controller.ErrAlreadyInvited, fiber.StatusConflict, "alreadyInvited", ""},
 	{controller.ErrFounder, fiber.StatusConflict, "founder", ""},
@@ -237,7 +272,7 @@ var answers = []struct {
 	{controller.ErrNotFounder, fiber.StatusForbidden, "notFounder", ""},
 	{controller.ErrOnlyOne, fiber.StatusConflict, "onlyOrganization", ""},
 	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},
-	{controller.ErrName, fiber.StatusUnprocessableEntity, "name", ""},
+	{controller.ErrNameNotTyped, fiber.StatusUnprocessableEntity, "nameNotTyped", ""},
 }
 
 // failed answers a request that ended with err, which the log has as what

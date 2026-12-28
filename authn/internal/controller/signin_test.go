@@ -55,15 +55,27 @@ func (a answers) context() context.Context {
 }
 
 // noOrganizations makes nobody an organization.
-type noOrganizations struct{ Organizations }
+type noOrganizations struct {
+	Organizations
+	welcomed *[]string
+	err      error
+}
 
-func (noOrganizations) IDOf(context.Context, int64) (int64, error) { return 0, errDown }
+func (n noOrganizations) Welcome(_ context.Context, personID, invitationID int64) error {
+	if n.welcomed != nil {
+		*n.welcomed = append(*n.welcomed, fmt.Sprint(personID, " ", invitationID))
+	}
+	return n.err
+}
 
 // answersOf keeps what was asked about a person who signs in, and answers err.
 type answersOf struct {
 	Members
 	asked []string
 	err   error
+	// asks is the invitation to answer, and unread why it is not known.
+	asks   int64
+	unread error
 }
 
 func (a *answersOf) AcceptSigningIn(_ context.Context, userID int64, email string, tokens []string) (int64, error) {
@@ -74,13 +86,13 @@ func (a *answersOf) AcceptSigningIn(_ context.Context, userID int64, email strin
 	return 70, nil
 }
 
-func (a *answersOf) Asks(_ context.Context, email string) (bool, error) {
-	a.asked = append(a.asked, "asks "+email)
-	return a.err == nil, a.err
+func (a *answersOf) Asks(_ context.Context, email string, tokens []string) (int64, error) {
+	a.asked = append(a.asked, fmt.Sprint("asks ", email, " ", tokens))
+	return a.asks, a.unread
 }
 
 func withAll(a Accounts) Controller {
-	return New(Params{Accounts: a, Organizations: noOrganizations{}, Members: &answersOf{err: errDown}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
+	return New(Params{Accounts: a, Organizations: noOrganizations{}, Members: &answersOf{}, Google: provider.Client{ID: "g"}, GitHub: provider.Client{ID: "h"}, OAuth2: []provider.OAuth2{{
 		ID: "idp", Name: "Example ID", Client: provider.Client{ID: "i", Secret: "s"},
 		AuthURL: "https://idp.example/a", TokenURL: "https://idp.example/t", UserInfoURL: "https://idp.example/u", IconURL: "https://cdn.example/i",
 	}}})
@@ -127,27 +139,41 @@ func TestSignIn(t *testing.T) {
 	}
 
 	// With a yes they join, by the address the provider verified, and with none
-	// they are asked; the sign-in goes on when that fails.
+	// they are asked; the sign-in goes on when joining fails.
 	yes := rq
 	yes.Invitation = []string{"t"}
 	for _, c := range []struct {
 		rq     entity.SignInRequest
+		asks   int64
 		err    error
-		asked  string
+		asked  []string
 		joined int64
-		asks   bool
+		in     bool
 	}{
-		{yes, nil, "accept 7 ada@example.com [t]", 70, false},
-		{yes, ErrGone, "accept 7 ada@example.com [t]", 0, false},
-		{yes, errDown, "accept 7 ada@example.com [t]", 0, false},
-		{rq, nil, "asks ada@example.com", 0, true},
-		{rq, errDown, "asks ada@example.com", 0, false},
+		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false},
+		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false},
+		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false},
+		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true},
+		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false},
 	} {
-		a := &answersOf{err: c.err}
+		a, welcomed := &answersOf{err: c.err, asks: c.asks}, []string{}
 		all := withAll(&fakeAccounts{}).(*controller)
-		all.members = a
-		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.asks || !slices.Equal(a.asked, []string{c.asked}) {
+		all.members, all.orgs = a, noOrganizations{welcomed: &welcomed}
+		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.in || !slices.Equal(a.asked, c.asked) {
 			t.Errorf("%+v: %+v, %v, asked %q", c, got, err, a.asked)
+		}
+		if want := fmt.Sprint("7 ", c.asks); !slices.Equal(welcomed, []string{want}) {
+			t.Errorf("%+v: welcomed %q", c, welcomed)
+		}
+	}
+	// It does not when it is not known whether they are invited, or their own
+	// organization is not made.
+	for name, c := range map[string]struct{ unread, unmade error }{"not read": {errDown, nil}, "not made": {nil, errDown}} {
+		a, welcomed := &answersOf{unread: c.unread}, []string{}
+		all := withAll(&fakeAccounts{}).(*controller)
+		all.members, all.orgs = a, noOrganizations{welcomed: &welcomed, err: c.unmade}
+		if got, err := all.SignIn(verified.context(), yes); err != errDown || got != (entity.SignedIn{}) || len(a.asked) != 1 || len(welcomed) != 0 && c.unread != nil {
+			t.Errorf("%s: %+v, %v, asked %q, welcomed %q", name, got, err, a.asked, welcomed)
 		}
 	}
 

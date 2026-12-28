@@ -50,6 +50,9 @@ func (r *Repo) SetPanoDocShare(ctx context.Context, s teammodel.PanoDocShare, ve
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
 			return err
 		}
+		if err := holdOwn(tx, &PanoDoc{}, s.DocID, s.UserID); err != nil {
+			return err
+		}
 		if err := panoDocExists(tx, s.UserID, s.DocID, s.CreatedAt); err != nil {
 			return err
 		}

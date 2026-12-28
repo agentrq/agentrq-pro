@@ -113,6 +113,9 @@ type (
 		// organization has a plan, by what was last read from Stripe: Stripe
 		// itself is not asked, so that its silence closes nobody.
 		ClosedAccounts(ctx context.Context) ([]int64, error)
+		// ListClosed are the same, for whoever is not the server: what it was
+		// told last stays as it is.
+		ListClosed(ctx context.Context) ([]int64, error)
 		// ReadClosed has the servers read them now, after one more or one less.
 		// They do so by themselves too, a little later.
 		ReadClosed(ctx context.Context)

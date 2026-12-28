@@ -84,6 +84,11 @@ func TestDeletions(t *testing.T) {
 		}
 		held(80, true)
 		held(70, false) // never deleted
+		for account, want := range map[int64]bool{7: false, 8: true, 9: false} {
+			if got, err := s.HasDeleted(ctx, account); got != want || err != nil {
+				t.Errorf("%d deleted: %v, %v", account, got, err)
+			}
+		}
 		s.must(s.SaveEmptied(ctx, 7, at, at))
 		// Deleted too lately to be the last time.
 		s.must(s.SaveEmptied(ctx, 8, at.Add(time.Minute), at.Add(-time.Hour)))

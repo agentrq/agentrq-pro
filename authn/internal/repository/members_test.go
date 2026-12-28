@@ -38,6 +38,15 @@ func TestMembers(t *testing.T) {
 		role(70, 8, model.RoleAdmin)
 		role(70, 7, model.RoleAdmin)
 
+		// A new name is that organization's alone.
+		s.must(s.SaveName(ctx, 70, "Engine Works"))
+		for id, want := range map[int64]string{70: "Engine Works", 80: organizationRow(80).Name} {
+			if got, err := s.GetOrganization(ctx, id); err != nil || got.Name != want {
+				t.Errorf("%d is called %q, %v", id, got.Name, err)
+			}
+		}
+		s.must(s.SaveName(ctx, 70, organizationRow(70).Name))
+
 		for _, i := range []struct {
 			row  model.Invitation
 			made bool
@@ -190,6 +199,14 @@ func TestOffers(t *testing.T) {
 		if is, err := s.ListInvitations(ctx, 70); err != nil || len(is) != 1 || !is[0].Unreserved || is[0].Email != "cy@example.com" {
 			t.Errorf("sent again: %+v, %v", is, err)
 		}
+		open := func(id int64, want bool) {
+			t.Helper()
+			if is, err := s.HasInvitation(ctx, id); is != want || err != nil {
+				t.Errorf("open %d: %v, %v", id, is, err)
+			}
+		}
+		open(1, true)
+		open(9, false)
 		by("one", 0)
 		by("three", 1)
 		by("two", 2)
@@ -201,6 +218,7 @@ func TestOffers(t *testing.T) {
 		}
 		save(1, time.Now().UTC().Add(-time.Second), true)
 		by("three", 0)
+		open(1, false)
 
 		// A day's sends begin with the first, and each organization has its own.
 		for _, c := range []struct {

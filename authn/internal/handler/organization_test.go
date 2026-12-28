@@ -33,7 +33,15 @@ type fakeOrganizations struct {
 type fakeDeletions struct {
 	controller.Deletions
 	err, unread error
-	asked       *[]string
+	// kept is a person whose own organization was not deleted, and unknown
+	// fails to say.
+	kept    bool
+	unknown error
+	asked   *[]string
+}
+
+func (f fakeDeletions) OwnDeleted(context.Context, int64) (bool, error) {
+	return !f.kept, f.unknown
 }
 
 func (f fakeDeletions) Delete(_ context.Context, by entity.Acting, name string) error {
@@ -109,6 +117,11 @@ func (f fakeMembers) TakeBack(_ context.Context, by entity.Acting, id int64) err
 	return f.err
 }
 
+func (f fakeMembers) Rename(_ context.Context, by entity.Acting, name string) error {
+	f.ask("rename", by, name)
+	return f.err
+}
+
 func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, role entity.Role) error {
 	f.ask("role", by, userID, role)
 	return f.err
@@ -117,6 +130,10 @@ func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, 
 func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) error {
 	f.ask("remove", by, userID)
 	return f.err
+}
+
+func (f fakeOrganizations) Create(_ context.Context, personID int64) (entity.Organization, error) {
+	return entity.Organization{ID: 60 + personID, Name: "Personal"}, f.err
 }
 
 func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
@@ -141,6 +158,23 @@ func TestOrganizations(t *testing.T) {
 	} {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
+		}
+	}
+}
+
+// Somebody's own is made by themselves, and from this server's page alone.
+func TestCreateOrganization(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{nil, http.StatusOK, `{"organization":{"id":"00000000016","name":"Personal"`},
+		{controller.ErrNoAccount, http.StatusNotFound, "not found"},
+		{io.ErrUnexpectedEOF, http.StatusInternalServerError, "internal server error"},
+	} {
+		if status, body, _ := answered(t, c.err, http.MethodPost, "/organization", ""); status != c.status || !strings.Contains(body, c.body) {
+			t.Errorf("%v: %d %s", c.err, status, body)
 		}
 	}
 }
@@ -180,6 +214,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPost, invitation + "/send", "", http.StatusOK, `{"invitation":{"id":"00000000005","email":"","role":"unknown","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "send {8 7} 5"},
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
+		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
 	}
 	for _, r := range routes {
@@ -206,6 +241,8 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrGone:           `410 {"error":{"message":"this invitation is no longer valid: ask for a new one","code":410,"reason":"invitationGone"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
+		controller.ErrName:           `422 {"error":{"message":"a name is 1 to 60 characters, not Personal or AgentRQ, without a web address or hidden characters","code":422,"reason":"name"}}`,
+		controller.ErrUnnamed:        `409 {"error":{"message":"name your organization before you invite anybody","code":409,"reason":"unnamed"}}`,
 		controller.ErrAlreadyIn:      `409 {"error":{"message":"this person is in the organization already","code":409,"reason":"alreadyIn"}}`,
 		controller.ErrAlreadyInvited: `409 {"error":{"message":"this address is invited already","code":409,"reason":"alreadyInvited"}}`,
 		controller.ErrFounder:        `409 {"error":{"message":"the account belongs to this person, who stays its admin","code":409,"reason":"founder"}}`,
@@ -247,11 +284,11 @@ func TestDeleteRoute(t *testing.T) {
 		t.Errorf("no JSON: %d, asked %q", status, asked)
 	}
 	for err, want := range map[error]string{
-		controller.ErrNotFounder: `403 "reason":"notFounder"`,
-		controller.ErrOnlyOne:    `409 "reason":"onlyOrganization"`,
-		controller.ErrNotAlone:   `409 "reason":"notAlone"`,
-		controller.ErrName:       `422 "reason":"name"`,
-		io.ErrUnexpectedEOF:      `500 "message":"internal server error"`,
+		controller.ErrNotFounder:   `403 "reason":"notFounder"`,
+		controller.ErrOnlyOne:      `409 "reason":"onlyOrganization"`,
+		controller.ErrNotAlone:     `409 "reason":"notAlone"`,
+		controller.ErrNameNotTyped: `422 "reason":"nameNotTyped"`,
+		io.ErrUnexpectedEOF:        `500 "message":"internal server error"`,
 	} {
 		code, part, _ := strings.Cut(want, " ")
 		if status, body, _ := answered(t, err, http.MethodDelete, "/organization", `{"name":"x"}`); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
@@ -284,6 +321,34 @@ func TestWhatIsSaidOfADeletion(t *testing.T) {
 		body, _ := io.ReadAll(res.Body)
 		if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
 			t.Errorf("%s: %s, want %s", path, got, want)
+		}
+	}
+}
+
+// Whoever has no account of their own among those they work on is told that
+// they deleted it only if they did, and nothing where that cannot be read.
+func TestOwnDeletedIsAskedOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		deletions fakeDeletions
+		want      string
+	}{
+		"a guest": {fakeDeletions{kept: true}, `200 {"accounts":[{"accountId":"00000000007","name":"Fay","role":"member"}]}`},
+		"unread":  {fakeDeletions{unknown: io.ErrUnexpectedEOF}, `500 {"error":{"message":"internal server error","code":500}}`},
+	} {
+		app := fiber.New()
+		OrganizationRoutes(OrganizationParams{
+			Organizations: elsewhere{},
+			Deletions:     c.deletions,
+			PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+		})(app)
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != c.want {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }

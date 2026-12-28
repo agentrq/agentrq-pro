@@ -182,6 +182,10 @@ func (s *site) emptied(account int64) {
 func files(t *testing.T, dir string) []string {
 	var out []string
 	must(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		// The server's queues write files of their own.
+		if err == nil && d.IsDir() && d.Name() == "queues" {
+			return fs.SkipDir
+		}
 		if err != nil || d.IsDir() || strings.Contains(d.Name(), "agentrq.db") {
 			return err
 		}
@@ -223,7 +227,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			// Who may not.
 			s.want(fay, fay, http.MethodDelete, organizationPath, named("Personal"), http.StatusConflict, "onlyOrganization")
 			s.want(pat, fay, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "notFounder")
-			s.want(pat, pat, http.MethodDelete, organizationPath, named("personal?"), http.StatusUnprocessableEntity, "name")
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("personal?"), http.StatusUnprocessableEntity, "nameNotTyped")
 			s.want(pat, pat, http.MethodDelete, organizationPath, `[`, http.StatusUnprocessableEntity, "invalid")
 			s.join(901, fay, pat, 2)
 			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusConflict, "notAlone")
@@ -320,7 +324,7 @@ func TestAnInterruptedDeletionIsFinished(t *testing.T) {
 // heard of the closing yet, goes too.
 func TestWhatIsMadeAfterADeletedOrganizationWasEmptiedGoesToo(t *testing.T) {
 	// Deleted just now all test long, until it is dated back below.
-	setTimes(t, 50*time.Millisecond, time.Hour)
+	setTimes(t, 500*time.Millisecond, time.Hour)
 	onEachDatabase(t, func(st *starts) {
 		st.withTeams("late", func(t *testing.T, s *site) {
 			s.twoOrganizations(st.dir())
@@ -336,7 +340,16 @@ func TestWhatIsMadeAfterADeletedOrganizationWasEmptiedGoesToo(t *testing.T) {
 			gone("the account was never emptied")
 			s.AddWorkspace(802, pat, "late")
 			gone("what was made after the first emptying stays")
-			must(t, s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-2*time.Hour)).Error)
+			// SQLite may say it is busy, while an emptying writes.
+			for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				err := s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-2*time.Hour)).Error
+				if err == nil {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal(err)
+				}
+			}
 			s.emptied(pat)
 			s.want(fay, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
 		})
@@ -364,11 +377,12 @@ func TestJoiningAsAnOrganizationIsDeleted(t *testing.T) {
 				s.organization(founder)
 				s.organization(invited)
 				s.join(1000+i, founder, invited, 2)
+				s.name(founder)
 				invitation, _ := s.invite(founder, founder, "i"+fmt.Sprint(i)+"@example.com", "member")
 				var wg sync.WaitGroup
 				var deleted, joined int
 				wg.Go(func() {
-					deleted, _ = s.callOn(founder, founder, http.MethodDelete, organizationPath, named("Personal"))
+					deleted, _ = s.callOn(founder, founder, http.MethodDelete, organizationPath, named("Engine Works"))
 				})
 				wg.Go(func() {
 					joined, _ = s.callOn(invited, invited, http.MethodPost, invitedPath+"/"+invitation+"/accept", "")
@@ -404,6 +418,7 @@ func TestSomebodyInNoOrganizationAcceptsAnInvitation(t *testing.T) {
 			s.want(fay, fay, http.MethodDelete, membersPath(pat), "", http.StatusNoContent, "")
 			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "deleted")
 
+			s.name(sam)
 			invitation, _ := s.invite(sam, sam, "pat@example.com", "member")
 			s.want(pat, pat, http.MethodGet, invitedPath, "", http.StatusOK, invitation)
 			s.want(pat, pat, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, b62(sam))

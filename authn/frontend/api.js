@@ -15,6 +15,11 @@ export async function fetchOrganization() {
   return (await apiCall('/organization', 'Failed to load your organization')).organization
 }
 
+/** For its admins. */
+export function renameOrganization(name) {
+  return apiCall('/organization', 'Failed to rename your organization', { method: 'PUT', body: { name } })
+}
+
 /** For its admins: `{ invitations: [{ id, email, role, expiresAt, … }] }`. */
 export function fetchInvitations() {
   return apiCall('/organization/invitations', 'Failed to load the invitations')

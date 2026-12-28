@@ -82,6 +82,10 @@ func (f *deletingRepository) ListDeletedAccounts(context.Context) ([]int64, erro
 	return f.deletedAccounts, f.step("closed")
 }
 
+func (f *deletingRepository) HasDeleted(_ context.Context, account int64) (bool, error) {
+	return slices.Contains(f.deletedAccounts, account), f.step("has deleted")
+}
+
 func (f *deletingRepository) ListToEmpty(context.Context) ([]model.Deleted, error) {
 	err := f.step("list")
 	f.mu.Lock()
@@ -168,7 +172,7 @@ func TestDeleteRefuses(t *testing.T) {
 		"root's":               {by: entity.Acting{PersonID: 1, AccountID: 1}, want: ErrRoot},
 		"gone already":         {change: func(f *deletingRepository) { f.gone = true }, want: ErrNoAccount},
 		"deleted already":      {change: func(f *deletingRepository) { f.fail["get"] = repository.ErrNotFound }, want: ErrNoAccount},
-		"not named":            {typed: "personal", want: ErrName},
+		"not named":            {typed: "personal", want: ErrNameNotTyped},
 		"the only one":         {change: func(f *deletingRepository) { f.others = 0 }, want: ErrOnlyOne},
 		"others in it":         {change: func(f *deletingRepository) { f.people = 2 }, want: ErrNotAlone},
 		"unheld":               {change: func(f *deletingRepository) { f.fail["hold"] = errDown }, want: errDown},
@@ -245,6 +249,17 @@ func TestClosedAccounts(t *testing.T) {
 	f.fail["closed"] = errDown
 	if ids, err := d.ClosedAccounts(context.Background()); !errors.Is(err, errDown) || ids != nil {
 		t.Errorf("%v, %v", ids, err)
+	}
+}
+
+func TestOwnDeleted(t *testing.T) {
+	f := oneLeft()
+	f.deletedAccounts = []int64{7}
+	d := deletionsOn(f, nil)
+	for person, want := range map[int64]bool{7: true, 8: false} {
+		if got, err := d.OwnDeleted(context.Background(), person); got != want || err != nil {
+			t.Errorf("%d: %v, %v", person, got, err)
+		}
 	}
 }
 

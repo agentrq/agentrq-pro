@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
@@ -130,10 +131,17 @@ func TestInvitedAccountsHoldNoSeatTwice(t *testing.T) {
 		if a.byEmail != 3 { // new2's, Dave's and Eve's: new1's alone leaves room
 			t.Errorf("%d addresses were looked up, want 3", a.byEmail)
 		}
-		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new3@example.com")
-		wantLicenseRefusal(t, err)
-		if a.byEmail = 0; errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "bob@example.com")) == nil || a.byEmail != 1 {
-			t.Errorf("inviting a member looked up %d addresses, want theirs", a.byEmail)
+		// Full by now: as many are looked up for one who has an account, or
+		// the time it takes would tell.
+		for _, email := range []string{"new3@example.com", "bob@example.com"} {
+			a.byEmail = 0
+			_ = errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), email)) // Bob is in the team
+			if a.byEmail != 5 {
+				t.Errorf("inviting %s looked up %d addresses, want 5", email, a.byEmail)
+			}
+		}
+		if held := f.held(); strings.Contains(held, "new3") {
+			t.Errorf("held for %q", held)
 		}
 	}, withMaxUsers(7))
 }

@@ -32,8 +32,8 @@ const (
 	ErrOnlyOne err = "this is your only organization: delete your account instead"
 	// ErrNotAlone is an organization with others in it.
 	ErrNotAlone err = "other people are in your organization: remove them first, then delete it"
-	// ErrName is a deletion that does not name what it deletes.
-	ErrName err = "type the name of the organization as it is shown"
+	// ErrNameNotTyped is a deletion that does not name what it deletes.
+	ErrNameNotTyped err = "type the name of the organization as it is shown"
 	// ErrEmpty is a deleted organization whose account could not be emptied.
 	ErrEmpty err = "empty the account of a deleted organization"
 	// errNotDue is one that was emptied meanwhile.
@@ -55,6 +55,8 @@ type (
 		// Delete deletes the organization by works on, which name is typed to
 		// confirm. The refusals are the errors above.
 		Delete(ctx context.Context, by entity.Acting, name string) error
+		// OwnDeleted is whether personID deleted their own organization.
+		OwnDeleted(ctx context.Context, personID int64) (bool, error)
 		// Deletable is whether by may delete the organization they work on.
 		Deletable(ctx context.Context, by entity.Acting) (bool, error)
 		// ClosedAccounts are those of the deleted organizations, and those
@@ -134,7 +136,7 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 			return err
 		}
 		if strings.TrimSpace(name) != org.Name {
-			return ErrName
+			return ErrNameNotTyped
 		}
 		elsewhere, err := tx.CountElsewhere(ctx, by.PersonID, id)
 		if err != nil {
@@ -174,6 +176,10 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 	default: // it is about to look anyway
 	}
 	return nil
+}
+
+func (d *deletions) OwnDeleted(ctx context.Context, personID int64) (bool, error) {
+	return d.Repository.HasDeleted(ctx, personID)
 }
 
 func (d *deletions) Deletable(ctx context.Context, by entity.Acting) (bool, error) {
