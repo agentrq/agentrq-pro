@@ -155,12 +155,22 @@ func TestNotices(t *testing.T) {
 			t.Errorf("once the claim is over: %v", got)
 		}
 		n := claim(1, true)
+		over := func(organization int64, about time.Time, want bool) {
+			t.Helper()
+			if got, err := r.IsNoticeOver(ctx, organization, n.Kind, about); err != nil || got != want {
+				t.Errorf("over %v, %v, want %v", got, err, want)
+			}
+		}
+		over(1, n.About, false)
+		over(1, n.About.Add(time.Second), false)
+		over(99, n.About, false)
 		n.SentAt = &at
 		must(t, r.SaveNotice(ctx, n))
 		// A server whose claim was over long ago does not undo that.
 		stale := n
 		stale.SentAt, stale.ClaimedUntil = nil, 0
 		must(t, r.SaveNotice(ctx, stale))
+		over(1, n.About, true)
 		at = at.Add(20 * time.Minute)
 		claim(1, false)
 		if got := due(model.NoticeTrialEnds, at, 9); !slices.Equal(got, []int64{5}) {
@@ -168,11 +178,13 @@ func TestNotices(t *testing.T) {
 		}
 		// One that nobody is to be told of is over too.
 		n = claim(5, true)
+		over(5, n.About, false)
 		n.SkippedAt = &at
 		must(t, r.SaveNotice(ctx, n))
 		stale = n
 		stale.SkippedAt, stale.ClaimedUntil = nil, 0
 		must(t, r.SaveNotice(ctx, stale))
+		over(5, n.About, true)
 		at = at.Add(20 * time.Minute)
 		claim(5, false)
 		if got := due(model.NoticeTrialEnds, at, 9); len(got) != 0 {

@@ -52,7 +52,7 @@ func TestPlanOf(t *testing.T) {
 	} {
 		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
 			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status, PlanID: c.plan, PlanSince: &since, SyncedAt: &since, Seats: 3, ExtraAgents: 4, UnknownPrice: c.unknown}).Error)
-		got, err := PlanOf(ctx, w.repo, 7, now)
+		got, err := PlanOf(ctx, w.repo, w.Terms, 7, now)
 		if got.Since.Equal(c.want.Since) {
 			got.Since = c.want.Since
 		}
@@ -63,7 +63,7 @@ func TestPlanOf(t *testing.T) {
 	// Seats that go with the next payment still count for the agents, and
 	// nobody new gets one.
 	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusActive, "plan_id": entity.PlanPro, "unknown_price": false, "next_from": now.Add(time.Hour), "next_seats": 2}).Error)
-	if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.People != 3 || got.Seats != 2 {
+	if got, err := PlanOf(ctx, w.repo, w.Terms, 7, now); err != nil || got.People != 3 || got.Seats != 2 {
 		t.Errorf("with fewer to come: %+v, %v", got, err)
 	}
 	// How many there will be is not known while a change is at Stripe, nor when
@@ -71,12 +71,12 @@ func TestPlanOf(t *testing.T) {
 	// come has.
 	for until, want := range map[time.Time]bool{now.Add(time.Second): true, since.Add(time.Second): true, since: false, time.Unix(0, 0): false} {
 		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", until.Unix()).Error)
-		if got, err := PlanOf(ctx, w.repo, 7, now); err != nil || got.SeatsUnknown != want {
+		if got, err := PlanOf(ctx, w.repo, w.Terms, 7, now); err != nil || got.SeatsUnknown != want {
 			t.Errorf("changed until %v: %+v, %v", until, got, err)
 		}
 	}
 	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumn("changing_until", 0).Error)
-	if got, err := PlanOf(ctx, w.repo, 7, now.Add(time.Hour)); err != nil || !got.SeatsUnknown {
+	if got, err := PlanOf(ctx, w.repo, w.Terms, 7, now.Add(time.Hour)); err != nil || !got.SeatsUnknown {
 		t.Errorf("once fewer came: %+v, %v", got, err)
 	}
 	// Without a plan it is closed as long as it can buy one, and nobody has let
@@ -87,7 +87,7 @@ func TestPlanOf(t *testing.T) {
 	}
 	says := func(name string, account int64, want limit.Plan) {
 		t.Helper()
-		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != want {
+		if got, err := PlanOf(ctx, w.repo, w.Terms, account, now); err != nil || got != want {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
@@ -101,6 +101,11 @@ func TestPlanOf(t *testing.T) {
 	set(map[string]any{"reopened": false})
 	says("ended, and ordered", 7, closed)
 	set(map[string]any{"checkout_plan_id": 0, "checkout_seats": 0, "payable_until": nil})
+	sold := w.Terms
+	w.Terms.Version = ""
+	says("nobody can subscribe, for want of the terms' version", 7, open)
+	w.Terms = sold
+	says("ended, and terms that lack nothing", 7, closed)
 	must(t, w.db.Model(&model.Plan{}).Where("1 = 1").UpdateColumn("state", model.PlanDraft).Error)
 	says("nothing is sold", 7, open)
 	set(map[string]any{"status": model.StatusUnpaid})
@@ -110,12 +115,12 @@ func TestPlanOf(t *testing.T) {
 	says("root's, which the server never closes", addon.RootAccountID, open)
 	set(map[string]any{"status": model.StatusEnded})
 	w.repo.fails = "ListPlans"
-	if got, err := PlanOf(ctx, w.repo, 7, now); !errors.Is(err, down) || got != (limit.Plan{}) {
+	if got, err := PlanOf(ctx, w.repo, w.Terms, 7, now); !errors.Is(err, down) || got != (limit.Plan{}) {
 		t.Errorf("the plans cannot be read: %+v, %v", got, err)
 	}
 	w.repo.fails = ""
 	for name, account := range map[string]int64{"undecided": 9, "nobody's": 99} {
-		if got, err := PlanOf(ctx, w.repo, account, now); err != nil || got != (limit.Plan{}) {
+		if got, err := PlanOf(ctx, w.repo, w.Terms, account, now); err != nil || got != (limit.Plan{}) {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
@@ -124,7 +129,7 @@ func TestPlanOf(t *testing.T) {
 	must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
 		w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: model.StatusActive, PlanID: entity.PlanPro, PlanSince: &since, SyncedAt: &since, Seats: 3}).Error)
 	for after, want := range map[time.Duration]bool{2 * 24 * time.Hour: false, 2*24*time.Hour + time.Second: true} {
-		if got, err := PlanOf(ctx, w.repo, 7, since.Add(after)); err != nil || got.KeepsData != want {
+		if got, err := PlanOf(ctx, w.repo, w.Terms, 7, since.Add(after)); err != nil || got.KeepsData != want {
 			t.Errorf("unread for %v: %+v, %v", after, got, err)
 		}
 	}
@@ -132,13 +137,13 @@ func TestPlanOf(t *testing.T) {
 	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"status": model.StatusFree, "plan_id": entity.PlanFree}).Error)
 	for _, table := range []string{"addon_stripe_plans", "addon_stripe_subscriptions", "addon_authn_members"} {
 		must(t, w.db.Migrator().RenameTable(table, "away"))
-		if got, err := PlanOf(ctx, w.repo, 7, now); err == nil || got != (limit.Plan{}) {
+		if got, err := PlanOf(ctx, w.repo, w.Terms, 7, now); err == nil || got != (limit.Plan{}) {
 			t.Errorf("without %s: %+v, %v", table, got, err)
 		}
 		must(t, w.db.Migrator().RenameTable("away", table))
 	}
 	w.repo.fails = "CountPeople"
-	if _, err := PlanOf(ctx, w.repo, 7, now); !errors.Is(err, down) {
+	if _, err := PlanOf(ctx, w.repo, w.Terms, 7, now); !errors.Is(err, down) {
 		t.Errorf("the people cannot be counted: %v", err)
 	}
 }

@@ -44,6 +44,9 @@ type Subscription struct {
 	// Currency is another one than the prices are in, such as "GBP", that Stripe
 	// turns each payment into; "" for none.
 	Currency string
+	// OnItsWay is whether it runs and its newest invoice is not paid yet: a
+	// payment from a bank account takes days, and can still fail.
+	OnItsWay bool
 	// TrialEnded is when the trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for
@@ -107,7 +110,7 @@ type Ordered struct {
 
 // Payer is who pays a subscription: the countries, two letters each, that they
 // gave an address in, that of their newest invoice, of what they pay with and
-// their own, or else that of their card; none for unknown. Paid is what they paid
+// their own, or else that of their card and of an older invoice; none for unknown. Paid is what they paid
 // at PaidAt for the period that runs, with the tax, and Taxed whether there was
 // any; PaidAt is zero if they have not paid.
 type Payer struct {

@@ -412,6 +412,187 @@ func TestRenewedAtStays(t *testing.T) {
 	}
 }
 
+// A renewal for a year counts also if nobody read it for more than a year; one of
+// what is paid by the month does not, nor does what begins a trial by hand.
+func TestRenewedWhileNobodyRead(t *testing.T) {
+	prices := map[string]entity.Price{
+		"year": {ID: "year", PlanID: entity.PlanPro, Item: entity.ItemSeat, Period: entity.PeriodYear}, "month": {ID: "month", PlanID: entity.PlanPro, Item: entity.ItemSeat, Period: entity.PeriodMonth},
+	}
+	for name, tc := range map[string]struct {
+		was, is string
+		status  entity.Status
+		from    time.Time
+		counts  bool
+	}{
+		"the last one":           {"year", "year", entity.StatusActive, now, true},
+		"another year later":     {"year", "year", entity.StatusActive, now.AddDate(1, 0, 0), true},
+		"three, and not paid":    {"year", "year", entity.StatusPastDue, now.AddDate(3, 0, 0), true},
+		"a day less, as in 2029": {"year", "year", entity.StatusActive, now.AddDate(1, 0, -1), true},
+		"begun again since":      {"year", "year", entity.StatusActive, now.Add(40 * day), false},
+		"a year and a week":      {"year", "year", entity.StatusActive, now.AddDate(1, 0, 7), false},
+		"the same period":        {"year", "year", entity.StatusActive, now.AddDate(-1, 0, 0), false},
+		"changed to it since":    {"month", "year", entity.StatusActive, now.Add(40 * day), false},
+		"by the month":           {"month", "month", entity.StatusActive, now.Add(60 * day), false},
+		"not by the year now":    {"year", "month", entity.StatusActive, now.Add(60 * day), false},
+		"on a trial by hand now": {"year", "year", entity.StatusTrial, now.Add(60 * day), false},
+	} {
+		s := entity.Subscription{SubscriptionID: "sub_1", PlanID: entity.PlanPro, PriceID: tc.was, Status: entity.StatusActive, Seats: 1, PaidUntil: now}
+		want := time.Time{}
+		if tc.counts {
+			want = tc.from
+		}
+		got, _, err := apply(s, []entity.Bought{{ID: "sub_1", Status: tc.status, PaidFrom: tc.from, Items: []entity.Paid{{PriceID: tc.is, Quantity: 1}}}}, prices, now)
+		if err != nil || !got.RenewedAt.Equal(want) {
+			t.Errorf("%s: %v, %v, want %v", name, got.RenewedAt, err, want)
+		}
+	}
+	// The price that is stored is looked up too, though Stripe has another now.
+	w := subscribed(t, entity.PeriodYear)
+	w.renewed(t, func(s *stripetest.Subscription) { s.PaidUntil = now.Unix() })
+	var other model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", studio, model.ItemSeat, model.PeriodYear).Take(&other).Error)
+	w.renewed(t, func(s *stripetest.Subscription) {
+		s.Price, s.PaidFrom, s.PaidUntil = other.ID, now.AddDate(1, 0, 0).Unix(), now.AddDate(2, 0, 0).Unix()
+	})
+	if s, err := w.Refresh(ctx, 1); err != nil || !s.RenewedAt.Equal(now.AddDate(1, 0, 0)) {
+		t.Errorf("%v, %v", s.RenewedAt, err)
+	}
+}
+
+// Whoever could not be told of a payment before the next one came is named in the
+// log, for a person to write to.
+func TestNeverTold(t *testing.T) {
+	log := logged(t)
+	for name, tc := range map[string]struct {
+		down, off, before, fails bool
+		misses                   int // years that nobody read of
+		want                     []int
+	}{
+		"told": {}, "nobody could be told": {down: true, want: []int{0}}, "without email": {off: true, want: []int{0}}, "not known": {fails: true},
+		"begun before the law": {off: true, before: true}, "a year that nobody read of": {misses: 1, want: []int{1}}, "too long ago": {down: true, misses: 2, want: []int{2}},
+	} {
+		w := subscribed(t, entity.PeriodYear)
+		year := func(n int) time.Time { return now.AddDate(n, 0, 0) }
+		w.renewed(t, func(s *stripetest.Subscription) { s.PaidUntil, s.Country = year(0).Unix(), "GB" })
+		w.renewed(t, func(s *stripetest.Subscription) {
+			if s.PaidFrom, s.PaidUntil = year(0).Unix(), year(1).Unix(); tc.before {
+				s.Began = contractsFrom.Unix() - 1
+			}
+		})
+		w.unreachable, w.noMail = map[int64]bool{ada.UserID: tc.down}, tc.off
+		w.reminded(t, now.Add(time.Hour))
+		was, last := len(log.String()), year(1+tc.misses)
+		if _, err := w.Refresh(ctx, 1); err != nil || strings.Contains(log.String()[was:], "never told") {
+			t.Errorf("%s, while it is the newest: %v, %s", name, err, log.String()[was:])
+		}
+		w.at = last.Add(time.Hour)
+		if tc.fails {
+			w.repo.fails = "IsNoticeOver"
+		}
+		w.hold(t, func(s *stripetest.Subscription) { s.PaidFrom, s.PaidUntil = last.Unix(), last.AddDate(1, 0, 0).Unix() })
+		_, err := w.Refresh(ctx, 1)
+		must(t, err)
+		got := log.String()[was:]
+		for n := range 4 {
+			line := `"paid":"` + year(n).Format(time.RFC3339) + `"`
+			if strings.Contains(got, line) != slices.Contains(tc.want, n) {
+				t.Errorf("%s, year %d: %s", name, n, got)
+			}
+		}
+		if strings.Contains(got, "could not be looked up") != tc.fails {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	// Once they subscribed anew nobody is told of the one before, whether they
+	// paid for this one or not; and between the two nothing was paid.
+	w := subscribed(t, entity.PeriodYear)
+	old := entity.Subscription{OrganizationID: 1, SubscriptionID: "sub_1", BeganAt: contractsFrom, RenewedAt: now, PaidUntil: now.AddDate(1, 0, 0)}
+	before := old
+	before.BeganAt = contractsFrom.Add(-time.Second)
+	was := len(log.String())
+	w.warnOfUntold(ctx, before, entity.Subscription{OrganizationID: 1, SubscriptionID: "sub_2", BeganAt: now}, entity.PeriodYear)
+	if got := log.String()[was:]; got != "" {
+		t.Errorf("one from before the law: %s", got)
+	}
+	for _, renewed := range []time.Time{{}, now.AddDate(3, 0, 0)} {
+		was := len(log.String())
+		w.warnOfUntold(ctx, old, entity.Subscription{OrganizationID: 1, SubscriptionID: "sub_2", BeganAt: now.AddDate(0, 2, 0), RenewedAt: renewed}, entity.PeriodYear)
+		if got := log.String()[was:]; strings.Count(got, "never told") != 1 || !strings.Contains(got, `"paid":"`+now.Format(time.RFC3339)+`"`) {
+			t.Errorf("anew, paid %v: %s", renewed, got)
+		}
+	}
+}
+
+func TestYearsLater(t *testing.T) {
+	on := func(s string) time.Time {
+		at, err := time.Parse(time.DateOnly, s)
+		must(t, err)
+		return at
+	}
+	for _, tc := range []struct {
+		from, at string
+		want     bool
+	}{
+		{"2028-01-01", "2028-12-31", true}, {"2028-02-29", "2029-02-28", true}, {"2027-02-28", "2028-02-29", true}, {"2027-12-31", "2030-12-31", true},
+		{"2028-01-01", "2028-01-01", false}, {"2028-01-01", "2028-12-29", false}, {"2028-12-31", "2029-01-01", false}, {"2028-01-01", "2029-01-04", false}, {"2029-01-01", "2028-01-01", false},
+	} {
+		if got := yearsLater(on(tc.from), on(tc.at)); got != tc.want {
+			t.Errorf("%s to %s: %v", tc.from, tc.at, got)
+		}
+	}
+}
+
+// Whose subscription was changed to the year in Stripe, with nobody told yet here,
+// gets the two emails about that payment a day apart, as anybody else.
+func TestChangedToTheYearInStripe(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	paid := now.Add(200 * day)
+	w.renewed(t, func(s *stripetest.Subscription) { s.PaidUntil, s.Country = paid.Unix(), "GB" })
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ?", now.Add(-300*day)).Error)
+	var year model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", entity.PlanPro, model.ItemSeat, model.PeriodYear).Take(&year).Error)
+	w.hold(t, func(s *stripetest.Subscription) { s.Price = year.ID })
+	at, got := paid.Add(-6*day), []time.Time{}
+	for ; at.Before(paid); at = at.Add(time.Hour) {
+		for range w.reminded(t, at) {
+			got = append(got, at)
+		}
+	}
+	if len(got) != 2 || got[1].Sub(got[0]) < day {
+		t.Errorf("told at %v", got)
+	}
+	// Read only shortly before the payment, one email is better than none.
+	w = subscribed(t, entity.PeriodMonth)
+	w.renewed(t, func(s *stripetest.Subscription) { s.PaidUntil, s.Country = paid.Unix(), "GB" })
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ?", now.Add(-300*day)).Error)
+	w.hold(t, func(s *stripetest.Subscription) { s.Price = year.ID })
+	if got := w.reminded(t, paid.Add(-30*time.Minute)); len(got) != 1 {
+		t.Errorf("half an hour before: %q", got)
+	}
+}
+
+// A change to the year that somebody took back in Stripe after the first email
+// about it: the second one, which only a year has, does not go.
+func TestAPlannedYearIsTakenBackInStripe(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	paid := now.Add(100 * day)
+	var year model.Price
+	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", entity.PlanPro, model.ItemSeat, model.PeriodYear).Take(&year).Error)
+	w.renewed(t, func(s *stripetest.Subscription) {
+		s.PaidUntil, s.Country = paid.Unix(), "GB"
+		s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: year.ID}
+	})
+	if got := w.reminded(t, paid.Add(-35*day)); len(got) != 1 {
+		t.Fatalf("of the year: %q", got)
+	}
+	w.hold(t, func(s *stripetest.Subscription) { s.Schedule, s.Next = "", nil })
+	for at := paid.Add(-7 * day); at.Before(paid); at = at.Add(6 * time.Hour) {
+		if got := w.reminded(t, at); got != nil {
+			t.Errorf("%v before: %q", paid.Sub(at), got)
+		}
+	}
+}
+
 // Whose subscription ended meanwhile is told of its end, and of nothing else.
 func TestNothingToTakeBackOnceItEnded(t *testing.T) {
 	w := subscribed(t, entity.PeriodMonth)

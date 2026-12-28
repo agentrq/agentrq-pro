@@ -132,9 +132,13 @@
   months only. Whoever no country is known of is told: they may live there, and
   a notice that never came gives them a year.
 - **A change to the year in the middle of a month renews nothing**
-  (`renewedAt`): a renewal begins when the period known before ended. The end of
+  (`renewedAt`): a renewal begins when the period known before ended, or whole
+  years later if nobody read it since. The end of
   a trial counts whenever it is first read, or a server that was off then would
   never tell.
+- **Only the newest payment is told of.** An earlier one that nobody was told of
+  goes to the log (`warnOfUntold`), also if there is no notice of it at all, as
+  while email was off: those have to be written to by a person.
 - **Two emails about one payment never go on one day** (`toldBefore`): they say
   the same, and the law wants two that are apart.
 - **The words on refunds and of the second box are the server's**
@@ -347,6 +351,10 @@
 - **`Amount.Total` is compared, and shown in the reminders for the United
   Kingdom alone**, where the law wants what is charged: with a credit,
   "$0.00 + tax" can be 1 dollar when it is shown and 3 when it is charged.
+- **An active subscription may not be paid yet** (`OnItsWay`): with a payment from
+  a bank account Stripe has it active at once, and the payment can still fail.
+- **An organization still called Personal goes by its owner's name** (`call`), as
+  in its invitations: in an email or a list Personal tells nobody whose it is.
 - **What was unsure on the Billing page stays so until Stripe has answered**
   (`fresh`), and `changing` says it in every other window: offered again too
   early, a change could be made twice.
@@ -368,7 +376,8 @@
   signed up before saying yes can join nothing, and an organization with no
   plan cannot be emptied.
 - **Nobody is closed while no plan is on sale** (`closing`): there would be no
-  way back in.
+  way back in. So it is while the terms lack a version (`Terms.Lacks`): nobody
+  could tell what was accepted, so nothing is sold.
 - **That the add-on was off is told by `seen_at` alone**, which each round
   writes: nothing of the add-on runs while it is off. So a server that is down
   for longer than `away` reads as one that ran without it, which leaves people

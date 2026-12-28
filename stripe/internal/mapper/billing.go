@@ -152,5 +152,5 @@ func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
 
 // PaymentToView is what is paid next, as shown.
 func PaymentToView(p entity.Payment) view.Payment {
-	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency}
+	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency, OnItsWay: p.OnItsWay}
 }
