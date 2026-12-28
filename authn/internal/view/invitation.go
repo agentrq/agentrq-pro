@@ -19,10 +19,17 @@ type (
 		Role string `json:"role"`
 	}
 
-	// RemoveRequest is what may come with a removal: the machines, by id, that
-	// wait to be confirmed instead of renewing themselves.
+	// RemoveRequest is what may come with a removal: the machines that may
+	// renew themselves. Every other one waits to be confirmed.
 	RemoveRequest struct {
-		AskMachineIDs []string `json:"askMachineIds"`
+		RenewMachines []ShownMachine `json:"renewMachines"`
+	}
+
+	// ShownMachine is a machine as the one who removes saw it: its id and the
+	// connectedSince GET /api/v1/machines gave.
+	ShownMachine struct {
+		ID             string    `json:"id"`
+		ConnectedSince time.Time `json:"connectedSince"`
 	}
 
 	// RenameRequest names an organization.

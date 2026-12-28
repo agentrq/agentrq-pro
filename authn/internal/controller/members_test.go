@@ -630,11 +630,11 @@ func TestRemove(t *testing.T) {
 		}
 	}
 	w.fail, w.left = nil, nil
-	// Whoever leaves chooses no machines: they are the account's.
-	if err := w.Remove(ctx, on(cy), cy, []int64{5}); err != nil || w.role(cy) != "" {
+	// Whoever leaves says nothing of the machines: they are the account's.
+	if err := w.Remove(ctx, on(cy), cy, []addon.Connection{{MachineID: 5}}); err != nil || w.role(cy) != "" {
 		t.Errorf("leaves: %v", err)
 	}
-	if err := w.Remove(ctx, on(ada), bob, []int64{5, 6}); err != nil || w.role(bob) != "" {
+	if err := w.Remove(ctx, on(ada), bob, []addon.Connection{{MachineID: 5}, {MachineID: 6}}); err != nil || w.role(bob) != "" {
 		t.Errorf("removed: %v", err)
 	}
 	for _, want := range []string{`"action":"organization.leave"`, `"action":"organization.member.remove"`, `"member_id":"00000000008"`} {
@@ -647,7 +647,7 @@ func TestRemove(t *testing.T) {
 	}
 	// The server is told who left each time, to pause their work and end the
 	// tokens of the account's agents.
-	if !slices.Equal(w.left, []string{"9 left 7 []", "8 left 7 [5 6]"}) {
+	if !slices.Equal(w.left, []string{"9 left 7 no list", "8 left 7 [5 6]"}) {
 		t.Errorf("told %q", w.left)
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
@@ -721,7 +721,7 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("told %q", w.left)
 	}
 	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
-	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.left, []string{"9 left 7 []", "9 left 10 []"}) {
+	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.left, []string{"9 left 7 no list", "9 left 10 no list"}) {
 		t.Errorf("a member: %v, told %q", err, w.left)
 	}
 }

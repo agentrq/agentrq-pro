@@ -112,7 +112,9 @@ type (
 		// SetRole gives a member a role.
 		SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error
 		// Remove has a member work there no longer; by themselves, they leave.
-		Remove(ctx context.Context, by entity.Acting, userID int64, askMachines []int64) error
+		// renew are the connections the one who removes was shown, which alone
+		// may renew; it says nothing of one who leaves.
+		Remove(ctx context.Context, by entity.Acting, userID int64, renew []addon.Connection) error
 		// Waiting is how much is paused when a member works there no longer:
 		// their schedules, and their agents' tasks not begun. An admin asks it
 		// of anybody, a member of themselves.
@@ -469,11 +471,13 @@ func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, r
 	return nil
 }
 
-func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, askMachines []int64) error {
+func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, renew []addon.Connection) error {
 	leaves := userID == by.PersonID
-	// The machines are the account's: whoever leaves chooses none.
+	// Who removes somebody has only what they were shown renew. The machines
+	// are the account's, so whoever leaves says nothing of them.
+	shown := &renew
 	if leaves {
-		askMachines = nil
+		shown = nil
 	}
 	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) error {
 		if !leaves {
@@ -491,7 +495,7 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, as
 			return err
 		}
 		// They may have copied a token, and have work waiting here.
-		if err := tx.MemberLeft(ctx, addon.MemberLeft{AccountID: by.AccountID, PersonID: userID, Ask: askMachines}); err != nil {
+		if err := tx.MemberLeft(ctx, addon.MemberLeft{AccountID: by.AccountID, PersonID: userID, Renew: shown}); err != nil {
 			return err
 		}
 		// Or they come back by one they made to another address of theirs.
