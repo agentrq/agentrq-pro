@@ -167,10 +167,10 @@ func (s swept) Transaction(ctx context.Context, steps func(tx repository.Reposit
 	return s.memory.Transaction(ctx, steps)
 }
 
-// SaveToken finds the invitation declined since it was listed.
-func (s swept) SaveToken(ctx context.Context, id int64, hash string, expiresAt time.Time) (bool, error) {
+// SaveSent finds the invitation declined since it was listed.
+func (s swept) SaveSent(ctx context.Context, i model.Invitation) (bool, error) {
 	delete(s.invitations, 1)
-	return s.memory.SaveToken(ctx, id, hash, expiresAt)
+	return s.memory.SaveSent(ctx, i)
 }
 
 func (s swept) DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error) {
@@ -279,7 +279,7 @@ func TestSendAgain(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	w.failing(t, send, "GetPersonalID", "GetRole", "ListInvitations", "CountSend", "SaveToken")
+	w.failing(t, send, "GetPersonalID", "GetRole", "ListInvitations", "CountSend", "SaveSent")
 	if len(w.mailed) != 0 {
 		t.Errorf("mailed %q", w.mailed)
 	}
@@ -384,5 +384,40 @@ func TestSend(t *testing.T) {
 		if got := named(name, "none"); got != want {
 			t.Errorf("%q is %q", name, got)
 		}
+	}
+}
+
+// One made with the license full keeps an account once it is sent again with
+// room, and one that keeps it goes on.
+func TestSendingAgainKeepsAPlace(t *testing.T) {
+	for name, c := range map[string]struct {
+		id         int64
+		license    addon.Seats
+		unreserved bool
+		want       bool
+	}{
+		"still full":           {2, addon.Seats{Max: 4, Taken: 4}, true, true},
+		"room by now":          {2, addon.Seats{Max: 5, Taken: 4}, true, false},
+		"an account by now":    {1, addon.Seats{Max: 4, Taken: 4}, true, false},
+		"kept, and full since": {2, addon.Seats{Max: 4, Taken: 4}, false, false},
+	} {
+		w := offered()
+		delete(w.invitations, 3-c.id)
+		i := w.invitations[c.id]
+		i.Unreserved = c.unreserved
+		w.invitations[c.id], w.license = i, c.license
+		if _, err := w.SendAgain(ctx, on(ada), c.id); err != nil || w.invitations[c.id].Unreserved != c.want {
+			t.Errorf("%s: %v, %+v", name, err, w.invitations[c.id])
+		}
+	}
+	w := offered()
+	i := w.invitations[2]
+	i.Unreserved = true
+	w.invitations[2] = i
+	w.failing(t, func() error { _, err := w.SendAgain(ctx, on(ada), 2); return err }, "GetPersonalID", "ListInvitations", "UserByEmail", "Seats")
+	// The list is read once more in the transaction.
+	w.fail, w.skip["ListInvitations"] = map[string]error{"ListInvitations": errDown}, 1
+	if _, err := w.SendAgain(ctx, on(ada), 2); !errors.Is(err, errDown) || !w.invitations[2].Unreserved {
+		t.Errorf("not read the second time: %v", err)
 	}
 }

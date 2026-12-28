@@ -19,7 +19,7 @@ func TestInvitations(t *testing.T) {
 		t.Errorf("stored %+v", row)
 	}
 	back := InvitationsToEntity([]model.Invitation{row})
-	inv.TokenHash, inv.Unreserved = "", false // which nobody reads
+	inv.TokenHash = "" // which nobody reads
 	if len(back) != 1 || back[0] != inv {
 		t.Errorf("read %+v", back)
 	}

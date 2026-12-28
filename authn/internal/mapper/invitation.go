@@ -21,7 +21,7 @@ func InvitationToModel(i entity.Invitation) model.Invitation {
 func InvitationsToEntity(rows []model.Invitation) []entity.Invitation {
 	out := make([]entity.Invitation, len(rows))
 	for i, r := range rows {
-		out[i] = entity.Invitation{ID: r.ID, CreatedAt: r.CreatedAt, OrganizationID: r.OrganizationID, Email: r.Email, Role: RoleToEntity(r.Role), InvitedBy: r.InvitedBy, ExpiresAt: r.ExpiresAt}
+		out[i] = entity.Invitation{ID: r.ID, CreatedAt: r.CreatedAt, OrganizationID: r.OrganizationID, Email: r.Email, Role: RoleToEntity(r.Role), InvitedBy: r.InvitedBy, ExpiresAt: r.ExpiresAt, Unreserved: r.Unreserved}
 	}
 	return out
 }

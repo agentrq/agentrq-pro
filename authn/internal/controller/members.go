@@ -289,7 +289,7 @@ func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) 
 	if err != nil {
 		return false, err
 	}
-	if seats.Max <= 0 || invitee != 0 {
+	if seats.Max <= 0 {
 		return true, nil
 	}
 	invited, err := m.Repository.ListInvitedEmails(ctx)
@@ -309,7 +309,8 @@ func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) 
 			free--
 		}
 	}
-	return free > 0, nil
+	// Asked last, or the time it takes would tell.
+	return free > 0 || invitee != 0, nil
 }
 
 func (m *members) TakeBack(ctx context.Context, by entity.Acting, id int64) error {

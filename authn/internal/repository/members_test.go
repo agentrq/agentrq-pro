@@ -181,12 +181,15 @@ func TestOffers(t *testing.T) {
 		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 		save := func(id int64, end time.Time, want bool) {
 			t.Helper()
-			if there, err := s.SaveToken(ctx, id, "three", end); there != want || err != nil {
+			if there, err := s.SaveSent(ctx, model.Invitation{ID: id, TokenHash: "three", ExpiresAt: end, Unreserved: true}); there != want || err != nil {
 				t.Errorf("another link for %d: %v, %v", id, there, err)
 			}
 		}
 		save(1, end, true)
 		save(9, end, false)
+		if is, err := s.ListInvitations(ctx, 70); err != nil || len(is) != 1 || !is[0].Unreserved || is[0].Email != "cy@example.com" {
+			t.Errorf("sent again: %+v, %v", is, err)
+		}
 		by("one", 0)
 		by("three", 1)
 		by("two", 2)
