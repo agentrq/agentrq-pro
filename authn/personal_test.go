@@ -85,7 +85,7 @@ func TestMain(m *testing.M) {
 			db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(peopletest.Migrate(db))
-			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}))
+			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())

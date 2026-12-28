@@ -154,7 +154,7 @@ describe('the Billing tab', () => {
 
   it('says when the data of a cancelled one is deleted', async () => {
     await open({ ...none, status: 'ended', trialUsed: true, endedAt: at, deletesAt: '2027-02-10T12:00:00Z' })
-    expect(text('billing-deletes')[0]).toContain('Your data is deleted on February 10, 2027')
+    expect(text('billing-deletes')[0]).toContain('Your data is deleted from February 10, 2027')
     expect(text('billing-take')).toEqual(['Subscribe to Pro'])
   })
 

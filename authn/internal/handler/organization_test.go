@@ -107,6 +107,10 @@ func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) e
 	return f.err
 }
 
+func (f fakeOrganizations) Create(_ context.Context, personID int64) (entity.Organization, error) {
+	return entity.Organization{ID: 60 + personID, Name: "Personal"}, f.err
+}
+
 func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
 	return []entity.Workplace{{AccountID: personID, Name: "Personal", Role: entity.RoleAdmin}}, f.err
 }
@@ -129,6 +133,23 @@ func TestOrganizations(t *testing.T) {
 	} {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
+		}
+	}
+}
+
+// Somebody's own is made by themselves, and from this server's page alone.
+func TestCreateOrganization(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{nil, http.StatusOK, `{"organization":{"id":"00000000016","name":"Personal"`},
+		{controller.ErrNoAccount, http.StatusNotFound, "not found"},
+		{io.ErrUnexpectedEOF, http.StatusInternalServerError, "internal server error"},
+	} {
+		if status, body, _ := answered(t, c.err, http.MethodPost, "/organization", ""); status != c.status || !strings.Contains(body, c.body) {
+			t.Errorf("%v: %d %s", c.err, status, body)
 		}
 	}
 }

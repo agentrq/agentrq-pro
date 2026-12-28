@@ -347,15 +347,12 @@ func (s *site) failMembers(reads bool) {
 
 // A person whose organization could not be made is signed in all the same,
 // refused while it cannot be, and has it, once, at the next request.
-func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
+func TestAnOrganizationNotMadeIsMadeLater(t *testing.T) {
 	s := serve(t, nil, nil)
 	b := s.browser()
 	s.failMembers(false)
-	if end := b.signIn("google", ""); end != "/" {
+	if end := b.signIn("google", ""); end != "/login?error=signInFailed" {
 		t.Fatalf("the sign-in ends at %q", end)
-	}
-	if status, body, _ := b.open(origin + authPath + "user"); status != http.StatusServiceUnavailable {
-		t.Errorf("with no organization, a request answers %d %s", status, body)
 	}
 	s.wantOwners("while it fails", 1)
 	s.FailDB(nil)
@@ -371,6 +368,7 @@ func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
 	}
 	wg.Wait()
 	s.wantOwners("the next requests", 1, user)
+	b.signIn("google", "")
 	if who := b.me(); who.ID != b62(user) {
 		t.Errorf("signed in as %+v", who)
 	}

@@ -23,9 +23,17 @@ const Attempts = 10
 // did: not when the person has one already. repository.ErrNotFound when there
 // is no such account.
 func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organization) (bool, error) {
+	return createPersonal(ctx, r, p, func(repository.Repository) error { return nil })
+}
+
+// createPersonal does it after first, in one transaction.
+func createPersonal(ctx context.Context, r repository.Repository, p entity.Organization, first func(tx repository.Repository) error) (bool, error) {
 	row := mapper.PersonalToModel(p)
 	created := false
 	err := r.Transaction(ctx, func(tx repository.Repository) error {
+		if err := first(tx); err != nil {
+			return err
+		}
 		// The membership first: of two at once the second waits here for the
 		// first, then finds its row.
 		made, err := tx.CreateMember(ctx, row.Member)
@@ -42,6 +50,9 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 		if err := tx.CreateOrganization(ctx, row.Organization); err != nil {
 			return err
 		}
+		if err := tx.DeleteGuest(ctx, row.Member.UserID); err != nil {
+			return err
+		}
 		created = true
 		return tx.TellNew(ctx, row.Organization.ID)
 	})
@@ -50,7 +61,7 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 
 // CreateMissingPersonal stores what personal gives for each account without a
 // Personal organization, all of them or, when any account would still not have
-// one, none: ErrCounts.
+// one, none: ErrCounts. Guests are left out.
 func CreateMissingPersonal(ctx context.Context, r repository.Repository, personal func(userID int64) entity.Organization) (entity.Counts, error) {
 	for attempt := 1; ; attempt++ {
 		var c entity.Counts
@@ -152,6 +163,9 @@ func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) e
 		return err
 	}
 	if err := r.DeleteMemberships(ctx, userID); err != nil {
+		return err
+	}
+	if err := r.DeleteGuest(ctx, userID); err != nil {
 		return err
 	}
 	return r.DeleteInvitationsFrom(ctx, userID)

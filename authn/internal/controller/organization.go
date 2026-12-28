@@ -5,9 +5,11 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -30,6 +33,8 @@ const (
 	ErrMoveMembers err = "move the memberships by the account id resets"
 	// ErrPersonal is a start that could not give everyone their organization.
 	ErrPersonal err = "give every account its Personal organization"
+	// ErrNoOrganization is a guest, who has no organization of their own.
+	ErrNoOrganization err = "you have no organization of your own"
 )
 
 const (
@@ -48,7 +53,8 @@ type (
 	Organizations interface {
 		// IDOf is the id of the organization a person works in, their
 		// Personal one, which is made when they have none: ErrNoAccount when
-		// there is no such account.
+		// there is no such account, and ErrNoOrganization for a guest, who has
+		// none on purpose.
 		IDOf(ctx context.Context, userID int64) (int64, error)
 		// Of is that organization, with its people.
 		Of(ctx context.Context, userID int64) (entity.Organization, error)
@@ -59,6 +65,17 @@ type (
 		// it, as the database has it now: an invitation not yet answered is
 		// nobody. An error is no answer.
 		Shared(ctx context.Context, accountID int64) (bool, error)
+		// Welcome gives who signs in their own organization. Somebody new who
+		// comes with an invitation, if not 0, has none until they answer it.
+		Welcome(ctx context.Context, personID, invitationID int64) error
+		// Settle gives a guest who did not answer yet their own: they answered,
+		// and joined nobody.
+		Settle(ctx context.Context, personID int64) error
+		// Create gives a person their own when they have none, and answers it.
+		Create(ctx context.Context, personID int64) (entity.Organization, error)
+		// StartsIn is the account a person starts on as they sign in: their
+		// own if it can work, else the first they joined that can.
+		StartsIn(ctx context.Context, personID int64) (accountID int64, err error)
 		// Workplaces are the accounts a person can work on, their own first.
 		Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error)
 		// CatchUp gives every account its Personal organization, once the
@@ -88,6 +105,10 @@ type (
 		// here then. Without one everybody works on the server's license. The
 		// plan in the row is what everybody began with, and is never told.
 		HasPlans func() bool
+		// Inviting is whether anybody is invited on this server.
+		Inviting bool
+		// Closed are the accounts that cannot work for want of a plan.
+		Closed func(ctx context.Context) ([]int64, error)
 	}
 
 	organizations struct{ OrganizationsParams }
@@ -107,7 +128,48 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 	if !errors.Is(err, repository.ErrNotFound) {
 		return id, err
 	}
-	created, err := CreatePersonal(ctx, o.Repository, o.personal(userID))
+	g, err := o.Repository.GetGuest(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return o.create(ctx, userID, func(repository.Repository) error { return nil })
+	}
+	if err != nil {
+		return 0, err
+	}
+	if g.InvitationID == 0 {
+		return 0, ErrNoOrganization
+	}
+	if o.Inviting {
+		if open, err := o.Repository.HasInvitation(ctx, g.InvitationID); err != nil || open {
+			return 0, cmp.Or(err, error(ErrNoOrganization))
+		}
+	}
+	return o.settle(ctx, userID)
+}
+
+// settle makes a guest's own, unless they said yes at the same moment.
+func (o *organizations) settle(ctx context.Context, userID int64) (int64, error) {
+	id, err := o.create(ctx, userID, func(tx repository.Repository) error {
+		undecided, err := tx.DeleteUndecided(ctx, userID)
+		if err == nil && !undecided {
+			err = ErrNoOrganization
+		}
+		return err
+	})
+	if !errors.Is(err, ErrNoOrganization) {
+		return id, err
+	}
+	// Another request may have made it first.
+	id, err = o.Repository.GetPersonalID(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		err = ErrNoOrganization
+	}
+	return id, err
+}
+
+// create makes a person's own organization after first, in one transaction,
+// and answers its id.
+func (o *organizations) create(ctx context.Context, userID int64, first func(tx repository.Repository) error) (int64, error) {
+	created, err := createPersonal(ctx, o.Repository, o.personal(userID), first)
 	if errors.Is(err, repository.ErrNotFound) {
 		return 0, ErrNoAccount
 	}
@@ -115,7 +177,8 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 		return 0, err
 	}
 	// Read again: another request may have made it first.
-	if id, err = o.Repository.GetPersonalID(ctx, userID); err != nil {
+	id, err := o.Repository.GetPersonalID(ctx, userID)
+	if err != nil {
 		return 0, err
 	}
 	if created {
@@ -124,6 +187,68 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 			Str("organization_id", monoflake.ID(id).String()).Msg("a Personal organization was created")
 	}
 	return id, nil
+}
+
+func (o *organizations) Welcome(ctx context.Context, personID, invitationID int64) error {
+	if _, err := o.Repository.GetPersonalID(ctx, personID); !errors.Is(err, repository.ErrNotFound) {
+		return err
+	}
+	if invitationID != 0 {
+		return o.Repository.SaveGuest(ctx, model.Guest{ID: personID, CreatedAt: time.Now().UTC(), InvitationID: invitationID})
+	}
+	if err := o.Settle(ctx, personID); err != nil {
+		return err
+	}
+	if _, err := o.IDOf(ctx, personID); !errors.Is(err, ErrNoOrganization) {
+		return err
+	}
+	return nil
+}
+
+func (o *organizations) Settle(ctx context.Context, personID int64) error {
+	g, err := o.Repository.GetGuest(ctx, personID)
+	if errors.Is(err, repository.ErrNotFound) || err == nil && g.InvitationID == 0 {
+		return nil
+	}
+	if err == nil {
+		_, err = o.settle(ctx, personID)
+	}
+	if errors.Is(err, ErrNoOrganization) {
+		return nil // they said yes meanwhile
+	}
+	return err
+}
+
+func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {
+	if _, err := o.create(ctx, personID, func(repository.Repository) error { return nil }); err != nil {
+		return entity.Organization{}, err
+	}
+	return o.Of(ctx, personID)
+}
+
+func (o *organizations) StartsIn(ctx context.Context, personID int64) (int64, error) {
+	places, err := o.Workplaces(ctx, personID)
+	if err != nil {
+		return 0, err
+	}
+	// Nowhere: it is for the server to say so, on their own account.
+	if len(places) == 0 {
+		return personID, nil
+	}
+	if len(places) == 1 {
+		return places[0].AccountID, nil
+	}
+	closed, err := o.Closed(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range places {
+		// The server never closes root's, whatever the list says.
+		if p.AccountID == addon.RootAccountID || !slices.Contains(closed, p.AccountID) {
+			return p.AccountID, nil
+		}
+	}
+	return places[0].AccountID, nil
 }
 
 func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organization, error) {
@@ -165,7 +290,7 @@ func (o *organizations) Shared(ctx context.Context, accountID int64) (bool, erro
 
 func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {
 	// Their own is there from now on, should this be their first request.
-	if _, err := o.IDOf(ctx, personID); err != nil {
+	if _, err := o.IDOf(ctx, personID); err != nil && !errors.Is(err, ErrNoOrganization) {
 		return nil, err
 	}
 	joined, err := o.Repository.ListJoined(ctx, personID)
@@ -203,6 +328,6 @@ func (o *organizations) CatchUp(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", ErrPersonal, err)
 	}
 	zlog.Info().Int64("accounts", c.Accounts).Int64("organizations", c.Organizations).Int64("admins", c.Members).Int64("created", c.Created).
-		Msg("[authn] every account has its Personal organization")
+		Msg("[authn] every account but the guests has its Personal organization")
 	return nil
 }

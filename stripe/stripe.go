@@ -132,7 +132,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
-		Email: mailer(h), MailOn: h.MailOn,
+		Email: mailer(h), MailOn: h.MailOn, Contents: h.AccountContents,
 		UserByEmail: func(ctx context.Context, email string) (int64, error) {
 			u, err := h.UserByEmail(ctx, email)
 			if errors.Is(err, addon.ErrNotFound) {
@@ -153,7 +153,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		addon.AfterCommit(tx, c.ReadClosed)
 		return organizationMade(tx, id)
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
+	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),

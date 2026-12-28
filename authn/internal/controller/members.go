@@ -476,6 +476,10 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		if joined, err = tx.CreateMember(ctx, member); err != nil {
 			return err
 		}
+		// A guest has answered then, and needs none of their own.
+		if err := tx.SaveDecided(ctx, member.UserID); err != nil {
+			return err
+		}
 		// One deleted while they signed in would keep a seat for nobody.
 		accounts, err := tx.CountAccounts(ctx, member.UserID)
 		if err == nil && accounts == 0 {

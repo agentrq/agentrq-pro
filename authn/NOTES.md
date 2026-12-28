@@ -150,6 +150,11 @@
   made to another address of theirs.
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
+- **Who has no organization of their own has a row in `addon_authn_guests`.**
+  With neither, it is made: at a sign-in, a request or a start, so that an
+  account from before and a write that failed get theirs. Whatever ends
+  somebody's own on purpose must store the row, or the next request makes it
+  again.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **A name that reads as AgentRQ or a disguised Personal is refused**, our own
   team's too: its invitation would seem to be from us, or to the invited's own.

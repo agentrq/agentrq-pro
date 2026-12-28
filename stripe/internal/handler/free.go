@@ -74,3 +74,17 @@ func (p Params) canceled(c fiber.Ctx) error {
 	}
 	return c.JSON(mapper.CanceledToView(plan))
 }
+
+// canceledContents answers how much of one of them would be deleted now.
+func (p Params) canceledContents(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	contents, err := p.Controller.CanceledContents(ctx, mapper.OrganizationIDToEntity(c.Params("id")))
+	if errors.Is(err, entity.ErrNotFound) {
+		return refused(c, http.StatusNotFound, "Its subscription is not over any more, or nothing of it is ever deleted.", "")
+	}
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.ContentsToView(contents))
+}

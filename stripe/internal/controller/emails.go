@@ -130,12 +130,12 @@ func ended(l letter) (string, string) {
 }
 
 func deletesSoon(l letter) (string, string) {
-	return "Your data is deleted on " + whole(l.DeletesAt),
+	return "Your data is deleted from " + whole(l.DeletesAt) + " on",
 		fmt.Sprintf("The subscription of your organization \"%s\" on %s has ended.\n\n%s", l.Organization, l.Origin, deleted(l))
 }
 
 func deleted(l letter) string {
-	return fmt.Sprintf(`Its data is deleted on %s: the workspaces, tasks, files and everything else in it. This cannot be undone.
+	return fmt.Sprintf(`Its data is deleted from %s on: the workspaces, tasks, files and everything else in it. This cannot be undone.
 
 To keep it, choose a plan before then. Everything is there again as it was:
 %s
@@ -146,5 +146,5 @@ You can also export it before then, in the settings of your account.
 
 func keptAfterAll(l letter) (string, string) {
 	return "Your data is not deleted",
-		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted on %s. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, date(l.Was), l.Billing)
+		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted from %s on. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, date(l.Was), l.Billing)
 }
