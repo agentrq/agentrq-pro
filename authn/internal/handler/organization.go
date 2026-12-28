@@ -197,7 +197,6 @@ var answers = []struct {
 	{controller.ErrTooManySends, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrSentRecently, fiber.StatusTooManyRequests, "sentRecently", ""},
 	{controller.ErrGone, fiber.StatusGone, "invitationGone", ""},
-	{controller.ErrLicenseFull, fiber.StatusForbidden, "licenseUserLimit", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},
 	{controller.ErrAlreadyIn, fiber.StatusConflict, "alreadyIn", ""},

@@ -258,6 +258,10 @@ func (m *members) SendAgain(ctx context.Context, by entity.Acting, id int64) (en
 	if !m.Inviting {
 		return entity.Sent{}, ErrInvitingOff
 	}
+	room, err := m.roomNow(ctx, by, id)
+	if err != nil {
+		return entity.Sent{}, err
+	}
 	now, token := time.Now().UTC(), entity.NewToken()
 	var inv entity.Invitation
 	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) error {
@@ -278,10 +282,11 @@ func (m *members) SendAgain(ctx context.Context, by entity.Acting, id int64) (en
 			return ErrSentRecently
 		}
 		inv.ExpiresAt, inv.TokenHash = now.Add(entity.InvitationTTL), entity.HashToken(token)
+		inv.Unreserved = inv.Unreserved && !room
 		if err := countSend(ctx, tx, inv); err != nil {
 			return err
 		}
-		there, err := tx.SaveToken(ctx, id, inv.TokenHash, inv.ExpiresAt)
+		there, err := tx.SaveSent(ctx, mapper.InvitationToModel(inv))
 		if err == nil && !there {
 			err = ErrNoInvitation
 		}
@@ -292,6 +297,29 @@ func (m *members) SendAgain(ctx context.Context, by entity.Acting, id int64) (en
 	}
 	line(ctx, AuditInvitationSend, organizationID).Str("invitation_id", monoflake.ID(id).String()).Msg("an invitation was sent again")
 	return m.send(ctx, inv, token), nil
+}
+
+// roomNow is whether the license has an account by now for the invitation id,
+// which was made while it had none. It is read before the transaction, on
+// another connection.
+func (m *members) roomNow(ctx context.Context, by entity.Acting, id int64) (bool, error) {
+	organizationID, err := m.Organizations.IDOf(ctx, by.AccountID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := m.Repository.ListInvitations(ctx, organizationID)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(rows, func(i model.Invitation) bool { return i.ID == id && i.Unreserved })
+	if i < 0 {
+		return false, nil
+	}
+	invitee, err := m.accountAt(ctx, rows[i].Email)
+	if err != nil {
+		return false, err
+	}
+	return m.licenseRoom(ctx, rows[i].Email, invitee)
 }
 
 // countSend is ErrTooManySends when the organization has sent its day's.
@@ -321,9 +349,16 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	// A proxy waits a minute at most, and the admin needs the answer.
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	err := m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
-		"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
-			"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
+	sends, err := m.Repository.CountEmail(ctx, entity.HashToken(inv.Email), time.Now().UTC())
+	if err == nil && sends > entity.MaxEmails {
+		zlog.Info().Int64("invitation_id", inv.ID).Msg("[authn] an address had its invitation emails for today: the admin gets the link")
+		return entity.Sent{Invitation: inv, Link: link}
+	}
+	if err == nil {
+		err = m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
+			"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
+				"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
+	}
 	if err == nil {
 		return entity.Sent{Invitation: inv}
 	}
