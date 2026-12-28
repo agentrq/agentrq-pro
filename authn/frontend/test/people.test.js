@@ -424,7 +424,8 @@ describe('removing and leaving', () => {
     expect(choices().map((box) => [box.getAttribute('aria-label'), box.checked])).toEqual([['Ask first: build-server', false], ['Ask first: fay-laptop', false]])
     expect(said(dialog())).toContain('old-mac gets its own when you confirm it on its page under Machines.')
     await click(dialogButton('Remove'))
-    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
+    // Said to wait, so named too: one that connects meanwhile would renew itself.
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m3"]}`)
   })
 
   it('sends the machines ticked, and starts with none ticked each time', async () => {
@@ -436,7 +437,7 @@ describe('removing and leaving', () => {
     expect(choices().map((box) => box.checked)).toEqual([false, false])
     await click(choices()[0])
     await click(dialogButton('Remove'))
-    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m1"]}`)
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId} {"askMachineIds":["m1","m3"]}`)
   })
 
   it('names who confirms to an admin who is not the founder, and counts what does not fit', async () => {
@@ -455,10 +456,11 @@ describe('removing and leaving', () => {
   })
 
   it('speaks of one machine as one', async () => {
-    await open({ machines: [machine('m1', 'build-server')] })
+    const state = await open({ machines: [machine('m1', 'build-server')] })
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(said(dialog())).toContain('This machine gets a new login by itself. If it is really switched off right now, tick Ask first.')
-    await click(dialogButton('Cancel'))
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
     app.unmount()
     page.remove()
     forgetUser()
@@ -475,6 +477,9 @@ describe('removing and leaving', () => {
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(dialog().textContent).toContain(KEYS)
     expect(dialog().textContent).toContain('Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.')
+    // None is known, so none is named.
+    await click(dialogButton('Remove'))
+    expect(removed(state)).toBe(`DELETE /organization/members/${CY.userId}`)
   })
 
   it('leaves for one’s own account', async () => {

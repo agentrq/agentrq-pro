@@ -242,9 +242,9 @@ func (p OrganizationParams) remove(c fiber.Ctx) error {
 	if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &rq) != nil {
 		return invalid(c)
 	}
-	ask := make([]int64, len(rq.AskMachineIDs))
-	for i, id := range rq.AskMachineIDs {
-		ask[i] = monoflake.IDFromBase62(id).Int64()
+	ask, ok := mapper.RemoveRequestToMachines(rq)
+	if !ok {
+		return invalid(c)
 	}
 	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64(), ask); err != nil {
 		return failed(c, err, "a member could not be removed")

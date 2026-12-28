@@ -278,8 +278,12 @@ func TestMembersRoutes(t *testing.T) {
 		}
 	}
 	const removal = "/organization/members/00000000009"
-	if status, _, asked := answered(t, nil, http.MethodDelete, removal, `{"askMachineIds":`); status != http.StatusUnprocessableEntity || len(asked) != 0 {
-		t.Errorf("half a body: %d, asked %q", status, asked)
+	// Half a body, or a machine named by what is no id: nobody is removed, or
+	// that machine would renew itself.
+	for _, body := range []string{`{"askMachineIds":`, `{"askMachineIds":[""]}`, `{"askMachineIds":["00000000005","!"]}`} {
+		if status, _, asked := answered(t, nil, http.MethodDelete, removal, body); status != http.StatusUnprocessableEntity || len(asked) != 0 {
+			t.Errorf("%s: %d, asked %q", body, status, asked)
+		}
 	}
 }
 

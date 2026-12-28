@@ -282,10 +282,13 @@ async function close() {
 }
 
 async function confirmed() {
-  const { kind, member } = asking.value
+  const { kind, member, machines } = asking.value
+  // Those listed as waiting are named too: one that connects meanwhile, or a
+  // copy of it, would renew itself.
+  const toAsk = [...askFirst.value, ...(machines ?? []).filter((m) => m.willNeedConfirmation).map((m) => m.id)]
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId, askFirst.value), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
+  else if (await change(() => removeMember(member.userId, toAsk), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 
