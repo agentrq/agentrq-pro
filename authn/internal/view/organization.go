@@ -15,6 +15,14 @@ type Organization struct {
 	// LicenseType is commercial or noncommercial, beside a licensed plan.
 	LicenseType string   `json:"licenseType,omitempty"`
 	Members     []Member `json:"members"`
+	// Deletable is whether the person who asks may delete it.
+	Deletable bool `json:"deletable,omitempty"`
+}
+
+// DeleteRequest asks for the organization to be deleted, with its name as the
+// person typed it.
+type DeleteRequest struct {
+	Name string `json:"name"`
 }
 
 // Member is a person in an organization.
@@ -45,6 +53,9 @@ type Workplace struct {
 // WorkplacesResponse are the accounts the person can work on, their own first.
 type WorkplacesResponse struct {
 	Accounts []Workplace `json:"accounts"`
+	// OwnDeleted is that the person deleted their own organization, whose
+	// account is not among them.
+	OwnDeleted bool `json:"ownDeleted,omitempty"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes

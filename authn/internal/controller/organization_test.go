@@ -217,7 +217,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 4 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 5 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }
@@ -266,6 +266,10 @@ func TestOf(t *testing.T) {
 		if org, err := o.Of(context.Background(), 7); !errors.Is(err, errDown) || org.ID != 0 {
 			t.Errorf("%s not read: %+v, %v", name, org, err)
 		}
+	}
+	gone, _ := orgsOn(&fakeRepository{organization: repository.ErrNotFound}, nil, nil)
+	if org, err := gone.Of(context.Background(), 7); !errors.Is(err, ErrNoAccount) || org.ID != 0 {
+		t.Errorf("deleted: %+v, %v", org, err)
 	}
 }
 

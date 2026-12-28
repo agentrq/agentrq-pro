@@ -29,6 +29,12 @@ type Organization struct {
 	UpdatedAt time.Time `gorm:"not null"`
 	Name      string    `gorm:"type:varchar(255);not null"`
 	Plan      Plan      `gorm:"not null"`
+	// DeletedAt is when its founder deleted it, null while it is there. The
+	// row and the founder's membership stay, so that no start or sign-in makes
+	// another. Not gorm's DeletedAt: every read says which it means.
+	DeletedAt *time.Time `gorm:"index:idx_addon_authn_organizations_deleted_at"`
+	// EmptiedAt is when the account of a deleted one was emptied.
+	EmptiedAt *time.Time
 }
 
 // Member is a person in an organization.
@@ -67,6 +73,11 @@ type Joined struct {
 	AccountID int64
 	Name      string
 	Role      Role
+}
+
+// Deleted is a deleted organization with the account it was of.
+type Deleted struct {
+	OrganizationID, AccountID int64
 }
 
 // Counts are the accounts, those that are the admin of their own Personal

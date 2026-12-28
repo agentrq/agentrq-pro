@@ -19,7 +19,8 @@ import (
 // that begins with HoldOrganization.
 type Members interface {
 	// HoldOrganization keeps everyone else who holds the organization waiting
-	// until the transaction ends. It is whether there is one.
+	// until the transaction ends. It is whether there is one: a deleted one is
+	// not.
 	HoldOrganization(ctx context.Context, id int64) (bool, error)
 	// GetRole is the role of userID in the organization; ErrNotFound when
 	// they are not in it.
@@ -72,7 +73,7 @@ func CountPeople(db *gorm.DB, organizationID int64) (n int64, err error) {
 
 // HoldOrganization changes nothing, as HoldPersonal does not.
 func (r *repository) HoldOrganization(ctx context.Context, id int64) (bool, error) {
-	res := r.conn(ctx).Model(&model.Organization{}).Where("id = ?", id).UpdateColumn("plan", gorm.Expr("plan"))
+	res := r.conn(ctx).Model(&model.Organization{}).Where("id = ? AND deleted_at IS NULL", id).UpdateColumn("plan", gorm.Expr("plan"))
 	return res.RowsAffected > 0, res.Error
 }
 

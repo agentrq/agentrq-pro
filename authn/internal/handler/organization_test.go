@@ -31,6 +31,23 @@ func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organizat
 	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanLicensed, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
+// fakeDeletions answers err to a deletion, and yes to whether there may be
+// one, or unread.
+type fakeDeletions struct {
+	controller.Deletions
+	err, unread error
+	asked       *[]string
+}
+
+func (f fakeDeletions) Delete(_ context.Context, by entity.Acting, name string) error {
+	*f.asked = append(*f.asked, strings.TrimSpace(fmt.Sprintln("delete", by, name)))
+	return f.err
+}
+
+func (f fakeDeletions) Deletable(context.Context, entity.Acting) (bool, error) {
+	return f.unread == nil, f.unread
+}
+
 // fakeMembers answers err to whatever is asked, and keeps what that was.
 type fakeMembers struct {
 	controller.Members
@@ -83,7 +100,7 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}],"deletable":true}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
@@ -101,6 +118,7 @@ func answered(t *testing.T, err error, method, path, payload string) (status int
 	OrganizationRoutes(OrganizationParams{
 		Organizations: fakeOrganizations{err: err},
 		Members:       fakeMembers{err: err, asked: &asked},
+		Deletions:     fakeDeletions{err: err, asked: &asked},
 		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
@@ -176,4 +194,63 @@ func TestRemovalRoutes(t *testing.T) {
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
 	}
+}
+
+// A deletion names what it deletes. Each refusal says why, and one that is no
+// answer to the person says nothing of its cause.
+func TestDeleteRoute(t *testing.T) {
+	status, body, asked := answered(t, nil, http.MethodDelete, "/organization", `{"name":"Personal"}`)
+	if status != http.StatusNoContent || body != "" || !slices.Equal(asked, []string{"delete {8 7} Personal"}) {
+		t.Errorf("%d %s, asked %q", status, body, asked)
+	}
+	if status, _, asked := answered(t, nil, http.MethodDelete, "/organization", "{"); status != http.StatusUnprocessableEntity || asked != nil {
+		t.Errorf("no JSON: %d, asked %q", status, asked)
+	}
+	for err, want := range map[error]string{
+		controller.ErrNotFounder: `403 "reason":"notFounder"`,
+		controller.ErrOnlyOne:    `409 "reason":"onlyOrganization"`,
+		controller.ErrNotAlone:   `409 "reason":"notAlone"`,
+		controller.ErrName:       `422 "reason":"name"`,
+		io.ErrUnexpectedEOF:      `500 "message":"internal server error"`,
+	} {
+		code, part, _ := strings.Cut(want, " ")
+		if status, body, _ := answered(t, err, http.MethodDelete, "/organization", `{"name":"x"}`); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
+			t.Errorf("%v: %d %s", err, status, body)
+		}
+	}
+}
+
+// Whoever deleted their own organization is told so beside the others; and
+// without knowing whether it can be deleted the tab is not told.
+func TestWhatIsSaidOfADeletion(t *testing.T) {
+	app := fiber.New()
+	var asked []string
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{},
+		Members:       elsewhere{},
+		Deletions:     fakeDeletions{unread: io.ErrUnexpectedEOF, asked: &asked},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	for path, want := range map[string]string{
+		"/organizations": `200 {"accounts":[{"accountId":"00000000007","name":"Fay","role":"member"}],"ownDeleted":true}`,
+		"/organization":  `500 {"error":{"message":"internal server error","code":500}}`,
+	} {
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
+			t.Errorf("%s: %s, want %s", path, got, want)
+		}
+	}
+}
+
+// elsewhere is a person whose own account is not among those they work on.
+type elsewhere struct{ controller.Members }
+
+func (elsewhere) Workplaces(context.Context, int64) ([]entity.Workplace, error) {
+	return []entity.Workplace{{AccountID: 7, Name: "Fay", Role: entity.RoleMember}}, nil
 }

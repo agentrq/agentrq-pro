@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -22,6 +23,7 @@ import (
 // OrganizationParams are what OrganizationRoutes serves with.
 type OrganizationParams struct {
 	Organizations controller.Organizations
+	Deletions     controller.Deletions
 	Members       controller.Members
 	// PersonID is the signed-in person's id, and AccountID that of the
 	// account they work on, which the server has asked WorksOn about.
@@ -54,6 +56,7 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
 		r.Get("/organizations", p.list).Name(OrganizationList)
+		r.Delete("/organization", p.delete).Name("organization:delete")
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
 		r.Delete("/organization/invitations/:id", p.takeBack).Name(invitationDelete)
@@ -65,11 +68,15 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 func (p OrganizationParams) list(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	places, err := p.Members.Workplaces(ctx, monoflake.IDFromBase62(p.PersonID(c)).Int64())
+	person := monoflake.IDFromBase62(p.PersonID(c)).Int64()
+	places, err := p.Members.Workplaces(ctx, person)
 	if err != nil {
 		return failed(c, err, "a person's organizations could not be read")
 	}
-	return c.JSON(mapper.WorkplacesToView(places))
+	out := mapper.WorkplacesToView(places)
+	// Everyone's own account is among them until they delete its organization.
+	out.OwnDeleted = !slices.ContainsFunc(places, func(w entity.Workplace) bool { return w.AccountID == person })
+	return c.JSON(out)
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {
@@ -79,10 +86,26 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 	if err != nil {
 		return failed(c, err, "a person's organization could not be read")
 	}
+	if org.Deletable, err = p.Deletions.Deletable(ctx, p.acting(c)); err != nil {
+		return failed(c, err, "whether an organization can be deleted could not be read")
+	}
 	return c.JSON(mapper.OrganizationToView(org))
 }
 
 // acting is who asks, on whose account.
+func (p OrganizationParams) delete(c fiber.Ctx) error {
+	var rq view.DeleteRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Deletions.Delete(ctx, p.acting(c), rq.Name); err != nil {
+		return failed(c, err, "an organization could not be deleted")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func (p OrganizationParams) acting(c fiber.Ctx) entity.Acting {
 	return entity.Acting{PersonID: monoflake.IDFromBase62(p.PersonID(c)).Int64(), AccountID: monoflake.IDFromBase62(p.AccountID(c)).Int64()}
 }
@@ -170,6 +193,10 @@ var answers = []struct {
 	{controller.ErrFounder, fiber.StatusConflict, "founder", ""},
 	{controller.ErrNoMember, fiber.StatusNotFound, "", ""},
 	{controller.ErrNoInvitation, fiber.StatusNotFound, "", ""},
+	{controller.ErrNotFounder, fiber.StatusForbidden, "notFounder", ""},
+	{controller.ErrOnlyOne, fiber.StatusConflict, "onlyOrganization", ""},
+	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},
+	{controller.ErrName, fiber.StatusUnprocessableEntity, "name", ""},
 }
 
 // failed answers a request that ended with err, which the log has as what

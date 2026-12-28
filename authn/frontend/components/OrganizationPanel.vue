@@ -5,7 +5,8 @@
 -->
 
 <!-- The person's organization in the account's settings: its name, its plan
-     and its people with their role, to read. Laid out as the Profile tab. -->
+     and its people with their role, to read, and its deletion for who may.
+     Laid out as the Profile tab, the deletion as the Danger Zone. -->
 <template>
   <div ref="panel" data-test="settings-organization" tabindex="-1" class="outline-none space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
@@ -42,6 +43,26 @@
           </li>
         </ul>
       </section>
+
+      <div v-if="organization.deletable" data-test="organization-deletion" class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
+        <div class="flex-1 min-w-0">
+          <h2 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Organization</h2>
+          <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
+            Permanently delete this organization and all of its data. This action is irreversible. Your account, your sign-in and your other organizations stay. If you want a copy, export your data from
+            <router-link data-test="organization-export" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" :to="{ query: { tab: 'profile' } }">Profile</router-link> first.
+          </p>
+        </div>
+        <button type="button" data-test="delete-organization" :disabled="deleting" @click="confirming = true"
+                :class="['whitespace-nowrap', DANGER_BUTTON]">{{ deleting ? 'Deleting…' : 'Delete organization' }}</button>
+      </div>
+
+      <DeleteModal :show="confirming" title="Delete this organization?" :confirm-text="organization.name" confirm-label="Delete organization"
+                   @close="confirming = false" @confirm="remove">
+        <p>Its workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good, agents on its machines that are online stop, and open invitations are taken back.</p>
+        <!-- Only an add-on that has the plans sells any. -->
+        <p v-if="organization.plan === 'unknown'" data-test="delete-organization-paid">A subscription of this organization ends today, and no money is paid back: time already paid for is lost.</p>
+        <p>You then work in your other organization.</p>
+      </DeleteModal>
     </template>
   </div>
 </template>
@@ -49,11 +70,14 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { fetchUser } from '../../../agentrq/frontend/src/api'
+import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
-import { ERROR, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { fetchOrganization } from '../api'
+import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
+import { DANGER_BUTTON, ERROR, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { deleteOrganization, fetchOrganization, fetchOrganizations } from '../api'
+import { switchAccount } from '../switch'
 
 const organization = ref(null)
 const loading = ref(true)
@@ -78,6 +102,31 @@ onMounted(load)
 // Who is signed in, to say which row is theirs; unread, no row says so.
 const user = ref(null)
 onMounted(async () => { user.value = await read(() => fetchUser()).catch(() => null) })
+
+const { notifyError } = useToasts()
+const confirming = ref(false)
+const deleting = ref(false)
+
+// Deleted, this account is closed: the app goes on in another.
+async function remove() {
+  confirming.value = false
+  deleting.value = true
+  try {
+    await deleteOrganization(organization.value.name)
+  } catch (e) {
+    notifyError(e.message)
+    deleting.value = false
+    return
+  }
+  try {
+    const { accounts } = await fetchOrganizations()
+    await switchAccount(accounts[0].accountId)
+  } catch (e) {
+    // It is deleted all the same: loading the app again moves on (LeaveDeleted).
+    console.error('Failed to switch after deleting the organization:', e)
+    window.location.reload()
+  }
+}
 
 // The button goes while it loads: the keyboard's place is kept on the panel.
 const panel = useTemplateRef('panel')

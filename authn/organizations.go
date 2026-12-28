@@ -75,3 +75,10 @@ func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNam
 func Organizations(db *gorm.DB) *gorm.DB {
 	return repository.Organizations(db)
 }
+
+// OnOrganizationDeleted has f run in the transaction that deletes an
+// organization, whose error undoes it. Its account is emptied after. One
+// add-on's alone, and to be set at each start: a start begins with none.
+func OnOrganizationDeleted(f func(tx *gorm.DB, id int64) error) {
+	repository.OnOrganizationDeleted(f)
+}

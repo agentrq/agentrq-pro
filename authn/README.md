@@ -156,7 +156,7 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
+Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is read only, but for [deleting it](#deleting-an-organization). The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
@@ -188,6 +188,17 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans.
 
 While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+
+### Deleting an organization
+
+The person whose account it is can delete their organization, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
+
+- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything the account holds, for good, as an account's deletion does, and goes on with it after a restart.
+- **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
+- **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
+- **The export** on the Profile tab holds the account's data. Take it first.
+
+It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead.
 
 ## What a sign-in needs
 

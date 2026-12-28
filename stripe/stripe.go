@@ -146,20 +146,25 @@ func build(h addon.Host) (addon.Parts, error) {
 		addon.AfterCommit(tx, c.ReadClosed)
 		return organizationMade(tx, id)
 	})
+	// A deleted organization is to this add-on as a deleted account's: what it
+	// bought is cancelled, and nobody is its admin.
+	authn.OnOrganizationDeleted(func(tx *gorm.DB, _ int64) error { return organizationDeleted(tx) })
+	// The server takes one add-on's closed accounts, and the sign-in add-on has
+	// those of the deleted organizations: ours go through it.
+	authn.AlsoClose(addon.ClosedAccounts{
+		List:    c.ClosedAccounts,
+		Pages:   []string{"/billing"},
+		Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
+		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
+	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
 		AdminRoutes:  handler.Admin(routes),
 		PublicRoutes: handler.Public(routes),
-		ClosedAccounts: &addon.ClosedAccounts{
-			List:    c.ClosedAccounts,
-			Pages:   []string{"/billing"},
-			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
-			Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
-		},
-		Start: c.Start,
-		Stop:  c.Stop,
+		Start:        c.Start,
+		Stop:         c.Stop,
 	}, nil
 }
 
@@ -239,12 +244,24 @@ func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
 var deleted = make(chan struct{}, 1)
 
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
+	lookForGone(tx)
+	ctx, r := repository.In(tx)
+	return controller.AccountDeleted(ctx, r, userID)
+}
+
+// organizationDeleted is an organization its founder deleted.
+func organizationDeleted(tx *gorm.DB) error {
+	lookForGone(tx)
+	ctx, r := repository.In(tx)
+	return controller.OrganizationGone(ctx, r)
+}
+
+// lookForGone has the add-on look for what to cancel, once tx is in.
+func lookForGone(tx *gorm.DB) {
 	addon.AfterCommit(tx, func(context.Context) {
 		select {
 		case deleted <- struct{}{}:
 		default: // it is about to look anyway
 		}
 	})
-	ctx, r := repository.In(tx)
-	return controller.AccountDeleted(ctx, r, userID)
 }

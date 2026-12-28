@@ -271,6 +271,8 @@
 - **The prices of the agents are stored before those of a person** (`wanted`):
   whoever has a price for a person can buy agents at the one that it names, also
   if making them broke off and the plan is off sale by then.
+- **A deleted organization is cancelled as a deleted account is**
+  (`organizationDeleted`), in the deletion's transaction.
 - **Who is closed is read from the database alone** (`ClosedAccounts`), never
   from Stripe: a Stripe that does not answer would close everybody.
 - **Nobody is closed while no plan is on sale** (`closing`): there would be no

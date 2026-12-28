@@ -81,6 +81,8 @@ type Organization struct {
 	CreatedAt   time.Time
 	// Members are its people, the first to join first.
 	Members []Member
+	// Deletable is whether the person who asks may delete it.
+	Deletable bool
 }
 
 // Member is a person in an organization. Account is empty but for its ID when

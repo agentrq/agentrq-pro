@@ -132,3 +132,13 @@
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.
+- **A deleted organization keeps its row and its founder's membership**, or
+  the next start makes the person a new one. It is marked, not removed, and
+  whatever lists or joins organizations leaves marked ones out.
+- **The deletion holds the organization before it counts the people**, as a
+  join does: so none lands in a deleted one.
+- **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
+  adds its own to it (`AlsoClose`).
+- **The mark is the job**: every server empties what is marked, at its start
+  and every minute, and `EmptyAccount` asks for the mark again inside its
+  transaction, so one of two servers does it.
