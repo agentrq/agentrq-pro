@@ -46,7 +46,7 @@
           <div class="flex flex-col sm:flex-row sm:items-end gap-x-8 gap-y-3">
             <div class="flex-1 min-w-0">
               <label v-for="a in agreements" :key="a.id" class="flex items-start gap-3 py-2.5 sm:py-1 text-sm/6 text-ink cursor-pointer">
-                <input v-model="ticked" type="checkbox" :value="`${a.id} ${o.id} ${period}`" :data-test="a.id === 'renewal' ? 'billing-agree-renewal' : 'billing-agree-terms'" class="mt-1 w-4 h-4 shrink-0 accent-black dark:accent-white" />
+                <input v-model="ticked" type="checkbox" :value="tick(a, o)" :data-test="a.id === 'renewal' ? 'billing-agree-renewal' : 'billing-agree-terms'" class="mt-1 w-4 h-4 shrink-0 accent-black dark:accent-white" />
                 <span class="min-w-0 text-pretty break-words">
                   <template v-if="a.id === 'renewal'">I agree that this renews by itself every {{ period }}, and that I pay for it each time, until I cancel.</template>
                   <template v-else>I agree to the <a :href="terms.url" target="_blank" rel="noopener" class="font-semibold underline">Terms of Service</a> ({{ terms.version }}). Payments are not refunded.</template>
@@ -69,7 +69,7 @@ import NumberField from '../../../agentrq/frontend/src/components/NumberField.vu
 import SegmentedControl from '../../../agentrq/frontend/src/components/SegmentedControl.vue'
 import { PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { by, each, features, whole, wrongNumber } from '../billing'
-import { money, plural, seatPrice, yearOff } from '../money'
+import { agentPrice, money, plural, seatPrice, yearOff } from '../money'
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -124,11 +124,12 @@ watch(() => props.seats, (n) => {
 })
 const count = computed(() => (props.pays ? Math.max(kept.value, props.seats) : props.seats))
 
-// What has to be ticked for each plan and period: another one is another
-// consent, and so are other terms.
-const agreements = computed(() => [...(props.terms ? [{ id: `terms ${props.terms.version}` }] : []), { id: 'renewal' }])
+// What has to be ticked. A tick is for what stood there: with another amount,
+// trial, tax or other terms it is not ticked any more.
+const agreements = computed(() => [...(props.terms ? [{ id: 'terms', of: [props.terms.version, props.terms.url] }] : []), { id: 'renewal' }])
 const ticked = ref([])
-const agreed = (o) => agreements.value.every((a) => ticked.value.includes(`${a.id} ${o.id} ${period.value}`))
+const tick = (a, o) => JSON.stringify([a, o.id, o.name, period.value, agentPrice(o, period.value), props.pays(o, period.value, count.value)])
+const agreed = (o) => agreements.value.every((a) => ticked.value.includes(tick(a, o)))
 
 // The price of the other period, or what the year saves.
 const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)

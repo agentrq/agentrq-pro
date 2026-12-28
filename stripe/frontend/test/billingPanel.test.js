@@ -124,6 +124,27 @@ describe('the Billing tab', () => {
     expect(stands()).toEqual([false, true, true])
   })
 
+  it.each([
+    ['price', { offers: [{ ...pro, seatMonth: 2500 }] }], ["agent's price", { offers: [{ ...pro, agentMonth: 200 }] }], ['name', { offers: [{ ...pro, name: 'Plus' }] }],
+    ['trial', { trialUsed: true }], ['tax', { addsTax: true }], ['number of people', { people: 2 }],
+  ])('has them agree anew to another %s', async (_, change) => {
+    const terms = { url: 'https://a.example/terms', version: 'January 2027' }
+    await open({ ...none, terms })
+    server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile.')
+    server['GET '] = { ...none, terms, ...change }
+    await click('billing-take')
+    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, false, true])
+  })
+
+  it('has them accept terms that are elsewhere now, and keeps the tick for the renewal', async () => {
+    const terms = { url: 'https://a.example/terms', version: 'January 2027' }
+    await open({ ...none, terms })
+    server['POST /checkout'] = says(409, 'Agree to the terms first.')
+    server['GET '] = { ...none, terms: { ...terms, url: 'https://b.example/terms' } }
+    await click('billing-take')
+    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, true, true])
+  })
+
   it('asks for the renewal alone where there are no terms', async () => {
     await open()
     expect([one('billing-agree-terms'), one('billing-take').disabled]).toEqual([undefined, true])
