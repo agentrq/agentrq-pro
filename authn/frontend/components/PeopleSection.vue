@@ -16,7 +16,11 @@
 
     <p v-if="organization.pausedWork" data-test="organization-paused" class="text-xs text-gray-700 dark:text-zinc-300">
       {{ pausedSaid }}
-      <router-link data-test="organization-paused-link" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
+      <router-link data-test="organization-paused-link" :class="PAGE_LINK" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
+    </p>
+    <!-- With nothing paused, the page still lists what somebody who left can reach. -->
+    <p v-else-if="leftBehind" data-test="organization-left" class="text-xs text-gray-700 dark:text-zinc-300">
+      <router-link data-test="organization-left-link" :class="PAGE_LINK" to="/tasks/paused">See what people who left can still reach</router-link>
     </p>
 
     <template v-if="admin && organization.invitePeople">
@@ -40,8 +44,9 @@
            a row, and what else there is comes under it. -->
       <form v-else data-test="invite-form" class="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto]" @submit.prevent="invite">
         <label :class="[LABEL, 'sm:col-span-3']" for="invite-email">Invite by email</label>
+        <p id="invite-reach" data-test="invite-reach" :class="[HELP, 'sm:col-span-3']">People you invite can give work to {{ whose }} agents and open their terminals. They can reach what {{ owner ? 'those' : 'your' }} agents can reach on {{ whose }} machines.</p>
         <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
-               :aria-describedby="refused && !misnamed ? 'invite-error' : undefined" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
+               :aria-describedby="refused && !misnamed ? 'invite-reach invite-error' : 'invite-reach'" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
         <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
           <option value="member">Member</option>
           <option value="admin">Admin</option>
@@ -130,8 +135,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { fetchMachines } from '../../../agentrq/frontend/src/api'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { fetchMachines, fetchPausedWork } from '../../../agentrq/frontend/src/api'
 import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
@@ -156,6 +161,7 @@ const props = defineProps({
 })
 
 const ROW_ACTION = 'text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40 pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25'
+const PAGE_LINK = 'font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100'
 const DANGER_TEXT = '!text-red-600 dark:!text-red-400'
 // Out of the way until the row is pointed at or has the focus; a finger can't point.
 const QUIET = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'
@@ -191,8 +197,20 @@ const founderStays = computed(() => (props.account === props.me
   : `The account is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
 
 const pausedSaid = computed(() => (props.organization.pausedWork === 1
-  ? 'One schedule or task of somebody who left is paused.'
-  : `${props.organization.pausedWork} schedules and tasks of people who left are paused.`))
+  ? 'One schedule, task or trigger of somebody who left is paused.'
+  : `${props.organization.pausedWork} schedules, tasks and triggers of people who left are paused.`))
+
+// Whether somebody has left the account, which its admins alone are told. Read
+// again with the organization, as after a removal.
+const leftBehind = ref(false)
+watch(() => props.organization, async () => {
+  if (myRole.value !== 'admin') return
+  try {
+    leftBehind.value = (await fetchPausedWork()).leftUserIds.length > 0
+  } catch {
+    // The page says the rest; the link is back at the next read.
+  }
+}, { immediate: true })
 
 const busy = ref(false)
 const problem = ref('')
@@ -274,10 +292,10 @@ let opener = null
 let asks = 0
 
 // What they saw on a machine they keep: only its owner can change that.
-const KEYS = ' If they could open a terminal on your machines, change the passwords and keys stored there.'
+const keys = () => ` They could reach ${whose.value} machines through the agents: change the passwords and keys stored there.`
 // Unread is null: there may be some, and the sentence still holds.
 const readMachines = () => fetchMachines().then(({ machines }) => machines, () => null)
-const UNLISTED = ' Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.'
+const unlisted = () => ` The machines could not be listed here, so each one waits until ${owner.value ? `${owner.value} confirms` : 'you confirm'} it on its page under Machines. To let them renew by themselves, press Cancel and try again.`
 // How many of their schedules and waiting tasks it pauses. Unread is null: there
 // may be some.
 const readWaiting = (userId) => fetchWaiting(userId).catch(() => null)
@@ -291,13 +309,14 @@ const pauses = (n, whose) => {
 // The machines to be asked about, by id, and who confirms one, if not the reader.
 const askFirst = ref([])
 const owner = computed(() => (props.account === props.me || !founder.value ? '' : personName(founder.value)))
+const whose = computed(() => (owner.value ? `${owner.value}’s` : 'your'))
 
 // The profile menu's Log out arrow, and a person with a minus.
 const LEAVE_ICON = 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9'
 const DEMOTE_ICON = 'M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 const QUESTIONS = {
-  remove: (m, { machines, waiting }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : KEYS}${machines ? '' : UNLISTED}${machines?.length ? '' : pauses(waiting, 'theirs')}`, after: machines?.length ? pauses(waiting, 'theirs').trim() : '' }),
-  leave: (m, { waiting }) => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: `Your access ends at once. What you made here stays, and public links you created keep working.${pauses(waiting, 'yours')}` }),
+  remove: (m, { machines, waiting }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends within seconds. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : keys()}${machines ? '' : unlisted()}${machines?.length ? '' : pauses(waiting, 'theirs')}`, after: machines?.length ? pauses(waiting, 'theirs').trim() : '' }),
+  leave: (m, { waiting }) => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: `Your access ends within seconds. What you made here stays, and public links you created keep working.${pauses(waiting, 'yours')}` }),
   demote: () => ({ icon: DEMOTE_ICON, title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
 const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member, asking.value) : { title: '', confirm: '', message: '' }))
@@ -328,12 +347,12 @@ async function close() {
 
 async function confirmed() {
   const { kind, member, machines } = asking.value
-  // Those listed as waiting are named too: one that connects meanwhile, or a
-  // copy of it, would renew itself.
-  const toAsk = [...askFirst.value, ...(machines ?? []).filter((m) => m.willNeedConfirmation).map((m) => m.id)]
+  // Only a connection shown here renews by itself: a machine that comes later,
+  // or connects again, waits.
+  const renew = (machines ?? []).filter((m) => !m.willNeedConfirmation && !askFirst.value.includes(m.id)).map(({ id, connectedSince }) => ({ id, connectedSince }))
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId, toAsk), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
+  else if (await change(() => removeMember(member.userId, renew), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 

@@ -202,6 +202,10 @@ func (s *site) make(p *person, tag string) things {
 	of["workflow"] = m.pick(flow, "workflow.id")
 	step := m.call("POST", "/workflows/"+of["workflow"]+"/steps", `{"eventId":"`+of["event"]+`","workspaceId":"`+of["workspace"]+`","title":`+q(n+" step")+`,"body":"b","assignee":"agent"}`)
 	of["step"] = m.pick(step, "workflowStep.id")
+	// A trigger that waits since whoever made it left.
+	stopped := m.call("POST", "/events/"+of["event2"]+"/triggers", `{"workspaceId":"`+of["workspace"]+`","title":`+q(n+" stopped")+`,"body":"b","assignee":"agent"}`)
+	of["pausedTrigger"] = m.pick(stopped, "eventTrigger.id")
+	must(s.t, s.DB().Exec("UPDATE event_triggers SET status = 'paused' WHERE id = ?", num(of["pausedTrigger"])).Error)
 
 	machine, session := m.id(), m.id()
 	of["machine"], of["session"], of["agent"] = b62(machine), b62(session), n+"-agent"

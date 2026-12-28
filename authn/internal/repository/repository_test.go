@@ -433,8 +433,8 @@ func TestMembershipIsToldInTheTransaction(t *testing.T) {
 		})
 		org := personal(7).Organization
 		for said, tell := range map[string]func(r Repository) error{
-			"left {7 8 [5]} 1": func(r Repository) error { return r.MemberLeft(ctx, left) },
-			"added 7 8 1":      func(r Repository) error { return r.MemberAdded(ctx, 7, 8) },
+			"left {7 8 [5] <nil>} 1": func(r Repository) error { return r.MemberLeft(ctx, left) },
+			"added 7 8 1":            func(r Repository) error { return r.MemberAdded(ctx, 7, 8) },
 		} {
 			change := func() error {
 				return s.Transaction(ctx, func(r Repository) error {

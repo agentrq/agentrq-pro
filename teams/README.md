@@ -48,6 +48,12 @@ still follow the rest of the server: a workspace or Pano doc deleted
 meanwhile, or a member's account, leaves its teams just as it would with
 Teams on.
 
+## When somebody leaves an organization
+
+Their own account stays in the teams it was in, so it still reads what the
+organization's account shares there. The paused work page lists those teams for
+the organization's admins, each with **Remove from team**.
+
 ## When a member deletes their account
 
 They leave every team, and their workspaces, docs, Git

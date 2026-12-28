@@ -17,7 +17,7 @@
         <BillingPanel @shown="closed = $event.closed" />
       </div>
       <p v-if="closed" data-test="billing-leave" class="max-w-4xl mt-4 px-1 text-xs/5 text-quiet text-pretty">
-        Without a plan you can still <router-link to="/settings?tab=profile" class="font-semibold underline text-ink">export your data</router-link>
+        Without a plan you can still <router-link to="/settings?tab=profile" class="font-semibold underline text-ink">export your account’s data</router-link>
         or <router-link to="/settings?tab=danger" class="font-semibold underline text-ink">delete your account</router-link>.
       </p>
     </div>

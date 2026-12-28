@@ -140,7 +140,7 @@ export const canceledSays = (o, deletes) => ({
   who: `${o.admins[0] ?? 'No email address'}${o.admins.length > 1 ? ` and ${o.admins.length - 1} more` : ''}`,
   ended: `Ended on ${date(o.endedAt)}`,
   dated: !!(o.deletesAt || o.wouldDeleteAt),
-  data: o.deletesAt ? `Deleted from ${date(o.deletesAt)} on`
+  data: o.deletedAt ? `Deleted on ${date(o.deletedAt)}` : o.deletesAt ? `Deleted from ${date(o.deletesAt)} on`
     : o.wouldDeleteAt ? `Would ${o.confirmed ? 'have been' : 'be'} deleted from ${date(o.wouldDeleteAt)} on`
       : deletes ? 'No date yet' : 'Its data stays',
 })

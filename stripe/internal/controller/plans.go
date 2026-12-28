@@ -70,7 +70,7 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
-	out, on := entity.Plans{Lacks: c.Terms.Lacks(), Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled}, mapper.PlanCountsToEntity(counts)
+	out, on := entity.Plans{Lacks: c.Terms.Lacks(), Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled, Deletes: c.Deletes}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
 	all, dates := mapper.FreeEndingsToEntity(ends)
 	if len(dates) > 0 {
@@ -293,6 +293,18 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		}
 		if err := c.checkStops(ctx, r, p, was); err != nil {
 			return err
+		}
+		if sells(p) && !sells(was) {
+			// If none was on sale, nobody could keep their data meanwhile, and all
+			// worked on: they have the full time anew. Whoever's data was
+			// deleted could work again, and have some.
+			rows, err := r.ListPlans(ctx)
+			if err == nil && !slices.ContainsFunc(plansOf(rows), sells) {
+				err = errors.Join(r.SaveCanceledAnew(ctx, c.Now()), r.SaveDeletedAgain(ctx, c.Now()))
+			}
+			if err != nil {
+				return err
+			}
 		}
 		saved, err := r.SavePlan(ctx, mapper.PlanToModel(p, c.Now()))
 		if err == nil && !saved {

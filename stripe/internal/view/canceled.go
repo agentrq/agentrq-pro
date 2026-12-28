@@ -20,6 +20,8 @@ type (
 		// been, and Confirmed whether Stripe said then that it is over.
 		WouldDeleteAt *time.Time `json:"wouldDeleteAt"`
 		Confirmed     bool       `json:"confirmed"`
+		// DeletedAt is when its data was deleted, null if it was not.
+		DeletedAt *time.Time `json:"deletedAt"`
 	}
 
 	// CanceledResponse is those whose data is deleted first, how many there are

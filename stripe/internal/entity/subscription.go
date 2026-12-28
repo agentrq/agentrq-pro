@@ -154,8 +154,9 @@ type Bought struct {
 	OnItsWay bool
 	// TrialEnded is when its trial ends, or ended; zero without one.
 	TrialEnded time.Time
-	// Over is whether it can never run again.
-	Over bool
+	// Over is whether it can never run again, and OthersOpen whether another
+	// one of the same customer still can, at whatever price.
+	Over, OthersOpen bool
 	// ScheduleID is Stripe's of its changes to come, made at ScheduleMade, and
 	// Next what is paid from NextFrom on; NextFrom is zero for no change. Ours
 	// is whether nothing that was set up in Stripe by hand is lost with the
@@ -259,6 +260,9 @@ const (
 	ErrAmount err = "The plan or its price changed meanwhile. Nothing was charged; look at it again."
 	// ErrOldPage is an order from a page of an earlier release.
 	ErrOldPage err = "This page is from before an update. Load it again. Nothing was charged."
+	// ErrDeleted is an order of somebody who was not shown that the data of
+	// their organization is gone.
+	ErrDeleted err = "The data of this organization was deleted. Load this page again to see it. Nothing was charged."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

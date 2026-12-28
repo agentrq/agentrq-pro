@@ -671,7 +671,7 @@ func TestFreeEndLeavesOthersAlone(t *testing.T) {
 func TestFreeEndInAnotherZone(t *testing.T) {
 	w := onFree(t, 1)
 	zone := time.FixedZone("", 3600)
-	w.controller = New(Params{Repository: w.repo, Now: func() time.Time { return w.at.In(zone) }, Email: w.Email, MailOn: w.MailOn}).(*controller)
+	w.controller = New(Params{Repository: w.repo, Now: func() time.Time { return w.at.In(zone) }, Email: w.Email, MailOn: w.MailOn, Names: w.Names, Called: w.Called}).(*controller)
 	w.end(t, entity.EndFree{EndsAt: now.Add(week).In(zone)})
 	w.after(t, time.Minute) // moves it to the next full hour
 	p, err := w.FreePlan(ctx)

@@ -333,6 +333,7 @@ func newTown() *town {
 			return addon.User{}, addon.ErrNotFound
 		},
 	}
+	w.params.Leavers = &Leavers{Repository: w.memory, People: w, Mail: w.params.Mail, Origin: "https://app", Grace: time.Minute, run: func(f func()) { f() }}
 	w.Members = NewMembers(w.params)
 	return w
 }
@@ -630,11 +631,11 @@ func TestRemove(t *testing.T) {
 		}
 	}
 	w.fail, w.left = nil, nil
-	// Whoever leaves chooses no machines: they are the account's.
-	if err := w.Remove(ctx, on(cy), cy, []int64{5}); err != nil || w.role(cy) != "" {
+	// Whoever leaves says nothing of the machines: they are the account's.
+	if err := w.Remove(ctx, on(cy), cy, []addon.Connection{{MachineID: 5}}); err != nil || w.role(cy) != "" {
 		t.Errorf("leaves: %v", err)
 	}
-	if err := w.Remove(ctx, on(ada), bob, []int64{5, 6}); err != nil || w.role(bob) != "" {
+	if err := w.Remove(ctx, on(ada), bob, []addon.Connection{{MachineID: 5}, {MachineID: 6}}); err != nil || w.role(bob) != "" {
 		t.Errorf("removed: %v", err)
 	}
 	for _, want := range []string{`"action":"organization.leave"`, `"action":"organization.member.remove"`, `"member_id":"00000000008"`} {
@@ -647,7 +648,7 @@ func TestRemove(t *testing.T) {
 	}
 	// The server is told who left each time, to pause their work and end the
 	// tokens of the account's agents.
-	if !slices.Equal(w.left, []string{"9 left 7 []", "8 left 7 [5 6]"}) {
+	if !slices.Equal(w.left, []string{"9 left 7 no list", "8 left 7 [5 6]"}) {
 		t.Errorf("told %q", w.left)
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
@@ -693,7 +694,7 @@ func TestBeforeDelete(t *testing.T) {
 	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "e@example.com"}
 	w.invitations[2] = model.Invitation{ID: 2, OrganizationID: 1000 + di, Email: "ada@example.com"}
 	w.invitations[3] = model.Invitation{ID: 3, OrganizationID: 1000 + di, Email: "e@example.com"}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
 		t.Errorf("others are in: %v", err)
 	}
 	w.accounts = []int64{ada, di} // those of the others are gone
@@ -702,18 +703,18 @@ func TestBeforeDelete(t *testing.T) {
 		m.memory.members[102] = model.Member{ID: 102, OrganizationID: 1000 + di, UserID: ada, Role: model.RoleMember}
 		m.accounts = []int64{ada}
 		m.fail[step] = errDown
-		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com"); !errors.Is(err, errDown) {
+		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com", func(int64) {}); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
 	w.emails = map[string]int64{entity.HashToken("ada@example.com"): 3, entity.HashToken("e@example.com"): 1}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
 		t.Errorf("%v, %v", err, w.invitations)
 	}
 	if len(w.emails) != 1 || w.emails[entity.HashToken("e@example.com")] != 1 {
 		t.Errorf("emails are counted for %v", w.emails)
 	}
-	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
+	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com", func(int64) {}); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
 	}
 	// Only the accounts of others are left, in one order.
@@ -721,7 +722,7 @@ func TestBeforeDelete(t *testing.T) {
 		t.Errorf("told %q", w.left)
 	}
 	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
-	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com"); err != nil || !slices.Equal(w.left, []string{"9 left 7 []", "9 left 10 []"}) {
+	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com", func(int64) {}); err != nil || !slices.Equal(w.left, []string{"9 left 7 no list", "9 left 10 no list"}) {
 		t.Errorf("a member: %v, told %q", err, w.left)
 	}
 }
