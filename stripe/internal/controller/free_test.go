@@ -161,7 +161,7 @@ func TestFreeEnds(t *testing.T) {
 			t.Errorf("after %v it stands at %v", tc.after, got)
 		}
 	}
-	if !strings.Contains(w.bodies[0], `"Personal" on https://app.example ends on `+date(ends)) || !strings.Contains(w.bodies[0], "https://app.example/settings?tab=addon-stripe-billing") || !strings.Contains(w.bodies[0], "Your data stays for as long as you have no plan") {
+	if !strings.Contains(w.bodies[0], `"Person 10’s organization" on https://app.example ends on `+date(ends)) || !strings.Contains(w.bodies[0], "https://app.example/settings?tab=addon-stripe-billing") || !strings.Contains(w.bodies[0], "Your data stays for as long as you have no plan") {
 		t.Errorf("wrote %s", w.bodies[0])
 	}
 	if got := w.after(t, 30*day); got != nil {
@@ -300,7 +300,7 @@ func TestFindFree(t *testing.T) {
 	w.member(t, 2, ada.UserID, 2)
 	ends := now.Add(20 * day)
 	w.end(t, entity.EndFree{EndsAt: ends, OrganizationID: 1})
-	if got, err := w.FindFree(ctx, "ada@example.com"); err != nil || !reflect.DeepEqual(got, []entity.FreeOrganization{{ID: 1, Name: "Personal", EndsAt: ends}}) {
+	if got, err := w.FindFree(ctx, "ada@example.com"); err != nil || !reflect.DeepEqual(got, []entity.FreeOrganization{{ID: 1, Name: "Person 10’s organization", EndsAt: ends}}) {
 		t.Errorf("found %+v, %v", got, err)
 	}
 	if _, err := w.FindFree(ctx, "eve@example.com"); !errors.Is(err, entity.ErrNobody) {

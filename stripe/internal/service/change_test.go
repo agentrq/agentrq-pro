@@ -48,6 +48,12 @@ func TestPayer(t *testing.T) {
 		"the customer's card":   {stripetest.Subscription{Card: "GB", ByCustomer: true}, Payer{Countries: []string{"GB"}}},
 		"moved since": {stripetest.Subscription{Country: "GB", Lives: "GB", Paid: []stripetest.Invoice{{At: at - 86400, PaidAt: at - 86400, Country: "US"}}},
 			Payer{Countries: []string{"US", "GB", "GB"}}},
+		"an older address, and none now": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{At: at, PaidAt: at}, {At: at - 86400, PaidAt: at - 86400, Country: "US"}}},
+			Payer{Countries: []string{"GB", "US"}, PaidAt: from}},
+		"moved between two payments": {stripetest.Subscription{Lives: "US", Card: "US", Paid: []stripetest.Invoice{{At: at, PaidAt: at, Country: "US"}, {At: at - 86400, PaidAt: at - 86400, Country: "GB"}}},
+			Payer{Countries: []string{"US", "US"}, PaidAt: from}},
+		"an older address, and another one now": {stripetest.Subscription{Lives: "US", Card: "US", Paid: []stripetest.Invoice{{At: at, PaidAt: at}, {At: at - 86400, PaidAt: at - 86400, Country: "GB"}}},
+			Payer{Countries: []string{"US", "GB"}, PaidAt: from}},
 		"this one not paid": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at}, {Total: 5, At: at - 3600, PaidAt: at - 3600}}}, Payer{Countries: []string{"GB"}}},
 		"a change paid, and it not": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at + 60, PaidAt: at + 60, Change: true}, {Total: 9, At: at}}},
 			Payer{Countries: []string{"GB"}}},
@@ -97,13 +103,13 @@ func TestPayer(t *testing.T) {
 		t.Errorf("in a trial: %+v, %v", got, err)
 	}
 	// A restricted key that may not read what they pay with.
-	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Card: "GB", Paid: paid})
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Card: "GB", Paid: append(paid, stripetest.Invoice{At: at - 86400, PaidAt: at - 86400, Country: "GB"})})
 	pretend.BreakRead("/v1/subscriptions/", http.StatusForbidden)
-	if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrRefused) || !reflect.DeepEqual(got, Payer{Paid: 7, PaidAt: from}) {
+	if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrRefused) || !reflect.DeepEqual(got, Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}) {
 		t.Errorf("with a restricted key: %+v, %v", got, err)
 	}
 	// What is paid next says until when it is for.
-	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: stripetest.SeatPrice, PaysUntil: 1790000000})
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, Price: stripetest.SeatPrice, PaysUntil: 1790000000, ByHand: 1890000000})
 	if next, err := s.NextPayment(ctx, "sub_1"); err != nil || !next.Until.Equal(time.Unix(1790000000, 0)) {
 		t.Errorf("next %+v, %v", next, err)
 	}

@@ -180,9 +180,10 @@ type Changed struct {
 
 // Payment is what is paid next, in cents of a US dollar, without the tax, and
 // whether tax comes on top. Currency is what Stripe turns it into, missing for
-// dollars.
+// dollars. OnItsWay is whether the one before it has not arrived yet.
 type Payment struct {
 	Amount   int64  `json:"amount"`
 	Taxed    bool   `json:"taxed"`
 	Currency string `json:"currency,omitempty"`
+	OnItsWay bool   `json:"onItsWay,omitempty"`
 }

@@ -87,7 +87,9 @@ func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amoun
 	out := withoutTax(invoice, invoice.AmountDue)
 	if invoice.Lines != nil {
 		for _, line := range invoice.Lines.Data {
-			if line.Period != nil && line.Period.End > out.Until.Unix() {
+			// What somebody added by hand in Stripe can be for any time.
+			ours := line.Parent != nil && line.Parent.Type == stripe.InvoiceLineItemParentTypeSubscriptionItemDetails
+			if ours && line.Period != nil && line.Period.End > out.Until.Unix() {
 				out.Until = unix(line.Period.End)
 			}
 		}
@@ -103,13 +105,17 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 	// is no other, and change the first of those made for a change in it. A trial
 	// that is ended by hand and a change to the year begin a period with a change.
 	var own, change *stripe.Invoice
+	newest, lived := true, []string(nil)
 	for invoice, err := range s.client.V1Invoices.List(ctx, params).All(ctx) { // the newest comes first
 		if err != nil {
 			return Payer{}, noAnswer(err)
 		}
-		if len(out.Countries) == 0 && invoice.CustomerAddress != nil {
-			out.Countries = known(invoice.CustomerAddress.Country)
+		if address := invoice.CustomerAddress; address != nil && newest {
+			out.Countries = known(address.Country)
+		} else if address != nil && len(lived) == 0 {
+			lived = known(address.Country)
 		}
+		newest = false
 		at, void := unix(invoice.Created), invoice.Status == stripe.InvoiceStatusVoid
 		this := !from.IsZero() && at.After(from.Add(-2*time.Second)) // Stripe's times are a second apart
 		if this && at.Before(from.Add(near)) {
@@ -124,9 +130,12 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 				}
 			}
 		}
-		if !this && len(out.Countries) > 0 {
+		if !this && len(out.Countries)+len(lived) > 0 {
 			break
 		}
+	}
+	if len(out.Countries) > 0 {
+		lived = nil // The newest one says where they moved to.
 	}
 	if own == nil {
 		own = change
@@ -141,6 +150,7 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 	one.AddExpand("customer.invoice_settings.default_payment_method")
 	sub, err := s.client.V1Subscriptions.Retrieve(ctx, subscriptionID, one)
 	if err != nil {
+		out.Countries = append(out.Countries, lived...)
 		return out, refused(err)
 	}
 	by := []*stripe.PaymentMethod{sub.DefaultPaymentMethod}
@@ -164,6 +174,7 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 	if len(out.Countries) == 0 {
 		out.Countries = cards
 	}
+	out.Countries = append(out.Countries, lived...) // where they lived once, and may still
 	return out, nil
 }
 

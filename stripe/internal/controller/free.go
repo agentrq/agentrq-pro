@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -55,7 +56,30 @@ func (c *controller) FindFree(ctx context.Context, email string) ([]entity.FreeO
 	if err != nil {
 		return nil, err
 	}
-	return mapper.FreeOrganizationsToEntity(rows), nil
+	out := mapper.FreeOrganizationsToEntity(rows)
+	called := map[int64]*string{}
+	for i, o := range out {
+		called[o.ID] = &out[i].Name
+	}
+	return out, c.call(ctx, called)
+}
+
+// call has each organization's name be what it is called. It is asked for all of
+// them at once.
+func (c *controller) call(ctx context.Context, of map[int64]*string) error {
+	accounts, err := c.Repository.ListAccountsOf(ctx, slices.Collect(maps.Keys(of)))
+	if err != nil {
+		return err
+	}
+	owners := make([]int64, len(accounts))
+	for i, a := range accounts {
+		owners[i] = a.ID
+	}
+	names, err := c.Names(ctx, owners)
+	for _, a := range accounts {
+		*of[a.OrganizationID] = c.Called(*of[a.OrganizationID], names[a.ID])
+	}
+	return err
 }
 
 func (c *controller) EndFree(ctx context.Context, e entity.EndFree) (int64, error) {
@@ -356,6 +380,9 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 		admins[0], admins[i] = admins[i], admins[0]
 	}
 	if l.Organization, err = c.Repository.OrganizationName(ctx, organizationID); err != nil {
+		return err
+	}
+	if err := c.call(ctx, map[int64]*string{organizationID: &l.Organization}); err != nil {
 		return err
 	}
 	account, err := c.Repository.AccountOf(ctx, organizationID)

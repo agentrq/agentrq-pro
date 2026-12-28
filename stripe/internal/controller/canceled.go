@@ -49,7 +49,11 @@ func (c *controller) Canceled(ctx context.Context) (entity.CanceledPlan, error) 
 			out.Organizations[i].WouldDeleteAt, out.Organizations[i].ConfirmedAt = time.Time{}, time.Time{}
 		}
 	}
-	return out, c.nameAdmins(ctx, out.Organizations)
+	called := map[int64]*string{}
+	for i, o := range out.Organizations {
+		called[o.ID] = &out.Organizations[i].Name
+	}
+	return out, errors.Join(c.call(ctx, called), c.nameAdmins(ctx, out.Organizations))
 }
 
 func (c *controller) CanceledContents(ctx context.Context, organizationID int64) (entity.Contents, error) {
@@ -217,7 +221,7 @@ func (c *controller) terms(ctx context.Context, organizationID int64) (terms, er
 	}
 	plans, err := c.Repository.ListPlans(ctx)
 	never := slices.Contains(admins, addon.RootAccountID)
-	return terms{deletes: c.Deletes && !never, never: never, selling: slices.ContainsFunc(plansOf(plans), sells)}, err
+	return terms{deletes: c.Deletes && !never, never: never, selling: c.selling(plans)}, err
 }
 
 // keepCanceled keeps what was told, also by a server that stops: it would be

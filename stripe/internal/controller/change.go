@@ -530,11 +530,11 @@ func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (entity.
 	out := entity.Payment{Amount: mapper.AmountToEntity(amount)}
 	subs, err := c.Service.Subscriptions(ctx, b.CustomerID)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("organization_id", who.OrganizationID).Msg("[stripe] the currency of the next payment could not be read")
+		zlog.Warn().Err(err).Int64("organization_id", who.OrganizationID).Msg("[stripe] the currency of the next payment, and whether the last one has arrived, could not be read")
 	}
 	for _, s := range mapper.BoughtToEntity(subs) {
 		if s.ID == b.SubscriptionID {
-			out.Currency = s.Currency
+			out.Currency, out.OnItsWay = s.Currency, s.OnItsWay
 		}
 	}
 	return out, nil
