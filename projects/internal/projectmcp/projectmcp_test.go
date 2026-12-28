@@ -244,7 +244,21 @@ func TestTools(t *testing.T) {
 		t.Fatalf("tools %+v", tools)
 	}
 	reading := map[string]bool{"project.search": true, "project.get": true, "issue.search": true, "issue.get": true, "issue.history": true}
+	// A change says whose it is: anyone's, so that an agent of an account
+	// several people work in makes it too, or, marked OwnAccountOnly, the
+	// account's own person's. A new one is listed here or marked.
+	anyones := map[string]bool{
+		"project.create": true, "project.update": true, "project.addMilestone": true, "project.updateMilestone": true,
+		"project.addLink": true, "project.removeLink": true,
+		"issue.create": true, "issue.update": true, "issue.workOn": true, "issue.addLink": true,
+		"issue.removeLink": true, "issue.addBlocker": true, "issue.removeBlocker": true,
+	}
 	for _, tl := range tools {
+		for _, a := range tl.Actions {
+			if name := tl.Name + "." + a.Name; !a.Reads && a.OwnAccountOnly == anyones[name] {
+				t.Errorf("%s: list it as anyone's here, or mark it OwnAccountOnly", name)
+			}
+		}
 		if tl.Title == "" || !tl.Overwrites || tl.Setup == "" || tl.Summary == "" || !strings.Contains(tl.Description, "Two inputs") ||
 			!strings.HasPrefix(tl.Reference, "# The "+tl.Name+" tool") {
 			t.Errorf("tool %s: %+v", tl.Name, tl)

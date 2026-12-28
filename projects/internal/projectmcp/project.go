@@ -95,7 +95,7 @@ func (s *supervisorTools) projectActions() []addon.ToolAction {
 		action(teamtools.NewAction("updateMilestone", "Update a milestone: only the fields sent change.", s.updateMilestone),
 			"", `{"projectId": "0nCjb0R908y", "milestoneId": "0nCmX7TfquC", "version": 1, "name": "Beta 1"}`),
 		action(teamtools.NewAction("addLink", "Link a URL or a Pano doc to a project.", s.addProjectLink),
-			"Send url or docId. One of the account's own Pano docs is shared with the team at the same time; someone else's must already be.",
+			"Send url or docId. One of the account's own Pano docs is shared with the team at the same time; someone else's must already be. While several people work in the account, an agent cannot link a doc the team does not read yet.",
 			`{"projectId": "0nCjb0R908y", "url": "https://github.com/o/r/pull/12"}`),
 		action(teamtools.NewAction("removeLink", "Remove a link from a project. A Pano doc stays shared.", s.removeProjectLink),
 			"", `{"projectId": "0nCjb0R908y", "linkId": "0nCwjwkkEqK"}`),
@@ -195,7 +195,7 @@ func (s *supervisorTools) addProjectLink(ctx context.Context, call addon.ToolCal
 	if rq == nil {
 		return "", fmt.Errorf("docId %q is not an id", args.DocID)
 	}
-	l, err := s.projects.AddLink(ctx, *rq)
+	l, err := s.projects.AddLink(teamtools.Sharing(ctx, call), *rq)
 	return answer(projectmapper.FromProjectLinkEntityToHTTPResponse(l), err)
 }
 

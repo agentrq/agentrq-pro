@@ -137,7 +137,7 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 }
 
 // agentOf is the account's tools as an agent calls them that person, working
-// on account, allowed on the consent page.
+// on account or being it, allowed on the consent page.
 func agentOf(t *testing.T, s *servertest.Server, person, account int64) func(tool, action, payload string) string {
 	t.Helper()
 	const verifier = "a-code-verifier-long-enough-for-the-check-0123456789"
@@ -149,13 +149,22 @@ func agentOf(t *testing.T, s *servertest.Server, person, account int64) func(too
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		return r
 	}
-	asked := worksontest.Send(s, person, account, httptest.NewRequest(http.MethodGet, page, nil))
+	send := func(r *http.Request) *httptest.ResponseRecorder {
+		if person != account {
+			return worksontest.Send(s, person, account, r)
+		}
+		s.SignIn(r, account)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	asked := send(httptest.NewRequest(http.MethodGet, page, nil))
 	consent := regexp.MustCompile(`name="consent" value="([^"]+)"`).FindStringSubmatch(asked.Body.String())
 	access := regexp.MustCompile(`name="access" value="([^"]+)" checked`).FindStringSubmatch(asked.Body.String())
 	if consent == nil || access == nil {
 		t.Fatalf("the consent page answered %d %s", asked.Code, asked.Body)
 	}
-	allowed := worksontest.Send(s, person, account, form(page, url.Values{"consent": {consent[1]}, "access": {access[1]}, "decision": {"allow"}}))
+	allowed := send(form(page, url.Values{"consent": {consent[1]}, "access": {access[1]}, "decision": {"allow"}}))
 	to, err := url.Parse(allowed.Header().Get("Location"))
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ package byperson
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -22,5 +23,16 @@ func TestOnlyAPersonWhoIsNotTheAccountIsNamed(t *testing.T) {
 		if got := Of(c.ctx); got != c.want {
 			t.Errorf("Of = %d, want %d", got, c.want)
 		}
+	}
+}
+
+func TestAChangeThatMayShareNothingNewSaysWhy(t *testing.T) {
+	ctx := context.Background()
+	why := errors.New("no")
+	if got := NoNewShares(ctx); got != nil {
+		t.Errorf("NoNewShares = %v", got)
+	}
+	if got := NoNewShares(WithoutNewShares(ctx, why)); got != why {
+		t.Errorf("NoNewShares = %v", got)
 	}
 }

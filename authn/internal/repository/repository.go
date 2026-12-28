@@ -49,6 +49,9 @@ type (
 		// HasMember is whether userID is in the Personal organization of the
 		// account accountID.
 		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
+		// HasOthers is whether anybody besides accountID is in that
+		// organization.
+		HasOthers(ctx context.Context, accountID int64) (bool, error)
 		// ListJoined are a person's memberships, their own organization first
 		// and then the first they joined.
 		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
@@ -250,6 +253,16 @@ func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bo
 	var n int64
 	err := db.Model(&model.Member{}).Where("user_id = ? AND organization_id = (?)", userID,
 		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID)).Count(&n).Error
+	return n > 0, err
+}
+
+// HasOthers is asked at calls of the account's agents: two lookups, by the
+// primary key and by the organization.
+func (r *repository) HasOthers(ctx context.Context, accountID int64) (bool, error) {
+	db := r.conn(ctx)
+	var n int64
+	err := db.Model(&model.Member{}).Where("organization_id = (?) AND user_id <> ?",
+		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID), accountID).Count(&n).Error
 	return n > 0, err
 }
 
