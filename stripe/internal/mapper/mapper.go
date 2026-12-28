@@ -107,6 +107,14 @@ func RecordToModel(r entity.Record, at time.Time) model.Record {
 	}
 }
 
+// ConsentToModel is what somebody agreed to at the time at.
+func ConsentToModel(c entity.Consent, at time.Time) model.Consent {
+	return model.Consent{
+		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, AgreedToRenew: c.AgreesToRenew,
+		PlanID: c.PlanID, PlanName: c.PlanName, Period: periods[c.Period], Seats: c.Seats, SeatAmount: c.SeatAmount, AgentAmount: c.AgentAmount, TrialDays: c.TrialDays, AddsTax: c.AddsTax,
+	}
+}
+
 // TrialToModel is the trial that userID had, as of the time at.
 func TrialToModel(userID int64, at time.Time) model.Trial {
 	return model.Trial{UserID: userID, CreatedAt: at}
