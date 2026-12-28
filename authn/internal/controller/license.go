@@ -7,16 +7,19 @@ package controller
 import (
 	"fmt"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/license"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-// Licensed is whether the add-on may run by c, and ended whether by a license
-// that is in its days of grace; addon.ErrNotLicensed when it may not.
-func Licensed(c license.Choice) (ended bool, err error) {
-	ended, err = license.Choose(c)
+// Licensed is the type of the license the add-on may run on by c, and ended
+// whether that one is in its days of grace; addon.ErrNotLicensed when it may
+// not run.
+func Licensed(c license.Choice) (of entity.LicenseType, ended bool, err error) {
+	l, ended, err := license.Choose(c)
 	if err != nil {
-		return false, fmt.Errorf("authn: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
+		return entity.LicenseUnknown, false, fmt.Errorf("authn: %w; for a license, email license@agentrq.com: %w", err, addon.ErrNotLicensed)
 	}
-	return ended, nil
+	return mapper.LicenseTypeToEntity(l.Type), ended, nil
 }

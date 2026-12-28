@@ -25,7 +25,7 @@ type fakeOrganizations struct {
 }
 
 func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organization, error) {
-	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanFree, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
+	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanLicensed, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
 func TestOrganization(t *testing.T) {
@@ -34,7 +34,7 @@ func TestOrganization(t *testing.T) {
 		status int
 		body   string
 	}{
-		{nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
+		{nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
 		{controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {

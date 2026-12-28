@@ -21,3 +21,11 @@ func licensed(h addon.Host, own string) error {
 	}
 	return nil
 }
+
+// licensedBy is whether the server's own license covers the add-on, as
+// licensed finds at the start, for the admin's config page: it asks often, so
+// nothing is logged.
+func licensedBy(edition, key string, names []string) bool {
+	_, err := cover(edition, key, names, now())
+	return err == nil
+}
