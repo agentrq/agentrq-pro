@@ -9,9 +9,9 @@ import "context"
 // The server calls these in a transaction of its own, which r is in. They run
 // whether the add-on is on or off, so they need no controller.
 
-// AccountDeleted deletes a deleted account's webhooks: their endpoints,
-// secrets and logs are the person's.
-func AccountDeleted(ctx context.Context, r Repository, userID int64) error {
+// AccountCleared deletes the webhooks of an account deleted or emptied:
+// their endpoints, secrets and logs are the person's.
+func AccountCleared(ctx context.Context, r Repository, userID int64) error {
 	return r.DeleteAccountWebhooks(ctx, userID)
 }
 

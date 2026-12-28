@@ -56,7 +56,7 @@ func TestItRegisters(t *testing.T) {
 	if got == nil {
 		t.Fatal("the webhook add-on is not registered")
 	}
-	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "license@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
+	if got.Block != "webhooks" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "license@agentrq.com" || got.LicenseSubject != "Commercial License for Webhooks Add-on" || len(got.Models) != 2 || got.Hooks.AccountDeleted == nil || got.Hooks.AccountEmptied == nil || got.Hooks.AccountIDReset == nil || got.Hooks.WorkspaceIDReset == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	names := map[string]bool{}
@@ -92,9 +92,20 @@ func fakeLicense(t *testing.T, until time.Time) {
 	}
 }
 
-// A deleted account's webhooks go with their logs, though the add-on was
-// never built; others' stay.
-func TestADeletedAccountsWebhooksGo(t *testing.T) {
+// A deleted or emptied account's webhooks go with their logs, though the
+// add-on was never built; others' stay.
+func TestAnAccountsWebhooksGoWithItsWork(t *testing.T) {
+	for name, hook := range map[string]func(*gorm.DB, int64, time.Time) error{
+		"deleted": AddOn.Hooks.AccountDeleted, "emptied": AddOn.Hooks.AccountEmptied,
+	} {
+		t.Run(name, func(t *testing.T) { testAccountsWebhooksGo(t, hook) })
+	}
+}
+
+func testAccountsWebhooksGo(t *testing.T, hook func(*gorm.DB, int64, time.Time) error) {
+	if hook == nil {
+		t.Fatal("no hook")
+	}
 	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "w.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +126,7 @@ func TestADeletedAccountsWebhooksGo(t *testing.T) {
 	}
 	// Twice, as the server runs it again in the days after.
 	for range 2 {
-		if err := AddOn.Hooks.AccountDeleted(db, 1, time.Now()); err != nil {
+		if err := hook(db, 1, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		var hooks, sent []int64

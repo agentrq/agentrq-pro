@@ -5,6 +5,7 @@
 package accountid_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -123,40 +124,54 @@ func hooksOf(all []addon.AddOn) (hooks []addon.Hooks) {
 // other fields each hold something of their own.
 func seed(db *gorm.DB, models []any, account int64, next *int64) error {
 	for _, m := range models {
-		s, err := accountid.Schema(db, m)
-		if err != nil {
+		if err := seedRow(db, m, account, next, nil); err != nil {
 			return err
 		}
-		row := reflect.New(s.ModelType)
-		for _, f := range s.Fields {
-			if f.DBName == "" {
-				continue
-			}
-			*next++
-			v := row.Elem().FieldByIndex(f.StructField.Index)
-			if v.Kind() == reflect.Pointer {
-				v.Set(reflect.New(v.Type().Elem()))
-				v = v.Elem()
-			}
-			switch {
-			case accountid.IsAccount(f):
-				v.SetInt(account)
-			case v.Type() == reflect.TypeFor[time.Time]():
-				v.Set(reflect.ValueOf(time.Date(2026, 12, 1, 9, 0, int(*next%60), 0, time.UTC)))
-			case v.Kind() == reflect.Int64:
-				v.SetInt(noAccount + *next)
-			case v.Kind() == reflect.Int16 && f.PrimaryKey:
-				v.SetInt(*next)
-			case v.Kind() == reflect.String:
-				// Three letters fit every column.
-				v.SetString(string([]byte{'A' + byte(*next/676%26), 'A' + byte(*next/26%26), 'A' + byte(*next%26)}))
-			case v.Kind() == reflect.Slice:
-				v.SetBytes([]byte(`{"type":"message.created","data":{"message":{"id":"x","userId":"` + monoflake.ID(account).String() + `","text":"hi"}}}`))
-			}
+	}
+	return nil
+}
+
+// seedRow is seed's row of one model, but for the columns set names.
+func seedRow(db *gorm.DB, m any, account int64, next *int64, set map[string]any) error {
+	s, err := accountid.Schema(db, m)
+	if err != nil {
+		return err
+	}
+	row := reflect.New(s.ModelType)
+	for _, f := range s.Fields {
+		if f.DBName == "" {
+			continue
 		}
-		if err := db.Create(row.Interface()).Error; err != nil {
-			return fmt.Errorf("%T: %w", m, err)
+		*next++
+		if to, ok := set[f.DBName]; ok {
+			if err := f.Set(context.Background(), row.Elem(), to); err != nil {
+				return err
+			}
+			continue
 		}
+		v := row.Elem().FieldByIndex(f.StructField.Index)
+		if v.Kind() == reflect.Pointer {
+			v.Set(reflect.New(v.Type().Elem()))
+			v = v.Elem()
+		}
+		switch {
+		case accountid.IsAccount(f):
+			v.SetInt(account)
+		case v.Type() == reflect.TypeFor[time.Time]():
+			v.Set(reflect.ValueOf(time.Date(2026, 12, 1, 9, 0, int(*next%60), 0, time.UTC)))
+		case v.Kind() == reflect.Int64:
+			v.SetInt(noAccount + *next)
+		case v.Kind() == reflect.Int16 && f.PrimaryKey:
+			v.SetInt(*next)
+		case v.Kind() == reflect.String:
+			// Three letters fit every column.
+			v.SetString(string([]byte{'A' + byte(*next/676%26), 'A' + byte(*next/26%26), 'A' + byte(*next%26)}))
+		case v.Kind() == reflect.Slice:
+			v.SetBytes([]byte(`{"type":"message.created","data":{"message":{"id":"x","userId":"` + monoflake.ID(account).String() + `","text":"hi"}}}`))
+		}
+	}
+	if err := db.Create(row.Interface()).Error; err != nil {
+		return fmt.Errorf("%T: %w", m, err)
 	}
 	return nil
 }
