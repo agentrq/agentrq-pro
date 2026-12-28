@@ -26,6 +26,38 @@ func (w *world) reminded(t *testing.T, at time.Time) []string {
 	return w.mails
 }
 
+// A subscription that an older release stored has no beginning and no consent. It
+// is read as any other, and nobody gets an email because the server is newer.
+func TestBoughtBeforeAnUpdate(t *testing.T) {
+	was := contractsFrom
+	contractsFrom = theLaw
+	defer func() { contractsFrom = was }()
+	w := subscribed(t, entity.PeriodMonth)
+	began, ends := now, now.Add(14*day)
+	w.hold(t, func(s *stripetest.Subscription) {
+		s.Status, s.Seats, s.Began, s.TrialEnd, s.PaidUntil, s.Country = "trialing", 2, began.Unix(), ends.Unix(), ends.Unix(), "GB"
+	})
+	_, err := w.Refresh(ctx, 1)
+	must(t, err, w.db.Exec("UPDATE addon_stripe_subscriptions SET began_at = NULL").Error, w.db.Exec("DELETE FROM addon_stripe_consents").Error)
+	if b, err := w.Billing(ctx, ada); err != nil || b.Status != entity.StatusTrial || b.Seats != 2 || !b.PaidUntil.Equal(ends) || b.Plan.ID != entity.PlanPro {
+		t.Errorf("stored: %+v, %v", b, err)
+	}
+	var got []string
+	for at := began.Add(10 * time.Hour); at.Before(began.Add(40 * day)); at = at.Add(6 * time.Hour) {
+		if at.After(ends) && w.held().Status == "trialing" {
+			w.hold(t, func(s *stripetest.Subscription) {
+				s.Status, s.PaidFrom, s.PaidUntil = "active", ends.Unix(), ends.AddDate(0, 1, 0).Unix()
+			})
+		}
+		w.at = at
+		must(t, w.readDue(ctx))
+		got = append(got, w.reminded(t, at)...)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "Your trial ends on ") {
+		t.Errorf("emails %q", got)
+	}
+}
+
 // Whoever has a trial is told three days before they pay, whoever pays by the
 // year five weeks before, and both once.
 func TestToldBeforeAPayment(t *testing.T) {
@@ -263,16 +295,16 @@ func TestAPaymentIsToldLater(t *testing.T) {
 	}
 	w.repo.fails = ""
 	claim := model.Notice{OrganizationID: 1, Kind: model.NoticeTrialEnds, About: paid}
-	if err := w.tellOfPayment(ctx, notices[0], claim, &round{hung: 2}); !errors.Is(err, errSilent) || w.mails != nil {
+	if err := w.tellOfPayment(ctx, notices[1], claim, &round{hung: 2}); !errors.Is(err, errSilent) || w.mails != nil {
 		t.Errorf("while the mail server hangs: %v", err)
 	}
 	w.repo.fails = "AccountOf"
-	if err := w.tellOfPayment(ctx, notices[0], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
+	if err := w.tellOfPayment(ctx, notices[1], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
 		t.Errorf("without the account for the link: %v", err)
 	}
 	w.repo.fails, w.repo.spares = "ListPrices", new(int)
 	*w.repo.spares = 1 // the reading
-	if err := w.tellOfPayment(ctx, notices[0], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
+	if err := w.tellOfPayment(ctx, notices[1], claim, &round{}); !errors.Is(err, down) || w.mails != nil {
 		t.Errorf("without its price: %v", err)
 	}
 	w.repo.fails, w.repo.spares = "", nil

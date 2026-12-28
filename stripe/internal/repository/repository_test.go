@@ -390,6 +390,15 @@ func TestRecordsAndTrials(t *testing.T) {
 		if len(agreed) != 2 || agreed[0].CheckoutID != "cs_1" || agreed[0].UserID != 7 || agreed[1].UserID != 1 {
 			t.Errorf("agreed to %+v", agreed)
 		}
+		for _, tc := range []struct {
+			id    int64
+			page  string
+			found bool
+		}{{2, "cs_3", true}, {1, "cs_3", false}, {2, "cs_9", false}} {
+			if got, found, err := r.GetConsent(ctx, tc.id, tc.page); err != nil || found != tc.found || found && got.UserID != 1 {
+				t.Errorf("agreed to by %d on %s: %+v, %v, %v", tc.id, tc.page, got, found, err)
+			}
+		}
 		if row, err := r.GetByOrganization(ctx, 2); err != nil || row.CheckoutUserID != 1 {
 			t.Errorf("after a new id the checkout is %d's, %v", row.CheckoutUserID, err)
 		}
@@ -431,6 +440,7 @@ func TestAway(t *testing.T) {
 		_, calls["ListOrganizationsWithoutRow"] = r.ListOrganizationsWithoutRow(ctx, 0, 1)
 		_, calls["ListWithoutOrganization"] = r.ListWithoutOrganization(ctx)
 		_, calls["Create"] = r.Create(ctx, rows(1))
+		_, _, calls["GetConsent"] = r.GetConsent(ctx, 1, "cs_1")
 		_, calls["GetByOrganization"] = r.GetByOrganization(ctx, 1)
 		_, calls["SaveReading"] = r.SaveReading(ctx, model.Subscription{})
 		_, calls["CountOfOtherAccounts"] = r.CountOfOtherAccounts(ctx, "acct_1")

@@ -40,7 +40,7 @@ You need not make anything else in Stripe. The server makes the products and pri
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
-**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words on refunds that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
+**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription starts at once and renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
 
 ## Who has which plan
 
@@ -87,13 +87,14 @@ If the server sends email, every admin of the organization gets one, once each:
 
 ### For buyers in the United Kingdom
 
-The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it who subscribed from that day on and whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does.
+The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does. Whoever subscribed before that day gets the reminders, but not the two emails that name the money back.
 
+- **At once after they subscribed: all that they agreed to**, for the person who did to keep: the plan, the seats, the price and the terms as they were then, what they pay next, how to cancel, and until when they get money back.
 - **The two reminders above say more**: the amount with the tax, what was paid for the period that runs, when the payment after it is due and what is paid at least.
 - **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
 - **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
 
-**Set supportEmail** in the add-on's block to the address where they can write to. Without it that email names the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
+**Set supportEmail** in the add-on's block to the address where they can write to. Without it those emails name the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
 
 ### What Stripe sends
 

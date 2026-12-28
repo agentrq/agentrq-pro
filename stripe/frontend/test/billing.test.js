@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { changeSays, changeTo, changeable, deletion, features, firstPayment, headline, lines, mostExtra, mostNow, nextSays, notice, plusTax, subscribed, trialSays, waitingOf, whole } from '../billing'
+import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, trialSays, waitingOf, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -129,8 +129,23 @@ describe('what is paid', () => {
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })
-    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. Cancel before then under Manage subscription and you pay nothing.')
-    expect(firstPayment(pro, 'year', 1, 0, '')).toBe('You pay $200.00 today, and again every year. You can cancel at any time before the next payment.')
+    const facts = (...of) => Object.fromEntries(orderFacts(pro, ...of))
+    expect(orderFacts(pro, 'month', 3, 14, ' + tax', true)).toEqual([
+      ['You pay', 'Nothing for 14 days, then $60.00 a month + tax, until you cancel. The first payment is on January 11, 2027, if you start today.'],
+      ['At least', 'Nothing, if you cancel before the first payment.'],
+      ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
+      ['New price', 'You are told 30 days before it changes.'],
+      ['Reminders', 'By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.'],
+    ])
+    // A year also says what it is by the month, and a server without email promises none.
+    expect(facts('year', 1, 0, '', false)).toMatchObject({ 'You pay': '$200.00 a year, until you cancel. The first payment is today. That is about $16.67 a month.', 'At least': '$200.00, if you cancel before the next payment.' })
+    expect(facts('year', 1, 0, ' + tax', false)['You pay']).toMatch(/ That is about \$16\.67 a month, before tax\.$/)
+    expect(facts('year', 1, 0, '', false)).not.toHaveProperty('Reminders')
+    expect(facts('year', 1, 14, '', true).Reminders).toBe('By email 3 days before the first payment, and 35 days before each later payment. In the United Kingdom also 7 days before each.')
+    expect(facts('year', 1, 7, '', true).Reminders).toBe('By email 3 days before the first payment, and 35 days before each later payment. In the United Kingdom also 7 days before each later one.')
+    expect(facts('month', 1, 3, '', true).Reminders).toMatch(/^By email as soon as the trial begins\. In /)
+    expect(facts('year', 1, 0, '', true).Reminders).toBe('By email 35 days before each later payment. In the United Kingdom also 7 days before each later one.')
+    expect(facts('month', 1, 0, '', true).Reminders).toBe('In the United Kingdom by email about every six months, 7 days before a payment.')
     vi.useRealTimers()
   })
   it('says the same during the trial, unless nothing will be paid', () => {

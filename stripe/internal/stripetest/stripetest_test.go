@@ -187,6 +187,8 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_9", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},

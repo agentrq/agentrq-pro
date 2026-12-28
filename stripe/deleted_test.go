@@ -34,7 +34,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		var trial int
 		must(t, s.DB().Table("addon_stripe_plans").Select("trial_days").Where("id = 2").Scan(&trial).Error)
 		order := func(seats int) string {
-			return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true}`, seats, trial)
+			return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`, seats, trial)
 		}
 		// Ada works in Bob's too.
 		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)

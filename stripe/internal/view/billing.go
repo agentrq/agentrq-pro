@@ -20,10 +20,11 @@ type Order struct {
 	AddsTax     bool   `json:"addsTax"`
 	// Terms are those they accepted, missing for none, Refunds is what was said
 	// with them of getting money back, and AgreesToRenew is whether they agreed
-	// that it renews by itself.
+	// that it renews by itself, in the words of Renewal.
 	Terms         *Terms `json:"terms"`
 	Refunds       string `json:"refunds"`
 	AgreesToRenew bool   `json:"agreesToRenew"`
+	Renewal       string `json:"renewal"`
 }
 
 // Terms are those to accept before anything is bought.
@@ -71,8 +72,14 @@ type Billing struct {
 	AddsTax bool `json:"addsTax"`
 	// Terms is missing where there are none to accept, and Refunds is to be
 	// said with them, of getting money back.
-	Terms   *Terms  `json:"terms,omitempty"`
-	Refunds string  `json:"refunds,omitempty"`
+	Terms   *Terms `json:"terms,omitempty"`
+	Refunds string `json:"refunds,omitempty"`
+	// Rights is where the terms say who gets money back; "" without terms.
+	Rights string `json:"rights"`
+	// Renewals is what is to be agreed to beside them, by the period.
+	Renewals map[string]string `json:"renewals"`
+	// Reminds is whether they are told of payments to come by email.
+	Reminds bool    `json:"reminds"`
 	Next    *Next   `json:"next,omitempty"`
 	Offers  []Offer `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.

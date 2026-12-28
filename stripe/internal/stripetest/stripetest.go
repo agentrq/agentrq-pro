@@ -402,6 +402,9 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 	if r.URL.Path == "/v1/prices" {
 		return s.pricesByKey(r.URL.Query().Get("lookup_keys[0]"))
 	}
+	if r.URL.Path == "/v1/checkout/sessions" && r.URL.Query().Has("subscription") {
+		return s.checkoutOf(r.URL.Query().Get("subscription"))
+	}
 	if r.URL.Path == "/v1/checkout/sessions" && r.URL.Query().Get("status") == "open" {
 		return s.openCheckouts(r.URL.Query().Get("customer"), r.URL.Query().Get("starting_after"))
 	}
@@ -658,6 +661,18 @@ func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 	}
 	s.checkouts = append(s.checkouts, c)
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"checkout.session","id":%q,"url":"https://checkout.example/%s"}`, c.ID, c.ID)
+}
+
+// checkoutOf is the page that a subscription was bought on, or an empty list.
+func (s *Stripe) checkoutOf(subscription string) (int, []byte) {
+	list := []map[string]any{}
+	for _, c := range s.checkouts {
+		if "sub_of_"+c.ID == subscription {
+			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made})
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": false})
+	return http.StatusOK, body
 }
 
 // openCheckouts are at most two at once, whatever was asked for.

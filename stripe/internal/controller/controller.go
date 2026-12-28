@@ -286,7 +286,8 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			if stops(was) && !stops(is) {
 				c.ReadClosed(ctx)
 			}
-			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) {
+			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) || !is.BeganAt.Equal(was.BeganAt) || !is.RenewedAt.Equal(was.RenewedAt) {
+				// Somebody is to be told today.
 				c.look()
 			}
 			is.Readings++
