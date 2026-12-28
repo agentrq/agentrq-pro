@@ -11,5 +11,6 @@ export const adminConfig = {
     'stripe.managedPayments': 'Stripe is the seller, and takes care of the taxes. Off, you are the seller, and the taxes are yours to see to. A change counts from the next start on, for new subscriptions: those that run keep their seller.',
     'stripe.termsUrl': 'The https address of the terms that whoever subscribes has to accept. Empty, there are none to accept.',
     'stripe.termsVersion': 'Which terms are at that address, such as their date. Change it whenever they change: whoever subscribes next accepts the new ones. Takes effect at the next start.',
+    'stripe.supportEmail': 'Where customers write to cancel with money back, where the law gives them that: private buyers in the United Kingdom are told it by email. Empty, the email names the support of Link, which sells for you, or the server alone. Takes effect at the next start.',
   },
 }

@@ -36,6 +36,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_subscriptions.checkout_plan_id":   "a plan",
 			"addon_stripe_subscriptions.free_notice_at":     "a time",
 			"addon_stripe_subscriptions.canceled_notice_at": "a time",
+			"addon_stripe_consents.refunds":                 "words that were shown",
 			"addon_stripe_records.organization_id":          "an organization",
 			"addon_stripe_records.stripe_account":           "Stripe's",
 			"addon_stripe_records.customer_id":              "Stripe's",

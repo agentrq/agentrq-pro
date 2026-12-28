@@ -7,6 +7,7 @@ package stripe
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func deletesAndMakes(t *testing.T, s *servertest.Server, pretend *stripetest.Str
 	must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
 	worksIn(t, s, ada, bob)
 	a := anew{pretend: pretend, organization: organizationOf(t, s, ada)}
-	a.old = subscribes(t, s, pretend, ada, 1, 7)
+	a.old = subscribes(t, s, pretend, ada, 1, trialOnSale(t, s))
 	a.subscription = pretend.Held(a.old)[0].ID
 	failed := fails(a)
 	if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusNoContent {
@@ -103,7 +104,7 @@ func (a anew) ended(t *testing.T, s *servertest.Server) {
 // and answers what has to stay as it is from then on.
 func (a anew) buys(t *testing.T, s *servertest.Server) (stays func(t *testing.T, s *servertest.Server)) {
 	t.Helper()
-	if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, 7)); status == http.StatusOK {
+	if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, trialOnSale(t, s))); status == http.StatusOK {
 		t.Errorf("a second trial: %d %s", status, body)
 	}
 	customer := subscribes(t, s, a.pretend, ada, 1, 0)
@@ -126,7 +127,7 @@ func (a anew) buys(t *testing.T, s *servertest.Server) (stays func(t *testing.T,
 	}
 	return func(t *testing.T, s *servertest.Server) {
 		t.Helper()
-		if now := a.pretend.Held(customer); !slices.Equal(now, held) {
+		if now := a.pretend.Held(customer); !reflect.DeepEqual(now, held) {
 			t.Errorf("the new subscription is %+v, want %+v", now, held)
 		}
 		if now := row(t, s); now != was {

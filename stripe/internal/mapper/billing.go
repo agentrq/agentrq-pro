@@ -47,7 +47,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if v.Terms != nil {
 		terms = entity.Terms{URL: v.Terms.URL, Version: v.Terms.Version}
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew}, true
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, Refunds: v.Refunds, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
@@ -59,7 +59,7 @@ func BillingToView(b entity.Billing) view.Billing {
 		Offers: make([]view.Offer, len(b.Offers)),
 	}
 	if b.Terms != (entity.Terms{}) {
-		out.Terms = &view.Terms{URL: b.Terms.URL, Version: b.Terms.Version}
+		out.Terms, out.Refunds = &view.Terms{URL: b.Terms.URL, Version: b.Terms.Version}, entity.ToldWith(b.Terms)
 	}
 	if b.ActiveAgents >= 0 {
 		out.ActiveAgents = &b.ActiveAgents
@@ -139,6 +139,9 @@ func QuoteToView(q entity.Quote) view.Quote {
 
 // AmountToEntity is an amount of Stripe's as it is worked on.
 func AmountToEntity(a service.Amount) entity.Amount { return entity.Amount(a) }
+
+// PayerToEntity is who pays, as Stripe says it, as it is worked on.
+func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
 
 // PaymentToView is what is paid next, as shown.
 func PaymentToView(a entity.Amount) view.Payment {

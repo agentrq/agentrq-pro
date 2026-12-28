@@ -181,7 +181,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
-	if !o.AgreesToRenew || o.Terms != c.Terms {
+	if !o.AgreesToRenew || o.Terms != c.Terms || o.Refunds != entity.ToldWith(c.Terms) {
 		return "", entity.ErrNotAgreed
 	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})

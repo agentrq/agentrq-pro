@@ -15,7 +15,7 @@ It needs the [Sign-in add-on](../authn/README.md) on, which has the organization
    | Variable | What it is |
    |---|---|
    | `AGENTRQ_STRIPE_ACCOUNT_ID` | The id of the account, `acct_...`. |
-   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions, Invoices and the Customer portal, and has to be allowed to read its own account. |
+   | `AGENTRQ_STRIPE_ACCOUNT_SECRET` | The secret key, of a sandbox. A restricted one needs write access to Products, Prices, Customers, Checkout Sessions, Subscriptions, Invoices and the Customer portal, read access to Payment Methods, and has to be allowed to read its own account. |
    | `AGENTRQ_STRIPE_WEBHOOK_SECRET` | The signing secret of the webhook endpoint. Without it every webhook is refused, and the log says so at the start. |
 
 2. Turn on **Enabled** in the **Stripe** block of the admin config page, or set `AGENTRQ_STRIPE_ENABLED=true`.
@@ -40,7 +40,7 @@ You need not make anything else in Stripe. The server makes the products and pri
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
-**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them. Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price and the seats that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
+**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words on refunds that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
 
 ## Who has which plan
 
@@ -85,7 +85,19 @@ If the server sends email, every admin of the organization gets one, once each:
 - **35 days before a yearly subscription renews**, with the same.
 - **When the subscription is cancelled**: until when everything works.
 
-Stripe, as the seller, sends the others itself: that a trial has begun, receipts, and one 15 days before a yearly renewal. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
+### For buyers in the United Kingdom
+
+The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it who subscribed from that day on and whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does.
+
+- **The two reminders above say more**: the amount with the tax, what was paid for the period that runs, when the payment after it is due and what is paid at least.
+- **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
+- **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
+
+**Set supportEmail** in the add-on's block to the address where they can write to. Without it that email names the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
+
+### What Stripe sends
+
+Stripe, as the seller, sends the others itself: that a trial has begun, that one of more than 7 days ends, receipts, and one 15 days before a yearly renewal. So before the end of a longer trial there are two, one from Stripe and one from this server. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
 
 ## After a subscription has ended
 

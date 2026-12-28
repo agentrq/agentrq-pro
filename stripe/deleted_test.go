@@ -37,6 +37,14 @@ func order(seats, trialDays int) string {
 	return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true}`, seats, trialDays)
 }
 
+// trialOnSale is how many days of trial the plan on sale has, whatever a new
+// plan starts with.
+func trialOnSale(t *testing.T, s *servertest.Server) (days int) {
+	t.Helper()
+	must(t, s.DB().Table("addon_stripe_plans").Select("trial_days").Where("id = 2").Scan(&days).Error)
+	return days
+}
+
 // worksIn has who be a member of the organization of the account of.
 func worksIn(t *testing.T, s *servertest.Server, who, of int64) {
 	t.Helper()
@@ -56,9 +64,10 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		comes(t, s, ada, "Ada")
 		comes(t, s, bob, "Bob")
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		trial := trialOnSale(t, s)
 		// Ada works in Bob's too.
 		worksIn(t, s, ada, bob)
-		adas, bobs := subscribes(t, s, pretend, ada, 1, 7), subscribes(t, s, pretend, bob, 2, 7)
+		adas, bobs := subscribes(t, s, pretend, ada, 1, trial), subscribes(t, s, pretend, bob, 2, trial)
 		if n := len(pretend.Checkouts()) - had; n != 2 {
 			t.Fatalf("%d checkouts", n)
 		}
@@ -87,7 +96,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("%d %s", status, body)
 		}
-		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, 7)); status != http.StatusForbidden {
+		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, trial)); status != http.StatusForbidden {
 			t.Errorf("a new checkout for a deleted organization: %d %s", status, body)
 		}
 		// The person stays, and had their trial: a new organization of theirs
