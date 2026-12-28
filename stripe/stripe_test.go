@@ -46,8 +46,12 @@ func must(t testing.TB, errs ...error) {
 
 // start starts the server on config, which stays the same database for the
 // next, with the add-on on or not, and with key as Stripe's.
-func start(t *testing.T, config map[string]string, on bool, key string) *servertest.Server {
+func start(t *testing.T, config map[string]string, on bool, key string, pretend ...*stripetest.Stripe) *servertest.Server {
 	t.Helper()
+	hosts := map[string]http.Handler{}
+	for _, p := range pretend {
+		hosts[strings.TrimPrefix(p.URL, "http://")] = p
+	}
 	tested := AddOn
 	tested.Build = func(h addon.Host) (addon.Parts, error) {
 		// Here, as the test's server starts with none of the server's own
@@ -59,7 +63,7 @@ func start(t *testing.T, config map[string]string, on bool, key string) *servert
 	}
 	config = maps.Clone(config)
 	config["stripe"] = fmt.Sprintf("enabled: %v", on)
-	s := servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested), Config: config})
+	s := servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested), Config: config, Hosts: hosts})
 	// The server keeps the first config it is given; the next start has its own.
 	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'stripe'").Error)
 	return s
@@ -167,29 +171,6 @@ func TestWhoHasARow(t *testing.T) {
 	})
 }
 
-// toStripe lets requests to the pretend Stripe out, which the test's server
-// keeps from every host it does not know.
-type toStripe struct {
-	host   string
-	others http.RoundTripper
-}
-
-// letOut lets requests to pretend out until t ends. The test's server has to
-// run: its first start in a process puts its own guard in place.
-func letOut(t *testing.T, pretend *stripetest.Stripe) {
-	t.Helper()
-	others := http.DefaultTransport
-	http.DefaultTransport = toStripe{strings.TrimPrefix(pretend.URL, "http://"), others}
-	t.Cleanup(func() { http.DefaultTransport = others })
-}
-
-func (r toStripe) RoundTrip(rq *http.Request) (*http.Response, error) {
-	if rq.URL.Host == r.host {
-		return new(http.Transport).RoundTrip(rq)
-	}
-	return r.others.RoundTrip(rq)
-}
-
 // An admin puts Pro on sale: it is made in Stripe once, and stays so when the
 // server starts again.
 func TestPlansOfAnAdmin(t *testing.T) {
@@ -207,8 +188,7 @@ func TestPlansOfAnAdmin(t *testing.T) {
 			}
 			return got.Plans[1]
 		}
-		s := start(t, config, true, stripetest.Key)
-		letOut(t, pretend)
+		s := start(t, config, true, stripetest.Key, pretend)
 		s.AddUser(ada, "Ada")
 		if status, body := s.Call(ada, "GET", "/addons/stripe/plans", ""); status == 200 {
 			t.Errorf("who is no admin reads them: %s", body)
@@ -227,7 +207,7 @@ func TestPlansOfAnAdmin(t *testing.T) {
 		if status, got := s.CallAdmin("PUT", "/addons/stripe/plans/2", string(body)); status != 409 {
 			t.Errorf("an older one: %d %s", status, got)
 		}
-		s = start(t, config, true, stripetest.Key)
+		s = start(t, config, true, stripetest.Key, pretend)
 		pro = read(s)
 		if pro["state"] != "onSale" {
 			t.Errorf("after a restart: %v", pro)
@@ -251,8 +231,7 @@ func TestSubscribing(t *testing.T) {
 	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Checkouts())
-		s := start(t, config, true, stripetest.Key)
-		letOut(t, pretend)
+		s := start(t, config, true, stripetest.Key, pretend)
 		comes(t, s, ada, "Ada")
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
 		call := func(method, path, body string) (int, map[string]any) {
@@ -311,8 +290,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Checkouts())
-		s := start(t, config, true, stripetest.Key)
-		letOut(t, pretend)
+		s := start(t, config, true, stripetest.Key, pretend)
 		stands := func(id int64, want int) {
 			t.Helper()
 			status, body := s.Call(id, "GET", "/workspaces", "")
@@ -400,8 +378,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Checkouts())
-		s := start(t, config, true, stripetest.Key)
-		letOut(t, pretend)
+		s := start(t, config, true, stripetest.Key, pretend)
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
 		for id, name := range map[int64]string{ada: "Ada", bob: "Bob"} {
 			s.AddUser(id, name)

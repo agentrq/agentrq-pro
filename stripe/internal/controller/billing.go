@@ -159,7 +159,8 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 // hadTrial is whether there is no trial for s any more: it had its own, or who
 // asks had theirs in another organization, which may be gone.
 // Known and accepted: who opens the pages of two organizations before paying on
-// either gets two, as a trial is stored once it began.
+// either gets two, and so does who pays on the second before Stripe told of the
+// first.
 func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Subscription) (bool, error) {
 	if s.TrialUsed {
 		return true, nil
@@ -195,10 +196,11 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err != nil {
 		return "", err
 	}
-	if s.TrialUsed, err = c.hadTrial(ctx, who, s); err != nil {
+	asks := s
+	if asks.TrialUsed, err = c.hadTrial(ctx, who, s); err != nil {
 		return "", err
 	}
-	trial := s.Trial(p)
+	trial := asks.Trial(p)
 	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
 		return "", entity.ErrAmount
 	}
@@ -366,7 +368,16 @@ func (c *controller) newCustomer(ctx context.Context, who entity.Buyer, s entity
 			Msg("[stripe] an organization may have paid on a page of another Stripe account, which was not read since: it can buy nothing until that account's key is set once more for a reading")
 		return "", entity.ErrElsewhere
 	}
-	prices, plans, err := c.named(ctx, []string{s.PriceID})
+	var bought []entity.Bought
+	if s.CustomerID != "" && s.StripeAccount == account {
+		// One that somebody deleted there is still told of.
+		subs, err := c.Service.Subscriptions(ctx, s.CustomerID)
+		if err != nil && !errors.Is(err, service.ErrGone) {
+			return "", noAnswer(err)
+		}
+		bought = mapper.BoughtToEntity(subs)
+	}
+	records, _, err := c.recordsOf(ctx, s, bought)
 	if err != nil {
 		return "", err
 	}
@@ -381,7 +392,7 @@ func (c *controller) newCustomer(ctx context.Context, who entity.Buyer, s entity
 			return err
 		}
 		// The row names the new one from here on.
-		return record(ctx, r, []entity.Record{lastOf(was, prices, plans)}, now)
+		return record(ctx, r, records, now)
 	})
 	if err == nil && !saved {
 		// Another checkout made one first, or the account was deleted. The one
@@ -475,16 +486,13 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 	if s.CustomerID == "" {
 		return c.Repository.Delete(ctx, []int64{s.OrganizationID})
 	}
-	err := c.Service.EndCheckouts(ctx, s.CustomerID, "")
-	if errors.Is(err, service.ErrGone) {
-		return c.forget(ctx, s, nil)
-	}
-	if err != nil {
+	if err := c.Service.EndCheckouts(ctx, s.CustomerID, ""); err != nil && !errors.Is(err, service.ErrGone) {
 		return err
 	}
 	for range 2 {
+		// Stripe tells of a customer that somebody deleted there, too.
 		subs, err := c.Service.Subscriptions(ctx, s.CustomerID)
-		if err != nil {
+		if err != nil && !errors.Is(err, service.ErrGone) {
 			return err
 		}
 		left, bought := 0, mapper.BoughtToEntity(subs)
@@ -519,22 +527,9 @@ func (c *controller) end(ctx context.Context, s entity.Subscription) error {
 // forget deletes the row of s, whose customer bought all of bought, which is
 // over, and leaves the records of it.
 func (c *controller) forget(ctx context.Context, s entity.Subscription, bought []entity.Bought) error {
-	prices, plans, err := c.named(ctx, append(priceIDs(bought), s.PriceID))
+	records, trial, err := c.recordsOf(ctx, s, bought)
 	if err != nil {
 		return err
-	}
-	records, trial := []entity.Record{lastOf(s, prices, plans)}, false
-	if bought != nil {
-		records = nil
-	}
-	for _, b := range bought {
-		has, ours := whatFor(b.Items, prices)
-		trial = trial || b.Trial && ours
-		if b.Status != entity.StatusNone { // which nobody paid for
-			records = append(records, entity.Record{
-				Bought: b, OrganizationID: s.OrganizationID, StripeAccount: s.StripeAccount, CustomerID: s.CustomerID, Plan: plans[has.PlanID], PriceID: has.PriceID, Period: prices[has.PriceID].Period,
-			})
-		}
 	}
 	now := c.Now()
 	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
@@ -561,39 +556,52 @@ func (c *controller) forget(ctx context.Context, s entity.Subscription, bought [
 	})
 }
 
-// lastOf is what is known here of the last subscription of s, whose customer
-// cannot be asked for: an admin may have given another plan since.
-func lastOf(s entity.Subscription, prices map[string]entity.Price, plans map[int16]entity.Plan) entity.Record {
-	r := entity.Record{
-		Bought: entity.Bought{ID: s.SubscriptionID, Trial: s.TrialUsed}, OrganizationID: s.OrganizationID, StripeAccount: s.StripeAccount, CustomerID: s.CustomerID,
-		Plan: plans[prices[s.PriceID].PlanID], PriceID: s.PriceID, Period: prices[s.PriceID].Period,
-	}
-	if s.Status == entity.StatusEnded {
-		r.Bought.EndedAt = s.EndedAt
-	}
-	return r
-}
-
-// named are the prices with these ids, and all plans, by their ids.
-func (c *controller) named(ctx context.Context, priceIDs []string) (map[string]entity.Price, map[int16]entity.Plan, error) {
-	prices, err := c.Repository.ListPrices(ctx, priceIDs)
+// recordsOf are the records of what the customer of s bought, as Stripe tells it
+// in bought, and whether a trial of ours was among it. What Stripe does not
+// tell of the last subscription is as it was known here.
+func (c *controller) recordsOf(ctx context.Context, s entity.Subscription, bought []entity.Bought) (out []entity.Record, trial bool, _ error) {
+	rows, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), s.PriceID))
 	if err != nil {
-		return nil, nil, err
+		return nil, false, err
 	}
-	rows, err := c.Repository.ListPlans(ctx)
-	plans := map[int16]entity.Plan{}
-	for _, row := range rows {
+	planRows, err := c.Repository.ListPlans(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	prices, plans := mapper.PricesToEntity(rows), map[int16]entity.Plan{}
+	for _, row := range planRows {
 		plans[row.ID] = mapper.PlanToEntity(row)
 	}
-	return mapper.PricesToEntity(prices), plans, err
+	of := func(b entity.Bought, priceID string) entity.Record {
+		return entity.Record{
+			Bought: b, OrganizationID: s.OrganizationID, StripeAccount: s.StripeAccount, CustomerID: s.CustomerID,
+			Plan: plans[prices[priceID].PlanID], PriceID: priceID, Period: prices[priceID].Period,
+		}
+	}
+	for _, b := range bought {
+		has, ours := whatFor(b.Items, prices)
+		trial = trial || b.Trial && ours
+		switch {
+		case b.Status == entity.StatusNone: // nobody paid for it
+		case !ours && b.ID == s.SubscriptionID:
+			out = append(out, of(b, s.PriceID)) // moved to a price that was not made here
+		default:
+			out = append(out, of(b, has.PriceID))
+		}
+	}
+	if s.SubscriptionID != "" && !slices.ContainsFunc(bought, func(b entity.Bought) bool { return b.ID == s.SubscriptionID }) {
+		last := entity.Bought{ID: s.SubscriptionID, Trial: s.TrialUsed}
+		if s.Status == entity.StatusEnded {
+			last.EndedAt = s.EndedAt // of another status it is an admin's decision
+		}
+		out = append(out, of(last, s.PriceID))
+	}
+	return out, trial, nil
 }
 
 // record stores the records of what was bought, at the time at.
 func record(ctx context.Context, r repository.Repository, records []entity.Record, at time.Time) error {
 	for _, one := range records {
-		if one.Bought.ID == "" {
-			continue // nothing was
-		}
 		if err := r.CreateRecord(ctx, mapper.RecordToModel(one, at)); err != nil {
 			return err
 		}

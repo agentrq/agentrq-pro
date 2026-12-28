@@ -26,7 +26,8 @@ type Record struct {
 	// years after it.
 	BeganAt *time.Time
 	EndedAt time.Time `gorm:"not null"`
-	// Trial is whether it began with one.
+	// Trial is whether it began with one, and where Stripe could not be asked
+	// whether its organization had one.
 	Trial bool `gorm:"not null"`
 }
 

@@ -723,14 +723,83 @@ func TestRecordOfAnOldCustomer(t *testing.T) {
 			t.Errorf("after %d: %+v", status, records)
 		}
 	}
-	// One that somebody deleted in Stripe too.
+	// One that Stripe never heard of, as in a sandbox that was emptied.
 	w := selling(t)
 	paid := w.pay(t, w.buy(t, monthly))
-	w.stripe.Delete(paid.CustomerID)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET customer_id = 'cus_wiped'").Error)
 	w.delete(t)
 	must(t, w.endGone(ctx))
-	if records, _ := w.records(t); len(records) != 1 || records[0].CustomerID != paid.CustomerID || records[0].PlanID != entity.PlanPro {
-		t.Errorf("deleted in Stripe: %+v", records)
+	if records, _ := w.records(t); len(records) != 1 || records[0].SubscriptionID != paid.SubscriptionID || records[0].PlanID != entity.PlanPro || records[0].BeganAt != nil {
+		t.Errorf("unheard of: %+v", records)
+	}
+}
+
+// Stripe still tells what a customer had that somebody deleted there: all of it
+// is recorded, whether a new one takes its place or the account goes.
+func TestRecordsOfADeletedCustomer(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		w := selling(t)
+		paid := w.pay(t, w.buy(t, monthly))
+		// The last one had no trial, whatever the organization or who asks had.
+		held := w.stripe.Held(paid.CustomerID)
+		w.stripe.Hold(paid.CustomerID, append([]stripetest.Subscription{{ID: "sub_last", Status: "active", Seats: 1, Began: 5}}, held...)...)
+		w.stripe.Delete(paid.CustomerID)
+		if again {
+			s, err := w.Refresh(ctx, 1)
+			must(t, err)
+			w.stripe.Fail(http.StatusInternalServerError)
+			if _, err := w.newCustomer(ctx, ada, s); !errors.Is(err, entity.ErrNoAnswer) {
+				t.Errorf("without an answer: %v", err)
+			}
+			w.stripe.Fail(0)
+			order := monthly
+			order.TrialDays = 0
+			if _, err := w.Checkout(ctx, ada, order); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			w.delete(t)
+			must(t, w.endGone(ctx))
+		}
+		records, _ := w.records(t)
+		slices.SortFunc(records, func(a, b model.Record) int { return strings.Compare(a.SubscriptionID, b.SubscriptionID) })
+		if len(records) != 2 || records[0].SubscriptionID != "sub_last" || records[0].Trial || records[0].BeganAt.Unix() != 5 || records[1].SubscriptionID != paid.SubscriptionID || !records[1].Trial ||
+			records[0].CustomerID != paid.CustomerID || records[1].CustomerID != paid.CustomerID || records[1].BeganAt == nil {
+			t.Errorf("again %v: %+v", again, records)
+		}
+	}
+}
+
+// Somebody moved it to a price of their own in Stripe: the plan is the last one
+// known here.
+func TestRecordAtAnotherPrice(t *testing.T) {
+	w := selling(t)
+	paid := w.pay(t, w.buy(t, monthly))
+	held := w.stripe.Held(paid.CustomerID)
+	held[0].Foreign = true
+	w.stripe.Hold(paid.CustomerID, held...)
+	w.delete(t)
+	must(t, w.endGone(ctx))
+	if records, _ := w.records(t); len(records) != 1 || records[0].PlanName != "Pro" || records[0].PriceID != paid.PriceID || records[0].Period != model.PeriodMonth || records[0].BeganAt == nil {
+		t.Errorf("%+v", records)
+	}
+}
+
+// Two admins open a page at once, and the one that was ended by the other is
+// written down last: whoever pays on the other has the trial.
+func TestTheLastPageIsKept(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	page := func(userID int64, until time.Duration) {
+		t.Helper()
+		_, _, err := w.refresh(ctx, 1, checkout{planID: entity.PlanPro, until: now.Add(until), userID: userID})
+		must(t, err)
+	}
+	page(8, 3*time.Hour)
+	page(ada.UserID, 2*time.Hour)
+	var row model.Subscription
+	if must(t, w.db.Take(&row, 1).Error); row.CheckoutUserID != 8 || !row.PayableUntil.Equal(now.Add(3*time.Hour)) {
+		t.Errorf("kept %d until %v", row.CheckoutUserID, row.PayableUntil)
 	}
 }
 
