@@ -122,6 +122,8 @@ const error = ref('')
 // { says, unsure }: Stripe could not be asked, so what is shown may be old. While
 // it is unsure whether a change was made, none is offered.
 const stale = ref(null)
+// They came back from paying, and Stripe did not confirm it in time.
+const unconfirmed = ref(false)
 // While something of theirs is on its way to the server, or they are on theirs
 // to Stripe.
 const busy = ref(false)
@@ -131,7 +133,8 @@ const change = ref(null)
 
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
-const portal = computed(() => portalSays(billing.value))
+// While what they paid may not show here, the way to Stripe stays.
+const portal = computed(() => portalSays(billing.value) || (stale.value || unconfirmed.value ? 'Manage subscription' : ''))
 const deletes = computed(() => deletion(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const tax = computed(() => plusTax(billing.value, payment.value))
@@ -215,6 +218,7 @@ async function confirmed() {
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
   }
   confirming.value = false
+  unconfirmed.value = true
   news.value = { says: 'Stripe has not confirmed your subscription yet. If you have paid, look here again in a few minutes. You need not pay again.' }
 }
 

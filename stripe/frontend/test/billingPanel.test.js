@@ -818,6 +818,23 @@ describe('the Billing tab', () => {
       expect(text('billing-news')).toEqual([expect.stringMatching(/^Thank you\. Your subscription has begun\. You can cancel at any time under Manage subscription\.\s*Open your workspaces$/)])
     })
 
+    // They may have paid: what is stored does not say so yet.
+    it('keeps the way to Stripe while a payment may not show here', async () => {
+      at_('/settings?checkout=done')
+      server['POST /refresh'] = { ...none, hasCustomer: true }
+      vi.useFakeTimers()
+      open({ ...none, hasCustomer: true })
+      await vi.advanceTimersByTimeAsync(40000)
+      expect(text('billing-portal')).toEqual(['Manage subscription'])
+      app.unmount()
+      document.body.innerHTML = ''
+      vi.useRealTimers()
+      at_('/settings')
+      server['POST /refresh'] = says(424)
+      await open()
+      expect(text('billing-portal')).toEqual(['Manage subscription'])
+    })
+
     it('does not wait for ever, nor for somebody who left', async () => {
       at_('/settings?checkout=done')
       server['POST /refresh'] = none
