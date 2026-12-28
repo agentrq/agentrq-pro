@@ -6,12 +6,14 @@ package authn
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +36,14 @@ func (s *site) hasUsers() bool { return s.DB().Migrator().HasTable(addon.Account
 // makeUsers makes that table again, as an older release does at its start.
 func (s *site) makeUsers() {
 	s.t.Helper()
-	must(s.t, s.DB().AutoMigrate(&model.ServerAccount{}))
+	must(s.t, MakeTables(s.DB(), &model.ServerAccount{}))
+}
+
+// MakeTables makes the tables of rows that were dropped, on one connection,
+// which looks first: another may still know a dropped one, and SQLite then
+// refuses the new one's indexes.
+func MakeTables(db *gorm.DB, rows ...any) error {
+	return db.Transaction(func(tx *gorm.DB) error { return tx.AutoMigrate(rows...) })
 }
 
 // Releases before v0.28.4 kept no deletions: their users table lacks the two
@@ -240,6 +249,57 @@ func TestTheWayBackWithoutALicense(t *testing.T) {
 	})
 }
 
+// A table can be put back while the server's own work has the connection that
+// dropped it, and the next one still knows the dropped one's index.
+func TestATableIsPutBackOnAnyConnection(t *testing.T) {
+	s := serve(t, nil, nil)
+	s.AddUser(7, "Ada")
+	pool, err := s.DB().DB()
+	must(t, err)
+	pool.SetMaxIdleConns(20)
+	var mu sync.Mutex // the server's own work takes some too
+	var held []*sql.Conn
+	take := func() error {
+		c, err := pool.Conn(context.Background())
+		if err == nil {
+			mu.Lock()
+			defer mu.Unlock()
+			held = append(held, c)
+		}
+		return err
+	}
+	free := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			must(t, c.Close())
+		}
+		held = nil
+	}
+	defer func() { s.FailDB(nil); free() }()
+	for range 20 {
+		must(t, take())
+	}
+	for _, c := range held {
+		var n int
+		must(t, c.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM addon_authn_users").Scan(&n))
+	}
+	free()
+	// Each statement outside a transaction comes on another connection than the
+	// one before.
+	s.FailDB(func(_ string, tx *gorm.DB) error {
+		if _, in := tx.Statement.ConnPool.(gorm.TxCommitter); in {
+			return nil
+		}
+		return take()
+	})
+	s.putBack()
+	s.FailDB(nil)
+	if n := len(s.accounts()); n != 0 || !s.hasUsers() {
+		t.Errorf("%d accounts are in the add-on's table, the server's there: %v", n, s.hasUsers())
+	}
+}
+
 // People an older release signed up after the move stop the start.
 func TestAStartStopsOnPeopleInBothTables(t *testing.T) {
 	s := serve(t, nil, nil)
@@ -296,7 +356,7 @@ func TestTheRestoreCommand(t *testing.T) {
 				if conns, err := db.DB(); err != nil || conns.Ping() == nil {
 					t.Error("the database was left open")
 				}
-				must(t, s.DB().AutoMigrate(AddOn.Models...))
+				must(t, MakeTables(s.DB(), AddOn.Models...))
 			}
 			var rows []string
 			must(t, s.DB().Raw("SELECT CONCAT(id, ' ', email, ' ', name) FROM users ORDER BY id").Scan(&rows).Error)
