@@ -205,7 +205,7 @@ describe('an organization that goes by the name of who invites', () => {
 
   it('is not named twice in the list', async () => {
     await open('/organization-invitation?list=1', { user: BOB, mine: [own] })
-    expect(said(one('invitation-row'))).toBe('Fayas a member · until Jan 4, 2027JoinNo, thanks')
+    expect(said(one('invitation-row'))).toBe('FayAs a member · until Jan 4, 2027JoinNo, thanks')
   })
 })
 
@@ -391,7 +391,7 @@ describe('asked once after signing in', () => {
     expect(title()).toBe('You are invited')
     expect(all('invitation-row').map((r) => said(r))).toEqual([
       'AcmeFay · as a member · until Jan 4, 2027JoinNo, thanks',
-      'Globexas an admin · until Jan 4, 2027JoinNo, thanks',
+      'GlobexAs an admin · until Jan 4, 2027JoinNo, thanks',
     ])
     expect(state.calls).toEqual(['GET /organization-invitations'])
   })

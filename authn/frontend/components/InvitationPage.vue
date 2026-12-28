@@ -38,7 +38,7 @@
           <li v-for="i in mine" :key="i.id" data-test="invitation-row" class="py-3 space-y-2">
             <div class="min-w-0">
               <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="i.organizationName">{{ i.organizationName }}</p>
-              <p :class="HELP">{{ i.invitedByName && !unnamed(i) ? `${i.invitedByName} · ` : '' }}{{ roleOf(i) }} · until {{ dayOf(i.expiresAt) }}</p>
+              <p :class="HELP">{{ i.invitedByName && !unnamed(i) ? `${i.invitedByName} · ${roleOf(i)}` : capital(roleOf(i)) }} · until {{ dayOf(i.expiresAt) }}</p>
             </div>
             <div class="flex gap-2">
               <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" :aria-label="`Join ${i.organizationName}`" @click="join(i)">Join</button>
