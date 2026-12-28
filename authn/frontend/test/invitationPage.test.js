@@ -21,6 +21,7 @@ const settled = async () => {
 
 const TOKEN = 'tok-123'
 const KEY = 'agentrq:invitation'
+const WENT = 'agentrq:invitation-signin'
 const invitation = (more = {}) => ({ id: '30', organizationName: 'Acme', invitedByName: 'Fay', role: 'member', email: 'bob@example.com', expiresAt: '2027-01-04T12:00:00Z', ...more })
 const masked = invitation({ id: undefined, email: 'b•••@example.com' })
 
@@ -475,6 +476,7 @@ describe('from the menu', () => {
 describe('after the provider', () => {
   it('goes straight to the account joined, and forgets the link', async () => {
     sessionStorage.setItem(KEY, TOKEN)
+    sessionStorage.setItem(WENT, TOKEN)
     const state = await open('/organization-invitation?joined=7')
     expect(goToAccount).toHaveBeenCalledWith('7')
     expect(sessionStorage.getItem(KEY)).toBeNull()
@@ -486,6 +488,21 @@ describe('after the provider', () => {
       await open(address, { user: BOB, mine: [] })
       expect(goToAccount).not.toHaveBeenCalled()
     })
+})
+
+describe('a link that was only looked at', () => {
+  it('switches nobody, whatever the address says', async () => {
+    sessionStorage.setItem(KEY, TOKEN)
+    await open('/organization-invitation?joined=7', { user: BOB })
+    expect(goToAccount).not.toHaveBeenCalled()
+    expect(title()).toBe('Fay invites you to join Acme')
+  })
+
+  it('is one once a sign-in button was pressed for it', async () => {
+    await open()
+    await press('Continue with Google')
+    expect(sessionStorage.getItem(WENT)).toBe(TOKEN)
+  })
 })
 
 describe('a browser that keeps nothing', () => {

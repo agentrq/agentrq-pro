@@ -92,7 +92,6 @@ import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { countUnsent, forgetPerson } from '../../../agentrq/frontend/src/composables/useForgetPerson'
-import { cacheUser } from '../../../agentrq/frontend/src/composables/useLocalCache'
 import { usePushNotifications } from '../../../agentrq/frontend/src/composables/usePushNotifications'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
@@ -110,6 +109,8 @@ const KEPT = 'You keep your own account, and switch between the two in the profi
 const QUIET_BUTTON = 'text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:underline pointer-coarse:min-h-11 disabled:opacity-40'
 // Kept over the trip to the provider, and never put in an address after this.
 const KEY = 'agentrq:invitation'
+// The token this tab took to the provider.
+const WENT = 'agentrq:invitation-signin'
 const base = () => (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '')
 
 // A browser may refuse storage; the token of the link still works here.
@@ -131,7 +132,7 @@ if (fragment) {
   window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
 }
 const token = listing ? '' : fragment || stored((s) => s.getItem(KEY))
-const forget = () => stored((s) => s.removeItem(KEY))
+const forget = () => stored((s) => { s.removeItem(KEY); s.removeItem(WENT) })
 
 const view = ref('loading')
 const invitation = ref(null)
@@ -246,6 +247,7 @@ async function later() {
 // Pressing a sign-in button here is the yes.
 const signIn = (p) => answer(async () => {
   await agreeToInvitation(token)
+  stored((s) => s.setItem(WENT, token))
   window.location.assign(`${API_BASE_URL}/auth/${p.path}/login?invitation=yes`)
 }, (err) => {
   if (isGone(err)) return gone()
@@ -273,7 +275,7 @@ async function signOut() {
   const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } }).catch(() => null)
   if (res?.ok) {
     // As the app's own sign-out does: nothing of theirs stays in this browser.
-    await forgetPerson({ signedOut: true, userId: cacheUser(user.value) })
+    await forgetPerson({ signedOut: true, userId: user.value.cacheKey ?? user.value.id })
     return window.location.reload()
   }
   problem.value = 'You are still signed in. Try again.'
@@ -290,7 +292,7 @@ onMounted(async () => {
   // Switched to only for who went to the provider from a link in this tab:
   // anybody can write such an address.
   const joined = query.get('joined')
-  if (!joined || fragment || !token) return load()
+  if (!joined || fragment || !token || stored((s) => s.getItem(WENT)) !== token) return load()
   forget()
   await goToAccount(joined)
 })

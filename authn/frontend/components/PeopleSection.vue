@@ -180,7 +180,7 @@ const role = ref('member')
 const refused = ref('')
 
 function sent(to, answer, said) {
-  link.value = answer.link ? { email: to, url: answer.link } : null
+  link.value = answer.link ? { id: answer.invitation.id, email: to, url: answer.link } : null
   if (!answer.link) notifySuccess(said)
 }
 
@@ -189,6 +189,8 @@ async function invite() {
   const to = email.value.trim()
   const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), { failed: (err) => { refused.value = sentence(err.message) } })
   if (done) email.value = ''
+  // What was read since may have no form to say it in.
+  else if (!admin.value || !props.organization.invitePeople) problem.value = `Not invited: ${to}. ${refused.value}`
 }
 
 // Said at the top of the list, so it names whom it was not sent to.
@@ -197,7 +199,7 @@ const sendAgain = (i) => change(async () => sent(i.email, await sendInvitationAg
 const takeBack = (i) => change(async () => {
   await takeBackInvitation(i.id)
   // Its link is of no use now.
-  if (link.value?.email === i.email) link.value = null
+  if (link.value?.id === i.id) link.value = null
 })
 
 // What is asked before it is done: `{ kind, member }`.
@@ -205,6 +207,7 @@ const asking = ref(null)
 const modal = useTemplateRef('modal')
 const section = useTemplateRef('section')
 let opener = null
+let asks = 0
 
 // What they saw on a machine they keep: only its owner can change that.
 const KEYS = ' If they could open a terminal on your machines, change the passwords and keys stored there.'
@@ -223,8 +226,12 @@ const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](ask
 
 async function ask(kind, member, from = document.activeElement) {
   opener = from
+  const nth = ++asks
   // Read before the question is put, so its words do not change under it.
-  asking.value = { kind, member, machines: kind === 'remove' && await hasMachines() }
+  const machines = kind === 'remove' && await hasMachines()
+  // Something else was pressed meanwhile: its question is the one to put.
+  if (nth !== asks) return
+  asking.value = { kind, member, machines }
   await nextTick()
   modal.value.focus()
 }
@@ -253,6 +260,6 @@ async function pick(member, select) {
     await ask('demote', member, select)
     return
   }
-  if (!await change(() => setMemberRole(member.userId, to))) select.value = member.role
+  if (!await change(() => setMemberRole(member.userId, to))) select.value = props.organization.members.find((m) => m.userId === member.userId)?.role ?? member.role
 }
 </script>

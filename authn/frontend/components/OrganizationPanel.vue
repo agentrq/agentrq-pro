@@ -91,7 +91,7 @@ async function load() {
     read(() => fetchUser()).catch(() => null),
   ])
   user.value = who
-  if (org) await show(org)
+  if (org && who) await show(org)
   loading.value = false
 }
 onMounted(load)

@@ -547,3 +547,70 @@ describe('a refusal as a sentence', () => {
     expect(sentence('Who are you?')).toBe('Who are you?')
   })
 })
+
+describe('what happens meanwhile', () => {
+  const held = () => {
+    let go
+    const promise = new Promise((resolve) => { go = resolve })
+    return { promise, go }
+  }
+  // Holds back the server's answer to `key` until released.
+  const hold = (state, key) => {
+    const gate = held()
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => {
+      if (`${init?.method ?? 'GET'} ${url.replace('/api/v1', '')}` === key) await gate.promise
+      return served(url, init)
+    })
+    return gate
+  }
+
+  it('drops the link with its invitation, however the address was typed', async () => {
+    const state = await open({ link: 'https://example.com/organization-invitation#abc' })
+    const served = state.fetch.getMockImplementation()
+    // The server keeps an address in small letters.
+    state.fetch.mockImplementation((url, init) => served(url, init?.body ? { ...init, body: init.body.toLowerCase() } : init))
+    await invite('Ada@Example.com')
+    expect(one('invite-link')).toBeDefined()
+    await click(one('invitation-take-back'))
+    expect(one('invite-link')).toBeUndefined()
+  })
+
+  it('keeps the question asked last, though an earlier one is still being read', async () => {
+    const state = await open({ as: BOB })
+    const gate = hold(state, 'GET /machines')
+    within(rowOf('Cy'), 'member-remove').click()
+    await choose(within(rowOf('Bob'), 'member-role'), 'member')
+    expect(dialog().textContent).toContain('Stop being an admin?')
+    gate.go()
+    await settled()
+    expect(dialog().textContent).toContain('Stop being an admin?')
+  })
+
+  it('still says nobody was invited where the form went with the right to', async () => {
+    const state = await open({ as: BOB })
+    state.refuse['POST /organization/invitations'] = [403, { message: 'only an admin of the organization can do this', reason: 'notAdmin' }]
+    state.people = state.people.map((p) => (p.userId === BOB.userId ? { ...p, role: 'member' } : p))
+    await invite('new@example.com')
+    expect(one('invite-form')).toBeUndefined()
+    expect(text('organization-problem')).toEqual(['Not invited: new@example.com. Only an admin of the organization can do this.'])
+  })
+
+  it('shows the role there is now after a change that failed', async () => {
+    const state = await open()
+    state.refuse['PUT /organization/members/9'] = [500, { message: 'internal server error' }]
+    // Somebody else has made Cy an admin since the list was read.
+    state.people = state.people.map((p) => (p.userId === CY.userId ? { ...p, role: 'admin' } : p))
+    await choose(within(rowOf('Cy'), 'member-role'), 'admin')
+    expect(within(rowOf('Cy'), 'member-role').value).toBe('admin')
+  })
+
+  it('copes with a failed change to somebody gone meanwhile', async () => {
+    const state = await open()
+    state.refuse['PUT /organization/members/9'] = [404, { message: 'no such member' }]
+    state.people = state.people.filter((p) => p.userId !== CY.userId)
+    await choose(within(rowOf('Cy'), 'member-role'), 'admin')
+    expect(rowOf('Cy')).toBeUndefined()
+    expect(text('organization-problem')).toEqual(['No such member.'])
+  })
+})

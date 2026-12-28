@@ -45,6 +45,15 @@ describe('the Organization tab', () => {
   const one = (name) => page.querySelector(`[data-test="${name}"]`)
   const text = (name) => [...page.querySelectorAll(`[data-test="${name}"]`)].map((e) => (e.tagName === 'INPUT' ? e.value : e.textContent))
 
+  it('offers to try again where who reads it cannot be told', async () => {
+    const served = serve(async () => reply)
+    vi.stubGlobal('fetch', (url, init) => (url.endsWith('/auth/user') ? Promise.resolve({ ok: false, status: 500, headers: new Headers(), json: async () => ({}) }) : served(url, init)))
+    forgetUser()
+    await open()
+    expect(one('organization-retry')).not.toBeNull()
+    expect(one('organization-name')).toBeNull()
+  })
+
   it('comes after the profile', () => {
     expect(tab).toMatchObject({ id: 'organization', label: 'Organization', after: 'profile' })
   })
