@@ -197,6 +197,12 @@ func TestSeats(t *testing.T) {
 			t.Errorf("%d asked for: %+v", asked, c)
 		}
 	}
+	o := monthly
+	o.Seats = entity.SeatsMost + 1
+	var wrong entity.WrongError
+	if url, err := w.Checkout(ctx, ada, o); !errors.As(err, &wrong) || wrong.Field != "seats" || url != "" {
+		t.Errorf("too many: %q, %v", url, err)
+	}
 }
 
 // Nobody is sent to a page that charges something else than they were shown.

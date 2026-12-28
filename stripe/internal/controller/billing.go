@@ -184,6 +184,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if o.Seats < people || o.SeatAmount != p.Price(entity.ItemSeat, o.Period) || o.AgentAmount != p.Price(entity.ItemAgent, o.Period) || o.TrialDays != trial {
 		return "", entity.ErrAmount
 	}
+	if err := checkSeats(o.Seats, people); err != nil {
+		return "", err
+	}
 	account := c.Service.Account()
 	customer := s.CustomerID
 	if customer == "" || unheard || s.StripeAccount != account {

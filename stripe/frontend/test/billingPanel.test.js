@@ -12,7 +12,7 @@ import addOn from '../index.js'
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
-const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
+const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -116,7 +116,7 @@ describe('the Billing tab', () => {
 
   it('says what everybody costs together, and asks for just that', async () => {
     await open({ ...none, people: 3, trialUsed: true })
-    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for your 3 people/s)
+    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*You pay \$60\.00 today/s)
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
@@ -124,6 +124,47 @@ describe('the Billing tab', () => {
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
+  const seats = async (value) => { const f = document.getElementById('billing-start-seats'); f.value = value; f.dispatchEvent(new Event('input')); await nextTick() }
+  it('has them choose how many seats to start with, and says what that costs', async () => {
+    await open({ ...none, people: 2 })
+    expect(document.getElementById('billing-start-seats').value).toBe('2')
+    await seats('5')
+    expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
+    expect(text('billing-offer')[0]).toContain('50 with 5 seats')
+    expect(text('billing-pays')[0]).toMatch(/^7 days free\. If you start today, you pay \$100\.00 on .* To pay nothing, cancel before then under Manage subscription\.$/)
+    // While they type another nothing is wrong yet, and nothing moves.
+    await seats('')
+    expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])
+    expect(text('billing-start-help')[0]).toContain('You are 2 people now')
+    await seats('1')
+    expect(text('billing-start-help')).toEqual(['Give a whole number from 2 to 1,000.'])
+    expect(one('billing-take').disabled).toBe(true)
+    await seats('3')
+    await click('billing-take')
+    expect(calls('POST /checkout')[0][1].seats).toBe(3)
+  })
+  it('counts who joined meanwhile, and keeps a number that is still enough', async () => {
+    await open({ ...none, people: 2 })
+    server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile.')
+    server['GET '] = { ...none, people: 4 }
+    await click('billing-take')
+    expect([document.getElementById('billing-start-seats').value, text('billing-total')[0]]).toEqual(['4', '$80 a month for 4 seats'])
+    await seats('6')
+    server['GET '] = { ...none, people: 5 }
+    await click('billing-take')
+    expect([document.getElementById('billing-start-seats').value, text('billing-total')[0]]).toEqual(['6', '$120 a month for 6 seats'])
+  })
+  it('names the first payment during the trial, with the way out beside it', async () => {
+    await open({ ...active, status: 'trial' })
+    expect(text('billing-first')[0]).toMatch(/You then pay \$25\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.\s*Manage subscription$/)
+    expect(all('billing-portal')).toHaveLength(1)
+    await click('billing-portal')
+    expect(went).toBe('https://stripe.example/portal')
+    app.unmount()
+    document.body.innerHTML = ''
+    await open({ ...active, status: 'trial', endsAt: at })
+    expect([one('billing-first'), all('billing-portal').length]).toEqual([undefined, 1])
+  })
   it('asks once for two clicks', async () => {
     await open()
     one('billing-take').click()
@@ -140,12 +181,12 @@ describe('the Billing tab', () => {
 
   it('says what a year saves at each plan where it is not the same', async () => {
     await open({ ...none, offers: [pro, { ...studio, seatYear: 72000 }] })
-    expect([...document.querySelectorAll('label')].map((l) => l.textContent.trim())).toEqual(['Monthly', 'Yearly'])
+    expect([...document.querySelectorAll('label')].map((l) => l.textContent.trim())).toEqual(['Monthly', 'Yearly', 'Seats'])
   })
 
   it('says that a change in a trial costs nothing yet', async () => {
     await open({ ...active, status: 'trial' })
-    expect(document.getElementById('billing-extra-help').textContent).toContain('nothing is paid before the trial is over')
+    expect(page.textContent).toContain('A change counts at once, and nothing is paid before the trial is over')
   })
 
   it('shows a plan that is only sold by the year or the month, with no switch', async () => {
@@ -183,7 +224,7 @@ describe('the Billing tab', () => {
 
   it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
-    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'People1 person for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
+    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 used1 seat for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
     expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
     expect(text('billing-portal')).toEqual(['Manage subscription'])
     expect(page.textContent).not.toMatch(/\bcard\b/i)
@@ -203,7 +244,7 @@ describe('the Billing tab', () => {
     app.unmount()
     server['GET /payment'] = { amount: 0, taxed: true }
     await open(active)
-    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'People1 person for $20 a month + tax'])
+    expect(text('billing-line').slice(0, 2)).toEqual(['Next payment$0.00 + tax on January 27, 2027', 'Seats1 of 1 used1 seat for $20 a month + tax'])
   })
 
   it('does not write an amount beside a plan it is not of', async () => {
@@ -241,10 +282,10 @@ describe('the Billing tab', () => {
     expect(text('billing-notice')[0]).toContain('waits for its payment')
   })
 
-  it('says once that tax may come on top, before anybody has bought', async () => {
+  it('says at each plan that tax may come on top, before anybody has bought', async () => {
     await open({ ...none, addsTax: true, offers: [pro, studio] })
-    expect(page.textContent.match(/tax/g)).toHaveLength(1)
-    expect(page.textContent).toContain('All prices + tax where it applies.')
+    expect(text('billing-pays')).toEqual([expect.stringContaining('$20.00 + tax where it applies'), expect.stringContaining('$60.00 + tax where it applies')])
+    expect(page.textContent.match(/tax/g)).toHaveLength(2)
     app.unmount()
     await open(none)
     expect(page.textContent).not.toContain('tax')
@@ -282,6 +323,35 @@ describe('the Billing tab', () => {
       expect(document.getElementById('billing-extra').value).toBe('7')
     })
 
+    it('is to more seats, or to fewer, but never to fewer than people', async () => {
+      await open({ ...active, seats: 5, people: 3 })
+      expect(text('billing-line')[1]).toBe('Seats3 of 5 used5 seats for $100 a month + tax')
+      const field = document.getElementById('billing-seats')
+      const ask = async (value) => { field.value = value; field.dispatchEvent(new Event('input')); await nextTick(); field.form.dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
+      await ask('2')
+      expect(text('billing-seats-error')).toEqual(['Give a whole number from 3 to 1,000.'])
+      await ask('5')
+      expect([one('billing-seats-error'), calls('POST /quote').length]).toEqual([undefined, 0])
+      server['POST /quote'] = { ...quote, seats: 6 }
+      await ask('6')
+      expect(calls('POST /quote')[0][1]).toEqual({ planId: 2, period: 'month', extraAgents: 5, seats: 6 })
+      expect(document.body.textContent).toContain('Change to 6 seats?')
+      expect(text('billing-change')[0]).toContain('6 seats come with 60 active agents.')
+      server['GET '] = { ...active, seats: 6, people: 3 }
+      await click('billing-change-confirm')
+      expect(field.value).toBe('6')
+    })
+    it('is only to other seats where the plan sells no agents', async () => {
+      await open({ ...active, plan: { ...pro, agentsIncluded: 0, agentMonth: 0, agentYear: 0 }, agentAmount: 0, extraAgents: 0 })
+      expect(document.getElementById('billing-extra')).toBe(null)
+      expect(document.getElementById('billing-amounts').textContent).toBe('Seats')
+      expect(document.getElementById('billing-seats-help').textContent).toBe('Each is $20 a month + tax. Each person needs one.')
+    })
+    it('keeps all seats with another plan or period', async () => {
+      await open({ ...active, seats: 5, people: 3 })
+      expect(text('billing-total')[0]).toContain('for 5 seats')
+      expect([one('billing-pays'), document.getElementById('billing-start-seats')]).toEqual([undefined, null])
+    })
     it('refuses what is no number of agents, before anybody is asked', async () => {
       await open(active)
       for (const wrong of ['', '-1', '1.5', 'ten', '491']) {
@@ -637,7 +707,7 @@ describe('the Billing tab', () => {
       expect(text('billing-news')[0]).toContain('confirming your subscription')
       expect(one('billing-offer')).toBeUndefined()
       await vi.advanceTimersByTimeAsync(5000)
-      expect(text('billing-news')).toEqual([expect.stringMatching(/^Your trial has begun. You can cancel until January 27, 2027 at \d+:\d\d.* without paying\.\s*Open your workspaces$/)])
+      expect(text('billing-news')).toEqual([expect.stringMatching(/^Your trial has begun\.\s*Open your workspaces$/)])
       expect(one('billing-begin').getAttribute('to')).toBe('/')
       expect(calls('POST /refresh')).toHaveLength(3)
       expect(window.location.search).toBe('?tab=addon-stripe-billing')

@@ -40,8 +40,8 @@ func TestBilling(t *testing.T) {
 	pro := entity.Plan{ID: 2, Name: "Pro", Description: "For work.", TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000, State: entity.PlanOnSale}
 	const offer = `{"id":2,"name":"Pro","description":"For work.","trialDays":7,"agentsIncluded":10,"agentsMost":500,"seatMonth":2000,"seatYear":20000,"agentMonth":100,"agentYear":1000,"limits":{"data":"365","machines":"unlimited"}}`
 	for want, b := range map[string]entity.Billing{
-		`{"status":"undecided","accountId":"00000000000","plan":null,"seats":0,"extraAgents":0,"people":0,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"changing":false,"closed":false,"unknownPrice":false,"seatAmount":0,"agentAmount":0,"addsTax":false,"offers":[]}`: {ActiveAgents: -1},
-		`{"status":"trial","accountId":"00000000000","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
+		`{"status":"undecided","accountId":"00000000000","plan":null,"seats":0,"extraAgents":0,"people":0,"seatsMost":1000,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"changing":false,"closed":false,"unknownPrice":false,"seatAmount":0,"agentAmount":0,"addsTax":false,"offers":[]}`: {ActiveAgents: -1},
+		`{"status":"trial","accountId":"00000000000","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"seatsMost":1000,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,` +
 			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"closed":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"addsTax":true,"next":{"from":"2026-12-27T00:00:00Z","priceId":"price_2","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offer + `],"activeAgents":6}`: {
 			Subscription: entity.Subscription{
 				Status: entity.StatusTrial, CustomerID: "cus_1", Seats: 2, ExtraAgents: 3, TrialUsed: true, UnknownPrice: true,

@@ -41,6 +41,14 @@ func TestPaysAgain(t *testing.T) {
 	}
 }
 
+func TestSeatsToFill(t *testing.T) {
+	for next, want := range map[int64]int64{0: 5, 3: 3, 9: 5} {
+		if got := (Subscription{Seats: 5, Next: Next{Seats: next}}).SeatsToFill(); got != want {
+			t.Errorf("5 seats and then %d: %d can be filled, want %d", next, got, want)
+		}
+	}
+}
+
 func TestNotAdminError(t *testing.T) {
 	const open, closed = string(ErrNotAdmin), "Nothing runs until this organization has a plan, which only an admin can choose."
 	for want, e := range map[string]NotAdminError{

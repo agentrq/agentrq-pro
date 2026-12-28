@@ -155,6 +155,15 @@
   cancelled**: its invoice has a page of its own, which still takes money.
 - **Without Managed Payments only cards are taken** (`CreateCheckout`): a change
   is paid at once or not made, which a bank debit cannot do.
+- **Fewer seats than people is refused, never raised to fit**: whoever asked for 3
+  would pay for 5 without a word. Only a change that names no seats takes
+  everybody there is.
+- **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
+  amount for later payments: a credit or a discount makes our own sum wrong, and
+  the first payment smaller than the next.
+- **`limit.Plan` has `Seats` beside `People`**: the agents count by what is paid
+  for, and who may still join by the smaller number while seats are being given
+  back. One number for both takes agents away early, or lets in one too many.
 - **The portal cannot change people, agents or the plan**: Stripe knows none of
   their rules. A change of what it allows needs a new `portalVersion`.
 - **"Not clear" is not "away"** (`service.ErrAway`). One customer that Stripe

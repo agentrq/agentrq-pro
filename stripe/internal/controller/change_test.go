@@ -176,6 +176,56 @@ func TestLessLater(t *testing.T) {
 	}
 }
 
+// Seats are bought before anybody sits on them, and given back later. Each has
+// its agents, and nobody is left without one.
+func TestSeatsBoughtAndGivenBack(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	seats := func(n int64) entity.Change {
+		return entity.Change{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: n}
+	}
+	q, b := w.make(t, seats(5))
+	if !q.AtOnce || q.Seats != 5 || q.Due != plain(4*2000) || q.Recurring != plain(5*2000) || b.Seats != 5 || b.People != 1 {
+		t.Errorf("5 seats: %+v, %+v", q, b)
+	}
+	// Another change leaves them as they are.
+	if q, b := w.make(t, pro(2)); q.Seats != 5 || b.Seats != 5 || b.ExtraAgents != 2 {
+		t.Errorf("with agents: %+v, %+v", q, b)
+	}
+	less := seats(3)
+	less.ExtraAgents = 2
+	if q, b := w.make(t, less); q.AtOnce || q.Due != plain(0) || b.Seats != 5 || b.Next.Seats != 3 || b.Next.ExtraAgents != 2 || b.SeatsToFill() != 3 {
+		t.Errorf("3 seats: %+v, %+v", q, b)
+	}
+	must(t, w.takesBack(ada))
+
+	for id := range int64(3) {
+		w.member(t, 1, 50+id, 2)
+	}
+	for n, says := range map[int64]string{3: "has 4 people by now", -1: "has 4 people by now", entity.SeatsMost + 1: "At most 1000 seats"} {
+		var wrong entity.WrongError
+		if _, err := w.Quote(ctx, ada, seats(n)); !errors.As(err, &wrong) || wrong.Field != "seats" || !strings.Contains(wrong.Text, says) {
+			t.Errorf("%d seats: %v", n, err)
+		}
+	}
+	// One was asked for while there were fewer people.
+	q, err := w.Quote(ctx, ada, seats(4))
+	must(t, err)
+	w.member(t, 1, 60, 2)
+	var wrong entity.WrongError
+	if _, err := w.Change(ctx, ada, seats(4), q); !errors.As(err, &wrong) || w.held().Seats != 5 || w.held().Schedule != "" {
+		t.Errorf("somebody joined: %v, %+v", err, w.held())
+	}
+
+	// In a trial they count at once, both ways.
+	w = subscribed(t, entity.PeriodMonth)
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "trialing" })
+	for _, n := range []int64{4, 2} {
+		if q, b := w.make(t, seats(n)); !q.AtOnce || q.Due != plain(0) || q.Recurring != plain(n*2000) || b.Seats != n || b.Status != entity.StatusTrial {
+			t.Errorf("%d in a trial: %+v, %+v", n, q, b)
+		}
+	}
+}
+
 // Nothing is paid in a trial: every change counts at once, and the trial stays.
 func TestChangeInATrial(t *testing.T) {
 	w := subscribed(t, entity.PeriodYear)
