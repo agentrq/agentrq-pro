@@ -7,12 +7,14 @@
  * objects: `keptAtDeletion`, as the server's account settings reads it, and
  * `newOrganizationNote`, what somebody should know before creating one.
  */
-import { ref } from 'vue'
-import { onAddOns } from '../../agentrq/frontend/src/addOnRegistry'
+import { computed } from 'vue'
+import { addOnsOn } from '../../agentrq/frontend/src/addOnRegistry'
 
-/** What the add-ons that are on say under `key`, as one paragraph; '' until read. */
-export function useAddOnSentences(key) {
-  const said = ref('')
-  onAddOns().then((on) => { said.value = on.flatMap((a) => a[key] ?? []).join(' ') })
-  return said
+/**
+ * What the add-ons on for `user` say under `key`, as one paragraph. From the
+ * page's own read of them: one of its own would stay empty after a failure the
+ * page recovers from.
+ */
+export function useAddOnSentences(key, user) {
+  return computed(() => addOnsOn(user.value).flatMap((a) => a[key] ?? []).join(' '))
 }

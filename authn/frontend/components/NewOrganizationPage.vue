@@ -58,7 +58,7 @@ const toSignIn = () => window.location.assign(`${base()}/login`)
 
 const view = ref('loading')
 const user = ref(null)
-const note = useAddOnSentences('newOrganizationNote')
+const note = useAddOnSentences('newOrganizationNote', user)
 const busy = ref(false)
 const problem = ref('')
 const { read, waiting } = useServerWait()
@@ -94,7 +94,10 @@ async function create() {
   problem.value = ''
   try {
     // Another tab may have signed somebody else in, and this would be theirs.
-    const now = await ask().catch(() => {
+    const now = await ask().catch((err) => {
+      // Removed from the organization their session is on, which the switch
+      // below mends.
+      if (err.status === 403) throw err
       throw new Error('The server did not answer. Try again.')
     })
     if (now?.id !== user.value.id) return window.location.reload()
@@ -102,6 +105,7 @@ async function create() {
     // Theirs is where they work now; still busy until the page goes.
     return await goToAccount('')
   } catch (err) {
+    if (err.status === 403) return goToAccount('')
     problem.value = sentence(err.message)
   }
   busy.value = false

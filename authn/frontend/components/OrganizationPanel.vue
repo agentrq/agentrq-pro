@@ -85,7 +85,7 @@ const unread = ref(false)
 // unread, no row says so and nothing is offered.
 const user = ref(null)
 const loading = ref(true)
-const kept = useAddOnSentences('keptAtDeletion')
+const kept = useAddOnSentences('keptAtDeletion', user)
 
 const plan = computed(() => {
   const { plan: name, licenseType } = organization.value

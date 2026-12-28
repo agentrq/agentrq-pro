@@ -50,6 +50,7 @@
 
         <div class="space-y-2">
           <p :class="TEXT">You can make an organization of your own, and invite others to it.</p>
+          <p v-if="note" data-test="new-organization-note" :class="TEXT">{{ note }}</p>
           <button type="button" :disabled="busy" :class="invitations.length || unread ? SECONDARY_BUTTON : PRIMARY_BUTTON" @click="create">Create an organization</button>
           <p :class="HELP">If you were removed from one, what you made there stays with it, and its admins can invite you again.</p>
         </div>
@@ -101,7 +102,8 @@ const toSignIn = () => window.location.assign(`${base()}/login`)
 
 const view = ref('loading')
 const user = ref(null)
-const kept = useAddOnSentences('keptAtDeletion')
+const kept = useAddOnSentences('keptAtDeletion', user)
+const note = useAddOnSentences('newOrganizationNote', user)
 const invitations = ref([])
 // Whether there may be invitations that could not be read.
 const unread = ref(false)

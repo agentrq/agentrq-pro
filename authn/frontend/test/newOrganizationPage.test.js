@@ -167,4 +167,21 @@ describe('creating an organization', () => {
     expect(said()).toContain('The server is not available right now')
     expect(said()).not.toContain('could not be loaded')
   })
+
+  it('still says what an add-on adds when the first read of who is signed in failed', async () => {
+    state.broken = { '/auth/user': 500 }
+    await open()
+    state.broken = {}
+    await press('Try again')
+    expect(page.querySelector('[data-test="new-organization-note"]')?.textContent).toBe('It costs a plan.')
+  })
+
+  it('goes to their own account when removed from the organization they were on, at the press too', async () => {
+    await open()
+    state.broken = { '/auth/user': 403 }
+    await press('Create organization')
+    expect(goToAccount).toHaveBeenCalledWith('')
+    expect(page.querySelector('[role="alert"]')).toBeNull()
+    expect(state.made).toBe(0)
+  })
 })

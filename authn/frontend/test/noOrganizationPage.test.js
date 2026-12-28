@@ -375,6 +375,17 @@ describe('their data', () => {
     expect([dialog(), state.calls.some((c) => c.startsWith('DELETE'))]).toEqual([null, false])
   })
 
+  it('says beside the button that creates one what the add-ons that are on add', async () => {
+    const bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }])
+    await open({ user: { ...PAT, addons: ['paid'] } })
+    expect(said(one('new-organization-note'))).toBe('It costs a plan.')
+    close()
+    await open()
+    expect(one('new-organization-note')).toBeNull()
+    setRegisteredAddOns(bundle)
+  })
+
   it('says what the add-ons that are on keep, and nothing where none does', async () => {
     const bundle = bundledAddOns()
     setRegisteredAddOns([{ name: 'paid', keptAtDeletion: 'Receipts are kept.' }])
