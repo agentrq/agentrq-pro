@@ -97,7 +97,8 @@
         <p :class="HELP">
           Check each delivery's <code class="font-mono">webhook-signature</code> with it.
           <template v-if="rotatedUntil"> The previous secret also signs every delivery until <span data-test="webhook-previous-expires" class="font-semibold text-gray-700 dark:text-zinc-200">{{ when(rotatedUntil) }}</span>.</template>
-          <template v-if="readOnly"> Reveal it on the parent workspace's settings.</template>
+          <template v-if="elsewhere"> Only somebody working in their own account can reveal it.</template>
+          <template v-else-if="readOnly"> Reveal it on the parent workspace's settings.</template>
         </p>
       </section>
 
@@ -136,6 +137,8 @@ const props = defineProps({
   workspaceId: { type: String, required: true },
   webhookId: { type: String, required: true },
   readOnly: Boolean,
+  // Read only because the person works in another account than their own.
+  elsewhere: Boolean,
   // The secret the create answered, shown at once with a notice to copy it.
   freshSecret: { type: String, default: '' },
 })

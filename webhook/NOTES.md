@@ -13,6 +13,10 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **`data` is the host's `Snapshot`**: the resource as the REST API returns
   it, read after the event, never with a secret, a task's whole
   conversation, or a Pano doc's markdown.
+- **Only somebody working in their own account changes a webhook** (the
+  person is the account): an endpoint or a signing secret would stay theirs
+  after they stop working in another's. Others read, and the list says
+  `readOnly`. The supervisor's tool cannot tell who asked it.
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or

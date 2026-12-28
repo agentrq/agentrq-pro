@@ -9,10 +9,15 @@
      edit one. Every change applies at once; there is no Save for the page. -->
 <template>
   <div data-test="webhooks" class="min-w-0">
+    <p v-if="elsewhere" data-test="webhooks-elsewhere-note" class="mb-4 text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">
+      You are working in someone else’s account, so you can see its webhooks but not change them.
+    </p>
+
     <WebhookForm v-if="creating || editing" :key="editing?.id || 'new'" :workspace-id="workspaceId" :webhook="editing" :event-types="eventTypes"
                  @saved="saved" @cancel="closeForm" />
 
-    <WebhookDetail v-else-if="selectedId" :workspace-id="workspaceId" :webhook-id="selectedId" :read-only="readOnly"
+    <!-- Only once the list has said who is asking, or it would offer changes to somebody who may make none. -->
+    <WebhookDetail v-else-if="selectedId && !loading" :workspace-id="workspaceId" :webhook-id="selectedId" :read-only="locked" :elsewhere="elsewhere"
                    :fresh-secret="fresh.id === selectedId ? fresh.secret : ''"
                    @back="select('')" @edit="editing = $event" @changed="replace" @deleted="removed" />
 
@@ -27,7 +32,7 @@
             Send this workspace's events to your own endpoints as they happen, signed so they can tell the events came from AgentRQ.
           </p>
         </div>
-        <button v-if="!readOnly && webhooks.length" type="button" data-test="webhook-add" :disabled="webhooks.length >= MAX_WEBHOOKS" :class="PRIMARY_BUTTON"
+        <button v-if="!locked && webhooks.length" type="button" data-test="webhook-add" :disabled="webhooks.length >= MAX_WEBHOOKS" :class="PRIMARY_BUTTON"
                 :title="webhooks.length >= MAX_WEBHOOKS ? `A workspace has up to ${MAX_WEBHOOKS} webhooks` : undefined" @click="startCreate">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
           Add webhook
@@ -35,7 +40,7 @@
       </div>
 
       <!-- A fork is sent nothing of its own: its events go to its parent's. -->
-      <p v-if="readOnly" data-test="webhooks-fork-note" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">
+      <p v-if="readOnly && !elsewhere" data-test="webhooks-fork-note" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">
         These are {{ parentName }}'s webhooks, and this fork's events are sent to them too.
         Change them in <router-link :to="`/workspaces/${parentId}/settings?tab=${SETTINGS_TAB}`" class="font-bold underline text-gray-900 dark:text-white">{{ parentName }}'s settings</router-link>.
       </p>
@@ -52,7 +57,7 @@
           A webhook sends an HTTP POST to your URL each time something happens here: a task is created or completed, a message
           arrives, a Pano doc changes. Use it to post to chat, start a build or keep another system in step.
         </p>
-        <button v-if="!readOnly" type="button" data-test="webhook-add-first" :class="[PRIMARY_BUTTON, 'mt-5']" @click="startCreate">
+        <button v-if="!locked" type="button" data-test="webhook-add-first" :class="[PRIMARY_BUTTON, 'mt-5']" @click="startCreate">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
           Add webhook
         </button>
@@ -123,6 +128,9 @@ const { notifyError } = useToasts()
 const webhooks = ref([])
 const eventTypes = ref([])
 const loading = ref(true)
+// Somebody working in another account than their own only reads its webhooks.
+const elsewhere = ref(false)
+const locked = computed(() => props.readOnly || elsewhere.value)
 const creating = ref(false)
 const editing = ref(null)
 // The secret a create answered, for its page to show once.
@@ -143,6 +151,7 @@ async function load() {
   try {
     const [list, types] = await Promise.all([listWebhooks(props.workspaceId), fetchWebhookEventTypes()])
     webhooks.value = list.webhooks
+    elsewhere.value = !!list.readOnly
     eventTypes.value = types.eventTypes
   } catch (err) {
     notifyError(err.message)

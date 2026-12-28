@@ -47,6 +47,9 @@ type WebhookResponse struct {
 // ListWebhooksResponse is a workspace's webhooks.
 type ListWebhooksResponse struct {
 	Webhooks []Webhook `json:"webhooks"`
+	// ReadOnly is true for somebody working in another account than their
+	// own, who may change none of them.
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // WebhookEventType is an event a webhook may be sent.

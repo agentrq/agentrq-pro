@@ -203,3 +203,55 @@ describe('the Webhooks tab', () => {
     expect(q(el, 'webhooks-empty')).not.toBeNull()
   })
 })
+
+describe('the Webhooks tab of somebody working in another account', () => {
+  const NOTE = 'You are working in someone else’s account, so you can see its webhooks but not change them.'
+  const CHANGES = ['webhook-add', 'webhook-add-first', 'webhook-enabled', 'webhook-test', 'webhook-edit', 'webhook-delete', 'webhook-rotate', 'webhook-reveal']
+  const offered = (el) => CHANGES.filter((t) => q(el, t))
+
+  it('lists them, says why and offers no change', async () => {
+    api.listWebhooks.mockResolvedValue({ webhooks: [hook()], readOnly: true })
+    const { el } = await mount()
+    expect(text(q(el, 'webhooks-elsewhere-note'))).toBe(NOTE)
+    expect(qa(el, 'webhook-row')).toHaveLength(1)
+    expect(offered(el)).toEqual([])
+  })
+
+  it('offers no first webhook', async () => {
+    api.listWebhooks.mockResolvedValue({ webhooks: [], readOnly: true })
+    const { el } = await mount()
+    expect(q(el, 'webhooks-empty')).toBeTruthy()
+    expect(q(el, 'webhooks-elsewhere-note')).toBeTruthy()
+    expect(offered(el)).toEqual([])
+  })
+
+  it("shows one webhook's page with no change, from a link too", async () => {
+    let answer
+    api.listWebhooks.mockReturnValue(new Promise((r) => { answer = r }))
+    api.getWebhook.mockResolvedValue({ webhook: hook() })
+    const { el } = await mount({}, '/workspaces/ws1/settings?tab=addon-webhook-webhooks&webhook=h1')
+    // Nothing is offered before the list has said who is asking.
+    expect(offered(el)).toEqual([])
+    answer({ webhooks: [hook()], readOnly: true })
+    await flush()
+    expect(q(el, 'webhook-detail')).toBeTruthy()
+    expect(offered(el)).toEqual([])
+    expect(text(q(el, 'webhook-secret'))).toContain('Only somebody working in their own account can reveal it.')
+    expect(text(q(el, 'webhook-secret'))).not.toContain('parent')
+    expect(q(el, 'webhooks-elsewhere-note')).toBeTruthy()
+  })
+
+  it("says it of a fork too, not that the parent's settings change them", async () => {
+    api.listWebhooks.mockResolvedValue({ webhooks: [hook()], readOnly: true })
+    const { el } = await mount({ readOnly: true, parentId: 'p1', parentName: 'api' })
+    expect(q(el, 'webhooks-elsewhere-note')).toBeTruthy()
+    expect(q(el, 'webhooks-fork-note')).toBeFalsy()
+  })
+
+  it("says nothing of it on one's own account", async () => {
+    api.listWebhooks.mockResolvedValue({ webhooks: [hook()] })
+    const { el } = await mount()
+    expect(q(el, 'webhooks-elsewhere-note')).toBeFalsy()
+    expect(q(el, 'webhook-add')).toBeTruthy()
+  })
+})
