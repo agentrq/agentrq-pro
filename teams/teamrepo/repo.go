@@ -101,8 +101,9 @@ func (r *Repo) change(ctx context.Context, fn func(tx *gorm.DB) error) error {
 const changeTries = 3
 
 // changeAgain is change, run again when it ended in a deadlock: an account
-// being emptied holds its tasks, then the team it is alone in, which the
-// change holds the other way round. Every run starts from what is committed.
+// being emptied holds its tasks, then its workspaces and the team it is alone
+// in, which the change holds the other way round. Every run starts from what
+// is committed.
 func (r *Repo) changeAgain(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	for try := 1; ; try++ {
 		err := r.change(ctx, fn)

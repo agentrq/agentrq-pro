@@ -801,20 +801,21 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			s.OwnSelfLearningNote = old.OwnSelfLearningNote
 		}
 		hides := !isNew && old.UserID == s.UserID && !old.HideTasks && s.HideTasks
-		if hides {
-			// Its tasks held back now, the team can no longer follow its work.
-			// Before the share's row, as the workspace's delete goes.
-			if err := r.deps.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		// An archive holds the workspace, then its tasks, which are held here
-		// now: so the workspace only where rows are added for it, or a text of
-		// the team's is started (oneTeamText).
+		// The workspace comes before its tasks, as in its delete and archive. An
+		// account being emptied holds them the other way round, so it is held
+		// only where rows are added for it, or a text of the team's is started
+		// (oneTeamText).
 		optsIn := s.ManualTeamSkills && !old.ManualTeamSkills
 		startsText := !s.OwnMission && old.OwnMission || !s.OwnSelfLearningNote && old.OwnSelfLearningNote
 		if !hides || optsIn || startsText {
 			if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
+				return err
+			}
+		}
+		if hides {
+			// Its tasks held back now, the team can no longer follow its work.
+			// Before the share's row, which whatever deletes it takes last.
+			if err := r.deps.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
 				return err
 			}
 		}
@@ -980,7 +981,7 @@ func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, us
 		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
 			return err
 		}
-		// Before the share's row, as the workspace's delete goes.
+		// Before the share's row, which whatever deletes it takes last.
 		if err := r.deps.WorkspaceUnshared(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {
 			return err
 		}

@@ -65,13 +65,17 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 	shareOf := func(id int64) teammodel.WorkspaceShare {
 		return teammodel.WorkspaceShare{ID: id, TeamID: id, WorkspaceID: id, UserID: id, TeamWorkspaceID: id, CreatedAt: now, UpdatedAt: now}
 	}
+	hide := func(id int64) error {
+		share := shareOf(id)
+		share.HideTasks = true
+		_, _, err := store.SetWorkspaceShare(ctx, share, teammodel.TeamWorkspace{ID: ids(), Name: "work", NameKey: "work", Version: 1}, ids, 1, act())
+		return err
+	}
+	// Starting the team's mission holds the workspace too.
+	const startsMission = "holding its tasks back and starting the team's mission"
 	unshares := map[string]func(id int64) error{
-		"holding its tasks back": func(id int64) error {
-			share := shareOf(id)
-			share.HideTasks = true
-			_, _, err := store.SetWorkspaceShare(ctx, share, teammodel.TeamWorkspace{ID: ids(), Name: "work", NameKey: "work", Version: 1}, ids, 1, act())
-			return err
-		},
+		"holding its tasks back": hide,
+		startsMission:            hide,
 		"unsharing": func(id int64) error {
 			_, err := store.DeleteWorkspaceShare(ctx, id, id, id, 1, act(), func(*gorm.DB, time.Time) error { return nil })
 			return err
@@ -113,19 +117,20 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 	for what, unshare := range unshares {
 		for how, leave := range leaves {
 			for _, alone := range []bool{false, true} {
-				for _, unsharesFirst := range []bool{false, true} {
+				// Where the first stops for the second: it holds the tasks, or
+				// is about to write the share.
+				for _, stops := range []string{"it goes first", "the tasks held", "the share next"} {
 					name := what + ", " + how
 					if alone {
 						name += ", alone in the team"
 					}
-					if unsharesFirst {
-						name += ", the share first"
-					}
+					name += ", " + stops
 					t.Run(name, func(t *testing.T) {
 						id := ids()
 						s.AddUser(id, fmt.Sprint("Alice", id))
 						s.AddWorkspace(id, id, "work")
 						share := shareOf(id)
+						share.OwnMission = what == startsMission
 						rows := []any{
 							&teammodel.Team{ID: id, Name: "core", Version: 1}, &teammodel.TeamMember{ID: id, TeamID: id, UserID: id},
 							&teammodel.TeamWorkspace{ID: id, TeamID: id, Name: "work", NameKey: "work", Version: 1}, &share,
@@ -146,14 +151,16 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 						}
 						unshare, leave := func() error { return unshare(id) }, func() error { return leave(id) }
 						var unshared, left error
-						if unsharesFirst {
-							op := "update"
+						switch op := "update"; stops {
+						case "it goes first":
+							left, unshared = both("delete", "addon_projects_issue_tasks", leave, unshare)
+						case "the tasks held":
+							unshared, left = both("delete", "addon_projects_issue_tasks", unshare, leave)
+						case "the share next":
 							if what == "unsharing" {
 								op = "delete"
 							}
 							unshared, left = both(op, "addon_teams_workspace_shares", unshare, leave)
-						} else {
-							left, unshared = both("delete", "addon_projects_issue_tasks", leave, unshare)
 						}
 						// Nothing is left to unshare once the workspace is gone.
 						if errors.Is(unshared, addon.ErrNotFound) && how != "archived" {
