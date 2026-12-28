@@ -1,0 +1,475 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+//go:build agentrq_qa
+
+package peopleproof
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	founderTag  = "zqfounder"
+	outsiderTag = "zqoutsider"
+)
+
+// listed are the server's routes as the table names them, without what every
+// route has twice.
+func (s *site) listed() []string {
+	var out []string
+	for _, r := range s.routes {
+		if r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			out = append(out, r.Method+" "+r.Path)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// slot is one place of a request that names an object.
+var (
+	slot      = regexp.MustCompile(`\{(\w+)\}`)
+	versioned = regexp.MustCompile(`\$\w+`)
+)
+
+// variants are the route's cases: itself, and those under also.
+func (r route) variants() []route { return append([]route{r}, r.also...) }
+
+// kinds are the kinds of the objects the route's request names: those of its
+// path, then those of its query and its body.
+func (r route) kinds() []string {
+	var out []string
+	for _, kind := range strings.Fields(r.ids) {
+		if !strings.HasPrefix(kind, "=") {
+			out = append(out, kind)
+		}
+	}
+	for _, m := range slot.FindAllStringSubmatch(r.query+" "+r.body, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// request is the route's, its i-th place filled with ids[i].
+// versions are those a request names, $team and the like, of of.
+func (r route) request(key string, ids []string, of things) (request, error) {
+	method, pattern, _ := strings.Cut(key, " ")
+	next := 0
+	take := func() string {
+		next++
+		return ids[next-1]
+	}
+	parts, names := strings.Split(pattern, "/"), strings.Fields(r.ids)
+	for i, part := range parts {
+		if !strings.HasPrefix(part, ":") && part != "*" {
+			continue
+		}
+		if len(names) == 0 {
+			return request{}, fmt.Errorf("%s: its path has more parameters than the case names", key)
+		}
+		if name, literal := strings.CutPrefix(names[0], "="); literal {
+			parts[i] = name
+		} else {
+			parts[i] = take()
+		}
+		names = names[1:]
+	}
+	if len(names) != 0 {
+		return request{}, fmt.Errorf("%s: the case names more parameters than its path has", key)
+	}
+	fill := func(text string) string {
+		text = slot.ReplaceAllStringFunc(text, func(string) string { return take() })
+		return versioned.ReplaceAllStringFunc(text, func(v string) string { return cmp.Or(of[v], "1") })
+	}
+	out := request{method: method, path: strings.Join(parts, "/"), header: map[string]string{}}
+	if r.query != "" {
+		out.path += "?" + fill(r.query)
+	}
+	out.body = fill(r.body)
+	if strings.HasSuffix(pattern, "/hooks") || strings.HasSuffix(pattern, "/hooks/:id") {
+		out.contentType = "application/wasm"
+	}
+	return out, nil
+}
+
+// drawn are the ids of a request's places: of[i] is whose the i-th is.
+func drawn(kinds []string, of []things) []string {
+	out := make([]string, len(kinds))
+	for i, kind := range kinds {
+		out[i] = of[i][kind]
+	}
+	return out
+}
+
+var (
+	times   = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
+	newID   = regexp.MustCompile(`"id":"[0-9A-Za-z]{11}"`)
+	states  = regexp.MustCompile(`state=[0-9A-Za-z._-]+`)
+	seconds = regexp.MustCompile(`\b1[6-9]\d{8}(\.\d+)?\b`)
+)
+
+// timeless is an answer without the moment it was made, written or counted.
+func timeless(text string) string {
+	return seconds.ReplaceAllString(times.ReplaceAllString(text, "‹time›"), "‹seconds›")
+}
+
+// shape is an answer as it is compared: its status, the headers that say
+// something, and its body byte for byte, but for the ids that were sent.
+func shape(a answer, sent []string) string {
+	var head []string
+	for name, values := range a.header {
+		switch name {
+		case "Date", "Content-Length", "X-Request-Id", "X-Trace-Id":
+		default:
+			if !strings.HasPrefix(name, "X-Ratelimit") {
+				head = append(head, name+": "+strings.Join(values, ", "))
+			}
+		}
+	}
+	slices.Sort(head)
+	text := fmt.Sprintf("%d\n%s\n%s", a.status, strings.Join(head, "\n"), a.body)
+	// What a request has just made differs by its own id and time alone.
+	if a.status/100 == 2 {
+		text = newID.ReplaceAllString(timeless(text), `"id":"‹new›"`)
+	}
+	// The longest first: an id may hold a shorter one.
+	order := make([]int, len(sent))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return len(sent[b]) - len(sent[a]) })
+	for _, i := range order {
+		if len(sent[i]) > 3 {
+			text = strings.ReplaceAll(text, sent[i], fmt.Sprintf("‹%d›", i))
+		}
+	}
+	return text
+}
+
+func clip(s string) string {
+	s = strings.ReplaceAll(s, "\n", " | ")
+	if len(s) > 600 {
+		s = s[:600] + "…"
+	}
+	return s
+}
+
+// secrets are what an answer to somebody outside must not hold: the tag of the
+// founder's things, and each of their ids.
+func secrets(of things, tag string) []string {
+	out := []string{tag}
+	for _, id := range of {
+		if len(id) >= 8 {
+			out = append(out, strings.ToLower(id))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// held is which of secrets text holds, apart from what was sent.
+func held(text string, sent, secrets []string) []string {
+	for _, v := range sent {
+		if len(v) > 3 {
+			text = strings.ReplaceAll(text, v, "")
+		}
+	}
+	text = strings.ToLower(text)
+	var out []string
+	for _, v := range secrets {
+		if strings.Contains(text, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// rows are every row of the database that says anything of the founder's
+// things, each as text.
+func (s *site) rows(of things, tag string) map[string]int {
+	s.t.Helper()
+	tables, err := s.DB().Migrator().GetTables()
+	must(s.t, err)
+	marks := []string{tag}
+	for _, id := range of {
+		if len(id) >= 8 && !strings.ContainsAny(id, "-_") {
+			marks = append(marks, strings.ToLower(id), fmt.Sprint(num(id)))
+		}
+	}
+	out := map[string]int{}
+	for _, table := range tables {
+		var all []map[string]any
+		must(s.t, s.DB().Table(table).Find(&all).Error)
+		for _, row := range all {
+			for k, v := range row {
+				if b, ok := v.([]byte); ok {
+					row[k] = string(b)
+				}
+			}
+			text := fmt.Sprint(table, " ", row)
+			low := strings.ToLower(text)
+			if slices.ContainsFunc(marks, func(m string) bool { return strings.Contains(low, m) }) {
+				out[text]++
+			}
+		}
+	}
+	return out
+}
+
+// settled is rows, once what the server does on its own has ended: it counts
+// and delivers after it has answered.
+func (s *site) settled(of things, tag string) map[string]int {
+	s.t.Helper()
+	before := s.rows(of, tag)
+	for range 40 {
+		time.Sleep(500 * time.Millisecond)
+		now := s.rows(of, tag)
+		if maps.Equal(before, now) {
+			break
+		}
+		before = now
+	}
+	return before
+}
+
+// theirOwn is a row that says something of the founder's things and is not
+// theirs to lose: a document of the outsider's own, in whose text they typed
+// an id; and the note of which organization a founder's object is in, made the
+// first time anybody asks about it.
+func theirOwn(row string, outsider, organization int64) bool {
+	return strings.HasPrefix(row, "pano_docs ") && strings.Contains(row, fmt.Sprintf("user_id:%d", outsider)) ||
+		strings.HasPrefix(row, "addon_authz_relations ") && strings.Contains(row, fmt.Sprintf("organization_id:%d]", organization))
+}
+
+// lists are the answers to p's requests that name nothing, by route.
+func (s *site) lists(p *person) map[string]string {
+	s.t.Helper()
+	out := map[string]string{}
+	for _, key := range s.listed() {
+		r, ok := routes[key]
+		if !ok || r.of != ofAccount || !strings.HasPrefix(key, "GET ") || len(r.kinds()) != 0 {
+			continue
+		}
+		rq, err := r.request(key, nil, nil)
+		must(s.t, err)
+		out[key] = timeless(states.ReplaceAllString(shape(s.send(p, rq), nil), "state=‹state›"))
+	}
+	return out
+}
+
+// last puts what ends a person or their session after everything else.
+func last(key string) int {
+	switch key {
+	case "POST /api/v1/auth/logout":
+		return 1
+	case "DELETE /api/v1/account":
+		return 2
+	}
+	return 0
+}
+
+func inOrder(keys []string) []string {
+	out := slices.Clone(keys)
+	slices.SortStableFunc(out, func(a, b string) int { return last(a) - last(b) })
+	return out
+}
+
+// A new route without a case fails.
+func TestEveryRouteHasACase(t *testing.T) {
+	s := serve(t, false)
+	listed := s.listed()
+	for _, key := range listed {
+		r, ok := routes[key]
+		if !ok {
+			t.Errorf("%s has no case: say in routes_test.go what it is about", key)
+			continue
+		}
+		if _, err := r.request(key, make([]string, len(r.kinds())), nil); err != nil {
+			t.Error(err)
+		}
+	}
+	for key := range routes {
+		if !slices.Contains(listed, key) {
+			t.Errorf("%s has a case and is no route", key)
+		}
+	}
+}
+
+// The operator's routes are closed to everyone of an organization.
+func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
+	s := serve(t, false)
+	people := map[string]*person{"the founder": s.signIn(founderTag + "@example.com"), "the outsider": s.signIn(outsiderTag + "@example.org")}
+	for _, key := range s.listed() {
+		r, ok := routes[key]
+		if !ok || r.of != ofOperator {
+			continue
+		}
+		rq, err := r.request(key, nil, nil)
+		must(t, err)
+		for who, p := range people {
+			if got := s.send(p, rq); got.status != http.StatusUnauthorized && got.status != http.StatusForbidden {
+				t.Errorf("%s: %s is answered %d %s", key, who, got.status, clip(got.body))
+			}
+		}
+	}
+}
+
+// The outsider asks for each thing of the founder's, in every place a request
+// names one, and is answered byte for byte as about one that does not exist.
+func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
+	s := serve(t, false)
+	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
+	own := s.make(outsider, outsiderTag)
+	// What the outsider is told of their own, before anybody else has
+	// anything: a count that another's things are in would change.
+	alone := s.lists(outsider)
+	theirs := s.make(founder, founderTag)
+	if t.Failed() {
+		t.Log("not every thing could be made: the walk goes on over those that were")
+	}
+	none := missing(theirs)
+	hidden := secrets(theirs, founderTag)
+	var organization []int64
+	must(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
+	before := s.settled(theirs, founderTag)
+
+	for key, was := range s.lists(outsider) {
+		if now := alone[key]; now != was {
+			t.Errorf("COUNTED %s is another once the founder has their things:\n  before: %s\n  after:  %s", key, clip(now), clip(was))
+		}
+	}
+
+	listed := inOrder(s.listed())
+	asked := 0
+	for _, key := range listed {
+		r, ok := routes[key]
+		if !ok || r.of == ofOperator || strings.HasSuffix(key, "/routes") {
+			continue
+		}
+		for _, r := range r.variants() {
+			kinds := r.kinds()
+			if len(kinds) == 0 {
+				rq, err := r.request(key, nil, own)
+				must(t, err)
+				got := s.send(outsider, rq)
+				asked++
+				if h := held(shape(got, nil), nil, hidden); h != nil {
+					t.Errorf("LEAK %s: the outsider is told %v: %s", key, h, clip(got.body))
+				}
+				if got.status >= http.StatusInternalServerError {
+					t.Logf("%s: %d %s", key, got.status, clip(got.body))
+				}
+				continue
+			}
+			for mask := 1; mask < 1<<len(kinds); mask++ {
+				real, fake := make([]things, len(kinds)), make([]things, len(kinds))
+				for i := range kinds {
+					real[i], fake[i] = own, own
+					if mask&(1<<i) != 0 {
+						real[i], fake[i] = theirs, none
+					}
+				}
+				there, gone := drawn(kinds, real), drawn(kinds, fake)
+				rq, err := r.request(key, there, real[0])
+				must(t, err)
+				nothing, err := r.request(key, gone, real[0])
+				must(t, err)
+				got := s.send(outsider, rq)
+				want := s.send(outsider, nothing)
+				asked++
+				if a, b := shape(got, there), shape(want, gone); a != b {
+					t.Errorf("DIFFERS %s, the founder's in places %b of %v:\n  theirs:  %s\n  missing: %s", key, mask, kinds, clip(a), clip(b))
+				}
+				if h := held(shape(got, nil), there, hidden); h != nil {
+					t.Errorf("LEAK %s places %b of %v: the outsider is told %v: %s", key, mask, kinds, h, clip(got.body))
+				}
+			}
+		}
+	}
+	after := s.settled(theirs, founderTag)
+	for row, n := range after {
+		if before[row] != n && !theirOwn(row, outsider.id, organization[0]) {
+			t.Errorf("CHANGED by the outsider, now there: %s", clip(row))
+		}
+	}
+	for row, n := range before {
+		if after[row] == 0 && n > 0 {
+			t.Errorf("CHANGED by the outsider, now gone: %s", clip(row))
+		}
+	}
+	t.Logf("%d requests of the outsider over %d routes; %d rows of the founder's", asked, len(listed), len(before))
+}
+
+// The founder's same requests find their things, which shows that each place
+// of each case is one the server looks at.
+func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
+	s := serve(t, false)
+	founder := s.signIn(founderTag + "@example.com")
+	shared := s.make(founder, founderTag)
+	hidden := secrets(shared, founderTag)
+	for _, key := range inOrder(s.listed()) {
+		r, ok := routes[key]
+		if !ok || r.of == ofOperator || strings.HasSuffix(key, "/routes") {
+			continue
+		}
+		for _, r := range r.variants() {
+			kinds, read := r.kinds(), strings.HasPrefix(key, "GET ")
+			if len(kinds) == 0 {
+				if r.of != ofAccount || !read || r.same != "" {
+					continue
+				}
+				rq, err := r.request(key, nil, shared)
+				must(t, err)
+				if got := s.send(founder, rq); held(shape(got, nil), nil, hidden) == nil {
+					t.Logf("UNSEEN %s: the founder's answer holds nothing of theirs either: %d %s", key, got.status, clip(got.body))
+				}
+				continue
+			}
+			if r.same != "" {
+				continue
+			}
+			of := shared
+			if !read {
+				of = s.make(founder, founderTag)
+			}
+			none := missing(of)
+			mine := make([]things, len(kinds))
+			for i := range mine {
+				mine[i] = of
+			}
+			var fakes []answer
+			var sent [][]string
+			// Each missing one first: what is refused changes nothing.
+			for i := range kinds {
+				but := slices.Clone(mine)
+				but[i] = none
+				ids := drawn(kinds, but)
+				rq, err := r.request(key, ids, of)
+				must(t, err)
+				fakes, sent = append(fakes, s.send(founder, rq)), append(sent, ids)
+			}
+			ids := drawn(kinds, mine)
+			rq, err := r.request(key, ids, of)
+			must(t, err)
+			got := s.send(founder, rq)
+			for i, kind := range kinds {
+				if slices.Contains(strings.Fields(r.blind), kind) {
+					continue
+				}
+				if shape(got, ids) == shape(fakes[i], sent[i]) {
+					t.Errorf("BLIND %s: the founder's %s (place %d) answers as a missing one: %s", key, kind, i, clip(shape(got, ids)))
+				}
+			}
+		}
+	}
+}
