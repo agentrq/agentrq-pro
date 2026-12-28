@@ -153,7 +153,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		addon.AfterCommit(tx, c.ReadClosed)
 		return organizationMade(tx, id)
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
+	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),

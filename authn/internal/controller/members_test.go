@@ -251,9 +251,24 @@ type town struct {
 	params  MembersParams
 	counted []string
 	license addon.Seats
+	broke   []int64
 	// mailed are the emails sent, unless mail is what sending fails with.
 	mailed []string
 	mail   error
+}
+
+// organizationsOf is what knows w's organizations. Those in broke are
+// closed.
+func (w *town) organizationsOf() Organizations {
+	next := int64(2000)
+	return NewOrganizations(OrganizationsParams{
+		Repository: w.memory, People: w, NextID: func() int64 { next++; return next },
+		Count: func(_ context.Context, c addon.Count) {
+			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
+		},
+		HasPlans: func() bool { return true }, Inviting: true,
+		Closed: func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
+	})
 }
 
 func newTown() *town {
@@ -271,7 +286,7 @@ func newTown() *town {
 			w.mailed = append(w.mailed, to+"\n"+subject+"\n"+body)
 			return w.mail
 		},
-		Organizations: NewOrganizations(OrganizationsParams{Repository: w.memory, People: w, HasPlans: func() bool { return false }}),
+		Organizations: w.organizationsOf(),
 		People:        w,
 		NextID:        func() int64 { next++; return next },
 		Count: func(_ context.Context, c addon.Count) {
@@ -294,7 +309,7 @@ func newTown() *town {
 
 func (w *town) People(_ context.Context, ids []int64) (map[int64]entity.Account, error) {
 	out := map[int64]entity.Account{}
-	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di"} {
+	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di", eve: "E", addon.RootAccountID: "Root"} {
 		if slices.Contains(ids, id) {
 			out[id] = entity.Account{ID: id, Name: name, Email: name + "@Example.com"}
 		}
@@ -657,6 +672,15 @@ func TestBeforeDelete(t *testing.T) {
 	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
 	}
+}
+
+func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined, err error) {
+	for _, id := range slices.Sorted(maps.Keys(m.members)) {
+		if row := m.members[id]; row.UserID == userID {
+			out = append(out, model.Joined{AccountID: row.OrganizationID - 1000, Role: row.Role})
+		}
+	}
+	return out, m.call("ListJoined")
 }
 
 // The organization is that of the account worked on, with what its page needs:

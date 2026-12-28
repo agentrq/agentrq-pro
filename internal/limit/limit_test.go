@@ -116,6 +116,9 @@ func TestPlans(t *testing.T) {
 	if all, err := AllPlans(t.Context()); err != nil || all != nil {
 		t.Errorf("without plans: %v, %v", all, err)
 	}
+	if ids, err := ClosedAccounts(t.Context()); err != nil || ids != nil {
+		t.Errorf("without plans, closed: %v, %v", ids, err)
+	}
 	if v, err := ValuesOf(t.Context(), 2); err != nil || v != nil {
 		t.Errorf("without limits: %v, %v", v, err)
 	}
@@ -133,6 +136,13 @@ func TestPlans(t *testing.T) {
 		},
 		All: func(context.Context) ([]NamedPlan, error) { return []NamedPlan{{ID: 2, Name: "Pro"}}, nil },
 	})
+	if ids, err := ClosedAccounts(t.Context()); err != nil || ids != nil {
+		t.Errorf("plans that close none: %v, %v", ids, err)
+	}
+	plans.Load().Closed = func(context.Context) ([]int64, error) { return []int64{7}, down }
+	if ids, err := ClosedAccounts(t.Context()); err != down || !slices.Equal(ids, []int64{7}) {
+		t.Errorf("closed: %v, %v", ids, err)
+	}
 	HaveValues(func(_ context.Context, plan int16) (map[string]int64, error) {
 		return map[string]int64{"data": int64(plan)}, nil
 	})

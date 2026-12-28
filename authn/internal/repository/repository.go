@@ -57,13 +57,23 @@ type (
 		// CountAccounts is how many of the server's accounts have the id.
 		CountAccounts(ctx context.Context, id int64) (int64, error)
 		// ListAccountsWithoutPersonal are the accounts with no Personal
-		// organization, by id.
+		// organization that are no guests, by id.
 		ListAccountsWithoutPersonal(ctx context.Context) ([]int64, error)
 		CountPersonal(ctx context.Context) (model.Counts, error)
 		// HasAccount is whether the add-on's table of accounts has the one with
 		// the id, and HasAccounts whether it has any.
 		HasAccount(ctx context.Context, id int64) (bool, error)
 		HasAccounts(ctx context.Context) (bool, error)
+
+		// GetGuest is the guest userID, or ErrNotFound. SaveGuest stores one,
+		// but for one who is decided, and SaveDecided has them decided.
+		// DeleteGuest has them be none, and DeleteUndecided does if they are
+		// undecided, which it answers.
+		GetGuest(ctx context.Context, userID int64) (model.Guest, error)
+		SaveGuest(ctx context.Context, g model.Guest) error
+		SaveDecided(ctx context.Context, userID int64) error
+		DeleteGuest(ctx context.Context, userID int64) error
+		DeleteUndecided(ctx context.Context, userID int64) (bool, error)
 
 		// CreateMember stores m, and reports whether it did: not when there is
 		// a membership in its place already.
@@ -264,7 +274,7 @@ func (r *repository) CountAccounts(ctx context.Context, id int64) (n int64, err 
 func (r *repository) ListAccountsWithoutPersonal(ctx context.Context) (ids []int64, err error) {
 	db := r.conn(ctx)
 	err = db.Table("(?) AS a", r.Accounts(db)).Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id").
-		Where("m.id IS NULL").Order("a.id").Pluck("a.id", &ids).Error
+		Joins("LEFT JOIN addon_authn_guests AS g ON g.id = a.id").Where("m.id IS NULL AND g.id IS NULL").Order("a.id").Pluck("a.id", &ids).Error
 	return ids, err
 }
 
@@ -274,8 +284,40 @@ func (r *repository) CountPersonal(ctx context.Context) (c model.Counts, err err
 	err = db.Table("(?) AS a", r.Accounts(db)).
 		Joins("LEFT JOIN addon_authn_members AS m ON m.id = a.id AND m.user_id = a.id AND m.role = ?", model.RoleAdmin).
 		Joins("LEFT JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
+		Joins("LEFT JOIN addon_authn_guests AS g ON g.id = a.id").Where("m.id IS NOT NULL OR g.id IS NULL").
 		Select("COUNT(*) AS accounts, COUNT(m.id) AS members, COUNT(DISTINCT o.id) AS organizations").Scan(&c).Error
 	return c, err
+}
+
+func (r *repository) GetGuest(ctx context.Context, userID int64) (model.Guest, error) {
+	var found []model.Guest
+	if err := r.conn(ctx).Where("id = ?", userID).Find(&found).Error; err != nil {
+		return model.Guest{}, err
+	}
+	if len(found) == 0 {
+		return model.Guest{}, ErrNotFound
+	}
+	return found[0], nil
+}
+
+func (r *repository) SaveGuest(ctx context.Context, g model.Guest) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"invitation_id"}),
+		Where: clause.Where{Exprs: []clause.Expression{clause.Neq{Column: clause.Column{Table: "addon_authn_guests", Name: "invitation_id"}, Value: 0}}},
+	}).Create(&g).Error
+}
+
+func (r *repository) SaveDecided(ctx context.Context, userID int64) error {
+	return r.conn(ctx).Model(&model.Guest{}).Where("id = ?", userID).UpdateColumn("invitation_id", 0).Error
+}
+
+func (r *repository) DeleteUndecided(ctx context.Context, userID int64) (bool, error) {
+	res := r.conn(ctx).Where("id = ? AND invitation_id <> 0", userID).Delete(&model.Guest{})
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) DeleteGuest(ctx context.Context, userID int64) error {
+	return r.conn(ctx).Where("id = ?", userID).Delete(&model.Guest{}).Error
 }
 
 func (r *repository) HasAccount(ctx context.Context, id int64) (bool, error) {

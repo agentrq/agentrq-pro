@@ -60,7 +60,8 @@ type (
 	// Params are what New makes a Controller from.
 	Params struct {
 		Accounts Accounts
-		// Organizations gives a new account its Personal organization.
+		// Organizations gives a new account its Personal organization, unless
+		// they are invited to another.
 		Organizations Organizations
 		// Members has a person join where they say yes to it.
 		Members Members
@@ -134,21 +135,25 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	if err != nil {
 		return entity.SignedIn{}, err
 	}
-	// A sign-in goes on without it: the person's first request makes it, and is
-	// refused while it cannot be made.
-	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
-		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
-	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
 	a.Email, a.Name = who.Email, who.Name
 	in := entity.SignedIn{Account: a}
-	// Without either of these too: the invitation stays, and its page asks.
-	if len(rq.Invitation) > 0 {
-		in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
-	} else {
-		in.Asks, err = c.members.Asks(ctx, who.Email)
+	// Without either of the next two the sign-in is refused: somebody new would
+	// have an organization of their own beside the one they come for, or none.
+	invitation, err := c.members.Asks(ctx, who.Email, rq.Invitation)
+	if err != nil {
+		return entity.SignedIn{}, err
 	}
+	if err := c.orgs.Welcome(ctx, a.ID, invitation); err != nil {
+		return entity.SignedIn{}, err
+	}
+	if len(rq.Invitation) == 0 {
+		in.Asks = invitation != 0
+		return in, nil
+	}
+	// It goes on without this one: the invitation stays, and its page asks.
+	in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
 	if err != nil && !errors.Is(err, ErrGone) {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")
 	}
