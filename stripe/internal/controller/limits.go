@@ -52,20 +52,22 @@ func seatsUnknown(s entity.Subscription, now time.Time) bool {
 // one that is unpaid in another account of Stripe's too, which is left open as
 // there would be no way back (stuck): nobody pays for one more there, so nobody
 // new joins, until an admin of the server has seen to it.
-func closes(ctx context.Context, r repository.Repository, account int64, s entity.Subscription) (bool, error) {
+func closes(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, s entity.Subscription) (bool, error) {
 	if account == addon.RootAccountID || !stops(s) {
 		return false, nil // the server never closes root's
 	}
 	rows, err := r.ListPlans(ctx)
-	return slices.Contains(closing(plansOf(rows)), s.Status), err
+	return slices.Contains(closing(sellingWith(terms, rows)), s.Status), err
 }
 
 // PlanOf is the plan that the limits of account's organization are of, as r
 // sees it at the time now. One that no admin has decided on has none, and the system defaults
 // count. One that has no plan any more, or whose subscription is of no plan
 // here, keeps its data whatever its age: what becomes of it is decided
-// elsewhere, or not known. So does one that may have another plan by now.
-func PlanOf(ctx context.Context, r repository.Repository, account int64, now time.Time) (limit.Plan, error) {
+// elsewhere, or not known. So does one that may have another plan by now. terms
+// are those that who subscribes accepts: nobody is closed while they lack
+// something, as nobody can subscribe.
+func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, now time.Time) (limit.Plan, error) {
 	organization, err := r.PersonalOrganization(ctx, account)
 	if err != nil || organization == 0 {
 		return limit.Plan{}, err
@@ -79,7 +81,7 @@ func PlanOf(ctx context.Context, r repository.Repository, account int64, now tim
 	}
 	s := mapper.SubscriptionToEntity(row)
 	if s.Status != entity.StatusFree && !runs(s.Status) {
-		closed, err := closes(ctx, r, account, s)
+		closed, err := closes(ctx, r, terms, account, s)
 		if err != nil {
 			return limit.Plan{}, err
 		}

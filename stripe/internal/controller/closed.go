@@ -55,8 +55,10 @@ func (c *controller) stuck(s entity.Subscription) bool {
 }
 
 // selling is whether an organization can get one of plans by itself.
-func (c *controller) selling(plans []model.Plan) bool {
-	return c.Terms.Lacks() == "" && slices.ContainsFunc(plansOf(plans), sells)
+func (c *controller) selling(plans []model.Plan) bool { return sellingWith(c.Terms, plans) }
+
+func sellingWith(terms entity.Terms, plans []model.Plan) bool {
+	return terms.Lacks() == "" && slices.ContainsFunc(plansOf(plans), sells)
 }
 
 // sells is whether p is for an organization to get by itself.
