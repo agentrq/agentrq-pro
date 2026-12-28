@@ -49,6 +49,8 @@ func must(t testing.TB, errs ...error) {
 type broken struct {
 	repository.Repository
 	fails string
+	// failed is how often it did.
+	failed *atomic.Int32
 	// spares is how many calls of it go well before.
 	spares *int
 	// overtaken is how many readings another one was saved before.
@@ -77,7 +79,18 @@ func (b *broken) fail(call string) error {
 		*b.spares--
 		return nil
 	}
+	b.failed.Add(1)
 	return down
+}
+
+// twice waits until it failed twice more.
+func (b *broken) twice(t *testing.T) {
+	t.Helper()
+	for want, until := b.failed.Load()+2, time.Now().Add(20*time.Second); b.failed.Load() < want; time.Sleep(time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("it is not tried again")
+		}
+	}
 }
 
 func (b *broken) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error) {
@@ -96,6 +109,41 @@ func (b *broken) CreateConsent(ctx context.Context, c model.Consent) error {
 		return err
 	}
 	return b.Repository.CreateConsent(ctx, c)
+}
+
+func (b *broken) ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error) {
+	if err := b.fail("ListNoticesDue"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListNoticesDue(ctx, d)
+}
+
+func (b *broken) DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error {
+	if err := b.fail("DeleteNoticesOf"); err != nil {
+		return err
+	}
+	return b.Repository.DeleteNoticesOf(ctx, organizationID, kind)
+}
+
+func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
+	if err := b.fail("AccountOf"); err != nil {
+		return 0, err
+	}
+	return b.Repository.AccountOf(ctx, organizationID)
+}
+
+func (b *broken) ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error) {
+	if err := b.fail("ClaimNotice"); err != nil {
+		return false, err
+	}
+	return b.Repository.ClaimNotice(ctx, n, now)
+}
+
+func (b *broken) SaveNoticeSent(ctx context.Context, n model.Notice) error {
+	if err := b.fail("SaveNoticeSent"); err != nil {
+		return err
+	}
+	return b.Repository.SaveNoticeSent(ctx, n)
 }
 
 func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
@@ -398,11 +446,11 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
-	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}, at: now}
+	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{failed: new(atomic.Int32), Repository: repository.New(func(context.Context) *gorm.DB { return db })}, at: now}
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{

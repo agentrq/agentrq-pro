@@ -12,7 +12,7 @@ import (
 
 // No column names an account, so nothing here moves when root's id does.
 func TestEveryAccountColumnMoves(t *testing.T) {
-	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}, &Record{}, &Trial{}, &Consent{}}, accountidtest.Columns{
+	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}, &Record{}, &Trial{}, &Consent{}, &Notice{}}, accountidtest.Columns{
 		Accounts: []string{"addon_stripe_subscriptions.checkout_user_id", "addon_stripe_trials.user_id", "addon_stripe_consents.user_id"},
 		Unique:   []string{"addon_stripe_trials.user_id"},
 		Others: map[string]string{
@@ -52,6 +52,8 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_consents.seats":                   "a number of people",
 			"addon_stripe_consents.seat_amount":             "a price",
 			"addon_stripe_consents.agent_amount":            "a price",
+			"addon_stripe_notices.organization_id":          "an organization",
+			"addon_stripe_notices.claimed_until":            "a time",
 			"addon_stripe_plans.id":                         "a plan",
 			"addon_stripe_plans.agents_included":            "a number of agents",
 			"addon_stripe_plans.name":                       "the plan's",
