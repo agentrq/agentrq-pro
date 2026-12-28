@@ -116,8 +116,11 @@ const emit = defineEmits(['shown'])
 // Shallow, so that it is the very answer that show compares with.
 const billing = shallowRef(null)
 const loading = ref(true)
-// Those waiting for this person's answer: none where they cannot be read.
+// Those waiting for this person's answer.
 const invitations = ref([])
+// How long the page is held for them. A box that comes later moves the plans
+// down, and a page that never comes is worse.
+const PATIENCE = 2000
 const failed = ref(null)
 // What Stripe says of the next payment, null until then.
 const payment = shallowRef(null)
@@ -242,14 +245,20 @@ const from = ref(false)
 async function start() {
   loading.value = true
   failed.value = null
+  // Read beside Billing, and tried again while the server is away. Where they
+  // cannot be read, what was there stays.
+  const invited = read(fetchMyInvitations).then((found) => { invitations.value = found }, () => {})
+  let answer
   try {
-    show(await read(fetchBilling))
+    answer = await read(fetchBilling)
   } catch (e) {
     failed.value = e
   }
-  // Once the server has answered, and before the page is drawn: a box that came
-  // later would push the plans down under the pointer.
-  invitations.value = await fetchMyInvitations().catch(() => [])
+  await Promise.race([invited, new Promise((resolve) => { setTimeout(resolve, PATIENCE) })])
+  if (left) return
+  // Shown only now, with the box above it: what hangs off the answer would else
+  // be drawn under the loading line, and jump.
+  if (answer) show(answer)
   loading.value = false
   if (!billing.value) return
   const elsewhere = account && account !== billing.value.accountId

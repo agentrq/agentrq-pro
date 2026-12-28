@@ -102,6 +102,36 @@ describe('the Billing tab', () => {
     await settled()
     expect([!!one('waiting-invitations'), !!one('billing-take')]).toEqual([true, true])
   })
+  const waiting = [{ id: 'i1', organizationName: 'Engine Works', invitedByName: 'Ada', role: 'member', expiresAt: at }]
+  it('does not hold the page for an invitation that is long in coming', async () => {
+    let tell
+    fetchMyInvitations.mockReturnValue(new Promise((resolve) => { tell = resolve }))
+    vi.useFakeTimers()
+    open()
+    await vi.advanceTimersByTimeAsync(1900)
+    expect(one('billing-take')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(200)
+    expect([!!one('billing-take'), one('waiting-invitations')]).toEqual([true, undefined])
+    tell(waiting)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(one('waiting-invitations')).toBeDefined()
+  })
+  it('asks for invitations again while the server is away', async () => {
+    fetchMyInvitations.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(waiting)
+    vi.useFakeTimers()
+    open()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([fetchMyInvitations.mock.calls.length, !!one('waiting-invitations'), !!one('billing-take')]).toEqual([2, true, true])
+  })
+  it('does nothing more for who left while the invitations were read', async () => {
+    fetchMyInvitations.mockReturnValue(new Promise(() => {}))
+    vi.useFakeTimers()
+    open({ ...none, hasCustomer: true })
+    await vi.advanceTimersByTimeAsync(100)
+    app.unmount()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(asked.map(([k]) => k)).toEqual(['GET '])
+  })
   it('says nothing of invitations where there are none to read', async () => {
     await open()
     expect(one('waiting-invitations')).toBeUndefined()
@@ -879,6 +909,17 @@ describe('the Billing tab', () => {
       expect([path, meta]).toEqual(['/billing', { resume: true }])
       expect([...one('billing-leave').querySelectorAll('router-link')].map((a) => a.getAttribute('to'))).toEqual(['/settings?tab=profile', '/settings?tab=danger'])
       expect(closedAccount.value).not.toBeNull()
+    })
+
+    // They would move when the page above them is drawn.
+    it('draws them with the page, not under its loading line', async () => {
+      let tell
+      fetchMyInvitations.mockReturnValue(new Promise((resolve) => { tell = resolve }))
+      await openPage(shut)
+      expect(one('billing-leave')).toBeUndefined()
+      tell([])
+      await settled()
+      expect(one('billing-leave')).toBeDefined()
     })
 
     it('says nothing of that to who can work', async () => {
