@@ -369,6 +369,35 @@ func (s *site) agent(token string) int {
 	return w.Code
 }
 
+// Of the machines connected when somebody is removed, those named wait to be
+// confirmed, and the others renew themselves.
+func TestARemovalAsksAboutTheMachinesNamed(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, member, asked, renewed = 7, 8, 501, 502
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.join(3, member, founder, 2)
+			for _, id := range []int64{asked, renewed} {
+				must(t, s.DB().Table("machines").Create(map[string]any{
+					"id": id, "user_id": founder, "instance_id": "i", "last_seen_at": time.Now().UTC(),
+					"connected_from": "192.0.2.1", "token_number": 0, "renew_number": 0,
+				}).Error)
+			}
+			s.want(founder, founder, http.MethodDelete, membersPath(member), `{"askMachineIds":["`+b62(asked)+`"]}`, http.StatusNoContent, "")
+			for id, want := range map[int64]int64{asked: 0, renewed: 1} {
+				var number int64
+				must(t, s.DB().Table("machines").Where("id = ?", id).Pluck("renew_number", &number).Error)
+				if number != want {
+					t.Errorf("machine %d is to renew for %d, want %d", id, number, want)
+				}
+			}
+		})
+	})
+}
+
 // A member who deletes their account leaves the founder's, whose agents' tokens
 // end with that; a founder whom nobody left keeps theirs.
 func TestDeletingAnAccountEndsTheTokensOfTheOthersAgents(t *testing.T) {
