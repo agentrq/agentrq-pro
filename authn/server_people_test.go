@@ -591,7 +591,7 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 	}
 	var kept []string
 	must(t, s.DB().Raw("SELECT email FROM addon_authn_invitations WHERE NOT unreserved").Scan(&kept).Error)
-	if !slices.Equal(kept, []string{"bob@example.com"}) {
+	if len(kept) != 0 { // Bob needs none, and one kept would tell by the time the next takes
 		t.Errorf("a place is kept for %q", kept)
 	}
 	for i := range 4 {
