@@ -407,7 +407,7 @@ func TestSendingAgainKeepsAPlace(t *testing.T) {
 	}{
 		"still full":           {2, addon.Seats{Max: 4, Taken: 4}, true, true},
 		"room by now":          {2, addon.Seats{Max: 5, Taken: 4}, true, false},
-		"an account by now":    {1, addon.Seats{Max: 4, Taken: 4}, true, false},
+		"an account by now":    {1, addon.Seats{Max: 4, Taken: 4}, true, true}, // and needs none
 		"kept, and full since": {2, addon.Seats{Max: 4, Taken: 4}, false, false},
 	} {
 		w := offered()
@@ -423,7 +423,7 @@ func TestSendingAgainKeepsAPlace(t *testing.T) {
 	i := w.invitations[2]
 	i.Unreserved = true
 	w.invitations[2] = i
-	w.failing(t, func() error { _, err := w.SendAgain(ctx, on(ada), 2); return err }, "GetPersonalID", "ListInvitations", "UserByEmail", "Seats")
+	w.failing(t, func() error { _, err := w.SendAgain(ctx, on(ada), 2); return err }, "GetPersonalID", "ListInvitations", "Seats")
 	// The list is read once more in the transaction.
 	w.fail, w.skip["ListInvitations"] = map[string]error{"ListInvitations": errDown}, 1
 	if _, err := w.SendAgain(ctx, on(ada), 2); !errors.Is(err, errDown) || !w.invitations[2].Unreserved {
@@ -524,6 +524,11 @@ func TestWelcome(t *testing.T) {
 func TestAGuestsOrganization(t *testing.T) {
 	w := eves(0)
 	o := w.params.Organizations
+	for id, want := range map[int64]bool{eve: true, ada: false} {
+		if none, err := o.HasNone(ctx, id); none != want || err != nil {
+			t.Errorf("%d has none: %v, %v", id, none, err)
+		}
+	}
 	if id, err := o.IDOf(ctx, eve); id != 0 || err != ErrNoOrganization {
 		t.Errorf("%d, %v", id, err)
 	}
@@ -537,6 +542,7 @@ func TestAGuestsOrganization(t *testing.T) {
 		t.Errorf("%v, %v", places, err)
 	}
 	w.failing(t, func() error { _, err := o.IDOf(ctx, eve); return err }, "GetGuest")
+	w.failing(t, func() error { _, err := o.HasNone(ctx, eve); return err }, "IsGuest")
 	w.failing(t, func() error { _, err := o.Create(ctx, eve); return err }, "CreateOrganization")
 	for range 2 {
 		org, err := o.Create(ctx, eve)

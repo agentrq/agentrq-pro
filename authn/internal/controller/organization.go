@@ -71,6 +71,10 @@ type (
 		// Settle gives a guest who did not answer yet their own: they answered,
 		// and joined nobody.
 		Settle(ctx context.Context, personID int64) error
+		// HasNone is whether a person has none of their own on purpose, and so
+		// cannot work on their own account. IDOf is asked before it, which
+		// makes one that is due.
+		HasNone(ctx context.Context, personID int64) (bool, error)
 		// Create gives a person their own when they have none, and answers it.
 		Create(ctx context.Context, personID int64) (entity.Organization, error)
 		// StartsIn is the account a person starts on as they sign in: their
@@ -217,6 +221,10 @@ func (o *organizations) Settle(ctx context.Context, personID int64) error {
 		return nil // they said yes meanwhile
 	}
 	return err
+}
+
+func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
+	return o.Repository.IsGuest(ctx, personID)
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {

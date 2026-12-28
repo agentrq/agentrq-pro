@@ -251,6 +251,12 @@ func TestCountEmail(t *testing.T) {
 		if kept != 1 {
 			t.Errorf("%d addresses are kept", kept)
 		}
+		s.must(s.DeleteEmails(ctx, "a"))
+		for hash, want := range map[string]int64{"a": 1, "c": 2} {
+			if n, err := s.CountEmail(ctx, hash, at.Add(50*time.Hour)); n != want || err != nil {
+				t.Errorf("%s, once a's are gone: %d, %v", hash, n, err)
+			}
+		}
 		var wg sync.WaitGroup
 		counted := make([]int64, 6)
 		for i := range counted {
