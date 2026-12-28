@@ -91,11 +91,11 @@ func InvitedListToView(is []entity.Invited) view.InvitedListResponse {
 }
 
 // RemoveRequestToMachines are the ids of the machines rq names, and false when
-// one of them is no id.
+// one of them is not written as the server writes an id.
 func RemoveRequestToMachines(rq view.RemoveRequest) ([]int64, bool) {
 	ids := make([]int64, len(rq.AskMachineIDs))
 	for i, id := range rq.AskMachineIDs {
-		if ids[i] = monoflake.IDFromBase62(id).Int64(); ids[i] <= 0 {
+		if ids[i] = monoflake.IDFromBase62(id).Int64(); ids[i] <= 0 || monoflake.ID(ids[i]).String() != id {
 			return nil, false
 		}
 	}

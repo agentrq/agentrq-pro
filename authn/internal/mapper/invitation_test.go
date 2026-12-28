@@ -89,7 +89,11 @@ func TestRemoveRequestToMachines(t *testing.T) {
 	if ids, ok := RemoveRequestToMachines(view.RemoveRequest{}); !ok || len(ids) != 0 {
 		t.Errorf("none named: %v, %v", ids, ok)
 	}
-	if ids, ok := RemoveRequestToMachines(view.RemoveRequest{AskMachineIDs: []string{"00000000005", ""}}); ok || ids != nil {
-		t.Errorf("no id: %v, %v", ids, ok)
+	// An id is as the server lists it: a name or a mistyped one would ask about
+	// no machine.
+	for _, id := range []string{"", "old-mac", "00000000005!", "5", "00000000000"} {
+		if ids, ok := RemoveRequestToMachines(view.RemoveRequest{AskMachineIDs: []string{"00000000005", id}}); ok || ids != nil {
+			t.Errorf("%q: %v, %v", id, ids, ok)
+		}
 	}
 }
