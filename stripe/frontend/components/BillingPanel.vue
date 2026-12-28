@@ -9,7 +9,7 @@
      on Stripe's own pages, which lead back here with ?checkout=. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-    <WaitingInvitations />
+    <WaitingInvitations :invitations="invitations" />
 
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
@@ -109,6 +109,7 @@ import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/for
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
 import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, unknownSays, waitingOf, waitingSays } from '../billing'
 import { money, plural } from '../money'
+import { fetchMyInvitations } from '../../../authn/frontend/api'
 import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
 import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
@@ -126,6 +127,11 @@ const emit = defineEmits(['shown'])
 // Shallow, so that it is the very answer that show compares with.
 const billing = shallowRef(null)
 const loading = ref(true)
+// Those waiting for this person's answer.
+const invitations = ref([])
+// How long the page is held for them. A box that comes later moves the plans
+// down, and a page that never comes is worse.
+const PATIENCE = 2000
 const failed = ref(null)
 // What Stripe says of the next payment, null until then.
 const payment = shallowRef(null)
@@ -167,6 +173,8 @@ function label(o, period) {
 }
 
 const { read, waiting } = useServerWait()
+// Apart from those: the loading line says the server is away for Billing alone.
+const { read: readInvitations } = useServerWait()
 let left = false
 onUnmounted(() => {
   left = true
@@ -253,11 +261,20 @@ const from = ref(false)
 async function start() {
   loading.value = true
   failed.value = null
+  // Read beside Billing, and tried again while the server is away. Where they
+  // cannot be read, what was there stays.
+  const invited = readInvitations(fetchMyInvitations).then((found) => { invitations.value = found }, () => {})
+  let answer
   try {
-    show(await read(fetchBilling))
+    answer = await read(fetchBilling)
   } catch (e) {
     failed.value = e
   }
+  await Promise.race([invited, new Promise((resolve) => { setTimeout(resolve, PATIENCE) })])
+  if (left) return
+  // Shown only now, with the box above it: what hangs off the answer would else
+  // be drawn under the loading line, and jump.
+  if (answer) show(answer)
   loading.value = false
   if (!billing.value) return
   const elsewhere = account && account !== billing.value.accountId

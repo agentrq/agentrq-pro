@@ -149,3 +149,22 @@ func TestNoViewsAskedOfPostgres(t *testing.T) {
 		t.Errorf("%v, %v, %v", views, breaks, err)
 	}
 }
+
+// Nobody holds an organization with a wait that has no end.
+func TestHoldingWithoutAnEndIsRefused(t *testing.T) {
+	down := errors.New("connection lost")
+	var wait []any
+	db := openSaysPostgres(t, func(asked string, vars []any) error {
+		if strings.Contains(asked, "lock_timeout") {
+			wait = vars
+			return down
+		}
+		return nil
+	})
+	if held, err := HoldOrganization(db, 70); held || !errors.Is(err, down) {
+		t.Errorf("held: %v, %v", held, err)
+	}
+	if !slices.Equal(wait, []any{"5000"}) {
+		t.Errorf("a wait of %v", wait)
+	}
+}
