@@ -264,6 +264,10 @@ const TeamLimitReason = "teamLimit"
 // teams as an admin lets it be.
 const OrganizationLimitReason = "organizationLimit"
 
+// OwnAccountOnlyReason is the refusal of somebody working in another account
+// than their own, who would make something that outlives their work there.
+const OwnAccountOnlyReason = "ownAccountOnly"
+
 func (e *TeamError) Error() string { return e.Message }
 
 // TeamVersionError is a team change made from a version another change has

@@ -5,6 +5,7 @@
 package teamrepo
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -226,6 +228,7 @@ func Record(tx *gorm.DB, act teammodel.TeamManagementActivity) error {
 	if act.Details == "" {
 		act.Details = "{}"
 	}
+	act.ByUserID = cmp.Or(act.ByUserID, byperson.Of(tx.Statement.Context))
 	return tx.Create(&act).Error
 }
 

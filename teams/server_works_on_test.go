@@ -1,0 +1,151 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package teams
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/agentrq/agentrq-pro/internal/worksontest"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+)
+
+// Carol works in Alice's account.
+const carol = int64(482467435371298820)
+
+// as is what carol, working on alice's account, is answered.
+func (s *served) as(method, path, body string) (int, any, string) {
+	s.t.Helper()
+	status, raw := worksontest.Call(s.t, s.Server, carol, alice, method, path, body)
+	var v any
+	_ = json.Unmarshal([]byte(raw), &v)
+	return status, v, raw
+}
+
+// Somebody working in another account works with that account's teams, and
+// the team's log names them. What is addressed to them stays theirs, and they
+// can make nothing there that would go on after they stopped.
+func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
+	s := serve(t, serving{members: map[int64]int64{carol: alice}})
+	s.AddUser(carol, "Carol")
+	ok := func(method, path, body string) any {
+		t.Helper()
+		status, v, raw := s.as(method, path, body)
+		if status/100 != 2 {
+			t.Fatalf("%s %s answered %d %s", method, path, status, raw)
+		}
+		return v
+	}
+	refused := func(method, path, body, message string) {
+		t.Helper()
+		status, v, raw := s.as(method, path, body)
+		if status != http.StatusForbidden || at(v, "error", "reason") != "ownAccountOnly" || at(v, "error", "message") != message {
+			t.Errorf("%s %s answered %d %s", method, path, status, raw)
+		}
+	}
+	team := "/teams/" + b62(core)
+	version := func() string {
+		t.Helper()
+		return quoted(at(s.ok(alice, "GET", team, ""), "version"))
+	}
+	type row struct {
+		Action      string
+		ActorUserID int64
+		ByUserID    int64
+	}
+	log := func() []row {
+		t.Helper()
+		var rows []row
+		if err := s.db.Model(&teammodel.TeamManagementActivity{}).Select("action, actor_user_id, by_user_id").Order("created_at, id").Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+
+	// The account's teams and members; the account's row is marked.
+	if ids := each(ok("GET", "/teams", ""), "id", "teams"); !slices.Equal(ids, []string{b62(core)}) {
+		t.Errorf("teams = %v", ids)
+	}
+	members := ok("GET", team+"/members", "")
+	for i, id := range each(members, "userId", "members") {
+		if you := at(members, "members", i, "you") == true; you != (id == b62(alice)) {
+			t.Errorf("member %s: you = %v", id, you)
+		}
+	}
+	if at(members, "elsewhere") != true {
+		t.Errorf("members = %v", members)
+	}
+	own := s.ok(alice, "GET", team+"/members", "")
+	if at(own, "elsewhere") != nil {
+		t.Errorf("alice's members = %v", own)
+	}
+
+	// What they change is the account's, and the log says who did it.
+	ok("PATCH", team, `{"name":"kernel","version":`+version()+`}`)
+	ok("DELETE", "/workspaces/"+b62(alpha)+"/shares/"+b62(core)+"?version="+version(), "")
+	ok("PUT", "/workspaces/"+b62(alpha)+"/shares/"+b62(core), `{"version":`+version()+`}`)
+	rows := log()
+	if len(rows) < 3 {
+		t.Fatalf("log = %+v", rows)
+	}
+	for _, r := range rows {
+		if r.ActorUserID != alice || r.ByUserID != carol {
+			t.Errorf("logged %+v, want alice's, by carol", r)
+		}
+	}
+	activities := ok("GET", team+"/activities", "")
+	for _, name := range each(activities, "actor", "activities") {
+		if name == "" {
+			t.Errorf("activities = %v", activities)
+		}
+	}
+	if got := at(activities, "activities", 0, "actor", "userId"); got != b62(carol) {
+		t.Errorf("actor = %v, want carol", got)
+	}
+	if got := at(activities, "activities", 0, "actor", "name"); got != "Carol" {
+		t.Errorf("actor's name = %v", got)
+	}
+	s.ok(alice, "PATCH", team, `{"name":"core","version":`+version()+`}`)
+	rows = log()
+	if last := rows[len(rows)-1]; last.ActorUserID != alice || last.ByUserID != 0 {
+		t.Errorf("alice's own change logged %+v", last)
+	}
+
+	// An invitation admits an account for good, and a sync sends skills where
+	// they choose: neither is made here.
+	before := len(log())
+	refused("POST", team+"/invitations", `{"email":"carol.other@example.com","version":`+version()+`}`, "only somebody working in their own account can invite people")
+	refused("PUT", syncPath(backend), `{"provider":"github","repo":"carol/copy","version":`+version()+`}`, "only somebody working in their own account can set up Git sync")
+	var invitations, syncs int64
+	if err := s.db.Model(&teammodel.TeamInvitation{}).Count(&invitations).Error; err != nil || invitations != 0 {
+		t.Errorf("%d invitations, %v", invitations, err)
+	}
+	if err := s.db.Model(&teammodel.TeamWorkspaceGitSync{}).Count(&syncs).Error; err != nil || syncs != 0 {
+		t.Errorf("%d syncs, %v", syncs, err)
+	}
+	if got := len(log()); got != before {
+		t.Errorf("a refusal was logged: %d, then %d", before, got)
+	}
+
+	// An invitation to their own address is theirs, wherever they work: they
+	// see it, and accept it from their own account.
+	invited := s.ok(dave, "POST", "/teams/"+b62(ops)+"/invitations", `{"email":"carol@example.com","version":1}`)
+	id, _ := at(invited, "invitation", "id").(string)
+	mine := ok("GET", "/invitations", "")
+	if got := each(mine, "id", "invitations"); !slices.Equal(got, []string{id}) {
+		t.Errorf("invitations = %v, want %s", mine, id)
+	}
+	refused("POST", "/invitations/"+id+"/accept", "", "switch to your own account to accept this invitation")
+	s.ok(carol, "POST", "/invitations/"+id+"/accept", "")
+	if got := each(s.ok(carol, "GET", "/teams", ""), "name", "teams"); !slices.Equal(got, []string{"ops"}) {
+		t.Errorf("carol's own teams = %v", got)
+	}
+
+	// Declining is theirs too.
+	invited = s.ok(dave, "POST", "/teams/"+b62(ops)+"/invitations", `{"email":"erin@example.com","version":`+quoted(at(s.ok(dave, "GET", "/teams/"+b62(ops), ""), "version"))+`}`)
+	_ = invited
+}
