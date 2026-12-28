@@ -56,6 +56,7 @@
             <h2 :class="LABEL">Join by signing in</h2>
             <button v-for="p in providers" :key="p.path" type="button" data-test="invitation-signin" :disabled="busy"
                     :class="['w-full', SECONDARY_BUTTON]" @click="signIn(p)">Continue with {{ p.name }}</button>
+            <TermsLine :config="config" />
           </div>
         </template>
 
@@ -88,6 +89,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
+import TermsLine from '../../../agentrq/frontend/src/components/TermsLine.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, FORM_CARD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
@@ -136,6 +138,7 @@ const invitation = ref(null)
 const mine = ref([])
 const user = ref(null)
 const providers = ref([])
+const config = ref(null)
 const busy = ref(false)
 const problem = ref('')
 const { read, waiting } = useServerWait()
@@ -175,9 +178,10 @@ async function load() {
       invitation.value = found.invitation
       view.value = found.emailMatches ? 'answer' : 'mismatch'
     } else if (token) {
-      const [shown, config] = await Promise.all([read(() => previewInvitation(token)), read(() => fetchSignInConfig())])
+      const [shown, signIns] = await Promise.all([read(() => previewInvitation(token)), read(() => fetchSignInConfig())])
       invitation.value = shown
-      providers.value = providersOf(config)
+      config.value = signIns
+      providers.value = providersOf(signIns)
       view.value = 'signedOut'
     } else {
       window.location.assign(`${base()}/login`)

@@ -125,6 +125,17 @@ describe('the page’s place', () => {
 })
 
 describe('not signed in', () => {
+  it('names the operator’s terms under the buttons, and none where there are none', async () => {
+    await open(undefined, { config: { googleLoginEnabled: true, termsUrl: 'https://acme.example/terms', privacyUrl: 'https://acme.example/privacy' } })
+    expect(said(one('terms-line'))).toBe('By continuing, you agree to the Terms of Service and the Privacy Policy.')
+    expect(one('invitation-signin').compareDocumentPosition(one('terms-line')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    app.unmount()
+    page.remove()
+    await open()
+    expect(all('invitation-signin')).toHaveLength(3)
+    expect(one('terms-line')).toBeNull()
+  })
+
   it('says who invites, as what and until when, with the address half hidden', async () => {
     const state = await open()
     expect(title()).toBe('Fay invites you to join Acme')
