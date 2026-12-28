@@ -299,7 +299,7 @@ func newTown() *town {
 
 func (w *town) People(_ context.Context, ids []int64) (map[int64]entity.Account, error) {
 	out := map[int64]entity.Account{}
-	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di", eve: "E"} {
+	for id, name := range map[int64]string{ada: "Ada", bob: "Bob", cy: "Cy", di: "Di", eve: "E", addon.RootAccountID: "Root"} {
 		if slices.Contains(ids, id) {
 			out[id] = entity.Account{ID: id, Name: name, Email: name + "@Example.com"}
 		}
