@@ -1,0 +1,162 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package handler
+
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/view"
+)
+
+const (
+	// yesCookie carries the token of the invitation a person says yes to
+	// through the sign-in they say it by. An address would leave it in logs,
+	// and the sign-in's state shows it to the provider.
+	yesCookie = "agentrq_invitation_yes"
+	// yesSeconds is how long the sign-in may take.
+	yesSeconds = 10 * 60
+	// maxYes bounds how many cookies of the name are tried: a server on a
+	// parent domain may set its own.
+	maxYes = 4
+)
+
+// tokenOf is the token in the request's body. Only JSON is read: a form on
+// another site cannot send that.
+func tokenOf(c fiber.Ctx) string {
+	var rq view.TokenRequest
+	if !strings.HasPrefix(c.Get(fiber.HeaderContentType), fiber.MIMEApplicationJSON) || json.Unmarshal(c.Body(), &rq) != nil {
+		return ""
+	}
+	return rq.Token
+}
+
+// readInvitation is the invitation of a link, for whoever has it.
+func (h *handler) readInvitation(c fiber.Ctx) error {
+	ctx, cancel := h.Request(c)
+	defer cancel()
+	i, err := h.Invitees.Read(ctx, tokenOf(c))
+	if err != nil {
+		return failed(c, err, "an invitation could not be read")
+	}
+	return c.JSON(view.InvitedResponse{Invitation: mapper.InvitedToView(i, false)})
+}
+
+// sayYes keeps a person's yes for the sign-in that follows.
+func (h *handler) sayYes(c fiber.Ctx) error {
+	ctx, cancel := h.Request(c)
+	defer cancel()
+	token := tokenOf(c)
+	if _, err := h.Invitees.Read(ctx, token); err != nil {
+		return failed(c, err, "an invitation could not be read")
+	}
+	h.setYes(c, token, yesSeconds)
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (h *handler) setYes(c fiber.Ctx, token string, seconds int) {
+	c.Cookie(&fiber.Cookie{
+		Name: yesCookie, Value: token, MaxAge: seconds, HTTPOnly: true, SameSite: fiber.CookieSameSiteLaxMode,
+		// The web app's path begins every address of the server's.
+		Path:   h.webApp() + "/api/v1/auth",
+		Secure: strings.HasPrefix(h.SignIn.CallbackURL(c, "/"), "https://"),
+	})
+}
+
+// webApp is the path the web app is at, with no slash at its end.
+func (h *handler) webApp() string { return strings.TrimSuffix(h.SignIn.RedirectURL(""), "/") }
+
+func (h *handler) forgetYes(c fiber.Ctx) {
+	if len(yesTo(c)) > 0 {
+		h.setYes(c, "", -1)
+	}
+}
+
+// yesTo are the tokens of the invitation the request's sign-in says yes to.
+func yesTo(c fiber.Ctx) (tokens []string) {
+	for name, value := range c.Request().Header.Cookies() {
+		if string(name) == yesCookie && len(value) > 0 && len(tokens) < maxYes {
+			tokens = append(tokens, string(value))
+		}
+	}
+	return tokens
+}
+
+// after is where a person who signed in goes: to the invitation's page when
+// they said yes to one, or are to be asked, and else where they were going.
+func (h *handler) after(in entity.SignedIn, saidYes bool, to string) string {
+	page := h.webApp() + controller.InvitationPage
+	switch {
+	case in.Joined != 0:
+		return page + "?joined=" + monoflake.ID(in.Joined).String()
+	case saidYes:
+		return page // which says why they did not join
+	// One on the way to another host, such as a program that waits for the
+	// sign-in, is asked the next time.
+	case in.Asks && strings.HasPrefix(to, "/"):
+		return page + "?ask=1&redirect_url=" + url.QueryEscape(to)
+	}
+	return to
+}
+
+// person is the signed-in person's id.
+func (p OrganizationParams) person(c fiber.Ctx) int64 {
+	return monoflake.IDFromBase62(p.PersonID(c)).Int64()
+}
+
+func (p OrganizationParams) openInvitation(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	i, theirs, err := p.Members.ReadAs(ctx, p.person(c), tokenOf(c))
+	if err != nil {
+		return failed(c, err, "an invitation could not be read")
+	}
+	return c.JSON(view.InvitedResponse{Invitation: mapper.InvitedToView(i, theirs), EmailMatches: &theirs})
+}
+
+func (p OrganizationParams) invitedTo(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	open, err := p.Members.InvitedTo(ctx, p.person(c))
+	if err != nil {
+		return failed(c, err, "a person's invitations could not be read")
+	}
+	return c.JSON(mapper.InvitedListToView(open))
+}
+
+func (p OrganizationParams) accept(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	account, err := p.Members.Accept(ctx, p.person(c), monoflake.IDFromBase62(c.Params("id")).Int64())
+	if err != nil {
+		return failed(c, err, "an invitation could not be accepted")
+	}
+	return c.JSON(view.AcceptedResponse{AccountID: monoflake.ID(account).String()})
+}
+
+func (p OrganizationParams) decline(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Members.Decline(ctx, p.person(c), monoflake.IDFromBase62(c.Params("id")).Int64()); err != nil {
+		return failed(c, err, "an invitation could not be declined")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (p OrganizationParams) later(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Members.Later(ctx, p.person(c)); err != nil {
+		return failed(c, err, "a person's invitations could not be put off")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}

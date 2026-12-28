@@ -29,6 +29,10 @@ type Organization struct {
 	UpdatedAt time.Time `gorm:"not null"`
 	Name      string    `gorm:"type:varchar(255);not null"`
 	Plan      Plan      `gorm:"not null"`
+	// Sends are the invitations sent since SendsSince, for the most there may
+	// be in a day.
+	Sends      int64 `gorm:"not null;default:0"`
+	SendsSince *time.Time
 }
 
 // Member is a person in an organization.

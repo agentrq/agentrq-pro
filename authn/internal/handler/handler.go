@@ -22,6 +22,7 @@ import (
 // Params are what Routes serves with.
 type Params struct {
 	Controller controller.Controller
+	Invitees   controller.Invitees
 	// SignIn is the server's part of a sign-in: its state, session and checks.
 	SignIn addon.SignIn
 	// Request is the context a request runs in.
@@ -41,6 +42,8 @@ func Routes(p Params) func(r fiber.Router) {
 		r.Get("/github/callback", h.callback(entity.MethodGitHub))
 		r.Get("/oauth2/:id/login", h.login(entity.MethodOAuth2))
 		r.Get("/oauth2/:id/callback", h.callback(entity.MethodOAuth2))
+		r.Post("/invitation", h.readInvitation)
+		r.Post("/invitation/yes", h.sayYes)
 	}
 }
 
@@ -66,6 +69,10 @@ func (h *handler) login(method string) fiber.Handler {
 		p := mapper.SignInViewToProvider(mapper.RequestToSignInView(c, method))
 		if !h.Controller.Has(p) {
 			return notSetUp(c, p)
+		}
+		// A yes is for the sign-in it was said with, and for no later one.
+		if c.Query("invitation") != "yes" {
+			h.forgetYes(c)
 		}
 		state, err := h.SignIn.Begin(c, p.Key())
 		if err != nil {
@@ -97,17 +104,19 @@ func (h *handler) callback(method string) fiber.Handler {
 		ctx, cancel := h.Request(c)
 		defer cancel()
 
-		a, err := h.Controller.SignIn(ctx, mapper.SignInViewToEntity(rq, h.SignIn.CallbackURL(c, callbackPath(p)), started))
+		yes := yesTo(c)
+		h.forgetYes(c)
+		in, err := h.Controller.SignIn(ctx, mapper.SignInViewToEntity(rq, h.SignIn.CallbackURL(c, callbackPath(p)), started, yes))
 		if err != nil {
 			return h.refuse(c, p, started.RedirectURL, "user_sync_failed", err)
 		}
 		err = h.SignIn.Start(c, addon.NewSession{
-			User: mapper.AccountToServer(a), Method: p.Method, Provider: p.ID,
+			User: mapper.AccountToServer(in.Account), Method: p.Method, Provider: p.ID,
 		})
 		if err != nil {
 			return h.refuse(c, p, started.RedirectURL, "token_sign_failed", err)
 		}
-		return c.Redirect().Status(fiber.StatusFound).To(started.RedirectURL)
+		return c.Redirect().Status(fiber.StatusFound).To(h.after(in, len(yes) > 0, started.RedirectURL))
 	}
 }
 

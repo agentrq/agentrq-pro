@@ -173,10 +173,32 @@ const invitationsPath = "/organization/invitations"
 
 func membersPath(id int64) string { return "/organization/members/" + b62(id) }
 
-// From the invitation to the removal: somebody new joins as they first sign
-// in, somebody with an account as their accounts are listed, both keep their
-// own, and one removed is refused at once. Whoever is no admin changes
-// nothing.
+// invite has by, on account, invite the address, and is the invitation's id
+// and its link's token: the test's server sends no email.
+func (s *site) invite(by, account int64, email, role string) (id, token string) {
+	s.t.Helper()
+	return s.sent(s.want(by, account, http.MethodPost, invitationsPath, `{"email":"`+email+`","role":"`+role+`"}`, http.StatusCreated, `"link":"`))
+}
+
+func (s *site) sent(answer string) (id, token string) {
+	s.t.Helper()
+	var sent struct {
+		Invitation struct{ ID string }
+		Link       string
+	}
+	must(s.t, json.Unmarshal([]byte(answer), &sent))
+	page, token, _ := strings.Cut(sent.Link, "#")
+	if !strings.HasSuffix(page, "/organization-invitation") || len(token) < 40 {
+		s.t.Errorf("the link is %s", sent.Link)
+	}
+	return sent.Invitation.ID, token
+}
+
+func tokenBody(token string) string { return `{"token":"` + token + `"}` }
+
+// From the invitation to the removal: somebody new says yes by signing in,
+// somebody with an account by a button, both keep their own, and one removed
+// is refused at once. Whoever is no admin changes nothing.
 func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.inviting(func(t *testing.T, s *site) {
@@ -187,8 +209,8 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 			s.AddWorkspace(700, founder, "Engine")
 
-			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"`+strings.ToUpper(ada.email)+`","role":"member"}`, http.StatusCreated, ada.email)
-			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"bob@example.com","role":"admin"}`, http.StatusCreated, `"role":"admin"`)
+			_, toAda := s.invite(founder, founder, strings.ToUpper(ada.email), "member")
+			toBob, _ := s.invite(founder, founder, "bob@example.com", "admin")
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"`+ada.email+`","role":"admin"}`, http.StatusConflict, "alreadyInvited")
 			taken := s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"late@example.com","role":"admin"}`, http.StatusCreated, "")
 			var late struct{ Invitation struct{ ID string } }
@@ -200,14 +222,21 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			// Invited is not in.
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 
-			// Bob is signed in already: his list has it, with his own first.
+			// Nor is one who reads their accounts: Bob says yes first.
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); strings.Contains(body, b62(founder)) {
+				t.Errorf("Bob works on %s before he said yes", body)
+			}
+			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
+			s.want(bob, bob, http.MethodPost, "/organization-invitations/"+toBob+"/accept", "", http.StatusOK, `{"accountId":"`+b62(founder)+`"}`)
 			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Fay","role":"admin"}]}` {
 				t.Errorf("Bob works on %s", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
 			// Ada signs in for the first time.
 			b := s.browser()
-			b.signIn("google", "")
+			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
+				t.Errorf("Ada's sign-in ends at %s", end)
+			}
 			member := monoflake.IDFromBase62(b.me().ID).Int64()
 			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
 			if own := s.organization(member); len(own.Members) != 1 || own.Members[0].Role != "admin" {
@@ -317,8 +346,8 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 	})
 }
 
-// Off, as it is until an admin turns it on, nobody is invited and nobody
-// joins, and who is in can still be removed.
+// Off, as it is until an admin turns it on, nobody is invited and no yes
+// counts, and who is in can still be removed.
 func TestInvitingIsOffAtFirst(t *testing.T) {
 	s := serve(t, nil, nil)
 	const founder, bob = 7, 8
@@ -328,11 +357,163 @@ func TestInvitingIsOffAtFirst(t *testing.T) {
 	s.organization(bob)
 	s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"e@example.com","role":"member"}`, http.StatusForbidden, "invitingOff")
 	must(t, s.DB().Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) SELECT 1, ?, ?, 7, m.organization_id, u.email, 2 FROM addon_authn_members m, addon_authn_users u WHERE m.id = 7 AND u.id = 8", time.Now().UTC(), time.Now().UTC().Add(time.Hour)).Error)
-	if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); strings.Contains(body, b62(founder)) {
-		t.Errorf("Bob joined: %s", body)
-	}
+	s.want(bob, bob, http.MethodGet, invitedPath, "", http.StatusOK, `{"invitations":[]}`)
+	s.want(bob, bob, http.MethodPost, invitedPath+"/"+b62(1)+"/accept", "", http.StatusNotFound, "")
+	s.want(founder, founder, http.MethodPost, invitationsPath+"/"+b62(1)+"/send", "", http.StatusForbidden, "invitingOff")
 	s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"invitePeople":false,"people":2`)
 	s.join(900, bob, founder, 2)
 	s.want(founder, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
 	s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
+}
+
+const invitedPath = "/organization-invitations"
+
+// public is a POST of JSON to a route under /auth by the browser.
+func (b *browser) public(path, body string) (int, string) {
+	b.s.t.Helper()
+	res, err := b.Post(b.s.at+authPath+strings.TrimPrefix(path, "/"), "application/json", strings.NewReader(body))
+	must(b.s.t, err)
+	defer res.Body.Close()
+	answer, err := io.ReadAll(res.Body)
+	must(b.s.t, err)
+	return res.StatusCode, string(answer)
+}
+
+// sayYes presses a sign-in button of the invitation's page, and is where the
+// sign-in ends.
+func (b *browser) sayYes(token, way string) string {
+	b.s.t.Helper()
+	if status, body := b.public("/invitation/yes", tokenBody(token)); status != http.StatusNoContent {
+		b.s.t.Fatalf("saying yes: %d %s", status, body)
+	}
+	return b.signIn(way, "?invitation=yes")
+}
+
+// Nobody is a member before they said yes, and the link alone makes nobody one:
+// each way to answer, and each that is no answer.
+func TestNobodyJoinsWithoutAYes(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.inviting(func(t *testing.T, s *site) {
+			const founder, bob, cy = 7, 8, 9
+			for id, name := range map[int64]string{founder: "Fay", bob: "Bob", cy: "Cy"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			members := func(want int) {
+				t.Helper()
+				if in := s.organization(founder).Members; len(in) != want {
+					t.Errorf("%d are in, want %d: %+v", len(in), want, in)
+				}
+			}
+			gone := func(token string) {
+				t.Helper()
+				if status, body := s.browser().public("/invitation", tokenBody(token)); status != http.StatusGone || !strings.Contains(body, "invitationGone") {
+					t.Errorf("a link of no use: %d %s", status, body)
+				}
+			}
+
+			// The page of a link, for anybody: no full address, and no id.
+			toAda, token := s.invite(founder, founder, ada.email, "member")
+			b := s.browser()
+			if status, body := b.public("/invitation", tokenBody(token)); status != http.StatusOK ||
+				!strings.Contains(body, `{"invitation":{"organizationName":"Fay","invitedByName":"Fay","role":"member","email":"a•••@example.com","expiresAt":"`) || strings.Contains(body, "emailMatches") {
+				t.Errorf("the page: %d %s", status, body)
+			}
+			gone("")
+			gone("not-a-token")
+			// The database has no token.
+			var hash string
+			must(t, s.DB().Raw("SELECT token_hash FROM addon_authn_invitations").Scan(&hash).Error)
+			if len(hash) != 64 || strings.Contains(hash, token) {
+				t.Errorf("stored as %q", hash)
+			}
+			// A form of another site says no yes.
+			res, err := b.Post(s.at+authPath+"invitation/yes", "text/plain", strings.NewReader(tokenBody(token)))
+			must(t, err)
+			res.Body.Close()
+			if res.StatusCode != http.StatusGone {
+				t.Errorf("a yes that is no JSON: %d", res.StatusCode)
+			}
+
+			// Somebody else with the link, signed in: told so, with no id, and in
+			// by neither.
+			s.want(cy, cy, http.MethodPost, invitedPath+"/open", tokenBody(token), http.StatusOK, `"emailMatches":false`)
+			if body := s.want(cy, cy, http.MethodPost, invitedPath+"/open", tokenBody(token), http.StatusOK, "a•••@example.com"); strings.Contains(body, toAda) {
+				t.Errorf("Cy is told the id: %s", body)
+			}
+			for _, answer := range []string{"accept", "decline"} {
+				s.want(cy, cy, http.MethodPost, invitedPath+"/"+toAda+"/"+answer, "", http.StatusNotFound, "")
+			}
+			members(1)
+
+			// Signing in without the link asks, and joins nobody.
+			end := b.signIn("google", "?redirect_url=%2Fworkspaces%3Fa%3D1")
+			if !strings.HasSuffix(end, "/organization-invitation?ask=1&redirect_url=%2Fworkspaces%3Fa%3D1") {
+				t.Errorf("a sign-in with an open invitation ends at %s", end)
+			}
+			me := monoflake.IDFromBase62(b.me().ID).Int64()
+			members(1)
+			s.want(me, me, http.MethodGet, invitedPath, "", http.StatusOK, `"id":"`+toAda+`"`)
+			// Later: it stays, and is not asked about again.
+			s.want(me, me, http.MethodPost, invitedPath+"/later", "", http.StatusNoContent, "")
+			if end := b.signIn("google", "?redirect_url=%2Fworkspaces"); !strings.HasSuffix(end, "/workspaces") {
+				t.Errorf("asked again: %s", end)
+			}
+			s.want(me, me, http.MethodGet, invitedPath, "", http.StatusOK, `"id":"`+toAda+`"`)
+
+			// A yes that was not followed by its sign-in counts for no other.
+			if status, _ := b.public("/invitation/yes", tokenBody(token)); status != http.StatusNoContent {
+				t.Errorf("yes: %d", status)
+			}
+			b.signIn("google", "")
+			b.signIn("google", "?invitation=yes")
+			members(1)
+
+			// No ends it, for the link too.
+			s.want(me, me, http.MethodPost, invitedPath+"/"+toAda+"/decline", "", http.StatusNoContent, "")
+			gone(token)
+			s.want(me, me, http.MethodPost, invitedPath+"/"+toAda+"/accept", "", http.StatusNotFound, "")
+
+			// Bob's link, with Ada signing in by it: she has an account and no
+			// place, and the page says why.
+			toBob, bobs := s.invite(founder, founder, "bob@example.com", "admin")
+			if end := b.sayYes(bobs, "google"); !strings.HasSuffix(end, "/organization-invitation") {
+				t.Errorf("another address's yes ends at %s", end)
+			}
+			members(1)
+
+			// Sent again, which waits a minute: the first link is of no use then.
+			s.want(founder, founder, http.MethodPost, invitationsPath+"/"+toBob+"/send", "", http.StatusTooManyRequests, "sentRecently")
+			must(t, s.DB().Exec("UPDATE addon_authn_invitations SET expires_at = ?", time.Now().UTC().Add(6*24*time.Hour)).Error)
+			s.want(bob, bob, http.MethodPost, invitationsPath+"/"+toBob+"/send", "", http.StatusNotFound, "")
+			_, again := s.sent(s.want(founder, founder, http.MethodPost, invitationsPath+"/"+toBob+"/send", "", http.StatusOK, `"link":"`))
+			gone(bobs)
+			s.want(bob, bob, http.MethodPost, invitedPath+"/open", tokenBody(again), http.StatusOK, `"emailMatches":true`)
+
+			// Yes, once: a new invitation needs a new one after they left.
+			s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusOK, b62(founder))
+			members(2)
+			gone(again)
+			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusNotFound, "")
+			toBob, bobs = s.invite(founder, founder, "bob@example.com", "member")
+			members(1)
+
+			// Taken back, and past its end.
+			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+toBob, "", http.StatusNoContent, "")
+			gone(bobs)
+			toBob, bobs = s.invite(founder, founder, "bob@example.com", "member")
+			must(t, s.DB().Exec("UPDATE addon_authn_invitations SET expires_at = ?", time.Now().UTC().Add(-time.Minute)).Error)
+			gone(bobs)
+			s.want(bob, bob, http.MethodGet, invitedPath, "", http.StatusOK, `{"invitations":[]}`)
+			s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusNotFound, "")
+			members(1)
+
+			for _, name := range AnswerRoutes() {
+				if !strings.HasPrefix(name, "invited:") {
+					t.Errorf("a route %q", name)
+				}
+			}
+		})
+	})
 }

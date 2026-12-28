@@ -42,6 +42,17 @@ type Members interface {
 	// address's, the oldest first.
 	ListInvitations(ctx context.Context, organizationID int64) ([]model.Invitation, error)
 	ListInvitationsTo(ctx context.Context, email string) ([]model.Invitation, error)
+	// ListOffersTo are the invitations to an address with their organizations,
+	// and GetOffer the one whose link has the token; ErrNotFound for none.
+	ListOffersTo(ctx context.Context, email string) ([]model.Offer, error)
+	GetOffer(ctx context.Context, tokenHash string) (model.Offer, error)
+	// SaveToken gives an invitation another link and end.
+	SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) error
+	// SaveAsked keeps that the address answers its invitations later.
+	SaveAsked(ctx context.Context, email string, at time.Time) error
+	// CountSend counts an invitation the organization sends at now, and
+	// answers how many it has sent within a day.
+	CountSend(ctx context.Context, organizationID int64, now time.Time) (int64, error)
 	// ListInvitedEmails are all addresses with an invitation, each once.
 	ListInvitedEmails(ctx context.Context) ([]string, error)
 	// SaveInviter has the invitations of the account oldID be newID's.
@@ -116,6 +127,58 @@ func (r *repository) ListInvitations(ctx context.Context, organizationID int64) 
 func (r *repository) ListInvitationsTo(ctx context.Context, email string) (found []model.Invitation, err error) {
 	err = open(r.conn(ctx)).Where("email = ?", email).Order("created_at, id").Find(&found).Error
 	return found, err
+}
+
+// offers selects the open invitations with their organizations.
+func (r *repository) offers(ctx context.Context) *gorm.DB {
+	return r.conn(ctx).Table("addon_authn_invitations AS i").
+		Joins("JOIN addon_authn_organizations AS o ON o.id = i.organization_id").
+		Joins("JOIN addon_authn_members AS own ON own.organization_id = i.organization_id AND own.id = own.user_id").
+		Where("i.expires_at > ?", time.Now().UTC()).Order("i.created_at, i.id").
+		Select("i.id, i.created_at, i.expires_at, i.invited_by, i.organization_id, i.email, i.role, i.asked_at, own.user_id AS account_id, o.name")
+}
+
+func (r *repository) ListOffersTo(ctx context.Context, email string) (found []model.Offer, err error) {
+	err = r.offers(ctx).Where("i.email = ?", email).Scan(&found).Error
+	return found, err
+}
+
+func (r *repository) GetOffer(ctx context.Context, tokenHash string) (model.Offer, error) {
+	var found []model.Offer
+	if err := r.offers(ctx).Where("i.token_hash = ?", tokenHash).Scan(&found).Error; err != nil {
+		return model.Offer{}, err
+	}
+	if len(found) == 0 {
+		return model.Offer{}, ErrNotFound
+	}
+	return found[0], nil
+}
+
+func (r *repository) SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) error {
+	return r.conn(ctx).Model(&model.Invitation{}).Where("id = ?", id).UpdateColumns(map[string]any{"token_hash": tokenHash, "expires_at": expiresAt}).Error
+}
+
+func (r *repository) SaveAsked(ctx context.Context, email string, at time.Time) error {
+	return r.conn(ctx).Model(&model.Invitation{}).Where("email = ?", email).UpdateColumn("asked_at", at).Error
+}
+
+func (r *repository) CountSend(ctx context.Context, organizationID int64, now time.Time) (int64, error) {
+	db, dayAgo := r.conn(ctx), now.Add(-24*time.Hour)
+	// The first after a day begins another.
+	res := db.Model(&model.Organization{}).Where("id = ? AND (sends_since IS NULL OR sends_since <= ?)", organizationID, dayAgo).
+		UpdateColumns(map[string]any{"sends": 0, "sends_since": now})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	if err := db.Model(&model.Organization{}).Where("id = ?", organizationID).UpdateColumn("sends", gorm.Expr("sends + 1")).Error; err != nil {
+		return 0, err
+	}
+	var sends []int64
+	err := db.Model(&model.Organization{}).Where("id = ?", organizationID).Pluck("sends", &sends).Error
+	if err != nil || len(sends) == 0 {
+		return 0, err
+	}
+	return sends[0], nil
 }
 
 func (r *repository) ListInvitedEmails(ctx context.Context) (emails []string, err error) {
