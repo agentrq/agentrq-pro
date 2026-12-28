@@ -55,7 +55,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err != nil {
 		return addon.Parts{}, err
 	}
-	ended, err := licensed(h)
+	licenseType, ended, err := licensed(h)
 	if err != nil {
 		return addon.Parts{}, accountsMove(h).WayBack(err)
 	}
@@ -70,6 +70,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		NextID:          h.NextID,
 		Count:           h.Count,
 		AccountIDResets: h.AccountIDResets,
+		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
 	})
 	ctrl := controller.New(controller.Params{
@@ -84,10 +85,11 @@ func build(h addon.Host) (addon.Parts, error) {
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
+			WorksOn:      orgs.WorksOn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.PersonID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil

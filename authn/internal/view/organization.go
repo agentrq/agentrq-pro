@@ -10,9 +10,11 @@ type Organization struct {
 	ID string `json:"id"`
 	// Name is Personal for the one everyone has of their own.
 	Name string `json:"name"`
-	// Plan is free, or unknown where another add-on has the plans.
-	Plan    string   `json:"plan"`
-	Members []Member `json:"members"`
+	// Plan is licensed, or unknown where another add-on has the plans.
+	Plan string `json:"plan"`
+	// LicenseType is commercial or noncommercial, beside a licensed plan.
+	LicenseType string   `json:"licenseType,omitempty"`
+	Members     []Member `json:"members"`
 }
 
 // Member is a person in an organization.
@@ -28,6 +30,21 @@ type Member struct {
 // OrganizationResponse is one organization.
 type OrganizationResponse struct {
 	Organization Organization `json:"organization"`
+}
+
+// Workplace is an account the person can work on.
+type Workplace struct {
+	AccountID string `json:"accountId"`
+	// Name is Personal for the person's own, and for another's the name of
+	// the person whose it is.
+	Name string `json:"name"`
+	// Role is admin or member.
+	Role string `json:"role"`
+}
+
+// WorkplacesResponse are the accounts the person can work on, their own first.
+type WorkplacesResponse struct {
+	Accounts []Workplace `json:"accounts"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes

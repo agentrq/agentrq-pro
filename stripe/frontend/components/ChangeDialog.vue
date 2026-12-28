@@ -32,7 +32,7 @@ import { pays } from '../money'
 const props = defineProps({
   title: { type: String, required: true },
   billing: { type: Object, required: true },
-  // { planId, period, extraAgents }
+  // { planId, period, extraAgents, seats }; without seats they stay as many.
   change: { type: Object, required: true },
 })
 // changed says { payUrl, atOnce }. close says whether the page may be 'old' by
@@ -56,7 +56,8 @@ async function ask() {
     quote.value = await quoteChange(props.change)
   } catch (e) {
     error.value = e.message
-    if (e.status === 409) seen ||= 'old'
+    // Somebody joined, say: the page behind shows what is no more.
+    if (refused(e)) seen ||= 'old'
   }
   asking.value = false
 }

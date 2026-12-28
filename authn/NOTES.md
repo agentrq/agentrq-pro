@@ -111,4 +111,11 @@
 - **A sign-in goes on when its organization can't be made.** The next request
   makes it.
 - **The API takes no organization id.** One that does must check that the
-  person is a member.
+  person is a member. `/organization` goes by the account worked on, which the
+  server has asked `WorksOn` about, and `/organizations` by the person.
+- **`WorksOn` reads the row each time, and keeps nothing.** It is asked at
+  every request on another's account, agents' too: a cache would let somebody
+  removed go on, on the other instances most of all. A read that fails is an
+  error, never a no, which would close what everybody has open.
+- **An organization's account is its founder's**: the one membership whose id
+  is its `user_id`. Never take the first to join, or an admin, for it.
