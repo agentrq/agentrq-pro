@@ -106,6 +106,8 @@ func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organizat
 
 func (f *fakeRepository) TellNew(context.Context, int64) error { return nil }
 
+func (f *fakeRepository) EndAgentTokens(context.Context, int64) error { return nil }
+
 func (f *fakeRepository) ListAccountsWithoutPersonal(context.Context) ([]int64, error) {
 	return []int64{8}, nil
 }

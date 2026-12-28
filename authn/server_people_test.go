@@ -295,7 +295,17 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			}
 
 			over := s.stream(member, founder)
+			launched := s.launched(founder, 700)
+			if status := s.agent(launched); status != http.StatusOK {
+				t.Errorf("an agent before anybody left: %d", status)
+			}
 			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
+			// This server reads that its token ended a moment later.
+			for end := time.Now().Add(10 * time.Second); s.agent(launched) != http.StatusUnauthorized; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("an agent keeps its token once a member is removed")
+				}
+			}
 			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "account_not_allowed")
 			select {
 			case <-over:
@@ -331,6 +341,56 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			must(t, s.DB().Table("addon_authn_invitations").Count(&open).Error)
 			if open != 0 {
 				t.Errorf("%d invitations stay", open)
+			}
+		})
+	})
+}
+
+// launched is a token as an agent launched for account's workspace has it: one
+// from before the server marked those a person is given.
+func (s *site) launched(account, workspace int64) string {
+	s.t.Helper()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": b62(account), "aud": []string{b62(workspace), "access"}, "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte("servertest-mcp"))
+	must(s.t, err)
+	return token
+}
+
+// agent is what an agent that connects with token is answered.
+func (s *site) agent(token string) int {
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	s.Server.ServeHTTP(w, r)
+	return w.Code
+}
+
+// A member who deletes their account leaves the founder's, whose agents' tokens
+// end with that; a founder whom nobody left keeps theirs.
+func TestDeletingAnAccountEndsTheTokensOfTheOthersAgents(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, member, other = 7, 8, 9
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob", other: "Cy"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.AddWorkspace(700, founder, "Engine")
+			s.AddWorkspace(900, other, "Loom")
+			s.join(3, member, founder, 2)
+			left, stays := s.launched(founder, 700), s.launched(other, 900)
+			if a, b := s.agent(left), s.agent(stays); a != http.StatusOK || b != http.StatusOK {
+				t.Fatalf("before anybody left: %d, %d", a, b)
+			}
+			if status, body := s.Call(member, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+				t.Fatalf("the member's account: %d %s", status, body)
+			}
+			if a, b := s.agent(left), s.agent(stays); a != http.StatusUnauthorized || b != http.StatusOK {
+				t.Errorf("once a member's account is deleted: %d, another's %d", a, b)
 			}
 		})
 	})
