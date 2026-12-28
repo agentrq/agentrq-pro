@@ -572,6 +572,7 @@ func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
 		s.AddUser(id, name)
 		s.organization(id)
 	}
+	s.name(founder)
 	id := regexp.MustCompile(`"(id|email|createdAt|expiresAt)":"[^"]*"`)
 	var answers []string
 	for _, email := range []string{"bob@example.com", "new@example.com"} {
