@@ -119,7 +119,7 @@ var (
 var userText = monoflake.ID(42).String()
 
 // webhookApp mounts the add-on's routes on /api/v1, behind a stand-in for
-// the auth middleware, which the host's UserID reads.
+// the auth middleware, which the host's PersonID and AccountID read.
 func webhookApp(t *testing.T, webhooks *fakeWebhooks) *fiber.App {
 	t.Helper()
 	app := fiber.New()
@@ -127,10 +127,11 @@ func webhookApp(t *testing.T, webhooks *fakeWebhooks) *fiber.App {
 		c.Locals("user_id", userText)
 		return c.Next()
 	})
-	Routes(webhooks, func(c fiber.Ctx) string {
+	signedIn := func(c fiber.Ctx) string {
 		id, _ := c.Locals("user_id").(string)
 		return id
-	})(app.Group("/api/v1"))
+	}
+	Routes(webhooks, signedIn, signedIn)(app.Group("/api/v1"))
 	return app
 }
 
@@ -153,7 +154,8 @@ func hookRequest(t *testing.T, app *fiber.App, method, url string, body []byte, 
 func TestNoSignedInPersonOwnsNothing(t *testing.T) {
 	webhooks := &fakeWebhooks{}
 	app := fiber.New()
-	Routes(webhooks, func(fiber.Ctx) string { return "" })(app.Group("/api/v1"))
+	nobody := func(fiber.Ctx) string { return "" }
+	Routes(webhooks, nobody, nobody)(app.Group("/api/v1"))
 	hookRequest(t, app, http.MethodGet, "/api/v1/workspaces/"+whWS+"/webhooks", nil, nil)
 	if webhooks.called != "List" || webhooks.user != 0 {
 		t.Errorf("called %q as user %d", webhooks.called, webhooks.user)
@@ -306,5 +308,40 @@ func TestAThrottledCheckSaysWhenToRetry(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "60" {
 		t.Errorf("got %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}
+
+// Somebody working in another account reads its webhooks and is refused every
+// change, before the controller is asked for it.
+func TestAnotherAccountsWebhooksAreOnlyRead(t *testing.T) {
+	webhooks := &fakeWebhooks{}
+	app := fiber.New()
+	Routes(webhooks, func(fiber.Ctx) string { return monoflake.ID(41).String() },
+		func(fiber.Ctx) string { return userText })(app.Group("/api/v1"))
+	base := "/api/v1/workspaces/" + whWS + "/webhooks"
+	one := base + "/" + whID
+	const refused = `{"error":{"message":"only somebody working in their own account can change its webhooks","code":403}}`
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, base},
+		{http.MethodPatch, one},
+		{http.MethodDelete, one},
+		{http.MethodPost, one + "/secret/reveal"},
+		{http.MethodPost, one + "/secret/rotate"},
+		{http.MethodPost, one + "/test"},
+	} {
+		webhooks.called = ""
+		code, body := hookRequest(t, app, c.method, c.path, []byte(`{}`), jsonHeader)
+		if code != http.StatusForbidden || body != refused || webhooks.called != "" {
+			t.Errorf("%s %s answered %d %s and called %q", c.method, c.path, code, body, webhooks.called)
+		}
+	}
+	code, body := hookRequest(t, app, http.MethodGet, base, nil, nil)
+	if code != http.StatusOK || !strings.Contains(body, `"readOnly":true`) || webhooks.user != 42 {
+		t.Errorf("list answered %d %s for account %d", code, body, webhooks.user)
+	}
+	for _, path := range []string{one, one + "/deliveries"} {
+		if code, body := hookRequest(t, app, http.MethodGet, path, nil, nil); code != http.StatusOK || webhooks.user != 42 {
+			t.Errorf("GET %s answered %d %s for account %d", path, code, body, webhooks.user)
+		}
 	}
 }
