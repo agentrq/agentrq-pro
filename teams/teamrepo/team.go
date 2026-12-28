@@ -745,7 +745,8 @@ func teamWorkspaceFor(tx *gorm.DB, tw teammodel.TeamWorkspace, act teammodel.Tea
 // SetWorkspaceShare shares a workspace with a team from version, and returns
 // the share and the new version. The sharer's membership is read under the
 // team's lock, so a removal committed meanwhile is seen and no share
-// outlives it: addon.ErrNotFound when the team is gone or the sharer is not in it.
+// outlives it: addon.ErrNotFound when the team is gone, the sharer is not in
+// it or the workspace is not theirs any more.
 // A new share goes into the team workspace of tw's name, created from tw
 // when the team has none. Sharing a workspace already shared sets what it
 // holds back from the team, its auto opt-in to team skills and whether it
@@ -762,6 +763,9 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			return err
 		}
 		if err := notInTeam(tx, s.TeamID); err != nil {
+			return err
+		}
+		if err := holdOwn(tx, &Workspace{}, s.WorkspaceID, s.UserID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID
@@ -873,16 +877,13 @@ func (e *TeamTextInUse) Error() string {
 // of one team at most. When s would start using one (a new share, or one
 // keeping its own until now) while another team's share of the workspace
 // uses it, a new share keeps its own instead and a change is refused. The
-// workspace's row is held until the transaction ends, so two teams' shares
-// cannot both pass.
+// caller holds the workspace's row (holdOwn), so two teams' shares cannot
+// both pass.
 func oneTeamText(tx *gorm.DB, s *teammodel.WorkspaceShare, old teammodel.WorkspaceShare, isNew bool) error {
 	mission := !s.OwnMission && (isNew || old.OwnMission)
 	note := !s.OwnSelfLearningNote && (isNew || old.OwnSelfLearningNote)
 	if !mission && !note {
 		return nil
-	}
-	if err := tx.Exec("UPDATE workspaces SET id = id WHERE id = ?", s.WorkspaceID).Error; err != nil {
-		return err
 	}
 	others := []WorkspaceShareWithTeam{}
 	if err := sharesWithTeams(tx).Where("addon_teams_workspace_shares.workspace_id = ? AND addon_teams_workspace_shares.team_id <> ?", s.WorkspaceID, s.TeamID).
@@ -1095,6 +1096,17 @@ func (Workspace) TableName() string { return "workspaces" }
 // none, or it is someone else's.
 func (r *Repo) OwnWorkspace(ctx context.Context, id, userID int64) (Workspace, error) {
 	return first[Workspace](r.conn(ctx).Where("id = ? AND user_id = ?", id, userID))
+}
+
+// holdOwn holds the row of an account's own workspace or doc, m, until tx
+// ends, so its delete waits for what is added for it here and takes that along,
+// or ran first: addon.ErrNotFound.
+func holdOwn(tx *gorm.DB, m any, id, userID int64) error {
+	res := tx.Model(m).Where("id = ? AND user_id = ?", id, userID).UpdateColumn("id", gorm.Expr("id"))
+	if res.Error == nil && res.RowsAffected == 0 {
+		return addon.ErrNotFound
+	}
+	return res.Error
 }
 
 // ErrSkillsChanged is a copy of the team skills a person is losing that no

@@ -22,7 +22,7 @@ func TestTheServersHooksMoveAndDeleteTheWebhooks(t *testing.T) {
 	if err != nil || got.UserID != stranger {
 		t.Fatalf("moved = account %d, %v", got.UserID, err)
 	}
-	if err := AccountDeleted(ctx, f.repo, stranger); err != nil {
+	if err := AccountCleared(ctx, f.repo, stranger); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.repo.CountWebhooks(ctx, otherWS); err != nil || n != 0 {

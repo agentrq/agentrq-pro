@@ -1,0 +1,43 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package model
+
+import "time"
+
+// NoticeKind is what an email about a subscription tells of. The numbers are
+// stored.
+type NoticeKind int8
+
+// The kinds: the first payment after a trial, the next one of a subscription
+// that is paid by the year, and a subscription that somebody cancelled.
+const (
+	NoticeTrialEnds NoticeKind = 1
+	NoticeRenews    NoticeKind = 2
+	NoticeCanceled  NoticeKind = 3
+)
+
+// Notice is an email about About, the time of the payment or of the end, to the
+// admins of an organization. It goes once: another date is another notice.
+type Notice struct {
+	OrganizationID int64      `gorm:"primaryKey;autoIncrement:false"`
+	Kind           NoticeKind `gorm:"primaryKey;autoIncrement:false"`
+	About          time.Time  `gorm:"primaryKey"`
+	// ClaimedUntil is until when, in seconds, one server sees to it, and SentAt
+	// when it was sent; null for not yet.
+	ClaimedUntil int64 `gorm:"not null"`
+	SentAt       *time.Time
+}
+
+// TableName is the notices' table.
+func (Notice) TableName() string { return "addon_stripe_notices" }
+
+// NoticesDue asks for the subscriptions with a notice of Kind to send: about a
+// payment after Now and not after Until, or about an end after Now.
+type NoticesDue struct {
+	Kind          NoticeKind
+	StripeAccount string
+	Now, Until    time.Time
+	Most          int
+}
