@@ -76,6 +76,9 @@ type Organization struct {
 	ID   int64
 	Name string
 	Plan Plan
+	// Unnamed is one still called PersonalName, whatever Name says to whom it
+	// is shown.
+	Unnamed bool
 	// LicenseType goes with PlanLicensed.
 	LicenseType LicenseType
 	CreatedAt   time.Time

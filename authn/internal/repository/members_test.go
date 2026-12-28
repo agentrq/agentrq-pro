@@ -38,6 +38,15 @@ func TestMembers(t *testing.T) {
 		role(70, 8, model.RoleAdmin)
 		role(70, 7, model.RoleAdmin)
 
+		// A new name is that organization's alone.
+		s.must(s.SaveName(ctx, 70, "Engine Works"))
+		for id, want := range map[int64]string{70: "Engine Works", 80: organizationRow(80).Name} {
+			if got, err := s.GetOrganization(ctx, id); err != nil || got.Name != want {
+				t.Errorf("%d is called %q, %v", id, got.Name, err)
+			}
+		}
+		s.must(s.SaveName(ctx, 70, organizationRow(70).Name))
+
 		for _, i := range []struct {
 			row  model.Invitation
 			made bool
