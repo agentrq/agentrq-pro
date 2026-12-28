@@ -289,7 +289,7 @@ func TestThePlanIsTheLicense(t *testing.T) {
 			})
 			s.AddUser(101, "Ada")
 			status, body := s.Call(101, http.MethodGet, "/organization", "")
-			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","plan":`+c.want+`,"invitePeople":false,"people":1,"seats":0,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
+			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","unnamed":true,"plan":`+c.want+`,"invitePeople":false,"people":1,"seats":0,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
 				t.Errorf("%d %s", status, body)
 			}
 			var plans []int

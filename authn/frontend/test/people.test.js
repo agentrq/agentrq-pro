@@ -32,10 +32,11 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [] } = {}) {
-  const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [] }
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name } = {}) {
+  const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
-    id: '70', name: as === FAY ? 'Personal' : 'Fay', plan: 'unknown', invitePeople: inviting,
+    id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
+    ...(state.unnamed ? { unnamed: true } : {}),
     people: state.people.length + state.invitations.length, seats, members: state.people,
     ...(seats ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
   })
@@ -47,6 +48,11 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     state.calls.push(`${method} ${path}${init?.body ? ` ${init.body}` : ''}`)
     const refusal = state.refuse[`${method} ${path}`]
     if (refusal) return res(refusal[0], { error: refusal[1] })
+    if (path === '/organization' && method === 'PUT') {
+      state.name = JSON.parse(init.body).name
+      state.unnamed = false
+      return res(204)
+    }
     if (path === '/organization') return res(200, { organization: organization() })
     if (path === '/machines') return res(200, { machines })
     if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
@@ -612,5 +618,174 @@ describe('what happens meanwhile', () => {
     await choose(within(rowOf('Cy'), 'member-role'), 'admin')
     expect(rowOf('Cy')).toBeUndefined()
     expect(text('organization-problem')).toEqual(['No such member.'])
+  })
+})
+
+describe('the name of an organization', () => {
+  const field = () => one('organization-name')
+  const type = (name, value) => {
+    one(name).value = value
+    one(name).dispatchEvent(new Event('input'))
+    return settled()
+  }
+  const save = async () => {
+    one('organization-rename').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settled()
+  }
+  const changes = (state) => state.calls.filter((c) => !c.startsWith('GET '))
+
+  it('is changed by an admin, with Save only for a change', async () => {
+    const state = await open()
+    expect([field().value, field().readOnly, one('organization-save')]).toEqual(['Personal', false, undefined])
+    await type('organization-name', 'Acme ')
+    expect(one('organization-save')).toBeDefined()
+    await type('organization-name', 'Personal')
+    expect(one('organization-save')).toBeUndefined()
+    await save() // Enter, with nothing changed
+    expect(changes(state)).toEqual([])
+    await type('organization-name', ' Acme ')
+    await save()
+    expect(changes(state)).toEqual(['PUT /organization {"name":"Acme"}'])
+    expect([field().value, one('organization-save')]).toEqual(['Acme', undefined])
+    expect(toasts()).toEqual(['Organization renamed'])
+  })
+
+  it('follows the server again once typed back to what it is', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    await type('organization-name', 'Acme')
+    await type('organization-name', 'Personal')
+    await invite('ada@example.com')
+    expect([field().value, one('organization-save')]).toEqual(['Fay’s organization', undefined])
+    expect(changes(state)).toHaveLength(2)
+  })
+
+  it('takes no typing while it saves', async () => {
+    const state = await open()
+    let go
+    const gate = new Promise((resolve) => { go = resolve })
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => {
+      if (init?.method === 'PUT') await gate
+      return served(url, init)
+    })
+    await type('organization-name', 'Acme')
+    await save()
+    expect(field().readOnly).toBe(true)
+    go()
+    await settled()
+    expect(field().readOnly).toBe(false)
+  })
+
+  it('says why a name is refused, and keeps what was typed', async () => {
+    const state = await open()
+    state.refuse['PUT /organization'] = [422, { reason: 'name', message: 'a name is 1 to 60 characters' }]
+    await type('organization-name', 'acme.example')
+    await save()
+    expect(text('organization-name-error')).toEqual(['A name is 1 to 60 characters.'])
+    expect([field().value, field().getAttribute('aria-invalid') ?? field().getAttribute('aria-describedby')]).toEqual(['acme.example', 'organization-name-error'])
+    await type('organization-name', 'Acme')
+    expect(one('organization-name-error')).toBeUndefined()
+  })
+
+  it('is read by a member, and by whom nothing of inviting shows', async () => {
+    for (const options of [{ as: CY }, { inviting: false, people: [FAY] }]) {
+      await open(options)
+      expect([field().readOnly, one('organization-rename')]).toEqual([true, undefined])
+      app.unmount()
+      page.remove()
+      forgetUser()
+    }
+    await open({ inviting: false })
+    expect(one('organization-rename')).toBeDefined()
+  })
+
+  it('is asked for where the first person is invited, with a name to keep', async () => {
+    const state = await open({ people: [{ ...FAY, name: 'Fay Stone' }], unnamed: true })
+    expect(one('invite-name')).toBeUndefined()
+    await type('invite-email', 'ada@example.com')
+    expect(one('invite-name').value).toBe('Fay’s organization')
+    await invite('ada@example.com')
+    expect(changes(state)).toEqual([
+      'PUT /organization {"name":"Fay’s organization"}',
+      'POST /organization/invitations {"email":"ada@example.com","role":"member"}',
+    ])
+    expect([field().value, one('invite-name')]).toEqual(['Fay’s organization', undefined])
+  })
+
+  it('is the one typed instead', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    await type('invite-name', ' Engine Works ')
+    await invite('ada@example.com')
+    expect(changes(state)[0]).toBe('PUT /organization {"name":"Engine Works"}')
+  })
+
+  it('invites nobody while the name is refused', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    state.refuse['PUT /organization'] = [422, { reason: 'name', message: 'no such name' }]
+    await invite('ada@example.com')
+    expect(changes(state)).toHaveLength(1)
+    expect(text('invite-error')).toEqual(['No such name.'])
+    expect(one('invite-name').getAttribute('aria-describedby')).toContain('invite-error')
+    expect(one('invite-email').getAttribute('aria-describedby')).toBeNull()
+    expect(one('invite-email').value).toBe('ada@example.com')
+    await type('invite-name', 'Acme')
+    expect(one('invite-error')).toBeUndefined()
+  })
+
+  it('stays when the invitation after it is refused', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    state.refuse['POST /organization/invitations'] = [409, { reason: 'alreadyInvited', message: 'this address is invited already' }]
+    await invite('ada@example.com')
+    expect([field().value, one('invite-name')]).toEqual(['Fay’s organization', undefined])
+    expect(text('invite-error')).toEqual(['This address is invited already.'])
+  })
+
+  it('is suggested after the founder, or not at all', async () => {
+    await open({ as: BOB, unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    expect(one('invite-name').value).toBe('Fay’s organization')
+    app.unmount()
+    page.remove()
+    forgetUser()
+    await open({ people: [{ ...FAY, name: '' }], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    expect(one('invite-name').value).toBe('')
+  })
+
+  it('is not put over one given elsewhere while the page was open', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    Object.assign(state, { unnamed: false, name: 'Acme' })
+    await invite('ada@example.com')
+    expect(changes(state)).toEqual(['POST /organization/invitations {"email":"ada@example.com","role":"member"}'])
+    expect(field().value).toBe('Acme')
+  })
+
+  it('is saved, and shown so, when the page cannot be read again after it', async () => {
+    const state = await open()
+    state.refuse['GET /organization'] = [500, { message: 'down' }]
+    await type('organization-name', 'Acme')
+    await save()
+    expect([field().value, one('organization-save'), one('organization-name-error')]).toEqual(['Acme', undefined, undefined])
+    expect(toasts()).toEqual(['Organization renamed'])
+  })
+
+  it('is not suggested where the server would refuse the suggestion', async () => {
+    for (const name of ['john.smith', 'J'.repeat(48), 'Ali\u200cReza', 'AgentRQ']) {
+      await open({ people: [{ ...FAY, name }], unnamed: true })
+      await type('invite-email', 'ada@example.com')
+      expect(one('invite-name').value).toBe('')
+      app.unmount()
+      page.remove()
+      forgetUser()
+    }
+  })
+
+  it('comes before the button that sends it, for a keyboard too', async () => {
+    await open({ people: [FAY], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    const order = [...one('invite-form').querySelectorAll('input, select, button')].map((e) => e.dataset.test ?? e.textContent)
+    expect(order).toEqual(['invite-email', 'invite-role', 'invite-name', 'Invite'])
   })
 })

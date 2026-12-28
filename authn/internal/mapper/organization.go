@@ -94,7 +94,7 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 // OrganizationToView is an organization as the API answers it.
 func OrganizationToView(o entity.Organization) view.OrganizationResponse {
 	out := view.Organization{
-		ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(),
+		ID: monoflake.ID(o.ID).String(), Name: o.Name, Unnamed: o.Unnamed, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(),
 		InvitePeople: o.Inviting, People: o.People, Seats: o.Seats, Members: make([]view.Member, len(o.Members)),
 	}
 	for i, m := range o.Members {

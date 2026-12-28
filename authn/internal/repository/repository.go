@@ -39,6 +39,8 @@ type (
 		// GetPersonalID is the id of a person's Personal organization;
 		// ErrNotFound when they have none.
 		GetPersonalID(ctx context.Context, userID int64) (int64, error)
+		// SaveName renames an organization that is there.
+		SaveName(ctx context.Context, id int64, name string) error
 		// GetOrganization is ErrNotFound when there is none. It does not ask
 		// who reads.
 		GetOrganization(ctx context.Context, id int64) (model.Organization, error)

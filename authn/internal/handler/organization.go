@@ -68,6 +68,7 @@ func RemovalRoutes() []string { return []string{memberDelete, invitationList, in
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
+		r.Put("/organization", p.rename).Name("organization:update")
 		r.Get("/organizations", p.list).Name(OrganizationList)
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
@@ -106,6 +107,19 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 		res.Organization.PlansURL = plansPage
 	}
 	return c.JSON(res)
+}
+
+func (p OrganizationParams) rename(c fiber.Ctx) error {
+	var rq view.RenameRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.Members.Rename(ctx, p.acting(c), rq.Name); err != nil {
+		return failed(c, err, "an organization could not be renamed")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 // acting is who asks, on whose account.
@@ -203,6 +217,8 @@ var answers = []struct {
 	{controller.ErrGone, fiber.StatusGone, "invitationGone", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},
+	{controller.ErrName, fiber.StatusUnprocessableEntity, "name", ""},
+	{controller.ErrUnnamed, fiber.StatusConflict, "unnamed", ""},
 	{controller.ErrAlreadyIn, fiber.StatusConflict, "alreadyIn", ""},
 	{controller.ErrAlreadyInvited, fiber.StatusConflict, "alreadyInvited", ""},
 	{controller.ErrFounder, fiber.StatusConflict, "founder", ""},
