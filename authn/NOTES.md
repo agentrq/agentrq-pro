@@ -149,5 +149,7 @@
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **A name that reads as AgentRQ or a disguised Personal is refused**, our own
+  team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, others' work with them.

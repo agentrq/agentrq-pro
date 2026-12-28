@@ -30,6 +30,10 @@ const (
 	// ErrEmail and ErrRole are an invitation or a change that is not one.
 	ErrEmail err = "that is not an email address"
 	ErrRole  err = "a role is admin or member"
+	// ErrName is a name an organization may not have, and ErrUnnamed an
+	// invitation from one that has none of its own.
+	ErrName    err = "a name is 1 to 60 characters, not Personal or AgentRQ, without a web address or hidden characters"
+	ErrUnnamed err = "name your organization before you invite anybody"
 	// ErrAlreadyIn and ErrAlreadyInvited are an address that has its place.
 	ErrAlreadyIn      err = "this person is in the organization already"
 	ErrAlreadyInvited err = "this address is invited already"
@@ -64,6 +68,7 @@ const (
 	AuditMemberUpdate      audit.Action = "organization.member.update"
 	AuditMemberRemove      audit.Action = "organization.member.remove"
 	AuditLeave             audit.Action = "organization.leave"
+	AuditRename            audit.Action = "organization.rename"
 )
 
 // The actions of it that are counted.
@@ -71,6 +76,7 @@ const (
 	ActionInvitationCreate = "organization_invitation_create"
 	ActionInvitationAccept = "organization_invitation_accept"
 	ActionMemberRemove     = "organization_member_remove"
+	ActionRename           = "organization_rename"
 )
 
 type (
@@ -82,6 +88,9 @@ type (
 		// Organization is the one by works on, with its people and places, as
 		// they are shown it.
 		Organization(ctx context.Context, by entity.Acting) (entity.Organization, error)
+		// Rename gives the organization by works on a name, as entity.CleanName
+		// takes it; ErrName for one it does not.
+		Rename(ctx context.Context, by entity.Acting, name string) error
 		// Invitations are those of the organization by works on.
 		Invitations(ctx context.Context, by entity.Acting) (entity.Invitations, error)
 		// Invite keeps a place for whoever has the address, and sends them the
@@ -165,6 +174,8 @@ func (m *members) Organization(ctx context.Context, by entity.Acting) (entity.Or
 		return entity.Organization{}, err
 	}
 	org.Inviting = m.Inviting
+	// Before whoever looks is told another's by their founder's name.
+	org.Unnamed = org.Name == entity.PersonalName
 	if org.People, org.Seats, err = m.places(ctx, org.ID, by.AccountID); err != nil {
 		return entity.Organization{}, err
 	}
@@ -179,6 +190,25 @@ func (m *members) places(ctx context.Context, organizationID, accountID int64) (
 	}
 	seats, err = m.Repository.CountSeats(ctx, accountID)
 	return people, seats, err
+}
+
+func (m *members) Rename(ctx context.Context, by entity.Acting, typed string) error {
+	name, ok := entity.CleanName(typed)
+	if !ok {
+		return ErrName
+	}
+	id, err := m.change(ctx, by, func(tx repository.Repository, id int64) error {
+		if err := admin(ctx, tx, id, by.PersonID); err != nil {
+			return err
+		}
+		return tx.SaveName(ctx, id, name)
+	})
+	if err != nil {
+		return err
+	}
+	m.Count(ctx, addon.Count{Action: ActionRename, UserID: by.PersonID, Actor: "human"})
+	line(ctx, AuditRename, id).Msg("an organization was renamed")
+	return nil
 }
 
 func (m *members) Invitations(ctx context.Context, by entity.Acting) (entity.Invitations, error) {
@@ -252,6 +282,14 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	// Again: they may have been removed since.
 	if err := admin(ctx, tx, inv.OrganizationID, by.PersonID); err != nil {
 		return err
+	}
+	// The invited would be told of one called as their own is.
+	org, err := tx.GetOrganization(ctx, inv.OrganizationID)
+	if err != nil {
+		return err
+	}
+	if org.Name == entity.PersonalName {
+		return ErrUnnamed
 	}
 	if _, err := tx.GetRole(ctx, inv.OrganizationID, invitee); err == nil {
 		return ErrAlreadyIn

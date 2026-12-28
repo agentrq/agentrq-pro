@@ -164,13 +164,14 @@ Everyone has one organization, named **Personal**, and is its admin. The **Organ
 
 A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
 
-- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), and since when each member is in (`joinedAt`).
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
 
 ### Several people in one organization
 
 With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
 
+- **It needs a name of its own first.** Every organization begins as Personal, and nobody is invited to one still called that: whoever invites the first person is asked for a name where they invite. Admins change it in the settings. A name is 1 to 60 characters, without a web address or characters that hide or turn text, and not one that reads as Personal or has AgentRQ in it, as it goes into emails.
 - **Nobody is in before they said yes.** The invitation's email has a link to a page that says who invites them, to what, as what and until when. A sign-in started there is the yes. Somebody who is signed in answers with a button. Only the invited address counts: the link alone lets nobody in.
 - **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
 - **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
@@ -185,6 +186,7 @@ The **Organization** tab is where all this is done. It says how many places are 
 
 | Route, under `/api/v1/organization` | |
 |---|---|
+| `PUT /` | `{name}` renames it, for its admins |
 | `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
 | `POST /invitations` | `{email, role}`, the role `admin` or `member`. Answers `{invitation, link}`, the link only when no email was sent |
 | `POST /invitations/:id/send` | Sends it again, and answers the same |
