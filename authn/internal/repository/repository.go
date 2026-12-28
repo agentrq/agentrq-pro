@@ -87,6 +87,9 @@ type (
 		// TellNew runs what another add-on does about the new organization id,
 		// in the transaction r is on.
 		TellNew(ctx context.Context, id int64) error
+		// EndAgentTokens has the server end the tokens of every agent launched
+		// for the account, in the transaction r is on.
+		EndAgentTokens(ctx context.Context, accountID int64) error
 
 		// SaveMemberID gives the membership oldID the id newID, and
 		// SaveMemberUser every membership of the account oldID to newID.
@@ -196,6 +199,15 @@ var onNewOrganization atomic.Pointer[func(tx *gorm.DB, id int64) error]
 // OnNewOrganization has f run in the transaction that makes an organization
 // for somebody who has just come; nil for none.
 func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { onNewOrganization.Store(&f) }
+
+// onMemberRemoved is OnMemberRemoved's.
+var onMemberRemoved atomic.Pointer[func(tx *gorm.DB, accountID int64, ask ...int64) error]
+
+// OnMemberRemoved has EndAgentTokens call f, the server's
+// Host.MemberRemovedIn, which the hooks have no other way to; nil for none.
+func OnMemberRemoved(f func(tx *gorm.DB, accountID int64, ask ...int64) error) {
+	onMemberRemoved.Store(&f)
+}
 
 // snapshot has a Postgres transaction see one moment, so that an account
 // signing up meanwhile is in all of its counts or in none. SQLite's always
@@ -360,6 +372,13 @@ func (r *repository) TellNew(ctx context.Context, id int64) error {
 	if made := onNewOrganization.Load(); made != nil && *made != nil {
 		// In the context of the transaction, which knows what is to follow it.
 		return (*made)(r.DB(ctx), id)
+	}
+	return nil
+}
+
+func (r *repository) EndAgentTokens(ctx context.Context, accountID int64) error {
+	if end := onMemberRemoved.Load(); end != nil && *end != nil {
+		return (*end)(r.DB(ctx), accountID)
 	}
 	return nil
 }

@@ -50,6 +50,7 @@ func init() { addon.Register(AddOn) }
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
+	repository.OnMemberRemoved(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -89,7 +90,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
-		MemberRemoved: h.MemberRemoved,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -99,6 +99,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
 	})
+	repository.OnMemberRemoved(h.MemberRemovedIn)
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{

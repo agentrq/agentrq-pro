@@ -382,6 +382,37 @@ func TestHoldPersonal(t *testing.T) {
 	})
 }
 
+// The server ends the tokens in the transaction, and its error undoes that.
+func TestEndAgentTokens(t *testing.T) {
+	t.Cleanup(func() { OnMemberRemoved(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		OnMemberRemoved(nil)
+		s.must(s.EndAgentTokens(ctx, 7))
+		leave := func() error {
+			return s.Transaction(ctx, func(r Repository) error {
+				if err := r.CreateOrganization(ctx, personal(7).Organization); err != nil {
+					return err
+				}
+				return r.EndAgentTokens(ctx, 7)
+			})
+		}
+		there := func(db *gorm.DB) (n int64) { s.must(Organizations(db).Count(&n).Error); return n }
+		var refuse error = errDown
+		var seen []int64
+		OnMemberRemoved(func(tx *gorm.DB, accountID int64, ask ...int64) error {
+			seen = append(seen, accountID, there(tx), int64(len(ask)))
+			return refuse
+		})
+		if err := leave(); !errors.Is(err, errDown) || there(s.db) != 0 {
+			t.Errorf("refused: %v, %d there", err, there(s.db))
+		}
+		refuse = nil
+		if err := leave(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []int64{7, 1, 0, 7, 1, 0}) {
+			t.Errorf("done: %v, %d there, seen %v", err, there(s.db), seen)
+		}
+	})
+}
+
 // Another add-on's step runs in the transaction that makes an organization, and
 // its error undoes it.
 func TestTellNew(t *testing.T) {

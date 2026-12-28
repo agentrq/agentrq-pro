@@ -46,6 +46,8 @@ type memory struct {
 	calls []string
 	// told are the organizations another add-on heard of.
 	told []int64
+	// ended are the accounts whose agents' tokens ended.
+	ended []int64
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -266,6 +268,11 @@ func (m *memory) CreateOrganizations(_ context.Context, os []model.Organization)
 func (m *memory) TellNew(_ context.Context, id int64) error {
 	m.told = append(m.told, id)
 	return m.call("TellNew")
+}
+
+func (m *memory) EndAgentTokens(_ context.Context, accountID int64) error {
+	m.ended = append(m.ended, accountID)
+	return m.call("EndAgentTokens")
 }
 
 func (m *memory) SaveMemberID(_ context.Context, oldID, newID int64) error {

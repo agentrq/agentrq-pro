@@ -40,6 +40,20 @@ func TestAccountsThatDifferInCase(t *testing.T) {
 	})
 }
 
+// The ids come in pages, each account once and none that is deleted.
+func TestAccountsIDs(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		for id, deletedAt := range map[int64]*time.Time{9: nil, 7: nil, 8: &at, 10: nil} {
+			s.addAccount(id, string(rune('a'+id)), deletedAt)
+		}
+		for after, want := range map[int64][]int64{0: {7, 9}, 9: {10}, 10: nil} {
+			if ids, err := (Accounts{}).IDs(s.db, after, 2); !slices.Equal(ids, want) || err != nil {
+				t.Errorf("after %d: %v, %v, want %v", after, ids, err, want)
+			}
+		}
+	})
+}
+
 func TestAccountsNotRead(t *testing.T) {
 	s := newSQLite(t)
 	defer s.fail("query", 1)()

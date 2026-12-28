@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
@@ -128,8 +128,6 @@ type (
 		Count       func(ctx context.Context, c addon.Count)
 		Seats       func(ctx context.Context) (addon.Seats, error)
 		UserByEmail func(ctx context.Context, email string) (addon.User, error)
-		// MemberRemoved is too: it has the account's agents get new tokens.
-		MemberRemoved func(ctx context.Context, accountID int64) error
 	}
 
 	members struct{ MembersParams }
@@ -449,16 +447,15 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 		if err := tx.DeleteMember(ctx, organizationID, userID); err != nil {
 			return err
 		}
+		// They may have copied a token.
+		if err := tx.EndAgentTokens(ctx, by.AccountID); err != nil {
+			return err
+		}
 		// Or they come back by one they made to another address of theirs.
 		return tx.DeleteInvitationsBy(ctx, organizationID, userID)
 	})
 	if err != nil {
 		return err
-	}
-	// They may have copied a token. The request may end, this may not.
-	if err := m.MemberRemoved(context.WithoutCancel(ctx), by.AccountID); err != nil {
-		zlog.Error().Err(err).Str("account_id", monoflake.ID(by.AccountID).String()).
-			Msg("[authn] a member is out of an organization, but its agents keep their tokens, which they may have copied, until the next one is")
 	}
 	m.Count(ctx, addon.Count{Action: ActionMemberRemove, UserID: by.PersonID, Actor: "human"})
 	if leaves {
@@ -508,7 +505,9 @@ func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, er
 // BeforeDelete runs in the transaction that marks the account userID as
 // deleted, before the rest of it goes: ErrOthersIn while somebody else works
 // in its organization, whose work would go with it. It is the last to know
-// the address, which no invitation keeps.
+// the address, which no invitation keeps, and whom they leave: the memberships
+// go later, but the tokens of those accounts' agents, which they may have
+// copied, end with this.
 func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string) error {
 	id, err := r.GetPersonalID(ctx, userID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
@@ -523,6 +522,20 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 			return err
 		}
 		if err := r.DeleteInvitationsOf(ctx, id); err != nil {
+			return err
+		}
+	}
+	joined, err := r.ListJoined(ctx, userID)
+	if err != nil {
+		return err
+	}
+	// In one order, or two who leave the same accounts wait for each other.
+	slices.SortFunc(joined, func(a, b model.Joined) int { return cmp.Compare(a.AccountID, b.AccountID) })
+	for _, j := range joined {
+		if j.AccountID == userID {
+			continue
+		}
+		if err := r.EndAgentTokens(ctx, j.AccountID); err != nil {
 			return err
 		}
 	}

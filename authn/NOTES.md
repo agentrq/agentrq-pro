@@ -153,9 +153,10 @@
   account from before and a write that failed get theirs. Whatever ends
   somebody's own on purpose must store the row, or the next request makes it
   again.
-- **Whoever is out may have copied an agent's token**, so a leave and a removal
-  call `Host.MemberRemoved` once committed. Deleting one's account does not yet:
-  `AccountDeleting` has only the server's transaction.
+- **Whoever is out may have copied an agent's token**, so whatever ends a
+  membership of another's account calls `EndAgentTokens` in its transaction, by
+  `Host.MemberRemovedIn`: nobody is out without it. A deleted person's do so in
+  `AccountDeleting`, as `AccountDeleted` comes later and more than once.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **A name that reads as AgentRQ or a disguised Personal is refused**, our own
   team's too: its invitation would seem to be from us, or to the invited's own.
