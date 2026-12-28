@@ -24,6 +24,11 @@
           </span>
           <span class="text-xs/5 text-quiet tabular-nums">{{ o.ended }}</span>
           <span class="text-xs/5 text-ink tabular-nums sm:text-right">{{ o.data }}</span>
+          <!-- Counted only when asked for: it can take seconds for each. -->
+          <span v-if="o.dated" class="sm:col-span-3 min-h-11 sm:min-h-6 flex items-center text-xs/5">
+            <span v-if="counted[o.id]?.says" role="status" data-test="canceled-contents" class="tabular-nums text-pretty" :class="counted[o.id].failed ? 'text-red-700 dark:text-red-300' : 'text-ink'">{{ counted[o.id].says }}</span>
+            <button v-if="!counted[o.id]?.says || counted[o.id].failed" type="button" data-test="canceled-count" class="py-3 sm:py-0 font-semibold underline text-ink disabled:opacity-50" :class="counted[o.id]?.says && 'ml-2'" :aria-label="`Count what is in ${o.name} of ${o.who}`" :disabled="counted[o.id]?.busy" @click="count(o.id)">{{ counted[o.id]?.busy ? 'Counting…' : counted[o.id] ? 'Try again' : 'Count what is in it' }}</button>
+          </span>
         </li>
       </ul>
     </section>
@@ -36,9 +41,9 @@ import { computed, onMounted, ref } from 'vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
-import { fetchCanceled } from '../adminApi'
+import { fetchCanceled, fetchContents } from '../adminApi'
 import { plural } from '../money'
-import { canceledSays } from '../plans'
+import { canceledSays, contentsSay } from '../plans'
 
 const emit = defineEmits(['signed-out'])
 const { read, waiting } = useServerWait()
@@ -57,6 +62,19 @@ async function load() {
     error.value = e.message
   } finally {
     loading.value = false
+  }
+}
+
+// { busy, says, failed } of each that was counted, by its id.
+const counted = ref({})
+async function count(id) {
+  counted.value[id] = { busy: true }
+  try {
+    const contents = await fetchContents(id)
+    if (!contents) return emit('signed-out')
+    counted.value[id] = { says: contentsSay(contents) }
+  } catch (e) {
+    counted.value[id] = { says: e.message, failed: true }
   }
 }
 

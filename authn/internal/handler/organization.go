@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
 	"github.com/agentrq/agentrq-pro/authn/internal/view"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // OrganizationParams are what OrganizationRoutes serves with.
@@ -67,6 +68,19 @@ func AnswerRoutes() []string {
 // RemovalRoutes are the names of the routes by which people go: to leave, to
 // be removed, and to see and take back who is invited.
 func RemovalRoutes() []string { return []string{memberDelete, invitationList, invitationDelete} }
+
+// noOrganizationPage is the web app's page for somebody in no organization.
+const noOrganizationPage = "/no-organization"
+
+// NoAccount is what somebody without an organization of their own still
+// reaches: the answers to their invitations, and making one.
+func NoAccount(orgs controller.Organizations) *addon.NoAccount {
+	return &addon.NoAccount{
+		Is:    orgs.HasNone,
+		Pages: []string{noOrganizationPage, controller.InvitationPage},
+		Open:  append(AnswerRoutes(), OrganizationCreate, OrganizationList),
+	}
+}
 
 // OrganizationRoutes registers the routes of a signed-in person's
 // organizations. None takes an organization's id: each answers those of the

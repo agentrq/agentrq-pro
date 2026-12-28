@@ -75,7 +75,7 @@ export function headline(b) {
 }
 
 /** What becomes of the data once the subscription ended; '' where it stays. */
-export const deletion = (b) => (b.deletesAt ? `Your data is deleted on ${time(b.deletesAt)}, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
+export const deletion = (b) => (b.deletesAt ? `Your data is deleted from ${time(b.deletesAt)} on, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
 
 /** The whole number that was typed, from least to most, or null. */
 export function whole(text, least, most) {

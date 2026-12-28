@@ -176,12 +176,13 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
 - **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
 - **Somebody new who is invited** has no organization of their own. They get one when they answer no or later, go on without the invitation, or once it is gone. Somebody in no organization at all can make their own, and none is made by itself.
+- **Somebody in no organization** reaches only their invitations and making their own, beside what the server itself leaves them: exporting their data, deleting the account and signing out. Every other request is refused with `no_account`.
 - **A sign-in** starts in the only organization somebody has. With several, in their own if its plan lets it work, else in the first they joined that can. A browser keeps the one it was on last.
 - **Sending again** makes a new link, and the one before is of no use. An organization sends at most 50 invitations a day, and the same one again after a minute.
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. When a member leaves or is removed, the agents of the account are started again with new tokens.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
 The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.

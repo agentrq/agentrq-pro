@@ -27,8 +27,7 @@ import (
 func logged(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	out, was := &bytes.Buffer{}, zlog.Logger
-	// Locked: what a test runs beside itself logs too.
-	zlog.Logger = zlog.Output(zerolog.SyncWriter(out))
+	zlog.Logger = zlog.Output(zerolog.SyncWriter(out)) // runNotices writes beside the test
 	t.Cleanup(func() { zlog.Logger = was })
 	return out
 }

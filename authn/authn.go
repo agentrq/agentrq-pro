@@ -105,6 +105,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
+		MemberRemoved: h.MemberRemoved,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -121,6 +122,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
 			StartsIn:     orgs.StartsIn,
+			NoAccount:    handler.NoAccount(orgs),
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
