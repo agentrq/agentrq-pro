@@ -231,14 +231,18 @@ describe('the Billing tab', () => {
   // A checkout that was left has made them known to Stripe, with nothing to manage.
   it.each([
     ['backed out of the checkout', { status: 'none' }, []],
+    ['on Free who never paid', { status: 'free', plan: { ...pro, name: 'Free' } }, []],
     ['whose free plan ended', { status: 'freeEnded' }, []],
-    ['whose subscription ended', { status: 'ended', plan: pro, endedAt: at }, ['Invoices']],
+    ['whose subscription ended', { status: 'ended', billed: true, plan: pro, endedAt: at }, ['Invoices']],
+    // An admin's decision moves who paid before to Free: their invoices stay.
+    ['who paid and is on Free now', { status: 'free', billed: true, plan: { ...pro, name: 'Free' } }, ['Invoices']],
+    ['who paid, and whose free plan ended since', { status: 'freeEnded', billed: true }, ['Invoices']],
   ])('offers no subscription to manage to one %s', async (_, billing, buttons) => {
     await open({ ...none, hasCustomer: true, ...billing })
     expect(text('billing-portal')).toEqual(buttons)
   })
   it('leads to the invoices of a subscription that ended', async () => {
-    await open({ ...none, status: 'ended', plan: pro, endedAt: at, hasCustomer: true })
+    await open({ ...none, status: 'ended', billed: true, plan: pro, endedAt: at, hasCustomer: true })
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
   })

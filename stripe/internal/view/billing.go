@@ -53,6 +53,9 @@ type Billing struct {
 	TrialUsed    bool       `json:"trialUsed"`
 	CanSubscribe bool       `json:"canSubscribe"`
 	HasCustomer  bool       `json:"hasCustomer"`
+	// Billed is whether a subscription ever ran, whatever they are on now: there
+	// are invoices of it.
+	Billed       bool       `json:"billed"`
 	PaidUntil    *time.Time `json:"paidUntil,omitempty"`
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`

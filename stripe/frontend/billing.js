@@ -183,18 +183,19 @@ function agentsLine(b, counts, tax) {
 const paid = (n, one, many, amount, period, tax) => `${plural(n, one, many)} for ${money(n * amount)} ${each(period)}${tax}`
 
 // The amount is what Stripe says of it, or none: added up here it would be wrong
-// for who has a credit or a discount. When a trial ends stands in the headline.
+// for who has a credit or a discount. When a trial ends stands in the headline,
+// but not in that of one that is cancelled for later.
 function nextPayment(b, payment) {
   const amount = payment && pays(payment.amount, payment.taxed)
-  if (b.status === 'trial') return { label: 'First payment', value: amount ? `${amount}, when the trial ends` : 'When the trial ends', under: '' }
+  if (b.status === 'trial' && !b.endsAt) return { label: 'First payment', value: amount ? `${amount}, when the trial ends` : 'When the trial ends', under: '' }
   return { label: 'Next payment', value: amount ? `${amount} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' }
 }
 
 /** The button to Stripe's page: '' for who has nothing there to see to. */
 export function portalSays(b) {
   if (subscribed(b) || b.unknownPrice) return 'Manage subscription'
-  // Its invoices stay there. One who left a checkout has none.
-  return b.status === 'ended' ? 'Invoices' : ''
+  // The invoices of one before stay there. Who only left a checkout has none.
+  return b.billed ? 'Invoices' : ''
 }
 
 /** What an organization has and pays: [{ label, value, under }]. payment is the next one, null while it is not known. */

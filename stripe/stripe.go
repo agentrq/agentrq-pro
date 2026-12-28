@@ -167,7 +167,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Pages: []string{"/billing"},
 		// Said of every account on the list, those of deleted organizations too,
 		// so it has to be true of each.
-		Message: "Nothing runs in this account: it has no plan.",
+		Message: "Nothing runs in this account: it has no plan that is paid for.",
 		Open:    append([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete}, handler.BillingRoutes...),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans, Closed: c.ListClosed})
