@@ -76,18 +76,39 @@ type Organization struct {
 	ID   int64
 	Name string
 	Plan Plan
+	// Unnamed is one still called PersonalName, whatever Name says to whom it
+	// is shown.
+	Unnamed bool
 	// LicenseType goes with PlanLicensed.
 	LicenseType LicenseType
 	CreatedAt   time.Time
 	// Members are its people, the first to join first.
 	Members []Member
+	// Inviting is whether anybody can be invited on this server now.
+	Inviting bool
+	// People are how many are in it or invited to it, and Seats how many may
+	// be; 0 is no limit.
+	People, Seats int64
+}
+
+// NamedFor is o as the person personID, who works on the account accountID,
+// is shown it: another's Personal organization goes by the name of the person
+// whose account it is.
+func (o Organization) NamedFor(personID, accountID int64) Organization {
+	for _, m := range o.Members {
+		if m.Account.ID == accountID {
+			o.Name = Workplace{AccountID: accountID, Name: o.Name}.NamedFor(personID, m.Account).Name
+		}
+	}
+	return o
 }
 
 // Member is a person in an organization. Account is empty but for its ID when
 // the account is gone.
 type Member struct {
-	Account Account
-	Role    Role
+	Account  Account
+	Role     Role
+	JoinedAt time.Time
 }
 
 // Workplace is an account a person can work on: their own, or that of an

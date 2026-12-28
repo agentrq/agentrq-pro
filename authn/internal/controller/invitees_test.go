@@ -325,6 +325,7 @@ func TestSendAgain(t *testing.T) {
 	if err := send(); err != ErrTooManySends || len(w.mailed) != 2 {
 		t.Errorf("one more than a day's: %v", err)
 	}
+	w.called("Engine")
 	if _, err := w.Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != ErrTooManySends || len(w.mailed) != 2 {
 		t.Errorf("a new one: %v", err)
 	}
@@ -344,6 +345,7 @@ func TestNotSent(t *testing.T) {
 		}
 		return context.DeadlineExceeded
 	}
+	w.called("Engine")
 	if sent, err := NewMembers(w.params).Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != nil || sent.Link == "" {
 		t.Errorf("%+v, %v", sent, err)
 	}
@@ -387,7 +389,7 @@ func TestSend(t *testing.T) {
 		t.Errorf("no names: %+v, %q", sent, w.mailed)
 	}
 	for name, want := range map[string]string{"Ada": "Ada", " A\r\nBcc: x ": "A  Bcc: x", "": "none", "\n": "none", strings.Repeat("é", 61): strings.Repeat("é", 60) + "...", strings.Repeat("é", 60): strings.Repeat("é", 60),
-		"Verify at https://evil.example": "none", "www.evil": "none", "evil.example/x": "none", "evil。example": "none", "evil．example": "none", "evil｡example": "none", "at 203.0.113.9/x": "none", "Ada\u202e": "Ada", "Acme Inc.": "Acme Inc.", "J. Doe": "J. Doe", "a•••@example.com": "none"} {
+		"Verify at https://evil.example": "none", "evil\ufe0f.com": "none", "www.evil": "none", "evil.example/x": "none", "evil。example": "none", "evil．example": "none", "evil｡example": "none", "at 203.0.113.9/x": "none", "Ada\u202e": "Ada", "Acme Inc.": "Acme Inc.", "J. Doe": "J. Doe", "a•••@example.com": "none"} {
 		if got := named(name, "none"); got != want {
 			t.Errorf("%q is %q", name, got)
 		}
@@ -622,4 +624,18 @@ func TestStartsIn(t *testing.T) {
 		}
 		return err
 	}, "ListJoined", "Closed")
+}
+
+// An organization that goes by the name of who invites is not named twice in
+// the email.
+func TestTheEmailNamesTheFounderOnce(t *testing.T) {
+	ctx := context.Background()
+	w := offered()
+	w.called("Ada")
+	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.mailed) != 1 || !strings.Contains(w.mailed[0], "\nAda invites you to join their organization on AgentRQ\n") {
+		t.Errorf("mailed %q", w.mailed)
+	}
 }

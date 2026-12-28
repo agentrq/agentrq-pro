@@ -156,7 +156,7 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
+Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only. The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
@@ -164,13 +164,14 @@ Everyone has one organization, named **Personal**, and is its admin. The **Organ
 
 A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
 
-- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched.
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
 
 ### Several people in one organization
 
 With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
 
+- **It needs a name of its own first.** Every organization begins as Personal, and nobody is invited to one still called that: whoever invites the first person is asked for a name where they invite. Admins change it in the settings. A name is 1 to 60 characters, without a web address or characters that hide or turn text, and not one that reads as Personal or has AgentRQ in it, as it goes into emails.
 - **Nobody is in before they said yes.** The invitation's email has a link to a page that says who invites them, to what, as what and until when. A sign-in started there is the yes. Somebody who is signed in answers with a button. Only the invited address counts: the link alone lets nobody in.
 - **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
 - **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
@@ -183,8 +184,11 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
+The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
+
 | Route, under `/api/v1/organization` | |
 |---|---|
+| `PUT /` | `{name}` renames it, for its admins |
 | `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
 | `POST /invitations` | `{email, role}`, the role `admin` or `member`. Answers `{invitation, link}`, the link only when no email was sent |
 | `POST /invitations/:id/send` | Sends it again, and answers the same |
