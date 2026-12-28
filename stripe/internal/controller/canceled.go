@@ -137,7 +137,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		}
 		// Somebody may have subscribed since.
 		was := s.EndedAt
-		s, err = c.readCanceled(ctx, s.OrganizationID, r)
+		s, _, err = c.readCanceled(ctx, s.OrganizationID, r)
 		if err != nil {
 			return err
 		}
@@ -165,18 +165,18 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 }
 
 // readCanceled asks Stripe how it stands, and leaves some of Stripe's limit of
-// requests to people.
-func (c *controller) readCanceled(ctx context.Context, organizationID int64, r *round) (entity.Subscription, error) {
-	s, err := c.Refresh(ctx, organizationID)
+// requests to people. It is also the subscription in Stripe, if there is one.
+func (c *controller) readCanceled(ctx context.Context, organizationID int64, r *round) (entity.Subscription, entity.Bought, error) {
+	s, b, err := c.refresh(ctx, organizationID, checkout{})
 	if err == nil || unclear(err) {
 		r.away = 0
 	} else {
 		r.away++
 	}
 	if !wait(ctx, time.After(c.Pause)) {
-		return s, ctx.Err()
+		return s, b, ctx.Err()
 	}
-	return ofThisEnd(s), err
+	return ofThisEnd(s), b, err
 }
 
 // terms are what the end of a subscription means for an organization: whether

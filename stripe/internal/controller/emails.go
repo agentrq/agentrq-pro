@@ -23,9 +23,10 @@ type (
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		Amount entity.Amount
 		Period entity.Period
-		// Planned is that a change counts from EndsAt on, and Foreign that it was
-		// set up in Stripe, so that it cannot be taken back here.
-		Planned, Foreign bool
+		// Waits is that a change is still to come, and Changes that it counts
+		// from EndsAt on. Foreign is that somebody set up in Stripe what comes:
+		// nobody can cancel, or take that back, on the page.
+		Waits, Changes, Foreign bool
 		// Origin is the server's address, and Billing the page to subscribe on.
 		Origin, Billing string
 	}
@@ -58,13 +59,19 @@ func endsSoon(l letter) (string, string) {
 // while a change waits.
 func howToCancel(l letter) string {
 	does := `cancel before then. Open this page and choose "Manage subscription"`
-	switch {
-	case l.Foreign:
-		does = "ask the people who run " + l.Origin + " before then, as the change was set up by them. This page shows it"
-	case l.Planned:
+	if l.Waits {
 		does = `cancel before then. Open this page, take the planned change back, and then choose "Manage subscription"`
 	}
-	return fmt.Sprintf("\n\nIf you do not want that, %s:\n%s\n", does, l.Billing)
+	return "\n\nIf you do not want that, " + orAsk(l, does)
+}
+
+// orAsk is does, on the Billing page, or whom to ask for what cannot be done
+// there.
+func orAsk(l letter, does string) string {
+	if l.Foreign {
+		does = "ask the people who run " + l.Origin + " before then, as it was set up in Stripe itself. This page shows it"
+	}
+	return does + ":\n" + l.Billing + "\n"
 }
 
 func trialEnds(l letter) (string, string) {
@@ -78,7 +85,7 @@ func trialEnds(l letter) (string, string) {
 
 func renews(l letter) (string, string) {
 	with, next := "", ""
-	if l.Planned {
+	if l.Changes {
 		with = ", with the change that is planned"
 	}
 	if p := periodNames[l.Period]; p != "" {
@@ -90,7 +97,8 @@ func renews(l letter) (string, string) {
 
 func cancelled(l letter) (string, string) {
 	return "Your subscription is cancelled",
-		fmt.Sprintf("The subscription of your organization %q on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, open this page before then and choose \"Manage subscription\":\n%s\n", l.Organization, l.Origin, date(l.EndsAt), l.Billing)
+		fmt.Sprintf("The subscription of your organization %q on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, ", l.Organization, l.Origin, date(l.EndsAt)) +
+			orAsk(l, `open this page before then and choose "Manage subscription"`)
 }
 
 var periodNames = map[entity.Period]string{entity.PeriodMonth: "month", entity.PeriodYear: "year"}

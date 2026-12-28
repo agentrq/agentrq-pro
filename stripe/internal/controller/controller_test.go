@@ -49,6 +49,8 @@ func must(t testing.TB, errs ...error) {
 type broken struct {
 	repository.Repository
 	fails string
+	// failed is how often it did.
+	failed *atomic.Int32
 	// spares is how many calls of it go well before.
 	spares *int
 	// overtaken is how many readings another one was saved before.
@@ -77,7 +79,18 @@ func (b *broken) fail(call string) error {
 		*b.spares--
 		return nil
 	}
+	b.failed.Add(1)
 	return down
+}
+
+// twice waits until it failed twice more.
+func (b *broken) twice(t *testing.T) {
+	t.Helper()
+	for want, until := b.failed.Load()+2, time.Now().Add(20*time.Second); b.failed.Load() < want; time.Sleep(time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("it is not tried again")
+		}
+	}
 }
 
 func (b *broken) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, error) {
@@ -437,7 +450,7 @@ func start(t *testing.T) *world {
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
-	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{Repository: repository.New(func(context.Context) *gorm.DB { return db })}, at: now}
+	w := &world{db: db, stripe: stripetest.New(t), repo: &broken{failed: new(atomic.Int32), Repository: repository.New(func(context.Context) *gorm.DB { return db })}, at: now}
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{

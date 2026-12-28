@@ -150,23 +150,50 @@ func TestToldOfAPlannedChange(t *testing.T) {
 		}
 	}
 
-	// One from Stripe's own dashboard, which nobody can take back here.
-	for period, want := range map[entity.Period]string{entity.PeriodYear: "with the change that is planned. You then pay $", entity.PeriodMonth: "renews by itself until you cancel."} {
-		w = subscribed(t, period)
+	// What somebody set up in Stripe itself: nobody can cancel here, or take it
+	// back, also when it is at a price of ours. One that comes later than the
+	// next payment does not change that one.
+	const asks = "ask the people who run https://app.example before then"
+	for name, tc := range map[string]struct {
+		period entity.Period
+		change func(s *stripetest.Subscription)
+		says   []string
+		not    string
+	}{
+		"at another price": {entity.PeriodYear, func(s *stripetest.Subscription) { s.Next = &stripetest.Subscription{Seats: 1, Price: "price_foreign"} },
+			[]string{"with the change that is planned. You then pay $", asks}, " for the next "},
+		"in a trial": {entity.PeriodMonth, func(s *stripetest.Subscription) {
+			s.Status, s.Next = "trialing", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+		}, []string{"renews by itself until you cancel.", asks}, " every "},
+		"at our price": {entity.PeriodYear, func(s *stripetest.Subscription) { s.Next = &stripetest.Subscription{Seats: 2, Price: s.Price} },
+			[]string{"with the change that is planned.", asks}, "take the planned change back"},
+		"a year later": {entity.PeriodYear, func(s *stripetest.Subscription) {
+			s.Next, s.NextAt = &stripetest.Subscription{Seats: 1, Price: "price_foreign"}, paid.AddDate(1, 0, 0).Unix()
+		}, []string{"for the next year", asks}, "with the change"},
+		"only its end": {entity.PeriodYear, func(s *stripetest.Subscription) { s.CancelAt, s.Ends = paid.AddDate(2, 0, 0).Unix(), "cancel" },
+			[]string{"for the next year", asks}, "Manage subscription"},
+	} {
+		w = subscribed(t, tc.period)
 		w.hold(t, func(s *stripetest.Subscription) {
-			s.PaidUntil = paid.Unix()
-			if period == entity.PeriodMonth {
-				s.Status = "trialing"
-			}
-			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+			s.PaidUntil, s.Schedule = paid.Unix(), "sub_sched_9"
+			tc.change(s)
 		})
 		_, err := w.Refresh(ctx, 1)
 		must(t, err)
 		w.reminded(t, paid.Add(-day))
-		for _, says := range []string{want, "ask the people who run https://app.example before then"} {
-			if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], says) || strings.Contains(w.bodies[0], "Manage subscription") {
-				t.Errorf("a change from Stripe does not say %q: %q", says, w.bodies)
+		var body string
+		for _, b := range w.bodies {
+			if strings.Contains(b, "You") && !strings.Contains(b, "is cancelled") {
+				body = b
 			}
+		}
+		for _, says := range tc.says {
+			if !strings.Contains(body, says) {
+				t.Errorf("%s: does not say %q: %q", name, says, w.bodies)
+			}
+		}
+		if strings.Contains(body, tc.not) || strings.Contains(body, "Manage subscription") {
+			t.Errorf("%s: says too much: %q", name, body)
 		}
 	}
 }
@@ -274,7 +301,7 @@ func TestPaymentsWhileStripeIsAway(t *testing.T) {
 	running, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); w.runNotices(running) }()
-	time.Sleep(50 * time.Millisecond)
+	w.repo.twice(t)
 	stop()
 	<-done
 	if n := strings.Count(log.String(), "not everybody could be told of their next payment"); n < 2 {

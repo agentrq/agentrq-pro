@@ -13,6 +13,7 @@
 
     <div v-else-if="!billing" data-test="billing-failed" role="alert">
       <p :class="failed.status === 403 ? 'text-sm/6 text-quiet' : ERROR">{{ failed.message }}</p>
+      <p v-if="failed.status === 403 && from" data-test="billing-from" class="mt-2 text-sm/6 text-quiet">You were sent here for one of your organizations, which may be another one than you work in now.</p>
       <button v-if="failed.status !== 403" type="button" data-test="billing-retry" :class="['mt-3', SECONDARY_BUTTON]" @click="start">Try again</button>
     </div>
 
@@ -225,6 +226,8 @@ const wanted = new URL(window.location.href).searchParams.get('period') ?? ''
 // was for. This page may show another one by now.
 let back = ''
 let account = null
+// Whether it named one, also when this page cannot tell which one it shows.
+const from = ref(false)
 
 async function start() {
   loading.value = true
@@ -267,6 +270,7 @@ onMounted(() => {
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
   account = here.searchParams.get('account')
+  from.value = !!account
   if (back || account) {
     // Said once: not again when the page is loaded anew. The router keeps the
     // address in its state too, and would put it back.

@@ -79,22 +79,23 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	if r.silent() {
 		return errSilent
 	}
-	s, err := c.readCanceled(ctx, claim.OrganizationID, r)
+	s, b, err := c.readCanceled(ctx, claim.OrganizationID, r)
 	if err != nil {
 		return err
 	}
 	if s.UnknownPrice || !n.counts(s) || !n.about(s).Equal(claim.About) {
 		return nil // another notice is due, or none
 	}
-	l := letter{EndsAt: claim.About}
+	l := letter{EndsAt: claim.About, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
 	if n.kind != entity.NoticeCanceled {
 		amount, err := c.Service.NextPayment(ctx, s.SubscriptionID)
 		if err != nil {
 			return noAnswer(err)
 		}
 		price := s.PriceID
-		if !s.Next.From.IsZero() {
-			price, l.Planned, l.Foreign = s.Next.PriceID, true, s.Next.PlanID == entity.PlanNone
+		// One that was set up in Stripe can come at a later payment.
+		if l.Changes = l.Waits && !s.Next.From.After(claim.About); l.Changes {
+			price = s.Next.PriceID
 		}
 		prices, err := c.Repository.ListPrices(ctx, []string{price})
 		if err != nil {

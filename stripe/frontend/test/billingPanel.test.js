@@ -844,6 +844,17 @@ describe('the Billing tab', () => {
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
     })
 
+    it('says so where they cannot see the plan, too', async () => {
+      const no = says(403, 'Only an admin of the organization can see and change its plan.')
+      at_('/settings?tab=addon-stripe-billing&account=8')
+      await open(no)
+      expect(text('billing-from')).toEqual(['You were sent here for one of your organizations, which may be another one than you work in now.'])
+      app.unmount()
+      at_('/settings?tab=addon-stripe-billing')
+      await open(no)
+      expect(one('billing-from')).toBeUndefined()
+    })
+
     it('is not said again when they go back in the browser', async () => {
       at_('/settings?tab=addon-stripe-billing&checkout=back')
       await open()
