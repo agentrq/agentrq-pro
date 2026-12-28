@@ -62,6 +62,29 @@ type Member struct {
 	Role    Role
 }
 
+// Workplace is an account a person can work on: their own, or that of an
+// organization they are in.
+type Workplace struct {
+	AccountID int64
+	// Name is the organization's.
+	Name string
+	Role Role
+}
+
+// NamedFor is w as the person userID is shown it. Everyone's organization
+// begins as Personal, which tells nobody whose it is, so another's goes by
+// owner, whose account it is.
+func (w Workplace) NamedFor(userID int64, owner Account) Workplace {
+	if w.AccountID == userID || w.Name != PersonalName {
+		return w
+	}
+	w.Name = owner.Name
+	if w.Name == "" {
+		w.Name = owner.Email
+	}
+	return w
+}
+
 // NewPersonal is the Personal organization of the account userID, on the free
 // plan, with them as its admin.
 func NewPersonal(id, userID int64, at time.Time) Organization {
