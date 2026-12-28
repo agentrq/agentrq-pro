@@ -187,6 +187,8 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 
 The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
 
+Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
+
 | Route, under `/api/v1/organization` | |
 |---|---|
 | `PUT /` | `{name}` renames it, for its admins |

@@ -306,8 +306,13 @@ describe('signed in with the invited address', () => {
   })
 
   it('has a way on for who is invited with another address, and where the read fails', async () => {
-    await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false })
+    // Going on without it is what makes somebody new an organization of their
+    // own, so the server is told, when no invitation of their own waits.
+    const eve = await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false, mine: [] })
+    // Refused or not, they go on.
+    eve.refuse['POST /organization-invitations/later'] = [500, {}]
     await press('Go to AgentRQ')
+    expect(eve.calls).toContain('POST /organization-invitations/later')
     expect(assign).toHaveBeenCalledWith('/')
     app.unmount()
     page.remove()
@@ -323,6 +328,17 @@ describe('signed in with the invited address', () => {
     await settled()
     assign.mockClear()
     await press('Go to AgentRQ')
+    expect(state.calls).not.toContain('POST /organization-invitations/later')
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
+  it.each([
+    ['one of their own waits', (s) => s],
+    ['that cannot be told', (s) => { s.refuse['GET /organization-invitations'] = [500, {}]; return s }],
+  ])('tells the server nothing on the way past a link for another address when %s', async (_, set) => {
+    const state = set(await open(undefined, { user: { id: '9', email: 'eve@example.com' }, matches: false }))
+    await press('Go to AgentRQ')
+    expect(state.calls).not.toContain('POST /organization-invitations/later')
     expect(assign).toHaveBeenCalledWith('/')
   })
 
