@@ -106,14 +106,18 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 func (p OrganizationParams) get(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	org, err := p.Organizations.Of(ctx, monoflake.IDFromBase62(p.AccountID(c)).Int64())
+	org, err := p.Members.Organization(ctx, p.acting(c))
 	if err != nil {
 		return failed(c, err, "a person's organization could not be read")
 	}
 	if org.Deletable, err = p.Deletions.Deletable(ctx, p.acting(c)); err != nil {
 		return failed(c, err, "whether an organization can be deleted could not be read")
 	}
-	return c.JSON(mapper.OrganizationToView(org))
+	res := mapper.OrganizationToView(org)
+	if org.Seats > 0 {
+		res.Organization.PlansURL = plansPage
+	}
+	return c.JSON(res)
 }
 
 func (p OrganizationParams) delete(c fiber.Ctx) error {

@@ -276,7 +276,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 // back is where who comes back to from Stripe. It names the account they were
 // on: by then their session may be on another one.
 func (c *controller) back(from string, who entity.Buyer) string {
-	return c.Origin + billingPath + "&checkout=" + from + "&account=" + monoflake.ID(who.AccountID).String()
+	return c.billingOf(who.AccountID) + "&checkout=" + from
+}
+
+// billingOf is the Billing page, naming the account that it is meant for.
+func (c *controller) billingOf(account int64) string {
+	return c.Origin + billingPath + "&account=" + monoflake.ID(account).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who

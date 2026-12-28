@@ -61,7 +61,7 @@ describe('leaving a deleted organization', () => {
 
   it('stays and says so in the log where the list cannot be read', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    await open({ ok: false, status: 500, headers: new Headers() })
+    await open({ ok: false, status: 500, headers: new Headers(), json: async () => ({}) })
     expect(switchAccount).not.toHaveBeenCalled()
     expect(logged).toHaveBeenCalled()
   })

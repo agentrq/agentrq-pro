@@ -421,3 +421,16 @@ func TestSendingAgainKeepsAPlace(t *testing.T) {
 		t.Errorf("not read the second time: %v", err)
 	}
 }
+
+// An organization nobody named goes by its founder's name, so the email of an
+// invitation by the founder names them once.
+func TestTheEmailNamesTheFounderOnce(t *testing.T) {
+	ctx := context.Background()
+	w := offered()
+	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.mailed) != 1 || !strings.Contains(w.mailed[0], "\nAda invites you to join their organization on AgentRQ\n") {
+		t.Errorf("mailed %q", w.mailed)
+	}
+}

@@ -57,9 +57,9 @@ func TestPersonalToModel(t *testing.T) {
 func TestOrganizationToEntity(t *testing.T) {
 	ada := entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}
 	got := OrganizationToEntity(model.Organization{ID: 70, Name: "Personal", Plan: 1, CreatedAt: at},
-		[]model.Member{{ID: 7, UserID: 7, Role: 1}, {ID: 71, UserID: 8, Role: 2}}, map[int64]entity.Account{7: ada})
+		[]model.Member{{ID: 7, UserID: 7, Role: 1, CreatedAt: at}, {ID: 71, UserID: 8, Role: 2}}, map[int64]entity.Account{7: ada})
 	want := entity.Organization{ID: 70, Name: "Personal", Plan: entity.PlanFree, CreatedAt: at, Members: []entity.Member{
-		{Account: ada, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 8}, Role: entity.RoleMember},
+		{Account: ada, Role: entity.RoleAdmin, JoinedAt: at}, {Account: entity.Account{ID: 8}, Role: entity.RoleMember},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read as %+v, want %+v", got, want)
@@ -88,12 +88,12 @@ func TestWorkplacesToView(t *testing.T) {
 
 func TestOrganizationToView(t *testing.T) {
 	for want, o := range map[string]entity.Organization{
-		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin"}]}}`: {
-			ID: 70, Name: "Personal", Plan: entity.PlanLicensed,
-			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin}},
+		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","invitePeople":true,"people":2,"seats":5,"members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`: {
+			ID: 70, Name: "Personal", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 5,
+			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 		},
-		`{"organization":{"id":"00000000001","name":"","plan":"licensed","licenseType":"noncommercial","members":[]}}`: {ID: 1, Plan: entity.PlanLicensed, LicenseType: entity.LicenseNoncommercial},
-		`{"organization":{"id":"00000000001","name":"","plan":"unknown","members":[]}}`:                                {ID: 1},
+		`{"organization":{"id":"00000000001","name":"","plan":"licensed","licenseType":"noncommercial","invitePeople":false,"people":0,"seats":0,"members":[]}}`: {ID: 1, Plan: entity.PlanLicensed, LicenseType: entity.LicenseNoncommercial},
+		`{"organization":{"id":"00000000001","name":"","plan":"unknown","invitePeople":false,"people":0,"seats":0,"members":[]}}`:                                {ID: 1},
 	} {
 		if got, _ := json.Marshal(OrganizationToView(o)); string(got) != want {
 			t.Errorf("answered %s, want %s", got, want)

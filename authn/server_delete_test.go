@@ -319,21 +319,25 @@ func TestAnInterruptedDeletionIsFinished(t *testing.T) {
 // What is written after the account was emptied, as by a server that had not
 // heard of the closing yet, goes too.
 func TestWhatIsMadeAfterADeletedOrganizationWasEmptiedGoesToo(t *testing.T) {
-	setTimes(t, 50*time.Millisecond, 3*time.Second)
+	// Deleted just now all test long, until it is dated back below.
+	setTimes(t, 50*time.Millisecond, time.Hour)
 	onEachDatabase(t, func(st *starts) {
 		st.withTeams("late", func(t *testing.T, s *site) {
 			s.twoOrganizations(st.dir())
-			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
-			for end := time.Now().Add(10 * time.Second); s.count("workspaces", pat) != 0; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatal("the account was never emptied")
+			gone := func(what string) {
+				t.Helper()
+				for end := time.Now().Add(20 * time.Second); s.count("workspaces", pat) != 0; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal(what)
+					}
 				}
 			}
+			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusNoContent, "")
+			gone("the account was never emptied")
 			s.AddWorkspace(802, pat, "late")
+			gone("what was made after the first emptying stays")
+			must(t, s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-2*time.Hour)).Error)
 			s.emptied(pat)
-			if n := s.count("workspaces", pat); n != 0 {
-				t.Errorf("%d workspaces stay in the deleted organization's account", n)
-			}
 			s.want(fay, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
 		})
 	})
@@ -366,7 +370,9 @@ func TestJoiningAsAnOrganizationIsDeleted(t *testing.T) {
 				wg.Go(func() {
 					deleted, _ = s.callOn(founder, founder, http.MethodDelete, organizationPath, named("Personal"))
 				})
-				wg.Go(func() { joined, _ = s.callOn(invited, invited, http.MethodPost, invitedPath+"/"+invitation+"/accept", "") })
+				wg.Go(func() {
+					joined, _ = s.callOn(invited, invited, http.MethodPost, invitedPath+"/"+invitation+"/accept", "")
+				})
 				wg.Wait()
 				var members, gone int64
 				organization := monoflake.IDFromBase62(s.ownOrganization(founder)).Int64()

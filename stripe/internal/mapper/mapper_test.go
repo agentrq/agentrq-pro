@@ -87,6 +87,15 @@ func TestConsent(t *testing.T) {
 	}
 }
 
+func TestNotice(t *testing.T) {
+	about, claimed := time.Unix(5, 0), time.Unix(9, 0)
+	for from, want := range map[entity.NoticeKind]model.NoticeKind{entity.NoticeTrialEnds: model.NoticeTrialEnds, entity.NoticeRenews: model.NoticeRenews, entity.NoticeCanceled: model.NoticeCanceled} {
+		if got := NoticeToModel(1, from, about, claimed); got != (model.Notice{OrganizationID: 1, Kind: want, About: about.UTC(), ClaimedUntil: 9}) || NoticeKindToModel(from) != want {
+			t.Errorf("%d: %+v", from, got)
+		}
+	}
+}
+
 func TestBought(t *testing.T) {
 	ended := time.Unix(5, 0)
 	for from, want := range map[service.Status]entity.Status{

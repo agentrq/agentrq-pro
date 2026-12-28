@@ -3,19 +3,34 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // The sign-in add-on's part of the web app: its settings on the admin pages,
-// the person's organization on their Settings page, after their profile, and
-// the move off an organization of theirs that they deleted.
+// the person's organization and its people on their Settings page, after their
+// profile, the accounts its profile menu lists, the move off an organization of
+// theirs that they deleted, and the page behind an invitation.
 // The login page draws its buttons itself, from the providers the server says
 // it signs people in with.
 import { adminConfig } from './adminConfig'
+import { fetchAccounts, fetchMyInvitations } from './api'
+import { named } from './words'
 import LeaveDeleted from './components/LeaveDeleted.vue'
 import OrganizationPanel from './components/OrganizationPanel.vue'
 
 const ORGANIZATION_ICON = 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4'
 
+// The profile menu's: whom this person can work for, and as what, then the
+// invitations waiting for their answer, which a server without them lacks.
+async function accounts() {
+  const [mine, invitations] = await Promise.all([fetchAccounts(), fetchMyInvitations().catch(() => [])])
+  return [
+    ...mine.map((a) => ({ id: a.accountId, name: a.name, note: named(a.role) })),
+    ...invitations.map((i) => ({ id: `invitation-${i.id}`, name: i.organizationName, note: 'Invited', to: '/organization-invitation?list=1' })),
+  ]
+}
+
 export default {
   name: 'authn',
   adminConfig,
+  accounts,
   shell: { switcher: LeaveDeleted },
+  pages: [{ path: '/organization-invitation', name: 'authn-invitation', component: () => import('./components/InvitationPage.vue'), meta: { public: true } }],
   accountSettingsTabs: [{ id: 'organization', label: 'Organization', icon: ORGANIZATION_ICON, after: 'profile', component: OrganizationPanel }],
 }

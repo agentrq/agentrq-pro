@@ -86,18 +86,22 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 	for i, m := range members {
 		a := accounts[m.UserID]
 		a.ID = m.UserID
-		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role)}
+		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role), JoinedAt: m.CreatedAt}
 	}
 	return out
 }
 
 // OrganizationToView is an organization as the API answers it.
 func OrganizationToView(o entity.Organization) view.OrganizationResponse {
-	out := view.Organization{ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(), Deletable: o.Deletable, Members: make([]view.Member, len(o.Members))}
+	out := view.Organization{
+		ID: monoflake.ID(o.ID).String(), Name: o.Name, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(),
+		InvitePeople: o.Inviting, People: o.People, Seats: o.Seats, Members: make([]view.Member, len(o.Members)),
+		Deletable: o.Deletable,
+	}
 	for i, m := range o.Members {
 		out.Members[i] = view.Member{
 			UserID: monoflake.ID(m.Account.ID).String(), Name: m.Account.Name, Email: m.Account.Email,
-			Picture: m.Account.Picture, Role: m.Role.String(),
+			Picture: m.Account.Picture, Role: m.Role.String(), JoinedAt: m.JoinedAt.UTC(),
 		}
 	}
 	return view.OrganizationResponse{Organization: out}

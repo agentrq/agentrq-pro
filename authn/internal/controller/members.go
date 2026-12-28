@@ -79,6 +79,9 @@ type (
 	// so there is always one.
 	Members interface {
 		Invitees
+		// Organization is the one by works on, with its people and places, as
+		// they are shown it.
+		Organization(ctx context.Context, by entity.Acting) (entity.Organization, error)
 		// Invitations are those of the organization by works on.
 		Invitations(ctx context.Context, by entity.Acting) (entity.Invitations, error)
 		// Invite keeps a place for whoever has the address, and sends them the
@@ -156,6 +159,28 @@ func line(ctx context.Context, a audit.Action, organizationID int64) *zerolog.Ev
 	return audit.SuccessFromContext(ctx, a).Str("organization_id", monoflake.ID(organizationID).String())
 }
 
+func (m *members) Organization(ctx context.Context, by entity.Acting) (entity.Organization, error) {
+	org, err := m.Organizations.Of(ctx, by.AccountID)
+	if err != nil {
+		return entity.Organization{}, err
+	}
+	org.Inviting = m.Inviting
+	if org.People, org.Seats, err = m.places(ctx, org.ID, by.AccountID); err != nil {
+		return entity.Organization{}, err
+	}
+	return org.NamedFor(by.PersonID, by.AccountID), nil
+}
+
+// places are how many are in the organization or invited to it, and how many
+// may be, 0 for no limit.
+func (m *members) places(ctx context.Context, organizationID, accountID int64) (people, seats int64, err error) {
+	if people, err = m.Repository.CountPeople(ctx, organizationID); err != nil {
+		return 0, 0, err
+	}
+	seats, err = m.Repository.CountSeats(ctx, accountID)
+	return people, seats, err
+}
+
 func (m *members) Invitations(ctx context.Context, by entity.Acting) (entity.Invitations, error) {
 	none := entity.Invitations{}
 	id, err := m.Organizations.IDOf(ctx, by.AccountID)
@@ -169,11 +194,7 @@ func (m *members) Invitations(ctx context.Context, by entity.Acting) (entity.Inv
 	if err != nil {
 		return none, err
 	}
-	people, err := m.Repository.CountPeople(ctx, id)
-	if err != nil {
-		return none, err
-	}
-	seats, err := m.Repository.CountSeats(ctx, by.AccountID)
+	people, seats, err := m.places(ctx, id, by.AccountID)
 	if err != nil {
 		return none, err
 	}

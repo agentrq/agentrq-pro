@@ -255,6 +255,9 @@ func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
 	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
+	for i := range org.Members {
+		org.Members[i].JoinedAt = time.Time{} // TestOrganizationToEntity
+	}
 	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanLicensed || !reflect.DeepEqual(org.Members, want) {
 		t.Errorf("answered %+v, %v", org, err)
 	}
