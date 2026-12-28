@@ -158,6 +158,8 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 
 // hadTrial is whether there is no trial for s any more: it had its own, or who
 // asks had theirs in another organization, which may be gone.
+// Known and accepted: who opens the pages of two organizations before paying on
+// either gets two, as a trial is stored once it began.
 func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Subscription) (bool, error) {
 	if s.TrialUsed {
 		return true, nil
