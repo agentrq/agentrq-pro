@@ -894,7 +894,8 @@ paths:
         is shared into: it stops being the account's, and every workspace
         opted into the team's skills gets it. Its files lose their public
         links. 409 when the team workspace has a skill of that name; 422 when
-        it is full, or the skill is a link to a teammate's.
+        it is full, the skill is a link to a teammate's, or somebody working
+        in another account than their own is in the team themself.
       requestBody:
         required: true
         content:
