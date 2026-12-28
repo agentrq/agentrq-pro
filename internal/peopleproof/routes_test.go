@@ -122,7 +122,7 @@ var routes = map[string]route{
 	"GET /api/v1/account/paused-tasks":                  list.not("an admin's"),
 	"POST /api/v1/account/paused-tasks/start":           {body: `{"taskIds":["{pausedTask}"]}`, member: "an admin's"},
 	"GET /api/v1/account/paused-work":                   list.not("an admin's"),
-	"POST /api/v1/account/paused-work/start":            {body: `{"all":true}`, member: "an admin's"},
+	"POST /api/v1/account/paused-work/start":            {body: `{"triggerIds":["{pausedTrigger}"]}`, member: "an admin's"},
 	"GET /api/v1/organization-invitations":              own,
 	"POST /api/v1/organization-invitations/open":        {of: ofPerson, body: `{"token":"not-a-token-of-anybody"}`},
 	"POST /api/v1/organization-invitations/later":       own,
