@@ -47,7 +47,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if v.Terms != nil {
 		terms = entity.Terms{URL: v.Terms.URL, Version: v.Terms.Version}
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, Refunds: v.Refunds, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew, Renewal: v.Renewal}, true
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, Refunds: v.Refunds, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew, Renewal: v.Renewal, Promises: entity.Promises{NewPrice: v.NewPrice, Reminders: v.Reminders}}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
@@ -56,7 +56,7 @@ func BillingToView(b entity.Billing) view.Billing {
 		Status: statusNames[b.Status], AccountID: monoflake.ID(b.AccountID).String(), Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People, Invited: b.Invited, SeatsMost: max(entity.SeatsMost, b.People),
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Billed: !b.BeganAt.IsZero(), Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
-		Offers: make([]view.Offer, len(b.Offers)), Renewals: map[string]string{}, Reminds: b.Reminds, Rights: b.Terms.Rights(),
+		Offers: make([]view.Offer, len(b.Offers)), Renewals: map[string]string{}, Rights: b.Terms.Rights(),
 	}
 	for period, name := range periodNames {
 		out.Renewals[name] = entity.Renewal(period)
@@ -80,6 +80,10 @@ func BillingToView(b entity.Billing) view.Billing {
 	}
 	for i, p := range b.Offers {
 		out.Offers[i] = offerToView(p, b.Allowed)
+		out.Offers[i].Promises = map[string]view.Promises{}
+		for period, name := range periodNames {
+			out.Offers[i].Promises[name] = view.Promises(entity.PromisesOf(period, b.Trial(p), b.Reminds))
+		}
 	}
 	return out
 }
@@ -147,6 +151,6 @@ func AmountToEntity(a service.Amount) entity.Amount { return entity.Amount(a) }
 func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
 
 // PaymentToView is what is paid next, as shown.
-func PaymentToView(a entity.Amount) view.Payment {
-	return view.Payment{Amount: a.Cents, Taxed: a.Taxed}
+func PaymentToView(p entity.Payment) view.Payment {
+	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency}
 }

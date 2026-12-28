@@ -35,11 +35,12 @@ type (
 		Trial bool
 		Last  time.Time
 		// British is that the buyer may live in the United Kingdom, and Before
-		// what they paid at PaidAt for the period that runs, with the tax; PaidAt
-		// is zero for nothing yet.
-		British bool
-		Before  int64
-		PaidAt  time.Time
+		// what they paid at PaidAt for the period that runs, with the tax if there
+		// was any; PaidAt is zero for nothing yet.
+		British     bool
+		Before      int64
+		BeforeTaxed bool
+		PaidAt      time.Time
 		// Until is the last day on which a payment can be taken back, and Late
 		// that they have longer, as they are told late. Support is the address
 		// to write to, "" for none, and Managed that Stripe is the seller.
@@ -113,7 +114,7 @@ func trialEnds(l letter) (string, string) {
 		every = " every " + p
 	}
 	return "Your trial ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. Your subscription then begins, and you pay %s. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + inTheirs(l) + howToCancel(l)
+		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. You then pay %s for the first time. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + inTheirs(l) + howToCancel(l)
 }
 
 func renews(l letter) (string, string) {
@@ -184,35 +185,38 @@ func whomToAsk(l letter) string {
 // begun is all that somebody agreed to when they subscribed, for them to keep. It
 // is what stood above the button then, whatever changed since.
 func begun(l letter) (string, string) {
-	o, first := l.Order, "the first payment"
-	every, year := periodNames[o.Period], o.Period == entity.PeriodYear
-	price := entity.Amount{Cents: o.Seats * o.SeatAmount, Taxed: o.AddsTax}
-	facts := []string{o.PlanName + " with " + many(o.Seats, "seat")}
-	pay := fmt.Sprintf("%s every %s, until you cancel", dollars(price), every)
-	reminders, again := "about every six months, 7 days before a payment", ""
-	if year {
-		pay += "; that is about " + dollars(entity.Amount{Cents: (price.Cents + 6) / 12, Taxed: price.Taxed}) + " a month"
-		reminders, again = "35 days and 7 days before each payment for another year", "each payment for another year"
+	o := l.Order
+	every, tax := periodNames[o.Period], ""
+	if o.AddsTax {
+		tax = " + tax where it applies"
+	}
+	cents := o.Seats * o.SeatAmount
+	facts := []string{fmt.Sprintf("%s with %s, for %s a %s each", o.PlanName, many(o.Seats, "seat"), usd(o.SeatAmount), every)}
+	if o.AgentAmount > 0 {
+		facts = append(facts, fmt.Sprintf("no extra agents; one that you add costs %s a %s", usd(o.AgentAmount), every))
+	}
+	pay, again := fmt.Sprintf("%s%s every %s, until you cancel", usd(cents), tax, every), ""
+	if o.Period == entity.PeriodYear {
+		pay += "; that is about " + usd((cents+6)/12) + " a month"
+		if tax != "" {
+			pay += ", before tax"
+		}
+		again = "each payment for another year"
 	}
 	if o.TrialDays > 0 {
 		facts = append(facts, fmt.Sprintf("nothing to pay for the first %s, and nothing at all if you cancel before they are over", many(int64(o.TrialDays), "day")))
-		pay, again = "then "+pay, first
-		if year {
+		pay, again = "then "+pay, "the first payment"
+		if o.Period == entity.PeriodYear {
 			again += ", and of each for another year"
 		}
-		// As they come: NoticeReminds, and NoticeTrialEnds at once in a short one.
-		switch {
-		case o.TrialDays > 7 && year:
-			reminders = "7 days and 3 days before " + first + ", and " + reminders
-		case o.TrialDays > 5 && year:
-			reminders = "twice before " + first + ", the last time 3 days before it, and " + reminders
-		case o.TrialDays > 3:
-			reminders = "3 days before " + first + ", and " + reminders
-		default:
-			reminders = "of " + first + " as soon as the trial begins, and " + reminders
+	}
+	facts = append(facts, pay)
+	// As it stood there, word for word; nothing of an order from before it was kept.
+	for _, promise := range []struct{ of, says string }{{"New price", o.NewPrice}, {"Reminders", o.Reminders}} {
+		if promise.says != "" {
+			facts = append(facts, promise.of+": "+promise.says)
 		}
 	}
-	facts = append(facts, pay, "you are told 30 days before the price changes for you", "you are reminded by email "+reminders)
 
 	ticked := ""
 	for _, words := range []string{o.Renewal, o.Refunds} {
@@ -224,13 +228,23 @@ func begun(l letter) (string, string) {
 		ticked = "The sentences beside the boxes that you ticked:\n" + ticked + "\n"
 	}
 
-	next := fmt.Sprintf("It is cancelled already, and ends on %s.\n", date(l.EndsOn))
-	if l.EndsOn.IsZero() {
+	paid, theirs := "You have paid nothing yet. ", ""
+	switch {
+	case !l.PaidAt.IsZero():
+		paid = fmt.Sprintf("You paid %s on %s%s. ", usd(l.Before), whole(l.PaidAt), included(l.BeforeTaxed))
+		theirs = inTheirs(l)
+	case !l.Trial:
+		paid = ""
+	}
+	next := fmt.Sprintf("%sIt is cancelled already, and ends on %s.%s\n", paid, date(l.EndsOn), theirs)
+	if !l.EndsOn.IsZero() {
+		again = "" // No other payment comes.
+	} else {
 		with := ""
 		if l.Changes {
 			with = ", with the change that is planned"
 		}
-		next = fmt.Sprintf("The next payment is on %s: %s, tax included%s.%s\n\nIf you do not want that, %s", date(l.PaysAt), usd(l.Amount.Total), with, inTheirs(l), cancelBefore(l))
+		next = fmt.Sprintf("%sThe next payment is on %s: %s%s%s.%s\n\nIf you do not want that, %s", paid, date(l.PaysAt), usd(l.Amount.Total), included(l.Amount.Taxed), with, inTheirs(l), cancelBefore(l))
 	}
 
 	rights := []string{"You can do that from " + whole(l.EndsAt) + " until the end of " + whole(l.Until) + "."}
@@ -290,7 +304,7 @@ You get back what you paid on %s and since, %s. It is paid back within 14 days, 
 // all in one place.
 func asTheLawHasIt(l letter) string {
 	total := usd(l.Amount.Total)
-	out := fmt.Sprintf("\n\nWhat you pay if you do not cancel before then:\n- %s on %s, tax included\n", total, date(l.EndsAt))
+	out := fmt.Sprintf("\n\nWhat you pay if you do not cancel before then:\n- %s on %s%s\n", total, date(l.EndsAt), included(l.Amount.Taxed))
 	switch more := l.Amount.Total - l.Before; {
 	case l.PaidAt.IsZero():
 	case more > 0:
@@ -315,6 +329,14 @@ func dollars(a entity.Amount) string {
 		return usd(a.Cents) + " + tax"
 	}
 	return usd(a.Cents)
+}
+
+// included is what stands after an amount that has a tax in it.
+func included(taxed bool) string {
+	if taxed {
+		return ", tax included"
+	}
+	return ""
 }
 
 func usd(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }

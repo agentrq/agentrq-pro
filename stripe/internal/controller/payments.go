@@ -40,10 +40,10 @@ func paidUntil(s entity.Subscription) time.Time { return s.PaidUntil }
 // is not its seller, and it does not say all that the law below asks for.
 var notices = []notice{
 	{entity.NoticeBegun, 0, begun, func(s entity.Subscription) bool { return runs(s.Status) }, func(s entity.Subscription) time.Time { return s.BeganAt }},
-	{entity.NoticeTrialEnds, 3 * day, trialEnds, func(s entity.Subscription) bool { return s.Status == entity.StatusTrial && s.PaysAgain() }, paidUntil},
-	{entity.NoticeRenews, 35 * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
+	{entity.NoticeTrialEnds, entity.RemindsFirst * day, trialEnds, func(s entity.Subscription) bool { return s.Status == entity.StatusTrial && s.PaysAgain() }, paidUntil},
+	{entity.NoticeRenews, entity.RemindsRenewal * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
 	{entity.NoticeCanceled, 0, cancelled, func(s entity.Subscription) bool { return runs(s.Status) && !s.EndsAt.IsZero() }, func(s entity.Subscription) time.Time { return s.EndsAt }},
-	{entity.NoticeReminds, 7 * day, reminds, func(s entity.Subscription) bool {
+	{entity.NoticeReminds, entity.RemindsByLaw * day, reminds, func(s entity.Subscription) bool {
 		return (s.Status == entity.StatusActive || s.Status == entity.StatusTrial) && s.PaysAgain()
 	}, paidUntil},
 	{entity.NoticeCoolingOff, 0, canTakeBack, func(s entity.Subscription) bool { return runs(s.Status) && !s.RenewedAt.IsZero() }, func(s entity.Subscription) time.Time { return s.RenewedAt }},
@@ -88,7 +88,7 @@ func (c *controller) seeToPayments(ctx context.Context) error {
 			if n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeBegun {
 				since = now.AddDate(-1, 0, -coolingOff) // Nobody can take back what is older.
 			}
-			return c.Repository.ListNoticesDue(ctx, model.NoticesDue{Kind: mapper.NoticeKindToModel(n.kind), StripeAccount: c.Service.Account(), Now: now, Until: now.Add(n.ahead), Since: since, Most: most})
+			return c.Repository.ListNoticesDue(ctx, model.NoticesDue{Kind: mapper.NoticeKindToModel(n.kind), StripeAccount: c.Service.Account(), Now: now, Until: now.Add(n.ahead), Since: since, Most: most, Law: (entity.RemindsFirst + entity.RemindsApart) * day, Apart: entity.RemindsApart * day})
 		}
 		err := c.seeToDue(ctx, due, func(row model.Subscription, claimed time.Time, r *round) error {
 			s := mapper.SubscriptionToEntity(row)
@@ -147,9 +147,9 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		right := n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeBegun
 		if !l.British && slices.Contains(british, n.kind) || right && s.BeganAt.Before(contractsFrom) {
 			// Nothing asks for it there, and nobody asks again.
-			return c.noticeSent(ctx, claim)
+			return c.skipped(ctx, claim)
 		}
-		l.Before, l.PaidAt, l.Support, l.Managed = payer.Paid, payer.PaidAt, c.Support, b.Managed
+		l.Before, l.BeforeTaxed, l.PaidAt, l.Support, l.Managed = payer.Paid, payer.Taxed, payer.PaidAt, c.Support, b.Managed
 	}
 	switch {
 	case n.kind == entity.NoticeCanceled, !s.PaysAgain():
@@ -185,34 +185,62 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		if err != nil {
 			return noAnswer(err)
 		}
-		row, found, err := c.Repository.GetConsent(ctx, s.OrganizationID, page)
+		row, found, err := c.Repository.GetConsent(ctx, s.OrganizationID, page.CheckoutID)
 		if err != nil {
 			return err
 		}
-		if !found && c.Now().Before(claim.About.Add(day)) {
-			return nil // Stripe may not have the page and it together yet: later again.
-		}
 		if !found {
-			return c.noticeSent(ctx, claim) // Somebody made it in Stripe itself.
+			// The proof is there before the page can be opened: without any, or on
+			// a page that is not ours, somebody made it in Stripe itself.
+			if any, err := c.Repository.HasConsent(ctx, s.OrganizationID); err != nil {
+				return err
+			} else if !any || page.CheckoutID != "" {
+				return c.skipped(ctx, claim)
+			}
+		}
+		if !found || !page.Done {
+			return c.stillOpen(ctx, claim)
 		}
 		l.Consent, l.PaysAt = mapper.ConsentToEntity(row), s.PaidUntil
 		if !s.PaysAgain() {
 			l.EndsOn = s.EndsAt
 		}
 	}
-	// Whoever has no address cannot be told, now or later.
-	if err := c.tell(ctx, s.OrganizationID, l, n.says, r); err != nil && !errors.Is(err, entity.ErrNoAddress) {
+	switch err := c.tell(ctx, s.OrganizationID, l, n.says, r); {
+	case errors.Is(err, entity.ErrNoAddress) && n.kind == entity.NoticeBegun:
+		return c.stillOpen(ctx, claim) // They may have one later, and this is for them to keep.
+	case errors.Is(err, entity.ErrNoAddress):
+		return c.skipped(ctx, claim)
+	case err != nil:
 		return err
 	}
-	return c.noticeSent(ctx, claim)
-}
-
-// noticeSent keeps that claim was sent, also by a server that stops: it would
-// be told again.
-func (c *controller) noticeSent(ctx context.Context, claim model.Notice) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
-	defer cancel()
 	now := c.Now()
 	claim.SentAt = &now
-	return c.Repository.SaveNoticeSent(ctx, claim)
+	return c.saveNotice(ctx, claim)
+}
+
+// skipped keeps that nobody is to be told of claim, now or later.
+func (c *controller) skipped(ctx context.Context, claim model.Notice) error {
+	now := c.Now()
+	claim.SkippedAt = &now
+	return c.saveNotice(ctx, claim)
+}
+
+// stillOpen keeps that nobody could be told of claim yet. It is looked at again
+// when the claim is over, and once a day after the first day.
+func (c *controller) stillOpen(ctx context.Context, claim model.Notice) error {
+	now := c.Now()
+	if now.Before(claim.About.Add(day)) {
+		return nil
+	}
+	claim.ClaimedUntil = now.Add(day).Unix()
+	return c.saveNotice(ctx, claim)
+}
+
+// saveNotice keeps what became of claim, also by a server that stops: it would
+// be told again.
+func (c *controller) saveNotice(ctx context.Context, claim model.Notice) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+	defer cancel()
+	return c.Repository.SaveNotice(ctx, claim)
 }

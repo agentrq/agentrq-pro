@@ -33,8 +33,10 @@ func subscribes(t *testing.T, s *servertest.Server, pretend *stripetest.Stripe, 
 	return page.Customer
 }
 
+// order is one of Pro by the month, as the page sends it from a server without
+// email and terms.
 func order(seats, trialDays int) string {
-	return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel."}`, seats, trialDays)
+	return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true,"renewal":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.","newPrice":"You are told 30 days before it changes."}`, seats, trialDays)
 }
 
 // trialOnSale is how many days of trial the plan on sale has, whatever a new

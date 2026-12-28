@@ -13,11 +13,12 @@ import addOn from '../index.js'
 const fetchMyInvitations = vi.hoisted(() => vi.fn())
 vi.mock('../../../authn/frontend/api', () => ({ fetchMyInvitations }))
 
-const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
+const promises = { month: { newPrice: 'You are told.', reminders: 'By email.' }, year: { newPrice: 'You are told.', reminders: 'By email, each year.' } }
+const pro = { promises, id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
 const renewals = { month: 'I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.', year: 'I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel.' }
-const none = { renewals, reminds: true, status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
+const none = { renewals, status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -126,7 +127,7 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true, renewal: renewals.year }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true, renewal: renewals.year, ...promises.year }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -155,12 +156,14 @@ describe('the Billing tab', () => {
     await settled()
     expect(calls('POST /checkout')[0][1]).toMatchObject({ planName: 'Pro', terms, refunds, agreesToRenew: true })
     expect(text('billing-error')).toEqual(['Agree to the terms first.'])
-    expect(stands()).toEqual([false, true, true])
+    expect(stands()).toEqual([false, false, true])
   })
 
   it.each([
     ['price', { offers: [{ ...pro, seatMonth: 2500 }] }], ["agent's price", { offers: [{ ...pro, agentMonth: 200 }] }], ['name', { offers: [{ ...pro, name: 'Plus' }] }],
     ['trial', { trialUsed: true }], ['tax', { addsTax: true }], ['number of people', { people: 2 }],
+    // The same total, for others: four at $10 are two at $20.
+    ['number of people at the same total', { people: 2, offers: [{ ...pro, seatMonth: 1000 }] }], ['promise', { offers: [{ ...pro, promises: { ...promises, month: { newPrice: '', reminders: 'By email.' } } }] }],
   ])('has them agree anew to another %s', async (_, change) => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
     await open({ ...none, terms })
@@ -170,13 +173,43 @@ describe('the Billing tab', () => {
     expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, false, true])
   })
 
-  it('has them accept terms that are elsewhere now, and keeps the tick for the renewal', async () => {
+  it('has them agree anew to all when the terms are elsewhere', async () => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
     await open({ ...none, terms })
     server['POST /checkout'] = says(409, 'Agree to the terms first.')
     server['GET '] = { ...none, terms: { ...terms, url: 'https://b.example/terms' } }
     await click('billing-take')
-    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, true, true])
+    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, false, true])
+  })
+
+  it('clears the ticks with the number of seats, also when it comes back', async () => {
+    await open({ ...none, terms: { url: 'https://a.example/terms', version: 'January 2027' } })
+    await agree()
+    expect(one('billing-take').disabled).toBe(false)
+    await seats('2')
+    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, false, true])
+    await agree()
+    await seats('1')
+    expect([one('billing-agree-terms').checked, one('billing-agree-renewal').checked, one('billing-take').disabled]).toEqual([false, false, true])
+  })
+
+  it('shows no old day on a page that was left open overnight', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 58), toFake: ['Date', 'setInterval', 'clearInterval'] })
+    await open(none)
+    await agree()
+    const first = () => text('billing-pays')[0].match(/On (.*), if you start today/)[1]
+    expect(first()).toBe('January 4, 2027')
+    vi.advanceTimersByTime(60000)
+    await nextTick()
+    expect([first(), one('billing-take').disabled]).toEqual(['January 4, 2027', false])
+    vi.advanceTimersByTime(60000)
+    await nextTick()
+    expect([first(), one('billing-take').disabled]).toEqual(['January 5, 2027', true])
+    // A browser that slept has the new one as soon as somebody looks.
+    vi.setSystemTime(new Date(2026, 11, 31, 9))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await nextTick()
+    expect(first()).toBe('January 7, 2027')
   })
 
   it('asks for the renewal alone where there are no terms', async () => {
@@ -210,11 +243,11 @@ describe('the Billing tab', () => {
 
   it('says what everybody costs together, and asks for just that', async () => {
     await open({ ...none, people: 3, trialUsed: true })
-    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*You pay\$60\.00 a month, until you cancel\. The first payment is today\./s)
+    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*Due today\$60\.00\.After thatThe same every month, until you cancel\./s)
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true, renewal: renewals.month })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true, renewal: renewals.month, ...promises.month })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
@@ -225,7 +258,7 @@ describe('the Billing tab', () => {
     await seats('5')
     expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
     expect(text('billing-offer')[0]).toContain('50 with 5 seats')
-    expect(text('billing-pays')[0]).toMatch(/^You payNothing for 7 days, then \$100\.00 a month, until you cancel\. The first payment is on .*Money backOnly where the law gives you that right\.$/)
+    expect(text('billing-pays')[0]).toMatch(/^Due todayNothing\.First paymentOn .*, if you start today: \$100\.00\.After that.*New priceYou are told\.RemindersBy email\.Money backOnly where the law gives you that right\.$/)
     // While they type another nothing is wrong yet, and nothing moves.
     await seats('')
     expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])
@@ -413,7 +446,7 @@ describe('the Billing tab', () => {
 
   it('says at each plan that tax may come on top, before anybody has bought', async () => {
     await open({ ...none, addsTax: true, offers: [pro, studio] })
-    expect(text('billing-pays')).toEqual([expect.stringContaining('$20.00 a month + tax where it applies'), expect.stringContaining('$60.00 a month + tax where it applies')])
+    expect(text('billing-pays')).toEqual([expect.stringContaining('if you start today: $20.00 + tax where it applies.'), expect.stringContaining('Due today$60.00 + tax where it applies.')])
     expect(page.textContent.match(/tax/g)).toHaveLength(3) // the second has no trial, and says what is paid at least
     app.unmount()
     await open(none)

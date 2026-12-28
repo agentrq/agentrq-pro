@@ -99,8 +99,13 @@
   trial can be counted for the wrong one of them: which page Stripe kept is
   only known there, and our own clock does not tell.
 - **An email about a payment goes once for each date** (`Notice`): its row is the
-  claim of one server and the proof that it was sent. The amount is Stripe's,
-  not reckoned here. What Stripe sends by itself is not sent again (`notices`).
+  claim of one server, and says what became of it: sent, skipped as nobody is to
+  be told, or still open. Those are three: one that is taken for another never
+  goes. The amount is Stripe's, not reckoned here. What Stripe sends by itself is
+  not sent again (`notices`).
+- **Once cannot be promised by email, never none can**: a server that stops, or
+  gets no answer, after the mail server took one and before that is stored sends
+  it again. The other way round it would be lost.
 - **The emails for the United Kingdom are the law's, not ours to shorten**
   (`asTheLawHasIt`, `canTakeBack`; the sections stand at `contractsFrom`). The
   notice that a payment can be taken back goes alone: with anything else in it,
@@ -112,13 +117,18 @@
   nobody knows before; `Currency` says for whom (`inTheirs`).
 - **The email that a subscription has begun says what is in the consent**
   (`begun`, `GetConsent`), not what holds by now: it is the buyer's own proof,
-  and it can go late. Without a consent, as for one made in Stripe, none goes;
-  that is known only after a day, as Stripe can name a subscription before the
-  page it was bought on.
+  and it can go late. None goes for one made in Stripe, which has no page of ours.
+  Stripe can name a subscription before the page it was bought on, and before its
+  payment is through: until both are clear it is open, and asked for once a day
+  after the first (`stillOpen`).
+- **What is promised and what is sent are one rule** (`PromisesOf`,
+  `RemindsBeforeFirst`): the page shows the server's sentences, the order sends
+  them back, the consent keeps them and the email quotes them. A reminder that
+  comes at another time needs another sentence there.
 - **The buyer's country is asked at Stripe, never stored.** Each address counts,
   not the newest one alone: at a renewal the last invoice is a year old, and one
   email too many costs less than one that never came. Whoever lives
-  elsewhere has their notice marked as sent, and is so asked about every six
+  elsewhere has their notice skipped, and is so asked about every six
   months only. Whoever no country is known of is told: they may live there, and
   a notice that never came gives them a year.
 - **A change to the year in the middle of a month renews nothing**
@@ -135,6 +145,12 @@
 - **What stands above the button is the law's list** (`orderFacts`; the same Act,
   Schedule 23, Part 1), all together and right above it. It is for everybody: no
   country is known before Stripe's page.
+- **The ticks are for one exact order**: whatever of it changes clears them, also
+  to the same total. Four people at $10 are not two at $20.
+- **The customer's address changes after the page before is closed**: until then
+  somebody could pay on it with another admin's address. Who finds a newer page
+  after that ends that one too: it has the wrong address now.
+- **A member is told to ask an admin, not whom**: a name can be an address.
 - **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
   box is for the terms alone, and it does not keep which version they were. It
   is stored before the page's address is given out, for pages nobody pays too,
