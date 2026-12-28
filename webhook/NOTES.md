@@ -16,7 +16,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **Only somebody working in their own account changes a webhook** (the
   person is the account): an endpoint or a signing secret would stay theirs
   after they stop working in another's. Others read, and the list says
-  `readOnly`. The supervisor's tool cannot tell who asked it.
+  `readOnly`. The supervisor's tool cannot tell who asked it, so a change
+  action of it says `OwnAccountOnly`.
 - **A fork's events go to its parent's webhooks**, as its other settings do,
   with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or

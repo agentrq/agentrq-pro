@@ -13,6 +13,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
 
@@ -131,6 +132,7 @@ func reads(a addon.ToolAction) addon.ToolAction {
 // goes on being sent them once whoever set it has gone.
 func own(a addon.ToolAction) addon.ToolAction {
 	a.OwnAccountOnly = true
+	a.Details = strings.TrimSpace(a.Details + " Refused while several people work in the account: its own person does it on the Webhooks tab.")
 	return a
 }
 
