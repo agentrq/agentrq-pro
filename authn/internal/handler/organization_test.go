@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -21,14 +22,10 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 )
 
-// fakeOrganizations gives everyone an organization of their own.
+// fakeOrganizations lists everyone's own.
 type fakeOrganizations struct {
 	controller.Organizations
 	err error
-}
-
-func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organization, error) {
-	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanLicensed, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
 // fakeMembers answers err to whatever is asked, and keeps what that was.
@@ -40,6 +37,14 @@ type fakeMembers struct {
 
 func (f fakeMembers) ask(what ...any) {
 	*f.asked = append(*f.asked, strings.TrimSpace(fmt.Sprintln(what...)))
+}
+
+func (f fakeMembers) Organization(_ context.Context, by entity.Acting) (entity.Organization, error) {
+	f.ask("organization", by)
+	return entity.Organization{
+		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 3,
+		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
+	}, f.err
 }
 
 func (f fakeMembers) Invitations(_ context.Context, by entity.Acting) (entity.Invitations, error) {
@@ -113,7 +118,7 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {

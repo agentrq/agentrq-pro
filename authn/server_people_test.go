@@ -233,6 +233,10 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				t.Errorf("Bob works on %s", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
+			// What a member's page shows: whose it is, and since when each is in.
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Fay","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
 			// Ada signs in for the first time.
 			b := s.browser()
 			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
@@ -334,6 +338,7 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			}
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"q@example.com","role":"member"}`, http.StatusForbidden, `"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"`)
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":3`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
 			if n, err := CountPeople(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); n != 3 || err != nil {
 				t.Errorf("another add-on counts %d, %v", n, err)
 			}
