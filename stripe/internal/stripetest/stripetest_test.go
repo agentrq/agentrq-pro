@@ -154,6 +154,8 @@ func TestCheckouts(t *testing.T) {
 	}{
 		{"POST", "/v1/checkout/sessions", session, 400, "resource_missing"},
 		{"POST", "/v1/customers", "email=ada", 200, "cus_new_1"},
+		{"POST", "/v1/customers/cus_new_1", "email=bob", 200, "cus_new_1"},
+		{"POST", "/v1/customers/cus_new_2", "email=bob", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_1"},
 		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=7", 200, "cs_2"},
 		{"POST", "/v1/checkout/sessions", session + "&subscription_data[trial_period_days]=0", 400, "parameter_invalid_integer"},

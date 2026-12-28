@@ -16,12 +16,12 @@ import (
 )
 
 // keeps is whether the data of the organization is kept whatever its age. What
-// an account makes belongs to the membership with its own id: Ada's is 107.
+// an account makes belongs to the membership with its own id.
 func (w *world) keeps(t *testing.T) bool { t.Helper(); return w.keepsAt(t, now) }
 
 func (w *world) keepsAt(t *testing.T, at time.Time) bool {
 	t.Helper()
-	got, err := PlanOf(ctx, w.repo, 107, at)
+	got, err := PlanOf(ctx, w.repo, ada.AccountID, at)
 	must(t, err)
 	return got.KeepsData
 }

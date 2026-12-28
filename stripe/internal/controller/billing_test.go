@@ -15,10 +15,11 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 var (
-	ada     = entity.Buyer{OrganizationID: 1, UserID: 7, Email: "ada@example.com"}
+	ada     = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
 	monthly = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 7}
 )
 
@@ -41,9 +42,17 @@ func (w *world) personal(t *testing.T, ids ...int64) {
 	}
 }
 
+// member has user be in organization, as its founder when they are the first
+// there and founded no other.
 func (w *world) member(t *testing.T, organization, user, role int64) {
 	t.Helper()
-	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", organization*100+user, now, organization, user, role).Error)
+	id := organization*100 + user
+	var there int64
+	must(t, w.db.Table("addon_authn_members").Where("organization_id = ? OR id = ?", organization, user).Count(&there).Error)
+	if there == 0 {
+		id = user
+	}
+	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", id, now, organization, user, role).Error)
 }
 
 // shown is o as the page sends it, with what it shows.
@@ -135,7 +144,7 @@ func TestSubscribing(t *testing.T) {
 	}
 	c := w.buy(t, monthly)
 	if c.Seats != 1 || c.TrialDays != 7 || !c.Managed || c.Expires != now.Add(time.Hour).Unix() ||
-		c.Done != "https://app.example/settings?tab=addon-stripe-billing&checkout=done" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&checkout=back" {
+		c.Done != "https://app.example/settings?tab=addon-stripe-billing&checkout=done&account=00000000007" || c.Back != "https://app.example/settings?tab=addon-stripe-billing&checkout=back&account=00000000007" {
 		t.Errorf("%+v", c)
 	}
 	// Whoever closes the page and comes back is where they were.
@@ -335,7 +344,7 @@ func TestATrialMeanwhile(t *testing.T) {
 func TestWhoCannotSubscribe(t *testing.T) {
 	w := selling(t)
 	w.organizations(t, 2)
-	w.member(t, 2, 7, 1)
+	w.member(t, 2, 9, 1)
 	w.member(t, 1, 8, 2)
 	calls := map[string]func(who entity.Buyer) error{
 		"read":     func(who entity.Buyer) error { _, err := w.Billing(ctx, who); return err },
@@ -344,14 +353,14 @@ func TestWhoCannotSubscribe(t *testing.T) {
 		"portal":   func(who entity.Buyer) error { _, err := w.Portal(ctx, who); return err },
 	}
 	for name, call := range calls {
-		for _, who := range []entity.Buyer{{OrganizationID: 1, UserID: 8}, {OrganizationID: 1, UserID: 9}, {OrganizationID: 2, UserID: 8}, {}} {
+		for _, who := range []entity.Buyer{{UserID: 8, AccountID: 7}, {UserID: 9, AccountID: 7}, {UserID: 8, AccountID: 9}, {UserID: 7, AccountID: 8}, {}} {
 			if err := call(who); !errors.Is(err, entity.ErrNotAdmin) {
 				t.Errorf("%s by %+v: %v", name, who, err)
 			}
 		}
 	}
 	// One that no admin has decided on stays open and needs no plan.
-	undecided := entity.Buyer{OrganizationID: 2, UserID: 7}
+	undecided := entity.Buyer{UserID: 9, AccountID: 9}
 	for _, read := range []func(context.Context, entity.Buyer) (entity.Billing, error){w.Billing, w.RefreshBilling} {
 		if b, err := read(ctx, undecided); err != nil || b.Status != entity.StatusUnknown || len(b.Offers) != 0 || b.CanSubscribe() {
 			t.Errorf("undecided: %+v, %v", b, err)
@@ -502,7 +511,7 @@ func TestOneThatEndedAtAnotherPrice(t *testing.T) {
 }
 
 func TestCheckoutBreaksOff(t *testing.T) {
-	for _, fails := range []string{"IsAdmin", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading"} {
+	for _, fails := range []string{"ListAdmins", "GetByOrganization", "GetPlan", "ListPricesOfPlan", "CountPeople", "SaveCustomer", "SaveReading"} {
 		w := selling(t)
 		w.repo.fails = fails
 		if url, err := w.Checkout(ctx, ada, monthly); !errors.Is(err, down) || url != "" {
@@ -732,16 +741,74 @@ func TestEndGone(t *testing.T) {
 	}
 }
 
-// Root's session names no organization: it is the one they have.
-func TestRoot(t *testing.T) {
+// Who is no admin of the account they work on is told who is, and what waits
+// for them.
+func TestWhoCanPay(t *testing.T) {
 	w := selling(t)
-	root := entity.Buyer{UserID: ada.UserID, Email: "root@agentrq.local"}
-	must(t, w.db.Exec("UPDATE addon_authn_members SET id = ? WHERE user_id = ?", ada.UserID, ada.UserID).Error)
-	if b, err := w.Billing(ctx, root); err != nil || len(b.Offers) != 1 {
+	w.member(t, 1, 8, 2)
+	member := entity.Buyer{UserID: 8, AccountID: ada.AccountID}
+	says := func(want string) {
+		t.Helper()
+		if _, err := w.Billing(ctx, member); !errors.Is(err, entity.ErrNotAdmin) || err.Error() != want {
+			t.Errorf("told %v, want %s", err, want)
+		}
+	}
+	says("Only an admin of the organization can see and change its plan. Ask Person 7.")
+	for _, admin := range []int64{9, 10, 11} {
+		w.member(t, 1, admin, 1)
+	}
+	_, err := w.ClosedAccounts(ctx)
+	must(t, err)
+	says("Nothing runs until this organization has a plan, which only an admin can choose. Ask Person 7, Person 9 or Person 10.")
+	w.nameless = true
+	says("Nothing runs until this organization has a plan, which only an admin can choose.")
+}
+
+// An admin of another's account pays for that one, and sees what runs there.
+func TestAnotherAdminPays(t *testing.T) {
+	w := selling(t)
+	w.organizations(t, 2)
+	w.member(t, 2, 8, 1)
+	w.member(t, 1, 8, 1)
+	bob := entity.Buyer{UserID: 8, AccountID: ada.AccountID, Email: "bob@example.com"}
+	if b, err := w.Billing(ctx, bob); err != nil || b.People != 2 || b.ActiveAgents != ada.AccountID {
+		t.Errorf("reads %+v, %v", b, err)
+	}
+	o := monthly
+	o.Seats = 2
+	if _, err := w.Checkout(ctx, bob, o); err != nil || w.stripe.Customers()[0].Organization != "1" || w.stripe.Customers()[0].Email != "bob@example.com" {
+		t.Errorf("%v, %+v", err, w.stripe.Customers())
+	}
+	// Who pays gets the receipts, not who only opened a page.
+	ada := entity.Buyer{UserID: ada.UserID, AccountID: ada.AccountID, Email: "ada@example.com"}
+	if _, err := w.Checkout(ctx, ada, o); err != nil || len(w.stripe.Customers()) != 1 || w.stripe.Customers()[0].Email != "ada@example.com" {
+		t.Errorf("%v, %+v", err, w.stripe.Customers())
+	}
+	w.stripe.Break("/v1/customers/", 500, false)
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNoAnswer) || url != "" {
+		t.Errorf("the address is not saved: %q, %v", url, err)
+	}
+}
+
+// Root's account is as everybody's, but never closed.
+func TestRoot(t *testing.T) {
+	w := planned(t)
+	w.organizations(t, 1)
+	w.member(t, 1, addon.RootAccountID, 1)
+	root := entity.Buyer{UserID: addon.RootAccountID, AccountID: addon.RootAccountID}
+	must(t, OrganizationMade(ctx, w.repo, 1, now), w.change(t, entity.PlanPro, onSale))
+	if b, err := w.Billing(ctx, root); err != nil || len(b.Offers) != 1 || b.Closed {
 		t.Errorf("%+v, %v", b, err)
 	}
-	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" || w.stripe.Customers()[0].Email != "" {
+	if url, err := w.Checkout(ctx, root, monthly); err != nil || url == "" || w.stripe.Customers()[0].Organization != "1" {
 		t.Errorf("%q, %v, %+v", url, err, w.stripe.Customers())
+	}
+	w.member(t, 1, 8, 2)
+	if ids, err := w.ClosedAccounts(ctx); err != nil || len(ids) != 1 {
+		t.Errorf("%v, %v", ids, err)
+	}
+	if _, err := w.Billing(ctx, entity.Buyer{UserID: 8, AccountID: addon.RootAccountID}); err == nil || !strings.HasPrefix(err.Error(), string(entity.ErrNotAdmin)) {
+		t.Errorf("a member of root's: %v", err)
 	}
 	w.repo.fails = "PersonalOrganization"
 	if _, err := w.Billing(ctx, root); !errors.Is(err, down) {

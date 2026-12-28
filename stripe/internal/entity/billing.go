@@ -4,17 +4,47 @@
 
 package entity
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // SeatsMost are as many seats as an organization can buy.
 const SeatsMost int64 = 1000
 
-// Buyer is a signed-in person and the organization they work in.
+// Buyer is a signed-in person and the account they work on, which another
+// person may have founded: the plan is the account's.
 type Buyer struct {
-	OrganizationID, UserID int64
+	UserID, AccountID int64
+	// OrganizationID is the account's, which the controller looks up.
+	OrganizationID int64
 	// Email is where Stripe sends the receipts.
 	Email string
 }
+
+// NotAdminError is ErrNotAdmin for a member of an organization: Admins are the
+// names of who can pay, and Closed is whether nothing runs until somebody does.
+type NotAdminError struct {
+	Admins []string
+	Closed bool
+}
+
+func (e NotAdminError) Error() string {
+	says := string(ErrNotAdmin)
+	if e.Closed {
+		says = "Nothing runs until this organization has a plan, which only an admin can choose."
+	}
+	switch n := len(e.Admins); n {
+	case 0:
+		return says
+	case 1:
+		return says + " Ask " + e.Admins[0] + "."
+	default:
+		return says + " Ask " + strings.Join(e.Admins[:n-1], ", ") + " or " + e.Admins[n-1] + "."
+	}
+}
+
+func (NotAdminError) Is(target error) bool { return target == ErrNotAdmin }
 
 // Order is what they want to subscribe to.
 type Order struct {
@@ -32,6 +62,7 @@ type Order struct {
 
 // Billing is what an organization has and can buy.
 type Billing struct {
+	AccountID int64
 	// Its Seats are all the people of one that is on Free.
 	Subscription
 	// Plan is the plan they have, or had, and Period how often it is paid;

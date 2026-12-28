@@ -122,6 +122,18 @@ describe('a team workspace\'s Git Sync', () => {
     expect(messages()).toContain('Stopped syncing.');
   });
 
+  it('keeps you in the team when a save is refused for working in another account', async () => {
+    api.getTeamGitSync.mockResolvedValue({ enabled: false });
+    const refusal = 'only somebody working in their own account can set up Git sync';
+    api.saveTeamGitSync.mockRejectedValue(Object.assign(new Error(refusal), { status: 403, reason: 'ownAccountOnly' }));
+    const el = await mount(team);
+    await type(q(el, 'git-sync-repo'), 'acme/skills');
+    q(el, 'git-sync-form').dispatchEvent(new Event('submit'));
+    await settle();
+    expect(useTeamStore().getTeam('tm1')).toMatchObject({ name: 'Core' });
+    expect(messages()).toContain(refusal);
+  });
+
   it('reads the sync again after a teammate\'s change, and says why a change failed', async () => {
     api.getTeamGitSync.mockResolvedValue(SYNCED);
     api.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });

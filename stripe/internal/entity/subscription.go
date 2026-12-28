@@ -175,7 +175,8 @@ const (
 	ErrNoAnswer err = "no clear answer from Stripe"
 	// ErrBusy is a subscription that others keep saving.
 	ErrBusy err = "the subscription is being read by others"
-	// ErrNotAdmin is somebody who may not buy for the organization.
+	// ErrNotAdmin is somebody who may not buy for the organization; NotAdminError
+	// says who may.
 	ErrNotAdmin err = "Only an admin of the organization can see and change its plan."
 	// ErrUndecided is an organization no admin has decided on: it needs no
 	// plan yet.

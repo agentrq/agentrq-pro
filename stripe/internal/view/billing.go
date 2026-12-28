@@ -28,6 +28,7 @@ type Page struct {
 // "ended". Amounts are in cents of a US dollar.
 type Billing struct {
 	Status       string     `json:"status"`
+	AccountID    string     `json:"accountId"`
 	Plan         *Offer     `json:"plan"`
 	Period       string     `json:"period,omitempty"`
 	Seats        int64      `json:"seats"`
