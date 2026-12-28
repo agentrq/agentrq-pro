@@ -58,6 +58,11 @@ export async function fetchAccounts() {
   return (await apiCall('/organizations', 'Failed to load your organizations')).accounts
 }
 
+/** The person's own organization with all it holds, for good. `name` is what they typed, which the server checks too. */
+export function deleteOrganization(name) {
+  return apiCall('/organization', 'Failed to delete the organization', { method: 'DELETE', body: { name } })
+}
+
 /** What an invitation's link shows signed out, its address half hidden. */
 export async function previewInvitation(token) {
   return (await apiCall('/auth/invitation', 'Failed to load the invitation', { method: 'POST', body: { token } })).invitation

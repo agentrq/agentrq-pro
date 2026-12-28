@@ -63,6 +63,11 @@ const OrganizationRead = handler.OrganizationRead
 // can work on, which they need to leave a closed one for another.
 const OrganizationList = handler.OrganizationList
 
+// OrganizationDelete is the name of the route that deletes a person's own
+// organization, for an add-on that closes accounts and leaves it open: nobody
+// should have to buy a plan for what they are about to delete.
+const OrganizationDelete = handler.OrganizationDelete
+
 // OrganizationCreate is the name of the route by which somebody without an
 // organization of their own makes it.
 const OrganizationCreate = handler.OrganizationCreate
@@ -83,4 +88,11 @@ func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNam
 // Organizations selects the id of every organization.
 func Organizations(db *gorm.DB) *gorm.DB {
 	return repository.Organizations(db)
+}
+
+// OnOrganizationDeleted has f run in the transaction that deletes an
+// organization, whose error undoes it. Its account is emptied after. One
+// add-on's alone, and to be set at each start: a start begins with none.
+func OnOrganizationDeleted(f func(tx *gorm.DB, id int64) error) {
+	repository.OnOrganizationDeleted(f)
 }

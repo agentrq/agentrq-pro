@@ -27,6 +27,14 @@ type Organization struct {
 	Seats    int64    `json:"seats"`
 	PlansURL string   `json:"plansUrl,omitempty"`
 	Members  []Member `json:"members"`
+	// Deletable is whether the person who asks may delete it.
+	Deletable bool `json:"deletable,omitempty"`
+}
+
+// DeleteRequest asks for the organization to be deleted, with its name as the
+// person typed it.
+type DeleteRequest struct {
+	Name string `json:"name"`
 }
 
 // Member is a person in an organization.
