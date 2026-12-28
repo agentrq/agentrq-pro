@@ -64,7 +64,7 @@ func howToCancel(l letter) string {
 	case l.Planned:
 		does = `cancel before then. Open this page, take the planned change back, and then choose "Manage subscription"`
 	}
-	return fmt.Sprintf("\n\nIf you do not want that, %s:\n%s\n\nIf you are in several organizations, make sure that the page shows %q.\n", does, l.Billing, l.Organization)
+	return fmt.Sprintf("\n\nIf you do not want that, %s:\n%s\n", does, l.Billing)
 }
 
 func trialEnds(l letter) (string, string) {
