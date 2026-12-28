@@ -269,6 +269,50 @@ func TestIssueFollowsItsTask(t *testing.T) {
 	})
 }
 
+// A paused task is still to be begun, so its issue stays, and is not locked:
+// many are paused at once, in no order of their issues. A paused schedule is a
+// schedule, which no issue follows.
+func TestIssueWhoseTaskIsPaused(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Work", nil)
+		task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		before := g.now(t, iss.ID)
+		locked := false
+		if err := g.db.Callback().Query().After("gorm:query").Register("test:lock", func(tx *gorm.DB) {
+			sql := tx.Statement.SQL.String()
+			locked = locked || strings.Contains(sql, "addon_projects_issues") && strings.Contains(sql, "FOR UPDATE")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = g.db.Callback().Query().Remove("test:lock") }()
+		open := func(want bool) {
+			t.Helper()
+			_, err := openTaskOf(g.db, iss.ID)
+			workers, listErr := g.r.ProjectWorkers(ctx, []int64{g.p.ID})
+			if want != (err == nil) || want != (len(workers) == 1) || listErr != nil {
+				t.Errorf("open %v, worked on by %+v, %v, want %v", err, workers, listErr, want)
+			}
+		}
+		for i, status := range []string{"paused", "notstarted", "paused"} {
+			g.status(t, ctx, task.ID, status, i+1)
+			if now := g.now(t, iss.ID); now.Version != before.Version || now.TaskID != task.ID || locked {
+				t.Errorf("%s: %+v, locked %v", status, now, locked)
+			}
+			open(true)
+		}
+		g.status(t, ctx, task.ID, "completed", 4)
+		if err := g.db.Model(&coremodel.Task{ID: task.ID}).Update("cron_schedule", "0 9 * * *").Error; err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, task.ID, "paused", 5)
+		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusCompleted {
+			t.Errorf("a paused schedule moved its issue to %v", now.Status)
+		}
+		open(false)
+	})
+}
+
 // A task working on no issue sends one statement about issues, the read
 // of its link, and writes none.
 func TestIssueTaskWithoutAnIssueCostsNoStatement(t *testing.T) {

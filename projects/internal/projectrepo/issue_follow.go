@@ -134,10 +134,14 @@ func dropIssueTasks(tx *gorm.DB, taskIDs any) error {
 	return tx.Where("task_id IN (?)", taskIDs).Delete(&projectmodel.IssueTask{}).Error
 }
 
+// taskStatus is a task's status, a paused schedule's still cron: an issue
+// follows neither.
+const taskStatus = "CASE WHEN tasks.status = 'paused' AND COALESCE(tasks.cron_schedule, '') <> '' THEN 'cron' ELSE tasks.status END"
+
 // issueTasks are the tasks working on the issue.
 func issueTasks(tx *gorm.DB, issueID int64) ([]issueTask, error) {
 	rows := []issueTask{}
-	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, tasks.status, tasks.updated_at").
+	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, "+taskStatus+" AS status, tasks.updated_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Where("addon_projects_issue_tasks.issue_id = ?", issueID).Scan(&rows).Error
 	return rows, err
@@ -256,6 +260,16 @@ func (h hooks) followTaskChange(tx *gorm.DB, t addon.Task) error {
 	}
 	if err != nil {
 		return err
+	}
+	// Paused, or started again, a task not begun moves nothing. Many are at
+	// once, in their own order: no issue is locked for them, as issues are
+	// locked in id order.
+	if t.Status == "paused" || t.Status == "notstarted" {
+		var still int64
+		if err := tx.Model(&projectmodel.Issue{}).Where("id = ? AND task_id = ? AND status = ?", on.IssueID, t.ID, projectmodel.IssueStatusNotStarted).
+			Count(&still).Error; err != nil || still != 0 {
+			return err
+		}
 	}
 	iss, err := lockIssue(tx, on.IssueID)
 	if errors.Is(err, coredb.ErrNotFound) {
