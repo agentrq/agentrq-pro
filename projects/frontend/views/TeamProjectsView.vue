@@ -121,7 +121,7 @@ import ProgressMeter from '../components/projects/ProgressMeter.vue';
 import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import ProjectMark from '../components/projects/ProjectMark.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
-import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, projectProgress, useProjectEvents, workingPeople } from '../composables/useProjects';
+import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, projectProgress, useProjectEvents, workingPeople, youIn } from '../composables/useProjects';
 import { debounced } from '../composables/useIssues';
 import { loadIssueKey } from '../composables/useIssueKey';
 import { useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
@@ -167,15 +167,14 @@ async function load({ quiet = false } = {}) {
   // For New project, which sets the team's key with its first project.
   readKey(() => loadIssueKey(teamId.value)).catch(() => {});
   try {
-    const [page, roster, user] = await read(() => Promise.all([
+    const [page, roster] = await read(() => Promise.all([
       loadAllProjects(api, teamId.value),
       api.listTeamMembers(teamId.value),
-      api.fetchUser(),
     ]));
     projects.value = page.projects;
     caps.value = page.caps;
     members.value = roster.members || [];
-    me.value = user?.id || '';
+    me.value = youIn(members.value);
     failed.value = '';
   } catch (err) {
     if (lostTeam(err)) leaveTeam();

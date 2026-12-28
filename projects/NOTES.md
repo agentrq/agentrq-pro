@@ -104,6 +104,13 @@ them, which a member's task works on.
 - **People are named by the controllers, never in SQL**: rows hold account
   ids, and one `people.Users.Name` a page puts the names in, after its last
   read ([Teams' notes](../teams/NOTES.md#people-internalpeople)).
+- **An add-on can let several people work in one account.** Everything a
+  project or issue keeps goes by `AccountID`; `PersonID` is only who did it,
+  `by_user_id` in an issue's history (`newContext` names them,
+  `writeIssueActivity` and `AddIssueActivity` read it). A change made through
+  a server's own route names no person. A page's "me" is the member row
+  marked `you`, never the signed-in id. Linking a doc shares it, so it is
+  refused in a team the person is in themself (`teamrepo.notInTeam`).
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.

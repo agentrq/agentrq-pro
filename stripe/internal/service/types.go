@@ -30,8 +30,9 @@ type Subscription struct {
 	Items []Item
 	// Trial is whether it began with one.
 	Trial bool
-	// EndedAt is when it ended; zero where Stripe names no time.
-	EndedAt time.Time
+	// BeganAt is when it began, with its trial if it had one, and EndedAt when
+	// it ended; zero where Stripe names no time.
+	BeganAt, EndedAt time.Time
 	// Over is whether it can never run again.
 	Over bool
 	// PaidUntil is when the next payment is due, or the trial ends, PaidFrom

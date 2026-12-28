@@ -88,6 +88,8 @@ type Subscription struct {
 	// after it: somebody may have paid that nobody here knows of. PlanNone from
 	// then on.
 	CheckoutPlanID int16
+	// CheckoutUserID is who has a trial if that checkout is paid; 0 for nobody.
+	CheckoutUserID int64
 	// Unfinished is a subscription to a plan of ours whose first payment did
 	// not go through and still can. It is not stored.
 	Unfinished Unfinished
@@ -114,8 +116,9 @@ type Bought struct {
 	Items  []Paid
 	// Trial is whether it began with one.
 	Trial bool
-	// EndedAt is when it ended; zero for one that has not.
-	EndedAt time.Time
+	// BeganAt is when it began, and EndedAt when it ended; zero for one that
+	// has not.
+	BeganAt, EndedAt time.Time
 	// PaidUntil and EndsAt are as a Subscription has them, and PaidFrom is
 	// when the period that ends at PaidUntil began.
 	PaidFrom, PaidUntil, EndsAt time.Time
@@ -134,6 +137,19 @@ type Bought struct {
 	// paid for that change, or for the subscription to begin.
 	PendingUntil time.Time
 	InvoiceID    string
+}
+
+// Record is what stays of a subscription once nobody can ask for it any more:
+// of whose customer in which account of Stripe it was, and what for. The plan
+// is PlanNone and Period 0 where that is not known.
+type Record struct {
+	Bought         Bought
+	OrganizationID int64
+	StripeAccount  string
+	CustomerID     string
+	Plan           Plan
+	PriceID        string
+	Period         Period
 }
 
 // Next is what a subscription becomes at a time to come. PlanID is PlanNone for
