@@ -180,7 +180,7 @@ describe('what an admin sees', () => {
 
   it('says that an order which is not paid yet has people wait, and still invites', async () => {
     await open({ ordered: 3, invitations })
-    expect(text('organization-ordered')).toEqual(['An order for 3 seats is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 3 people can be in.Billing'])
+    expect(text('organization-ordered')).toEqual(['An order for 3 seats is open on Stripe’s page. Until it is paid or runs out, no more than 3 people can be in.Billing'])
     expect(one('organization-order').getAttribute('href')).toContain('addon-stripe-billing')
     expect(one('invite-form')).toBeDefined()
   })

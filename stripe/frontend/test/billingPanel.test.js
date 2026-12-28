@@ -469,7 +469,7 @@ describe('the Billing tab', () => {
     })
     it('says that an order which is not paid yet has people wait', async () => {
       await open({ ...none, invited: 2, ordered: 2 })
-      expect(text('billing-ordered')).toEqual(['An order for 2 seats is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 2 people can be in.'])
+      expect(text('billing-ordered')).toEqual(['An order for 2 seats is open on Stripe’s page. Until it is paid or runs out, no more than 2 people can be in.'])
       app.unmount()
       document.body.innerHTML = ''
       await open({ ...none, invited: 2 })

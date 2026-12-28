@@ -143,8 +143,8 @@ describe('what is paid', () => {
   ])('says who can join now, and how many seats there are too few: %j', (has, says) => expect(waitingSays({ ...active, ...has })).toBe(says))
   it.each([
     [{}, ''], [{ ordered: 2 }, ''], [{ ordered: 2, invited: 1 }, ''], [{ ordered: 2, invited: 2, seatsUnknown: true }, ''],
-    [{ ordered: 2, invited: 2 }, 'An order for 2 seats is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 2 people can be in.'],
-    [{ ordered: 1, invited: 1 }, 'An order for 1 seat is open on Stripe’s page. Until it is paid, or runs out within the hour, no more than 1 person can be in.'],
+    [{ ordered: 2, invited: 2 }, 'An order for 2 seats is open on Stripe’s page. Until it is paid or runs out, no more than 2 people can be in.'],
+    [{ ordered: 1, invited: 1 }, 'An order for 1 seat is open on Stripe’s page. Until it is paid or runs out, no more than 1 person can be in.'],
   ])('says who waits for an order that is not paid yet: %j', (has, says) => expect(orderedSays({ status: 'free', people: 1, seats: 1, ...has })).toBe(says))
   it('says why nobody new can join where the seats are not known', () => {
     expect(unknownSays(active)).toBe('')
