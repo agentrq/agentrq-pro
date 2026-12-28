@@ -42,7 +42,7 @@
         <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
           <section v-if="answer.lacks" data-test="plans-lacks" :class="BOX" class="p-4 sm:px-8">
             <h2 class="text-sm/6 font-bold text-ink">Nobody can subscribe</h2>
-            <p class="text-xs/5 text-quiet text-pretty">{{ answer.lacks }} Set it under Config and restart the server. Until then nobody needs a plan{{ answer.waiting ? `; from then on ${plural(answer.waiting, 'organization')} without one can't work until ${answer.waiting === 1 ? 'it chooses' : 'they choose'} one` : '' }}.</p>
+            <p class="text-xs/5 text-quiet text-pretty">{{ answer.lacks }} Set it under Config and restart the server. Until then nobody needs a plan{{ answer.waiting ? `; ${onSale ? 'from then on' : 'once a plan is on sale too,'} ${plural(answer.waiting, 'organization')} without one can't work until ${answer.waiting === 1 ? 'it chooses' : 'they choose'} one` : '' }}.</p>
           </section>
           <section v-if="answer.undecided" data-test="plans-undecided" :class="BOX" class="p-4 sm:px-8 flex flex-col sm:flex-row sm:items-center gap-4">
             <div class="flex-1 min-w-0">
@@ -89,9 +89,9 @@
           <p>They go on working, with the limits of Free. What is over a limit stays, but nothing new can be added there.</p>
           <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: Free keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
         </template>
-        <p v-else-if="selling">They can't work from now on until they choose a plan. Their data stays, and they can export it. To give them time, give Free instead, and set a date for its end.</p>
-        <p v-else-if="answer.lacks">They go on working until people can subscribe again, once the terms are complete. From then on they can't work until they choose a plan. Their data stays, and they can export it.</p>
-        <p v-else>They go on working until you put a plan on sale. From then on they can't work until they choose one. Their data stays, and they can export it.</p>
+        <p v-else-if="selling">They can't work from now on until they choose a plan. {{ staysSays }} To give them time, give Free instead, and set a date for its end.</p>
+        <p v-else-if="answer.lacks">They go on working until people can subscribe again, once the terms are complete{{ onSale ? '' : ' and a plan is on sale' }}. From then on they can't work until they choose a plan. {{ staysSays }}</p>
+        <p v-else>They go on working until you put a plan on sale. From then on they can't work until they choose one. {{ staysSays }}</p>
         <p v-if="failed" role="alert" :class="ERROR" class="mt-3">{{ failed }}</p>
       </div>
       <template #footer>
@@ -170,7 +170,8 @@ const about = computed(() => {
 // After how many days those that get Free lose tasks, 0 for no change.
 const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans, !!answer.value.reopened))
 
-const selling = computed(() => !answer.value.lacks && answer.value.plans.some((p) => p.state === 'onSale'))
+const onSale = computed(() => answer.value.plans.some((p) => p.state === 'onSale'))
+const selling = computed(() => !answer.value.lacks && onSale.value)
 // Whether the answer takes something from them at once.
 const harsh = computed(() => (deciding.value === 'free' ? !!freeDays.value : !!deciding.value && selling.value))
 // Why nobody has decided on them yet.
@@ -227,6 +228,8 @@ async function saved(p) {
   await router.replace({ query: { plan: p.id } })
   load()
 }
+
+const staysSays = computed(() => answer.value?.deletes ? 'They can export their data. Where a subscription ended, it is deleted 14 days after an email told their admins, or later.' : 'Their data stays, and they can export it.')
 
 /** Asks whether those without a decision get Free. What it deletes is said by the limits of now: another admin may have changed them. */
 async function askFree() {

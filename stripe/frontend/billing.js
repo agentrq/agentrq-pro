@@ -53,7 +53,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], ...offer.promises?.[period] })
+export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], knowsDeleted: !!b.deletedAt, ...offer.promises?.[period] })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 
@@ -90,13 +90,13 @@ export function headline(b) {
     case 'freeEnded':
       return { title: 'No plan', says: `Your free plan has ended. ${says || 'Choose a plan to go on working.'} Your data stays, however long you take.` }
     case 'ended':
-      return { title: 'Cancelled', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}${b.deletesAt ? '' : ' Your data is still here.'}` }
+      return { title: 'Cancelled', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}${b.deletesAt || b.deletedAt ? '' : ' Your data is still here.'}` }
   }
   return { title: 'No plan yet', says: says || 'Choose a plan to start working. Nothing runs until then, and nothing is deleted.' }
 }
 
 /** What becomes of the data once the subscription ended; '' where it stays. */
-export const deletion = (b) => (b.deletesAt ? `Your data is deleted from ${time(b.deletesAt)} on, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
+export const deletion = (b) => (b.deletedAt ? `Your data was deleted on ${time(b.deletedAt)}. With a plan you start anew.` : b.deletesAt ? `Your data is deleted from ${time(b.deletesAt)} on, and cannot be brought back. To keep it, choose a plan before then. You can also export it in the settings of your account.` : '')
 
 /** The whole number that was typed, from least to most, or null. */
 export function whole(text, least, most) {

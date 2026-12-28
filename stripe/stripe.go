@@ -41,6 +41,10 @@ const (
 	accountEnv       = "AGENTRQ_STRIPE_ACCOUNT_ID"
 	keyEnv           = "AGENTRQ_STRIPE_ACCOUNT_SECRET"
 	webhookSecretEnv = "AGENTRQ_STRIPE_WEBHOOK_SECRET"
+	// deletesEnv has the data of an organization be deleted some time after its
+	// subscription ended, if it is "true". It is here so that nobody turns it on
+	// with a click.
+	deletesEnv = "AGENTRQ_STRIPE_DELETE_CANCELED_DATA"
 )
 
 // AddOn is the add-on as it registers.
@@ -138,6 +142,10 @@ func build(h addon.Host) (addon.Parts, error) {
 	if err := accountid.CatchUp(context.Background(), h, accountIDReset); err != nil {
 		return addon.Parts{}, err
 	}
+	deletes := os.Getenv(deletesEnv) == "true"
+	if deletes {
+		zlog.Warn().Msg("[stripe] the data of organizations whose subscription ended is deleted, once their admins were told by email and had 14 days (" + deletesEnv + ")")
+	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
 		Terms:   terms,
@@ -146,7 +154,10 @@ func build(h addon.Host) (addon.Parts, error) {
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
-		Email: mailer(h), MailOn: h.MailOn, Contents: h.AccountContents,
+		Email: mailer(h), MailOn: h.MailOn, Contents: h.AccountContents, Deletes: deletes,
+		Empty: func(ctx context.Context, accountID int64, still func(context.Context, repository.Repository) error) error {
+			return h.EmptyAccount(ctx, accountID, func(tx *gorm.DB) error { return still(repository.In(tx)) })
+		},
 		UserByEmail: func(ctx context.Context, email string) (int64, error) {
 			u, err := h.UserByEmail(ctx, email)
 			if errors.Is(err, addon.ErrNotFound) {

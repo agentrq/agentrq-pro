@@ -53,7 +53,7 @@ The admins' **Plans** page says how many organizations nothing is decided on, an
 
 ## Without a plan
 
-**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, and in their settings they can export it or delete their account. It works again as soon as it has a plan.
+**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, unless you turned on [deleting it](#deleting-their-data) where a subscription ended, and in their settings they can export it or delete their account. It works again as soon as it has a plan.
 
 - **So it is once Stripe has stopped trying to collect a payment**, until the open invoice is paid. While Stripe still tries, everything works.
 - **Without a clear answer from Stripe nobody is stopped.** What was last read counts.
@@ -106,7 +106,20 @@ Stripe, as the seller, sends the others itself: that a trial has begun, that one
 
 - **Every admin of the organization gets an email** as soon as it ended. While no plan is on sale everything works without one, so the email waits until there is one. One that cannot be sent is tried again every hour.
 - **Plans → Cancelled** lists them for the server's admins.
-- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. **Count what is in it** says how many workspaces, tasks, files and other records that would be now. Nobody but the server's admins sees that date, and the emails say that the data is still there.
+- **Nothing is deleted unless the server's environment says so** (below). Until then the list only says what would be. It has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. **Count what is in it** says how many workspaces, tasks, files and other records that would be now. Nobody but the server's admins sees that date, and the emails say that the data is still there.
+
+### Deleting their data
+
+With `AGENTRQ_STRIPE_DELETE_CANCELED_DATA=true` in the environment of every server, and a restart, the data of an organization whose subscription ended is **deleted for good, 14 days after its admins were told by email**. It is off by default, and no page turns it on.
+
+- **Nothing is deleted on the day it is turned on.** Everybody whose subscription ended before gets an email with a date first, and has the full 14 days. Three days before the date a second email follows. Whoever got none of the two loses nothing: without email on the server, nothing is ever deleted.
+- **On the date Stripe is asked again.** Only when it says that this very subscription is over, the data goes. While Stripe's answer is not clear, while somebody has a payment page open, and for ten minutes after, or while another subscription of theirs can still be paid, it stays.
+- **A date counts only while they could have subscribed.** When Stripe did not answer for about an hour on the date, or no server ran for that long, they get the second email again, with three more days. After a shorter break it is only tried again. Once a plan is on sale again after none was, or the terms are complete again, everybody gets a new date, with the full 14 days.
+- **The person whose account it is has to be told.** While an email with a date cannot be sent to them, nobody else gets it and nothing is deleted; it is tried again every hour, or every day where the mail server does not answer, and the log says so. Only where they have no address, or are no admin any more, do the other admins count.
+- **Turned off, every date is dropped at once.** Turned on again, everybody has the full 14 days anew.
+- **One organization at a time, and at most 10 a day** on all servers together. The others wait, and the log says how many; the emails say "from this date on" for that reason. Each deletion is a line in the audit log, `billing.data.delete`.
+- **What goes**: the workspaces, tasks, files, docs, agents and everything else in the account, as if the person had deleted it. It cannot be undone, so keep backups for as long as you want to be able to help somebody.
+- **What stays**: the person, how they sign in, their other organizations, and the billing records. With a new plan they start anew.
 
 ## Plans
 

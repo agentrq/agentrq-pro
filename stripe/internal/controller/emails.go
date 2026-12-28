@@ -18,9 +18,8 @@ type (
 		Organization string
 		// EndsAt is when the plan ends, or ended.
 		EndsAt time.Time
-		// DeletesAt is when the data is deleted, zero for never, and Was the
-		// date that they were told before.
-		DeletesAt, Was time.Time
+		// DeletesAt is when the data is deleted, zero for never.
+		DeletesAt time.Time
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		// Currency is what Stripe turns it into, "" for nothing else.
 		Amount   entity.Amount
@@ -375,5 +374,5 @@ You can also export it before then, in the settings of your account.
 
 func keptAfterAll(l letter) (string, string) {
 	return "Your data is not deleted",
-		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted from %s on. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, date(l.Was), l.Billing)
+		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, l.Billing)
 }

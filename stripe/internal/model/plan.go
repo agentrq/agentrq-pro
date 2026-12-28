@@ -44,9 +44,17 @@ type Plan struct {
 	// SeenAt is when, in seconds, a server ran with the add-on on last: of the
 	// Free plan alone, 0 for the others.
 	SeenAt int64 `gorm:"not null;default:0"`
+	// AwaySince is since when, in seconds, Stripe has not answered, and AwayAt
+	// when it did not last, both 0 while it does: of the Free plan alone, as well.
+	AwaySince int64 `gorm:"not null;default:0"`
+	AwayAt    int64 `gorm:"not null;default:0"`
 	// Revision goes up with each save.
 	Revision int64 `gorm:"not null;default:0"`
 }
+
+// Away is since when Stripe has not answered, and when it did not last. It has
+// no table.
+type Away struct{ AwaySince, AwayAt int64 }
 
 // PlanCount is how many organizations are on a plan. It has no table.
 type PlanCount struct {

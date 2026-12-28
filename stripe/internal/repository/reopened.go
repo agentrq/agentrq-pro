@@ -6,6 +6,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -21,6 +22,22 @@ func (r *repository) SaveSeen(ctx context.Context, plan int16, now time.Time) er
 func (r *repository) SaveSeenAgain(ctx context.Context, plan int16, now, before time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.Plan{}).Where("id = ? AND seen_at > 0 AND seen_at < ?", plan, before.Unix()).UpdateColumn("seen_at", now.Unix())
 	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) SaveAway(ctx context.Context, plan int16, now, last time.Time) error {
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).UpdateColumns(map[string]any{
+		"away_since": gorm.Expr("CASE WHEN away_since = 0 OR away_at < ? THEN ? ELSE away_since END", last.Unix(), now.Unix()),
+		"away_at":    now.Unix(),
+	}).Error
+}
+
+func (r *repository) GetAway(ctx context.Context, plan int16) (out model.Away, err error) {
+	err = r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).Select("away_since, away_at").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) SaveAnswered(ctx context.Context, plan int16) error {
+	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).UpdateColumns(map[string]any{"away_since": 0, "away_at": 0}).Error
 }
 
 // closed are the organizations at one of statuses, but for those that pay a
@@ -40,7 +57,14 @@ func (r *repository) SaveReopened(ctx context.Context, statuses []model.Status, 
 	// and once an admin has decided they are told anew.
 	set := canceledColumns(model.Subscription{UpdatedAt: now})
 	set["reopened"], set["readings"] = true, gorm.Expr("readings + 1")
-	return closed(r.conn(ctx), statuses).UpdateColumns(set).Error
+	gone := goneColumns(now)
+	gone["reopened"], gone["readings"] = true, set["readings"]
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		return errors.Join(
+			closed(tx, statuses).Where("canceled_deleted_at IS NULL").UpdateColumns(set).Error,
+			closed(tx, statuses).UpdateColumns(gone).Error,
+		)
+	})
 }
 
 // reopened are those at one of statuses that an admin has yet to decide on.

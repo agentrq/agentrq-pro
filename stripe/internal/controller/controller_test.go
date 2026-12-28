@@ -468,8 +468,15 @@ type world struct {
 	mails, bodies []string
 	noMail        bool
 	// uncounted is why the server does not count what is in an account.
-	uncounted   error
+	uncounted error
+	// nothing is whether the accounts are empty.
+	nothing     bool
 	unreachable map[int64]bool
+	// emptied are the accounts whose data was deleted, emptying is called as
+	// that begins, and unemptied is why it fails at its end.
+	emptied   []int64
+	emptying  func()
+	unemptied error
 	// homeless have no address.
 	homeless map[int64]bool
 	// opened is how often the server was asked to read who is closed, and
@@ -515,7 +522,20 @@ func start(t *testing.T) *world {
 			if w.uncounted != nil {
 				return nil, w.uncounted
 			}
+			if w.nothing {
+				return map[string]int64{"workspaces": 0, "telemetries": 1, "daily_telemetries": 1, "push_subscriptions": 1}, nil
+			}
 			return map[string]int64{"workspaces": account, "tasks": 2, "files": 3, "messages": 4, "events": 5}, nil
+		},
+		Empty: func(ctx context.Context, account int64, still func(context.Context, repository.Repository) error) error {
+			if w.emptying != nil {
+				w.emptying()
+			}
+			err := w.repo.Transaction(ctx, func(r repository.Repository) error { return errors.Join(still(ctx, r), w.unemptied) })
+			if err == nil {
+				w.emptied = append(w.emptied, account)
+			}
+			return err
 		},
 		Email: func(_ context.Context, userID int64, subject, body string) error {
 			if w.unreachable[userID] {

@@ -26,8 +26,16 @@ func TestDeletesAt(t *testing.T) {
 		"with a status not known so far": func(s *Subscription) { s.Status = StatusUnknown },
 	} {
 		s := is
+		s.Canceled.DeletedAt, s.Reopened = date, true
+		if s.DataDeletedAt() != date {
+			t.Errorf("deleted, with an admin to decide: %v", s.DataDeletedAt())
+		}
+		s.Reopened = false
 		if change(&s); !s.DeletesAt().IsZero() {
 			t.Errorf("%s: deleted at %v", name, s.DeletesAt())
+		}
+		if known := name == "told of the end, but no date"; s.DataDeletedAt().IsZero() == known {
+			t.Errorf("%s: was deleted at %v", name, s.DataDeletedAt())
 		}
 	}
 }
