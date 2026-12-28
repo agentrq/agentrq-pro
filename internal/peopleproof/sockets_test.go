@@ -42,7 +42,7 @@ func (s *site) dial(path string, header map[string]string) (int, <-chan struct{}
 	return http.StatusSwitchingProtocols, ended
 }
 
-// held fails when a socket has ended already, or could not be opened.
+// isOpen fails when a socket has ended already, or could not be opened.
 func isOpen(t *testing.T, name string, status int, ended <-chan struct{}) {
 	t.Helper()
 	if status != http.StatusSwitchingProtocols {
