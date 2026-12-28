@@ -18,6 +18,7 @@ vi.mock('../../../agentrq/frontend/src/composables/useToasts', () => ({ useToast
 import { fetchPausedWork } from '../../../agentrq/frontend/src/api';
 import { listTeams, listTeamMembers, removeTeamMember } from '../api';
 import { settle } from '../../../agentrq/frontend/src/composables/useSettledAnswer';
+import { notifyWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
 import TeamsOfLeavers from '../components/TeamsOfLeavers.vue';
 import teams from '..';
 
@@ -82,6 +83,7 @@ describe("Teams' part of the paused work page", () => {
     await mount();
     await click(all('[data-test="remove-from-team"]')[0]);
     expect(document.body.textContent).toContain('Bob no longer sees what is shared with Release');
+    expect(document.body.textContent).toContain('Anybody who works in Bob’s own organization loses it too.');
     expect(removeTeamMember).not.toHaveBeenCalled();
     listTeams.mockResolvedValue({ teams: [] });
     await click(button('Remove from team'));
@@ -106,6 +108,14 @@ describe("Teams' part of the paused work page", () => {
     expect(toasts.notifyError).toHaveBeenCalledWith('The team changed');
     expect(listTeams).toHaveBeenCalledTimes(2);
     expect(all('[data-test="row-teams"]')).toHaveLength(2);
+  });
+
+  it('reads again after an agent in the tab changed something', async () => {
+    await mount();
+    listTeams.mockResolvedValue({ teams: [] });
+    notifyWebMCPChange();
+    await settled();
+    expect(el.querySelector('[data-test="section-teams"]')).toBeNull();
   });
 
   it('says why it could not read', async () => {

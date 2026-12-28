@@ -28,7 +28,7 @@
     </ul>
   </section>
   <DeleteModal :show="!!asked" title="Remove from the team?" confirm-label="Remove from team"
-    :message="`${asked?.person} no longer sees what is shared with ${asked?.team}, and what they shared with it is taken back.`"
+    :message="`${asked?.person} no longer sees what is shared with ${asked?.team}, and what they shared with it is taken back. Anybody who works in ${asked?.person}’s own organization loses it too.`"
     @close="asked = null" @confirm="remove" />
 </template>
 
@@ -39,6 +39,7 @@ import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vu
 import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { vSettled } from '../../../agentrq/frontend/src/composables/useSettledAnswer';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { onWebMCPChange } from '../../../agentrq/frontend/src/composables/useWebMCPChanges';
 import { SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { listTeamMembers, listTeams, removeTeamMember } from '../api';
 
@@ -91,4 +92,6 @@ async function remove() {
 }
 
 onMounted(load);
+// An agent in this tab may remove somebody too.
+onWebMCPChange(load);
 </script>

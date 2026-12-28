@@ -16,7 +16,11 @@
 
     <p v-if="organization.pausedWork" data-test="organization-paused" class="text-xs text-gray-700 dark:text-zinc-300">
       {{ pausedSaid }}
-      <router-link data-test="organization-paused-link" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
+      <router-link data-test="organization-paused-link" :class="PAGE_LINK" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
+    </p>
+    <!-- With nothing paused, the page still lists what somebody who left can reach. -->
+    <p v-else-if="leftBehind" data-test="organization-left" class="text-xs text-gray-700 dark:text-zinc-300">
+      <router-link data-test="organization-left-link" :class="PAGE_LINK" to="/tasks/paused">See what people who left can still reach</router-link>
     </p>
 
     <template v-if="admin && organization.invitePeople">
@@ -126,8 +130,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { fetchMachines } from '../../../agentrq/frontend/src/api'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { fetchMachines, fetchPausedWork } from '../../../agentrq/frontend/src/api'
 import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
@@ -152,6 +156,7 @@ const props = defineProps({
 })
 
 const ROW_ACTION = 'text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40 pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25'
+const PAGE_LINK = 'font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100'
 const DANGER_TEXT = '!text-red-600 dark:!text-red-400'
 // Out of the way until the row is pointed at or has the focus; a finger can't point.
 const QUIET = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'
@@ -183,8 +188,20 @@ const founderStays = computed(() => (props.account === props.me
   : `The account is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
 
 const pausedSaid = computed(() => (props.organization.pausedWork === 1
-  ? 'One schedule or task of somebody who left is paused.'
-  : `${props.organization.pausedWork} schedules and tasks of people who left are paused.`))
+  ? 'One schedule, task or trigger of somebody who left is paused.'
+  : `${props.organization.pausedWork} schedules, tasks and triggers of people who left are paused.`))
+
+// Whether somebody has left the account, which its admins alone are told. Read
+// again with the organization, as after a removal.
+const leftBehind = ref(false)
+watch(() => props.organization, async () => {
+  if (myRole.value !== 'admin') return
+  try {
+    leftBehind.value = (await fetchPausedWork()).leftUserIds.length > 0
+  } catch {
+    // The page says the rest; the link is back at the next read.
+  }
+}, { immediate: true })
 
 const busy = ref(false)
 const problem = ref('')
