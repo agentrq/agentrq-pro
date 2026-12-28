@@ -276,6 +276,9 @@ func TestCoreHookFailures(t *testing.T) {
 		"tasks deleted, their links": {"delete", "addon_projects_issue_links", func(g issueRig, task coremodel.Task) error {
 			return g.r.change(ctx, func(tx *gorm.DB) error { return g.r.hooks.TasksDeleted(tx, []int64{task.ID}) })
 		}},
+		"tasks deleted, projects' links to them": {"delete", "addon_projects_project_links", func(g issueRig, task coremodel.Task) error {
+			return g.r.change(ctx, func(tx *gorm.DB) error { return g.r.hooks.TasksDeleted(tx, []int64{task.ID}) })
+		}},
 		"a workspace archived": {"delete", "addon_projects_project_workspaces", func(g issueRig, task coremodel.Task) error {
 			_, err := g.r.ArchiveWorkspace(ctx, coremodel.Workspace{ID: pjBackend, UserID: pjAlice})
 			return err

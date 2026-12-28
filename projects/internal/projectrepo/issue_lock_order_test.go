@@ -261,7 +261,7 @@ func TestIssueReviewEdges(t *testing.T) {
 		if err := g.db.Transaction(func(tx *gorm.DB) error { return dropWorkspaceProjects(tx, 1, pjBackend, pjAlice, teamT0) }); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := g.r.ListIssueActivities(ctx, iss.ID, 50, 0)
+		rows, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 50, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

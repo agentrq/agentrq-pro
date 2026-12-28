@@ -947,14 +947,14 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A linked task's title shows while it works on the issue.
-		linked, err := g.r.ListIssueActivities(ctx, iss.ID, 3, 0)
+		linked, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 3, 0)
 		if err != nil || len(linked) != 3 || linked[2].TaskTitle != "t" {
 			t.Fatalf("while linked: %+v, %v", linked, err)
 		}
 		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), task.ID); err != nil {
 			t.Fatal(err)
 		}
-		rows, err := g.r.ListIssueActivities(ctx, iss.ID, 50, 0)
+		rows, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 50, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -977,7 +977,7 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("history\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-		page, err := g.r.ListIssueActivities(ctx, iss.ID, 2, rows[1].ID)
+		page, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 2, rows[1].ID)
 		if err != nil || len(page) != 2 || page[0].ID != rows[2].ID {
 			t.Errorf("a page after the second: %+v, %v", page, err)
 		}
@@ -1045,7 +1045,7 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 			}},
 			{"sub-issues counted", func() error { _, err := g.r.CountSubIssues(ctx, []int64{iss.ID}); return err }},
 			{"an issue's tasks", func() error { _, err := g.r.ListIssueTasks(ctx, iss.ID); return err }},
-			{"an issue's history", func() error { _, err := g.r.ListIssueActivities(ctx, iss.ID, 20, 0); return err }},
+			{"an issue's history", func() error { _, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 20, 0); return err }},
 			{"projects counted", func() error { _, err := g.r.ProjectIssueCounts(ctx, []int64{g.p.ID}); return err }},
 			{"milestones counted", func() error { _, err := g.r.MilestoneIssueCounts(ctx, g.p.ID); return err }},
 			{"projects' workers", func() error { _, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID}); return err }},
@@ -1333,7 +1333,7 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 			if _, err := g.r.ListIssueTasks(ctx, f.parent.ID); err != nil {
 				return err
 			}
-			if _, err := g.r.ListIssueActivities(ctx, f.parent.ID, 9, 0); err != nil {
+			if _, err := g.r.ListIssueActivities(ctx, f.parent.ID, 0, 9, 0); err != nil {
 				return err
 			}
 			if _, err := g.r.ProjectIssueCounts(ctx, []int64{g.p.ID}); err != nil {
@@ -1458,12 +1458,12 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker added": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.AddIssueBlocker(ctx, issueChange(f.sub.ID, 0), f.lone.ID, 9)
+			return addBlocker(ctx, g.r, issueChange(f.sub.ID, 0), f.lone.ID, 9)
 		},
 		"a loop refused": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			err := g.r.AddIssueBlocker(ctx, issueChange(f.lone.ID, 0), f.parent.ID, 9)
+			err := addBlocker(ctx, g.r, issueChange(f.lone.ID, 0), f.parent.ID, 9)
 			if cycle := new(IssueBlockerCycle); errors.As(err, &cycle) {
 				return nil
 			}
@@ -1472,7 +1472,7 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker removed": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.RemoveIssueBlocker(ctx, issueChange(f.parent.ID, 0), f.lone.ID)
+			return removeBlocker(ctx, g.r, issueChange(f.parent.ID, 0), f.lone.ID)
 		},
 		"blocker reads": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
