@@ -156,6 +156,8 @@
   can end, or get fewer seats, while a yes waits. "Closed" is an answer of its
   own there, as a closed plan has no number of seats and that is "no limit"
   elsewhere: everybody invited could be in before one seat is paid for.
+- **The end of an invitation is looked at as it is used** (`UseInvitation`), in
+  the same transaction: it can pass while a yes waits.
 - **Who is invited is told one thing** (`ErrNotNow`), on the page and after
   signing in: they are not in, and what was bought is not theirs to know.
 - **Who holds an organization waits 5 seconds at most for any row** on Postgres

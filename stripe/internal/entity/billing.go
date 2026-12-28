@@ -247,6 +247,9 @@ type Billing struct {
 	// SeatsUnknown is that nobody can say how many seats there are now, and
 	// that nobody who is invited joins until then.
 	SeatsUnknown bool
+	// Ordered are the seats of an order that may be paid any moment, 0 for
+	// none: nobody who is invited joins beyond them.
+	Ordered int64
 	// Offers are the plans they can subscribe to.
 	Offers []Plan
 	// Allowed is what each of these plans allows of each kind of limit, by the

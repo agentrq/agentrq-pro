@@ -60,6 +60,7 @@
           <button v-if="canChange" type="button" data-test="billing-add-seats" :class="SECONDARY_BUTTON" class="shrink-0" @click="toSeats">Add seats</button>
         </div>
 
+        <p v-if="ordered && !confirming" role="status" data-test="billing-ordered" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ ordered }}</p>
         <div v-if="unknown && !confirming" role="status" data-test="billing-seats-unknown" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
           <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ unknown }}</p>
           <button v-if="!stale && !billing.changing" type="button" data-test="billing-look-seats" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="lookAgain">Look again</button>
@@ -108,7 +109,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, unknownSays, waitingOf, waitingSays } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, unknownSays, waitingOf, waitingSays } from '../billing'
 import { money, plural } from '../money'
 import { fetchMyInvitations } from '../../../authn/frontend/api'
 import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
@@ -158,6 +159,7 @@ const change = ref(null)
 
 const head = computed(() => headline(billing.value))
 const queue = computed(() => waitingSays(billing.value))
+const ordered = computed(() => orderedSays(billing.value))
 const unknown = computed(() => unknownSays(billing.value))
 const needs = computed(() => notice(billing.value))
 // While what they paid may not show here, the way to Stripe stays.

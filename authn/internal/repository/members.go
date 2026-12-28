@@ -69,6 +69,9 @@ type Members interface {
 	SaveInviter(ctx context.Context, oldID, newID int64) error
 	// DeleteInvitation is whether there was one.
 	DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error)
+	// UseInvitation deletes one that is not past its end by now, and is whether
+	// it did.
+	UseInvitation(ctx context.Context, organizationID, id int64) (bool, error)
 	DeleteInvitationsOf(ctx context.Context, organizationID int64) error
 	DeleteInvitationsTo(ctx context.Context, email string) error
 	// DeleteEmails deletes the count of the emails to an address.
@@ -257,6 +260,11 @@ func (r *repository) DeleteExpired(ctx context.Context, organizationID int64) er
 
 func (r *repository) DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error) {
 	res := r.conn(ctx).Where("id = ? AND organization_id = ?", id, organizationID).Delete(&model.Invitation{})
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) UseInvitation(ctx context.Context, organizationID, id int64) (bool, error) {
+	res := open(r.conn(ctx)).Where("id = ? AND organization_id = ?", id, organizationID).Delete(&model.Invitation{})
 	return res.RowsAffected > 0, res.Error
 }
 

@@ -88,8 +88,8 @@ func TestWorkplacesToView(t *testing.T) {
 
 func TestOrganizationToView(t *testing.T) {
 	for want, o := range map[string]entity.Organization{
-		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":5,"seatsUnknown":true,"members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`: {
-			ID: 70, Name: "Personal", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 5, SeatsUnknown: true},
+		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":5,"seatsUnknown":true,"ordered":4,"members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`: {
+			ID: 70, Name: "Personal", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 5, SeatsUnknown: true, Ordered: 4},
 			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 		},
 		`{"organization":{"id":"00000000001","name":"","plan":"licensed","licenseType":"noncommercial","invitePeople":false,"people":0,"invited":0,"seats":0,"members":[]}}`: {ID: 1, Plan: entity.PlanLicensed, LicenseType: entity.LicenseNoncommercial},

@@ -215,6 +215,13 @@ func (m *memory) deleteInvitations(step string, of func(model.Invitation) bool) 
 	return len(m.invitations) < before, nil
 }
 
+func (m *memory) UseInvitation(ctx context.Context, organizationID, id int64) (bool, error) {
+	if i, there := m.invitations[id]; there && !i.ExpiresAt.After(time.Now()) {
+		return false, nil
+	}
+	return m.DeleteInvitation(ctx, organizationID, id)
+}
+
 func (m *memory) DeleteInvitation(_ context.Context, organizationID, id int64) (bool, error) {
 	return m.deleteInvitations("DeleteInvitation", func(i model.Invitation) bool { return i.ID == id && i.OrganizationID == organizationID })
 }
