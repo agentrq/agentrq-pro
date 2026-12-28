@@ -26,11 +26,14 @@
         <div class="space-y-2">
           <h1 :class="TITLE">You are not in an organization</h1>
           <p :class="TEXT">Signed in as <span class="font-semibold break-words">{{ user.name ? `${user.name} · ${user.email}` : user.email }}</span></p>
+          <button type="button" :disabled="busy" :class="QUIET_BUTTON" @click="askSignOut">Sign out</button>
         </div>
 
-        <div v-if="problem" class="space-y-2">
-          <p data-test="no-organization-problem" role="alert" :class="ERROR">{{ problem }}</p>
-          <button v-if="unread" type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="readInvitations">Try again</button>
+        <p v-if="problem" data-test="no-organization-problem" role="alert" :class="ERROR">{{ problem }}</p>
+
+        <div v-if="unread" class="space-y-2">
+          <p data-test="no-organization-unread" role="alert" :class="ERROR">Your invitations could not be loaded.</p>
+          <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="readInvitations">Try again</button>
         </div>
 
         <section v-if="invitations.length" aria-label="Your invitations">
@@ -47,14 +50,13 @@
 
         <div class="space-y-2">
           <p :class="TEXT">You can make an organization of your own, and invite others to it.</p>
-          <button type="button" :disabled="busy" :class="invitations.length ? SECONDARY_BUTTON : PRIMARY_BUTTON" @click="create">Create an organization</button>
+          <button type="button" :disabled="busy" :class="invitations.length || unread ? SECONDARY_BUTTON : PRIMARY_BUTTON" @click="create">Create an organization</button>
           <p :class="HELP">If you were removed from one, what you made there stays with it, and its admins can invite you again.</p>
         </div>
 
-        <div class="pt-5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center gap-2">
+        <div class="pt-5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap gap-2">
           <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="exportData">Export my data</button>
           <button type="button" :disabled="busy" :class="[SECONDARY_BUTTON, DANGER_TEXT]" @click="askDelete">Delete my account</button>
-          <button type="button" :disabled="busy" :class="[QUIET_BUTTON, 'ml-auto']" @click="askSignOut">Sign out</button>
         </div>
       </template>
     </div>
@@ -105,33 +107,37 @@ const problem = ref('')
 const { read, waiting } = useServerWait()
 const { unsent, askSignOut, signOut } = useSignOut({ user, busy, problem })
 
-// Who is signed in, asked anew; false when this page is not theirs.
-async function readUser() {
+// Who is signed in now, asked anew.
+function ask() {
   forgetUser()
-  const who = await read(() => fetchUser())
+  return fetchUser()
+}
+
+// Whether this page is still theirs: else they are sent where they belong.
+function stays(who) {
   if (!who) return toSignIn(), false
   if (!who.noAccount) return toApp(), false
-  // Only now: the page draws them, and keeps them while it leaves.
-  user.value = who
   return true
 }
 
 async function readInvitations() {
-  problem.value = ''
   unread.value = false
   try {
     invitations.value = await read(() => fetchMyInvitations())
   } catch {
     unread.value = true
-    problem.value = 'Your invitations could not be loaded.'
   }
 }
 
 async function load() {
   view.value = 'loading'
   try {
-    if (!await readUser()) return
-  } catch {
+    const who = await read(ask)
+    if (!stays(who)) return
+    user.value = who
+  } catch (err) {
+    // Removed from the organization their session is on: their own account.
+    if (err.status === 403) return goToAccount('')
     view.value = 'error'
     return
   }
@@ -143,14 +149,21 @@ async function load() {
 async function act(call) {
   busy.value = true
   problem.value = ''
-  unread.value = false
   try {
+    // Another tab may have signed somebody else in, and this would be theirs.
+    const now = await ask().catch(() => {
+      throw new Error('The server did not answer. Try again.')
+    })
+    if (now?.id !== user.value.id) return window.location.reload()
     await call()
   } catch (err) {
     problem.value = sentence(err.message)
   }
   busy.value = false
 }
+
+// After an answer to an invitation; a server that does not say changes nothing.
+const after = async () => stays(await ask().catch(() => user.value))
 
 const join = (i) => act(async () => {
   try {
@@ -159,17 +172,17 @@ const join = (i) => act(async () => {
   } catch (err) {
     // What was refused may be gone by now, and that can have given them an
     // organization of their own.
-    if (!await readUser().catch(() => true)) return
+    if (!await after()) return
     invitations.value = await fetchMyInvitations().catch(() => invitations.value)
     throw err
   }
 })
 
-// A first no gives somebody new an organization of their own, so who they are
-// is read again.
+// A first no gives somebody new an organization of their own.
 const decline = (i) => act(async () => {
   await declineInvitation(i.id)
-  if (await readUser()) invitations.value = invitations.value.filter((other) => other.id !== i.id)
+  invitations.value = invitations.value.filter((other) => other.id !== i.id)
+  await after()
 })
 
 const create = () => act(async () => {

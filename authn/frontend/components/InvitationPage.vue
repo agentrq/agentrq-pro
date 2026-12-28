@@ -254,9 +254,11 @@ const signIn = (p) => answer(async () => {
 const { unsent, askSignOut, signOut } = useSignOut({ user, busy, problem })
 
 // Going on without one for another address: the server is told, which gives
-// somebody new an organization of their own.
+// somebody new an organization of their own. Not while an invitation of their
+// own waits: telling it would put that one off too.
 async function without() {
-  await answer(askLater, () => {})
+  const theirs = await fetchMyInvitations().catch(() => null)
+  if (theirs?.length === 0) await answer(askLater, () => {})
   goOn()
 }
 

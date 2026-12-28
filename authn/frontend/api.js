@@ -17,7 +17,7 @@ export async function fetchOrganization() {
 
 /** Their own, for a person in none. */
 export function createOrganization() {
-  return apiCall('/organization', 'Failed to create your organization', { method: 'POST' })
+  return post('/organization', 'Failed to create your organization')
 }
 
 /** For its admins: `{ invitations: [{ id, email, role, expiresAt, … }] }`. */
@@ -73,14 +73,17 @@ export async function fetchMyInvitations() {
   return (await apiCall('/organization-invitations', 'Failed to load your invitations')).invitations
 }
 
-// An answer to an invitation says with X-Requested-With, which CORS lets no
-// other site send, that this page made it: over plain HTTP behind a proxy that
-// changes the Host, the server cannot tell otherwise and refuses it.
-async function answer(path, fallback) {
-  const res = await apiFetch(`${API_BASE_URL}/organization-invitations${path}`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+// A POST the server takes only from the app's own pages says so with
+// X-Requested-With, which CORS lets no other site send: over plain HTTP behind
+// a proxy that changes the Host, the server cannot tell otherwise and refuses it.
+async function post(path, fallback) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
   if (!res.ok) throw await callError(res, fallback)
   return res.status === 204 ? null : res.json()
 }
+
+// Answering one's own invitation.
+const answer = (path, fallback) => post(`/organization-invitations${path}`, fallback)
 
 /** `{ accountId }`, the account now joined. */
 export function acceptInvitation(id) {

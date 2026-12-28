@@ -24,7 +24,7 @@ const invitation = (more = {}) => ({ id: '30', organizationName: 'Engine Works',
 // The server as the page calls it. `refuse[method path]` answers that call
 // with [status, error] instead.
 function server({ user = PAT, mine = [] } = {}) {
-  const state = { mine: [...mine], refuse: {}, calls: [], signedIn: user }
+  const state = { mine: [...mine], refuse: {}, calls: [], signedIn: user, asked: {} }
   const res = (status, body, headers = {}) => ({ ok: status < 300, status, headers: new Headers(headers), json: async () => body, blob: async () => new Blob(['x']) })
   state.fetch = vi.fn(async (url, init) => {
     const method = init?.method ?? 'GET'
@@ -37,6 +37,7 @@ function server({ user = PAT, mine = [] } = {}) {
       return state.signedIn ? res(200, state.signedIn) : res(401, {})
     }
     state.calls.push(`${method} ${path}${init?.body ? ` ${init.body}` : ''}`)
+    state.asked[`${method} ${path}`] = new Headers(init?.headers).get('X-Requested-With')
     if (refusal) return res(refusal[0], { error: refusal[1] })
     if (path === '/organization-invitations') return res(200, { invitations: state.mine })
     if (path === '/organization') return res(200, { organization: { id: '70', name: 'Personal' } })
@@ -141,6 +142,8 @@ describe('somebody in no organization', () => {
     const state = await open()
     await press('Create an organization')
     expect(state.calls).toContain('POST /organization')
+    // The server answers only its own pages.
+    expect(state.asked['POST /organization']).toBe('fetch')
     expect(assign).toHaveBeenCalledWith('/')
   })
 
@@ -212,20 +215,68 @@ describe('somebody in no organization', () => {
     const state = await open({ mine: [invitation()] }, (s) => { s.refuse['POST /organization-invitations/30/accept'] = [500, {}] })
     state.refuse['GET /organization-invitations'] = [500, {}]
     // Nor can who they are.
-    state.refuse['GET /auth/user'] = [500, {}]
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/accept')) state.refuse['GET /auth/user'] = [500, {}]
+      return served(url, init)
+    })
     await press('Join')
     expect(said(one('no-organization-problem'))).toBe('Failed to join.')
     expect(all('invitation-row')).toHaveLength(1)
   })
 
-  it('says so when their invitations could not be read, and reads them again', async () => {
+  it('says so when their invitations could not be read, until they are', async () => {
     const state = await open({ mine: [invitation()] }, (s) => { s.refuse['GET /organization-invitations'] = [500, {}] })
-    expect(said(one('no-organization-problem'))).toBe('Your invitations could not be loaded.')
-    expect(button('Export my data')).toBeDefined()
+    expect(said(one('no-organization-unread'))).toBe('Your invitations could not be loaded.')
+    // Something else they do leaves it there.
+    await press('Create an organization')
+    state.refuse['POST /organization'] = [500, {}]
+    await press('Create an organization')
+    expect(said(one('no-organization-unread'))).toBe('Your invitations could not be loaded.')
     delete state.refuse['GET /organization-invitations']
     await press('Try again')
-    expect(one('no-organization-problem')).toBeNull()
+    expect(one('no-organization-unread')).toBeNull()
     expect(all('invitation-row')).toHaveLength(1)
+  })
+
+  it('takes a declined invitation off the list even when who they are is not told after it', async () => {
+    const state = await open({ mine: [invitation()] })
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/decline')) state.refuse['GET /auth/user'] = [500, {}]
+      return served(url, init)
+    })
+    await press('No, thanks')
+    expect(all('invitation-row')).toEqual([])
+    expect(one('no-organization-problem')).toBeNull()
+  })
+
+  // Another tab signed somebody else in: this page still names the last person.
+  it.each([
+    ['somebody else', { ...PAT, id: '9', email: 'pat@elsewhere.example' }],
+    ['nobody', null],
+  ])('does nothing for %s who is signed in by now, and loads anew', async (_, now) => {
+    const state = await open()
+    await press('Delete my account')
+    await typed('DELETE ALL MY DATA')
+    state.signedIn = now
+    await press('Delete my account', dialog())
+    expect(state.calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('does nothing while the server does not say who is signed in', async () => {
+    const state = await open()
+    state.refuse['GET /auth/user'] = [500, {}]
+    await press('Create an organization')
+    expect(said(one('no-organization-problem'))).toBe('The server did not answer. Try again.')
+    expect(state.calls).not.toContain('POST /organization')
+  })
+
+  // Removed from their last organization, their session is still on it.
+  it('goes to their own account when the server refuses the one they are on', async () => {
+    await open({}, (s) => { s.refuse['GET /auth/user'] = [403, 'account_not_allowed'] })
+    expect(goToAccount).toHaveBeenCalledWith('')
   })
 
   it('offers to try again, never an empty page, when who they are is not told', async () => {
