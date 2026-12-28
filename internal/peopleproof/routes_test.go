@@ -51,6 +51,9 @@ type route struct {
 	// whole is what the founder is answered in one place, and short what a
 	// member is answered there instead. Nothing else differs.
 	whole, short string
+	// founderFails is why the founder's request, where a member is refused,
+	// does not succeed either. It succeeds everywhere else.
+	founderFails string
 }
 
 // shortened is a route that answers a member less of one value.
@@ -119,10 +122,10 @@ var routes = map[string]route{
 	// The person's own.
 	"GET /api/v1/account/settings":         own,
 	"PUT /api/v1/account/settings":         {of: ofPerson, body: `{"display":{"timeFormat":"24h"}}`},
-	"GET /api/v1/account/presets":          own,
-	"POST /api/v1/account/presets":         {of: ofPerson, body: `{"name":"mine","body":"b"}`},
-	"PUT /api/v1/account/presets/:name":    {of: ofPerson, ids: "accountPreset", body: `{"body":"changed"}`},
-	"DELETE /api/v1/account/presets/:name": {of: ofPerson, ids: "accountPreset"},
+	"GET /api/v1/account/presets":          list,
+	"POST /api/v1/account/presets":         {body: `{"name":"mine","body":"b"}`},
+	"PUT /api/v1/account/presets/:name":    {ids: "accountPreset", body: `{"body":"changed"}`},
+	"DELETE /api/v1/account/presets/:name": ids("accountPreset"),
 	"GET /api/v1/account/export":           own,
 	"DELETE /api/v1/account":               {of: ofPerson, body: `{"confirmation":"DELETE ALL MY DATA"}`},
 	"GET /api/v1/push/vapid-public-key":    own,
@@ -237,17 +240,20 @@ var routes = map[string]route{
 	"PUT /api/v1/machines/:id/custom-agents/:agentId":    with("machine =a", `{"name":"a","command":"c"}`).not("only the account holder's"),
 	"DELETE /api/v1/machines/:id/custom-agents/:agentId": ids("machine =a"),
 	"GET /api/v1/machines/:id/acp-gateway":               ids("machine"),
-	"PUT /api/v1/machines/:id/acp-gateway":               with("machine", `{}`),
-	"GET /api/v1/machines/:id/acp-agents":                ids("machine"),
-	"GET /api/v1/machines/:id/agent-sign-in":             {ids: "machine", query: "agent=claude-code"},
-	"PUT /api/v1/machines/:id/agent-sign-in/key":         with("machine", `{"agent":"claude-code","key":"k"}`).not("only the account holder's"),
-	"POST /api/v1/machines/:id/update":                   ids("machine"),
-	"POST /api/v1/machines/:id/restart":                  ids("machine"),
-	"POST /api/v1/sessions/:id/restart":                  ids("session"),
-	"GET /api/v1/sessions/:id":                           ids("session"),
-	"DELETE /api/v1/sessions/:id":                        ids("session"),
-	"POST /api/v1/sessions/:id/interrupt":                ids("session"),
-	"POST /api/v1/sessions/:id/terminal/ticket":          ids("session"),
+	"PUT /api/v1/machines/:id/acp-gateway": {ids: "machine", body: `{}`, also: []route{
+		// The machine keeps the program, and runs it after a member leaves.
+		{ids: "machine", body: `{"program":"own-gateway"}`, member: "only the account holder's", founderFails: "the machine is not connected"},
+	}},
+	"GET /api/v1/machines/:id/acp-agents":        ids("machine"),
+	"GET /api/v1/machines/:id/agent-sign-in":     {ids: "machine", query: "agent=claude-code"},
+	"PUT /api/v1/machines/:id/agent-sign-in/key": with("machine", `{"agent":"claude-code","key":"k"}`).not("only the account holder's"),
+	"POST /api/v1/machines/:id/update":           ids("machine"),
+	"POST /api/v1/machines/:id/restart":          ids("machine"),
+	"POST /api/v1/sessions/:id/restart":          ids("session"),
+	"GET /api/v1/sessions/:id":                   ids("session"),
+	"DELETE /api/v1/sessions/:id":                ids("session"),
+	"POST /api/v1/sessions/:id/interrupt":        ids("session"),
+	"POST /api/v1/sessions/:id/terminal/ticket":  ids("session"),
 
 	// Documents and skills.
 	"POST /api/v1/pano":                       {body: `{"title":"d","markdown":"see /workspaces/{workspace}/tasks/{task}","files":[]}`, same: "a link in a text is kept as written"},

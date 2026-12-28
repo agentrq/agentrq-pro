@@ -8,6 +8,7 @@ package peopleproof
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -89,15 +90,34 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 				time.Sleep(200 * time.Millisecond)
 				before = s.lasting(mine)
 			}
+			var owned map[string]bool
+			if !strings.HasPrefix(key, "GET ") {
+				owned = s.ownedBy(member.id)
+			}
 			got := ask(member, mine)
+			if owned != nil {
+				for row := range s.ownedBy(member.id) {
+					if !owned[row] {
+						t.Errorf("%s: a row of the member's own account is there, of %s", key, row)
+					}
+				}
+			}
 			if refused {
 				s.unchanged(key, before, mine)
 			}
 			want := ask(founder, theirs)
 			asked++
 			if refused {
-				if want.status == http.StatusUnauthorized || want.status == http.StatusForbidden {
+				switch {
+				case want.status == http.StatusUnauthorized || want.status == http.StatusForbidden:
 					t.Errorf("%s: the founder is refused too: %s", key, clip(told(want)))
+				case want.status >= 400 && r.founderFails == "":
+					t.Errorf("%s: the founder does not succeed, and the case does not say why: %s", key, clip(told(want)))
+				case want.status < 400 && r.founderFails != "":
+					t.Errorf("%s: the founder succeeds, though the case says: %s", key, r.founderFails)
+				}
+				if say := refusals[r.member]; say == "" || !strings.Contains(strings.ToLower(got.body), say) {
+					t.Errorf("%s: the refusal is to say %q (%s): %s", key, say, r.member, clip(told(got)))
 				}
 				if got.status != http.StatusForbidden {
 					t.Errorf("%s: 403 expected (%s), answered %s", key, r.member, clip(told(got)))
@@ -157,6 +177,44 @@ func (s *site) unchanged(key string, before map[string]int, of things) {
 			s.t.Errorf("%s: refused, and a row is now gone, of %s", key, table(row))
 		}
 	}
+}
+
+// ownedBy are the rows of id's own account, each as its table and its id, but
+// for what the server writes on its own.
+func (s *site) ownedBy(id int64) map[string]bool {
+	s.t.Helper()
+	tables, err := s.DB().Migrator().GetTables()
+	must(s.t, err)
+	out := map[string]bool{}
+	for _, table := range tables {
+		if table == "telemetries" || !s.DB().Migrator().HasColumn(table, "user_id") {
+			continue
+		}
+		var rows []map[string]any
+		must(s.t, s.DB().Table(table).Where("user_id = ?", id).Find(&rows).Error)
+		for _, row := range rows {
+			at := row["id"]
+			if at == nil {
+				at = fmt.Sprint(row)
+			}
+			out[fmt.Sprint(table, " ", at)] = true
+		}
+	}
+	return out
+}
+
+// refusals are what the server says to a member it refuses, by why the case
+// says they are refused.
+var refusals = map[string]string{
+	"a connection would outlive the membership":      "own account",
+	"a credential would outlive the membership":      "own account",
+	"a webhook would outlive the membership":         "own account",
+	"an admin's":                                     "admin",
+	"an invitation is accepted in one's own account": "own account",
+	"git sync is set up in one's own account":        "own account",
+	"only the account holder connects":               "own account",
+	"only the account holder's":                      "person whose account",
+	"people are invited from one's own account":      "own account",
 }
 
 // table is whose a row is: a failure names no more of it.
