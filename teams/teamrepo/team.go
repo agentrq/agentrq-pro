@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"gorm.io/gorm"
@@ -223,12 +224,32 @@ func TeamActivityDetails(v map[string]string) string {
 	return string(b)
 }
 
+// notInTeam refuses, in the share's transaction, a share made from another
+// account with a team its maker is in themself: they would read it still
+// after they stopped working there. A status of 422, not 403, which a page
+// takes for having lost the team.
+func notInTeam(tx *gorm.DB, teamID int64) error {
+	person := byperson.Of(tx.Statement.Context)
+	if person == 0 {
+		return nil
+	}
+	var n int64
+	if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id = ?", teamID, person).Count(&n).Error; err != nil || n == 0 {
+		return err
+	}
+	return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "you are in this team yourself, so only somebody working in their own account can share with it"}
+}
+
 // record writes the activity of a change, in the change's transaction.
 func Record(tx *gorm.DB, act teammodel.TeamManagementActivity) error {
 	if act.Details == "" {
 		act.Details = "{}"
 	}
-	act.ByUserID = cmp.Or(act.ByUserID, byperson.Of(tx.Statement.Context))
+	// A person who did it for themself, declining their invitation, is the
+	// actor already.
+	if p := byperson.Of(tx.Statement.Context); p != act.ActorUserID {
+		act.ByUserID = cmp.Or(act.ByUserID, p)
+	}
 	return tx.Create(&act).Error
 }
 
@@ -738,6 +759,9 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
+			return err
+		}
+		if err := notInTeam(tx, s.TeamID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID

@@ -107,6 +107,7 @@ func (h *handler) saveTeamGitSync() fiber.Handler {
 		}
 		// A sync sends the team's skills where its maker chooses, for good.
 		if err := h.ownAccount(c, "only somebody working in their own account can set up Git sync"); err != nil {
+			h.auditTeamRefusal(c, teamentity.AuditTeamWorkspaceGitSyncSave, err)
 			return nil, err
 		}
 		ch, err := h.change(c, ids[0], rq.Version)

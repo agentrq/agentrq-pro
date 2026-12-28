@@ -132,20 +132,56 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 	}
 
 	// An invitation to their own address is theirs, wherever they work: they
-	// see it, and accept it from their own account.
-	invited := s.ok(dave, "POST", "/teams/"+b62(ops)+"/invitations", `{"email":"carol@example.com","version":1}`)
-	id, _ := at(invited, "invitation", "id").(string)
+	// see it and may decline it here, and accept it from their own account.
+	invite := func() string {
+		t.Helper()
+		v := at(s.ok(dave, "GET", "/teams/"+b62(ops), ""), "version")
+		invited := s.ok(dave, "POST", "/teams/"+b62(ops)+"/invitations", `{"email":"carol@example.com","version":`+quoted(v)+`}`)
+		id, _ := at(invited, "invitation", "id").(string)
+		return id
+	}
+	id := invite()
 	mine := ok("GET", "/invitations", "")
 	if got := each(mine, "id", "invitations"); !slices.Equal(got, []string{id}) {
 		t.Errorf("invitations = %v, want %s", mine, id)
 	}
 	refused("POST", "/invitations/"+id+"/accept", "", "switch to your own account to accept this invitation")
-	s.ok(carol, "POST", "/invitations/"+id+"/accept", "")
+	ok("POST", "/invitations/"+id+"/decline", "")
+	rows = log()
+	if last := rows[len(rows)-1]; last.ActorUserID != carol || last.ByUserID != 0 {
+		t.Errorf("carol's decline logged %+v", last)
+	}
+	s.ok(carol, "POST", "/invitations/"+invite()+"/accept", "")
 	if got := each(s.ok(carol, "GET", "/teams", ""), "name", "teams"); !slices.Equal(got, []string{"ops"}) {
 		t.Errorf("carol's own teams = %v", got)
 	}
 
-	// Declining is theirs too.
-	invited = s.ok(dave, "POST", "/teams/"+b62(ops)+"/invitations", `{"email":"erin@example.com","version":`+quoted(at(s.ok(dave, "GET", "/teams/"+b62(ops), ""), "version"))+`}`)
-	_ = invited
+	// Sharing with a team they are not in is the account's to do. In a team
+	// they are in themself, they would read it still after they stopped.
+	doc, _ := at(s.ok(alice, "POST", "/pano", `{"title":"plan","markdown":"x"}`), "doc", "id").(string)
+	share := "/workspaces/" + b62(gamma) + "/shares/" + b62(core)
+	ok("PUT", share, `{"version":`+version()+`}`)
+	ok("DELETE", share+"?version="+version(), "")
+	s.rows(&teammodel.TeamMember{ID: 90, TeamID: core, UserID: carol})
+	const mineToo = "you are in this team yourself, so only somebody working in their own account can share with it"
+	for _, path := range []string{share, "/pano/" + doc + "/shares/" + b62(core)} {
+		if status, v, raw := s.as("PUT", path, `{"version":`+version()+`}`); status != http.StatusUnprocessableEntity || at(v, "error", "message") != mineToo {
+			t.Errorf("PUT %s answered %d %s", path, status, raw)
+		}
+	}
+	var shares, docs int64
+	if err := s.db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", gamma).Count(&shares).Error; err != nil || shares != 0 {
+		t.Errorf("%d shares of gamma, %v", shares, err)
+	}
+	if err := s.db.Model(&teammodel.PanoDocShare{}).Count(&docs).Error; err != nil || docs != 0 {
+		t.Errorf("%d shared docs, %v", docs, err)
+	}
+
+	// Leaving for the account ends the account's membership, which the log
+	// says, and who did it.
+	ok("POST", team+"/leave", `{"version":`+version()+`}`)
+	latest := at(s.ok(bob, "GET", team+"/activities", ""), "activities", 0)
+	if at(latest, "action") != "member.removed" || at(latest, "actor", "userId") != b62(carol) || at(latest, "targetUser", "userId") != b62(alice) {
+		t.Errorf("the log reads %v", latest)
+	}
 }

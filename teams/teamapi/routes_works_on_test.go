@@ -8,10 +8,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog"
+
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // Somebody working in another account is refused what would outlive their
@@ -22,7 +27,14 @@ func TestWhatOutlivesWorkInAnotherAccountIsRefused(t *testing.T) {
 		c.Locals("user_id", bobID)
 		return c.Next()
 	})
-	Routes(withHost(Params{}))(app.Group("/api/v1"))
+	p := withHost(Params{})
+	var recorded []audit.Action
+	refused := p.AuditRefused
+	p.AuditRefused = func(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event {
+		recorded = append(recorded, a)
+		return refused(c, a, reason)
+	}
+	Routes(p)(app.Group("/api/v1"))
 	for _, c := range []struct{ method, path, body, message string }{
 		{http.MethodPost, "/teams/" + wsID + "/invitations", `{"email":"x@example.com","version":1}`, "only somebody working in their own account can invite people"},
 		{http.MethodPost, "/invitations/accept", `{"token":"t"}`, "switch to your own account to accept this invitation"},
@@ -41,5 +53,9 @@ func TestWhatOutlivesWorkInAnotherAccountIsRefused(t *testing.T) {
 		if resp.StatusCode != http.StatusForbidden || string(b) != want {
 			t.Errorf("%s %s answered %d %s", c.method, c.path, resp.StatusCode, b)
 		}
+	}
+	want := []audit.Action{teamentity.AuditTeamInvitationCreate, teamentity.AuditTeamInvitationAccept, teamentity.AuditTeamInvitationAccept, teamentity.AuditTeamWorkspaceGitSyncSave}
+	if !slices.Equal(recorded, want) {
+		t.Errorf("the refusals are audited as %v, want %v", recorded, want)
 	}
 }
