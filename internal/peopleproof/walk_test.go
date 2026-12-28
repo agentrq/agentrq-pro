@@ -530,7 +530,8 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 				if slices.Contains(strings.Fields(r.blind), kind) {
 					continue
 				}
-				if shape(got, ids) == shape(fakes[i], sent[i]) {
+				// The moment of each answer would tell any two apart.
+				if timeless(shape(got, ids)) == timeless(shape(fakes[i], sent[i])) {
 					t.Errorf("%s: the case shows nothing about its %s (place %d): %s", key, kind, i, clip(shape(got, ids)))
 				}
 			}

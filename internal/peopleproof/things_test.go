@@ -258,6 +258,9 @@ func (s *site) make(p *person, tag string) things {
 	m.call("POST", is+"/blockers", `{"blockerId":"`+of["issue2"]+`"}`)
 	work := m.call("POST", is+"/work", `{"workspaceId":"`+of["workspace"]+`","assignee":"human"}`)
 	of["issueTask"] = m.pick(work, "issue.tasks.0.taskId")
+	// A task finished there a minute ago, action 16: a count of a day with
+	// nothing done would be the same for a workspace that is not there.
+	m.row("telemetries", map[string]any{"user_id": p.id, "workspace_id": num(of["workspace"]), "occurred_at": time.Now().Unix() - 60, "action": 16, "actor": 1, "client_id": 0, "sub_action_id": 0})
 
 	sub := m.call("POST", tm+"/issues", `{"title":`+q(n+" sub issue")+`,"projectId":"`+of["project"]+`","parentId":"`+of["issue"]+`"}`)
 	of["subIssue"] = m.pick(sub, "issue.id")
