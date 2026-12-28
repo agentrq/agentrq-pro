@@ -154,7 +154,8 @@ func TestSignIn(t *testing.T) {
 		{yes, 5, nil, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 70, false, false},
 		{yes, 0, ErrGone, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, false},
 		{yes, 5, ErrNotNow, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, true},
-		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, true},
+		// The page asks them once more, and says nothing of seats.
+		{yes, 5, errDown, []string{"asks ada@example.com [t]", "accept 7 ada@example.com [t]"}, 0, false, false},
 		{rq, 5, nil, []string{"asks ada@example.com []"}, 0, true, false},
 		{rq, 0, nil, []string{"asks ada@example.com []"}, 0, false, false},
 	} {
