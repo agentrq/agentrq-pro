@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,7 +15,33 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
+
+// subscribes has who buy the plan for n people, and answers their customer.
+func subscribes(t *testing.T, s *servertest.Server, pretend *stripetest.Stripe, who int64, n, trialDays int) string {
+	t.Helper()
+	if status, body := s.Call(who, http.MethodPost, "/billing/checkout", order(n, trialDays)); status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	made := pretend.Checkouts()
+	page := made[len(made)-1]
+	pretend.Pay(page.ID)
+	if status, body := s.Call(who, http.MethodPost, "/billing/refresh", ""); status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	return page.Customer
+}
+
+func order(seats, trialDays int) string {
+	return fmt.Sprintf(`{"planId":2,"period":"month","seats":%d,"seatAmount":2000,"agentAmount":100,"trialDays":%d,"planName":"Pro","addsTax":true,"agreesToRenew":true}`, seats, trialDays)
+}
+
+// worksIn has who be a member of the organization of the account of.
+func worksIn(t *testing.T, s *servertest.Server, who, of int64) {
+	t.Helper()
+	must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), who, of).Error)
+}
 
 // Whoever deletes their own organization pays for it no longer, can buy
 // nothing for it, works in it no more, and is remembered to have had a trial.
@@ -30,21 +57,8 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		comes(t, s, bob, "Bob")
 		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
 		// Ada works in Bob's too.
-		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
-		subscribes := func(who int64, n int) string {
-			t.Helper()
-			if status, body := s.Call(who, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":`+string(rune('0'+n))+`,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusOK {
-				t.Fatalf("%d %s", status, body)
-			}
-			made := pretend.Checkouts()
-			page := made[len(made)-1]
-			pretend.Pay(page.ID)
-			if status, body := s.Call(who, http.MethodPost, "/billing/refresh", ""); status != http.StatusOK {
-				t.Fatalf("%d %s", status, body)
-			}
-			return page.Customer
-		}
-		adas, bobs := subscribes(ada, 1), subscribes(bob, 2)
+		worksIn(t, s, ada, bob)
+		adas, bobs := subscribes(t, s, pretend, ada, 1, 7), subscribes(t, s, pretend, bob, 2, 7)
 		if n := len(pretend.Checkouts()) - had; n != 2 {
 			t.Fatalf("%d checkouts", n)
 		}
@@ -73,7 +87,7 @@ func TestADeletedOrganizationsSubscriptionIsCancelled(t *testing.T) {
 		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, `"no_account"`) {
 			t.Errorf("%d %s", status, body)
 		}
-		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7,"planName":"Pro","addsTax":true,"agreesToRenew":true}`); status != http.StatusForbidden {
+		if status, body := s.Call(ada, http.MethodPost, "/billing/checkout", order(1, 7)); status != http.StatusForbidden {
 			t.Errorf("a new checkout for a deleted organization: %d %s", status, body)
 		}
 		// The person stays, and had their trial: a new organization of theirs
@@ -123,7 +137,7 @@ func TestAnOrganizationWithoutAPlanCanBeDeleted(t *testing.T) {
 		// Ada comes with a plan on sale, and buys none.
 		comes(t, s, ada, "Ada")
 		// Ada works in Bob's too.
-		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) SELECT 900, ?, organization_id, ?, 2 FROM addon_authn_members WHERE id = ?", time.Now(), ada, bob).Error)
+		worksIn(t, s, ada, bob)
 		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, "it needs a plan, or its organization was deleted") {
 			t.Fatalf("without a plan: %d %s", status, body)
 		}
