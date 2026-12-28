@@ -49,6 +49,8 @@ type (
 		// HasMember is whether userID is in the Personal organization of the
 		// account accountID.
 		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
+		// HasAdmin is whether they are an admin of it.
+		HasAdmin(ctx context.Context, userID, accountID int64) (bool, error)
 		// HasOthers is whether anybody besides accountID is in that
 		// organization.
 		HasOthers(ctx context.Context, accountID int64) (bool, error)
@@ -91,10 +93,12 @@ type (
 		// TellNew runs what another add-on does about the new organization id,
 		// in the transaction r is on.
 		TellNew(ctx context.Context, id int64) error
-		// EndAgentTokens has the server end the tokens of every agent launched
-		// for the account, in the transaction r is on. The account's machines in
-		// ask then wait to be confirmed instead of renewing themselves.
-		EndAgentTokens(ctx context.Context, accountID int64, ask ...int64) error
+		// MemberLeft tells the server, in the transaction r is on, that a person
+		// works on an account no longer: it pauses what they had waiting there,
+		// and ends the tokens of every agent launched for it.
+		MemberLeft(ctx context.Context, left addon.MemberLeft) error
+		// MemberAdded tells it that they do from now on.
+		MemberAdded(ctx context.Context, accountID, personID int64) error
 
 		// SaveMemberID gives the membership oldID the id newID, and
 		// SaveMemberUser every membership of the account oldID to newID.
@@ -213,13 +217,18 @@ var onNewOrganization atomic.Pointer[func(tx *gorm.DB, id int64) error]
 // for somebody who has just come; nil for none.
 func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { onNewOrganization.Store(&f) }
 
-// onMemberRemoved is OnMemberRemoved's.
-var onMemberRemoved atomic.Pointer[func(tx *gorm.DB, accountID int64, ask ...int64) error]
+// onMemberLeft and onMemberAdded are OnMembership's.
+var (
+	onMemberLeft  atomic.Pointer[func(tx *gorm.DB, left addon.MemberLeft) error]
+	onMemberAdded atomic.Pointer[func(tx *gorm.DB, accountID, personID int64) error]
+)
 
-// OnMemberRemoved has EndAgentTokens call f, the server's
-// Host.MemberRemovedIn, which the hooks have no other way to; nil for none.
-func OnMemberRemoved(f func(tx *gorm.DB, accountID int64, ask ...int64) error) {
-	onMemberRemoved.Store(&f)
+// OnMembership has MemberLeft call left, the server's Host.MemberRemovedIn,
+// and MemberAdded call added, its Host.MemberAdded, which the hooks have no
+// other way to; nil for none.
+func OnMembership(left func(tx *gorm.DB, left addon.MemberLeft) error, added func(tx *gorm.DB, accountID, personID int64) error) {
+	onMemberLeft.Store(&left)
+	onMemberAdded.Store(&added)
 }
 
 // snapshot has a Postgres transaction see one moment, so that an account
@@ -271,10 +280,20 @@ func (r *repository) ListMembers(ctx context.Context, organizationID int64) ([]m
 // HasMember is asked at every request of a person on another account: two
 // lookups, by the primary key and by the unique key of the memberships.
 func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bool, error) {
+	return r.isIn(ctx, userID, accountID, nil)
+}
+
+func (r *repository) HasAdmin(ctx context.Context, userID, accountID int64) (bool, error) {
+	return r.isIn(ctx, userID, accountID, map[string]any{"role": model.RoleAdmin})
+}
+
+// isIn is whether userID has a membership as in where in the Personal
+// organization of the account accountID.
+func (r *repository) isIn(ctx context.Context, userID, accountID int64, where map[string]any) (bool, error) {
 	db := r.conn(ctx)
 	var n int64
 	err := db.Model(&model.Member{}).Where("user_id = ? AND organization_id = (?)", userID,
-		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID)).Count(&n).Error
+		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID)).Where(where).Count(&n).Error
 	return n > 0, err
 }
 
@@ -401,9 +420,16 @@ func (r *repository) TellNew(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (r *repository) EndAgentTokens(ctx context.Context, accountID int64, ask ...int64) error {
-	if end := onMemberRemoved.Load(); end != nil && *end != nil {
-		return (*end)(r.DB(ctx), accountID, ask...)
+func (r *repository) MemberLeft(ctx context.Context, left addon.MemberLeft) error {
+	if tell := onMemberLeft.Load(); tell != nil && *tell != nil {
+		return (*tell)(r.DB(ctx), left)
+	}
+	return nil
+}
+
+func (r *repository) MemberAdded(ctx context.Context, accountID, personID int64) error {
+	if tell := onMemberAdded.Load(); tell != nil && *tell != nil {
+		return (*tell)(r.DB(ctx), accountID, personID)
 	}
 	return nil
 }

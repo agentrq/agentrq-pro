@@ -59,6 +59,8 @@ type fakeMembers struct {
 	controller.Members
 	err   error
 	asked *[]string
+	// paused is how much waits for an admin.
+	paused int64
 }
 
 func (f fakeMembers) ask(what ...any) {
@@ -68,7 +70,7 @@ func (f fakeMembers) ask(what ...any) {
 func (f fakeMembers) Organization(_ context.Context, by entity.Acting) (entity.Organization, error) {
 	f.ask("organization", by)
 	return entity.Organization{
-		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 3,
+		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, People: 2, Seats: 3, PausedWork: f.paused,
 		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 	}, f.err
 }
@@ -131,6 +133,11 @@ func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, 
 func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64, ask []int64) error {
 	f.ask("remove", by, userID, ask)
 	return f.err
+}
+
+func (f fakeMembers) Waiting(_ context.Context, by entity.Acting, userID int64) (int64, error) {
+	f.ask("waiting", by, userID)
+	return 3, f.err
 }
 
 func (f fakeOrganizations) Create(_ context.Context, personID int64) (entity.Organization, error) {
@@ -238,6 +245,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
 		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9 []"},
+		{http.MethodGet, member + "/waiting", "", http.StatusOK, `{"waiting":3}`, "waiting {8 7} 9"},
 		{http.MethodDelete, member, `{"askMachineIds":["00000000005","00000000006"]}`, http.StatusNoContent, "", "remove {8 7} 9 [5 6]"},
 	}
 	for _, r := range routes {
@@ -298,7 +306,7 @@ func TestRemovalRoutes(t *testing.T) {
 		}
 	}
 	slices.Sort(found)
-	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations"}
+	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations", "GET /organization/members/:userId/waiting"}
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
 	}
@@ -349,5 +357,32 @@ func TestAnOrganizationNotKnownToBeDeletable(t *testing.T) {
 	body, _ := io.ReadAll(res.Body)
 	if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
 		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// What waits for an admin is said with where they start it, and only then.
+func TestTheOrganizationLeadsToPausedWork(t *testing.T) {
+	for paused, want := range map[int64]bool{0: false, 4: true} {
+		var asked []string
+		app := fiber.New()
+		OrganizationRoutes(OrganizationParams{
+			Organizations: fakeOrganizations{},
+			Members:       fakeMembers{asked: &asked, paused: paused},
+			Deletions:     fakeDeletions{asked: &asked},
+			PersonID:      func(fiber.Ctx) string { return monoflake.ID(7).String() },
+			AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
+			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+		})(app)
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organization", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(body), `"pausedWork":4,"pausedWorkUrl":"/tasks/paused"`); got != want || strings.Contains(string(body), "pausedWork") != want {
+			t.Errorf("%d paused: answered %s", paused, body)
+		}
 	}
 }

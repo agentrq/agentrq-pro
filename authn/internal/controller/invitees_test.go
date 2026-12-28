@@ -133,11 +133,14 @@ func TestAccept(t *testing.T) {
 	if _, err := w.off().Accept(ctx, di, 1); err != ErrNoInvitation {
 		t.Errorf("off: %v", err)
 	}
-	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "People", "ListOffersTo", "HoldOrganization", "DeleteInvitation", "CreateMember", "CountAccounts")
+	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "People", "ListOffersTo", "HoldOrganization", "DeleteInvitation", "CreateMember", "MemberAdded", "CountAccounts")
 	if w.role(di) != "" {
 		t.Errorf("Di is %s before the yes", w.role(di))
 	}
 	account, err := w.Accept(ctx, di, 1)
+	if last := len(w.added) - 1; last < 0 || w.added[last] != "10 on 7" {
+		t.Errorf("the server heard %q", w.added)
+	}
 	if err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
 		t.Errorf("%d, %v, %q, %v", account, err, w.role(di), w.invitations)
 	}

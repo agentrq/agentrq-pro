@@ -33,12 +33,13 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], unnamed = false, name } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [], waiting = 0, paused = 0, unnamed = false, name } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
     id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
     ...(state.unnamed ? { unnamed: true } : {}),
     people: state.people.length + state.invitations.length, seats, members: state.people,
+    ...(paused ? { pausedWork: paused, pausedWorkUrl: '/tasks/paused' } : {}),
     ...(seats ? { plansUrl: '/settings?tab=addon-stripe-billing' } : {}),
   })
   const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
@@ -56,6 +57,7 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     }
     if (path === '/organization') return res(200, { organization: organization() })
     if (path === '/machines') return res(200, { machines })
+    if (path.endsWith('/waiting')) return res(200, { waiting })
     if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
     if (path === '/organization-invitations') return res(200, { invitations: [{ id: '40', organizationName: 'Globex' }] })
     if (path === '/organization/invitations' && method === 'GET') return res(200, { invitations: state.invitations })
@@ -528,6 +530,62 @@ describe('removing and leaving', () => {
     await open({ machines: [machine('x', 'x', { willNeedConfirmation: true })] })
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(said(dialog())).toContain('x gets a new login when you confirm it on its page under Machines.')
+  })
+
+  it('says how much of theirs is paused, and nothing where there is none', async () => {
+    const state = await open({ waiting: 3 })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(state.calls).toContain(`GET /organization/members/${CY.userId}/waiting`)
+    expect(said(dialog())).toContain(' 3 schedules and waiting tasks of theirs are paused until an admin starts them again.')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    // After the machines, where there are some.
+    await open({ waiting: 2, machines: MACHINES })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(one('removal-paused').textContent).toBe('2 schedules and waiting tasks of theirs are paused until an admin starts them again.')
+    expect(said(dialog()).match(/are paused/g)).toHaveLength(1)
+    expect(one('removal-paused').previousElementSibling.textContent).toContain('old-mac')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open({ waiting: 1, as: CY })
+    await click(one('member-leave'))
+    expect(said(dialog())).toContain(' One schedule or waiting task of yours is paused until an admin starts it again.')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open()
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).not.toContain('paused')
+  })
+
+  it('says it may pause some where they cannot be counted', async () => {
+    const state = await open()
+    state.refuse[`GET /organization/members/${CY.userId}/waiting`] = [500, { message: 'internal server error' }]
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(said(dialog())).toContain('Any schedules and waiting tasks of theirs are paused until an admin starts them again.')
+  })
+
+  it('leads to what is paused, and says nothing where nothing is', async () => {
+    await open({ paused: 4 })
+    expect(text('organization-paused')).toEqual(['4 schedules and tasks of people who left are paused. See and start them'])
+    expect(one('organization-paused-link').getAttribute('href')).toBe('/tasks/paused')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open({ paused: 1 })
+    expect(text('organization-paused')).toEqual(['One schedule or task of somebody who left is paused. See and start it'])
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    await open()
+    expect(all('organization-paused')).toEqual([])
   })
 
   it('says it too where the machines cannot be read', async () => {

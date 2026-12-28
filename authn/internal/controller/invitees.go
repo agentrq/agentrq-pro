@@ -178,7 +178,7 @@ func (m *members) Accept(ctx context.Context, personID, id int64) (int64, error)
 // them, and is whether they are: not when it was taken back meanwhile.
 func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (bool, error) {
 	i := o.Invitation
-	joined, err := join(ctx, m.Repository, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
+	joined, err := join(ctx, m.Repository, i.ID, o.AccountID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
 	if err != nil {
 		return false, err
 	}

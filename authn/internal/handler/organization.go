@@ -49,6 +49,7 @@ const (
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
 	memberDelete     = "organization_member:delete"
+	memberWaiting    = "organization_member:waiting"
 
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
@@ -66,7 +67,9 @@ func AnswerRoutes() []string {
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
 // be removed, and to see and take back who is invited.
-func RemovalRoutes() []string { return []string{memberDelete, invitationList, invitationDelete} }
+func RemovalRoutes() []string {
+	return []string{memberDelete, memberWaiting, invitationList, invitationDelete}
+}
 
 // noOrganizationPage is the web app's page for somebody in no organization.
 const noOrganizationPage = "/no-organization"
@@ -97,6 +100,7 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		r.Post("/organization/invitations/:id/send", p.sendAgain).Name("organization_invitation:send")
 		r.Put("/organization/members/:userId", p.setRole).Name("organization_member:update")
 		r.Delete("/organization/members/:userId", p.remove).Name(memberDelete)
+		r.Get("/organization/members/:userId/waiting", p.waiting).Name(memberWaiting)
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
@@ -144,6 +148,9 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 	res := mapper.OrganizationToView(org)
 	if org.Seats > 0 {
 		res.Organization.PlansURL = plansPage
+	}
+	if org.PausedWork > 0 {
+		res.Organization.PausedWorkURL = addon.PausedWorkPath
 	}
 	return c.JSON(res)
 }
@@ -250,6 +257,16 @@ func (p OrganizationParams) remove(c fiber.Ctx) error {
 		return failed(c, err, "a member could not be removed")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (p OrganizationParams) waiting(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	n, err := p.Members.Waiting(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64())
+	if err != nil {
+		return failed(c, err, "what waits for a member could not be counted")
+	}
+	return c.JSON(view.WaitingResponse{Waiting: n})
 }
 
 func invalid(c fiber.Ctx) error {

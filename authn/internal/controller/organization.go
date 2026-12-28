@@ -61,6 +61,9 @@ type (
 		// WorksOn is whether personID may work on accountID, as the database
 		// has it now: somebody removed may not at once. An error is no answer.
 		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
+		// Admin is whether they are an admin of its organization, read the
+		// same way.
+		Admin(ctx context.Context, personID, accountID int64) (bool, error)
 		// Shared is whether anybody besides the account accountID can work on
 		// it, as the database has it now: an invitation not yet answered is
 		// nobody. An error is no answer.
@@ -293,6 +296,10 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 
 func (o *organizations) WorksOn(ctx context.Context, personID, accountID int64) (bool, error) {
 	return o.Repository.HasMember(ctx, personID, accountID)
+}
+
+func (o *organizations) Admin(ctx context.Context, personID, accountID int64) (bool, error) {
+	return o.Repository.HasAdmin(ctx, personID, accountID)
 }
 
 func (o *organizations) Shared(ctx context.Context, accountID int64) (bool, error) {

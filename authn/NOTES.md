@@ -156,8 +156,10 @@
   somebody's own on purpose must store the row, or the next request makes it
   again.
 - **Whoever is out may have copied an agent's token**, so whatever ends a
-  membership of another's account calls `EndAgentTokens` in its transaction, by
-  `Host.MemberRemovedIn`: nobody is out without it. A deleted person's do so in
+  membership of another's account calls `MemberLeft` in its transaction, by
+  `Host.MemberRemovedIn`: nobody is out without it. It pauses their schedules
+  and waiting tasks too. Whatever starts a membership calls `MemberAdded` in
+  its own, or the work of somebody who came back is paused as it is made. A deleted person's do so in
   `AccountDeleting`, as `AccountDeleted` comes later and more than once.
   `MoveAccount` does not yet, where it drops a second Personal with others in.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).

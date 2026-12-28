@@ -14,6 +14,11 @@
       <p v-if="counted" data-test="organization-places" :class="HELP">{{ taken }}</p>
     </div>
 
+    <p v-if="organization.pausedWork" data-test="organization-paused" class="text-xs text-gray-700 dark:text-zinc-300">
+      {{ pausedSaid }}
+      <router-link data-test="organization-paused-link" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
+    </p>
+
     <template v-if="admin && organization.invitePeople">
       <div v-if="closedAccount" data-test="organization-no-plan" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p class="text-xs text-gray-700 dark:text-zinc-300">You need a running plan to invite people.</p>
@@ -106,6 +111,7 @@
         <template v-if="asking?.machines?.length" #default>
           <p>{{ question.message }}</p>
           <RemovalMachines v-model:ask="askFirst" :machines="asking.machines" :owner="owner" />
+          <p v-if="question.after" data-test="removal-paused" class="mt-3">{{ question.after }}</p>
         </template>
         <template v-if="question.icon" #icon>
           <svg data-test="question-icon" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="question.icon" /></svg>
@@ -125,7 +131,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
-import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import { fetchOrganization, fetchWaiting, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, personName, sentence } from '../words'
 import RemovalMachines from './RemovalMachines.vue'
 
@@ -167,6 +173,10 @@ const admins = computed(() => props.organization.members.filter((m) => m.role ==
 const founderStays = computed(() => (props.account === props.me
   ? 'This account is yours, so you stay its admin and cannot leave it or be removed.'
   : `The account is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
+
+const pausedSaid = computed(() => (props.organization.pausedWork === 1
+  ? 'One schedule or task of somebody who left is paused.'
+  : `${props.organization.pausedWork} schedules and tasks of people who left are paused.`))
 
 const busy = ref(false)
 const problem = ref('')
@@ -240,7 +250,7 @@ const takeBack = (i) => change(async () => {
   if (link.value?.id === i.id) link.value = null
 })
 
-// What is asked before it is done: `{ kind, member }`.
+// What is asked before it is done: `{ kind, member, machines, waiting }`.
 const asking = ref(null)
 const modal = useTemplateRef('modal')
 const section = useTemplateRef('section')
@@ -252,6 +262,16 @@ const KEYS = ' If they could open a terminal on your machines, change the passwo
 // Unread is null: there may be some, and the sentence still holds.
 const readMachines = () => fetchMachines().then(({ machines }) => machines, () => null)
 const UNLISTED = ' Your machines could not be listed here. To choose which of them ask first, press Cancel and try again.'
+// How many of their schedules and waiting tasks it pauses. Unread is null: there
+// may be some.
+const readWaiting = (userId) => fetchWaiting(userId).catch(() => null)
+const pauses = (n, whose) => {
+  if (n === 0) return ''
+  if (n === null) return ` Any schedules and waiting tasks of ${whose} are paused until an admin starts them again.`
+  return n === 1
+    ? ` One schedule or waiting task of ${whose} is paused until an admin starts it again.`
+    : ` ${n} schedules and waiting tasks of ${whose} are paused until an admin starts them again.`
+}
 // The machines to be asked about, by id, and who confirms one, if not the reader.
 const askFirst = ref([])
 const owner = computed(() => (props.account === props.me || !founder.value ? '' : personName(founder.value)))
@@ -260,8 +280,8 @@ const owner = computed(() => (props.account === props.me || !founder.value ? '' 
 const LEAVE_ICON = 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9'
 const DEMOTE_ICON = 'M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 const QUESTIONS = {
-  remove: (m, { machines }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : KEYS}${machines ? '' : UNLISTED}` }),
-  leave: () => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
+  remove: (m, { machines, waiting }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : KEYS}${machines ? '' : UNLISTED}${machines?.length ? '' : pauses(waiting, 'theirs')}`, after: machines?.length ? pauses(waiting, 'theirs').trim() : '' }),
+  leave: (m, { waiting }) => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: `Your access ends at once. What you made here stays, and public links you created keep working.${pauses(waiting, 'yours')}` }),
   demote: () => ({ icon: DEMOTE_ICON, title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
 const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member, asking.value) : { title: '', confirm: '', message: '' }))
@@ -270,10 +290,13 @@ async function ask(kind, member, from = document.activeElement) {
   opener = from
   const nth = ++asks
   // Read before the question is put, so its words do not change under it.
-  const machines = kind === 'remove' ? await readMachines() : []
+  const [machines, waiting] = await Promise.all([
+    kind === 'remove' ? readMachines() : [],
+    kind === 'demote' ? 0 : readWaiting(member.userId),
+  ])
   // Something else was pressed meanwhile: its question is the one to put.
   if (nth !== asks) return
-  asking.value = { kind, member, machines }
+  asking.value = { kind, member, machines, waiting }
   askFirst.value = []
   await nextTick()
   modal.value.focus()

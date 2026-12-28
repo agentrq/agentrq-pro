@@ -369,6 +369,51 @@ func (s *site) agent(token string) int {
 	return w.Code
 }
 
+// What somebody had waiting is counted before they are removed, paused with
+// that, and waits for an admin: a member may neither see nor start it. Back in,
+// what they make runs as anybody's.
+func TestTheWaitingWorkOfWhoIsRemovedWaitsForAnAdmin(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, bob, cy, engine = 7, 8, 9, 700
+			for id, name := range map[int64]string{founder: "Ada", bob: "Bob", cy: "Cy"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.AddWorkspace(engine, founder, "Engine")
+			s.join(3, bob, founder, 2)
+			s.join(4, cy, founder, 2)
+			schedule := func(person int64, title string) {
+				t.Helper()
+				s.want(person, founder, http.MethodPost, "/workspaces/"+b62(engine)+"/tasks", `{"task":{"title":"`+title+`","body":"b","createdBy":"human","assignee":"agent","status":"cron","cronSchedule":"0 9 1 1 *"}}`, http.StatusCreated, "")
+			}
+			status := func(title string) (is string) {
+				must(t, s.DB().Table("tasks").Where("title = ?", title).Pluck("status", &is).Error)
+				return is
+			}
+			schedule(bob, "report")
+			schedule(cy, "backup")
+			s.want(founder, founder, http.MethodGet, membersPath(bob)+"/waiting", "", http.StatusOK, `{"waiting":1}`)
+			s.want(founder, founder, http.MethodGet, membersPath(founder)+"/waiting", "", http.StatusOK, `{"waiting":0}`)
+			s.want(cy, founder, http.MethodGet, membersPath(bob)+"/waiting", "", http.StatusForbidden, "notAdmin")
+
+			s.want(founder, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			if status("report") != "paused" || status("backup") != "cron" {
+				t.Errorf("bob's is %s, cy's %s", status("report"), status("backup"))
+			}
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"pausedWork":1,"pausedWorkUrl":"/tasks/paused"`)
+			if _, body := s.callOn(cy, founder, http.MethodGet, "/organization", ""); strings.Contains(body, "pausedWork") {
+				t.Errorf("a member is told %s", body)
+			}
+			s.want(cy, founder, http.MethodPost, "/account/paused-tasks/start", `{"all":true}`, http.StatusForbidden, "")
+			s.want(founder, founder, http.MethodPost, "/account/paused-tasks/start", `{"all":true}`, http.StatusOK, "")
+			if status("report") != "cron" {
+				t.Errorf("started again, it is %s", status("report"))
+			}
+		})
+	})
+}
+
 // Of the machines connected when somebody is removed, those named wait to be
 // confirmed, and the others renew themselves.
 func TestARemovalAsksAboutTheMachinesNamed(t *testing.T) {

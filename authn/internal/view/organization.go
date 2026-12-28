@@ -27,6 +27,11 @@ type Organization struct {
 	Seats    int64    `json:"seats"`
 	PlansURL string   `json:"plansUrl,omitempty"`
 	Members  []Member `json:"members"`
+	// PausedWork is how many schedules and tasks of people who left wait for
+	// an admin, and PausedWorkURL the page that starts them again. Admins alone
+	// are told.
+	PausedWork    int64  `json:"pausedWork,omitempty"`
+	PausedWorkURL string `json:"pausedWorkUrl,omitempty"`
 	// Deletable is whether the person who asks may delete it.
 	Deletable bool `json:"deletable,omitempty"`
 }
@@ -47,6 +52,12 @@ type Member struct {
 	Role string `json:"role"`
 	// JoinedAt is since when they are in it.
 	JoinedAt time.Time `json:"joinedAt"`
+}
+
+// WaitingResponse is how many schedules and tasks of a member are paused once
+// they are out.
+type WaitingResponse struct {
+	Waiting int64 `json:"waiting"`
 }
 
 // OrganizationResponse is one organization.
