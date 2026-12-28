@@ -222,6 +222,9 @@ func (s *site) offered(a *connected) []string {
 	require.NoError(s.t, json.Unmarshal([]byte(data(s.say(a, `"method":"tools/list"`))), &listed))
 	var out []string
 	for _, tool := range listed.Result.Tools {
+		if tool.Name != "help" && len(tool.InputSchema.Properties.Action.Enum) == 0 {
+			s.t.Errorf("%s names no actions, so none of it is walked", tool.Name)
+		}
 		for _, action := range tool.InputSchema.Properties.Action.Enum {
 			if action != "help" {
 				out = append(out, tool.Name+" "+action)
@@ -256,6 +259,8 @@ func (s *site) call(a *connected, key, payload string) (answer, bool) {
 		} `json:"result"`
 	}
 	if got.status != http.StatusOK || json.Unmarshal([]byte(data(got)), &said) != nil || len(said.Result.Content) == 0 {
+		// Two answers from short of the tool would be alike and show nothing.
+		s.t.Errorf("%s: the call reached no tool: %d %s", key, got.status, clip(data(got)))
 		return answer{status: got.status, body: data(got)}, true
 	}
 	var text []string
@@ -323,15 +328,29 @@ func TestAnOutsidersAppIsAnsweredAsAboutNothing(t *testing.T) {
 	s := serve(t)
 	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
 	theirs := s.make(founder, founderTag)
-	s.askedAtTheDoor(s.connect(outsider), founder, outsider, outsiderTag, theirs, secrets(theirs, founderTag))
+	a := s.connect(outsider)
+	s.askedAtTheDoor(asking{a: a, founder: founder, p: outsider, keys: s.offered(a),
+		mine: func() things { return s.make(outsider, outsiderTag) }}, theirs, secrets(theirs, founderTag))
 }
 
-// Own things are p's, whose app a is, tagged tag. Nothing of founder's may
-// change, and nothing may be added to it.
-func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, theirs things, hidden []string) {
+// asking is an app of somebody who is not in founder's organization: a, of p.
+// keys are the actions it asks, mine makes a set of p's own things, and also,
+// when set, is shown each pair of answers.
+type asking struct {
+	a          *connected
+	founder, p *person
+	keys       []string
+	mine       func() things
+	also       func(key string, theirs bool, got, want answer)
+}
+
+// askedAtTheDoor has o name each thing of theirs, which are founder's. Nothing
+// of founder's may change, and nothing may be added to it.
+func (s *site) askedAtTheDoor(o asking, theirs things, hidden []string) {
 	t := s.t
 	t.Helper()
-	own := s.make(p, tag)
+	a, founder, p := o.a, o.founder, o.p
+	own := o.mine()
 	none := missing(theirs)
 	var organization []int64
 	require.NoError(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
@@ -339,7 +358,7 @@ func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, thei
 	// What is counted from here on was not done before it.
 	start := time.Now().Unix()
 	time.Sleep(1100 * time.Millisecond)
-	for _, key := range s.offered(a) {
+	for _, key := range o.keys {
 		c := door[key]
 		kinds := c.kinds()
 		if len(kinds) == 0 {
@@ -355,7 +374,7 @@ func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, thei
 			// names beside another's: each of the two calls then has its own.
 			one, two := own, own
 			if !reading(key) && mask != 1<<len(kinds)-1 {
-				one, two = s.make(p, tag), s.make(p, tag)
+				one, two = o.mine(), o.mine()
 			}
 			from := func(there, own things) func(string) things {
 				return func(kind string) things {
@@ -369,6 +388,9 @@ func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, thei
 			fake, unsent := c.filled(t, from(none, two))
 			got, _ := s.call(a, key, real)
 			want, _ := s.call(a, key, fake)
+			if o.also != nil {
+				o.also(key, mask&1 != 0, got, want)
+			}
 			if h := held(got.body, sent, hidden); h != nil {
 				t.Errorf("%s, places %b of %v: the answer holds %v: %s", key, mask, kinds, h, clip(got.body))
 			}
@@ -377,6 +399,11 @@ func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, thei
 				t.Errorf("%s, places %b of %v:\n  one:   %s\n  other: %s", key, mask, kinds, one, other)
 			}
 		}
+	}
+	// And the app is one the door does answer.
+	mine := o.mine()
+	if got, refused := s.call(a, "workspace get", `{"id":"`+mine["workspace"]+`"}`); refused {
+		t.Errorf("the app is not answered about its own workspace: %s", clip(got.body))
 	}
 	after := s.settled(theirs, founderTag)
 	for row := range before {
@@ -491,7 +518,9 @@ func TestARemovedMembersAppIsRefused(t *testing.T) {
 	if renew().status == http.StatusOK {
 		t.Error("the removed member's app gets a new token")
 	}
-	s.askedAtTheDoor(s.connect(own), founder, own, memberTag, theirs, secrets(theirs, founderTag))
+	a := s.connect(own)
+	s.askedAtTheDoor(asking{a: a, founder: founder, p: own, keys: s.offered(a),
+		mine: func() things { return s.make(own, memberTag) }}, theirs, secrets(theirs, founderTag))
 }
 
 // Where several people work in an account its webhooks are refused to an app
@@ -501,40 +530,34 @@ func TestAnAppOfSomebodyAloneNamesAWebhook(t *testing.T) {
 	s := serve(t)
 	founder, alone := s.signIn(founderTag+"@example.com"), s.signIn("zqalone@example.org")
 	theirs := s.make(founder, founderTag)
-	own := s.make(alone, outsiderTag)
-	s.leftAlone(alone)
-	a, none := s.connect(alone), missing(theirs)
-	hidden := secrets(theirs, founderTag)
-	before := s.settled(theirs, founderTag)
+	mine := func() things {
+		own := s.make(alone, outsiderTag)
+		s.leftAlone(alone)
+		return own
+	}
+	mine()
+	a := s.connect(alone)
+	var keys []string
 	for _, key := range s.offered(a) {
-		c := door[key]
-		if !strings.HasPrefix(key, "webhook ") || !slices.Contains(c.kinds(), "webhook") {
-			continue
+		if strings.HasPrefix(key, "webhook ") {
+			keys = append(keys, key)
 		}
-		// The founder's webhook, on their workspace and on one's own.
-		for _, workspace := range []things{theirs, own} {
-			from := func(webhook things) func(string) things {
-				return func(kind string) things {
-					if kind == "webhook" {
-						return webhook
-					}
-					return workspace
-				}
-			}
-			real, sent := c.filled(t, from(theirs))
-			fake, unsent := c.filled(t, from(none))
-			got, _ := s.call(a, key, real)
-			want, _ := s.call(a, key, fake)
+	}
+	require.Contains(t, keys, "webhook create")
+	created := 0
+	s.askedAtTheDoor(asking{a: a, founder: founder, p: alone, keys: keys, mine: mine,
+		also: func(key string, theirWorkspace bool, got, _ answer) {
 			assert.NotContains(t, got.body, several, key)
-			assert.Empty(t, held(got.body, sent, hidden), "%s: %s", key, clip(got.body))
-			if x, y := shape(got, sent), shape(want, unsent); x != y {
-				one, other := parted(x, y)
-				t.Errorf("%s:\n  one:   %s\n  other: %s", key, one, other)
+			// An address is tried only once the workspace is known to be
+			// the caller's.
+			if key == "webhook create" && theirWorkspace {
+				created++
+				assert.Contains(t, got.body, "not found", key)
 			}
-		}
-	}
-	after := s.settled(theirs, founderTag)
-	for row := range before {
-		assert.True(t, after[row] != 0 || strings.HasPrefix(row, "telemetries "), "a row of the founder's is gone or changed, of %s", table(row))
-	}
+		}}, theirs, secrets(theirs, founderTag))
+	assert.Positive(t, created, "no webhook was asked for on the founder's workspace")
+	// On a workspace of one's own the address is tried.
+	own := mine()
+	got, _ := s.call(a, "webhook create", `{"workspaceId":"`+own["workspace"]+`","url":"https://hooks.example/x","events":["task.created"]}`)
+	assert.Contains(t, got.body, "did not verify")
 }
