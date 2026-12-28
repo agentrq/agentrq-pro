@@ -310,6 +310,7 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 	t.Cleanup(func() { stripeURL = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		had := len(pretend.Checkouts())
+		config["authn"] = "{enabled: true, invitePeople: true}"
 		s := start(t, config, true, stripetest.Key)
 		letOut(t, pretend)
 		stands := func(id int64, want int) {
@@ -326,11 +327,37 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 		s.AddUser(bob, "Bob")
 		s.Call(bob, "GET", "/organization", "")
 		stands(bob, 403)
-		for _, path := range []string{"/billing", "/billing/payment", "/auth/user", "/organization"} {
+		for _, path := range []string{"/billing", "/billing/payment", "/auth/user", "/organization", "/organizations", "/organization/invitations"} {
 			if status, body := s.Call(bob, "GET", path, ""); status != 200 {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
 		}
+		// Nobody is such a member: that is said, and not that he needs a plan.
+		if status, body := s.Call(bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), ""); status == 403 || strings.Contains(body, "account_closed") {
+			t.Errorf("who goes from a closed account: %d %s", status, body)
+		}
+		// He can say yes to Ada, whose account works, and no.
+		if _, body := s.Call(bob, "GET", "/auth/user", ""); !strings.Contains(body, `"/organization-invitation"`) {
+			t.Errorf("the page to answer on is not open: %s", body)
+		}
+		for id, answer := range map[int64]string{71: "decline", 72: "accept"} {
+			must(t, s.DB().Exec(`INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role)
+				SELECT ?, ?, ?, ?, organization_id, 'bob@example.com', 1 FROM addon_authn_members WHERE user_id = ?`, id, time.Now().UTC(), time.Now().UTC().Add(time.Hour), ada, ada).Error)
+			of := "/organization-invitations/" + monoflake.ID(id).String()
+			if status, body := s.Call(bob, "GET", "/organization-invitations", ""); status != 200 || !strings.Contains(body, monoflake.ID(id).String()) {
+				t.Errorf("his invitations: %d %s", status, body)
+			}
+			if status, body := s.Call(bob, "POST", "/organization-invitations/later", ""); status != 204 {
+				t.Errorf("later: %d %s", status, body)
+			}
+			if status, body := s.Call(bob, "POST", of+"/"+answer, ""); status >= 300 {
+				t.Errorf("%s: %d %s", answer, status, body)
+			}
+		}
+		if _, body := s.Call(bob, "GET", "/organizations", ""); !strings.Contains(body, monoflake.ID(ada).String()) {
+			t.Errorf("he said yes, and is not in: %s", body)
+		}
+		stands(bob, 403) // his own needs its plan still
 		if status, body := s.Call(bob, "POST", "/billing/checkout", `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}

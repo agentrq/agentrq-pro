@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -149,10 +150,13 @@ func build(h addon.Host) (addon.Parts, error) {
 		AdminRoutes:  handler.Admin(routes),
 		PublicRoutes: handler.Public(routes),
 		ClosedAccounts: &addon.ClosedAccounts{
-			List:    c.ClosedAccounts,
-			Pages:   []string{"/billing"},
+			List: c.ClosedAccounts,
+			// An invitation is answered whatever one's own account has.
+			Pages:   []string{"/billing", "/organization-invitation"},
 			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
-			Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
+			// Its founder cannot delete it while others are in: they have to be
+			// able to go.
+			Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList}, authn.RemovalRoutes(), authn.AnswerRoutes(), handler.BillingRoutes),
 		},
 		Start: c.Start,
 		Stop:  c.Stop,

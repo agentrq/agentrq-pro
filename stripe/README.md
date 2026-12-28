@@ -51,7 +51,7 @@ The admins' **Plans** page says how many organizations nothing is decided on, an
 
 ## Without a plan
 
-**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, and in their settings they can export it or delete their account. It works again as soon as it has a plan.
+**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, and in their settings they can export it or delete their account. They can also answer an invitation to another organization, leave one, and remove people from their own. It works again as soon as it has a plan.
 
 - **So it is once Stripe has stopped trying to collect a payment**, until the open invoice is paid. While Stripe still tries, everything works.
 - **Without a clear answer from Stripe nobody is stopped.** What was last read counts.
