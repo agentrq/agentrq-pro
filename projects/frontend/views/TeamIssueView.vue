@@ -282,7 +282,7 @@ import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import WorkOnIssueModal from '../components/projects/WorkOnIssueModal.vue';
-import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents } from '../composables/useProjects';
+import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents, youIn } from '../composables/useProjects';
 import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
 import { isTypingTarget, useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
 import { useEscapeKey } from '../../../agentrq/frontend/src/composables/useEscapeKey';
@@ -392,7 +392,6 @@ async function fetchPage() {
   const parentId = at.parentId || '';
   const rest = await Promise.all([
     api.listTeamMembers(teamId.value),
-    api.fetchUser(),
     api.getProject(teamId.value, at.projectId),
     loadHistory(api, teamId.value, at.id),
     parentId ? api.getIssue(teamId.value, parentId) : null,
@@ -410,7 +409,7 @@ async function load({ quiet = false } = {}) {
   abandon();
   if (!quiet) loading.value = true;
   try {
-    const [detail, roster, user, proj, history_, parentDetail, all, top] = await read(fetchPage);
+    const [detail, roster, proj, history_, parentDetail, all, top] = await read(fetchPage);
     const at = detail.issue;
     // A read that left before this page's own save answered is older than
     // what the page holds: its version would make the next change a conflict.
@@ -425,7 +424,7 @@ async function load({ quiet = false } = {}) {
     projects.value = all.projects;
     topIssues.value = top;
     members.value = roster.members || [];
-    me.value = user?.id || '';
+    me.value = youIn(members.value);
     conflict.value = false;
     failed.value = '';
   } catch (err) {

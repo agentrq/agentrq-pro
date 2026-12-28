@@ -220,7 +220,7 @@ import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import ProjectMark from '../components/projects/ProjectMark.vue';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
-import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, projectProgress, useProjectEvents, workingPeople, workspaceGroups } from '../composables/useProjects';
+import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, projectProgress, useProjectEvents, workingPeople, workspaceGroups, youIn } from '../composables/useProjects';
 import { debounced } from '../composables/useIssues';
 import { useTeamMode } from '../../../teams/frontend/useTeamMode';
 import { WORKSPACE_ICON } from '../../../agentrq/frontend/src/utils/icons';
@@ -300,10 +300,9 @@ async function load({ quiet = false } = {}) {
   abandon();
   if (!quiet) loading.value = true;
   try {
-    const [detail, roster, user] = await read(() => Promise.all([
+    const [detail, roster] = await read(() => Promise.all([
       api.getProject(teamId.value, projectId),
       api.listTeamMembers(teamId.value),
-      api.fetchUser(),
     ]));
     // A read that left before this page's own save answered is older than
     // what the page holds: its version would make the next change a conflict.
@@ -312,7 +311,7 @@ async function load({ quiet = false } = {}) {
     links.value = detail.links || [];
     workspaces.value = detail.workspaces || [];
     members.value = roster.members || [];
-    me.value = user?.id || '';
+    me.value = youIn(members.value);
     conflict.value = false;
     failed.value = '';
   } catch (err) {

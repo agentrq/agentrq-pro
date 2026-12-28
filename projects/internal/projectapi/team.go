@@ -20,7 +20,7 @@ func (h *handler) registerTeamRoutes() {
 
 func (h *handler) getIssueKey() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		key, err := h.projects.IssueKey(ctx, h.sessionUser(c), ids[0])
 		return projectmapper.FromIssueKeyEntityToHTTPResponse(key), err
@@ -33,7 +33,7 @@ func (h *handler) setIssueKey() fiber.Handler {
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.newContext(c)
 		defer cancel()
 		key, err := h.projects.SetIssueKey(ctx, h.sessionUser(c), ids[0], asked)
 		return projectmapper.FromIssueKeyEntityToHTTPResponse(key), err

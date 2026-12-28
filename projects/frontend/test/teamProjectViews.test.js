@@ -109,7 +109,8 @@ import TeamProjectView from '../views/TeamProjectView.vue';
 import TeamIssueKey from '../components/projects/TeamIssueKey.vue';
 import { forgetIssueKeys, issueKeyOf } from '../composables/useIssueKey';
 
-const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png' };
+// The server marks the account worked on: `me` is that row, whoever is signed in.
+const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png', you: true };
 const bob = { userId: 'u2', name: 'Bob' };
 const BANNER = 'Changed by someone else: reload to see it';
 
@@ -200,7 +201,7 @@ beforeEach(() => {
   reg.handlers = [];
   useToasts().toasts.value = [];
   api.listTeamMembers.mockResolvedValue({ members: [alice, bob] });
-  api.fetchUser.mockResolvedValue({ id: 'u1' });
+  api.fetchUser.mockResolvedValue({ id: 'carol' });
   api.getTeam.mockResolvedValue({ id: 't1', name: 'Core', version: 2 });
   api.getTeamIssueKey.mockResolvedValue({ issueKey: '' });
 });
@@ -285,7 +286,6 @@ describe('TeamProjectsView', () => {
   it('with no project yet, says what one is and opens New project from there', async () => {
     api.searchProjects.mockResolvedValue({ projects: [], caps: {} });
     api.listTeamMembers.mockResolvedValue({});
-    api.fetchUser.mockResolvedValue(null);
     await mountList();
     expect(text($('[data-test="projects-none"]'))).toContain('A project gathers the team');
     expect($('[data-test="projects-none"] [data-mark=no-projects]')).not.toBeNull();
@@ -302,9 +302,9 @@ describe('TeamProjectsView', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('a user without an id is no one', async () => {
+  it('with no row marked as you, nobody is me', async () => {
     api.searchProjects.mockResolvedValue({ projects: [], caps: {} });
-    api.fetchUser.mockResolvedValue({});
+    api.listTeamMembers.mockResolvedValue({ members: [bob] });
     await mountList();
     expect(stub('NewProjectModal').props.me).toBe('');
   });
@@ -588,7 +588,6 @@ describe('TeamProjectView', () => {
   it('a bare project asks for a description, and has no lead, issues or lists', async () => {
     api.getProject.mockResolvedValue({ project: { ...PROJECT, lead: null, summary: '', description: '', counts: undefined, status: 'completed' } });
     api.listTeamMembers.mockResolvedValue({});
-    api.fetchUser.mockResolvedValue(null);
     await mountProject();
 
     expect(stub('menu:Lead').props.modelValue).toBe('');
@@ -606,9 +605,9 @@ describe('TeamProjectView', () => {
     expect(stub('EditProjectModal').props.show).toBe(false);
   });
 
-  it('a user without an id owns nothing here', async () => {
+  it('with no row marked as you, none of the workspaces are yours', async () => {
     api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, counts: { ongoing: 2 } } }));
-    api.fetchUser.mockResolvedValue({});
+    api.listTeamMembers.mockResolvedValue({ members: [bob] });
     await mountProject();
     expect($$('[data-test="workspace-remove"]')).toHaveLength(0);
     expect(text($('[data-test="progress-line"]'))).toBe('0 of 2 issues completed');
