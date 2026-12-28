@@ -119,3 +119,16 @@
   error, never a no, which would close what everybody has open.
 - **An organization's account is its founder's**: the one membership whose id
   is its `user_id`. Never take the first to join, or an admin, for it.
+- **An invitation is a row of its own, never a member's with a mark.**
+  Authorization and an older server give rights by the member rows.
+- **Whatever changes how many are in, or goes by a role, begins with
+  `HoldOrganization`** and reads after it. Without it two take the last seat,
+  or somebody removed meanwhile still invites. Ask the server for accounts and
+  its license before the transaction: they come on another connection.
+- **An admin's open invitations go with their role**, or they come back by one
+  made to another address of theirs.
+- **Invitations end, and where no plan has seats their number is limited**: each
+  keeps an account of the license, and everybody has an organization to invite to.
+- **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **Deleting the founder's account is refused in `AccountDeleting`, not
+  later**: the rows go with the organization, others' work with them.

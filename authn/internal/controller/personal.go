@@ -117,7 +117,8 @@ func MoveAccounts(ctx context.Context, r repository.Repository, moves []entity.M
 	})
 }
 
-// MoveAccount moves the memberships of the account oldID to newID, in the
+// MoveAccount moves the memberships and the invitations of the account oldID
+// to newID, in the
 // transaction r is on, the Personal one's own id with it. Again, it finds
 // nothing to move. When newID has a Personal organization already, that one
 // stays and oldID's goes: a person has one.
@@ -137,17 +138,23 @@ func MoveAccount(ctx context.Context, r repository.Repository, oldID, newID int6
 	if err := r.SaveMemberID(ctx, oldID, newID); err != nil {
 		return err
 	}
-	return r.SaveMemberUser(ctx, oldID, newID)
+	if err := r.SaveMemberUser(ctx, oldID, newID); err != nil {
+		return err
+	}
+	return r.SaveInviter(ctx, oldID, newID)
 }
 
-// DeleteAccount deletes a deleted account's Personal organization and every
-// membership of theirs, in the transaction r is on. Again, it finds nothing to
+// DeleteAccount deletes a deleted account's Personal organization, every
+// membership of theirs and the invitations they made, in the transaction r is on. Again, it finds nothing to
 // delete.
 func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) error {
 	if err := deletePersonal(ctx, r, userID); err != nil {
 		return err
 	}
-	return r.DeleteMemberships(ctx, userID)
+	if err := r.DeleteMemberships(ctx, userID); err != nil {
+		return err
+	}
+	return r.DeleteInvitationsFrom(ctx, userID)
 }
 
 // deletePersonal deletes a person's Personal organization with everyone's
@@ -161,6 +168,9 @@ func deletePersonal(ctx context.Context, r repository.Repository, userID int64) 
 		return err
 	}
 	if err := r.DeleteMembersOf(ctx, id); err != nil {
+		return err
+	}
+	if err := r.DeleteInvitationsOf(ctx, id); err != nil {
 		return err
 	}
 	return r.DeleteOrganization(ctx, id)

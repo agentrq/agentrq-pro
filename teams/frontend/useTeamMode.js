@@ -373,13 +373,15 @@ export function inTeamFilter(task, { workspace = '', member = '' } = {}) {
   return !workspace || sameSharedName(task?.sharedName, workspace);
 }
 
-/** A team answer that means you can no longer see it: removed, or it is gone. */
-export const lostTeam = (err) => err?.status === 404 || err?.status === 403;
+/** A team answer that means you can no longer see it: removed, or it is gone.
+ * A refusal for working in another account is neither. */
+export const lostTeam = (err) => err?.status === 404 || (err?.status === 403 && err.reason !== 'ownAccountOnly');
 
 /** One of the accept page's states, from what the preview or accept answered. */
 export function invitationState(preview, err) {
   if (isTeamLimit(err)) return 'teamLimit';
   if (err?.reason === 'organizationLimit') return 'organizationLimit';
+  if (err?.reason === 'ownAccountOnly') return 'elsewhere';
   if (err?.status === 403) return 'wrongEmail';
   if (err?.status === 404 || err?.status === 410) return 'invalid';
   if (err) return 'error';
