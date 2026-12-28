@@ -191,10 +191,12 @@ describe('what an admin sees', () => {
 describe('without a plan', () => {
   const NO_PLAN = { message: 'It needs a plan.', pages: ['/billing'] }
 
-  it('leads to the plans instead of inviting, and asks for no invitations', async () => {
+  it('leads to the plans instead of inviting, and lists who is invited to take back', async () => {
     noteAccount(NO_PLAN)
-    const state = await open()
-    expect(state.calls).toEqual(['GET /organization'])
+    const state = await open({ invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
+    expect(state.calls).toEqual(['GET /organization', 'GET /organization/invitations'])
+    // Sending is refused without a plan, taking back is not.
+    expect(text('invitation')).toEqual(['ada@example.comMember · expires in 5 daysTake back'])
     expect([one('invite-form'), one('organization-problem')]).toEqual([undefined, undefined])
     expect(text('organization-no-plan')).toEqual(['You need a running plan to invite people.Billing'])
     expect(one('organization-choose-plan').getAttribute('href')).toBe('/billing')
@@ -217,13 +219,13 @@ describe('without a plan', () => {
   it('reads everything again once there is a plan, and once it is gone', async () => {
     noteAccount(NO_PLAN)
     const state = await open({ invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
-    expect(all('invitation')).toHaveLength(0)
+    expect([all('invitation-send').length, one('invite-form')]).toEqual([0, undefined])
     noteAccount(null)
     await settled()
-    expect([all('invitation').length, !!one('invite-form')]).toEqual([1, true])
+    expect([all('invitation-send').length, !!one('invite-form')]).toEqual([1, true])
     noteAccount(NO_PLAN)
     await settled()
-    expect([all('invitation').length, one('invite-form')]).toEqual([0, undefined])
+    expect([all('invitation').length, all('invitation-send').length, one('invite-form')]).toEqual([1, 0, undefined])
     state.refuse['GET /organization'] = [500, { message: 'away' }]
     noteAccount(null)
     await settled()
