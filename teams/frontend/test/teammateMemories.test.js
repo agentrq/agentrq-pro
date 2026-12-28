@@ -79,6 +79,7 @@ async function mount(render, setup = () => {}) {
 const section = (workspaceId = 'w1') => mount(() => h(TeammateMemories, { workspaceId }));
 
 beforeEach(() => {
+  vi.stubGlobal('EventSource', class extends EventTarget { close() {} });
   document.body.innerHTML = '';
   localStorage.clear();
   vi.clearAllMocks();
@@ -88,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   app?.unmount();
+  vi.unstubAllGlobals();
   app = null;
 });
 

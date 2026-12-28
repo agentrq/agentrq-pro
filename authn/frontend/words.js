@@ -41,3 +41,9 @@ export function waitSays({ people, invited, seats }) {
 
 /** A server's refusal as a sentence: they are written without the capital and the period. */
 export const sentence = (said) => `${named(said)}${/[.!?]$/.test(said) ? '' : '.'}`
+
+/** Why somebody invited may have to wait while an order is not paid yet; '' where there is none, or where it is for everybody. */
+export function orderSays({ people, invited, ordered }) {
+  if (!ordered || !invited || people + invited <= ordered) return ''
+  return `An order for ${count(ordered, 'seat', 'seats')} is open on Stripe’s page. Until it is paid or runs out, no more than ${count(ordered, 'person', 'people')} can be in.`
+}

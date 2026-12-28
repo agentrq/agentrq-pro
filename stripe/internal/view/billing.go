@@ -77,6 +77,8 @@ type Billing struct {
 	// SeatsUnknown is that nobody can say how many seats there are now, and
 	// that nobody who is invited joins until then.
 	SeatsUnknown bool `json:"seatsUnknown,omitempty"`
+	// Ordered are the seats of an order that may be paid any moment.
+	Ordered int64 `json:"ordered,omitempty"`
 	// Closed is whether nothing works until there is a plan.
 	Closed bool `json:"closed"`
 	// UnknownPrice is a subscription in Stripe that is of no plan here.

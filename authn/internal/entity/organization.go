@@ -107,6 +107,9 @@ type Places struct {
 	// say it now, and nobody joins.
 	Seats        int64
 	SeatsUnknown bool
+	// Ordered are the seats of an order that nobody has paid yet, 0 for none:
+	// no more people can join meanwhile.
+	Ordered int64
 }
 
 // NamedFor is o as the person personID, who works on the account accountID,
