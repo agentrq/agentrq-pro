@@ -507,6 +507,11 @@ func TestWelcome(t *testing.T) {
 func TestAGuestsOrganization(t *testing.T) {
 	w := eves(false)
 	o := w.params.Organizations
+	for id, want := range map[int64]bool{eve: true, ada: false} {
+		if none, err := o.HasNone(ctx, id); none != want || err != nil {
+			t.Errorf("%d has none: %v, %v", id, none, err)
+		}
+	}
 	if id, err := o.IDOf(ctx, eve); id != 0 || err != ErrNoOrganization {
 		t.Errorf("%d, %v", id, err)
 	}

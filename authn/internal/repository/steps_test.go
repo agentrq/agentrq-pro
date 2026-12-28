@@ -90,6 +90,20 @@ func TestOrganizationSteps(t *testing.T) {
 				t.Errorf("%+v, %v", g, err)
 			}
 		}
+		is := func(when string, id int64, want bool) {
+			t.Helper()
+			if guest, err := s.IsGuest(ctx, id); guest != want || err != nil {
+				t.Errorf("%s: %v, %v", when, guest, err)
+			}
+		}
+		is("a guest", 8, true)
+		is("no guest", 7, false)
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(8, 88, 8, model.RoleAdmin)}))
+		is("with their own beside the row", 8, false)
+		s.must(s.DeleteMemberships(ctx, 8))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(600, 88, 8, model.RoleMember)}))
+		is("in another", 8, true)
+		s.must(s.DeleteMemberships(ctx, 8))
 		s.must(s.SaveDecided(ctx, 8))
 		if g, err := s.GetGuest(ctx, 8); g.Undecided || err != nil {
 			t.Errorf("decided: %+v, %v", g, err)
@@ -269,6 +283,7 @@ func TestStepsNotRead(t *testing.T) {
 	}{
 		"the views": {"row", func() error { _, _, err := tables.ListViews(ctx, "users"); return err }},
 		"the uses":  {"row", func() error { _, err := tables.ListUses(ctx, "users"); return err }},
+		"is guest":  {"query", func() error { _, err := s.IsGuest(ctx, 7); return err }},
 		"a guest":   {"query", func() error { _, err := s.GetGuest(ctx, 7); return err }},
 	} {
 		stop := s.fail(step.op, 1)

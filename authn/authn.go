@@ -105,6 +105,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
 			StartsIn:     orgs.StartsIn,
+			NoAccount:    handler.NoAccount(orgs),
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},

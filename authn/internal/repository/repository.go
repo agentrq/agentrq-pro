@@ -68,6 +68,8 @@ type (
 		// has them be none.
 		GetGuest(ctx context.Context, userID int64) (model.Guest, error)
 		CreateGuest(ctx context.Context, g model.Guest) error
+		// IsGuest is whether userID is a guest with no Personal organization.
+		IsGuest(ctx context.Context, userID int64) (bool, error)
 		SaveDecided(ctx context.Context, userID int64) error
 		DeleteGuest(ctx context.Context, userID int64) error
 
@@ -294,6 +296,15 @@ func (r *repository) GetGuest(ctx context.Context, userID int64) (model.Guest, e
 		return model.Guest{}, ErrNotFound
 	}
 	return found[0], nil
+}
+
+// IsGuest is asked at every request of a person on their own account: one
+// statement, by two primary keys.
+func (r *repository) IsGuest(ctx context.Context, userID int64) (bool, error) {
+	db := r.conn(ctx)
+	var n int64
+	err := db.Model(&model.Guest{}).Where("id = ? AND NOT EXISTS (?)", userID, db.Model(&model.Member{}).Select("1").Where("id = ?", userID)).Count(&n).Error
+	return n > 0, err
 }
 
 func (r *repository) CreateGuest(ctx context.Context, g model.Guest) error {
