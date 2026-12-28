@@ -192,7 +192,7 @@ func newTown() *town {
 	}
 	w.members[100] = model.Member{ID: 100, OrganizationID: 1000 + ada, UserID: bob, Role: model.RoleAdmin}
 	w.members[101] = model.Member{ID: 101, OrganizationID: 1000 + ada, UserID: cy, Role: model.RoleMember}
-	emails := map[string]int64{"ada@example.com": ada, "bob@example.com": bob, "cy@example.com": cy, "di@example.com": di, "root@example.com": addon.RootAccountID}
+	emails := map[string]int64{"ada@example.com": ada, "bob@example.com": bob, "cy@example.com": cy, "di@example.com": di}
 	next := int64(500)
 	w.params = MembersParams{
 		Repository: w.memory, Inviting: true,
@@ -271,7 +271,7 @@ func TestInvite(t *testing.T) {
 		"by an outsider":  {di, "e@example.com", entity.RoleMember, ErrNotAdmin},
 		"no address":      {ada, "e", entity.RoleMember, ErrEmail},
 		"no role":         {ada, "e@example.com", entity.RoleUnknown, ErrRole},
-		"root":            {ada, "root@example.com", entity.RoleMember, ErrEmail},
+		"root":            {ada, "Root@agentrq.local", entity.RoleMember, ErrEmail},
 		"a member":        {ada, "Cy@example.com", entity.RoleMember, ErrAlreadyIn},
 		"the founder":     {bob, "ada@example.com", entity.RoleMember, ErrAlreadyIn},
 		"an invited one":  {bob, "new7@example.com", entity.RoleMember, ErrAlreadyInvited},

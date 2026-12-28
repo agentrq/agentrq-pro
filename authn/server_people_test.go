@@ -196,6 +196,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":4,"seats":0`)
 			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+late.Invitation.ID, "", http.StatusNoContent, "")
 			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+late.Invitation.ID, "", http.StatusNotFound, "")
+			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"Root@agentrq.local","role":"member"}`, http.StatusUnprocessableEntity, "email")
 			// Invited is not in.
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 

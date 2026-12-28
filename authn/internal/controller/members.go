@@ -179,8 +179,9 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	if !m.Inviting {
 		return none, ErrInvitingOff
 	}
+	// Root works on its own account alone, and is in no table of accounts.
 	email, ok := entity.CleanEmail(typed)
-	if !ok {
+	if !ok || email == repository.RootEmail {
 		return none, ErrEmail
 	}
 	if role == entity.RoleUnknown {
@@ -197,9 +198,6 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	invitee, err := m.accountAt(ctx, email)
 	if err != nil {
 		return none, err
-	}
-	if invitee == addon.RootAccountID {
-		return none, ErrEmail // root works on its own account alone
 	}
 	if err := m.licenseRoom(ctx, email, invitee); err != nil {
 		return none, err
