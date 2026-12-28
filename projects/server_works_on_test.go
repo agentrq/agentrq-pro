@@ -102,6 +102,21 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 		t.Errorf("the history reads %s", raw)
 	}
 
+	// A task they start on it names them, as one made on the server's pages.
+	if err := db.Create(&coremodel.Workspace{ID: 100, UserID: alice, Name: "backend"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{&teammodel.TeamWorkspace{ID: 50, TeamID: 10, Name: "Backend", NameKey: "backend"}, &teammodel.WorkspaceShare{ID: 1, TeamID: 10, WorkspaceID: 100, UserID: alice, TeamWorkspaceID: 50}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	as("POST", "/issues/"+issue+"/work", `{"workspaceId":"`+b62(100)+`","assignee":"human"}`)
+	var by []int64
+	if err := db.Table("tasks").Where("workspace_id = ?", 100).Pluck("created_by_user_id", &by).Error; err != nil || len(by) != 1 || by[0] != carol {
+		t.Errorf("the task was made by %v, %v", by, err)
+	}
+
 	// Linking the account's own doc shares it with the team: not with one they
 	// are in themself.
 	if err := db.Create(&coremodel.PanoDoc{ID: 7, UserID: alice, Title: "plan", ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
@@ -118,7 +133,7 @@ func TestServer_SomebodyWorkingInAnotherAccount(t *testing.T) {
 	}
 	// So is an agent of theirs, which the history names them for too.
 	tool := agentOf(t, s, carol, alice)
-	if raw := tool("issue", "update", `{"issueId":"`+issue+`","version":2,"title":"Shipped"}`); !strings.Contains(raw, "Shipped") {
+	if raw := tool("issue", "update", `{"issueId":"`+issue+`","version":4,"title":"Shipped"}`); !strings.Contains(raw, "Shipped") {
 		t.Errorf("the agent's change answered %s", raw)
 	}
 	var last projectmodel.IssueActivity

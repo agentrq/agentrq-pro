@@ -30,14 +30,15 @@ type handler struct {
 	issues   issue.Controller
 	person   func(c fiber.Ctx) string
 	account  func(c fiber.Ctx) string
+	request  func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
 
 // Routes registers the projects and issues routes on the signed-in router;
-// person is who is signed in, in a request, and account the account they work
-// on.
-func Routes(projects project.Controller, issues issue.Controller, person, account func(c fiber.Ctx) string) func(r fiber.Router) {
+// person is who is signed in, in a request, account the account they work on,
+// and request the server's Host.Request.
+func Routes(projects project.Controller, issues issue.Controller, person, account func(c fiber.Ctx) string, request func(c fiber.Ctx) (context.Context, context.CancelFunc)) func(r fiber.Router) {
 	return func(r fiber.Router) {
-		h := &handler{router: r, projects: projects, issues: issues, person: person, account: account}
+		h := &handler{router: r, projects: projects, issues: issues, person: person, account: account, request: request}
 		h.registerTeamRoutes()
 		h.registerProjectRoutes()
 		h.registerIssueRoutes()
@@ -57,11 +58,13 @@ var (
 	teamPathTeam    = []string{"teamId"}
 )
 
-// newContext is a request's context, naming the person when they work in
-// another account than their own.
+// newContext is the server's context of a request, by which a task it makes
+// says who made it, naming the person when they work in another account than
+// their own.
 func (h *handler) newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
-	ctx := byperson.With(c.Context(), monoflake.IDFromBase62(h.person(c)).Int64(), h.sessionUser(c))
-	return context.WithTimeout(ctx, requestTimeout)
+	ctx, done := h.request(c)
+	ctx, cancel := context.WithTimeout(byperson.With(ctx, monoflake.IDFromBase62(h.person(c)).Int64(), h.sessionUser(c)), requestTimeout)
+	return ctx, func() { cancel(); done() }
 }
 
 // sessionUser is the account the request works on.
