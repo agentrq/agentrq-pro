@@ -18,9 +18,8 @@ type (
 		Organization string
 		// EndsAt is when the plan ends, or ended.
 		EndsAt time.Time
-		// DeletesAt is when the data is deleted, zero for never, and Was the
-		// date that they were told before.
-		DeletesAt, Was time.Time
+		// DeletesAt is when the data is deleted, zero for never.
+		DeletesAt time.Time
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		// Currency is what Stripe turns it into, "" for nothing else.
 		Amount   entity.Amount
@@ -67,7 +66,7 @@ const afterwards = `
 After that, your organization can't be used until it has a plan. Choose one here:
 %s
 
-Your data stays for as long as you have no plan. You can export it, or delete it yourself, in the settings of your account. A plan can keep finished tasks for a limited time; the page says so before you choose.
+Your data stays for as long as you have no plan. The person who created the organization can export it, or delete it, in the settings of their account. A plan can keep finished tasks for a limited time; the page says so before you choose.
 `
 
 func endsFirst(l letter) (string, string) {
@@ -350,7 +349,7 @@ func staysFree(l letter) (string, string) {
 func whole(t time.Time) string { return t.UTC().Format("January 2, 2006") }
 
 func ended(l letter) (string, string) {
-	what := fmt.Sprintf("To go on working in it, choose a plan:\n%s\n\nYour data is still there. You can export it, or delete it yourself, in the settings of your account.\n", l.Billing)
+	what := fmt.Sprintf("To go on working in it, choose a plan:\n%s\n\nYour data is still there. The person who created the organization can export it, or delete it, in the settings of their account.\n", l.Billing)
 	if !l.DeletesAt.IsZero() {
 		what = deleted(l)
 	}
@@ -369,11 +368,11 @@ func deleted(l letter) string {
 To keep it, choose a plan before then. Everything is there again as it was:
 %s
 
-You can also export it before then, in the settings of your account.
+The person who created the organization can also export it before then, in the settings of their account.
 `, date(l.DeletesAt), l.Billing)
 }
 
 func keptAfterAll(l letter) (string, string) {
 	return "Your data is not deleted",
-		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted from %s on. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, date(l.Was), l.Billing)
+		fmt.Sprintf("We wrote that the data of your organization \"%s\" on %s is deleted. That does not happen: it stays.\n\nTo go on working in it, choose a plan:\n%s\n", l.Organization, l.Origin, l.Billing)
 }

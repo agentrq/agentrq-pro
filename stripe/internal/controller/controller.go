@@ -75,6 +75,10 @@ type (
 		// Contents counts what an account has that would be deleted, by the
 		// names of the tables, and "files".
 		Contents func(ctx context.Context, accountID int64) (map[string]int64, error)
+		// Empty deletes the data of an account, for good, in one transaction
+		// that begins with still: after an error of it nothing is deleted.
+		// addon.ErrNotFound for an account that is not there any more.
+		Empty func(ctx context.Context, accountID int64, still func(context.Context, repository.Repository) error) error
 		// Every is how often a server looks for readings that are due, and
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
@@ -184,6 +188,8 @@ type (
 		// tried is the last organization that endGone could not end: it goes
 		// on after it.
 		tried int64
+		// dropped is whether dropDates is done.
+		dropped bool
 		// said are the closed accounts that this server was told last.
 		said atomic.Pointer[[]int64]
 	}
@@ -287,8 +293,12 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		}
 		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
+		heard := c.heard(ctx, err)
 		if err != nil {
-			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+			err = fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
+		}
+		if err = errors.Join(err, heard); err != nil {
+			return was, entity.Bought{}, err
 		}
 		bought := mapper.BoughtToEntity(subs)
 		prices, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), was.PriceID, was.AgentPriceID))
@@ -337,7 +347,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			}
 			c.warnOfUntold(ctx, was, is, before)
 			if anotherPrice(was, is, known) {
-				zlog.Warn().Int64("organization_id", organizationID).Str("from", was.PriceID).Str("to", is.PriceID).Msg("[stripe] the price of a subscription was changed in Stripe: who pays is told 30 days before a new price, as the page to subscribe promises, and nobody but you can tell them")
+				zlog.Warn().Int64("organization_id", organizationID).Str("from", was.PriceID).Str("to", is.PriceID).Str("agents_from", was.AgentPriceID).Str("agents_to", is.AgentPriceID).Msg("[stripe] the price of a subscription was changed in Stripe: who pays is told 30 days before a new price, as the page to subscribe promises, and nobody but you can tell them")
 			}
 			is.Readings++
 			return is, b, nil
@@ -367,7 +377,10 @@ func (c *controller) saveReading(ctx context.Context, s entity.Subscription, use
 		s.CheckoutUserID = 0
 	}
 	row := mapper.ReadingToModel(s, nextReading(s, now))
-	if userID == 0 && !resumed && ordered == 0 {
+	// They go on with a subscription that was made in Stripe by hand. Once that
+	// is over the end before it counts again, and nothing told of it may.
+	goesOn := s.Status == entity.StatusEnded && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
+	if userID == 0 && !resumed && !goesOn && ordered == 0 {
 		return c.Repository.SaveReading(ctx, row)
 	}
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
@@ -382,6 +395,9 @@ func (c *controller) saveReading(ctx context.Context, s entity.Subscription, use
 		}
 		if resumed {
 			err = r.DeleteNoticesOf(ctx, s.OrganizationID, model.NoticeCanceled)
+		}
+		if goesOn {
+			err = errors.Join(err, r.ForgetCanceled(ctx, s.OrganizationID, now))
 		}
 		if err != nil || userID == 0 {
 			return err
@@ -536,7 +552,7 @@ func (c *controller) readDue(ctx context.Context) error {
 	failed, start := 0, c.Now()
 	for {
 		// Each time, as a round can take long.
-		if err := c.Repository.SaveSeen(ctx, entity.PlanFree, c.Now()); err != nil && ctx.Err() == nil {
+		if err := c.seen(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] that the add-on runs could not be written down; it is tried again")
 		}
 		// Those that are due again by then are of the next round: this one ends.

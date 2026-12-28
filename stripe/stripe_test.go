@@ -44,6 +44,9 @@ func must(t testing.TB, errs ...error) {
 	}
 }
 
+// deletes is what the environment of the next server says of deleting.
+var deletes string
+
 // start starts the server on config, which stays the same database for the
 // next, with the add-on on or not, and with key as Stripe's.
 func start(t *testing.T, config map[string]string, on bool, key string, pretend ...*stripetest.Stripe) *servertest.Server {
@@ -59,13 +62,14 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 		t.Setenv(accountEnv, stripetest.Account)
 		t.Setenv(keyEnv, key)
 		t.Setenv(webhookSecretEnv, stripetest.Secret)
+		t.Setenv(deletesEnv, deletes)
 		return AddOn.Build(h)
 	}
 	config = maps.Clone(config)
 	config["stripe"] = fmt.Sprintf("enabled: %v", on)
 	s := servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested), Config: config, Hosts: hosts})
 	// The server keeps the first config it is given; the next start has its own.
-	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key = 'stripe'").Error)
+	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key IN ('stripe', 'smtp')").Error)
 	return s
 }
 

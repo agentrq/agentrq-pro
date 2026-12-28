@@ -33,6 +33,35 @@ func TestSeen(t *testing.T) {
 	})
 }
 
+func TestStripeIsAway(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		must(t, db.Create(&[]model.Plan{{ID: 1}, {ID: 2}}).Error)
+		is := func(want model.Away) {
+			t.Helper()
+			if got, err := r.GetAway(ctx, 1); err != nil || got != want {
+				t.Errorf("away %+v, %v, want %+v", got, err, want)
+			}
+		}
+		is(model.Away{})
+		at := func(d time.Duration) time.Time { return now.Add(d) }
+		must(t, r.SaveAway(ctx, 1, now, at(-time.Hour)))
+		is(model.Away{AwaySince: now.Unix(), AwayAt: now.Unix()})
+		must(t, r.SaveAway(ctx, 1, at(time.Hour), now))
+		is(model.Away{AwaySince: now.Unix(), AwayAt: at(time.Hour).Unix()})
+		must(t, r.SaveAnswered(ctx, 2))
+		is(model.Away{AwaySince: now.Unix(), AwayAt: at(time.Hour).Unix()})
+		// The one before is too long ago.
+		must(t, r.SaveAway(ctx, 1, at(3*time.Hour), at(2*time.Hour)))
+		is(model.Away{AwaySince: at(3 * time.Hour).Unix(), AwayAt: at(3 * time.Hour).Unix()})
+		must(t, r.SaveAnswered(ctx, 1))
+		is(model.Away{})
+		if two, err := r.GetAway(ctx, 2); err != nil || two != (model.Away{}) {
+			t.Errorf("the other plan has %+v, %v", two, err)
+		}
+	})
+}
+
 func TestReopened(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r := repo(db)
@@ -100,5 +129,23 @@ func TestReopened(t *testing.T) {
 			t.Errorf("then %+v, %v", s, err)
 		}
 		counts(1, 0)
+		// Of data that is gone it is still known, before and after the decision,
+		// also where a server was to look whether there is any again.
+		for _, told := range []model.CanceledTold{model.CanceledDeleted, model.CanceledUntold} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = ?, canceled_notice_at = 5, ended_at = ?, canceled_ended_at = ?, canceled_deleted_at = ? WHERE organization_id = 1", told, now, now, now).Error)
+			must(t, r.SaveReopened(ctx, planless, now))
+			counts(0, 1)
+			if due, err := r.ListCanceledDue(ctx, now, 9); err != nil || len(due) != 0 {
+				t.Errorf("looked at before the decision: %+v, %v", due, err)
+			}
+			_, err = r.SaveDecided(ctx, planless, nil, now)
+			must(t, err)
+			if s, err := r.GetByOrganization(ctx, 1); err != nil || s.CanceledTold != model.CanceledUntold || s.CanceledDeletedAt == nil || s.CanceledEndedAt == nil {
+				t.Errorf("the deletion is forgotten: %+v, %v", s, err)
+			}
+			if due, err := r.ListCanceledDue(ctx, now, 9); err != nil || len(due) != 1 {
+				t.Errorf("not looked at after it: %+v, %v", due, err)
+			}
+		}
 	})
 }

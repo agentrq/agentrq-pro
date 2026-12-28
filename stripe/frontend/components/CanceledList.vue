@@ -15,6 +15,7 @@
   <div v-else data-test="canceled-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
     <p v-if="!answer.count" data-test="canceled-none" class="text-sm/6 text-quiet">No subscription has ended.</p>
     <p v-else-if="!answer.deletes" data-test="canceled-off" class="text-xs/5 text-quiet text-pretty">Nothing is deleted: this version only says when it would be. Their admins are told that the data is still there.</p>
+    <p v-else data-test="canceled-on" class="text-xs/5 text-quiet text-pretty">Their data is deleted for good, 14 days after an email told their admins, or later: at most 10 a day. Whoever subscribes before keeps it.</p>
     <section v-if="answer.count" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm px-4 sm:px-8 py-3">
       <ul>
         <li v-for="o in rows" :key="o.id" data-test="canceled-row" class="py-3 grid items-center gap-x-6 gap-y-0.5 sm:grid-cols-[minmax(0,1fr)_9rem_16rem]">

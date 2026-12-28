@@ -1728,6 +1728,9 @@ func TestAnotherPriceInStripe(t *testing.T) {
 	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ?", entity.PlanPro, model.ItemAgent, model.PeriodMonth).Order("amount").Find(&agents).Error)
 	refresh(month, false, agents[0].ID)
 	refresh(month, true, agents[1].ID)
+	if names := fmt.Sprintf(`"agents_from":%q,"agents_to":%q`, agents[0].ID, agents[1].ID); !strings.Contains(log.String(), names) {
+		t.Errorf("which price is not said: %s", log)
+	}
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.SeatMonth = 2500 }))
 	var dearer model.Price
 	must(t, w.db.Where("plan_id = ? AND item = ? AND period = ? AND amount = 2500", entity.PlanPro, model.ItemSeat, model.PeriodMonth).Take(&dearer).Error)

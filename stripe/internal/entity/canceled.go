@@ -18,6 +18,8 @@ const (
 	// again shortly before.
 	CanceledToldDate
 	CanceledWarned
+	// CanceledDeleted is no email: their data was deleted as they were told.
+	CanceledDeleted
 )
 
 // Canceled is what the admins of an organization were told since its
@@ -35,6 +37,10 @@ type Canceled struct {
 	// second email would have gone out.
 	WouldDeleteAt, ConfirmedAt time.Time
 	WouldWarn                  bool
+	// DueAt is when a server last saw that the data is to be deleted, which can
+	// take days where many are; DeletingAt when one set out to, zero once that
+	// is over, and DeletedAt when it was deleted.
+	DueAt, DeletingAt, DeletedAt time.Time
 }
 
 // IsCanceled is whether the subscription ended, and nothing else is known to
@@ -50,6 +56,15 @@ func (s Subscription) DeletesAt() time.Time {
 		return time.Time{}
 	}
 	return s.Canceled.DeletesAt
+}
+
+// DataDeletedAt is when the data was deleted after this end; zero if it was not.
+// It is so too for one that an admin has yet to decide on.
+func (s Subscription) DataDeletedAt() time.Time {
+	if s.Status != StatusEnded || s.UnknownPrice || s.EndedAt.IsZero() || !s.Canceled.EndedAt.Equal(s.EndedAt) {
+		return time.Time{}
+	}
+	return s.Canceled.DeletedAt
 }
 
 // CanceledPlan is what an admin sees of the canceled organizations.
@@ -71,6 +86,8 @@ type CanceledOrganization struct {
 	Admins                     []string
 	EndedAt, ToldOf, DeletesAt time.Time
 	WouldDeleteAt, ConfirmedAt time.Time
+	// DeletedAt is when its data was deleted; zero if it was not.
+	DeletedAt time.Time
 }
 
 // Contents is how much an account has that would be deleted: Others are all the

@@ -16,10 +16,10 @@ import (
 
 var (
 	canceledToEntity = map[model.CanceledTold]entity.CanceledTold{
-		model.CanceledUntold: entity.CanceledUntold, model.CanceledToldEnd: entity.CanceledToldEnd, model.CanceledToldDate: entity.CanceledToldDate, model.CanceledWarned: entity.CanceledWarned,
+		model.CanceledUntold: entity.CanceledUntold, model.CanceledToldEnd: entity.CanceledToldEnd, model.CanceledToldDate: entity.CanceledToldDate, model.CanceledWarned: entity.CanceledWarned, model.CanceledDeleted: entity.CanceledDeleted,
 	}
 	canceledToModel = map[entity.CanceledTold]model.CanceledTold{
-		entity.CanceledUntold: model.CanceledUntold, entity.CanceledToldEnd: model.CanceledToldEnd, entity.CanceledToldDate: model.CanceledToldDate, entity.CanceledWarned: model.CanceledWarned,
+		entity.CanceledUntold: model.CanceledUntold, entity.CanceledToldEnd: model.CanceledToldEnd, entity.CanceledToldDate: model.CanceledToldDate, entity.CanceledWarned: model.CanceledWarned, entity.CanceledDeleted: model.CanceledDeleted,
 	}
 )
 
@@ -39,6 +39,7 @@ func CanceledToModel(s entity.Subscription, next, now time.Time) model.Subscript
 		OrganizationID: s.OrganizationID, UpdatedAt: now,
 		CanceledEndedAt: timeToModel(s.Canceled.EndedAt), CanceledTold: canceledToModel[s.Canceled.Told], CanceledDeletesAt: timeToModel(s.Canceled.DeletesAt),
 		CanceledWouldDeleteAt: timeToModel(s.Canceled.WouldDeleteAt), CanceledConfirmedAt: timeToModel(s.Canceled.ConfirmedAt), CanceledWouldWarn: s.Canceled.WouldWarn,
+		CanceledDueAt: timeToModel(s.Canceled.DueAt), CanceledDeletingAt: timeToModel(s.Canceled.DeletingAt), CanceledDeletedAt: timeToModel(s.Canceled.DeletedAt),
 	}
 	if !next.IsZero() {
 		out.CanceledNoticeAt = next.Unix()
@@ -50,7 +51,7 @@ func CanceledToModel(s entity.Subscription, next, now time.Time) model.Subscript
 func CanceledOrganizationsToEntity(rows []model.CanceledOrganization) []entity.CanceledOrganization {
 	out := make([]entity.CanceledOrganization, len(rows))
 	for i, r := range rows {
-		out[i] = entity.CanceledOrganization{ID: r.ID, Name: r.Name, EndedAt: r.EndedAt, ToldOf: timeToEntity(r.ToldOf), DeletesAt: timeToEntity(r.DeletesAt), WouldDeleteAt: timeToEntity(r.WouldDeleteAt), ConfirmedAt: timeToEntity(r.ConfirmedAt)}
+		out[i] = entity.CanceledOrganization{ID: r.ID, Name: r.Name, EndedAt: r.EndedAt, ToldOf: timeToEntity(r.ToldOf), DeletesAt: timeToEntity(r.DeletesAt), WouldDeleteAt: timeToEntity(r.WouldDeleteAt), ConfirmedAt: timeToEntity(r.ConfirmedAt), DeletedAt: timeToEntity(r.DeletedAt)}
 	}
 	return out
 }
@@ -85,7 +86,7 @@ func OrganizationIDToEntity(id string) int64 { return monoflake.IDFromBase62(id)
 func CanceledToView(p entity.CanceledPlan) view.CanceledResponse {
 	out := view.CanceledResponse{Count: p.Count, Deletes: p.Deletes, Organizations: make([]view.CanceledOrganization, len(p.Organizations))}
 	for i, o := range p.Organizations {
-		out.Organizations[i] = view.CanceledOrganization{ID: IDToView(o.ID), Name: o.Name, Admins: append([]string{}, o.Admins...), EndedAt: o.EndedAt, DeletesAt: timeToModel(o.DeletesAt), WouldDeleteAt: timeToModel(o.WouldDeleteAt), Confirmed: !o.ConfirmedAt.IsZero()}
+		out.Organizations[i] = view.CanceledOrganization{ID: IDToView(o.ID), Name: o.Name, Admins: append([]string{}, o.Admins...), EndedAt: o.EndedAt, DeletesAt: timeToModel(o.DeletesAt), WouldDeleteAt: timeToModel(o.WouldDeleteAt), Confirmed: !o.ConfirmedAt.IsZero(), DeletedAt: timeToModel(o.DeletedAt)}
 	}
 	return out
 }

@@ -25,6 +25,8 @@ type Order struct {
 	Refunds       string `json:"refunds"`
 	AgreesToRenew bool   `json:"agreesToRenew"`
 	Renewal       string `json:"renewal"`
+	// KnowsDeleted is whether they were shown that their data was deleted.
+	KnowsDeleted bool `json:"knowsDeleted"`
 	Promises
 }
 
@@ -69,6 +71,7 @@ type Billing struct {
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
 	DeletesAt    *time.Time `json:"deletesAt,omitempty"`
+	DeletedAt    *time.Time `json:"deletedAt,omitempty"`
 	FreeEndsAt   *time.Time `json:"freeEndsAt,omitempty"`
 	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
 	// Changing is whether a change is being made, or may be: until it is over

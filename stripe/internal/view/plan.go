@@ -43,7 +43,8 @@ type (
 	// on, and how many pay a price that was made in Stripe, of no plan here.
 	// Reopened are those of the undecided that worked without a plan while the
 	// add-on was off, and Waiting those that stop working with the first plan
-	// on sale. Canceled is how many have a subscription that ended.
+	// on sale. Canceled is how many have a subscription that ended, and Deletes
+	// whether their data is deleted some time after.
 	// FreeEndsAt is the first date on which Free ends, for FreeEnding of them
 	// or for all.
 	PlansResponse struct {
@@ -55,6 +56,7 @@ type (
 		Waiting        int64      `json:"waiting"`
 		UnknownPrice   int64      `json:"unknownPrice"`
 		Canceled       int64      `json:"canceled"`
+		Deletes        bool       `json:"deletes"`
 		FreeEndsAt     *time.Time `json:"freeEndsAt,omitempty"`
 		FreeEnding     int64      `json:"freeEnding,omitempty"`
 		FreeEndsForAll bool       `json:"freeEndsForAll,omitempty"`
