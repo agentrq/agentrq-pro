@@ -9,12 +9,12 @@ import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
-import { goToOwnAccount } from '../account.js'
+import { goToAccount } from '../account.js'
 import { expiresIn } from '../words.js'
 
 vi.mock('../account.js', async (load) => {
   const real = await load()
-  return { goToOwnAccount: vi.fn(real.goToOwnAccount) }
+  return { goToAccount: vi.fn(real.goToAccount) }
 })
 
 const [tab] = addOn.accountSettingsTabs
@@ -49,6 +49,7 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     if (refusal) return res(refusal[0], { error: refusal[1] })
     if (path === '/organization') return res(200, { organization: organization() })
     if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
+    if (path === '/organization-invitations') return res(200, { invitations: [{ id: '40', organizationName: 'Globex' }] })
     if (path === '/organization/invitations' && method === 'GET') return res(200, { invitations: state.invitations })
     if (path === '/organization/invitations') {
       const { email, role } = JSON.parse(init.body)
@@ -337,7 +338,7 @@ describe('removing and leaving', () => {
 
   it('leaves for one’s own account', async () => {
     const assign = vi.fn()
-    goToOwnAccount.mockImplementationOnce(async () => assign('/'))
+    goToAccount.mockImplementationOnce(async () => assign('/'))
     const state = await open({ as: CY })
     await click(one('member-leave'))
     expect(dialog().textContent).toContain('Leave this organization?')
@@ -352,7 +353,7 @@ describe('removing and leaving', () => {
     state.refuse['DELETE /organization/members/9'] = [500, { message: 'internal server error' }]
     await click(one('member-leave'))
     await click(dialogButton('Leave'))
-    expect(goToOwnAccount).not.toHaveBeenCalled()
+    expect(goToAccount).not.toHaveBeenCalled()
     expect(text('organization-problem')).toEqual(['internal server error'])
   })
 
@@ -405,7 +406,15 @@ describe('the accounts for the profile menu', () => {
     expect(await addOn.accounts()).toEqual([
       { id: '9', name: 'Personal', note: 'Admin' },
       { id: '7', name: 'Fay', note: 'Member' },
+      { id: 'invitation-40', name: 'Globex', note: 'Invited', to: '/organization-invitation?list=1' },
     ])
+  })
+
+  it('lists the accounts alone where invitations cannot be read', async () => {
+    const state = server({ as: CY })
+    state.refuse['GET /organization-invitations'] = [404, { message: 'not found' }]
+    vi.stubGlobal('fetch', state.fetch)
+    expect((await addOn.accounts()).map((a) => a.id)).toEqual(['9', '7'])
   })
 
   it('fails when they cannot be read, so that the menu says so', async () => {
@@ -416,13 +425,13 @@ describe('the accounts for the profile menu', () => {
   })
 })
 
-describe('going back to one’s own account', () => {
+describe('going to an account', () => {
   const location = () => ({ assign: vi.fn() })
 
   it('uses the app’s switch', async () => {
     const at = location()
     const switchAccount = vi.fn(async () => {})
-    await goToOwnAccount({ switchers: { x: async () => ({ switchAccount }) }, location: at })
+    await goToAccount('', { switchers: { x: async () => ({ switchAccount }) }, location: at })
     expect(switchAccount).toHaveBeenCalledWith('')
     expect(at.assign).not.toHaveBeenCalled()
   })
@@ -430,7 +439,7 @@ describe('going back to one’s own account', () => {
   it('goes by what this page has, when told nothing', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { assign })
-    await goToOwnAccount()
+    await goToAccount('')
     // The AgentRQ these pages are built with here has no switch to use.
     expect(assign).toHaveBeenCalledWith('/')
   })
@@ -438,7 +447,7 @@ describe('going back to one’s own account', () => {
   it('loads the app at the path it is served under', async () => {
     window.__AGENTRQ_BASE_PATH__ = '/rq/'
     const at = location()
-    await goToOwnAccount({ switchers: {}, location: at })
+    await goToAccount('', { switchers: {}, location: at })
     delete window.__AGENTRQ_BASE_PATH__
     expect(at.assign).toHaveBeenCalledWith('/rq/')
   })
@@ -446,7 +455,7 @@ describe('going back to one’s own account', () => {
   it('loads the app again where the switch fails or there is none', async () => {
     for (const switchers of [{ x: async () => ({ switchAccount: async () => { throw new Error('away') } }) }, {}]) {
       const at = location()
-      await goToOwnAccount({ switchers, location: at })
+      await goToAccount('', { switchers, location: at })
       expect(at.assign).toHaveBeenCalledWith('/')
     }
   })

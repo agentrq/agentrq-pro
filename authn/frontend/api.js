@@ -47,3 +47,42 @@ export function removeMember(userId) {
 export async function fetchAccounts() {
   return (await apiCall('/organizations', 'Failed to load your organizations')).accounts
 }
+
+/** What an invitation's link shows signed out, its address half hidden. */
+export async function previewInvitation(token) {
+  return (await apiCall('/auth/invitation', 'Failed to load the invitation', { method: 'POST', body: { token } })).invitation
+}
+
+/** The yes of who is about to sign in by the link. */
+export function agreeToInvitation(token) {
+  return apiCall('/auth/invitation/yes', 'Failed to accept the invitation', { method: 'POST', body: { token } })
+}
+
+/** For who is signed in: `{ invitation, emailMatches }`. */
+export function openInvitation(token) {
+  return apiCall('/organization-invitations/open', 'Failed to load the invitation', { method: 'POST', body: { token } })
+}
+
+/** The open invitations to the person's own address. */
+export async function fetchMyInvitations() {
+  return (await apiCall('/organization-invitations', 'Failed to load your invitations')).invitations
+}
+
+/** `{ accountId }`, the account now joined. */
+export function acceptInvitation(id) {
+  return apiCall(`/organization-invitations/${enc(id)}/accept`, 'Failed to join', { method: 'POST' })
+}
+
+export function declineInvitation(id) {
+  return apiCall(`/organization-invitations/${enc(id)}/decline`, 'Failed to decline', { method: 'POST' })
+}
+
+/** Leaves them open, and a sign-in asks about them no more. */
+export function askLater() {
+  return apiCall('/organization-invitations/later', 'Failed to put it off', { method: 'POST' })
+}
+
+/** The ways to sign in here. */
+export function fetchSignInConfig() {
+  return apiCall('/auth/config', 'Failed to load the ways to sign in')
+}

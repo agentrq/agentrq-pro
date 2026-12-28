@@ -104,7 +104,7 @@ import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vu
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
-import { goToOwnAccount } from '../account'
+import { goToAccount } from '../account'
 import { inviteMember, removeMember, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, personName } from '../words'
 
@@ -211,7 +211,7 @@ async function confirmed() {
   const { kind, member } = asking.value
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId)) && kind === 'leave') return goToOwnAccount()
+  else if (await change(() => removeMember(member.userId)) && kind === 'leave') return goToAccount('')
   await close()
 }
 
