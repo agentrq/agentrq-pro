@@ -30,6 +30,7 @@ AgentRQ, the `agentrq` submodule.
 - **Only a parent workspace is shared; a fork follows its parent's share** and shows under its parent's name.
 - **A team workspace is a `addon_teams_workspaces` row, and a share belongs to it by `team_workspace_id`, never by name.** A new share joins the one whose `name_key` (`teamview.WorkspaceKey`, computed in Go: SQLite's `LOWER` folds ASCII only) matches its name, or creates it under the team lock, so a rename later moves nothing. The row outlives its last share, so what it owns survives; it goes with the team.
 - **A workspace takes its agent's mission and self-learning note from one team at most** (`oneTeamText`, under a lock on the workspace row). A new share into a second team starts on its own text (`own_*`, stored negated: opt-in by default), and turning it on there is refused. The agent reads them only through `workspaceTexts` in `app`, so MCP clients need no new tool.
+- **A share that ends, or holds its tasks back, takes its rows in this order: the team, the workspace if at all, its tasks (`WorkspaceUnshared`), the share.** The server's delete and archive of a workspace hold it before its tasks, and the share goes last; any other order deadlocks with them on Postgres. An account being emptied holds all its tasks first, then its workspaces and the team it is alone in: so holding tasks back holds the workspace only where it must, and the change is made again after a deadlock (`changeAgain`).
 
 ## Team mode (`teamview`, `teamapi/routes_team_view.go`)
 

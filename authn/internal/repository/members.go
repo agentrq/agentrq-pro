@@ -66,6 +66,8 @@ type Members interface {
 	DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error)
 	DeleteInvitationsOf(ctx context.Context, organizationID int64) error
 	DeleteInvitationsTo(ctx context.Context, email string) error
+	// DeleteEmails deletes the count of the emails to an address.
+	DeleteEmails(ctx context.Context, emailHash string) error
 	// DeleteInvitationsBy deletes those userID made to the organization, and
 	// DeleteInvitationsFrom those they made to any.
 	DeleteInvitationsBy(ctx context.Context, organizationID, userID int64) error
@@ -195,6 +197,10 @@ func (r *repository) CountEmail(ctx context.Context, emailHash string, now time.
 	err = db.Raw("INSERT INTO addon_authn_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
 		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_authn_invitation_emails.sends + 1 RETURNING sends", emailHash, now).Scan(&sends).Error
 	return sends, err
+}
+
+func (r *repository) DeleteEmails(ctx context.Context, emailHash string) error {
+	return r.conn(ctx).Where("email_hash = ?", emailHash).Delete(&model.InvitationEmails{}).Error
 }
 
 func (r *repository) HasInvitation(ctx context.Context, id int64) (bool, error) {

@@ -285,14 +285,13 @@ func (c fakeCore) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceSh
 		if err := tx.Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).Take(&old).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).
-			Updates(map[string]any{"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory}).Error; err != nil {
-			return err
+		if !old.HideTasks && s.HideTasks {
+			if err := c.teamHooks.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, teamT0); err != nil {
+				return err
+			}
 		}
-		if old.HideTasks || !s.HideTasks {
-			return nil
-		}
-		return c.teamHooks.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, teamT0)
+		return tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID).
+			Updates(map[string]any{"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory}).Error
 	})
 }
 
@@ -301,10 +300,10 @@ func (c fakeCore) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID,
 		if err := bumpTeam(tx, teamID); err != nil {
 			return err
 		}
-		if err := tx.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+		if err := c.teamHooks.WorkspaceUnshared(tx, teamID, workspaceID, userID, teamT0); err != nil {
 			return err
 		}
-		return c.teamHooks.WorkspaceUnshared(tx, teamID, workspaceID, userID, teamT0)
+		return tx.Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).Delete(&teammodel.WorkspaceShare{}).Error
 	})
 }
 

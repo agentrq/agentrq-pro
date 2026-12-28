@@ -12,6 +12,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
@@ -127,6 +128,8 @@ type (
 		Count       func(ctx context.Context, c addon.Count)
 		Seats       func(ctx context.Context) (addon.Seats, error)
 		UserByEmail func(ctx context.Context, email string) (addon.User, error)
+		// MemberRemoved is too: it has the account's agents get new tokens.
+		MemberRemoved func(ctx context.Context, accountID int64) error
 	}
 
 	members struct{ MembersParams }
@@ -256,7 +259,7 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	if err != nil {
 		return none, err
 	}
-	room, err := m.licenseRoom(ctx, email, invitee)
+	room, err := m.licenseRoom(ctx, email)
 	if err != nil {
 		return none, err
 	}
@@ -339,11 +342,12 @@ func (m *members) accountAt(ctx context.Context, email string) (int64, error) {
 	return u.ID, err
 }
 
-// licenseRoom is whether the server's license has an account for the address,
-// whose account is invitee, or 0: not when they are all taken, or kept for
-// invited addresses. The admin is not told, as that would tell which addresses
-// have an account; somebody new who finds no room is, as they sign in.
-func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) (bool, error) {
+// licenseRoom is whether the server's license has an account left for the
+// address: not when they are all taken, or kept for invited addresses. It does
+// not ask whether the address has one already, which then needs none, and the
+// admin is not told: either would tell which addresses have an account.
+// Somebody new who finds no room is told as they sign in.
+func (m *members) licenseRoom(ctx context.Context, email string) (bool, error) {
 	seats, err := m.Seats(ctx)
 	if err != nil {
 		return false, err
@@ -368,8 +372,7 @@ func (m *members) licenseRoom(ctx context.Context, email string, invitee int64) 
 			free--
 		}
 	}
-	// Asked last, or the time it takes would tell.
-	return free > 0 || invitee != 0, nil
+	return free > 0, nil
 }
 
 func (m *members) TakeBack(ctx context.Context, by entity.Acting, id int64) error {
@@ -452,6 +455,11 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 	if err != nil {
 		return err
 	}
+	// They may have copied a token. The request may end, this may not.
+	if err := m.MemberRemoved(context.WithoutCancel(ctx), by.AccountID); err != nil {
+		zlog.Error().Err(err).Str("account_id", monoflake.ID(by.AccountID).String()).
+			Msg("[authn] a member is out of an organization, but its agents keep their tokens, which they may have copied, until the next one is")
+	}
 	m.Count(ctx, addon.Count{Action: ActionMemberRemove, UserID: by.PersonID, Actor: "human"})
 	if leaves {
 		line(ctx, AuditLeave, organizationID).Msg("a member left an organization")
@@ -518,7 +526,11 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 			return err
 		}
 	}
-	return r.DeleteInvitationsTo(ctx, entity.FoldEmail(email))
+	email = entity.FoldEmail(email)
+	if err := r.DeleteInvitationsTo(ctx, email); err != nil {
+		return err
+	}
+	return r.DeleteEmails(ctx, entity.HashToken(email))
 }
 
 // alone is ErrOthersIn while anybody else with an account is in the
