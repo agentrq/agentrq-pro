@@ -118,7 +118,8 @@ func (c *controller) Decide(ctx context.Context, d entity.Decision) (int, error)
 	if decided > 0 {
 		audit.SuccessFromContext(ctx, AuditDecide).Bool("free", d.Free).Int("organizations", decided).Msg("the organizations that were there before got their plan")
 		c.ReadClosed(ctx)
-		c.look() // some of them had a subscription that ended
+		c.canceledAnew(ctx) // some of them had a subscription that ended
+		c.look()
 	}
 	return decided, nil
 }

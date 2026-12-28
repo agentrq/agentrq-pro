@@ -69,7 +69,7 @@
         </template>
 
         <template v-else>
-          <p :class="TEXT">You would join {{ roleOf(invitation) }}. {{ KEPT }} The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
+          <p :class="TEXT">You would join {{ roleOf(invitation) }}. The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
           <div class="flex gap-2">
             <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" @click="join(invitation)">Join</button>
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="decline(invitation)">No, thanks</button>
@@ -106,8 +106,8 @@ import InvitationSummary from './InvitationSummary.vue'
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
 const TEXT = 'text-sm text-gray-600 dark:text-zinc-300'
 // What joining changes for who has an account, which nothing else says
-// beforehand. Somebody new gets none of their own by joining, and signed out
-// the page cannot tell them apart.
+// beforehand. Said only signed out, where the page cannot tell them from
+// somebody new, who gets none of their own by joining.
 const KEPT = 'If you already have an account, you keep it, and switch between the two in the profile menu.'
 const QUIET_BUTTON = 'text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:underline pointer-coarse:min-h-11 disabled:opacity-40'
 // Kept over the trip to the provider, and never put in an address after this.

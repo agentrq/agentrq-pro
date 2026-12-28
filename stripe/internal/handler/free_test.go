@@ -39,7 +39,7 @@ func (f *fake) EndFree(_ context.Context, e entity.EndFree) (int64, error) {
 }
 
 func (f *fake) Canceled(context.Context) (entity.CanceledPlan, error) {
-	return entity.CanceledPlan{Count: 7, Deletes: true, Organizations: []entity.CanceledOrganization{{ID: 1, Name: "Acme", Admins: []string{"ada@example.com"}, EndedAt: ends, DeletesAt: ends.Add(time.Hour)}, {ID: 2, Name: "Personal", EndedAt: ends}}}, f.err
+	return entity.CanceledPlan{Count: 7, Deletes: true, Organizations: []entity.CanceledOrganization{{ID: 1, Name: "Acme", Admins: []string{"ada@example.com"}, EndedAt: ends, DeletesAt: ends.Add(time.Hour)}, {ID: 2, Name: "Personal", EndedAt: ends, DeletedAt: ends}}}, f.err
 }
 
 func (f *fake) CanceledContents(_ context.Context, id int64) (entity.Contents, error) {
@@ -61,7 +61,7 @@ func TestFree(t *testing.T) {
 	}{
 		{"GET", "/free", "", "", nil, 200, "", plan + "}"},
 		{"GET", "/free", "", "unread", nil, 500, "unread", `"code":500`},
-		{"GET", "/canceled", "", "", nil, 200, "", `{"organizations":[{"id":"00000000001","name":"Acme","admins":["ada@example.com"],"endedAt":"2023-11-14T22:13:20Z","deletesAt":"2023-11-14T23:13:20Z","wouldDeleteAt":null,"confirmed":false},{"id":"00000000002","name":"Personal","admins":[],"endedAt":"2023-11-14T22:13:20Z","deletesAt":null,"wouldDeleteAt":null,"confirmed":false}],"count":7,"deletes":true}`},
+		{"GET", "/canceled", "", "", nil, 200, "", `{"organizations":[{"id":"00000000001","name":"Acme","admins":["ada@example.com"],"endedAt":"2023-11-14T22:13:20Z","deletesAt":"2023-11-14T23:13:20Z","wouldDeleteAt":null,"confirmed":false,"deletedAt":null},{"id":"00000000002","name":"Personal","admins":[],"endedAt":"2023-11-14T22:13:20Z","deletesAt":null,"wouldDeleteAt":null,"confirmed":false,"deletedAt":"2023-11-14T22:13:20Z"}],"count":7,"deletes":true}`},
 		{"GET", "/canceled", "", "", errors.New("down"), 500, "", `"code":500`},
 		{"GET", "/canceled/00000000001/contents", "", "", nil, 200, "count 1", `{"workspaces":1,"tasks":2,"files":3,"others":4}`},
 		{"GET", "/canceled/00000000001/contents", "", "", entity.ErrNotFound, 404, "count 1", "not over any more"},

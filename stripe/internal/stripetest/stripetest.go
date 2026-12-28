@@ -594,10 +594,12 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 	}
 	if id, is := strings.CutPrefix(r.URL.Path, "/v1/customers/"); is {
 		i := slices.IndexFunc(s.customers, func(c Customer) bool { return c.ID == id })
-		if i < 0 || s.deleted[id] {
+		if _, held := s.held[id]; !held || s.deleted[id] {
 			return wrong(http.StatusBadRequest, "resource_missing")
 		}
-		change(r, "email", &s.customers[i].Email)
+		if i >= 0 { // One of Hold's has no address here.
+			change(r, "email", &s.customers[i].Email)
+		}
 		return http.StatusOK, fmt.Appendf(nil, `{"object":"customer","id":%q}`, id)
 	}
 	switch r.URL.Path {

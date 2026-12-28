@@ -122,6 +122,8 @@ type Plans struct {
 	UnknownPrice int64
 	// Canceled is how many have a subscription that ended.
 	Canceled int64
+	// Deletes is whether the data of those is deleted some time after.
+	Deletes bool
 	// FreeEnds is the first date on which the Free plan of organizations ends;
 	// zero for none.
 	FreeEnds FreeEnding

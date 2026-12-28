@@ -67,7 +67,7 @@ describe('the Organization tab', () => {
 
   it('shows the name, the plan and the people with their role', async () => {
     await open()
-    expect(asked()).toEqual(['/api/v1/organization'])
+    expect(asked()).toEqual(['/api/v1/organization', '/api/v1/account/paused-work'])
     expect(text('organization-name')).toEqual(['Personal'])
     expect(text('organization-plan')).toEqual(['Licensed'])
     expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])

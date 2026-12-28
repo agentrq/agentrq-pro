@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // fakeOrganizations lists everyone's own.
@@ -130,8 +131,12 @@ func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, 
 	return f.err
 }
 
-func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64, ask []int64) error {
-	f.ask("remove", by, userID, ask)
+func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64, renew []addon.Connection) error {
+	shown := []string{}
+	for _, c := range renew {
+		shown = append(shown, fmt.Sprint(c.MachineID, "@", c.Since.Format(time.RFC3339Nano)))
+	}
+	f.ask("remove", by, userID, shown)
 	return f.err
 }
 
@@ -246,7 +251,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9 []"},
 		{http.MethodGet, member + "/waiting", "", http.StatusOK, `{"waiting":3}`, "waiting {8 7} 9"},
-		{http.MethodDelete, member, `{"askMachineIds":["00000000005","00000000006"]}`, http.StatusNoContent, "", "remove {8 7} 9 [5 6]"},
+		{http.MethodDelete, member, `{"renewMachines":[{"id":"00000000005","connectedSince":"2026-01-02T03:04:05.123456789Z"},{"id":"00000000006","connectedSince":"2026-01-02T03:04:06Z"}]}`, http.StatusNoContent, "", "remove {8 7} 9 [5@2026-01-02T03:04:05.123456789Z 6@2026-01-02T03:04:06Z]"},
 	}
 	for _, r := range routes {
 		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
@@ -288,9 +293,8 @@ func TestMembersRoutes(t *testing.T) {
 		}
 	}
 	const removal = "/organization/members/00000000009"
-	// Half a body, or a machine named by what is no id: nobody is removed, or
-	// that machine would renew itself.
-	for _, body := range []string{`{"askMachineIds":`, `{"askMachineIds":[""]}`, `{"askMachineIds":["00000000005","!"]}`, `{"askMachineIds":["old-mac"]}`, `{"askMachineIds":["00000000005!"]}`} {
+	// Half a body, or what is no id or no time: nobody is removed.
+	for _, body := range []string{`{"renewMachines":`, `{"renewMachines":[{"id":""}]}`, `{"renewMachines":[{"id":"old-mac"}]}`, `{"renewMachines":[{"id":"00000000005!"}]}`, `{"renewMachines":[{"id":"00000000005","connectedSince":"yesterday"}]}`} {
 		if status, _, asked := answered(t, nil, http.MethodDelete, removal, body); status != http.StatusUnprocessableEntity || len(asked) != 0 {
 			t.Errorf("%s: %d, asked %q", body, status, asked)
 		}

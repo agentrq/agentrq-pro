@@ -29,6 +29,8 @@ const (
 	AuditCheckout audit.Action = "billing.checkout.create"
 	AuditPortal   audit.Action = "billing.portal.create"
 	AuditEnd      audit.Action = "billing.subscription.end"
+	// AuditDelete is that the data of a canceled organization was deleted.
+	AuditDelete audit.Action = "billing.data.delete"
 
 	// open is how long a page of Stripe's can be paid on. Stripe takes no
 	// less than half an hour.
@@ -75,10 +77,6 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
 	}
-	if !c.Deletes {
-		// They are about to be told that it stays.
-		out.Canceled.DeletesAt = time.Time{}
-	}
 	if out.People, out.Invited, err = c.places(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
@@ -101,6 +99,11 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		if p.State == entity.PlanOnSale && (c.Terms.Lacks() == "" || runs(out.Status)) {
 			out.Offers = append(out.Offers, p)
 		}
+	}
+	if !c.Deletes || !c.selling(plans) {
+		// They are about to be told that it stays, or could not keep it by
+		// choosing a plan, and it does not count until they can.
+		out.Canceled.DeletesAt = time.Time{}
 	}
 	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
 	if out.Closed {
@@ -190,6 +193,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	if c.Terms.Lacks() != "" {
 		return "", entity.ErrNotOffered
+	}
+	if !s.DataDeletedAt().IsZero() && !o.KnowsDeleted {
+		return "", entity.ErrDeleted
 	}
 	seen := orderOf(s)
 	p, price, err := c.offer(ctx, o)
@@ -285,6 +291,10 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	if err != nil {
 		return "", err
+	}
+	if !s.DataDeletedAt().IsZero() && !o.KnowsDeleted {
+		// Just now. From here on the page keeps it from being deleted.
+		return "", entity.ErrDeleted
 	}
 	// While the servers are restarted with a key of another account, one of
 	// each can sell a page.
