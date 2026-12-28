@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -253,6 +255,19 @@ func (s *site) settled(of things, tag string) map[string]int {
 	return before
 }
 
+// messageCounted is the telemetry action of a message made.
+const messageCounted = 7
+
+// counted waits until n messages of p's are counted.
+func (s *site) counted(p *person, n int64) {
+	s.t.Helper()
+	require.Eventually(s.t, func() bool {
+		var got int64
+		err := s.DB().Table("telemetries").Where("user_id = ? AND action = ?", p.id, messageCounted).Count(&got).Error
+		return err == nil && got >= n
+	}, 30*time.Second, 200*time.Millisecond, "the messages were not counted")
+}
+
 // theirOwn is a row that says something of the founder's things and is not
 // theirs to lose: a document of the outsider's own, in whose text they typed
 // an id; and the note of which organization a founder's object is in, made the
@@ -390,8 +405,12 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	t.Helper()
 	own := s.make(outsider, tag)
 	// What the outsider is told of their own, before anybody else has
-	// anything: a count that another's things are in would change. Their own
-	// are counted first, after the answers that made them.
+	// anything: a count that another's things are in would change. Counting is
+	// done after the answer, in batches: one more reply is made, and both are
+	// waited for, so that what was done before the last is counted by then.
+	last := s.send(outsider, request{method: "POST", path: "/api/v1/workspaces/" + own["workspace"] + "/tasks/" + own["task"] + "/reply", body: `{"reply":{"text":"` + tag + ` last"}}`})
+	require.Less(t, last.status, 300, last.body)
+	s.counted(outsider, 2)
 	s.settled(own, tag)
 	alone := s.lists(outsider)
 	theirs := s.make(founder, founderTag)
