@@ -76,7 +76,7 @@ func (h *handler) createWebhook() fiber.Handler {
 			return webhookError(c, err)
 		}
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Status(fiber.StatusCreated).Send(mapper.FromWebhookEntityToHTTPResponse(w))
+		return c.Status(fiber.StatusCreated).Send(mapper.FromWebhookEntityToHTTPResponse(w, false))
 	}
 }
 
@@ -93,7 +93,7 @@ func (h *handler) webhookAction(run func(c fiber.Ctx, wsID, id int64) (entity.We
 			return webhookError(c, err)
 		}
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Send(mapper.FromWebhookEntityToHTTPResponse(w))
+		return c.Send(mapper.FromWebhookEntityToHTTPResponse(w, h.elsewhere(c)))
 	}
 }
 

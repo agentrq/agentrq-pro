@@ -78,7 +78,7 @@ A webhook's page lists the last 3 days of deliveries, one line each: the event, 
 
 ## Agents
 
-Your **supervisor** manages a workspace's webhooks through its `webhook` tool, naming the workspace: it lists the events a webhook may be sent, and lists, adds, changes, tests and deletes webhooks, and reads their delivery log. Adding one runs the same endpoint check as the page, and its answer carries the signing secret, once; after that only the page shows it. A workspace's own agents have no such tool: they never change where their workspace's events go.
+Your **supervisor** manages a workspace's webhooks through its `webhook` tool, naming the workspace: it lists the events a webhook may be sent, and lists, adds, changes, tests and deletes webhooks, and reads their delivery log. Adding one runs the same endpoint check as the page, and its answer carries the signing secret, once; after that only the page shows it. The tool shortens a webhook's URL to `https://….example.com/…`, since the rest can be a credential; the page shows it whole to the account's owner. An agent that a member connected themselves only reads them. A workspace's own agents have no such tool: they never change where their workspace's events go.
 
 ## Events
 
