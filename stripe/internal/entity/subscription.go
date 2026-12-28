@@ -139,6 +139,9 @@ type Bought struct {
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, whatever the setting is now.
 	Managed bool
+	// Currency is another one than US dollars, such as "GBP", that Stripe turns
+	// each payment into at the rate of that day; "" for none.
+	Currency string
 	// TrialEnded is when its trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// Over is whether it can never run again.

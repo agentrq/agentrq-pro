@@ -53,7 +53,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true })
+export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period] })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 
@@ -106,13 +106,35 @@ export const wrongNumber = (least, most) => `Give a whole number from ${least.to
 
 const CANCEL = 'cancel before then under Manage subscription'
 
-/** What is paid first with an offer, and when, and how not to: said before anybody gives a card. */
-export function firstPayment(offer, period, seats, days, tax) {
-  const amount = `${pays(seats * seatPrice(offer, period))}${tax}`
-  if (!days) return `You pay ${amount} today, and again every ${period}. You can cancel at any time before the next payment.`
+/**
+ * What somebody has to know before they order, together and in one place, as
+ * [label, text] each: how much and when, what they pay at least, how it ends,
+ * and when the server reminds them, if it sends email. Every text holds in
+ * every country.
+ */
+export function orderFacts(offer, period, seats, days, tax, mail) {
+  const cents = seats * seatPrice(offer, period), amount = `${pays(cents)}${tax}`
   const at = new Date()
   at.setDate(at.getDate() + days)
-  return `${plural(days, 'day')} free. If you start today, you pay ${amount} on ${day(at)}, and again every ${period}. Cancel before then under Manage subscription and you pay nothing.`
+  const often = `${pays(cents)} a ${period}${tax}, until you cancel. The first payment is ${days ? `on ${day(at)}, if you start today` : 'today'}.`
+  const month = period === 'year' ? ` That is about ${pays(Math.round(cents / 12))} a month${tax && ', before tax'}.` : ''
+  return [
+    ['You pay', `${days ? `Nothing for ${plural(days, 'day')}, then ` : ''}${often}${month}`],
+    ['At least', days ? 'Nothing, if you cancel before the first payment.' : `${amount}, if you cancel before the next payment.`],
+    ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
+    ['New price', 'You are told 30 days before it changes.'],
+    ...(mail ? [['Reminders', reminders(period, days)]] : []),
+  ]
+}
+
+// When they come, as the server sends them: the one before the first payment goes
+// at once in a trial of up to 3 days, and the other one only in one of over 5, 7 days
+// before it if it can.
+function reminders(period, days) {
+  const first = days > 3 ? '3 days before the first payment' : 'as soon as the trial begins'
+  if (period === 'year') return `By email ${days ? `${first}, and ` : ''}35 days before each later payment. In the United Kingdom also ${days > 5 && days <= 7 ? 'once more before the first, and ' : ''}7 days before each${days > 7 ? '' : ' later one'}.`
+  if (days) return `By email ${first}. In the United Kingdom also about every six months, 7 days before a payment.`
+  return 'In the United Kingdom by email about every six months, 7 days before a payment.'
 }
 
 /**

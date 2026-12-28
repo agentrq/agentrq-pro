@@ -16,8 +16,9 @@ import (
 // unsent are the subscriptions whose notice nobody sent and nobody sees to now:
 // of the kind and the time that the condition before it has.
 const (
-	paidUnsent  = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.paid_until AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
-	paidUnheard = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.renewed_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	paidUnsent   = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.paid_until AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	paidUnheard  = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.renewed_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
+	beganUnheard = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind = ? AND n.about = addon_stripe_subscriptions.began_at AND (n.sent_at IS NOT NULL OR n.claimed_until > ?))"
 	// unreminded are those who were told of no other payment for some time.
 	unreminded = "NOT EXISTS (SELECT 1 FROM addon_stripe_notices n WHERE n.organization_id = addon_stripe_subscriptions.organization_id AND n.kind IN ? AND n.about < addon_stripe_subscriptions.paid_until AND n.about > ? AND n.sent_at IS NOT NULL)"
 	// yearNext are those whose next payment is for a year or ends one, monthNext
@@ -37,6 +38,8 @@ func (r *repository) ListNoticesDue(ctx context.Context, d model.NoticesDue) (ou
 	switch d.Kind {
 	case model.NoticeCoolingOff:
 		db = db.Where("status IN ? AND renewed_at <= ? AND renewed_at > ?", []model.Status{model.StatusActive, model.StatusPastDue}, now, d.Since.UTC()).Where(paidUnheard, d.Kind, now.Unix())
+	case model.NoticeBegun:
+		db = db.Where("status IN ? AND began_at <= ? AND began_at > ?", []model.Status{model.StatusTrial, model.StatusActive, model.StatusPastDue}, now, d.Since.UTC()).Where(beganUnheard, d.Kind, now.Unix())
 	case model.NoticeCanceled:
 		db = db.Where("status IN ? AND ends_at > ?", []model.Status{model.StatusTrial, model.StatusActive, model.StatusPastDue}, now).Where(endedUnsent, d.Kind, now.Unix())
 	default:
@@ -49,9 +52,10 @@ func (r *repository) ListNoticesDue(ctx context.Context, d model.NoticesDue) (ou
 	case model.NoticeReminds:
 		// Never on the same day as the other email about that payment, which says
 		// the same: it goes a day after the one for a year, however late that
-		// went, and a day before the one at the end of a trial.
+		// went, and a day before the one at the end of a trial. Nor on the day on
+		// which they are told what they agreed to.
 		day := 24 * time.Hour
-		db = db.Where(r.conn(ctx).Where("status = ? AND paid_until > ? AND "+yearNext, model.StatusTrial, now.Add(4*day), yearly, yearly).
+		db = db.Where(r.conn(ctx).Where("status = ? AND began_at <= ? AND paid_until > ? AND "+yearNext, model.StatusTrial, now.Add(-day), now.Add(4*day), yearly, yearly).
 			Or("status = ? AND "+yearNext+" AND "+toldBefore, model.StatusActive, yearly, yearly, model.NoticeRenews, now.Add(-day)).
 			Or("status = ? AND began_at <= ? AND "+monthNext+" AND "+unreminded, model.StatusActive, d.Since.UTC(), yearly, yearly, []model.NoticeKind{model.NoticeTrialEnds, model.NoticeReminds}, d.Since.UTC()))
 	case model.NoticeRenews:
