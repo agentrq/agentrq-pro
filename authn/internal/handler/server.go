@@ -27,7 +27,8 @@ func Authenticate(own func(ctx context.Context, token string) (addon.Identity, e
 		if errors.Is(err, controller.ErrNoAccount) {
 			return addon.Identity{}, addon.ErrNotSignedIn
 		}
-		if err != nil {
+		// A guest has none: 0.
+		if err != nil && !errors.Is(err, controller.ErrNoOrganization) {
 			return addon.Identity{}, err
 		}
 		return id, nil

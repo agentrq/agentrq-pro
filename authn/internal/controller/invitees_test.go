@@ -421,3 +421,156 @@ func TestSendingAgainKeepsAPlace(t *testing.T) {
 		t.Errorf("not read the second time: %v", err)
 	}
 }
+
+const eve = 11
+
+// eves is a town with Eve, who is new, has the address of the invitation 2 and
+// is a guest.
+func eves(undecided bool) *town {
+	w := offered()
+	w.accounts = append(w.accounts, eve)
+	w.guests[eve] = model.Guest{ID: eve, Undecided: undecided}
+	return w
+}
+
+// A guest gets their own organization by any answer but a yes, unless they
+// answered before.
+func TestAGuestAnswers(t *testing.T) {
+	for name, c := range map[string]struct {
+		undecided bool
+		answer    func(w *town) error
+		own, in   bool
+	}{
+		"yes":            {true, func(w *town) error { _, err := w.Accept(ctx, eve, 2); return err }, false, true},
+		"no":             {true, func(w *town) error { return w.Decline(ctx, eve, 2) }, true, false},
+		"later":          {true, func(w *town) error { return w.Later(ctx, eve) }, true, false},
+		"no, once more":  {false, func(w *town) error { return w.Decline(ctx, eve, 2) }, false, false},
+		"later, as well": {false, func(w *town) error { return w.Later(ctx, eve) }, false, false},
+	} {
+		w := eves(c.undecided)
+		if err := c.answer(w); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		_, own := w.memory.members[eve]
+		in, _ := w.HasMember(ctx, eve, ada)
+		if g, guest := w.guests[eve]; own != c.own || in != c.in || guest == c.own || g.Undecided {
+			t.Errorf("%s: own %v, in %v, guest %+v", name, own, in, g)
+		}
+	}
+	w := eves(true)
+	w.failing(t, func() error { _, err := w.Accept(ctx, eve, 2); return err }, "SaveDecided")
+	for _, answer := range []func() error{func() error { return w.Decline(ctx, eve, 2) }, func() error { return w.Later(ctx, eve) }} {
+		w.failing(t, answer, "GetGuest", "DeleteGuest")
+	}
+}
+
+// Who signs in has their own organization, but somebody new who is invited.
+func TestWelcome(t *testing.T) {
+	for name, c := range map[string]struct {
+		person       int64
+		guest        *model.Guest
+		invited      bool
+		own, isGuest bool
+		undecided    bool
+	}{
+		"new":                      {eve, nil, false, true, false, false},
+		"new and invited":          {eve, nil, true, false, true, true},
+		"invited again":            {eve, &model.Guest{ID: eve}, true, false, true, false},
+		"invited, and no more":     {eve, &model.Guest{ID: eve, Undecided: true}, false, true, false, false},
+		"with none on purpose":     {eve, &model.Guest{ID: eve}, false, false, true, false},
+		"with their own, invited":  {ada, nil, true, true, false, false},
+		"with their own as before": {ada, nil, false, true, false, false},
+	} {
+		w := offered()
+		w.accounts = append(w.accounts, eve)
+		if c.guest != nil {
+			w.guests[eve] = *c.guest
+		}
+		if err := w.params.Organizations.Welcome(ctx, c.person, c.invited); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		_, own := w.memory.members[c.person]
+		if g, guest := w.guests[c.person]; own != c.own || guest != c.isGuest || g.Undecided != c.undecided || guest && g.ID != eve {
+			t.Errorf("%s: own %v, guest %v %+v", name, own, guest, g)
+		}
+	}
+	w := eves(false)
+	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, false) }, "GetPersonalID", "GetGuest")
+	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, true) }, "CreateGuest")
+	w.fail, w.skip["GetGuest"] = map[string]error{"GetGuest": errDown}, 1
+	if err := w.params.Organizations.Welcome(ctx, eve, false); !errors.Is(err, errDown) {
+		t.Errorf("not read the second time: %v", err)
+	}
+}
+
+// A guest is told that they have none, until they ask for one.
+func TestAGuestsOrganization(t *testing.T) {
+	w := eves(false)
+	o := w.params.Organizations
+	if id, err := o.IDOf(ctx, eve); id != 0 || err != ErrNoOrganization {
+		t.Errorf("%d, %v", id, err)
+	}
+	if _, err := o.Of(ctx, eve); err != ErrNoOrganization {
+		t.Errorf("%v", err)
+	}
+	if _, err := w.Invite(ctx, entity.Acting{PersonID: eve, AccountID: eve}, "f@example.com", entity.RoleMember); err != ErrNoOrganization {
+		t.Errorf("inviting to none: %v", err)
+	}
+	if places, err := o.Workplaces(ctx, eve); len(places) != 0 || err != nil {
+		t.Errorf("%v, %v", places, err)
+	}
+	w.failing(t, func() error { _, err := o.IDOf(ctx, eve); return err }, "GetGuest")
+	w.failing(t, func() error { _, err := o.Create(ctx, eve); return err }, "CreateOrganization")
+	for range 2 {
+		org, err := o.Create(ctx, eve)
+		if err != nil || org.ID == 0 || len(org.Members) != 1 || org.Members[0].Account.ID != eve || len(w.guests) != 0 {
+			t.Errorf("%+v, %v, guests %v", org, err, w.guests)
+		}
+	}
+}
+
+func TestStartsIn(t *testing.T) {
+	member := func(w *town, id, account int64) {
+		w.memory.members[id] = model.Member{ID: id, OrganizationID: 1000 + account, UserID: eve, Role: model.RoleMember}
+	}
+	for name, c := range map[string]struct {
+		own    bool
+		in     []int64
+		broke  []int64
+		starts int64
+	}{
+		"nowhere":                       {false, nil, nil, eve},
+		"their own":                     {true, nil, []int64{eve}, eve},
+		"one other":                     {false, []int64{di}, []int64{di}, di},
+		"their own and another":         {true, []int64{di}, nil, eve},
+		"their own has no plan":         {true, []int64{di, cy}, []int64{eve}, di},
+		"the first has none either":     {true, []int64{di, cy}, []int64{eve, di}, cy},
+		"none has a plan":               {true, []int64{di}, []int64{eve, di}, eve},
+		"none of the others has a plan": {false, []int64{di, cy}, []int64{di, cy}, di},
+	} {
+		w := eves(false)
+		w.broke = map[int64]bool{}
+		if c.own {
+			w.personal(eve)
+		}
+		for i, account := range c.in {
+			member(w, int64(200+i), account)
+		}
+		for _, account := range c.broke {
+			w.broke[account] = true
+		}
+		if id, err := w.params.Organizations.StartsIn(ctx, eve); id != c.starts || err != nil {
+			t.Errorf("%s: %d, %v", name, id, err)
+		}
+	}
+	w := eves(false)
+	member(w, 200, di)
+	member(w, 201, cy)
+	w.failing(t, func() error {
+		id, err := w.params.Organizations.StartsIn(ctx, eve)
+		if id != 0 {
+			t.Errorf("starts on %d", id)
+		}
+		return err
+	}, "ListJoined", "Works")
+}

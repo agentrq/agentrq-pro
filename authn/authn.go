@@ -9,6 +9,7 @@
 package authn
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -31,7 +32,7 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted},
 	SignsIn:    true,
@@ -75,6 +76,11 @@ func build(h addon.Host) (addon.Parts, error) {
 		AccountIDResets: h.AccountIDResets,
 		LicenseType:     licenseType,
 		HasPlans:        limit.HasPlans,
+		Works: func(ctx context.Context, account int64) (bool, error) {
+			// One that cannot work has no plan, and keeps its data for it.
+			plan, err := limit.PlanOf(h.DB(ctx), account)
+			return plan.ID != 0 || !plan.KeepsData, err
+		},
 	})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
@@ -92,6 +98,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Accounts:      people,
 		Organizations: orgs,
 		Members:       members,
+		Inviting:      cfg.InvitePeople,
 		Google:        cfg.Google.client(),
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
@@ -102,6 +109,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
+			StartsIn:     orgs.StartsIn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},

@@ -42,6 +42,9 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 		if err := tx.CreateOrganization(ctx, row.Organization); err != nil {
 			return err
 		}
+		if err := tx.DeleteGuest(ctx, row.Member.UserID); err != nil {
+			return err
+		}
 		created = true
 		return tx.TellNew(ctx, row.Organization.ID)
 	})
@@ -50,7 +53,7 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 
 // CreateMissingPersonal stores what personal gives for each account without a
 // Personal organization, all of them or, when any account would still not have
-// one, none: ErrCounts.
+// one, none: ErrCounts. Guests are left out.
 func CreateMissingPersonal(ctx context.Context, r repository.Repository, personal func(userID int64) entity.Organization) (entity.Counts, error) {
 	for attempt := 1; ; attempt++ {
 		var c entity.Counts
@@ -152,6 +155,9 @@ func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) e
 		return err
 	}
 	if err := r.DeleteMemberships(ctx, userID); err != nil {
+		return err
+	}
+	if err := r.DeleteGuest(ctx, userID); err != nil {
 		return err
 	}
 	return r.DeleteInvitationsFrom(ctx, userID)

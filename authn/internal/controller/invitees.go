@@ -43,7 +43,8 @@ type Invitees interface {
 	// is not to them, or not open.
 	Accept(ctx context.Context, personID, id int64) (accountID int64, err error)
 	Decline(ctx context.Context, personID, id int64) error
-	// Later has signing in not ask about the open ones again.
+	// Later has signing in not ask about the open ones again. By this and by a
+	// no, somebody new gets their own organization.
 	Later(ctx context.Context, personID int64) error
 	// AcceptSigningIn is the yes of a person who signs in, with an address a
 	// provider verified, to the first of the tokens that is an invitation's;
@@ -196,6 +197,10 @@ func (m *members) Decline(ctx context.Context, personID, id int64) error {
 	if err != nil {
 		return err
 	}
+	// First, as a no is not said twice.
+	if err := m.Organizations.Settle(ctx, personID); err != nil {
+		return err
+	}
 	err = m.Repository.Transaction(ctx, func(tx repository.Repository) error {
 		// Held, so that it is not sent again meanwhile.
 		if _, err := tx.HoldOrganization(ctx, o.Invitation.OrganizationID); err != nil {
@@ -218,6 +223,9 @@ func (m *members) Decline(ctx context.Context, personID, id int64) error {
 func (m *members) Later(ctx context.Context, personID int64) error {
 	email, err := m.emailOf(ctx, personID)
 	if err != nil {
+		return err
+	}
+	if err := m.Organizations.Settle(ctx, personID); err != nil {
 		return err
 	}
 	return m.Repository.SaveAsked(ctx, email, time.Now().UTC())

@@ -55,9 +55,17 @@ func (a answers) context() context.Context {
 }
 
 // noOrganizations makes nobody an organization.
-type noOrganizations struct{ Organizations }
+type noOrganizations struct {
+	Organizations
+	welcomed *[]string
+}
 
-func (noOrganizations) IDOf(context.Context, int64) (int64, error) { return 0, errDown }
+func (n noOrganizations) Welcome(_ context.Context, personID int64, invited bool) error {
+	if n.welcomed != nil {
+		*n.welcomed = append(*n.welcomed, fmt.Sprint(personID, " ", invited))
+	}
+	return errDown
+}
 
 // answersOf keeps what was asked about a person who signs in, and answers err.
 type answersOf struct {
@@ -145,10 +153,22 @@ func TestSignIn(t *testing.T) {
 	} {
 		a := &answersOf{err: c.err}
 		all := withAll(&fakeAccounts{}).(*controller)
-		all.members = a
+		welcomed := []string{}
+		all.members, all.orgs, all.inviting = a, noOrganizations{welcomed: &welcomed}, true
 		if got, err := all.SignIn(verified.context(), c.rq); err != nil || got.Account.ID != 7 || got.Joined != c.joined || got.Asks != c.asks || !slices.Equal(a.asked, []string{c.asked}) {
 			t.Errorf("%+v: %+v, %v, asked %q", c, got, err, a.asked)
 		}
+		if want := fmt.Sprint("7 ", len(c.rq.Invitation) > 0 || c.asks); !slices.Equal(welcomed, []string{want}) {
+			t.Errorf("%+v: welcomed %q", c, welcomed)
+		}
+	}
+
+	// With inviting off a yes from before is none.
+	off := &answersOf{err: ErrGone}
+	all := withAll(&fakeAccounts{}).(*controller)
+	all.members = off
+	if got, err := all.SignIn(verified.context(), yes); err != nil || got.Joined != 0 || !slices.Equal(off.asked, []string{"asks ada@example.com"}) {
+		t.Errorf("a yes with inviting off: %+v, %v, asked %q", got, err, off.asked)
 	}
 
 	down := errors.New("down")

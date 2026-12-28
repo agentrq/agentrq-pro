@@ -60,10 +60,13 @@ type (
 	// Params are what New makes a Controller from.
 	Params struct {
 		Accounts Accounts
-		// Organizations gives a new account its Personal organization.
+		// Organizations gives a new account its Personal organization, unless
+		// they are invited to another.
 		Organizations Organizations
 		// Members has a person join where they say yes to it.
 		Members Members
+		// Inviting is whether anybody is invited, and joins, on this server.
+		Inviting bool
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
 		GitHub provider.Client
@@ -74,6 +77,7 @@ type (
 		accounts  Accounts
 		orgs      Organizations
 		members   Members
+		inviting  bool
 		providers map[entity.Provider]provider.Provider
 		oauth2    []provider.OAuth2
 	}
@@ -81,7 +85,7 @@ type (
 
 // New is a Controller for the providers in p.
 func New(p Params) Controller {
-	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
+	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, inviting: p.Inviting, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
 	if p.Google.ID != "" {
 		c.providers[entity.Provider{Method: entity.MethodGoogle}] = provider.NewGoogle(p.Google)
 	}
@@ -134,20 +138,22 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	if err != nil {
 		return entity.SignedIn{}, err
 	}
-	// A sign-in goes on without it: the person's first request makes it, and is
-	// refused while it cannot be made.
-	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
-		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
-	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
 	a.Email, a.Name = who.Email, who.Name
 	in := entity.SignedIn{Account: a}
-	// Without either of these too: the invitation stays, and its page asks.
-	if len(rq.Invitation) > 0 {
-		in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
-	} else {
+	yes := c.inviting && len(rq.Invitation) > 0
+	if !yes {
 		in.Asks, err = c.members.Asks(ctx, who.Email)
+	}
+	// Not made here, it is made as the server asks where they start, and the
+	// sign-in is refused while it cannot be.
+	if err := c.orgs.Welcome(ctx, a.ID, yes || in.Asks); err != nil {
+		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization, which was not made")
+	}
+	// Without either of these too: the invitation stays, and its page asks.
+	if yes {
+		in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
 	}
 	if err != nil && !errors.Is(err, ErrGone) {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")

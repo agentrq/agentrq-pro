@@ -80,6 +80,26 @@ func TestOrganizationSteps(t *testing.T) {
 		if missing, err := s.ListAccountsWithoutPersonal(ctx); !slices.Equal(missing, []int64{7, 8}) || err != nil {
 			t.Errorf("%v, %v", missing, err)
 		}
+		// A guest is none of them, unless they have their own all the same.
+		if _, err := s.GetGuest(ctx, 8); !errors.Is(err, ErrNotFound) {
+			t.Errorf("no guest: %v", err)
+		}
+		for _, undecided := range []bool{true, false} {
+			s.must(s.CreateGuest(ctx, model.Guest{ID: 8, CreatedAt: at, Undecided: undecided}))
+			if g, err := s.GetGuest(ctx, 8); !g.Undecided || g.ID != 8 || err != nil {
+				t.Errorf("%+v, %v", g, err)
+			}
+		}
+		s.must(s.SaveDecided(ctx, 8))
+		if g, err := s.GetGuest(ctx, 8); g.Undecided || err != nil {
+			t.Errorf("decided: %+v, %v", g, err)
+		}
+		if missing, err := s.ListAccountsWithoutPersonal(ctx); !slices.Equal(missing, []int64{7}) || err != nil {
+			t.Errorf("beside a guest: %v, %v", missing, err)
+		}
+		if c, err := s.CountPersonal(ctx); c.Accounts != 1 || err != nil {
+			t.Errorf("beside a guest: %+v, %v", c, err)
+		}
 		if made, err := s.CreateMember(ctx, memberRow(7, 70, 7, model.RoleAdmin)); !made || err != nil {
 			t.Errorf("%v, %v", made, err)
 		}
@@ -91,6 +111,10 @@ func TestOrganizationSteps(t *testing.T) {
 		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(80)}))
 		if c, err := s.CountPersonal(ctx); c != (model.Counts{Accounts: 2, Members: 2, Organizations: 2}) || err != nil {
 			t.Errorf("%+v, %v", c, err)
+		}
+		s.must(s.DeleteGuest(ctx, 8))
+		if _, err := s.GetGuest(ctx, 8); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a guest no longer: %v", err)
 		}
 		for id, want := range map[int64]int64{7: 1, 9: 0} {
 			if n, err := s.CountAccounts(ctx, id); n != want || err != nil {
@@ -245,6 +269,7 @@ func TestStepsNotRead(t *testing.T) {
 	}{
 		"the views": {"row", func() error { _, _, err := tables.ListViews(ctx, "users"); return err }},
 		"the uses":  {"row", func() error { _, err := tables.ListUses(ctx, "users"); return err }},
+		"a guest":   {"query", func() error { _, err := s.GetGuest(ctx, 7); return err }},
 	} {
 		stop := s.fail(step.op, 1)
 		if err := step.do(); !errors.Is(err, errDown) {

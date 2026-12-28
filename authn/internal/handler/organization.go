@@ -39,6 +39,8 @@ const (
 	OrganizationRead = "organization:read"
 	// OrganizationList is that of the one that lists where they can work.
 	OrganizationList = "organization:list"
+	// OrganizationCreate is that of the one that makes a person's own.
+	OrganizationCreate = "organization:create"
 
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
@@ -68,6 +70,7 @@ func RemovalRoutes() []string { return []string{memberDelete, invitationList, in
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
+		r.Post("/organization", p.ownPage, p.create).Name(OrganizationCreate)
 		r.Get("/organizations", p.list).Name(OrganizationList)
 		r.Get("/organization/invitations", p.invitations).Name(invitationList)
 		r.Post("/organization/invitations", p.invite).Name("organization_invitation:create")
@@ -92,6 +95,17 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 		return failed(c, err, "a person's organizations could not be read")
 	}
 	return c.JSON(mapper.WorkplacesToView(places))
+}
+
+// create makes the person's own organization, whichever account they work on.
+func (p OrganizationParams) create(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	org, err := p.Organizations.Create(ctx, p.person(c))
+	if err != nil {
+		return failed(c, err, "a person's organization could not be made")
+	}
+	return c.JSON(mapper.OrganizationToView(org))
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {
@@ -191,6 +205,7 @@ var answers = []struct {
 	url    string
 }{
 	{controller.ErrNotAdmin, fiber.StatusForbidden, "notAdmin", ""},
+	{controller.ErrNoOrganization, fiber.StatusNotFound, "noOrganization", ""},
 	{controller.ErrInvitingOff, fiber.StatusForbidden, "invitingOff", ""},
 	{controller.ErrNoSeat, fiber.StatusForbidden, "noSeat", plansPage},
 	{controller.ErrTooManyOpen, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
