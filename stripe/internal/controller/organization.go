@@ -26,12 +26,16 @@ func OrganizationMade(ctx context.Context, r repository.Repository, id int64, no
 	return err
 }
 
-// AccountDeleted is an account deleted just now, with its organization, in r's
-// transaction, whether the add-on is on or not. What is known of an
+// AccountDeleted is the account userID deleted just now, with its organization,
+// in r's transaction, whether the add-on is on or not. Nothing here names the
+// person after it. What is known of an
 // organization that is gone goes too, but for one with a customer: what it
 // bought, or is about to pay on an open page, has to be cancelled first, or
 // Stripe goes on charging. endGone does that.
-func AccountDeleted(ctx context.Context, r repository.Repository) error {
+func AccountDeleted(ctx context.Context, r repository.Repository, userID int64) error {
+	if err := r.ForgetPerson(ctx, userID); err != nil {
+		return err
+	}
 	rows, err := r.ListWithoutOrganization(ctx)
 	if err != nil {
 		return err
@@ -46,6 +50,12 @@ func AccountDeleted(ctx context.Context, r repository.Repository) error {
 		return nil
 	}
 	return r.Delete(ctx, gone)
+}
+
+// AccountIDReset has the account oldID be newID wherever it is named here, in
+// r's transaction.
+func AccountIDReset(ctx context.Context, r repository.Repository, oldID, newID int64) error {
+	return r.SaveAccountID(ctx, oldID, newID)
 }
 
 // Undecided counts the organizations with no row, which only an admin's answer
