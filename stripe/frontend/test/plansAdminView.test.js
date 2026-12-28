@@ -221,7 +221,7 @@ describe('the list', () => {
     Object.assign(server, { undecided: 2, deletes: true })
     await open()
     await click('plans-none')
-    expect(text('plans-decide')).toContain('Where a subscription ended, it is deleted 14 days after an email told their admins')
+    expect(text('plans-decide')).toContain('Where a subscription ended, that data is deleted 14 days after an email told their admins')
     expect(text('plans-decide')).not.toContain('stays')
   })
 
