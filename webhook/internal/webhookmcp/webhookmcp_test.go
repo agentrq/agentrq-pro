@@ -48,7 +48,7 @@ func (f *fakeWebhooks) record(name string, userID, workspaceID, id int64) {
 var created = time.Date(2026, 12, 13, 21, 0, 0, 0, time.UTC)
 
 func (f *fakeWebhooks) webhook(secret string) entity.Webhook {
-	return entity.Webhook{ID: hook, WorkspaceID: ws, URL: "https://hooks.example.com/a", Enabled: true,
+	return entity.Webhook{ID: hook, WorkspaceID: ws, URL: "https://s3cret.hooks.example.com/s3cret", Enabled: true,
 		Events: []string{"task.created"}, CreatedAt: created, UpdatedAt: created, Secret: secret}
 }
 
@@ -185,7 +185,7 @@ func TestActions(t *testing.T) {
 		want            []string
 	}{
 		{"eventTypes", "", 0, []string{`"type":"task.created"`}},
-		{"list", `{"workspaceId": "` + wsID + `"}`, 0, []string{`"url":"https://hooks.example.com/a"`}},
+		{"list", `{"workspaceId": "` + wsID + `"}`, 0, []string{`"url":"https://….example.com/…"`}},
 		{"get", one, hook, []string{`"id":"` + hookID + `"`}},
 		{"create", `{"workspaceId": "` + wsID + `", "url": "https://hooks.example.com/a", "description": "CI", "events": ["task.created"]}`, 0,
 			[]string{`"secret":"whsec_once"`}},
@@ -204,6 +204,10 @@ func TestActions(t *testing.T) {
 				if !strings.Contains(out, w) {
 					t.Errorf("answer %s lacks %s", out, w)
 				}
+			}
+			// The tool cannot tell who gave its agent the task.
+			if strings.Contains(out, "s3cret") {
+				t.Errorf("the whole url is answered: %s", out)
 			}
 			if f.called != tc.action {
 				t.Errorf("called %s", f.called)
@@ -333,5 +337,20 @@ func TestPluginsCopyTheReference(t *testing.T) {
 	}
 	if found != len(supervisorSkills) {
 		t.Errorf("%d of the %d supervisor skill copies have references/pro/webhook.md", found, len(supervisorSkills))
+	}
+}
+
+// A webhook goes on being sent events once a member has left, so an agent a
+// member connected changes none. The tool has nothing to run them on here.
+func TestAMembersAgentChangesNoWebhook(t *testing.T) {
+	for _, a := range Tool(nil).Actions {
+		if a.Reads {
+			continue
+		}
+		payload := reflect.New(a.Payload()).Elem().Interface()
+		call := addon.ToolCall{UserID: user, MemberID: user + 1}
+		if _, err := a.Run(context.Background(), call, payload); !errors.Is(err, entity.ErrOwnAccountOnly) {
+			t.Errorf("%s: %v", a.Name, err)
+		}
 	}
 }

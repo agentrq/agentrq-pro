@@ -7,7 +7,13 @@ package mapper
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	view "github.com/agentrq/agentrq-pro/webhook/internal/view"
@@ -68,10 +74,58 @@ func FromHTTPRequestToWebhookRequestEntity(c fiber.Ctx) *entity.WebhookRequest {
 	return &entity.WebhookRequest{URL: v.URL, Description: v.Description, Events: v.Events, Enabled: v.Enabled}
 }
 
-func fromWebhookEntityToView(e entity.Webhook) view.Webhook {
+// ASCIIHost is name as a request looks it up: "bücher。test" is
+// "xn--bcher-kva.test". One that cannot be looked up is answered as it is.
+func ASCIIHost(name string) string {
+	if !isASCII(name) {
+		if a, err := idna.Lookup.ToASCII(name); err == nil {
+			return a
+		}
+	}
+	return name
+}
+
+func isASCII(s string) bool { return len(s) == utf8.RuneCountInString(s) }
+
+// ShortHost is the last two parts of a host's name: a receiver may have put a
+// token before them. An IP address is whole.
+func ShortHost(name string) string {
+	// The parts are those of the name looked up: "。" splits them too.
+	ascii := ASCIIHost(name)
+	if !isASCII(ascii) {
+		return "…"
+	}
+	parts := strings.Split(ascii, ".")
+	if len(parts) < 3 || net.ParseIP(ascii) != nil {
+		return name
+	}
+	end := strings.Join(parts[len(parts)-2:], ".")
+	if ascii != name {
+		// A name that was converted is shown in its own letters.
+		if u, err := idna.ToUnicode(end); err == nil && !isASCII(name) {
+			end = u
+		}
+	}
+	return "…." + end
+}
+
+// shortURL is raw with no more than the end of its host: what is before and
+// after it can be a credential.
+func shortURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "…"
+	}
+	return u.Scheme + "://" + strings.Replace(u.Host, u.Hostname(), ShortHost(u.Hostname()), 1) + "/…"
+}
+
+func fromWebhookEntityToView(e entity.Webhook, short bool) view.Webhook {
 	events := e.Events
 	if events == nil {
 		events = []string{}
+	}
+	if short {
+		e.URL = shortURL(e.URL)
 	}
 	return view.Webhook{
 		ID: monoflake.ID(e.ID).String(), WorkspaceID: monoflake.ID(e.WorkspaceID).String(),
@@ -82,21 +136,33 @@ func fromWebhookEntityToView(e entity.Webhook) view.Webhook {
 	}
 }
 
-// FromWebhookEntityToHTTPResponse answers with one webhook.
-func FromWebhookEntityToHTTPResponse(e entity.Webhook) []byte {
-	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e)})
+// FromWebhookEntityToHTTPResponse answers with one webhook, its URL shortened
+// for a caller who may not see it whole.
+func FromWebhookEntityToHTTPResponse(e entity.Webhook, short bool) []byte {
+	b, _ := json.Marshal(view.WebhookResponse{Webhook: fromWebhookEntityToView(e, short)})
 	return b
 }
 
 // FromWebhookEntitiesToHTTPResponse answers with a workspace's webhooks, and
-// whether the caller may only read them.
+// whether the caller may only read them: their URLs are shortened then.
 func FromWebhookEntitiesToHTTPResponse(es []entity.Webhook, readOnly bool) []byte {
+	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: fromWebhookEntitiesToView(es, readOnly), ReadOnly: readOnly})
+	return b
+}
+
+// FromWebhookEntitiesToToolResponse answers an agent with a workspace's
+// webhooks, their URLs shortened.
+func FromWebhookEntitiesToToolResponse(es []entity.Webhook) []byte {
+	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: fromWebhookEntitiesToView(es, true)})
+	return b
+}
+
+func fromWebhookEntitiesToView(es []entity.Webhook, short bool) []view.Webhook {
 	out := make([]view.Webhook, len(es))
 	for i, e := range es {
-		out[i] = fromWebhookEntityToView(e)
+		out[i] = fromWebhookEntityToView(e, short)
 	}
-	b, _ := json.Marshal(view.ListWebhooksResponse{Webhooks: out, ReadOnly: readOnly})
-	return b
+	return out
 }
 
 // FromWebhookEventTypeEntitiesToHTTPResponse answers with the events a
