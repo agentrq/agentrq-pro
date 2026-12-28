@@ -13,9 +13,9 @@ import (
 )
 
 func TestInvitations(t *testing.T) {
-	inv := entity.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: entity.RoleMember, InvitedBy: 7, CreatedAt: at, ExpiresAt: at.Add(entity.InvitationTTL), TokenHash: "h"}
+	inv := entity.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: entity.RoleMember, InvitedBy: 7, CreatedAt: at, ExpiresAt: at.Add(entity.InvitationTTL), TokenHash: "h", Unreserved: true}
 	row := InvitationToModel(inv)
-	if row != (model.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: model.RoleMember, InvitedBy: 7, CreatedAt: at, ExpiresAt: at.AddDate(0, 0, 7), TokenHash: "h"}) {
+	if row != (model.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: model.RoleMember, InvitedBy: 7, CreatedAt: at, ExpiresAt: at.AddDate(0, 0, 7), TokenHash: "h", Unreserved: true}) {
 		t.Errorf("stored %+v", row)
 	}
 	back := InvitationsToEntity([]model.Invitation{row})

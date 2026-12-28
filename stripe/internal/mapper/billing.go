@@ -43,7 +43,11 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if json.Unmarshal(body, &v) != nil {
 		return entity.Order{}, false
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays}, true
+	var terms entity.Terms
+	if v.Terms != nil {
+		terms = entity.Terms{URL: v.Terms.URL, Version: v.Terms.Version}
+	}
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
@@ -53,6 +57,9 @@ func BillingToView(b entity.Billing) view.Billing {
 		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Changing: b.Changing, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)),
+	}
+	if b.Terms != (entity.Terms{}) {
+		out.Terms = &view.Terms{URL: b.Terms.URL, Version: b.Terms.Version}
 	}
 	if b.ActiveAgents >= 0 {
 		out.ActiveAgents = &b.ActiveAgents

@@ -27,7 +27,21 @@ type Invitation struct {
 	// AskedAt is when the person said they would answer later: signing in does
 	// not ask them again.
 	AskedAt *time.Time
+	// Unreserved is one made while the server's license had no room: it keeps
+	// no account of it, so that those kept do not lock each other out.
+	Unreserved bool `gorm:"not null;default:false"`
 }
+
+// InvitationEmails counts the invitations emailed to an address since Since.
+type InvitationEmails struct {
+	// EmailHash is entity.HashToken of the address, which need not be kept.
+	EmailHash string    `gorm:"type:varchar(64);primaryKey"`
+	Since     time.Time `gorm:"not null"`
+	Sends     int64     `gorm:"not null"`
+}
+
+// TableName is the table of the emails sent.
+func (InvitationEmails) TableName() string { return "addon_authn_invitation_emails" }
 
 // Offer is an invitation with the organization it is to: AccountID is the
 // account whose Personal organization that is.
