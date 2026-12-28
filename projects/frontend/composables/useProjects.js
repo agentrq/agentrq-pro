@@ -148,6 +148,10 @@ export function workspaceGroups(workspaces = []) {
   return groups.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// The member row the server marks as the account worked on, which is not the
+// person signed in when they work in another account.
+export const youIn = (members = []) => members.find((m) => m.you)?.userId || '';
+
 /**
  * Your workspaces that can join a project: shared with the team with their
  * tasks visible, not a fork (its parent works for it), and not on it already.
