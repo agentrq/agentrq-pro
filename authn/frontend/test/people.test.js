@@ -32,7 +32,7 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '' } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', machines = [] } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [] }
   const organization = () => ({
     id: '70', name: as === FAY ? 'Personal' : 'Fay', plan: 'unknown', invitePeople: inviting,
@@ -48,6 +48,7 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     const refusal = state.refuse[`${method} ${path}`]
     if (refusal) return res(refusal[0], { error: refusal[1] })
     if (path === '/organization') return res(200, { organization: organization() })
+    if (path === '/machines') return res(200, { machines })
     if (path === '/organizations') return res(200, { accounts: [{ accountId: as.userId, name: 'Personal', role: 'admin' }, { accountId: '7', name: 'Fay', role: 'member' }] })
     if (path === '/organization-invitations') return res(200, { invitations: [{ id: '40', organizationName: 'Globex' }] })
     if (path === '/organization/invitations' && method === 'GET') return res(200, { invitations: state.invitations })
@@ -354,6 +355,36 @@ describe('removing and leaving', () => {
     expect(rowOf('Cy')).toBeUndefined()
     // The button went with its row: the keyboard goes on from the list.
     expect(document.activeElement).toBe(one('organization-people'))
+  })
+
+  const KEYS = 'If they could open a terminal on your machines, change the passwords and keys stored there.'
+
+  it('says to change what is stored on machines, where there are any', async () => {
+    await open({ machines: [{ id: 'm1' }] })
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(dialog().textContent).toContain(KEYS)
+    expect(document.activeElement).toBe(dialogButton('Cancel'))
+  })
+
+  it('says nothing of machines where there are none, or when leaving', async () => {
+    await open()
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(dialog().textContent).not.toContain('terminal')
+    app.unmount()
+    page.remove()
+    forgetUser()
+
+    const state = await open({ as: CY, machines: [{ id: 'm1' }] })
+    await click(one('member-leave'))
+    expect(dialog().textContent).not.toContain('terminal')
+    expect(state.calls).not.toContain('GET /machines')
+  })
+
+  it('says it too where the machines cannot be read', async () => {
+    const state = await open()
+    state.refuse['GET /machines'] = [500, { message: 'internal server error' }]
+    await click(within(rowOf('Cy'), 'member-remove'))
+    expect(dialog().textContent).toContain(KEYS)
   })
 
   it('leaves for one’s own account', async () => {

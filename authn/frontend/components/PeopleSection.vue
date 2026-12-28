@@ -99,6 +99,7 @@
 
 <script setup>
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { fetchMachines } from '../../../agentrq/frontend/src/api'
 import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
@@ -190,16 +191,22 @@ const modal = useTemplateRef('modal')
 const section = useTemplateRef('section')
 let opener = null
 
+// What they saw on a machine they keep: only its owner can change that.
+const KEYS = ' If they could open a terminal on your machines, change the passwords and keys stored there.'
+// Unread, there may be some, and the sentence still holds.
+const hasMachines = () => fetchMachines().then(({ machines }) => machines.length > 0, () => true)
+
 const QUESTIONS = {
-  remove: (m) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: 'Their access ends at once. What they made here stays, and public links they created keep working.' }),
+  remove: (m, { machines }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines ? KEYS : ''}` }),
   leave: () => ({ title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
   demote: () => ({ title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
-const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member) : { title: '', confirm: '', message: '' }))
+const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member, asking.value) : { title: '', confirm: '', message: '' }))
 
 async function ask(kind, member, from = document.activeElement) {
   opener = from
-  asking.value = { kind, member }
+  // Read before the question is put, so its words do not change under it.
+  asking.value = { kind, member, machines: kind === 'remove' && await hasMachines() }
   await nextTick()
   modal.value.focus()
 }
