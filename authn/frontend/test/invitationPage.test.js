@@ -288,7 +288,7 @@ describe('signed in with the invited address', () => {
   it('joins at one press, and goes to that account', async () => {
     const state = await open(undefined, { user: BOB })
     expect(title()).toBe('Fay invites you to join Acme')
-    expect(said()).toContain('You would join as a member. If you already have an account, you keep it, and switch between the two in the profile menu. The invitation holds until Jan 4, 2027.')
+    expect(said()).toContain('You would join as a member. The invitation holds until Jan 4, 2027.')
     expect(all('invitation-signin')).toHaveLength(0)
     expect(state.calls).toEqual([`POST /organization-invitations/open {"token":"${TOKEN}"}`])
     await press('Join')
