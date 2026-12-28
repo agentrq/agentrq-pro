@@ -181,6 +181,34 @@ describe('not signed in', () => {
   })
 })
 
+describe('an organization that goes by the name of who invites', () => {
+  // What one that was never named is called to others: its founder's name.
+  const own = invitation({ organizationName: 'Fay' })
+
+  it('is not named twice', async () => {
+    const state = server({ user: BOB, mine: [own] })
+    const served = state.fetch.getMockImplementation()
+    state.fetch.mockImplementation(async (url, init) => (url.endsWith('/open')
+      ? { ok: true, status: 200, headers: new Headers(), json: async () => ({ invitation: own, emailMatches: true }) }
+      : served(url, init)))
+    vi.stubGlobal('fetch', state.fetch)
+    vi.stubGlobal('location', { pathname: '/organization-invitation', search: '', hash: `#${TOKEN}`, assign: vi.fn() })
+    page = document.createElement('div')
+    document.body.append(page)
+    app = createApp(InvitationPage)
+    app.mount(page)
+    await settled()
+    expect(title()).toBe('Fay invites you to join their organization')
+    await press('No, thanks')
+    expect(title()).toBe('You did not join Fay’s organization')
+  })
+
+  it('is not named twice in the list', async () => {
+    await open('/organization-invitation?list=1', { user: BOB, mine: [own] })
+    expect(said(one('invitation-row'))).toBe('Fayas a member · until Jan 4, 2027JoinNo, thanks')
+  })
+})
+
 describe('an invitation that no longer counts', () => {
   it('says so, with one answer for every way it ended', async () => {
     sessionStorage.setItem(KEY, 'old')

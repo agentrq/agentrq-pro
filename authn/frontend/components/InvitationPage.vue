@@ -27,7 +27,7 @@
       </template>
 
       <template v-else-if="view === 'declined'">
-        <h1 :class="TITLE">You did not join {{ invitation.organizationName }}</h1>
+        <h1 :class="TITLE">You did not join {{ unnamed(invitation) ? `${invitation.organizationName}’s organization` : invitation.organizationName }}</h1>
         <button type="button" :class="SECONDARY_BUTTON" @click="goOn">Continue</button>
       </template>
 
@@ -38,7 +38,7 @@
           <li v-for="i in mine" :key="i.id" data-test="invitation-row" class="py-3 space-y-2">
             <div class="min-w-0">
               <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate" :title="i.organizationName">{{ i.organizationName }}</p>
-              <p :class="HELP">{{ i.invitedByName ? `${i.invitedByName} · ` : '' }}{{ roleOf(i) }} · until {{ dayOf(i.expiresAt) }}</p>
+              <p :class="HELP">{{ i.invitedByName && !unnamed(i) ? `${i.invitedByName} · ` : '' }}{{ roleOf(i) }} · until {{ dayOf(i.expiresAt) }}</p>
             </div>
             <div class="flex gap-2">
               <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" :aria-label="`Join ${i.organizationName}`" @click="join(i)">Join</button>
@@ -50,7 +50,7 @@
       </template>
 
       <template v-else>
-        <h1 :class="TITLE">{{ invitation.invitedByName ? `${invitation.invitedByName} invites you` : 'You are invited' }} to join {{ invitation.organizationName }}</h1>
+        <h1 :class="TITLE">{{ invitation.invitedByName ? `${invitation.invitedByName} invites you` : 'You are invited' }} to join {{ unnamed(invitation) ? 'their organization' : invitation.organizationName }}</h1>
 
         <template v-if="view === 'signedOut'">
           <p :class="TEXT">{{ capital(roleOf(invitation)) }}, with {{ invitation.email }}. The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
@@ -140,6 +140,8 @@ const busy = ref(false)
 const problem = ref('')
 const { read, waiting } = useServerWait()
 
+// One nobody named goes by its founder's name: said once where they invite.
+const unnamed = (i) => i.organizationName === i.invitedByName
 const roleOf = (i) => (i.role === 'admin' ? 'as an admin' : 'as a member')
 // Ended every way it can, a link's invitation answers the same. Not a 404: a
 // server from before them answers that too, and the link is still good.
