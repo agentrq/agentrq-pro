@@ -217,16 +217,34 @@ describe('the Billing tab', () => {
     await click('billing-take')
     expect([document.getElementById('billing-start-seats').value, text('billing-total')[0]]).toEqual(['6', '$120 a month for 6 seats'])
   })
-  it('names the first payment during the trial, with the way out beside it', async () => {
+  // Once, and not as a warning: nothing is wrong on the way they came.
+  it('says once, calmly, when the trial ends, with the way out beside it', async () => {
     await open({ ...active, status: 'trial' })
-    expect(text('billing-first')[0]).toMatch(/You then pay \$25\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.\s*Manage subscription$/)
-    expect(all('billing-portal')).toHaveLength(1)
+    expect(page.textContent).toMatch(/Trial until January 27, 2027 at [\d:]+.[AP]M\. To pay nothing, cancel before then under Manage subscription\./)
+    expect(page.textContent.match(/January 27, 2027/g)).toHaveLength(1)
+    expect(text('billing-line')[0]).toBe('First payment$25.00 + tax, when the trial ends')
+    expect(page.innerHTML).not.toContain('amber')
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
     await click('billing-portal')
     expect(went).toBe('https://stripe.example/portal')
-    app.unmount()
-    document.body.innerHTML = ''
-    await open({ ...active, status: 'trial', endsAt: at })
-    expect([one('billing-first'), all('billing-portal').length]).toEqual([undefined, 1])
+  })
+  // A checkout that was left has made them known to Stripe, with nothing to manage.
+  it.each([
+    ['backed out of the checkout', { status: 'none' }, []],
+    ['whose free plan ended', { status: 'freeEnded' }, []],
+    ['whose subscription ended', { status: 'ended', plan: pro, endedAt: at }, ['Invoices']],
+  ])('offers no subscription to manage to one %s', async (_, billing, buttons) => {
+    await open({ ...none, hasCustomer: true, ...billing })
+    expect(text('billing-portal')).toEqual(buttons)
+  })
+  it('leads to the invoices of a subscription that ended', async () => {
+    await open({ ...none, status: 'ended', plan: pro, endedAt: at, hasCustomer: true })
+    await click('billing-portal')
+    expect(went).toBe('https://stripe.example/portal')
+  })
+  it('manages in Stripe what was made there', async () => {
+    await open({ ...active, status: 'none', plan: null, unknownPrice: true })
+    expect(text('billing-portal')).toEqual(['Manage subscription'])
   })
   it('asks once for two clicks', async () => {
     await open()
@@ -272,6 +290,18 @@ describe('the Billing tab', () => {
     at_(`/billing?period=${period}`)
     await open(none)
     expect(text('billing-offer')[0]).toContain(`${price}per person`)
+  })
+
+  // Not on the other one, although their plan is all there is for theirs.
+  it.each(['month', 'year'])('shows the other plans by the %s they pay by', async (period) => {
+    await open({ ...active, period, offers: [pro] })
+    expect(document.querySelector('input[type="radio"]:checked').value).toBe(period)
+    expect(text('billing-only')[0]).toContain(`sold by the ${period}`)
+  })
+  it('takes the period of a link over the one they pay by', async () => {
+    at_('/billing?period=year')
+    await open({ ...active, offers: [pro] })
+    expect(document.querySelector('input[type="radio"]:checked').value).toBe('year')
   })
 
   it('leaves a period that nothing is sold in any more', async () => {
@@ -488,12 +518,11 @@ describe('the Billing tab', () => {
       expect(calls('POST /quote')[1][1]).toEqual({ planId: 2, period: 'year', extraAgents: 5 })
     })
 
-    it('begins at the year where that is all there is to take', async () => {
+    it('begins at the period they pay by, also with nothing else to take there', async () => {
       await open({ ...active, offers: [pro] })
-      expect(text('billing-take')).toEqual(['Pay by the year'])
-      document.querySelector('input[type="radio"][value="month"]').click()
-      await settled()
       expect(text('billing-only')[0]).toContain('sold by the month')
+      await yearly()
+      expect(text('billing-take')).toEqual(['Pay by the year'])
     })
 
     it('shows the price anew when it is another one by then', async () => {

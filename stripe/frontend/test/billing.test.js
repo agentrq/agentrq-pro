@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, trialSays, waitingOf, whole } from '../billing'
+import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, waitingOf, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -18,7 +18,7 @@ describe('where an organization stands', () => {
     ['Free that ends', { status: 'free', plan: { name: 'Free' }, freeEndsAt: at }, 'Free plan', 'It ends on January 27, 2027.'],
     ['Free that ended', { status: 'freeEnded', closed: true }, 'No plan', 'Your free plan has ended. Choose a plan to go on working. Your data stays'],
     ['Free that ended, and open', { status: 'freeEnded' }, 'No plan', 'Your free plan has ended. Everything works without one for now. Your data stays'],
-    ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d/],
+    ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d.*\. To pay nothing, cancel before then under Manage subscription\.$/],
     ['active', active, 'Pro plan', 'Active, paid by the month.'],
     ['past due', { ...active, status: 'pastDue', period: 'year' }, 'Pro plan', 'Paid by the year.'],
     ['cancelled', { ...active, endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027'],
@@ -119,10 +119,15 @@ describe('what is paid', () => {
   })
   it('counts for every seat, and names the day alone while the amount is not known', () => {
     expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, null)).toEqual([
-      { label: 'First payment', value: 'On January 27, 2027', under: '' },
+      { label: 'First payment', value: 'When the trial ends', under: '' },
       { label: 'Seats', value: '1 of 2 used', under: '2 seats for $40 a month' },
       { label: 'Active agents', value: 'Up to 20', under: '' },
     ])
+  })
+  // The day the trial ends stands in the heading's sentence, and only there.
+  it('gives the first payment its amount once Stripe said it', () => {
+    const [first] = lines({ ...active, status: 'trial' }, { amount: 2500, taxed: true })
+    expect(first).toEqual({ label: 'First payment', value: '$25.00 + tax, when the trial ends', under: '' })
   })
   it('says when more have joined than there are seats', () => {
     expect(lines({ ...active, people: 3 }, null)[1]).toEqual({ label: 'Seats', value: '3 used, 1 paid for', under: '1 seat for $20 a month' })
@@ -148,14 +153,6 @@ describe('what is paid', () => {
     expect(facts('year', 1, 0, '', true).Reminders).toBe('By email 35 days before each later payment. In the United Kingdom also 7 days before each later one.')
     expect(facts('month', 1, 0, '', true).Reminders).toBe('In the United Kingdom by email about every six months, 7 days before a payment.')
     vi.useRealTimers()
-  })
-  it('says the same during the trial, unless nothing will be paid', () => {
-    const b = { ...active, status: 'trial', seats: 3 }
-    expect(trialSays(b, { amount: 500, taxed: true })).toMatch(/^Your trial ends on January 27, 2027 at \d+:\d\d.*\. You then pay \$5\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.$/)
-    // Not known, or nothing: no amount of ours.
-    expect(trialSays(b, null)).toMatch(/M\. Your subscription then begins\. To pay nothing, cancel before then/)
-    expect(trialSays(b, null)).not.toContain('$')
-    for (const no of [{ endsAt: at }, { status: 'active' }, { unknownPrice: true }]) expect(trialSays({ ...b, ...no }, null)).toBe('')
   })
   it.each([['3', 3], [' 5 ', 5], ['2', null], ['6', null], ['', null], ['3.5', null], ['-4', null], ['four', null]])('reads %j as a number from 3 to 5', (text, n) => expect(whole(text, 3, 5)).toBe(n))
   it('counts the agents of all seats', () => {
