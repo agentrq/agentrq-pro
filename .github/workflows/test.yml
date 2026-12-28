@@ -134,7 +134,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
-          cache-dependency-path: agentrq/frontend/package-lock.json
+          cache-dependency-path: |
+            agentrq/frontend/package-lock.json
+            agentrq/qa/package-lock.json
 
       - name: Install the web app's packages
         run: npm ci --no-audit --no-fund
