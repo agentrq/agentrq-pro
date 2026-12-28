@@ -56,9 +56,10 @@ type Guest struct {
 	// ID is the person's account.
 	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt time.Time `gorm:"not null"`
-	// Undecided is one who came with an invitation and has not answered it.
-	// They get their own unless they join.
-	Undecided bool `gorm:"not null"`
+	// InvitationID is the invitation they came with and have not answered, 0
+	// for none. They get their own unless they join, once it is gone at the
+	// latest.
+	InvitationID int64 `gorm:"not null"`
 }
 
 // An add-on's tables are addon_<add-on>_<table>.

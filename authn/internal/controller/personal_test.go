@@ -30,6 +30,8 @@ type memory struct {
 	members         map[int64]model.Member
 	invitations     map[int64]model.Invitation
 	guests          map[int64]model.Guest
+	// yes has a guest join before their own is made.
+	yes bool
 	// seats is how many people any organization has room for.
 	seats int64
 	// sends are how many invitations were sent within the day.
@@ -172,16 +174,30 @@ func (m *memory) IsGuest(_ context.Context, userID int64) (bool, error) {
 	return guest && !own, m.call("IsGuest")
 }
 
-func (m *memory) CreateGuest(_ context.Context, g model.Guest) error {
-	if _, ok := m.guests[g.ID]; !ok {
+func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {
+	if before, ok := m.guests[g.ID]; !ok || before.InvitationID != 0 {
 		m.guests[g.ID] = g
 	}
-	return m.call("CreateGuest")
+	return m.call("SaveGuest")
+}
+
+func (m *memory) DeleteUndecided(_ context.Context, userID int64) (bool, error) {
+	g, ok := m.guests[userID]
+	if !ok || g.InvitationID == 0 || m.yes {
+		return false, m.call("DeleteUndecided")
+	}
+	delete(m.guests, userID)
+	return true, m.call("DeleteUndecided")
+}
+
+func (m *memory) HasInvitation(_ context.Context, id int64) (bool, error) {
+	i, ok := m.invitations[id]
+	return ok && i.ExpiresAt.After(time.Now()), m.call("HasInvitation")
 }
 
 func (m *memory) SaveDecided(_ context.Context, userID int64) error {
 	if g, ok := m.guests[userID]; ok {
-		g.Undecided = false
+		g.InvitationID = 0
 		m.guests[userID] = g
 	}
 	return m.call("SaveDecided")

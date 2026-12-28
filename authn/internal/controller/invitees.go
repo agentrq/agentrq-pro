@@ -50,9 +50,10 @@ type Invitees interface {
 	// provider verified, to the first of the tokens that is an invitation's;
 	// ErrGone when that is none, or to another address.
 	AcceptSigningIn(ctx context.Context, userID int64, email string, tokens []string) (accountID int64, err error)
-	// Asks is whether somebody who signs in is to be asked about an
-	// invitation.
-	Asks(ctx context.Context, email string) (bool, error)
+	// Asks is the invitation somebody who signs in is to answer: that of the
+	// first token that has one, to whomever it is, else one to them that they
+	// were not asked about. 0 is none.
+	Asks(ctx context.Context, email string, tokens []string) (invitationID int64, err error)
 }
 
 // described are the offers as whom they are to sees them.
@@ -254,12 +255,22 @@ func (m *members) AcceptSigningIn(ctx context.Context, userID int64, email strin
 	return 0, ErrGone
 }
 
-func (m *members) Asks(ctx context.Context, email string) (bool, error) {
+func (m *members) Asks(ctx context.Context, email string, tokens []string) (int64, error) {
 	if !m.Inviting {
-		return false, nil
+		return 0, nil
+	}
+	for _, token := range tokens {
+		if o, err := m.offer(ctx, token); !errors.Is(err, ErrGone) {
+			return o.Invitation.ID, err
+		}
 	}
 	offers, err := m.Repository.ListOffersTo(ctx, entity.FoldEmail(email))
-	return slices.ContainsFunc(offers, func(o model.Offer) bool { return o.Invitation.AskedAt == nil }), err
+	for _, o := range offers {
+		if o.Invitation.AskedAt == nil {
+			return o.Invitation.ID, err
+		}
+	}
+	return 0, err
 }
 
 func (m *members) SendAgain(ctx context.Context, by entity.Acting, id int64) (entity.Sent, error) {

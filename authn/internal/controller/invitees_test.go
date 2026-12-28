@@ -208,26 +208,33 @@ func TestDecline(t *testing.T) {
 
 func TestLater(t *testing.T) {
 	w := offered()
-	asks := func(m Members, email string, want bool) {
+	asks := func(m Members, email string, want int64, tokens ...string) {
 		t.Helper()
-		if got, err := m.Asks(ctx, email); got != want || err != nil {
-			t.Errorf("asks %s: %v, %v", email, got, err)
+		if got, err := m.Asks(ctx, email, tokens); got != want || err != nil {
+			t.Errorf("asks %s, with %v: %d, %v", email, tokens, got, err)
 		}
 	}
-	asks(w, " Di@Example.com", true)
-	asks(w, "e@example.com", true)
-	asks(w, "cy@example.com", false)
-	asks(w.off(), "di@example.com", false)
+	asks(w, " Di@Example.com", 1)
+	asks(w, "e@example.com", 2)
+	asks(w, "cy@example.com", 0)
+	asks(w.off(), "di@example.com", 0)
+	// A link's comes first, to whomever it is, and one of no use is none.
+	asks(w, "di@example.com", 2, "none", "e")
+	asks(w, "cy@example.com", 2, "e")
+	asks(w, "di@example.com", 1, "none")
+	asks(w, "cy@example.com", 0, "none")
+	asks(w.off(), "di@example.com", 0, "e")
 	w.failing(t, func() error { return w.Later(ctx, di) }, "People", "SaveAsked")
-	w.failing(t, func() error { _, err := w.Asks(ctx, "cy@example.com"); return err }, "ListOffersTo")
+	w.failing(t, func() error { _, err := w.Asks(ctx, "cy@example.com", []string{"e"}); return err }, "GetOffer")
+	w.failing(t, func() error { _, err := w.Asks(ctx, "cy@example.com", nil); return err }, "ListOffersTo")
 	if err := w.Later(ctx, di); err != nil || len(w.invitations) != 2 {
 		t.Error(err)
 	}
-	asks(w, "di@example.com", false)
-	asks(w, "e@example.com", true)
+	asks(w, "di@example.com", 0)
+	asks(w, "e@example.com", 2)
 	// One that comes after it is asked about.
 	w.invitations[3] = model.Invitation{ID: 3, OrganizationID: 1000 + cy, Email: "di@example.com", ExpiresAt: time.Now().Add(time.Hour)}
-	asks(w, "di@example.com", true)
+	asks(w, "di@example.com", 3)
 }
 
 func TestAcceptSigningIn(t *testing.T) {
@@ -425,11 +432,11 @@ func TestSendingAgainKeepsAPlace(t *testing.T) {
 const eve = 11
 
 // eves is a town with Eve, who is new, has the address of the invitation 2 and
-// is a guest.
-func eves(undecided bool) *town {
+// is a guest, who came with the invitation, if not 0.
+func eves(invitation int64) *town {
 	w := offered()
 	w.accounts = append(w.accounts, eve)
-	w.guests[eve] = model.Guest{ID: eve, Undecided: undecided}
+	w.guests[eve] = model.Guest{ID: eve, InvitationID: invitation}
 	return w
 }
 
@@ -437,75 +444,83 @@ func eves(undecided bool) *town {
 // answered before.
 func TestAGuestAnswers(t *testing.T) {
 	for name, c := range map[string]struct {
-		undecided bool
-		answer    func(w *town) error
-		own, in   bool
+		invitation int64
+		answer     func(w *town) error
+		own, in    bool
 	}{
-		"yes":            {true, func(w *town) error { _, err := w.Accept(ctx, eve, 2); return err }, false, true},
-		"no":             {true, func(w *town) error { return w.Decline(ctx, eve, 2) }, true, false},
-		"later":          {true, func(w *town) error { return w.Later(ctx, eve) }, true, false},
-		"no, once more":  {false, func(w *town) error { return w.Decline(ctx, eve, 2) }, false, false},
-		"later, as well": {false, func(w *town) error { return w.Later(ctx, eve) }, false, false},
+		"yes":            {2, func(w *town) error { _, err := w.Accept(ctx, eve, 2); return err }, false, true},
+		"no":             {2, func(w *town) error { return w.Decline(ctx, eve, 2) }, true, false},
+		"later":          {2, func(w *town) error { return w.Later(ctx, eve) }, true, false},
+		"no, once more":  {0, func(w *town) error { return w.Decline(ctx, eve, 2) }, false, false},
+		"later, as well": {0, func(w *town) error { return w.Later(ctx, eve) }, false, false},
 	} {
-		w := eves(c.undecided)
+		w := eves(c.invitation)
 		if err := c.answer(w); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		_, own := w.memory.members[eve]
 		in, _ := w.HasMember(ctx, eve, ada)
-		if g, guest := w.guests[eve]; own != c.own || in != c.in || guest == c.own || g.Undecided {
+		if g, guest := w.guests[eve]; own != c.own || in != c.in || guest == c.own || g.InvitationID != 0 {
 			t.Errorf("%s: own %v, in %v, guest %+v", name, own, in, g)
 		}
 	}
-	w := eves(true)
+	w := eves(2)
 	w.failing(t, func() error { _, err := w.Accept(ctx, eve, 2); return err }, "SaveDecided")
 	for _, answer := range []func() error{func() error { return w.Decline(ctx, eve, 2) }, func() error { return w.Later(ctx, eve) }} {
-		w.failing(t, answer, "GetGuest", "DeleteGuest")
+		w.failing(t, answer, "GetGuest", "DeleteUndecided", "DeleteGuest")
+	}
+	// Later, as they say yes in another window.
+	w.yes = true
+	if err := w.Later(ctx, eve); err != nil || w.memory.members[eve].ID != 0 {
+		t.Errorf("a yes meanwhile: %v, %+v", err, w.memory.members[eve])
 	}
 }
 
 // Who signs in has their own organization, but somebody new who is invited.
 func TestWelcome(t *testing.T) {
 	for name, c := range map[string]struct {
-		person       int64
-		guest        *model.Guest
-		invited      bool
-		own, isGuest bool
-		undecided    bool
+		person     int64
+		guest      *model.Guest
+		invitation int64
+		own        bool
+		want       *model.Guest
 	}{
-		"new":                      {eve, nil, false, true, false, false},
-		"new and invited":          {eve, nil, true, false, true, true},
-		"invited again":            {eve, &model.Guest{ID: eve}, true, false, true, false},
-		"invited, and no more":     {eve, &model.Guest{ID: eve, Undecided: true}, false, true, false, false},
-		"with none on purpose":     {eve, &model.Guest{ID: eve}, false, false, true, false},
-		"with their own, invited":  {ada, nil, true, true, false, false},
-		"with their own as before": {ada, nil, false, true, false, false},
+		"new":                          {eve, nil, 0, true, nil},
+		"new and invited":              {eve, nil, 2, false, &model.Guest{ID: eve, InvitationID: 2}},
+		"none on purpose, and invited": {eve, &model.Guest{ID: eve}, 2, false, &model.Guest{ID: eve}},
+		"with another invitation":      {eve, &model.Guest{ID: eve, InvitationID: 1}, 2, false, &model.Guest{ID: eve, InvitationID: 2}},
+		"went on without":              {eve, &model.Guest{ID: eve, InvitationID: 2}, 0, true, nil},
+		"none on purpose":              {eve, &model.Guest{ID: eve}, 0, false, &model.Guest{ID: eve}},
+		"with their own, invited":      {ada, nil, 2, true, nil},
+		"with their own as before":     {ada, nil, 0, true, nil},
 	} {
 		w := offered()
 		w.accounts = append(w.accounts, eve)
 		if c.guest != nil {
 			w.guests[eve] = *c.guest
 		}
-		if err := w.params.Organizations.Welcome(ctx, c.person, c.invited); err != nil {
+		if err := w.params.Organizations.Welcome(ctx, c.person, c.invitation); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		_, own := w.memory.members[c.person]
-		if g, guest := w.guests[c.person]; own != c.own || guest != c.isGuest || g.Undecided != c.undecided || guest && g.ID != eve {
+		g, guest := w.guests[c.person]
+		g.CreatedAt = time.Time{}
+		if own != c.own || guest != (c.want != nil) || guest && g != *c.want {
 			t.Errorf("%s: own %v, guest %v %+v", name, own, guest, g)
 		}
 	}
-	w := eves(false)
-	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, false) }, "GetPersonalID", "GetGuest")
-	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, true) }, "CreateGuest")
+	w := eves(0)
+	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, 0) }, "GetPersonalID", "GetGuest")
+	w.failing(t, func() error { return w.params.Organizations.Welcome(ctx, eve, 2) }, "SaveGuest")
 	w.fail, w.skip["GetGuest"] = map[string]error{"GetGuest": errDown}, 1
-	if err := w.params.Organizations.Welcome(ctx, eve, false); !errors.Is(err, errDown) {
+	if err := w.params.Organizations.Welcome(ctx, eve, 0); !errors.Is(err, errDown) {
 		t.Errorf("not read the second time: %v", err)
 	}
 }
 
 // A guest is told that they have none, until they ask for one.
 func TestAGuestsOrganization(t *testing.T) {
-	w := eves(false)
+	w := eves(0)
 	o := w.params.Organizations
 	for id, want := range map[int64]bool{eve: true, ada: false} {
 		if none, err := o.HasNone(ctx, id); none != want || err != nil {
@@ -534,6 +549,42 @@ func TestAGuestsOrganization(t *testing.T) {
 	}
 }
 
+// Once the invitation a guest came with is gone unanswered, the next request
+// makes their own, unless they say yes at that moment.
+func TestAGuestsInvitationIsGone(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(w *town)
+		own    bool
+	}{
+		"open":       {func(*town) {}, false},
+		"taken back": {func(w *town) { delete(w.invitations, 2) }, true},
+		"ended": {func(w *town) {
+			i := w.invitations[2]
+			i.ExpiresAt = time.Now().Add(-time.Minute)
+			w.invitations[2] = i
+		}, true},
+		"inviting turned off": {func(w *town) { w.params.Organizations.(*organizations).Inviting = false }, true},
+		"a yes meanwhile":     {func(w *town) { delete(w.invitations, 2); w.yes = true }, false},
+	} {
+		w := eves(2)
+		c.change(w)
+		none, err := w.params.Organizations.HasNone(ctx, eve)
+		if none == c.own || err != nil {
+			t.Errorf("%s: has none %v, %v", name, none, err)
+		}
+		id, err := w.params.Organizations.IDOf(ctx, eve)
+		_, guest := w.guests[eve]
+		if c.own && (id == 0 || err != nil || guest) || !c.own && (id != 0 || err != ErrNoOrganization || !guest) {
+			t.Errorf("%s: %d, %v, guest %v", name, id, err, guest)
+		}
+	}
+	w := eves(2)
+	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "HasInvitation")
+	w.failing(t, func() error { _, err := w.params.Organizations.HasNone(ctx, eve); return err }, "IsGuest", "HasInvitation")
+	delete(w.invitations, 2)
+	w.failing(t, func() error { _, err := w.params.Organizations.IDOf(ctx, eve); return err }, "DeleteUndecided")
+}
+
 func TestStartsIn(t *testing.T) {
 	member := func(w *town, id, account int64) {
 		w.memory.members[id] = model.Member{ID: id, OrganizationID: 1000 + account, UserID: eve, Role: model.RoleMember}
@@ -553,7 +604,7 @@ func TestStartsIn(t *testing.T) {
 		"none has a plan":               {true, []int64{di}, []int64{eve, di}, eve},
 		"none of the others has a plan": {false, []int64{di, cy}, []int64{di, cy}, di},
 	} {
-		w := eves(false)
+		w := eves(0)
 		w.broke = c.broke
 		if c.own {
 			w.personal(eve)
@@ -565,7 +616,7 @@ func TestStartsIn(t *testing.T) {
 			t.Errorf("%s: %d, %v", name, id, err)
 		}
 	}
-	w := eves(false)
+	w := eves(0)
 	member(w, 200, di)
 	member(w, 201, cy)
 	w.failing(t, func() error {

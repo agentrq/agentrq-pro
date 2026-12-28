@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,8 +62,8 @@ type (
 		// has it now: somebody removed may not at once. An error is no answer.
 		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
 		// Welcome gives who signs in their own organization. Somebody new who
-		// is invited has none until they answer.
-		Welcome(ctx context.Context, personID int64, invited bool) error
+		// comes with an invitation, if not 0, has none until they answer it.
+		Welcome(ctx context.Context, personID, invitationID int64) error
 		// Settle gives a guest who did not answer yet their own: they answered,
 		// and joined nobody.
 		Settle(ctx context.Context, personID int64) error
@@ -103,6 +104,8 @@ type (
 		// here then. Without one everybody works on the server's license. The
 		// plan in the row is what everybody began with, and is never told.
 		HasPlans func() bool
+		// Inviting is whether anybody is invited on this server.
+		Inviting bool
 		// Closed are the accounts that cannot work for want of a plan.
 		Closed func(ctx context.Context) ([]int64, error)
 	}
@@ -124,17 +127,39 @@ func (o *organizations) IDOf(ctx context.Context, userID int64) (int64, error) {
 	if !errors.Is(err, repository.ErrNotFound) {
 		return id, err
 	}
-	if _, err := o.Repository.GetGuest(ctx, userID); err == nil {
-		return 0, ErrNoOrganization
-	} else if !errors.Is(err, repository.ErrNotFound) {
+	g, err := o.Repository.GetGuest(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return o.create(ctx, userID, func(repository.Repository) error { return nil })
+	}
+	if err != nil {
 		return 0, err
 	}
-	return o.create(ctx, userID)
+	if g.InvitationID == 0 {
+		return 0, ErrNoOrganization
+	}
+	if o.Inviting {
+		if open, err := o.Repository.HasInvitation(ctx, g.InvitationID); err != nil || open {
+			return 0, cmp.Or(err, error(ErrNoOrganization))
+		}
+	}
+	return o.settle(ctx, userID)
 }
 
-// create makes a person's own organization, and answers its id.
-func (o *organizations) create(ctx context.Context, userID int64) (int64, error) {
-	created, err := CreatePersonal(ctx, o.Repository, o.personal(userID))
+// settle makes a guest's own, unless they said yes at the same moment.
+func (o *organizations) settle(ctx context.Context, userID int64) (int64, error) {
+	return o.create(ctx, userID, func(tx repository.Repository) error {
+		undecided, err := tx.DeleteUndecided(ctx, userID)
+		if err == nil && !undecided {
+			err = ErrNoOrganization
+		}
+		return err
+	})
+}
+
+// create makes a person's own organization after first, in one transaction,
+// and answers its id.
+func (o *organizations) create(ctx context.Context, userID int64, first func(tx repository.Repository) error) (int64, error) {
+	created, err := createPersonal(ctx, o.Repository, o.personal(userID), first)
 	if errors.Is(err, repository.ErrNotFound) {
 		return 0, ErrNoAccount
 	}
@@ -154,12 +179,12 @@ func (o *organizations) create(ctx context.Context, userID int64) (int64, error)
 	return id, nil
 }
 
-func (o *organizations) Welcome(ctx context.Context, personID int64, invited bool) error {
+func (o *organizations) Welcome(ctx context.Context, personID, invitationID int64) error {
 	if _, err := o.Repository.GetPersonalID(ctx, personID); !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
-	if invited {
-		return o.Repository.CreateGuest(ctx, model.Guest{ID: personID, CreatedAt: time.Now().UTC(), Undecided: true})
+	if invitationID != 0 {
+		return o.Repository.SaveGuest(ctx, model.Guest{ID: personID, CreatedAt: time.Now().UTC(), InvitationID: invitationID})
 	}
 	if err := o.Settle(ctx, personID); err != nil {
 		return err
@@ -172,21 +197,33 @@ func (o *organizations) Welcome(ctx context.Context, personID int64, invited boo
 
 func (o *organizations) Settle(ctx context.Context, personID int64) error {
 	g, err := o.Repository.GetGuest(ctx, personID)
-	if errors.Is(err, repository.ErrNotFound) || err == nil && !g.Undecided {
+	if errors.Is(err, repository.ErrNotFound) || err == nil && g.InvitationID == 0 {
 		return nil
 	}
 	if err == nil {
-		_, err = o.create(ctx, personID)
+		_, err = o.settle(ctx, personID)
+	}
+	if errors.Is(err, ErrNoOrganization) {
+		return nil // they said yes meanwhile
 	}
 	return err
 }
 
 func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
-	return o.Repository.IsGuest(ctx, personID)
+	none, err := o.Repository.IsGuest(ctx, personID)
+	if err != nil || !none {
+		return false, err
+	}
+	// Theirs is made here if the invitation they came with is gone.
+	_, err = o.IDOf(ctx, personID)
+	if errors.Is(err, ErrNoOrganization) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {
-	if _, err := o.create(ctx, personID); err != nil {
+	if _, err := o.create(ctx, personID, func(repository.Repository) error { return nil }); err != nil {
 		return entity.Organization{}, err
 	}
 	return o.Of(ctx, personID)

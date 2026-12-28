@@ -690,17 +690,43 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 				t.Errorf("on her phone Nora is in %q", got)
 			}
 
-			// Somebody who left the page has their own by the next sign-in, once
-			// the invitation is gone.
+			// Somebody who left the page has their own once the invitation is
+			// gone, at the next request.
 			invitation, _ = s.invite(founder, founder, "max@example.com", "member")
 			b = as(s, "Max")
 			b.signIn("google", "")
 			max := id(b)
 			s.want(max, max, http.MethodGet, "/organization", "", http.StatusForbidden, "no_account")
 			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+invitation, "", http.StatusNoContent, "")
-			b.signIn("google", "")
+			s.want(max, max, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
 			if got := at(b); got != "Personal of Personal" {
 				t.Errorf("Max is in %q", got)
+			}
+
+			// A link of no use is no invitation, and while it is not known who is
+			// invited nobody signs in.
+			b = as(s, "Pam")
+			invitation, token = s.invite(founder, founder, "pam@example.com", "member")
+			b.public("/invitation/yes", tokenBody(token))
+			s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+invitation, "", http.StatusNoContent, "")
+			b.signIn("google", "?invitation=yes")
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Pam is in %q", got)
+			}
+			s.FailDB(func(op string, tx *gorm.DB) error {
+				if strings.Contains(fmt.Sprint(tx.Statement.TableExpr), "addon_authn_invitations") {
+					return errors.New("database unavailable")
+				}
+				return nil
+			})
+			b = as(s, "Quy")
+			if end := b.signIn("google", ""); end != "/login?error=signInFailed" {
+				t.Errorf("Quy's sign-in ends at %s", end)
+			}
+			s.FailDB(nil)
+			b.signIn("google", "")
+			if got := at(b); got != "Personal of Personal" {
+				t.Errorf("Quy is in %q", got)
 			}
 		})
 		// A start makes none either.

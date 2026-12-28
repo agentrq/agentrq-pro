@@ -63,15 +63,17 @@ type (
 		HasAccount(ctx context.Context, id int64) (bool, error)
 		HasAccounts(ctx context.Context) (bool, error)
 
-		// GetGuest is the guest userID, or ErrNotFound. CreateGuest stores one
-		// that is not there, SaveDecided has them decided, and DeleteGuest
-		// has them be none.
+		// GetGuest is the guest userID, or ErrNotFound. SaveGuest stores one,
+		// but for one who is decided, and SaveDecided has them decided.
+		// DeleteGuest has them be none, and DeleteUndecided does if they are
+		// undecided, which it answers.
 		GetGuest(ctx context.Context, userID int64) (model.Guest, error)
-		CreateGuest(ctx context.Context, g model.Guest) error
+		SaveGuest(ctx context.Context, g model.Guest) error
 		// IsGuest is whether userID is a guest with no Personal organization.
 		IsGuest(ctx context.Context, userID int64) (bool, error)
 		SaveDecided(ctx context.Context, userID int64) error
 		DeleteGuest(ctx context.Context, userID int64) error
+		DeleteUndecided(ctx context.Context, userID int64) (bool, error)
 
 		// CreateMember stores m, and reports whether it did: not when there is
 		// a membership in its place already.
@@ -307,12 +309,20 @@ func (r *repository) IsGuest(ctx context.Context, userID int64) (bool, error) {
 	return n > 0, err
 }
 
-func (r *repository) CreateGuest(ctx context.Context, g model.Guest) error {
-	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&g).Error
+func (r *repository) SaveGuest(ctx context.Context, g model.Guest) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"invitation_id"}),
+		Where: clause.Where{Exprs: []clause.Expression{clause.Neq{Column: clause.Column{Table: "addon_authn_guests", Name: "invitation_id"}, Value: 0}}},
+	}).Create(&g).Error
 }
 
 func (r *repository) SaveDecided(ctx context.Context, userID int64) error {
-	return r.conn(ctx).Model(&model.Guest{}).Where("id = ?", userID).UpdateColumn("undecided", false).Error
+	return r.conn(ctx).Model(&model.Guest{}).Where("id = ?", userID).UpdateColumn("invitation_id", 0).Error
+}
+
+func (r *repository) DeleteUndecided(ctx context.Context, userID int64) (bool, error) {
+	res := r.conn(ctx).Where("id = ? AND invitation_id <> 0", userID).Delete(&model.Guest{})
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *repository) DeleteGuest(ctx context.Context, userID int64) error {
