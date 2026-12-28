@@ -28,6 +28,9 @@ type memory struct {
 	accounts, table []int64
 	organizations   map[int64]model.Organization
 	members         map[int64]model.Member
+	invitations     map[int64]model.Invitation
+	// seats is how many people any organization has room for.
+	seats int64
 	// fail is the error a step answers, after skip calls of it.
 	fail  map[string]error
 	skip  map[string]int
@@ -38,7 +41,7 @@ type memory struct {
 
 func newMemory(accounts ...int64) *memory {
 	return &memory{
-		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{},
+		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{},
 		fail: map[string]error{}, skip: map[string]int{},
 	}
 }
@@ -70,10 +73,10 @@ func (m *memory) transaction(step string, steps func(repository.Repository) erro
 	if err := m.call(step); err != nil {
 		return err
 	}
-	organizations, members := maps.Clone(m.organizations), maps.Clone(m.members)
+	organizations, members, invitations := maps.Clone(m.organizations), maps.Clone(m.members), maps.Clone(m.invitations)
 	err := steps(m)
 	if err != nil {
-		m.organizations, m.members = organizations, members
+		m.organizations, m.members, m.invitations = organizations, members, invitations
 	}
 	return err
 }
@@ -102,8 +105,13 @@ func (m *memory) GetOrganization(_ context.Context, id int64) (model.Organizatio
 	return m.organizations[id], m.call("GetOrganization")
 }
 
-func (m *memory) ListMembers(context.Context, int64) ([]model.Member, error) {
-	return nil, m.call("ListMembers")
+func (m *memory) ListMembers(_ context.Context, organizationID int64) (members []model.Member, err error) {
+	for _, id := range slices.Sorted(maps.Keys(m.members)) {
+		if m.members[id].OrganizationID == organizationID {
+			members = append(members, m.members[id])
+		}
+	}
+	return members, m.call("ListMembers")
 }
 
 func (m *memory) CountMembers(_ context.Context, id int64) (int64, error) {
@@ -155,8 +163,10 @@ func (m *memory) CreateMember(_ context.Context, member model.Member) (bool, err
 	if err := m.call("CreateMember"); err != nil {
 		return false, err
 	}
-	if _, ok := m.members[member.ID]; ok {
-		return false, nil
+	for _, other := range m.members {
+		if other.ID == member.ID || other.OrganizationID == member.OrganizationID && other.UserID == member.UserID {
+			return false, nil
+		}
 	}
 	m.members[member.ID] = member
 	return true, nil
@@ -341,13 +351,14 @@ func TestMoveAccounts(t *testing.T) {
 	ctx := context.Background()
 	m := newMemory(1, 42)
 	m.personal(42)
+	m.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1042, InvitedBy: 42}
 	moves := []entity.Move{{OldID: 0, NewID: 1}, {OldID: 1, NewID: 1}, {OldID: 42, NewID: 43}}
 	if err := MoveAccounts(ctx, m, moves); err != nil {
 		t.Fatal(err)
 	}
 	m.want(t, 1, 43)
-	if m.members[43].UserID != 43 {
-		t.Errorf("%+v", m.members[43])
+	if m.members[43].UserID != 43 || m.invitations[5].InvitedBy != 43 {
+		t.Errorf("%+v, %+v", m.members[43], m.invitations[5])
 	}
 	// Onto an account that has one already: that one stays.
 	m = newMemory()
@@ -362,7 +373,7 @@ func TestMoveAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.want(t, 1, 1)
-	for _, step := range []string{"Transaction", "HoldWrites", "CountMembers", "GetPersonalID", "DeleteMembersOf", "DeleteOrganization", "SaveMemberID", "SaveMemberUser"} {
+	for _, step := range []string{"Transaction", "HoldWrites", "CountMembers", "GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "SaveMemberID", "SaveMemberUser", "SaveInviter"} {
 		m := newMemory()
 		m.personal(42)
 		m.personal(1)
@@ -381,13 +392,18 @@ func TestDeleteAccount(t *testing.T) {
 	m.personal(8)
 	m.members[900] = model.Member{ID: 900, OrganizationID: 1008, UserID: 7}
 	m.members[901] = model.Member{ID: 901, OrganizationID: 1007, UserID: 8}
+	m.invitations[5] = model.Invitation{ID: 5, OrganizationID: 1008, InvitedBy: 7}
+	m.invitations[6] = model.Invitation{ID: 6, OrganizationID: 1008, InvitedBy: 8}
 	for range 2 {
 		if err := DeleteAccount(ctx, m, 7); err != nil {
 			t.Fatal(err)
 		}
 		m.want(t, 1, 8)
+		if len(m.invitations) != 1 || m.invitations[6].InvitedBy != 8 {
+			t.Errorf("invitations %v", m.invitations)
+		}
 	}
-	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteOrganization", "DeleteMemberships"} {
+	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships", "DeleteInvitationsFrom"} {
 		m := newMemory()
 		m.personal(7)
 		m.fail[step] = errDown

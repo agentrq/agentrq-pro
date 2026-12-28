@@ -20,6 +20,7 @@ describe('the sign-in add-on', () => {
       'authn.google', 'authn.google.clientId', 'authn.google.clientSecret',
       'authn.github', 'authn.github.clientId', 'authn.github.clientSecret',
       'authn.oauth2Providers', ...Object.keys(fields).map((k) => `authn.oauth2Providers.${k}`),
+      'authn.invitePeople',
     ])
   })
 
@@ -31,7 +32,7 @@ describe('the sign-in add-on', () => {
 
   it('is called by its name on the config page, its providers in the order of the login page', () => {
     expect(addOn.adminConfig.titles).toEqual({ authn: 'Sign-in' })
-    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers'] })
+    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers', 'invitePeople'] })
   })
 
   it('edits the other providers as a list, their secret hidden', () => {

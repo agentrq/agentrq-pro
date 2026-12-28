@@ -84,6 +84,8 @@ type (
 		DeleteOrganization(ctx context.Context, id int64) error
 		// DeleteMemberships deletes every membership of an account.
 		DeleteMemberships(ctx context.Context, userID int64) error
+
+		Members
 	}
 
 	// Params are what New makes a Repository from.
@@ -92,6 +94,9 @@ type (
 		DB func(ctx context.Context) *gorm.DB
 		// Accounts selects the id of every account there is, in tx.
 		Accounts func(tx *gorm.DB) *gorm.DB
+		// Seats is how many people may be in account's organization, as tx sees
+		// it; 0 is no limit.
+		Seats func(tx *gorm.DB, account int64) (int64, error)
 	}
 
 	repository struct {
@@ -163,7 +168,9 @@ func (r *repository) transaction(ctx context.Context, steps func(Repository) err
 		db = db.Session(&gorm.Session{DisableNestedTransaction: true})
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
-		return steps(&repository{Params: Params{DB: func(context.Context) *gorm.DB { return tx }, Accounts: r.Accounts}, joins: r.joins})
+		within := r.Params
+		within.DB = func(context.Context) *gorm.DB { return tx }
+		return steps(&repository{Params: within, joins: r.joins})
 	}, options...)
 	done(err)
 	return err

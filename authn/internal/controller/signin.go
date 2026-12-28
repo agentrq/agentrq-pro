@@ -60,6 +60,8 @@ type (
 		Accounts Accounts
 		// Organizations gives a new account its Personal organization.
 		Organizations Organizations
+		// Members has a person join where their address is invited.
+		Members Members
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
 		GitHub provider.Client
@@ -69,6 +71,7 @@ type (
 	controller struct {
 		accounts  Accounts
 		orgs      Organizations
+		members   Members
 		providers map[entity.Provider]provider.Provider
 		oauth2    []provider.OAuth2
 	}
@@ -76,7 +79,7 @@ type (
 
 // New is a Controller for the providers in p.
 func New(p Params) Controller {
-	c := &controller{accounts: p.Accounts, orgs: p.Organizations, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
+	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
 	if p.Google.ID != "" {
 		c.providers[entity.Provider{Method: entity.MethodGoogle}] = provider.NewGoogle(p.Google)
 	}
@@ -133,6 +136,10 @@ func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entit
 	// refused while it cannot be made.
 	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
 		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
+	}
+	// Without this one too: it is done again as the person's accounts are read.
+	if err := c.members.Join(ctx, a.ID, who.Email); err != nil {
+		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without having joined where they are invited: reading their accounts does it")
 	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
