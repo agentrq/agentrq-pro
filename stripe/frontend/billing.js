@@ -35,7 +35,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer) })
+export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), termsVersion: b.terms?.version ?? '', agreesToRenew: true })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 
@@ -94,7 +94,7 @@ export function firstPayment(offer, period, seats, days, tax) {
   if (!days) return `You pay ${amount} today, and again every ${period}. You can cancel at any time before the next payment.`
   const at = new Date()
   at.setDate(at.getDate() + days)
-  return `${plural(days, 'day')} free. If you start today, you pay ${amount} on ${day(at)}, and again every ${period}. To pay nothing, ${CANCEL}.`
+  return `${plural(days, 'day')} free. If you start today, you pay ${amount} on ${day(at)}, and again every ${period}. Cancel before then under Manage subscription and you pay nothing.`
 }
 
 /**

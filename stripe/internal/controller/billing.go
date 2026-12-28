@@ -84,7 +84,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
+	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -181,6 +181,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
+	if !o.AgreesToRenew || o.TermsVersion != c.Terms.Version {
+		return "", entity.ErrNotAgreed
+	}
 	s, err := c.canSubscribe(ctx, who.OrganizationID, checkout{})
 	// A customer that Stripe never heard of, as after a sandbox was emptied,
 	// has bought nothing: a new one is made.
@@ -259,6 +262,10 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	// An account deleted since has its row until endGone was there. One that is
 	// deleted from here on has this page ended by it.
 	if err := c.admin(ctx, &who); err != nil {
+		return "", err
+	}
+	agreed := entity.Consent{CheckoutID: page.ID, Buyer: who, Order: o, Terms: c.Terms, PlanName: p.Name, AddsTax: c.Managed}
+	if err := c.Repository.CreateConsent(ctx, mapper.ConsentToModel(agreed, c.Now())); err != nil {
 		return "", err
 	}
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).

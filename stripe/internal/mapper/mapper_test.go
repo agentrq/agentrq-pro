@@ -72,6 +72,21 @@ func TestRecordAndTrial(t *testing.T) {
 	}
 }
 
+func TestConsent(t *testing.T) {
+	at := time.Unix(9, 0)
+	c := entity.Consent{
+		CheckoutID: "cs_1", Buyer: entity.Buyer{UserID: 7, AccountID: 8, OrganizationID: 1, Email: "ada@example.com"}, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, PlanName: "Pro", AddsTax: true,
+		Order: entity.Order{PlanID: 2, Period: entity.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, TermsVersion: "v2", AgreesToRenew: true},
+	}
+	want := model.Consent{
+		CheckoutID: "cs_1", CreatedAt: at, OrganizationID: 1, UserID: 7, TermsURL: "https://a.example/terms", TermsVersion: "v2", AgreedToRenew: true,
+		PlanID: 2, PlanName: "Pro", Period: model.PeriodYear, Seats: 3, SeatAmount: 20000, AgentAmount: 1000, TrialDays: 7, AddsTax: true,
+	}
+	if got := ConsentToModel(c, at); got != want {
+		t.Errorf("a consent: %+v", got)
+	}
+}
+
 func TestBought(t *testing.T) {
 	ended := time.Unix(5, 0)
 	for from, want := range map[service.Status]entity.Status{

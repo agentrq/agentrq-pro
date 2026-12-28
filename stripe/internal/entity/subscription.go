@@ -225,6 +225,8 @@ const (
 	ErrSame err = "This is what you have."
 	// ErrAmount is an order or a change that costs something else than what was shown.
 	ErrAmount err = "The plan or its price changed meanwhile. Nothing was charged; look at it again."
+	// ErrNotAgreed is an order without the consent that it needs.
+	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.
 	ErrElsewhere err = "It is not certain whether a payment that was begun earlier went through. Ask the admin of this server to look at it in Stripe, so that you do not pay twice."
 	// ErrNoCustomer is an organization that never bought anything.

@@ -91,6 +91,13 @@ func (b *broken) DeleteAsRead(ctx context.Context, s model.Subscription) (bool, 
 	return b.Repository.DeleteAsRead(ctx, s)
 }
 
+func (b *broken) CreateConsent(ctx context.Context, c model.Consent) error {
+	if err := b.fail("CreateConsent"); err != nil {
+		return err
+	}
+	return b.Repository.CreateConsent(ctx, c)
+}
+
 func (b *broken) CreateRecord(ctx context.Context, rec model.Record) error {
 	if err := b.fail("CreateRecord"); err != nil {
 		return err
@@ -391,7 +398,7 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)
@@ -399,7 +406,7 @@ func start(t *testing.T) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
-		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true,
+		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true, Terms: accepted,
 		Every: time.Hour, Grace: 5 * time.Second,
 		Allowed: func(_ context.Context, plan int16) (map[string]int64, error) {
 			values := map[string]int64{"data": int64(plan) * 100, "machines": -1}

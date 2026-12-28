@@ -69,7 +69,13 @@ describe('the Billing tab', () => {
   const all = (name) => [...document.querySelectorAll(`[data-test="${name}"]`)]
   const one = (name) => all(name)[0]
   const text = (name) => all(name).map((e) => e.textContent.trim())
-  const click = async (name, i = 0) => { all(name)[i].click(); await settled() }
+  // They agree to what has to be agreed to before they pay.
+  const agree = async () => { for (const box of document.querySelectorAll('input[type="checkbox"]:not(:checked)')) { box.click(); await nextTick() } }
+  const click = async (name, i = 0) => {
+    if (name === 'billing-take') await agree()
+    all(name)[i].click()
+    await settled()
+  }
   const calls = (key) => asked.filter(([k]) => k === key)
   const type = async (value) => { const f = document.getElementById('billing-extra'); f.value = value; f.dispatchEvent(new Event('input')); await nextTick() }
   const save = async () => { document.getElementById('billing-extra').form.dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
@@ -88,8 +94,41 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7 }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, termsVersion: '', agreesToRenew: true }]])
     expect(went).toBe('https://stripe.example/pay')
+  })
+
+  it('lets nobody pay who has not agreed, to each plan and period and to these terms', async () => {
+    const terms = { url: 'https://a.example/terms', version: 'January 2027' }
+    await open({ ...none, terms })
+    const boxes = () => [one('billing-agree-terms'), one('billing-agree-renewal')]
+    const stands = () => [...boxes().map((b) => b.checked), one('billing-take').disabled]
+    const tick = async (box) => { box.click(); await nextTick() }
+    expect(stands()).toEqual([false, false, true])
+    expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded.', 'I agree that this renews by itself every month, and that I pay for it each time, until I cancel.'])
+    expect(boxes()[0].closest('label').querySelector('a')).toMatchObject({ href: terms.url, target: '_blank', rel: 'noopener' })
+    for (const [i, blocked] of [[0, true], [1, false], [0, true], [0, false]]) {
+      await tick(boxes()[i])
+      expect(one('billing-take').disabled).toBe(blocked)
+    }
+    await yearly()
+    expect(stands()).toEqual([false, false, true])
+    // The terms are others now: the page shows them, and they are not accepted.
+    server['POST /checkout'] = says(409, 'Agree to the terms first.')
+    server['GET '] = { ...none, terms: { ...terms, version: 'June 2027' } }
+    await agree()
+    one('billing-take').click()
+    await settled()
+    expect(calls('POST /checkout')[0][1]).toMatchObject({ termsVersion: 'January 2027', agreesToRenew: true })
+    expect(text('billing-error')).toEqual(['Agree to the terms first.'])
+    expect(stands()).toEqual([false, true, true])
+  })
+
+  it('asks for the renewal alone where there are no terms', async () => {
+    await open()
+    expect([one('billing-agree-terms'), one('billing-take').disabled]).toEqual([undefined, true])
+    await click('billing-agree-renewal')
+    expect(one('billing-take').disabled).toBe(false)
   })
 
   it('says when the data of a cancelled one is deleted', async () => {
@@ -120,7 +159,7 @@ describe('the Billing tab', () => {
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0 })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, termsVersion: '', agreesToRenew: true })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
   })
 
@@ -131,7 +170,7 @@ describe('the Billing tab', () => {
     await seats('5')
     expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
     expect(text('billing-offer')[0]).toContain('50 with 5 seats')
-    expect(text('billing-pays')[0]).toMatch(/^7 days free\. If you start today, you pay \$100\.00 on .* To pay nothing, cancel before then under Manage subscription\.$/)
+    expect(text('billing-pays')[0]).toMatch(/^7 days free\. If you start today, you pay \$100\.00 on .* Cancel before then under Manage subscription and you pay nothing\.$/)
     // While they type another nothing is wrong yet, and nothing moves.
     await seats('')
     expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])
@@ -167,6 +206,7 @@ describe('the Billing tab', () => {
   })
   it('asks once for two clicks', async () => {
     await open()
+    await agree()
     one('billing-take').click()
     one('billing-take').click()
     await settled()
@@ -181,7 +221,7 @@ describe('the Billing tab', () => {
 
   it('says what a year saves at each plan where it is not the same', async () => {
     await open({ ...none, offers: [pro, { ...studio, seatYear: 72000 }] })
-    expect([...document.querySelectorAll('label')].map((l) => l.textContent.trim())).toEqual(['Monthly', 'Yearly', 'Seats'])
+    expect([...document.querySelectorAll('label:not(:has([type="checkbox"]))')].map((l) => l.textContent.trim())).toEqual(['Monthly', 'Yearly', 'Seats'])
   })
 
   it('says that a change in a trial costs nothing yet', async () => {
@@ -650,6 +690,7 @@ describe('the Billing tab', () => {
 
     it('takes nobody away who went elsewhere meanwhile', async () => {
       await open()
+      await agree()
       one('billing-take').click()
       app.unmount()
       await settled()

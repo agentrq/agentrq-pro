@@ -16,6 +16,16 @@ type Order struct {
 	SeatAmount  int64  `json:"seatAmount"`
 	AgentAmount int64  `json:"agentAmount"`
 	TrialDays   int    `json:"trialDays"`
+	// TermsVersion is of the terms they accepted, and AgreesToRenew whether
+	// they agreed that it renews by itself.
+	TermsVersion  string `json:"termsVersion"`
+	AgreesToRenew bool   `json:"agreesToRenew"`
+}
+
+// Terms are those to accept before anything is bought.
+type Terms struct {
+	URL     string `json:"url"`
+	Version string `json:"version"`
 }
 
 // Page is the address of a page of Stripe's.
@@ -54,9 +64,11 @@ type Billing struct {
 	SeatAmount   int64 `json:"seatAmount"`
 	AgentAmount  int64 `json:"agentAmount"`
 	// AddsTax is whether tax may come on top of what is bought now.
-	AddsTax bool    `json:"addsTax"`
-	Next    *Next   `json:"next,omitempty"`
-	Offers  []Offer `json:"offers"`
+	AddsTax bool `json:"addsTax"`
+	// Terms is missing where there are none to accept.
+	Terms  *Terms  `json:"terms,omitempty"`
+	Next   *Next   `json:"next,omitempty"`
+	Offers []Offer `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }

@@ -5,6 +5,8 @@
 package entity
 
 import (
+	"errors"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -58,6 +60,37 @@ type Order struct {
 	// at that price from then on.
 	AgentAmount int64
 	TrialDays   int
+	// TermsVersion is of the terms they accepted, "" for none that were shown,
+	// and AgreesToRenew whether they agreed that it renews by itself.
+	TermsVersion  string
+	AgreesToRenew bool
+}
+
+// Terms are what whoever subscribes has to accept: where they are, and which
+// version. Both are empty for none.
+type Terms struct{ URL, Version string }
+
+// Check is why these are no terms that can be shown and proved.
+func (t Terms) Check() error {
+	if t == (Terms{}) {
+		return nil
+	}
+	if u, err := url.Parse(t.URL); err != nil || u.Scheme != "https" || u.Host == "" || t.Version == "" || len(t.Version) > 64 || len(t.URL) > 255 {
+		return errors.New("stripe: termsUrl has to be an https address and termsVersion name which terms are there, in at most 64 characters; leave both empty for none")
+	}
+	return nil
+}
+
+// Consent is the proof of what somebody agreed to before they were sent to the
+// page CheckoutID of Stripe's to pay.
+type Consent struct {
+	CheckoutID string
+	Buyer
+	Order
+	Terms    Terms
+	PlanName string
+	// AddsTax is whether they were told that tax comes on top.
+	AddsTax bool
 }
 
 // Billing is what an organization has and can buy.
@@ -78,6 +111,8 @@ type Billing struct {
 	// AddsTax is whether tax may come on top of what is bought now: Stripe is
 	// the seller.
 	AddsTax bool
+	// Terms are those to accept before anything is bought.
+	Terms Terms
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period

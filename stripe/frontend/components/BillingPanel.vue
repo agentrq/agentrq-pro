@@ -76,7 +76,7 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
       </PlanOffers>
