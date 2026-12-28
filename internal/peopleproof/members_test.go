@@ -7,6 +7,7 @@
 package peopleproof
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -21,6 +22,8 @@ var (
 	anyTag = regexp.MustCompile(founderTag + `\d*`)
 	// A project's key, alone or before its issue's number, is each set's own.
 	issueKey = regexp.MustCompile(`\b[A-Z]{3}-\d+\b|"key":"[A-Z]{3}"`)
+	// And so is what names a commit of theirs.
+	digest = regexp.MustCompile(`\b[0-9a-f]{40,64}\b`)
 )
 
 // told is an answer to a member or to the founder, without what says which of
@@ -36,7 +39,7 @@ func told(a answer, who ...*person) string {
 		name, _, _ := strings.Cut(p.email, "@")
 		text = strings.ReplaceAll(strings.ReplaceAll(text, name, "‹who›"), "‹tag›", "‹who›")
 	}
-	return issueKey.ReplaceAllString(text, "‹key›")
+	return digest.ReplaceAllString(issueKey.ReplaceAllString(text, "‹key›"), "‹digest›")
 }
 
 // member is somebody who joined founder's organization, in a browser turned to
@@ -50,12 +53,12 @@ func (s *site) member(founder *person) (working, own *person) {
 
 // A member, on the organization's account, is answered what its founder is.
 func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
 	member, _ := s.member(founder)
 	shared := s.make(founder, founderTag)
 	asked := 0
-	for _, key := range inOrder(s.listed()) {
+	for _, key := range part(t, inOrder(s.listed())) {
 		r, ok := routes[key]
 		if !ok || r.of != ofAccount || strings.HasSuffix(key, "/routes") {
 			continue
@@ -80,7 +83,7 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 			asked++
 			if r.member != "" && r.apart == "" {
 				if got.status != http.StatusForbidden {
-					t.Errorf("OPEN %s: a member is to be refused (%s), and is answered %s", key, r.member, clip(told(got)))
+					t.Errorf("%s: 403 expected (%s), answered %s", key, r.member, clip(told(got)))
 				}
 				continue
 			}
@@ -89,12 +92,12 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 				// The two differ by this alone, and do differ.
 				apart := regexp.MustCompile(r.apart)
 				if a == b {
-					t.Errorf("SAME %s: a member is to be answered apart (%s)", key, r.member)
+					t.Errorf("%s: the two answers are to differ (%s), and do not", key, r.member)
 				}
 				a, b = apart.ReplaceAllString(a, ""), apart.ReplaceAllString(b, "")
 			}
 			if a != b {
-				t.Errorf("UNEQUAL %s:\n  member:  %s\n  founder: %s", key, clip(a), clip(b))
+				t.Errorf("%s:\n  one:   %s\n  other: %s", key, clip(a), clip(b))
 			}
 		}
 	}
@@ -102,12 +105,19 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 }
 
 // open is a stream of p's, and is closed when the server ends it.
-func (s *site) open(p *person, path string) <-chan struct{} {
+func (s *site) open(p *person, path string, header ...map[string]string) <-chan struct{} {
 	s.t.Helper()
 	rq, err := http.NewRequest(http.MethodGet, s.url+path, nil)
 	must(s.t, err)
 	rq.Host = "localhost:3000"
-	rq.Header.Set("Cookie", p.cookie)
+	if p != nil {
+		rq.Header.Set("Cookie", p.cookie)
+	}
+	for _, h := range header {
+		for k, v := range h {
+			rq.Header.Set(k, v)
+		}
+	}
 	res, err := direct.Do(rq)
 	must(s.t, err)
 	ended := make(chan struct{})
@@ -130,7 +140,7 @@ func (s *site) open(p *person, path string) <-chan struct{} {
 // Once removed, the session that was on the organization's account is refused
 // everything there, and its streams end.
 func TestARemovedMemberIsRefused(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
 	member, _ := s.member(founder)
 	theirs := s.make(founder, founderTag)
@@ -161,33 +171,33 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 			rq, err := r.request(key, drawn(kinds, all), theirs)
 			must(t, err)
 			if got := s.send(member, rq); got.status != http.StatusForbidden || got.header.Get("X-AgentRQ-Refusal") == "" {
-				t.Errorf("KEPT %s: the removed member is answered %d %s", key, got.status, clip(got.body))
+				t.Errorf("%s: a refusal expected, answered %d %s", key, got.status, clip(got.body))
 			}
 		}
 	}
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
 		if before[row] != n {
-			t.Errorf("CHANGED by the removed member, now there: %s", clip(row))
+			t.Errorf("a row is now there: %s", clip(row))
 		}
 	}
 	for row := range before {
 		if after[row] == 0 {
-			t.Errorf("CHANGED by the removed member, now gone: %s", clip(row))
+			t.Errorf("a row is now gone: %s", clip(row))
 		}
 	}
 	for path, ended := range streams {
 		select {
 		case <-ended:
 		case <-time.After(45 * time.Second):
-			t.Errorf("KEPT %s: the stream is still open", path)
+			t.Errorf("%s: the stream has not ended", path)
 		}
 	}
 }
 
 // In their own browser again, a removed member is an outsider like any other.
 func TestARemovedMemberIsAnOutsider(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	founder, removed := s.signIn(founderTag+"@example.com"), s.signIn(memberTag+"@example.net")
 	s.walkOutside(founder, removed, memberTag, func() {
 		s.enter(founder, removed)
@@ -199,4 +209,52 @@ func TestARemovedMemberIsAnOutsider(t *testing.T) {
 			t.Fatalf("the member is not removed: %d %s", got.status, got.body)
 		}
 	})
+}
+
+// A member's token for a workspace of the organization ends with the
+// membership: it is refused from then on, and its open stream is ended.
+func TestARemovedMembersTokenIsRefused(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	member, _ := s.member(founder)
+	theirs := s.make(founder, founderTag)
+	token := func(p *person) string {
+		got := s.send(p, request{method: http.MethodGet, path: "/api/v1/workspaces/" + theirs["workspace"] + "/token"})
+		var out struct{ Token string }
+		if err := json.Unmarshal([]byte(got.body), &out); err != nil || out.Token == "" {
+			t.Fatalf("%s gets no token: %d %s", p.email, got.status, got.body)
+		}
+		return out.Token
+	}
+	agent := func(token string) request {
+		return request{method: http.MethodPost, path: "/mcp/workspace",
+			body:   `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walk","version":"1"}}}`,
+			header: map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"}}
+	}
+	own, lent := token(founder), token(member)
+	first := s.send(nil, agent(lent))
+	if first.status != http.StatusOK {
+		t.Fatalf("the member's token before the removal: %d %s", first.status, first.body)
+	}
+	stream := s.open(nil, "/mcp/workspace", map[string]string{"Authorization": "Bearer " + lent, "Accept": "text/event-stream",
+		"Mcp-Session-Id": first.header.Get("Mcp-Session-Id")})
+	select {
+	case <-stream:
+		t.Fatal("the stream ended before the removal")
+	case <-time.After(time.Second):
+	}
+	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
+		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
+	}
+	if got := s.send(nil, agent(lent)); got.status != http.StatusUnauthorized {
+		t.Errorf("the removed member's token: %d %s", got.status, clip(got.body))
+	}
+	if got := s.send(nil, agent(own)); got.status != http.StatusOK {
+		t.Errorf("the founder's token: %d %s", got.status, clip(got.body))
+	}
+	select {
+	case <-stream:
+	case <-time.After(75 * time.Second):
+		t.Error("the removed member's stream has not ended")
+	}
 }

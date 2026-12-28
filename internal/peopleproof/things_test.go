@@ -7,6 +7,8 @@
 package peopleproof
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -16,6 +18,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -202,7 +205,7 @@ func (s *site) make(p *person, tag string) things {
 	of["hook"], of["registration"], of["delivery"] = b62(hook), b62(registration), b62(delivery)
 	sum := sha256.Sum256([]byte(n))
 	m.row("hooks", map[string]any{"id": hook, "user_id": p.id, "name": n + "-hook", "version": "1", "sha256": hex.EncodeToString(sum[:]), "blob_key": n, "manifest": "{}", "size_bytes": 1, "abi_version": 1, "enabled": true, "created_at": now, "updated_at": now})
-	m.row("hook_registrations", map[string]any{"id": registration, "user_id": p.id, "hook_id": hook, "name": n + "-reg", "token_hash": n, "inputs": "{}", "routes": "{}", "enabled": true, "created_at": now, "updated_at": now})
+	m.row("hook_registrations", map[string]any{"id": registration, "user_id": p.id, "hook_id": hook, "name": n + "-reg", "token_hash": n, "inputs": sealed(s.t, "{}"), "routes": "{}", "enabled": true, "created_at": now, "updated_at": now})
 	m.row("hook_deliveries", map[string]any{"id": delivery, "user_id": p.id, "registration_id": registration, "received_at": now, "status": 4, "attempts": 1, "next_attempt_at": now, "body_sha256": hex.EncodeToString(sum[:]), "event_names": n, "error": "", "duration_ms": 0})
 
 	of["skill"] = n + "-skill"
@@ -337,6 +340,11 @@ func missing(of things) things {
 // invite has by ask the address into their organization.
 func (m *maker) invite(by *person, email string) string {
 	m.s.t.Helper()
+	// Nobody is invited into an organization without a name.
+	name, _, _ := strings.Cut(by.email, "@")
+	if got := m.s.send(by, request{method: http.MethodPut, path: "/api/v1/organization", body: `{"name":"` + name + ` organization"}`}); got.status >= 300 {
+		m.s.t.Errorf("%s does not name their organization: %d %s", by.email, got.status, got.body)
+	}
 	got := m.s.send(by, request{method: http.MethodPost, path: "/api/v1/organization/invitations", body: `{"email":"` + email + `","role":"member"}`})
 	var sent struct{ Invitation struct{ ID string } }
 	if err := json.Unmarshal([]byte(got.body), &sent); err != nil || sent.Invitation.ID == "" {
@@ -374,4 +382,16 @@ func (s *site) workingOn(p *person, account int64) *person {
 		all = append(all, name+"="+value)
 	}
 	return &person{email: p.email, id: p.id, cookie: strings.Join(all, "; "), page: b62(account)}
+}
+
+// sealed is text as the server keeps what is secret, under the key of a test's
+// server: the nonce and the sealed bytes of AES-256-GCM, in hex.
+func sealed(t *testing.T, text string) string {
+	t.Helper()
+	block, err := aes.NewCipher([]byte("servertest-secrets-key-32-bytes!"))
+	must(t, err)
+	gcm, err := cipher.NewGCM(block)
+	must(t, err)
+	nonce := make([]byte, gcm.NonceSize())
+	return hex.EncodeToString(nonce) + ":" + hex.EncodeToString(gcm.Seal(nil, nonce, []byte(text), nil))
 }

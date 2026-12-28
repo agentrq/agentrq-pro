@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -286,9 +287,30 @@ func inOrder(keys []string) []string {
 	return out
 }
 
+// part is the routes this run walks: a walk too long for one job is split, as
+// PEOPLEPROOF_PART says, "2/4" for the second of four.
+func part(t *testing.T, keys []string) []string {
+	t.Helper()
+	which := os.Getenv("PEOPLEPROOF_PART")
+	if which == "" {
+		return keys
+	}
+	var i, n int
+	if _, err := fmt.Sscanf(which, "%d/%d", &i, &n); err != nil || i < 1 || i > n {
+		t.Fatalf("PEOPLEPROOF_PART is %q, not as 2/4", which)
+	}
+	var out []string
+	for at, key := range keys {
+		if at%n == i-1 {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 // A new route without a case fails.
 func TestEveryRouteHasACase(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	listed := s.listed()
 	for _, key := range listed {
 		r, ok := routes[key]
@@ -309,7 +331,7 @@ func TestEveryRouteHasACase(t *testing.T) {
 
 // The operator's routes are closed to everyone of an organization.
 func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	people := map[string]*person{"the founder": s.signIn(founderTag + "@example.com"), "the outsider": s.signIn(outsiderTag + "@example.org")}
 	for _, key := range s.listed() {
 		r, ok := routes[key]
@@ -329,7 +351,7 @@ func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
 // The outsider asks for each thing of the founder's, in every place a request
 // names one, and is answered byte for byte as about one that does not exist.
 func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
 	s.walkOutside(founder, outsider, outsiderTag, func() {})
 }
@@ -357,7 +379,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 
 	for key, was := range s.lists(outsider) {
 		if now := alone[key]; now != was {
-			t.Errorf("COUNTED %s is another once the founder has their things:\n  before: %s\n  after:  %s", key, clip(now), clip(was))
+			t.Errorf("%s: two answers that are to be alike:\n  one:   %s\n  other: %s", key, clip(now), clip(was))
 		}
 	}
 
@@ -376,15 +398,14 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 				got := s.send(outsider, rq)
 				asked++
 				if h := held(shape(got, nil), nil, hidden); h != nil {
-					t.Errorf("LEAK %s: the outsider is told %v: %s", key, h, clip(got.body))
+					t.Errorf("%s: the answer holds %v: %s", key, h, clip(got.body))
 				}
 				if got.status >= http.StatusInternalServerError {
 					t.Logf("%s: %d %s", key, got.status, clip(got.body))
 				}
 				continue
 			}
-			// A body the handler will not take must not tell either: a refusal that
-			// comes before the body is read, or after, is the same one.
+			// The same with a body no route takes.
 			if method, _, _ := strings.Cut(key, " "); method != http.MethodGet && strings.Fields(r.ids) != nil {
 				path := route{ids: r.ids, query: r.query}
 				if n := len(path.kinds()); n > 0 {
@@ -402,10 +423,10 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 						got, want := s.send(outsider, rq), s.send(outsider, nothing)
 						asked++
 						if a, b := shape(got, there), shape(want, gone); a != b {
-							t.Errorf("BROKEN %s with body %q:\n  theirs:  %s\n  missing: %s", key, broken, clip(a), clip(b))
+							t.Errorf("%s with body %q:\n  one:   %s\n  other: %s", key, broken, clip(a), clip(b))
 						}
 						if h := held(shape(got, nil), there, hidden); h != nil {
-							t.Errorf("LEAK %s with body %q: the outsider is told %v: %s", key, broken, h, clip(got.body))
+							t.Errorf("%s with body %q: the answer holds %v: %s", key, broken, h, clip(got.body))
 						}
 					}
 				}
@@ -427,10 +448,10 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 				want := s.send(outsider, nothing)
 				asked++
 				if a, b := shape(got, there), shape(want, gone); a != b {
-					t.Errorf("DIFFERS %s, the founder's in places %b of %v:\n  theirs:  %s\n  missing: %s", key, mask, kinds, clip(a), clip(b))
+					t.Errorf("%s, places %b of %v:\n  one:   %s\n  other: %s", key, mask, kinds, clip(a), clip(b))
 				}
 				if h := held(shape(got, nil), there, hidden); h != nil {
-					t.Errorf("LEAK %s places %b of %v: the outsider is told %v: %s", key, mask, kinds, h, clip(got.body))
+					t.Errorf("%s, places %b of %v: the answer holds %v: %s", key, mask, kinds, h, clip(got.body))
 				}
 			}
 		}
@@ -438,25 +459,25 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
 		if before[row] != n && !theirOwn(row, outsider.id, organization[0]) {
-			t.Errorf("CHANGED by the outsider, now there: %s", clip(row))
+			t.Errorf("a row is now there: %s", clip(row))
 		}
 	}
 	for row, n := range before {
 		if after[row] == 0 && n > 0 {
-			t.Errorf("CHANGED by the outsider, now gone: %s", clip(row))
+			t.Errorf("a row is now gone: %s", clip(row))
 		}
 	}
-	t.Logf("%d requests of the outsider over %d routes; %d rows of the founder's", asked, len(listed), len(before))
+	t.Logf("%d requests over %d routes; %d rows", asked, len(listed), len(before))
 }
 
 // The founder's same requests find their things, which shows that each place
 // of each case is one the server looks at.
 func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
-	s := serve(t, false)
+	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
 	shared := s.make(founder, founderTag)
 	hidden := secrets(shared, founderTag)
-	for _, key := range inOrder(s.listed()) {
+	for _, key := range part(t, inOrder(s.listed())) {
 		r, ok := routes[key]
 		if !ok || r.of == ofOperator || strings.HasSuffix(key, "/routes") {
 			continue
@@ -506,7 +527,7 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 					continue
 				}
 				if shape(got, ids) == shape(fakes[i], sent[i]) {
-					t.Errorf("BLIND %s: the founder's %s (place %d) answers as a missing one: %s", key, kind, i, clip(shape(got, ids)))
+					t.Errorf("%s: the case shows nothing about its %s (place %d): %s", key, kind, i, clip(shape(got, ids)))
 				}
 			}
 		}

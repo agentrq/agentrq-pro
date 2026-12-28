@@ -134,7 +134,9 @@ oauth2Providers:
   - {id: idp, name: Example ID, clientId: idp-id, clientSecret: idp-secret, authUrl: "https://idp.example/authorize", tokenUrl: "https://idp.example/token", userInfoUrl: "https://idp.example/userinfo", scopes: [openid, email, profile]}
 `
 
-func serve(t *testing.T, postgres bool) *site {
+// serve starts the server, on SQLite, or with PEOPLEPROOF_POSTGRES set on a
+// database of its own on the Postgres of AGENTRQ_TEST_POSTGRES_DSN.
+func serve(t *testing.T) *site {
 	t.Helper()
 	s := &site{t: t, idp: &provider{}, mates: map[int64]*person{}}
 	nothing := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -148,7 +150,7 @@ func serve(t *testing.T, postgres bool) *site {
 			"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true"},
 		Hosts: map[string]http.Handler{"idp.example": s.idp, "api.stripe.com": nothing, "hooks.example": nothing,
 			"cdn.agentclientprotocol.com": nothing},
-		Postgres: postgres,
+		Postgres: os.Getenv("PEOPLEPROOF_POSTGRES") != "",
 	})
 	listening := httptest.NewServer(s.Server)
 	t.Cleanup(listening.Close)
