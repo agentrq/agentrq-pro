@@ -758,7 +758,8 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 // workspace, and fills in what it did.
 func (c *controller) storeWork(work *projectentity.IssueWork) func(tx *gorm.DB, t addon.Task) error {
 	return func(tx *gorm.DB, t addon.Task) error {
-		if t.Status != "notstarted" {
+		// Paused: made by an agent of somebody who has left since.
+		if t.Status != "notstarted" && t.Status != "paused" {
 			return projectentity.ErrIssueTaskStatus
 		}
 		done, err := c.repo.StoreIssueTask(tx.Statement.Context, tx, t, projectrepo.IssueWork{
