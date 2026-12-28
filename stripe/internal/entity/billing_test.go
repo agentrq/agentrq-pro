@@ -74,6 +74,18 @@ func TestTerms(t *testing.T) {
 	if ToldWith(Terms{}) != "" || ToldWith(Terms{Version: "v2"}) != Refunds {
 		t.Error("refunds are spoken of without terms, or not with them")
 	}
+	if got := Renewal(0) + Renewal(PeriodYear); got != "I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel." {
+		t.Errorf("by the year: %q", got)
+	}
+	for at, want := range map[string]string{
+		"": "", "https://a.example/terms": "https://a.example/terms", "https://agentrq.com.example/tos": "https://agentrq.com.example/tos",
+		"https://agentrq.com/tos": "https://agentrq.com/tos#consumer-withdrawal-rights", "https://agentrq.com/tos#top": "https://agentrq.com/tos#consumer-withdrawal-rights",
+		"https://a.example/%zz": "https://a.example/%zz",
+	} {
+		if got := (Terms{URL: at}).Rights(); got != want {
+			t.Errorf("rights of %q: %q, want %q", at, got, want)
+		}
+	}
 	good := Terms{URL: "https://a.example/terms", Version: "v2"}
 	for _, terms := range []Terms{{}, good} {
 		if err := terms.Check(); err != nil {

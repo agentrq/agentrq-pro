@@ -107,6 +107,14 @@
   it does not count, and they have a year longer. The payment it is about
   (`renewed_at`) stays known while others follow, so one that could not go still
   goes, late.
+- **An amount in an email is in US dollars, and may not be what is charged.**
+  Stripe turns it into the buyer's currency at each payment's own rate, which
+  nobody knows before; `Currency` says for whom (`inTheirs`).
+- **The email that a subscription has begun says what is in the consent**
+  (`begun`, `GetConsent`), not what holds by now: it is the buyer's own proof,
+  and it can go late. Without a consent, as for one made in Stripe, none goes;
+  that is known only after a day, as Stripe can name a subscription before the
+  page it was bought on.
 - **The buyer's country is asked at Stripe, never stored.** Each address counts,
   not the newest one alone: at a renewal the last invoice is a year old, and one
   email too many costs less than one that never came. Whoever lives
@@ -119,9 +127,14 @@
   never tell.
 - **Two emails about one payment never go on one day** (`toldBefore`): they say
   the same, and the law wants two that are apart.
-- **The words on refunds are the server's** (`entity.Refunds`): the page shows
-  what it was sent and sends it back, and a page with older words sells nothing.
-  So the proof holds what stood there.
+- **The words on refunds and of the second box are the server's**
+  (`entity.Refunds`, `entity.Renewal`): the page shows what it was sent and sends
+  it back, and a page with older words sells nothing. So the proof holds what
+  stood there. "Starts at once" has to stay in them: without it, nothing can be
+  kept for the days used when a buyer in the United Kingdom takes money back.
+- **What stands above the button is the law's list** (`orderFacts`; the same Act,
+  Schedule 23, Part 1), all together and right above it. It is for everybody: no
+  country is known before Stripe's page.
 - **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
   box is for the terms alone, and it does not keep which version they were. It
   is stored before the page's address is given out, for pages nobody pays too,

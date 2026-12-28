@@ -67,6 +67,14 @@ func TestNotices(t *testing.T) {
 		if got := due(model.NoticeCoolingOff, now, 9); !slices.Equal(got, []int64{8}) {
 			t.Errorf("can be taken back: %v", got)
 		}
+		// What somebody agreed to is told of once it began, as long as it runs.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id IN (1, 8, 11, 12)", past).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id = 9", soon).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id = 10", longAgo).Error,
+			db.Create(&model.Notice{OrganizationID: 11, Kind: model.NoticeBegun, About: past, SentAt: &now}).Error)
+		if got := due(model.NoticeBegun, now, 9); !slices.Equal(got, []int64{1, 8}) {
+			t.Errorf("began: %v", got)
+		}
 		// Reminded are those whom no email told of an earlier payment lately.
 		since := func(id int64, kind model.NoticeKind, about time.Time, sent *time.Time) {
 			must(t, db.Create(&model.Notice{OrganizationID: id, Kind: kind, About: about, SentAt: sent}).Error)
