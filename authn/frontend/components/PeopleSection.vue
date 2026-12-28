@@ -19,25 +19,24 @@
         <p class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }}</p>
         <router-link :to="organization.plansUrl" data-test="organization-add-places" :class="SECONDARY_BUTTON">Add places</router-link>
       </div>
-      <!-- On a phone the fields are in one column, and the button under all of them. -->
-      <form v-else data-test="invite-form" class="flex flex-col gap-2" @submit.prevent="invite">
-        <label :class="LABEL" for="invite-email">Invite by email</label>
-        <div class="contents sm:flex sm:gap-2">
-          <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
-                 :aria-describedby="refused && !misnamed ? 'invite-error' : undefined" :class="['min-w-0 flex-1', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
-          <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
-            <option value="member">Member</option>
-            <option value="admin">Admin</option>
-          </select>
-          <button type="submit" :disabled="busy" :class="[PRIMARY_BUTTON, 'order-last sm:order-none']">Invite</button>
-        </div>
-        <template v-if="naming">
-          <label :class="[LABEL, 'pt-1']" for="invite-name">Name your organization</label>
+      <!-- One column on a phone. From sm the address, the role and the button are
+           a row, and what else there is comes under it. -->
+      <form v-else data-test="invite-form" class="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto]" @submit.prevent="invite">
+        <label :class="[LABEL, 'sm:col-span-3']" for="invite-email">Invite by email</label>
+        <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
+               :aria-describedby="refused && !misnamed ? 'invite-error' : undefined" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
+        <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
+          <option value="member">Member</option>
+          <option value="admin">Admin</option>
+        </select>
+        <div v-if="naming" class="flex flex-col gap-2 pt-1 sm:col-span-3 sm:order-last">
+          <label :class="LABEL" for="invite-name">Name your organization</label>
           <input id="invite-name" v-model="newName" data-test="invite-name" type="text" required maxlength="60" autocomplete="off" @input="refused = ''"
                  :aria-describedby="misnamed && refused ? 'invite-name-help invite-error' : 'invite-name-help'" :class="fieldClass(misnamed && !!refused, { size: 'compact' })" />
           <p id="invite-name-help" :class="HELP">Who you invite sees this name.</p>
-        </template>
-        <p v-if="refused" id="invite-error" data-test="invite-error" role="alert" :class="[ERROR, 'order-last sm:order-none']">{{ refused }}</p>
+        </div>
+        <button type="submit" :disabled="busy" :class="PRIMARY_BUTTON">Invite</button>
+        <p v-if="refused" id="invite-error" data-test="invite-error" role="alert" :class="[ERROR, 'sm:col-span-3 sm:order-last']">{{ refused }}</p>
       </form>
     </template>
     <p v-else-if="full" data-test="organization-full" class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }} To add more, ask an admin: {{ admins }}.</p>
@@ -117,7 +116,7 @@ import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vu
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
-import { inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, personName, sentence } from '../words'
 
 const props = defineProps({
@@ -195,7 +194,9 @@ const typed = ref(null)
 const newName = computed({
   get() {
     const first = founder.value?.name?.trim().split(/\s+/)[0]
-    return typed.value ?? (first ? `${first}’s organization` : '')
+    const suggested = first ? `${first}’s organization` : ''
+    // None where the server would refuse it: too long, or read as a web address.
+    return typed.value ?? (suggested.length > 60 || /\.\p{L}{2}/u.test(suggested) ? '' : suggested)
   },
   set: (name) => { typed.value = name },
 })
@@ -209,7 +210,8 @@ async function invite() {
   refused.value = ''
   const to = email.value.trim()
   const done = await change(async () => {
-    if (props.organization.unnamed) await renameOrganization(newName.value.trim())
+    // Read again: one named elsewhere since keeps that name.
+    if (props.organization.unnamed && (await fetchOrganization()).unnamed) await renameOrganization(newName.value.trim())
     sent(to, await inviteMember(to, role.value), `${to} is invited`)
   }, { failed: (err) => { refused.value = sentence(err.message); misnamed.value = err.reason === 'name' } })
   if (done) email.value = ''

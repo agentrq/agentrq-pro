@@ -726,4 +726,40 @@ describe('the name of an organization', () => {
     await type('invite-email', 'ada@example.com')
     expect(one('invite-name').value).toBe('')
   })
+
+  it('is not put over one given elsewhere while the page was open', async () => {
+    const state = await open({ people: [FAY], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    Object.assign(state, { unnamed: false, name: 'Acme' })
+    await invite('ada@example.com')
+    expect(changes(state)).toEqual(['POST /organization/invitations {"email":"ada@example.com","role":"member"}'])
+    expect(field().value).toBe('Acme')
+  })
+
+  it('is saved, and shown so, when the page cannot be read again after it', async () => {
+    const state = await open()
+    state.refuse['GET /organization'] = [500, { message: 'down' }]
+    await type('organization-name', 'Acme')
+    await save()
+    expect([field().value, one('organization-save'), one('organization-name-error')]).toEqual(['Acme', undefined, undefined])
+    expect(toasts()).toEqual(['Organization renamed'])
+  })
+
+  it('is not suggested where the server would refuse the suggestion', async () => {
+    for (const name of ['john.smith', 'J'.repeat(48)]) {
+      await open({ people: [{ ...FAY, name }], unnamed: true })
+      await type('invite-email', 'ada@example.com')
+      expect(one('invite-name').value).toBe('')
+      app.unmount()
+      page.remove()
+      forgetUser()
+    }
+  })
+
+  it('comes before the button that sends it, for a keyboard too', async () => {
+    await open({ people: [FAY], unnamed: true })
+    await type('invite-email', 'ada@example.com')
+    const order = [...one('invite-form').querySelectorAll('input, select, button')].map((e) => e.dataset.test ?? e.textContent)
+    expect(order).toEqual(['invite-email', 'invite-role', 'invite-name', 'Invite'])
+  })
 })

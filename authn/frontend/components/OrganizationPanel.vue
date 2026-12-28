@@ -83,10 +83,13 @@ async function rename() {
   saving.value = true
   refused.value = ''
   try {
-    await renameOrganization(draft.value.trim())
-    await refresh()
+    const saved = draft.value.trim()
+    await renameOrganization(saved)
+    // Said at once: a read that fails after it is no refusal of the name.
+    organization.value = { ...organization.value, name: saved, unnamed: false }
     draft.value = null
     notifySuccess('Organization renamed')
+    await refresh().catch(() => {})
   } catch (err) {
     refused.value = sentence(err.message)
   }

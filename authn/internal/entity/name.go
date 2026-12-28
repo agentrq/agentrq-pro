@@ -17,8 +17,16 @@ const MaxName = 60
 // address is what an email program makes a link of.
 var address = regexp.MustCompile(`(?i)://|www\.|[\pL\pN-][.。．｡]\pL{2,}|\d+\.\d+\.\d+\.\d+`)
 
-// HasAddress is whether an email that says name would have a link in it.
-func HasAddress(name string) bool { return address.MatchString(name) }
+// HasAddress is whether an email that says name would have a link in it, read
+// as it shows: a mark draws nothing of its own between the letters.
+func HasAddress(name string) bool {
+	return address.MatchString(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.M, r) {
+			return -1
+		}
+		return r
+	}, name))
+}
 
 // CleanName is typed as the name of an organization, without the space around
 // it: 1 to MaxName characters. Not ok for one that would send a link, hides or
@@ -33,7 +41,8 @@ func CleanName(typed string) (name string, ok bool) {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Co, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point) {
 			return "", false
 		}
-		seen = seen || unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
+		// U+2800, the empty braille cell, is a symbol that shows nothing.
+		seen = seen || r != '\u2800' && unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
 	}
 	return name, seen
 }

@@ -44,6 +44,9 @@ func TestAnOrganizationsName(t *testing.T) {
 		"a filler inside":         "Ac\u115fme",
 		"private use":             "Ac\ue000me",
 		"only a mark":             "\ufe0f",
+		"a braille blank":         "\u2800\u2800",
+		"a site, a mark in it":    "evil\ufe0f.com",
+		"www, marks in it":        "www\ufe0f.evil\ufe0f.com",
 	} {
 		if got, ok := CleanName(typed); ok {
 			t.Errorf("%s: %q is taken as %q", why, typed, got)
