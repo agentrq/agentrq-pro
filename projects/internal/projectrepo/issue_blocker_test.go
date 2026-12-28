@@ -42,7 +42,7 @@ func (g issueRig) edges(t *testing.T) []string {
 // block makes waiting wait on blocker, which must succeed.
 func (g issueRig) block(t *testing.T, waiting, blocker int64) {
 	t.Helper()
-	if err := g.r.AddIssueBlocker(context.Background(), issueChange(waiting, 0), blocker, 0); err != nil {
+	if err := addBlocker(context.Background(), g.r, issueChange(waiting, 0), blocker, 0); err != nil {
 		t.Fatalf("block %d on %d: %v", waiting, blocker, err)
 	}
 }
@@ -65,10 +65,10 @@ func TestIssueBlockersAddListAndRemove(t *testing.T) {
 
 		ch := issueChange(a.ID, 0)
 		ch.ByWorkspaceID = pjBackend
-		if err := g.r.AddIssueBlocker(ctx, ch, b.ID, 0); err != nil {
+		if err := addBlocker(ctx, g.r, ch, b.ID, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := g.r.AddIssueBlocker(ctx, ch, c.ID, 0); err != nil {
+		if err := addBlocker(ctx, g.r, ch, c.ID, 0); err != nil {
 			t.Fatalf("a blocker in another project of the team: %v", err)
 		}
 		if got := g.edges(t); strings.Join(got, ",") != "1<2,1<3" {
@@ -89,7 +89,7 @@ func TestIssueBlockersAddListAndRemove(t *testing.T) {
 		if g.now(t, a.ID).Version != 1 || g.now(t, b.ID).Version != 1 {
 			t.Error("an edge changed a version")
 		}
-		acts, err := g.r.ListIssueActivities(ctx, a.ID, 10, 0)
+		acts, err := g.r.ListIssueActivities(ctx, a.ID, 0, 10, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,50 +116,50 @@ func TestIssueBlockersAddListAndRemove(t *testing.T) {
 		}
 
 		// Refusals.
-		if err := g.r.AddIssueBlocker(ctx, ch, b.ID, 0); !errors.Is(err, ErrIssueBlockerExists) {
+		if err := addBlocker(ctx, g.r, ch, b.ID, 0); !errors.Is(err, ErrIssueBlockerExists) {
 			t.Errorf("twice: %v", err)
 		}
-		if err := g.r.AddIssueBlocker(ctx, ch, a.ID, 0); !errors.Is(err, ErrIssueBlockerSelf) {
+		if err := addBlocker(ctx, g.r, ch, a.ID, 0); !errors.Is(err, ErrIssueBlockerSelf) {
 			t.Errorf("itself: %v", err)
 		}
 		g.db.Create(&projectmodel.Project{ID: 900, TeamID: 2, Name: "O", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: pjCarol})
 		g.db.Create(&projectmodel.Issue{ID: 901, TeamID: 2, Number: 1, ProjectID: 900, Title: "Theirs", TitleKey: "theirs", Status: projectmodel.IssueStatusBacklog, Version: 1})
-		if err := g.r.AddIssueBlocker(ctx, ch, 901, 0); !errors.Is(err, ErrIssueBlockerTeam) {
+		if err := addBlocker(ctx, g.r, ch, 901, 0); !errors.Is(err, ErrIssueBlockerTeam) {
 			t.Errorf("another team's: %v", err)
 		}
-		if err := g.r.AddIssueBlocker(ctx, ch, 424242, 0); !errors.Is(err, ErrIssueBlockerTeam) {
+		if err := addBlocker(ctx, g.r, ch, 424242, 0); !errors.Is(err, ErrIssueBlockerTeam) {
 			t.Errorf("no such blocker: %v", err)
 		}
-		if err := g.r.AddIssueBlocker(ctx, issueChange(901, 0), a.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if err := addBlocker(ctx, g.r, issueChange(901, 0), a.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("another team's issue waiting: %v", err)
 		}
 		stranger := issueChange(a.ID, 0)
 		stranger.UserID = pjCarol
-		if err := g.r.AddIssueBlocker(ctx, stranger, b.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if err := addBlocker(ctx, g.r, stranger, b.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger: %v", err)
 		}
-		if err := g.r.RemoveIssueBlocker(ctx, stranger, b.ID); !errors.Is(err, coredb.ErrNotFound) {
+		if err := removeBlocker(ctx, g.r, stranger, b.ID); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("a stranger removing: %v", err)
 		}
 
 		// The cap counts the waiting issue's blockers.
 		d := g.issue(t, g.p.ID, "D", nil)
 		var full *ProjectCapReached
-		if err := g.r.AddIssueBlocker(ctx, ch, d.ID, 2); !errors.As(err, &full) || full.Cap != CapIssueBlockers || full.Limit != 2 {
+		if err := addBlocker(ctx, g.r, ch, d.ID, 2); !errors.As(err, &full) || full.Cap != CapIssueBlockers || full.Limit != 2 {
 			t.Errorf("at the cap: %v", err)
 		}
-		if err := g.r.AddIssueBlocker(ctx, ch, d.ID, 3); err != nil {
+		if err := addBlocker(ctx, g.r, ch, d.ID, 3); err != nil {
 			t.Errorf("under the cap: %v", err)
 		}
 
 		// Removing.
-		if err := g.r.RemoveIssueBlocker(ctx, ch, b.ID); err != nil {
+		if err := removeBlocker(ctx, g.r, ch, b.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := g.r.RemoveIssueBlocker(ctx, ch, b.ID); !errors.Is(err, coredb.ErrNotFound) {
+		if err := removeBlocker(ctx, g.r, ch, b.ID); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("removed twice: %v", err)
 		}
-		if err := g.r.RemoveIssueBlocker(ctx, ch, a.ID); !errors.Is(err, ErrIssueBlockerSelf) {
+		if err := removeBlocker(ctx, g.r, ch, a.ID); !errors.Is(err, ErrIssueBlockerSelf) {
 			t.Errorf("removing itself: %v", err)
 		}
 		if got := g.history(a.ID); !slices.Contains(got, fmt.Sprintf("blockedByRemoved %d>0", b.ID)) {
@@ -197,7 +197,7 @@ func TestIssueBlockerCycleIsRefusedNamingThePath(t *testing.T) {
 			{4, 2, []int64{2, 4}},
 			{5, 3, []int64{3, 4, 5}},
 		} {
-			err := g.r.AddIssueBlocker(ctx, issueChange(id(c.waiting), 0), id(c.blocker), 0)
+			err := addBlocker(ctx, g.r, issueChange(id(c.waiting), 0), id(c.blocker), 0)
 			var cycle *IssueBlockerCycle
 			if !errors.As(err, &cycle) || !slices.Equal(cycle.Path, c.path) || cycle.Error() == "" {
 				t.Errorf("%d waiting on %d: %v, want the path %v", c.waiting, c.blocker, err, c.path)
@@ -368,7 +368,7 @@ func TestIssueBlockersConcurrentOppositeAddsExactlyOneWins(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[i] = g.r.AddIssueBlocker(ctx, issueChange(pair[0], 0), pair[1], 0)
+					errs[i] = addBlocker(ctx, g.r, issueChange(pair[0], 0), pair[1], 0)
 				}()
 			}
 			close(start)
@@ -439,20 +439,20 @@ func TestIssueBlockersWaitForTheCounterRow(t *testing.T) {
 			}
 		}
 		// The loop: B waits on A meanwhile, so A can't wait on B.
-		err := holdIssueCounter(t, g.db, edge(b.ID, a.ID), func() error { return g.r.AddIssueBlocker(ctx, issueChange(a.ID, 0), b.ID, 0) })
+		err := holdIssueCounter(t, g.db, edge(b.ID, a.ID), func() error { return addBlocker(ctx, g.r, issueChange(a.ID, 0), b.ID, 0) })
 		var cycle *IssueBlockerCycle
 		if !errors.As(err, &cycle) {
 			t.Errorf("a loop closed while it waited: %v", err)
 		}
 		// The cap: C waits on A meanwhile, its one allowed.
-		err = holdIssueCounter(t, g.db, edge(c.ID, a.ID), func() error { return g.r.AddIssueBlocker(ctx, issueChange(c.ID, 0), b.ID, 1) })
+		err = holdIssueCounter(t, g.db, edge(c.ID, a.ID), func() error { return addBlocker(ctx, g.r, issueChange(c.ID, 0), b.ID, 1) })
 		var full *ProjectCapReached
 		if !errors.As(err, &full) || full.Cap != CapIssueBlockers {
 			t.Errorf("the cap reached while it waited: %v", err)
 		}
 		// A removal takes the same row.
 		if err := holdIssueCounter(t, g.db, func(*gorm.DB) error { return nil }, func() error {
-			return g.r.RemoveIssueBlocker(ctx, issueChange(b.ID, 0), a.ID)
+			return removeBlocker(ctx, g.r, issueChange(b.ID, 0), a.ID)
 		}); err != nil {
 			t.Errorf("removing: %v", err)
 		}
@@ -470,7 +470,7 @@ func TestIssueBlockersLockIssuesBeforeTheCounter(t *testing.T) {
 		a := g.issue(t, g.p.ID, "A", nil)
 		b := g.issue(t, g.p.ID, "B", nil)
 		for name, call := range map[string]func() error{
-			"an edge": func() error { return g.r.AddIssueBlocker(ctx, issueChange(a.ID, 0), b.ID, 0) },
+			"an edge": func() error { return addBlocker(ctx, g.r, issueChange(a.ID, 0), b.ID, 0) },
 			"a sub-issue": func() error {
 				_, err := g.r.CreateIssue(ctx, projectmodel.Issue{ID: testIDs(), TeamID: 1, ProjectID: g.p.ID, Title: "Sub", TitleKey: "sub",
 					ParentID: a.ID, CreatorUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, 0)
@@ -562,7 +562,7 @@ func TestIssueBlockerWithoutTheCounterRow(t *testing.T) {
 		if err := g.db.Exec("DELETE FROM addon_projects_team_keys").Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := g.r.AddIssueBlocker(context.Background(), issueChange(a.ID, 0), b.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
+		if err := addBlocker(context.Background(), g.r, issueChange(a.ID, 0), b.ID, 0); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("got %v, want not found", err)
 		}
 		if got := g.edges(t); len(got) != 0 {
@@ -610,5 +610,97 @@ func TestIssueOpenBlockersOfAPageInOneStatement(t *testing.T) {
 		if statements != 1 {
 			t.Errorf("%d statements, want 1", statements)
 		}
+	})
+}
+
+// lockEdge holds an edge's two issues and the team's counter as the issue
+// controller does.
+func lockEdge(ctx context.Context, tx Repository, ch IssueChange, blockerID int64) (map[int64]projectmodel.Issue, error) {
+	if _, err := tx.GetTeamMember(ctx, ch.TeamID, ch.UserID); err != nil {
+		return nil, err
+	}
+	if ch.IssueID == blockerID {
+		return nil, ErrIssueBlockerSelf
+	}
+	locked, err := tx.LockIssues(ctx, slices.Sorted(slices.Values([]int64{ch.IssueID, blockerID})))
+	if err != nil {
+		return nil, err
+	}
+	if iss, ok := locked[ch.IssueID]; !ok || iss.TeamID != ch.TeamID {
+		return nil, coredb.ErrNotFound
+	}
+	if b, ok := locked[blockerID]; !ok || b.TeamID != ch.TeamID {
+		return nil, ErrIssueBlockerTeam
+	}
+	return locked, tx.LockIssueCounter(ctx, ch.TeamID)
+}
+
+// addBlocker adds an edge as the issue controller does, counted against max
+// (0 is no cap).
+func addBlocker(ctx context.Context, r Repository, ch IssueChange, blockerID, max int64) error {
+	return r.Transaction(ctx, func(tx Repository) error {
+		locked, err := lockEdge(ctx, tx, ch, blockerID)
+		if err != nil {
+			return err
+		}
+		has, err := tx.HasIssueBlocker(ctx, ch.IssueID, blockerID)
+		if err != nil {
+			return err
+		}
+		if has {
+			return ErrIssueBlockerExists
+		}
+		if max > 0 {
+			n, err := tx.CountIssueBlockers(ctx, ch.IssueID)
+			if err != nil {
+				return err
+			}
+			if n >= max {
+				return &ProjectCapReached{Cap: CapIssueBlockers, Limit: max}
+			}
+		}
+		path, err := tx.IssueBlockerPath(ctx, blockerID, ch.IssueID)
+		if err != nil {
+			return err
+		}
+		if path != nil {
+			return &IssueBlockerCycle{Path: path}
+		}
+		if err := tx.CreateIssueBlocker(ctx, projectmodel.IssueBlocker{IssueID: ch.IssueID, BlockerID: blockerID, TeamID: ch.TeamID,
+			CreatedByUserID: ch.UserID, CreatedByWorkspaceID: ch.ByWorkspaceID, CreatedAt: ch.At}); err != nil {
+			return err
+		}
+		if err := logEdge(ctx, tx, ch, locked[ch.IssueID], projectmodel.IssueActionBlockedByAdded, 0, blockerID); err != nil {
+			return err
+		}
+		return logEdge(ctx, tx, ch, locked[blockerID], projectmodel.IssueActionBlocksAdded, 0, ch.IssueID)
+	})
+}
+
+// removeBlocker takes an edge away as the issue controller does.
+func removeBlocker(ctx context.Context, r Repository, ch IssueChange, blockerID int64) error {
+	return r.Transaction(ctx, func(tx Repository) error {
+		locked, err := lockEdge(ctx, tx, ch, blockerID)
+		if err != nil {
+			return err
+		}
+		was, err := tx.DeleteIssueBlocker(ctx, ch.IssueID, blockerID)
+		if err != nil {
+			return err
+		}
+		if !was {
+			return coredb.ErrNotFound
+		}
+		if err := logEdge(ctx, tx, ch, locked[ch.IssueID], projectmodel.IssueActionBlockedByRemoved, blockerID, 0); err != nil {
+			return err
+		}
+		return logEdge(ctx, tx, ch, locked[blockerID], projectmodel.IssueActionBlocksRemoved, ch.IssueID, 0)
+	})
+}
+
+func logEdge(ctx context.Context, tx Repository, ch IssueChange, iss projectmodel.Issue, action projectmodel.IssueAction, from, to int64) error {
+	return tx.AddIssueActivity(ctx, projectmodel.IssueActivity{
+		TeamID: iss.TeamID, IssueID: iss.ID, ActorUserID: ch.UserID, ByWorkspaceID: ch.ByWorkspaceID, AgentID: callerOf(ctx).AgentID,
+		Action: action, FromValue: from, ToValue: to, CreatedAt: ch.At,
 	})
 }

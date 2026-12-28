@@ -31,6 +31,10 @@ export const ISSUE_LINK_PATH = { kind: 'issue', pattern: /^\/teams\/([^/]+)\/iss
 // projects: the app's mark, then its name.
 export const PROJECT_LINK_PATH = { kind: 'project', pattern: /^\/teams\/([^/]+)\/projects\/([0-9A-Za-z]+)\/?$/, mark: 'agentrq' };
 
+// What a linked task the server gives no title is called, in place of its id:
+// one the reader may not read, or one that is gone.
+export const UNAVAILABLE_TASK = 'Unavailable task';
+
 // The priority scale, most pressing first.
 export const PRIORITIES = [
   { value: 'urgent', label: 'Urgent' },

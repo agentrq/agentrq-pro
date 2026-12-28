@@ -83,8 +83,7 @@
 #   --addr A                   this host's private address (a leader with a
 #                              follower, and a follower)
 #   --import-secrets F         KEY=VALUE lines: JWT_SECRET,
-#                              AGENTRQ_SECRETS_ENCRYPTION_KEY (32 bytes; its old
-#                              name, WORKSPACE_TOKEN_KEY, is taken too),
+#                              AGENTRQ_SECRETS_ENCRYPTION_KEY (32 bytes),
 #                              ROOT_ACCESS_TOKEN, PROMETHEUS_TOKEN (32): those of
 #                              the deployment an existing database belongs to
 #   --image I                  default docker.io/agentrq/agentrq-rp-pro:latest
@@ -460,10 +459,10 @@ esac
 # ---- the secrets: made once, kept; a follower takes the leader's
 
 # The key agentrq's stored settings are encrypted with is
-# AGENTRQ_SECRETS_ENCRYPTION_KEY since agentrq v0.28.3 (agentrq-pro v0.4.5).
-# Its old name is still written beside it, with the same value: agentrq-pro
-# v0.4.4 and older read the old one alone, and so does an earlier kit, here or
-# on a standby, which makes a new key when it finds none.
+# AGENTRQ_SECRETS_ENCRYPTION_KEY, the only name written here. A file from an
+# earlier kit has it under another, WORKSPACE_TOKEN_KEY, or
+# AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY in pro.env: both are read, as a server without
+# its key cannot read what it stored.
 #
 # as_compose VALUE: VALUE as compose hands it to agentrq, without a comment
 # after it, or quotes or spaces around it.
@@ -545,7 +544,7 @@ if [ -n "$(opt import-secrets)" ]; then
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
 	v=$(key_in "$f" "--import-secrets: $f")
 	[ -n "$(kv "$f" JWT_SECRET)" ] && [ -n "$v" ] ||
-		die "--import-secrets: $f must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY (or its old name, WORKSPACE_TOKEN_KEY)"
+		die "--import-secrets: $f must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY"
 	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$v
 	imported_other=$(kv "$f" AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)
 	for k in JWT_SECRET ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
@@ -636,7 +635,7 @@ if [ -n "$key" ]; then
 	[ -z "$had" ] || [ "$had" = "$key" ] || [ "$STANDBY" = no ] || [ -n "$LEADERS_KEY" ] ||
 		die "this standby has two encryption keys, one given or in $SECRETS and one in $DIR/pro.env. It needs the leader's: $from_leader"
 	[ -z "$had" ] || [ "$had" = "$key" ] ||
-		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete the lines AGENTRQ_SECRETS_ENCRYPTION_KEY and AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY from $DIR/pro.env, and run this again. To change this server's key, use agentrq-rp-pro rekey instead"
+		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete every line with the server's key from $DIR/pro.env, and run this again. To change this server's key, use agentrq-rp-pro rekey instead"
 elif [ "$STANDBY" = yes ]; then
 	die "a standby takes the leader's encryption key, and there is none here or in a bundle: $from_leader"
 elif set_up_here; then
@@ -1148,6 +1147,30 @@ if [ -z "$RENDER" ] && [ ! -f "$VOLUME_CONF" ]; then
 	create_volume
 fi
 
+# image_reads_key DONE: stops, saying DONE, when the image is one that would
+# start without its key: agentrq-pro before v0.4.5 knows no line written here.
+# One that cannot be looked into stops only a run that would start it.
+image_reads_key() {
+	local rc=0
+	"$HERE/ctl.sh" reads-key "$IMAGE" || rc=$?
+	case $rc in
+	0) ;;
+	3) die "run setup.sh again with a newer image than that (--image). $1" ;;
+	*)
+		[ "$START" = no ] || [ "$STANDBY" = yes ] ||
+			die "docker could not look into the image $IMAGE (above): check its name, and that it can be pulled. $1"
+		say "docker could not look into the image $IMAGE (above). It has to be agentrq-pro v0.4.5 or later"
+		;;
+	esac
+}
+# Before a file is written: the server here goes on with those it has. Where
+# Docker does not run yet, only before the start.
+looked=
+if [ -z "$RENDER" ] && [ -e "$DIR/pro.env" ] && docker info >/dev/null 2>&1; then
+	image_reads_key "Nothing was changed"
+	looked=yes
+fi
+
 # ---- writing
 
 # writef FILE MODE [OWNER]: stdin into FILE, atomically. Owners are set
@@ -1171,6 +1194,10 @@ lock
 # Another look, for what holds no lock: an older kit's scripts, or an editor.
 [ "$(keys_now)" = "$seen" ] ||
 	die "$SECRETS or $DIR/pro.env changed while this ran, by another run or by hand. Neither was written: run setup.sh again"
+# Until the image was looked into, the unit does not start it at boot either.
+if [ -z "$RENDER" ] && [ -z "$looked" ]; then
+	systemctl disable agentrq-rp-pro.service >/dev/null 2>&1 || true
+fi
 
 # A key that is no longer wanted here, as on a standby given another bundle, is
 # kept in old-keys.env: its database may still need it.
@@ -1199,14 +1226,11 @@ keep_dropped
 {
 	echo "# Written by setup.sh: the deployment's secrets. Keep a copy somewhere safe:"
 	echo "# AGENTRQ_SECRETS_ENCRYPTION_KEY encrypts agentrq's settings in the database."
-	echo "# WORKSPACE_TOKEN_KEY is its old name: keep both lines. Change the key with"
-	echo "# \`agentrq-rp-pro rekey\` (deploy/README.md), never by editing it here."
-	{
-		for k in "${!SEC[@]}"; do
-			[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
-		done
-		envline WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
-	} | sort
+	echo "# Change it with \`agentrq-rp-pro rekey\` (deploy/README.md), never by editing it"
+	echo "# here."
+	for k in "${!SEC[@]}"; do
+		[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
+	done | sort
 } | writef "$SECRETS" 0600
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
@@ -1329,8 +1353,6 @@ pg_host=db pg_port=5432
 	envline AGENTRQ_STORAGE_DIR /_storage
 	envline AGENTRQ_AUTH_JWT_SECRET "${SEC[JWT_SECRET]}"
 	envline AGENTRQ_SECRETS_ENCRYPTION_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
-	# Its old name, the only one agentrq-pro v0.4.4 and older read.
-	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
 	[ -z "$other" ] || envline AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY "$other"
 	envline AGENTRQ_AUTH_ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"
 	envline AGENTRQ_AUTH_ROOT_LOGIN_ENABLED true
@@ -1522,7 +1544,7 @@ Environment=TMPDIR=$CONTAINERD_TMP
 EOF
 	ln -sfn "$DIR/ctl.sh" /usr/local/sbin/agentrq-rp-pro
 	systemctl daemon-reload
-	systemctl enable agentrq-rp-pro-volume.service agentrq-rp-pro.service >/dev/null 2>&1
+	systemctl enable agentrq-rp-pro-volume.service >/dev/null 2>&1
 }
 
 # tmp_in_memory: containerd and its shims, those that run, have their folder for
@@ -1584,6 +1606,8 @@ units
 docker_state
 operator
 firewall
+image_reads_key "Nothing was started"
+systemctl enable agentrq-rp-pro.service >/dev/null 2>&1
 if [ "$START" = no ]; then
 	say "not started (--no-start): agentrq-rp-pro up starts it"
 	standby_code

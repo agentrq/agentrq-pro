@@ -44,9 +44,7 @@ stay, and agents and tokens go on working.
 
 - The callback URLs are the same: `/api/v1/auth/google/callback`,
   `/api/v1/auth/github/callback` and `/api/v1/auth/oauth2/<id>/callback`.
-- The settings keep their names, and so do the env vars
-  (`AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` and the rest). The add-on
-  takes the providers over from the Auth block by itself.
+- The add-on takes the providers and their settings over by itself.
 - People keep their accounts, workspaces and sessions.
 
 One thing is refused now: a token or userinfo address that answers with a
@@ -117,9 +115,7 @@ cannot be read. **Do not change it during this upgrade**, and never edit it by
 hand: once you are on v0.7.0 or later it can be changed with the
 [deploy kit](../deploy/README.md#change-the-encryption-key), the
 [AWS templates](../deploy/aws/README.md#change-the-encryption-key) or
-[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md). A server
-set up earlier may have it under its old name: `WORKSPACE_TOKEN_KEY` in the
-deploy kit's `secrets.env`, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` elsewhere.
+[`agentrq rekey`](https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md).
 
 ```sh
 # The deploy kit, with the database on this server (with a standby: on the leader)
@@ -315,7 +311,14 @@ server never comes up.
 Stop every instance and back up the database first. The run ends with exit
 status 0; on any other, nothing has changed, and the log says why. Then:
 
-**The deploy kit** (with the older version's image tag):
+**The deploy kit** (with the older version's image tag). From the kit's folder,
+before anything is stopped:
+
+```sh
+sudo ./ctl.sh reads-key docker.io/agentrq/agentrq-rp-pro:<older version> && echo "it can be started"
+```
+
+Go on only when it says `it can be started`: `setup.sh` refuses any other. Then:
 
 ```sh
 sudo sh -ec '
@@ -354,12 +357,6 @@ Add the network and other flags you run the server with.
 
 Then take `AGENTRQ_AUTHN_ENABLED=true` out of `.env` and run the older image
 as before.
-
-**v0.4.4 and older read the encryption key under its old name only.** If your
-`.env` has it as `AGENTRQ_SECRETS_ENCRYPTION_KEY`, add
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` with the same value before you start one, or
-it cannot read the stored settings. The deploy kit and the AWS templates give
-both names.
 
 **AWS**:
 
@@ -428,8 +425,9 @@ After going back and then forward again, start root's agent again on the
 
 This loses everything done since the backup, and dropping the database cannot
 be undone: use a backup whose command ended without an error. For the deploy
-kit, paste this as one command. It reads the whole backup first, and stops at
-the first error:
+kit, to go back a release too, first see that its image [can be
+started](#going-back). Then paste this as one command. It reads the whole backup
+first, and stops at the first error:
 
 ```sh
 sudo sh -ec '

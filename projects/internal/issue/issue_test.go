@@ -731,7 +731,7 @@ func TestIssueRepositoryFailures(t *testing.T) {
 		}, func(c Controller) error { _, err := c.ListHistory(ctx, r); return err }},
 		"history, its rows": {func(m *MockRepository, _ *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
-			m.EXPECT().ListIssueActivities(any, any, any, any).Return(nil, errDB)
+			m.EXPECT().ListIssueActivities(any, any, any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.ListHistory(ctx, r); return err }},
 		"work on it, its workspace": {func(m *MockRepository, tk *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
