@@ -105,7 +105,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
 		// Before the server listens, so nobody is there without one.

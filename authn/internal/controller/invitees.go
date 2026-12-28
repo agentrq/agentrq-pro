@@ -54,9 +54,6 @@ type Invitees interface {
 	Asks(ctx context.Context, email string) (bool, error)
 }
 
-// clean is an address as the invitations have it.
-func clean(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
-
 // described are the offers as whom they are to sees them.
 func (m *members) described(ctx context.Context, offers []model.Offer) ([]entity.Invited, error) {
 	var ids []int64
@@ -124,7 +121,7 @@ func (m *members) emailOf(ctx context.Context, personID int64) (string, error) {
 	if people[personID].Email == "" {
 		return "", ErrNoAccount
 	}
-	return clean(people[personID].Email), nil
+	return entity.FoldEmail(people[personID].Email), nil
 }
 
 // offersTo are the open invitations to a person.
@@ -235,7 +232,7 @@ func (m *members) AcceptSigningIn(ctx context.Context, userID int64, email strin
 		if err != nil {
 			return 0, err
 		}
-		if o.Invitation.Email != clean(email) {
+		if o.Invitation.Email != entity.FoldEmail(email) {
 			continue
 		}
 		in, err := m.accept(ctx, userID, o)
@@ -253,7 +250,7 @@ func (m *members) Asks(ctx context.Context, email string) (bool, error) {
 	if !m.Inviting {
 		return false, nil
 	}
-	offers, err := m.Repository.ListOffersTo(ctx, clean(email))
+	offers, err := m.Repository.ListOffersTo(ctx, entity.FoldEmail(email))
 	return slices.ContainsFunc(offers, func(o model.Offer) bool { return o.Invitation.AskedAt == nil }), err
 }
 
@@ -337,7 +334,7 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 }
 
 // address is what an email program makes a link of.
-var address = regexp.MustCompile(`(?i)://|www\.|[\pL\pN-]\.\pL{2,}`)
+var address = regexp.MustCompile(`(?i)://|www\.|[\pL\pN-][.。．｡]\pL{2,}|\d+\.\d+\.\d+\.\d+`)
 
 // named is a name people chose, fit for one line of an email, or none: one that
 // has an address would have the server send a link of their choice.

@@ -70,15 +70,12 @@ func (h *handler) login(method string) fiber.Handler {
 		if !h.Controller.Has(p) {
 			return notSetUp(c, p)
 		}
-		// A yes is for the sign-in it was said with, and for no later one.
-		if c.Query("invitation") != "yes" {
-			h.forgetYes(c)
-		}
 		state, err := h.SignIn.Begin(c, p.Key())
 		if err != nil {
 			zlog.Error().Err(err).Str("method", p.Method).Str("provider", p.ID).Msg("[authn] a sign-in could not be started")
 			return c.Status(fiber.StatusInternalServerError).JSON(view.SignInError{Error: "failed to generate state"})
 		}
+		h.bindYes(c, state)
 		to, err := h.Controller.AuthURL(c.Context(), entity.AuthURLRequest{Provider: p, State: state, CallbackURL: h.SignIn.CallbackURL(c, callbackPath(p))})
 		if err != nil {
 			return notSetUp(c, p)
@@ -104,7 +101,7 @@ func (h *handler) callback(method string) fiber.Handler {
 		ctx, cancel := h.Request(c)
 		defer cancel()
 
-		yes := yesTo(c)
+		yes := yesOf(c, c.Query("state"))
 		h.forgetYes(c)
 		in, err := h.Controller.SignIn(ctx, mapper.SignInViewToEntity(rq, h.SignIn.CallbackURL(c, callbackPath(p)), started, yes))
 		if err != nil {

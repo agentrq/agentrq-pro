@@ -27,6 +27,8 @@ type OrganizationParams struct {
 	// account they work on, which the server has asked WorksOn about.
 	PersonID  func(c fiber.Ctx) string
 	AccountID func(c fiber.Ctx) string
+	// Origins are the web app's, as addon.Host has them.
+	Origins []string
 	// Request is the context a request runs in.
 	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
@@ -76,9 +78,9 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
-		r.Post("/organization-invitations/later", p.later).Name(invitedLater)
-		r.Post("/organization-invitations/:id/accept", p.accept).Name(invitedAccept)
-		r.Post("/organization-invitations/:id/decline", p.decline).Name(invitedDecline)
+		r.Post("/organization-invitations/later", p.ownPage, p.later).Name(invitedLater)
+		r.Post("/organization-invitations/:id/accept", p.ownPage, p.accept).Name(invitedAccept)
+		r.Post("/organization-invitations/:id/decline", p.ownPage, p.decline).Name(invitedDecline)
 	}
 }
 
