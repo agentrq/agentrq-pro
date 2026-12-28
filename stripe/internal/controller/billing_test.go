@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -1032,6 +1033,264 @@ func TestDeletedDuringACheckout(t *testing.T) {
 		if w.stripe.Pay(c.ID) {
 			t.Errorf("%s can still be paid", c.ID)
 		}
+	}
+}
+
+// Nobody joins beyond the seats of an order that can be paid, though the plan
+// they have counts none: they would be in without a seat once it is paid.
+func TestAnOpenOrderCounts(t *testing.T) {
+	w := selling(t)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = ?", model.StatusFree, entity.PlanFree).Error)
+	counts := func(name string, at time.Time, ordered, seats int64, unknown bool) {
+		t.Helper()
+		w.Now = func() time.Time { return at }
+		plan, err := PlanOf(ctx, w.repo, w.Terms, ada.AccountID, at)
+		if err != nil || plan.Ordered != ordered || plan.Seats != seats || plan.SeatsUnknown != unknown {
+			t.Errorf("%s: %+v, %v", name, plan, err)
+		}
+		if b, err := w.Billing(ctx, ada); err != nil || b.Ordered != ordered || b.SeatsUnknown != unknown {
+			t.Errorf("%s, the page: %d, %v, %v", name, b.Ordered, b.SeatsUnknown, err)
+		}
+	}
+	counts("nothing ordered", now, 0, 0, false)
+	two, three := monthly, monthly
+	two.Seats, three.Seats = 2, 3
+	w.buy(t, two)
+	counts("two ordered", now, 2, 0, false)
+	last := w.buy(t, three)
+	counts("another order", now, 3, 0, false)
+	// It may have been paid in its last second: it counts until Stripe was read,
+	// which a server that has no key of its account never can.
+	counts("over, and not read", now.Add(2*open), 3, 0, false)
+	counts("never read", now.Add(open+unheard), 0, 0, false)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_seats = 0").Error)
+	counts("made before the seats were written down", now, 0, 0, true)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_seats = 3").Error)
+	w.Inviting = false
+	if b, err := w.Billing(ctx, ada); err != nil || b.Ordered != 0 {
+		t.Errorf("inviting is off: %d, %v", b.Ordered, err)
+	}
+	w.Inviting = true
+	w.pay(t, last)
+	counts("paid", now, 0, 3, false)
+
+	w = selling(t)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = ?", model.StatusFree, entity.PlanFree).Error)
+	w.buy(t, two)
+	over := now.Add(open + time.Minute)
+	w.Now = func() time.Time { return over }
+	must(t, w.readDue(ctx))
+	counts("given up, and read", over, 0, 0, false)
+}
+
+// A closed organization is not told how many can be in while an order is open:
+// nobody can join it at all.
+func TestAClosedOrganizationWaitsForNoOrder(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusFreeEnded).Error)
+	b, err := w.Billing(ctx, ada)
+	if err != nil || !b.Closed || b.Ordered != 0 {
+		t.Errorf("closed: %v, %d ordered, %v", b.Closed, b.Ordered, err)
+	}
+}
+
+// written is the order that is written down.
+func (w *world) written(t *testing.T) (o order) {
+	t.Helper()
+	row, err := w.repo.GetByOrganization(ctx, 1)
+	must(t, err)
+	return orderOf(mapper.SubscriptionToEntity(row))
+}
+
+// Whoever joined before the order was written down has no seat in it: its page
+// is given to nobody, and it keeps nobody else from joining. Nor does the one
+// before it, whose page is over.
+func TestSomebodyJoinsBeforeAnOrder(t *testing.T) {
+	w := selling(t)
+	w.buy(t, monthly)
+	o := w.shown(t, monthly)
+	w.afterPage(2, func() {
+		must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (801, ?, 1, 801, 2)", now).Error)
+	})
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrAmount) || url != "" || w.written(t) != (order{}) {
+		t.Errorf("%q, %v, and %+v stays", url, err, w.written(t))
+	}
+	o.Seats = 2
+	if _, err := w.Checkout(ctx, ada, o); err != nil || w.written(t).seats != 2 {
+		t.Errorf("with a seat for each: %v, %+v", err, w.written(t))
+	}
+	for name, fails := range map[string]string{"they cannot be counted": "CountPlaces", "what they agreed to cannot be stored": "CreateConsent"} {
+		spares := 0
+		if fails == "CountPlaces" {
+			spares = 1
+		}
+		w.repo.fails, w.repo.spares = fails, &spares
+		if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, down) || url != "" || w.written(t) != (order{}) {
+			t.Errorf("%s: %q, %v, and %+v stays", name, url, err, w.written(t))
+		}
+	}
+	w.repo.fails, w.repo.spares = "", nil
+	// What cannot be forgotten is over with its page.
+	w.afterPage(len(w.stripe.Checkouts())+1, func() { w.stripe.Fail(http.StatusInternalServerError) })
+	if url, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrNoAnswer) || url != "" {
+		t.Errorf("Stripe is away: %q, %v", url, err)
+	}
+}
+
+// Of two orders made at once, whatever the one is at when the other is made,
+// what is written down is the one that can be paid.
+func TestTwoOrdersAtOnce(t *testing.T) {
+	both, none := 0, 0
+	const steps = 16
+	for step := range steps {
+		w := selling(t)
+		two, five := monthly, monthly
+		two.Seats, five.Seats = 2, 5
+		w.buy(t, monthly) // a customer is there
+		two, five = w.shown(t, two), w.shown(t, five)
+		var second string
+		other := func() {
+			url, err := w.Checkout(ctx, ada, two)
+			if err != nil && !errors.Is(err, entity.ErrBusy) {
+				t.Errorf("step %d: the other: %v", step, err)
+			}
+			second = url
+		}
+		var after func(n int) func()
+		after = func(n int) func() {
+			if n == 0 {
+				return other
+			}
+			return func() { w.stripe.BeforeAnswer(after(n - 1)) }
+		}
+		w.afterPage(2, after(step))
+		first, err := w.Checkout(ctx, ada, five)
+		w.stripe.BeforeAnswer(nil)
+		if err != nil && !errors.Is(err, entity.ErrBusy) {
+			t.Errorf("step %d: %v", step, err)
+		}
+		if first != "" && second != "" {
+			both++
+		}
+		payable := false
+		for _, c := range w.stripe.Checkouts() {
+			if url := "https://checkout.example/" + c.ID; c.Status != "open" || url != first && url != second {
+				continue
+			}
+			if payable = true; w.written(t).seats != c.Seats {
+				t.Errorf("step %d: %d seats can be paid, and %+v is written down", step, c.Seats, w.written(t))
+			}
+		}
+		if !payable {
+			if none++; w.written(t) != (order{}) {
+				t.Errorf("step %d: nobody can pay, and %+v is written down", step, w.written(t))
+			}
+		}
+	}
+	if both == steps || none == 0 {
+		t.Errorf("both got a page %d times, and nobody could pay %d times", both, none)
+	}
+}
+
+// The other's page is ended with one's own: if that fails, or what is written
+// down cannot be read, it counts on.
+func TestTheOthersOrderStays(t *testing.T) {
+	for name, fails := range map[string]func(w *world){
+		"their page stays open": func(w *world) { w.stripe.Stubborn(true) },
+		"it cannot be read":     func(w *world) { w.repo.fails = "GetByOrganization" },
+	} {
+		stays := 0
+		for step := range 16 {
+			w := selling(t)
+			two, five := monthly, monthly
+			two.Seats, five.Seats = 2, 5
+			w.buy(t, monthly)
+			two, five = w.shown(t, two), w.shown(t, five)
+			var after func(n int) func()
+			after = func(n int) func() {
+				if n > 0 {
+					return func() { w.stripe.BeforeAnswer(after(n - 1)) }
+				}
+				return func() {
+					if _, err := w.Checkout(ctx, ada, two); err == nil {
+						fails(w)
+					}
+				}
+			}
+			w.afterPage(2, after(step))
+			url, err := w.Checkout(ctx, ada, five)
+			w.stripe.BeforeAnswer(nil)
+			if w.repo.fails = ""; err == nil {
+				continue
+			}
+			if o := w.written(t); url != "" || o.seats == 5 {
+				t.Errorf("%s, step %d: %q, %v, %+v", name, step, url, err, o)
+			} else if o.seats == 2 {
+				stays++
+			}
+		}
+		if stays == 0 {
+			t.Errorf("%s: it never came to it", name)
+		}
+	}
+}
+
+// Who orders at the same time may have had their page ended by this one before
+// theirs was written down. This one's address is given to nobody either, so
+// theirs is not to hold anybody back.
+func TestAnOrderWrittenAfterItsPageWasEnded(t *testing.T) {
+	came := 0
+	for step := range 16 {
+		w := selling(t)
+		w.buy(t, monthly)
+		o := w.shown(t, monthly)
+		written := false
+		var after func(n int) func()
+		after = func(n int) func() {
+			if n > 0 {
+				return func() { w.stripe.BeforeAnswer(after(n - 1)) }
+			}
+			return func() {
+				written = true
+				must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET checkout_plan_id = ?, checkout_seats = 2, payable_until = ?, readings = readings + 1", entity.PlanPro, now.Add(open+time.Second)).Error)
+			}
+		}
+		w.afterPage(2, after(step))
+		url, err := w.Checkout(ctx, ada, o)
+		w.stripe.BeforeAnswer(nil)
+		if !written || !errors.Is(err, entity.ErrBusy) {
+			continue
+		}
+		if came++; url != "" || w.written(t) != (order{}) {
+			t.Errorf("step %d: %q, and %+v stays", step, url, w.written(t))
+		}
+	}
+	if came == 0 {
+		t.Error("it never came to it")
+	}
+}
+
+// A first payment that did not go through can be made on a page of its own,
+// once the checkout's is over: its seats count for as long.
+func TestAnUnfinishedOrderCounts(t *testing.T) {
+	w := selling(t)
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, plan_id = ?", model.StatusFree, entity.PlanFree).Error)
+	page := w.buy(t, monthly)
+	unfinished := stripetest.Subscription{ID: "sub_1", Status: "incomplete", Seats: 2, Price: page.Price}
+	w.stripe.Hold(page.Customer, unfinished)
+	at := now.Add(open + time.Minute)
+	w.Now = func() time.Time { return at }
+	must(t, w.readDue(ctx))
+	if plan, err := PlanOf(ctx, w.repo, w.Terms, ada.AccountID, at); err != nil || plan.Ordered != 2 {
+		t.Errorf("it can be paid: %+v, %v", plan, err)
+	}
+	unfinished.Status = "incomplete_expired"
+	w.stripe.Hold(page.Customer, unfinished)
+	at = at.Add(nightly)
+	must(t, w.readDue(ctx))
+	if o := w.written(t); o != (order{}) {
+		t.Errorf("over: %+v", o)
 	}
 }
 

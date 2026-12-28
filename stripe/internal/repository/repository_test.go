@@ -298,7 +298,7 @@ func TestReadings(t *testing.T) {
 		// Of two readings that began alike, the first to be saved stands.
 		read := rows[1]
 		read.Status, read.Seats, read.ExtraAgents, read.TrialUsed, read.SubscriptionID = model.StatusEnded, 2, 3, true, "sub_1"
-		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID = 2, "price_1", true, 3
+		read.PlanID, read.PriceID, read.UnknownPrice, read.CheckoutPlanID, read.CheckoutSeats = 2, "price_1", true, 3, 6
 		read.BeganAt, read.EndedAt, read.SyncedAt, read.UpdatedAt, read.NextSyncAt, read.PaidUntil, read.EndsAt, read.PayableUntil = &now, &now, &now, now, 77, &now, &now, &now
 		read.NextFrom, read.NextPlanID, read.NextPriceID, read.NextSeats, read.NextExtraAgents = &now, 3, "price_2", 4, 5
 		read.PendingUntil, read.AgentPriceID, read.PlanSince = &now, "price_a", &now
@@ -312,7 +312,7 @@ func TestReadings(t *testing.T) {
 		}
 		row, err := r.GetByOrganization(ctx, 1)
 		if err != nil || row.Status != model.StatusEnded || row.Seats != 2 || row.ExtraAgents != 3 || !row.TrialUsed || row.SubscriptionID != "sub_1" ||
-			row.BeganAt == nil || !row.BeganAt.Equal(now) || !row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != rows[1].Readings+1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
+			row.BeganAt == nil || !row.BeganAt.Equal(now) || !row.EndedAt.Equal(now) || !row.PaidUntil.Equal(now) || !row.EndsAt.Equal(now) || !row.PayableUntil.Equal(now) || !row.PendingUntil.Equal(now) || row.PlanSince == nil || !row.PlanSince.Equal(now) || row.AgentPriceID != "price_a" || !row.SyncedAt.Equal(now) || row.NextSyncAt != 77 || row.Readings != rows[1].Readings+1 || !row.NextFrom.Equal(now) || row.NextPlanID != 3 || row.NextPriceID != "price_2" || row.NextSeats != 4 || row.NextExtraAgents != 5 || row.PlanID != 2 || row.CheckoutPlanID != 3 || row.CheckoutSeats != 6 || row.PriceID != "price_1" || !row.UnknownPrice || row.CustomerID == nil || *row.CustomerID != one || row.FreeEndsAt == nil || !row.FreeEndsAt.Equal(now) {
 			t.Errorf("then %+v, %v", row, err)
 		}
 	})
@@ -542,5 +542,59 @@ func TestAHoldBeginsWithTheRow(t *testing.T) {
 		if !is || h.Until < began.Add(time.Minute+time.Second).Unix() {
 			t.Errorf("%v, and the wait is of its time: until %d, asked at %d", is, h.Until, began.Unix())
 		}
+	})
+}
+
+// What Stripe reports is stored once nobody else holds the organization, as
+// somebody does who is joining. When that takes too long nothing is stored, and
+// whoever read it asks Stripe again.
+func TestAReadingWaitsForWhoJoins(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		r := repo(db)
+		organization(t, db, 1)
+		must(t, db.Create(&model.Subscription{OrganizationID: 1, Status: model.StatusActive, Seats: 2}).Error)
+		read, err := r.GetByOrganization(ctx, 1)
+		must(t, err)
+		read.Seats = 1
+		joining := func() *gorm.DB {
+			t.Helper()
+			tx := db.Begin()
+			_, err := authn.HoldPeople(tx, 1)
+			must(t, tx.Error, err)
+			return tx
+		}
+		tx, done := joining(), make(chan error, 1)
+		go func() {
+			ok, err := r.SaveReading(ctx, read)
+			if err == nil && !ok {
+				err = errors.New("it was not saved")
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("it did not wait: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		must(t, tx.Commit().Error, <-done)
+		if row, err := r.GetByOrganization(ctx, 1); err != nil || row.Seats != 1 {
+			t.Errorf("then %+v, %v", row, err)
+		}
+		// One whose organization is gone is read all the same, to be ended.
+		must(t, db.Create(&model.Subscription{OrganizationID: 9, Status: model.StatusActive}).Error)
+		gone, err := r.GetByOrganization(ctx, 9)
+		must(t, err)
+		if ok, err := r.SaveReading(ctx, gone); err != nil || !ok {
+			t.Errorf("without its organization: %v, %v", ok, err)
+		}
+		if db.Name() != "postgres" {
+			return // it has its own time to wait
+		}
+		tx = joining()
+		read.Readings++
+		if ok, err := r.SaveReading(ctx, read); err != nil || ok {
+			t.Errorf("others have it: %v, %v", ok, err)
+		}
+		must(t, tx.Rollback().Error)
 	})
 }

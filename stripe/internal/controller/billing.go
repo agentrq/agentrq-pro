@@ -82,7 +82,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.People, out.Invited, err = c.places(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
-	out.SeatsUnknown = c.Inviting && seatsUnknown(out.Subscription, c.Now())
+	if c.Inviting {
+		out.SeatsUnknown, out.Ordered = seatsUnknown(out.Subscription, c.Now()), ordered(out.Subscription, c.Now())
+	}
 	plans, err := c.Repository.ListPlans(ctx)
 	if err != nil {
 		return entity.Billing{}, err
@@ -101,6 +103,9 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		}
 	}
 	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
+	if out.Closed {
+		out.Ordered = 0 // Nobody can join it, whatever is ordered.
+	}
 	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
@@ -169,7 +174,7 @@ func (c *controller) places(ctx context.Context, organizationID int64) (people, 
 // Checkout keeps an organization to one subscription, also when it is asked
 // twice at once: the newest page alone can be paid, and its address is given
 // out only once nothing was bought on an older one.
-func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (string, error) {
+func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Order) (url string, _ error) {
 	if err := c.admin(ctx, &who); err != nil {
 		return "", err
 	}
@@ -186,6 +191,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if c.Terms.Lacks() != "" {
 		return "", entity.ErrNotOffered
 	}
+	seen := orderOf(s)
 	p, price, err := c.offer(ctx, o)
 	if err != nil {
 		return "", err
@@ -236,6 +242,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	} else if err != nil {
 		return "", noAnswer(err)
 	}
+	made := checkout{planID: p.ID, seats: o.Seats, until: until, seen: seen}
+	defer func() {
+		if url == "" {
+			c.forgetOrder(ctx, who.OrganizationID, made)
+		}
+	}()
 	// The receipts go to who pays, not to who opened the first page. Only now can
 	// nobody pay on that one any more, with this address on it.
 	if err := c.Service.SaveCustomerEmail(ctx, order.CustomerID, who.Email); err != nil {
@@ -244,17 +256,33 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	// Another admin's page that came in between has this address now. Nobody
 	// pays on it either: they open a new one.
 	if err := c.Service.EndCheckouts(ctx, order.CustomerID, page.ID); errors.Is(err, service.ErrReplaced) {
-		return "", cmp.Or(noAnswer(c.Service.EndCheckouts(ctx, order.CustomerID, "")), error(entity.ErrBusy))
+		theirs, failed := c.Repository.GetByOrganization(ctx, who.OrganizationID)
+		if err := c.Service.EndCheckouts(ctx, order.CustomerID, ""); err != nil {
+			return "", noAnswer(err)
+		}
+		if failed != nil {
+			return "", failed
+		}
+		made.seen = orderOf(mapper.SubscriptionToEntity(theirs)) // It is over as well.
+		return "", entity.ErrBusy
 	} else if err != nil {
 		return "", noAnswer(err)
 	}
 	// Read again once the page is over, for whom neither the page nor a
 	// webhook tells of it.
-	made := checkout{planID: p.ID, until: until}
 	if trial > 0 {
 		made.userID = who.UserID
 	}
 	s, err = c.canSubscribe(ctx, who.OrganizationID, made)
+	if errors.Is(err, entity.ErrBusy) {
+		// Theirs may be of a page that was ended for this one before it was
+		// written down. With none open beside this one, whose address nobody
+		// gets either, theirs is over.
+		theirs, failed := c.Repository.GetByOrganization(ctx, who.OrganizationID)
+		if failed == nil && c.Service.EndCheckouts(ctx, order.CustomerID, page.ID) == nil {
+			made.seen = orderOf(mapper.SubscriptionToEntity(theirs))
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -278,6 +306,16 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
+}
+
+// forgetOrder forgets made, whose page nobody got the address of, and the order
+// before it, whose page is over: neither is to keep somebody from joining. That
+// is only for as long as such a page is open, should it fail.
+func (c *controller) forgetOrder(ctx context.Context, organizationID int64, made checkout) {
+	made.refused = true
+	if _, _, err := c.refresh(context.WithoutCancel(ctx), organizationID, made); err != nil && !errors.Is(err, entity.ErrNotFound) {
+		zlog.Warn().Err(err).Int64("organization_id", organizationID).Msg("[stripe] an order that was refused could not be forgotten: nobody joins beyond its seats until its page is over")
+	}
 }
 
 // endFormerAdmins has nobody pay on a page that somebody opened who is no admin

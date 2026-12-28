@@ -32,6 +32,9 @@ type (
 		// SeatsUnknown is whether nobody can say how many they are now, as while
 		// they are being changed: whoever is in stays, and nobody joins.
 		SeatsUnknown bool
+		// Ordered are the seats of an order that may be paid any moment, 0 for
+		// none, where there are no Seats yet: nobody joins beyond them.
+		Ordered int64
 		// Closed is an organization that cannot work until it has seen to its
 		// plan, which nobody joins either. It has no Seats, and that is no limit
 		// for one that is not closed.

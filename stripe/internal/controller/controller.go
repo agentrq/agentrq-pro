@@ -6,6 +6,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -235,9 +236,33 @@ func (c *controller) Refresh(ctx context.Context, organizationID int64) (entity.
 // checkout is a page of Stripe's for a plan, which can be paid until a time.
 type checkout struct {
 	planID int16
+	seats  int64
 	until  time.Time
 	// userID is who has the trial if it is paid; 0 for a page with none.
 	userID int64
+	// seen is the order that was written down when it was begun: its page is
+	// over by now. Another one is of somebody who orders at the same time.
+	seen order
+	// refused is that nobody got the address of the page: it is forgotten.
+	refused bool
+}
+
+// order is what is written down of a checkout; zero for none.
+type order struct {
+	planID       int16
+	seats, until int64
+}
+
+func orderOf(s entity.Subscription) order {
+	if s.CheckoutPlanID == entity.PlanNone {
+		return order{}
+	}
+	return order{s.CheckoutPlanID, s.CheckoutSeats, s.PayableUntil.Unix()}
+}
+
+// theirs is whether o was written down by somebody else since made was begun.
+func (made checkout) theirs(o order) bool {
+	return o != (order{}) && o != made.seen && o != (order{made.planID, made.seats, made.until.Unix()})
 }
 
 // refresh is Refresh, after made was made, or, with none, as any other time. It
@@ -256,6 +281,10 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if !c.readable(was) {
 			return was, entity.Bought{}, nil
 		}
+		theirs := made.theirs(orderOf(was))
+		if made.planID != entity.PlanNone && !made.refused && theirs {
+			return was, entity.Bought{}, entity.ErrBusy
+		}
 		asked := c.Now()
 		subs, err := c.Service.Subscriptions(ctx, was.CustomerID)
 		if err != nil {
@@ -266,11 +295,8 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
-		if asked.After(was.PayableUntil) {
-			was.CheckoutPlanID, was.CheckoutUserID = entity.PlanNone, 0
-		}
-		if made.planID != entity.PlanNone {
-			was.CheckoutPlanID, was.PayableUntil, was.CheckoutUserID = made.planID, made.until, made.userID
+		if made.planID != entity.PlanNone && !made.refused {
+			was.CheckoutPlanID, was.CheckoutSeats, was.PayableUntil, was.CheckoutUserID = made.planID, made.seats, made.until, made.userID
 		}
 		now := c.Now()
 		known := mapper.PricesToEntity(prices)
@@ -279,7 +305,19 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
-		saved, err := c.saveReading(ctx, is, began(stored, is), !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), now)
+		if asked.After(is.PayableUntil) || made.refused && !theirs {
+			// One whose first payment did not go through can still be paid, on a
+			// page of its own.
+			is.CheckoutPlanID, is.CheckoutSeats = is.Unfinished.PlanID, is.Unfinished.Seats
+			if is.CheckoutPlanID == entity.PlanNone {
+				is.CheckoutUserID = 0
+			}
+		}
+		var ordered int64
+		if made.planID != entity.PlanNone && !made.refused && is.CanSubscribe() {
+			ordered = made.seats
+		}
+		saved, err := c.saveReading(ctx, is, began(stored, is), !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), ordered, now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -321,19 +359,26 @@ func began(stored, is entity.Subscription) int64 {
 // saveReading stores s, read at now, and that the trial was userID's, unless
 // that is 0. resumed is that it was cancelled and is not any more: whoever
 // cancels again is told again. It is false, and nothing is stored, if another
-// was saved since.
-func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, resumed bool, now time.Time) (saved bool, _ error) {
+// was saved since. ordered are the seats of an order made just now, 0 for none:
+// with more people than that it is ErrAmount, and nothing is stored.
+func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, resumed bool, ordered int64, now time.Time) (saved bool, _ error) {
 	if s.TrialUsed {
 		// There is no other for them: nobody has to be named any more.
 		s.CheckoutUserID = 0
 	}
 	row := mapper.ReadingToModel(s, nextReading(s, now))
-	if userID == 0 && !resumed {
+	if userID == 0 && !resumed && ordered == 0 {
 		return c.Repository.SaveReading(ctx, row)
 	}
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
 		if saved, err = r.SaveReading(ctx, row); err != nil || !saved {
 			return err
+		}
+		if ordered > 0 {
+			// Whoever joined is in by now, and nobody else before this is over.
+			if people, _, err := r.CountPlaces(ctx, s.OrganizationID); err != nil || people > ordered {
+				return cmp.Or(err, error(entity.ErrAmount))
+			}
 		}
 		if resumed {
 			err = r.DeleteNoticesOf(ctx, s.OrganizationID, model.NoticeCanceled)

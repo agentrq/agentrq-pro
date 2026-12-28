@@ -96,7 +96,11 @@ func TestPlanOf(t *testing.T) {
 	says("ended", 7, closed)
 	set(map[string]any{"reopened": true})
 	says("let work without one", 7, open)
+	set(map[string]any{"checkout_plan_id": 2, "checkout_seats": 5, "payable_until": now})
+	says("let work without one, and ordered", 7, limit.Plan{KeepsData: true, Ordered: 5})
 	set(map[string]any{"reopened": false})
+	says("ended, and ordered", 7, closed)
+	set(map[string]any{"checkout_plan_id": 0, "checkout_seats": 0, "payable_until": nil})
 	sold := w.Terms
 	w.Terms.Version = ""
 	says("nobody can subscribe, for want of the terms' version", 7, open)

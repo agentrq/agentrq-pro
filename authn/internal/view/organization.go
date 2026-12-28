@@ -25,12 +25,14 @@ type Organization struct {
 	// limit. SeatsUnknown is that nobody can say it now, and nobody joins.
 	// PlansURL is the page of the web app where there are more, where there is a
 	// limit.
-	People       int64    `json:"people"`
-	Invited      int64    `json:"invited"`
-	Seats        int64    `json:"seats"`
-	SeatsUnknown bool     `json:"seatsUnknown,omitempty"`
-	PlansURL     string   `json:"plansUrl,omitempty"`
-	Members      []Member `json:"members"`
+	People       int64 `json:"people"`
+	Invited      int64 `json:"invited"`
+	Seats        int64 `json:"seats"`
+	SeatsUnknown bool  `json:"seatsUnknown,omitempty"`
+	// Ordered are the seats of an order that is not paid yet.
+	Ordered  int64    `json:"ordered,omitempty"`
+	PlansURL string   `json:"plansUrl,omitempty"`
+	Members  []Member `json:"members"`
 	// Deletable is whether the person who asks may delete it.
 	Deletable bool `json:"deletable,omitempty"`
 }
