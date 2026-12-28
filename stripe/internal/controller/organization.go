@@ -28,14 +28,20 @@ func OrganizationMade(ctx context.Context, r repository.Repository, id int64, no
 
 // AccountDeleted is the account userID deleted just now, with its organization,
 // in r's transaction, whether the add-on is on or not. Nothing here names the
-// person after it. What is known of an
-// organization that is gone goes too, but for one with a customer: what it
-// bought, or is about to pay on an open page, has to be cancelled first, or
-// Stripe goes on charging. endGone does that.
+// person after it.
 func AccountDeleted(ctx context.Context, r repository.Repository, userID int64) error {
 	if err := r.ForgetPerson(ctx, userID); err != nil {
 		return err
 	}
+	return OrganizationGone(ctx, r)
+}
+
+// OrganizationGone is an organization that was deleted just now, in r's
+// transaction. What is known of it goes, but for one with a customer: what it
+// bought, or is about to pay on an open page, has to be cancelled first, or
+// Stripe goes on charging. endGone does that. Deleted by its founder, the
+// person stays, and so does that they had their trial.
+func OrganizationGone(ctx context.Context, r repository.Repository) error {
 	rows, err := r.ListWithoutOrganization(ctx)
 	if err != nil {
 		return err

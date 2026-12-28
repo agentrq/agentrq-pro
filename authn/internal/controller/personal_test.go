@@ -176,10 +176,10 @@ func (m *memory) GetGuest(_ context.Context, userID int64) (model.Guest, error) 
 	return model.Guest{}, repository.ErrNotFound
 }
 
-func (m *memory) IsGuest(_ context.Context, userID int64) (bool, error) {
+func (m *memory) HasNone(_ context.Context, userID int64) (bool, error) {
 	_, guest := m.guests[userID]
 	_, own := m.members[userID]
-	return guest && !own, m.call("IsGuest")
+	return guest && !own, m.call("HasNone")
 }
 
 func (m *memory) SaveGuest(_ context.Context, g model.Guest) error {

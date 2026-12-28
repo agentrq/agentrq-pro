@@ -46,7 +46,7 @@ const (
 )
 
 // Telemetry are the actions the add-on counts.
-var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}}
+var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}, {Name: ActionOrganizationDelete}}
 
 type (
 	// Organizations knows which organization a person works in.
@@ -224,7 +224,7 @@ func (o *organizations) Settle(ctx context.Context, personID int64) error {
 }
 
 func (o *organizations) HasNone(ctx context.Context, personID int64) (bool, error) {
-	return o.Repository.IsGuest(ctx, personID)
+	return o.Repository.HasNone(ctx, personID)
 }
 
 func (o *organizations) Create(ctx context.Context, personID int64) (entity.Organization, error) {
@@ -265,6 +265,9 @@ func (o *organizations) Of(ctx context.Context, userID int64) (entity.Organizati
 		return entity.Organization{}, err
 	}
 	org, err := o.Repository.GetOrganization(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return entity.Organization{}, ErrNoAccount // deleted
+	}
 	if err != nil {
 		return entity.Organization{}, err
 	}

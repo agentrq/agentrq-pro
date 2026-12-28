@@ -74,8 +74,9 @@ type (
 		// undecided, which it answers.
 		GetGuest(ctx context.Context, userID int64) (model.Guest, error)
 		SaveGuest(ctx context.Context, g model.Guest) error
-		// IsGuest is whether userID is a guest with no Personal organization.
-		IsGuest(ctx context.Context, userID int64) (bool, error)
+		// HasNone is whether userID has no organization of their own on
+		// purpose: a guest with none, or one who deleted theirs.
+		HasNone(ctx context.Context, userID int64) (bool, error)
 		SaveDecided(ctx context.Context, userID int64) error
 		DeleteGuest(ctx context.Context, userID int64) error
 		DeleteUndecided(ctx context.Context, userID int64) (bool, error)
@@ -106,6 +107,7 @@ type (
 		DeleteMemberships(ctx context.Context, userID int64) error
 
 		Members
+		Deletions
 	}
 
 	// Params are what New makes a Repository from.
@@ -145,9 +147,11 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
 }
 
-// Admins selects the admins among them: organization_id and user_id.
+// Admins selects the admins among them: organization_id and user_id. A deleted
+// organization has none.
 func Admins(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Member{}).Select("organization_id", "user_id").Where("role = ?", model.RoleAdmin)
+	return db.Model(&model.Member{}).Select("organization_id", "user_id").Where("role = ?", model.RoleAdmin).
+		Where("NOT EXISTS (SELECT 1 FROM addon_authn_organizations AS d WHERE d.id = addon_authn_members.organization_id AND d.deleted_at IS NOT NULL)")
 }
 
 // HoldPersonal holds the account's Personal organization until tx ends, and is
@@ -160,14 +164,19 @@ func HoldPersonal(tx *gorm.DB, userID int64) (bool, error) {
 	return res.RowsAffected > 0, res.Error
 }
 
-// Organizations selects the id of every organization.
+// there are the organizations that were not deleted.
+func there(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Organization{}).Where("deleted_at IS NULL")
+}
+
+// Organizations selects the id of every organization there is.
 func Organizations(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Organization{}).Select("id")
+	return there(db).Select("id")
 }
 
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB {
-	return db.Model(&model.Organization{}).Select("id", "name")
+	return there(db).Select("id", "name")
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.DB(ctx).WithContext(ctx) }
@@ -243,7 +252,7 @@ func (r *repository) GetPersonalID(ctx context.Context, userID int64) (int64, er
 
 func (r *repository) GetOrganization(ctx context.Context, id int64) (model.Organization, error) {
 	var found []model.Organization
-	if err := r.conn(ctx).Where("id = ?", id).Find(&found).Error; err != nil {
+	if err := r.conn(ctx).Where("id = ? AND deleted_at IS NULL", id).Find(&found).Error; err != nil {
 		return model.Organization{}, err
 	}
 	if len(found) == 0 {
@@ -282,7 +291,7 @@ func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []mod
 	err = r.conn(ctx).Table("addon_authn_members AS m").
 		Joins("JOIN addon_authn_members AS own ON own.organization_id = m.organization_id AND own.id = own.user_id").
 		Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
-		Where("m.user_id = ?", userID).Order("CASE WHEN m.id = m.user_id THEN 0 ELSE 1 END, m.created_at, m.id").
+		Where("m.user_id = ? AND o.deleted_at IS NULL", userID).Order("CASE WHEN m.id = m.user_id THEN 0 ELSE 1 END, m.created_at, m.id").
 		Select("own.user_id AS account_id, o.name, m.role").Scan(&joined).Error
 	return joined, err
 }
@@ -327,13 +336,15 @@ func (r *repository) GetGuest(ctx context.Context, userID int64) (model.Guest, e
 	return found[0], nil
 }
 
-// IsGuest is asked at every request of a person on their own account: one
-// statement, by two primary keys.
-func (r *repository) IsGuest(ctx context.Context, userID int64) (bool, error) {
+// HasNone is asked at every request of a person on their own account: one
+// statement, by primary keys.
+func (r *repository) HasNone(ctx context.Context, userID int64) (bool, error) {
 	db := r.conn(ctx)
-	var n int64
-	err := db.Model(&model.Guest{}).Where("id = ? AND NOT EXISTS (?)", userID, db.Model(&model.Member{}).Select("1").Where("id = ?", userID)).Count(&n).Error
-	return n > 0, err
+	guest := db.Model(&model.Guest{}).Select("1").Where("id = ? AND NOT EXISTS (?)", userID, db.Model(&model.Member{}).Select("1").Where("id = ?", userID))
+	deleted := ofDeleted(db).Select("1").Where("m.id = ?", userID)
+	var none bool
+	err := db.Raw("SELECT EXISTS (?) OR EXISTS (?)", guest, deleted).Scan(&none).Error
+	return none, err
 }
 
 func (r *repository) SaveGuest(ctx context.Context, g model.Guest) error {

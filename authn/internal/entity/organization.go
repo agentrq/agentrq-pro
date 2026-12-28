@@ -84,6 +84,8 @@ type Organization struct {
 	CreatedAt   time.Time
 	// Members are its people, the first to join first.
 	Members []Member
+	// Deletable is whether the person who asks may delete it.
+	Deletable bool
 	// Inviting is whether anybody can be invited on this server now.
 	Inviting bool
 	// People are how many are in it or invited to it, and Seats how many may
