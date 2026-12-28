@@ -1235,7 +1235,7 @@ func TestAnUnfinishedOrderCounts(t *testing.T) {
 	at := now.Add(open + time.Minute)
 	w.Now = func() time.Time { return at }
 	must(t, w.readDue(ctx))
-	if plan, err := PlanOf(ctx, w.repo, ada.AccountID, at); err != nil || plan.Ordered != 2 {
+	if plan, err := PlanOf(ctx, w.repo, w.Terms, ada.AccountID, at); err != nil || plan.Ordered != 2 {
 		t.Errorf("it can be paid: %+v, %v", plan, err)
 	}
 	unfinished.Status = "incomplete_expired"
