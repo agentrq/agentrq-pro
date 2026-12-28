@@ -228,6 +228,7 @@ func (b *broken) Transaction(ctx context.Context, steps func(repository.Reposito
 	return b.Repository.Transaction(ctx, func(r repository.Repository) error {
 		in := *b
 		in.Repository = r
+		defer func() { b.overtaken = in.overtaken }()
 		return steps(&in)
 	})
 }
@@ -316,13 +317,6 @@ func (b *broken) PersonalOrganization(ctx context.Context, userID int64) (int64,
 	return b.Repository.PersonalOrganization(ctx, userID)
 }
 
-func (b *broken) IsAdmin(ctx context.Context, organizationID, userID int64) (bool, error) {
-	if err := b.fail("IsAdmin"); err != nil {
-		return false, err
-	}
-	return b.Repository.IsAdmin(ctx, organizationID, userID)
-}
-
 func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, error) {
 	if err := b.fail("CountPeople"); err != nil {
 		return 0, err
@@ -353,6 +347,8 @@ func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next ti
 }
 
 type world struct {
+	// nameless is whether nobody's name can be read.
+	nameless bool
 	*controller
 	// agents are how many each plan allows an organization; -1 for no limit.
 	agents map[int16]int64
@@ -401,7 +397,17 @@ func start(t *testing.T) *world {
 			}
 			return values, w.limits
 		},
-		ActiveAgents:  func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
+		ActiveAgents: func(_ context.Context, userID int64) (int64, error) { return userID, w.count },
+		Names: func(_ context.Context, ids []int64) (map[int64]string, error) {
+			if w.nameless {
+				return nil, down
+			}
+			out := map[int64]string{}
+			for _, id := range ids {
+				out[id] = fmt.Sprintf("Person %d", id)
+			}
+			return out, nil
+		},
 		ClosedChanged: func(context.Context) error { w.opened++; return w.notOpened },
 		MailOn:        func() bool { return !w.noMail },
 		Email: func(_ context.Context, userID int64, subject, body string) error {

@@ -18,6 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/limit"
@@ -262,7 +266,7 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, page)
 		}
 		made := pretend.Checkouts()[had:]
-		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done") {
+		if len(made) != 1 || made[0].TrialDays != 7 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&checkout=done&account="+monoflake.ID(ada).String()) {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)
@@ -364,6 +368,90 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 	})
 }
 
+// callOn is s.Call of person's, who works on account.
+func callOn(t *testing.T, s *servertest.Server, person, account int64, method, path, body string) (int, string) {
+	t.Helper()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": monoflake.ID(person).String(), "acc": monoflake.ID(account).String(), "aud": []string{"actor:human:account"}, "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte("servertest-api"))
+	must(t, err)
+	rq := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
+	rq.AddCookie(&http.Cookie{Name: "at", Value: token})
+	rq.Header.Set("X-AgentRQ-Page-Account", monoflake.ID(account).String())
+	if body != "" {
+		rq.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, rq)
+	return w.Code, w.Body.String()
+}
+
+// Bob is a member of Ada's organization, which is closed, and the admin of his
+// own, which has a plan. On her account he sees who can pay, buys nothing for
+// either of the two, and can leave it for his own.
+func TestAMemberOfAClosedOrganization(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		had := len(pretend.Checkouts())
+		s := start(t, config, true, stripetest.Key)
+		letOut(t, pretend)
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		for id, name := range map[int64]string{ada: "Ada", bob: "Bob"} {
+			s.AddUser(id, name)
+			s.Call(id, "GET", "/organization", "")
+		}
+		const order = `{"planId":2,"period":"month","seats":1,"seatAmount":2000,"agentAmount":100,"trialDays":7}`
+		if status, body := s.Call(bob, "POST", "/billing/checkout", order); status != 200 {
+			t.Fatalf("%d %s", status, body)
+		}
+		pretend.Pay(pretend.Checkouts()[had].ID)
+		if status, body := s.Call(bob, "POST", "/billing/refresh", ""); status != 200 || !strings.Contains(body, `"status":"trial"`) {
+			t.Fatalf("%d %s", status, body)
+		}
+		joins := func(role int) {
+			t.Helper()
+			var hers int64
+			must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&hers).Error,
+				s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error,
+				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, ?)", time.Now(), hers, bob, role).Error)
+		}
+		joins(2)
+
+		if status, body := callOn(t, s, bob, ada, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
+			t.Errorf("her account is open: %d %s", status, body)
+		}
+		for _, c := range [][3]string{
+			{"GET", "/billing"}, {"POST", "/billing/refresh"}, {"GET", "/billing/payment"}, {"POST", "/billing/portal"}, {"POST", "/billing/checkout", order},
+			{"POST", "/billing/quote", `{"planId":2,"period":"month","seats":1}`}, {"POST", "/billing/change", `{"planId":2,"period":"month","seats":1,"quote":{"at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}}`},
+			{"POST", "/billing/change/undo", `{}`},
+		} {
+			status, body := callOn(t, s, bob, ada, c[0], c[1], c[2])
+			if status != 403 || !strings.Contains(body, "which only an admin can choose. Ask Ada.") {
+				t.Errorf("a member's %s %s: %d %s", c[0], c[1], status, body)
+			}
+		}
+		if n := len(pretend.Checkouts()); n != had+1 {
+			t.Errorf("%d pages to pay on were made", n-had)
+		}
+
+		// The way out, and where it leads.
+		if status, body := callOn(t, s, bob, ada, "GET", "/organizations", ""); status != 200 || !strings.Contains(body, `"accountId":"`+monoflake.ID(bob).String()+`"`) {
+			t.Errorf("where he can work: %d %s", status, body)
+		}
+		if status, body := s.Call(bob, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"status":"trial"`) {
+			t.Errorf("his own: %d %s", status, body)
+		}
+
+		// As an admin he pays for hers, not again for his.
+		joins(1)
+		if status, body := callOn(t, s, bob, ada, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"closed":true`) || !strings.Contains(body, `"people":2`) {
+			t.Errorf("an admin of hers: %d %s", status, body)
+		}
+	})
+}
+
 type blocks map[string]string
 
 func (b blocks) Populate(block string, v any) error {
@@ -426,6 +514,19 @@ func TestBuildRefuses(t *testing.T) {
 	if parts, err := build(h); err != nil || parts.Start == nil || parts.Stop == nil {
 		t.Errorf("a live key that is allowed: %v", err)
 	}
+}
+
+// The server's hook moves the trial of an account whose id is reset.
+func TestAccountIDReset(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, false, "")
+		must(t, s.DB().Create(&model.Trial{UserID: ada, CreatedAt: time.Now()}).Error,
+			s.DB().Transaction(func(tx *gorm.DB) error { return AddOn.Hooks.AccountIDReset(tx, ada, bob) }))
+		var of []int64
+		if must(t, s.DB().Model(&model.Trial{}).Pluck("user_id", &of).Error); !slices.Equal(of, []int64{bob}) {
+			t.Errorf("trials of %v", of)
+		}
+	})
 }
 
 func TestMissingSecret(t *testing.T) {

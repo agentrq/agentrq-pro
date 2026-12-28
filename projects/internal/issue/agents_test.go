@@ -76,14 +76,14 @@ func TestIssueRowsNameAnAgentTheJoinMissed(t *testing.T) {
 	if err != nil || tasks[0].AgentName != "claude-code" || tasks[1].AgentName != "" {
 		t.Errorf("tasks: %+v, %v", tasks, err)
 	}
-	m.EXPECT().ListIssueActivities(any, any, any, any).Return([]projectrepo.IssueActivityRow{{IssueActivity: projectmodel.IssueActivity{ID: 1, AgentID: 7}}}, nil)
-	history, err := r.ListIssueActivities(ctx, 1, 10, 0)
+	m.EXPECT().ListIssueActivities(any, any, any, any, any).Return([]projectrepo.IssueActivityRow{{IssueActivity: projectmodel.IssueActivity{ID: 1, AgentID: 7}}}, nil)
+	history, err := r.ListIssueActivities(ctx, 1, 0, 10, 0)
 	if err != nil || history[0].AgentName != "claude-code" {
 		t.Errorf("history: %+v, %v", history, err)
 	}
 	// A link found in the agent's first reply names it at once.
-	m.EXPECT().ListIssueLinks(any, any, any).Return([]projectrepo.IssueLinkRow{{IssueLink: projectmodel.IssueLink{ID: 1, AgentID: 7}}, {IssueLink: projectmodel.IssueLink{ID: 2}}}, nil)
-	links, err := r.ListIssueLinks(ctx, 1, time.Time{})
+	m.EXPECT().ListIssueLinks(any, any, any, any).Return([]projectrepo.IssueLinkRow{{IssueLink: projectmodel.IssueLink{ID: 1, AgentID: 7}}, {IssueLink: projectmodel.IssueLink{ID: 2}}}, nil)
+	links, err := r.ListIssueLinks(ctx, 1, 0, time.Time{})
 	if err != nil || links[0].AgentName != "claude-code" || links[1].AgentName != "" {
 		t.Errorf("links: %+v, %v", links, err)
 	}

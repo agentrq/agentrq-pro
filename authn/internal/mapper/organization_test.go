@@ -53,6 +53,26 @@ func TestOrganizationToEntity(t *testing.T) {
 	}
 }
 
+func TestJoinedToEntity(t *testing.T) {
+	want := entity.Workplace{AccountID: 7, Name: "Acme", Role: entity.RoleMember}
+	if got := JoinedToEntity(model.Joined{AccountID: 7, Name: "Acme", Role: 2}); got != want {
+		t.Errorf("read as %+v, want %+v", got, want)
+	}
+}
+
+func TestWorkplacesToView(t *testing.T) {
+	for want, ws := range map[string][]entity.Workplace{
+		`{"accounts":[{"accountId":"00000000007","name":"Personal","role":"admin"},{"accountId":"00000000008","name":"Bob","role":"member"}]}`: {
+			{AccountID: 7, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 8, Name: "Bob", Role: entity.RoleMember},
+		},
+		`{"accounts":[]}`: nil,
+	} {
+		if got, _ := json.Marshal(WorkplacesToView(ws)); string(got) != want {
+			t.Errorf("answered %s, want %s", got, want)
+		}
+	}
+}
+
 func TestOrganizationToView(t *testing.T) {
 	for want, o := range map[string]entity.Organization{
 		`{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin"}]}}`: {

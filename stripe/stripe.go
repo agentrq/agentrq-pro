@@ -8,6 +8,7 @@
 package stripe
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -134,6 +135,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		},
 		ClosedChanged: h.ClosedAccountsChanged,
 		Emails:        func(ctx context.Context, ids []int64) (map[int64]string, error) { return emails(ctx, h, ids) },
+		Names:         func(ctx context.Context, ids []int64) (map[int64]string, error) { return names(ctx, h, ids) },
 		Every:         5 * time.Minute, Pause: 100 * time.Millisecond, Grace: 5 * time.Second, Deleted: deleted,
 	})
 	// From here on, whoever comes has no plan yet. Those who were there have no
@@ -145,7 +147,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		return organizationMade(tx, id)
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf, All: c.LimitedPlans})
-	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity}
+	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
 		AdminRoutes:  handler.Admin(routes),
@@ -154,7 +156,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			List:    c.ClosedAccounts,
 			Pages:   []string{"/billing"},
 			Message: "This account needs a plan. Nothing runs until it has one, and nothing is deleted.",
-			Open:    append([]string{authn.OrganizationRead}, handler.BillingRoutes...),
+			Open:    append([]string{authn.OrganizationRead, authn.OrganizationList}, handler.BillingRoutes...),
 		},
 		Start: c.Start,
 		Stop:  c.Stop,
@@ -166,6 +168,16 @@ func emails(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, e
 	out := make(map[int64]string, len(users))
 	for id, u := range users {
 		out[id] = u.Email
+	}
+	return out, err
+}
+
+// names are what people are called: their address without a name.
+func names(ctx context.Context, h addon.Host, ids []int64) (map[int64]string, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]string, len(users))
+	for id, u := range users {
+		out[id] = cmp.Or(u.Name, u.Email)
 	}
 	return out, err
 }

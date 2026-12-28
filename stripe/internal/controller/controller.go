@@ -65,6 +65,8 @@ type (
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
 		Every, Pause time.Duration
+		// Names are what people are called, by their ids.
+		Names func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// ClosedChanged has every server read ClosedAccounts at once.
 		ClosedChanged func(ctx context.Context) error
 		// Deleted says that an account was deleted just now, and may be nil.

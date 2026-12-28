@@ -131,8 +131,8 @@ What somebody did in a second account stays in the database, under that account'
 | Setting | Env var | |
 |---|---|---|
 | `enabled` | `AGENTRQ_AUTHN_ENABLED` | Off by default. Read at every start. |
-| `google.clientId`, `google.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
-| `github.clientId`, `github.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
+| `google.clientId`, `google.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
+| `github.clientId`, `github.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
 | `oauth2Providers` | none | Any other providers, each with a button. |
 
 Each entry of `oauth2Providers` has:
@@ -161,7 +161,12 @@ Everyone has one organization, named **Personal**, on the **Free** plan, and is 
 - **New people** get theirs at their first sign-in.
 - **Deleting an account** deletes its Personal organization, with the add-on on or off.
 
-`GET /api/v1/organization` answers the signed-in person's own organization, and no one else's. While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
+
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched.
+- `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
+
+While the database cannot be read, requests are refused with a 503 and nobody is signed out.
 
 ## What a sign-in needs
 

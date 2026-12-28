@@ -239,8 +239,8 @@ Keep the state in an encrypted backend all the same.
    then on, change them on `/admin/config`. Changing the JWT secret in
    Secrets Manager does nothing. A new root access token there counts from the
    service's next task. **Never edit the encryption key**, the secret behind
-   `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`WorkspaceTokenKeySecret`, or
-   `workspace-token-key`), on its own: it encrypts those settings, and without
+   `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`EncryptionKeySecret`, or
+   `encryption-key`), on its own: it encrypts those settings, and without
    it they cannot be read. To change it, see
    [Change the encryption key](#change-the-encryption-key).
 4. To let people sign in with Google, GitHub or your own provider, turn on
@@ -336,13 +336,6 @@ you go back across [Sign-in](#the-sign-in-setting), set `SignInEnabled=false`
 (`sign_in_enabled = false`) in the first of these too: left `true`, it moves
 the accounts again.
 
-The task gets the encryption key under two names, from the one secret:
-`AGENTRQ_SECRETS_ENCRYPTION_KEY`, its current name, and
-`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, its old one, for images before agentrq-pro
-v0.4.5, which you may go back to. A newer server's log says the old one can be
-removed; leave it in the template. A stack or module updated from an earlier
-template keeps its secret and its value: only the task definition changes.
-
 **Turn [Sign-in](../../authn/README.md#before-the-upgrade) on after an update,
 never with it.** Its first start moves the accounts to where an older release
 does not look. If that start then failed, ECS would bring the older image back
@@ -402,8 +395,10 @@ event was about may have changed or gone since.
 **Multi-AZ** (`DbMultiAz`, `db_multi_az`) is on by default and costs about
 twice as much as a single instance. Without it, the zone the database is in is
 a single point of failure however many tasks run. With it, a failover still
-takes a minute or two, and a database away for longer than about 25 s takes
-every task down: ECS starts them again once it is back.
+takes a minute or two. After about 25 s without the database every task
+answers 503, and goes on by itself once it is back. Away for longer than about
+5 minutes, the tasks fail their health checks and ECS replaces them. A new
+task is ready only once the database is back.
 
 **Connections.** `DbConnectionsPerTask` (`db_connections_per_task`, 50) is
 the most each task opens (`AGENTRQ_POSTGRES_MAX_OPEN_CONNS`). Each task also
@@ -854,14 +849,14 @@ for CloudFormation:
 
 ```sh
 key=$(aws cloudformation describe-stack-resource --stack-name agentrq \
-  --logical-resource-id WorkspaceTokenKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
+  --logical-resource-id EncryptionKeySecret --query StackResourceDetail.PhysicalResourceId --output text)
 ```
 
 For Terraform (`agentrq` there is the module's `name`):
 
 ```sh
 key=$(aws secretsmanager list-secrets --output text \
-  --query "SecretList[?starts_with(Name, 'agentrq/workspace-token-key-')].ARN")
+  --query "SecretList[?starts_with(Name, 'agentrq/') && ends_with(Description, 's encryption key.')].ARN")
 ```
 
 Then, for both. A key is waiting only when the secret's newest version is the

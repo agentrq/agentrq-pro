@@ -47,7 +47,7 @@ output "key_change" {
     service             = aws_ecs_service.this.name
     task_subnets        = join(",", var.private_subnet_ids)
     task_security_group = aws_security_group.task.id
-    key_secret          = aws_secretsmanager_secret.this["workspace-token-key"].arn
+    key_secret          = aws_secretsmanager_secret.this["encryption-key"].arn
     earlier_key_secret  = local.other_key_arns[0]
     rekey_task          = aws_ecs_task_definition.rekey[0].arn
     log_group           = aws_cloudwatch_log_group.this.name

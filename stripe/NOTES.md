@@ -90,6 +90,10 @@
   another. It is of who made the page that was paid, so that name stands in the
   row until then, and `ForgetPerson` takes both with the account. It adds to
   `readings`, or a reading that is under way would bring the person back.
+- **Billing goes by the account somebody works on (`Host.AccountID`), never by
+  the organization in `Host.Identity`**, which is always their own: a member
+  would see, and buy, a plan for theirs on the page of another's. Whether they
+  may is `admin`, at every request.
 - **The row of an organization that is gone stays while it has a customer**, also
   one that bought nothing: a page of Stripe's may still be open. `endGone` ends
   the open pages first and the subscriptions after, and deletes the row only
@@ -187,8 +191,6 @@
 - **Of a customer deleted in Stripe, its ended subscriptions are still listed**,
   and only a new checkout or the portal is refused. So `Checkout` makes a new
   one then.
-- **Root's session names no organization** (`admin`): it is found by the
-  account.
 - **What is decided is decided in `internal/controller`**: which subscription
   counts (`reading.go`), who gets which row (`organization.go`), when a plan is
   made (`plan.go`), what an admin may save (`plans.go`), and who may buy what

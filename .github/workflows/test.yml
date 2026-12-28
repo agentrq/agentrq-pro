@@ -76,7 +76,10 @@ jobs:
       # layout. The end-to-end run (deploy/test/e2e.sh) needs privileged
       # containers and a licence key, so it is run by hand.
       - name: shellcheck
-        run: shellcheck -x deploy/*.sh deploy/offline/*.sh deploy/test/*.sh deploy/aws/test/*.sh
+        run: shellcheck -x deploy/*.sh deploy/offline/*.sh deploy/test/*.sh deploy/aws/test/*.sh scripts/release-mark*.sh
+
+      - name: The line a release's notes carry
+        run: sh scripts/release-mark-test.sh
 
       - name: setup.sh in every layout
         run: deploy/test/render-test.sh

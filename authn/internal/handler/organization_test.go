@@ -28,29 +28,40 @@ func (f fakeOrganizations) Of(_ context.Context, userID int64) (entity.Organizat
 	return entity.Organization{ID: userID * 10, Name: "Personal", Plan: entity.PlanFree, Members: []entity.Member{{Account: entity.Account{ID: userID, Name: "Ada"}, Role: entity.RoleAdmin}}}, f.err
 }
 
-func TestOrganization(t *testing.T) {
+func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
+	return []entity.Workplace{{AccountID: personID, Name: "Personal", Role: entity.RoleAdmin}}, f.err
+}
+
+// The organization is that of the account worked on, and the list the
+// person's.
+func TestOrganizations(t *testing.T) {
 	for _, c := range []struct {
+		path   string
 		err    error
 		status int
 		body   string
 	}{
-		{nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
-		{controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
-		{io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
+		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
+		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
+		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Personal","plan":"free","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin"}]}}`},
+		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
+		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
 		app := fiber.New()
 		OrganizationRoutes(OrganizationParams{
 			Organizations: fakeOrganizations{err: c.err},
-			UserID:        func(fiber.Ctx) string { return monoflake.ID(7).String() },
+			PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+			AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
 		})(app)
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organization", nil))
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, c.path, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(res.Body)
 		if res.StatusCode != c.status || string(body) != c.body {
-			t.Errorf("%v: answered %d %s", c.err, res.StatusCode, body)
+			t.Errorf("%s: %v: answered %d %s", c.path, c.err, res.StatusCode, body)
 		}
 	}
 }

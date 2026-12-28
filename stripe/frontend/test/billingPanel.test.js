@@ -12,7 +12,7 @@ import addOn from '../index.js'
 const pro = { id: 2, name: 'Pro', description: 'For work.', trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000 }
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
-const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, offers: [pro] }
+const none = { status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -773,6 +773,22 @@ describe('the Billing tab', () => {
       await click('billing-look')
       expect(one('billing-stale')).toBeUndefined()
       expect(page.textContent).toContain('Cancelled. It works until')
+    })
+
+    it('says nothing of this organization to who paid for another', async () => {
+      at_('/settings?tab=addon-stripe-billing&checkout=done&account=8')
+      await open(active)
+      expect(text('billing-news')).toEqual(['You subscribed for another organization. This page shows the one you work in now.'])
+      expect(one('billing-begin')).toBeUndefined()
+      expect(window.location.search).toBe('?tab=addon-stripe-billing')
+      app.unmount()
+      at_('/settings?checkout=back&account=8')
+      await open(none)
+      expect(one('billing-news')).toBeUndefined()
+      app.unmount()
+      at_('/settings?checkout=done&account=7')
+      await open(active)
+      expect(text('billing-news')[0]).toContain('Your subscription has begun.')
     })
 
     it('is not said again when they go back in the browser', async () => {

@@ -23,6 +23,8 @@ import (
 // memory stands in for the repository, without a database: accounts, the
 // add-on's table of them, organizations and memberships.
 type memory struct {
+	repository.Repository // what these tests never ask for
+
 	accounts, table []int64
 	organizations   map[int64]model.Organization
 	members         map[int64]model.Member

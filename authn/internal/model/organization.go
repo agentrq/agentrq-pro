@@ -60,6 +60,15 @@ type Personal struct {
 	Member       Member
 }
 
+// Joined is a person's membership with the organization it is of: AccountID is
+// the account whose Personal organization that is, which what is made there
+// belongs to.
+type Joined struct {
+	AccountID int64
+	Name      string
+	Role      Role
+}
+
 // Counts are the accounts, those that are the admin of their own Personal
 // organization, and those organizations.
 type Counts struct {

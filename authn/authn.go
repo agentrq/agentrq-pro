@@ -26,7 +26,7 @@ import (
 var AddOn = addon.AddOn{
 	Name:       "authn",
 	Block:      block,
-	Defaults:   []byte(defaults),
+	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
 	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}},
@@ -84,10 +84,11 @@ func build(h addon.Host) (addon.Parts, error) {
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
+			WorksOn:      orgs.WorksOn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, UserID: h.PersonID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
 		// Before the server listens, so nobody is there without one.
 		Start: orgs.CatchUp,
 	}, nil

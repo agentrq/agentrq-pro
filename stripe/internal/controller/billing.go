@@ -11,12 +11,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -36,42 +38,52 @@ const (
 	billingPath = "/settings?tab=addon-stripe-billing"
 )
 
-// admin refuses whoever is no admin of the organization. The server names none
-// for root, who has their own as everybody has.
+// asked is how many admins somebody who is none is told of.
+const asked = 3
+
+// admin refuses whoever is no admin of the organization of the account they
+// work on, and tells them who is.
 func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
-	if who.OrganizationID == 0 {
-		who.Email = "" // root's is no address
-		id, err := c.Repository.PersonalOrganization(ctx, who.UserID)
-		if err != nil {
-			return err
+	id, err := c.Repository.PersonalOrganization(ctx, who.AccountID)
+	if err != nil {
+		return err
+	}
+	who.OrganizationID = id
+	admins, err := c.Repository.ListAdmins(ctx, id)
+	if err != nil || slices.Contains(admins, who.UserID) {
+		return err
+	}
+	admins = admins[:min(len(admins), asked)]
+	names, err := c.Names(ctx, admins)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("[stripe] the names of an organization's admins could not be read")
+	}
+	refusal := entity.NotAdminError{Closed: c.saysClosed(who.AccountID)}
+	for _, id := range admins {
+		if names[id] != "" {
+			refusal.Admins = append(refusal.Admins, names[id])
 		}
-		who.OrganizationID = id
 	}
-	is, err := c.Repository.IsAdmin(ctx, who.OrganizationID, who.UserID)
-	if err == nil && !is {
-		err = entity.ErrNotAdmin
-	}
-	return err
+	return refusal
 }
 
 func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
-	root := who.OrganizationID == 0 // who is never closed
 	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
-	return c.billing(ctx, who, root)
+	return c.billing(ctx, who)
 }
 
 // billing is Billing for who, an admin of the organization.
-func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (entity.Billing, error) {
+func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return entity.Billing{}, nil // no admin has decided yet
+		return entity.Billing{AccountID: who.AccountID}, nil // no admin has decided yet
 	}
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
+	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -99,7 +111,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (
 			out.Offers = append(out.Offers, p)
 		}
 	}
-	out.Closed = !root && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(out.Offers), out.Status) && !c.stuck(out.Subscription)
+	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(out.Offers), out.Status) && !c.stuck(out.Subscription)
 	rows, err := c.Repository.ListPrices(ctx, []string{out.PriceID, out.AgentPriceID, out.Next.PriceID})
 	if err != nil {
 		return entity.Billing{}, err
@@ -122,22 +134,21 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer, root bool) (
 		// Nobody is paid for: it is for everybody there is.
 		out.Seats = out.People
 	}
-	if out.ActiveAgents, err = c.ActiveAgents(ctx, who.UserID); err != nil {
+	if out.ActiveAgents, err = c.ActiveAgents(ctx, who.AccountID); err != nil {
 		return entity.Billing{}, err
 	}
 	return out, nil
 }
 
 func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
-	root := who.OrganizationID == 0
 	if err := c.admin(ctx, &who); err != nil {
 		return entity.Billing{}, err
 	}
 	if _, err := c.Refresh(ctx, who.OrganizationID); err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return entity.Billing{}, err
 	}
-	out, err := c.billing(ctx, who, root)
-	if err == nil && !out.Closed && c.saysClosed(who.UserID) {
+	out, err := c.billing(ctx, who)
+	if err == nil && !out.Closed && c.saysClosed(who.AccountID) {
 		// Another server opened it, and this one has not heard.
 		c.ReadClosed(ctx)
 	}
@@ -197,11 +208,14 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		if customer, err = c.newCustomer(ctx, who, s); err != nil {
 			return "", err
 		}
+	} else if err := c.Service.SaveCustomerEmail(ctx, customer, who.Email); err != nil && !errors.Is(err, service.ErrGone) {
+		// The receipts go to who pays, not to who opened the first page.
+		return "", noAnswer(err)
 	}
 	until := c.Now().Add(open)
 	order := service.Checkout{
 		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: o.Seats}}, TrialDays: trial, Managed: c.Managed,
-		DoneURL: c.Origin + billingPath + "&checkout=done", BackURL: c.Origin + billingPath + "&checkout=back", ExpiresAt: until,
+		DoneURL: c.back("done", who), BackURL: c.back("back", who), ExpiresAt: until,
 	}
 	page, err := c.Service.CreateCheckout(ctx, order)
 	if errors.Is(err, service.ErrGone) {
@@ -245,6 +259,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
 		Msg("a checkout was opened")
 	return page.URL, nil
+}
+
+// back is where who comes back to from Stripe. It names the account they were
+// on: by then their session may be on another one.
+func (c *controller) back(from string, who entity.Buyer) string {
+	return c.Origin + billingPath + "&checkout=" + from + "&account=" + monoflake.ID(who.AccountID).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who
@@ -385,7 +405,7 @@ func (c *controller) Portal(ctx context.Context, who entity.Buyer) (string, erro
 			return "", noAnswer(err)
 		}
 	}
-	url, err := c.Service.Portal(ctx, s.CustomerID, c.Origin+billingPath+"&checkout=portal")
+	url, err := c.Service.Portal(ctx, s.CustomerID, c.back("portal", who))
 	if errors.Is(err, service.ErrGone) {
 		return "", entity.ErrNoCustomer
 	}

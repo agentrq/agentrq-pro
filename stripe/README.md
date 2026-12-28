@@ -109,11 +109,11 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 
 ## Subscribing
 
-An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card.
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told whom to ask.
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
-- **The trial** is as long as the plan says, and once for each organization. Stripe asks for a card at its start and charges it at its end.
+- **The trial** is as long as the plan says, once for each organization, and once for each person who starts one. Stripe asks for a card at its start and charges it at its end.
 - **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.
 - **Every person in the organization is paid for.**
 - **More counts at once**: a bigger plan, more agents, or by the year instead of by the month. Stripe charges the rest of the paid period, and the price is shown before. If it is another one by the time somebody confirms, nothing is charged and it is shown again. If the payment does not go through, nothing changes, until it is paid on Stripe's page within a day or taken back.

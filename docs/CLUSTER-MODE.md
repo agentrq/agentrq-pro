@@ -33,9 +33,12 @@ Either address may be a port alone, such as `:8080`. The host is then found
 at start-up: the address this instance reaches Postgres from. Give the full
 `host:port` when that is loopback, as when Postgres runs on the same host.
 
-An instance that loses its node lease, or cannot renew it for 25 s, stops
-and exits, since another instance may then hold its number. Run instances
-with a restart policy, such as `--restart unless-stopped`.
+An instance that cannot renew its node lease for 25 s, as when Postgres is
+away, stays up but takes nothing: it answers 503, `/healthz` stays 200, and it
+goes on by itself once it can renew. Do not restart it meanwhile. After 10
+minutes without a renewal it exits, and at once if another instance holds its
+number. Run instances with a restart policy, such as
+`--restart unless-stopped`.
 
 ```sh
 PORT=2026
