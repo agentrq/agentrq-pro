@@ -135,6 +135,8 @@ type (
 		Origin string
 		// Mail is addon.Host's.
 		Mail func(ctx context.Context, to, subject, body string) error
+		// Leavers is told of whoever leaves.
+		Leavers *Leavers
 		// NextID, Count, Seats and UserByEmail are the server's, as addon.Host
 		// has them.
 		NextID      func() int64
@@ -507,6 +509,7 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, re
 	m.Count(ctx, addon.Count{Action: ActionMemberRemove, UserID: by.PersonID, Actor: "human"})
 	if leaves {
 		line(ctx, AuditLeave, organizationID).Msg("a member left an organization")
+		m.Leavers.Tell(ctx, by.AccountID, by.PersonID, "")
 		return nil
 	}
 	line(ctx, AuditMemberRemove, organizationID).Str("member_id", monoflake.ID(userID).String()).Msg("a member was removed from an organization")
@@ -589,8 +592,9 @@ func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, er
 // in its organization, whose work would go with it. It is the last to know
 // the address, which no invitation keeps, and whom they leave: the memberships
 // go later, but what they had waiting on those accounts, and the tokens of
-// their agents, which they may have copied, end with this.
-func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string) error {
+// their agents, which they may have copied, end with this. gone is called for
+// each account of another they leave.
+func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string, gone func(accountID int64)) error {
 	id, err := r.GetPersonalID(ctx, userID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return err
@@ -620,6 +624,7 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 		if err := r.MemberLeft(ctx, addon.MemberLeft{AccountID: j.AccountID, PersonID: userID}); err != nil {
 			return err
 		}
+		gone(j.AccountID)
 	}
 	email = entity.FoldEmail(email)
 	if err := r.DeleteInvitationsTo(ctx, email); err != nil {

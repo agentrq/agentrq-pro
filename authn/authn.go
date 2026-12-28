@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -53,12 +54,17 @@ func init() { addon.Register(AddOn) }
 // long every server takes to hear that it is closed. Tests shorten them.
 var every, settle, heard = time.Minute, 10 * time.Minute, time.Minute
 
+// leavers tells an organization's admins that somebody left, nil while the
+// add-on is off.
+var leavers atomic.Pointer[controller.Leavers]
+
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
 	repository.OnMembership(nil, nil)
 	OnOrganizationDeleted(nil)
 	forgetClosed()
+	leavers.Store(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -95,6 +101,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		ClosedChanged: h.ClosedAccountsChanged,
 		Every:         every, Grace: 5 * time.Second, Heard: heard,
 	})
+	told := controller.NewLeavers(&controller.Leavers{Repository: repo, People: people, Mail: h.Mail, Origin: h.Origin, Grace: 5 * time.Second})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
 		Organizations: orgs,
@@ -102,6 +109,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Inviting:      cfg.InvitePeople,
 		Origin:        h.Origin,
 		Mail:          h.Mail,
+		Leavers:       told,
 		NextID:        h.NextID,
 		Count:         h.Count,
 		Seats:         h.Seats,
@@ -118,6 +126,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		OAuth2:        cfg.oauth2(),
 	})
 	repository.OnMembership(h.MemberRemovedIn, h.MemberAdded)
+	leavers.Store(told)
 	inviting.Store(cfg.InvitePeople)
 	built.Store(true)
 	return addon.Parts{
@@ -145,7 +154,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			}
 			return deletions.Start(ctx)
 		},
-		Stop: deletions.Stop,
+		Stop: func(ctx context.Context) error { return errors.Join(deletions.Stop(ctx), told.Stop(ctx)) },
 	}, nil
 }
 
@@ -178,7 +187,12 @@ func accountCreated(tx *gorm.DB, a addon.Account) error {
 // accountDeleting refuses to delete an account others work on, and has no
 // invitation keep the address, whether the add-on is on or not.
 func accountDeleting(tx *gorm.DB, userID int64, email string, _ time.Time) error {
-	err := controller.BeforeDelete(repository.ContextOf(tx), repository.Within(tx), userID, email)
+	err := controller.BeforeDelete(repository.ContextOf(tx), repository.Within(tx), userID, email, func(accountID int64) {
+		// After the commit: an account that stays has not left.
+		if l := leavers.Load(); l != nil {
+			addon.AfterCommit(tx, func(ctx context.Context) { l.Tell(ctx, accountID, userID, email) })
+		}
+	})
 	if errors.Is(err, controller.ErrOthersIn) {
 		return &addon.Refusal{Status: http.StatusConflict, Message: err.Error()}
 	}

@@ -1104,3 +1104,46 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 		})
 	})
 }
+
+// The account's person is emailed when somebody leaves, by their own doing or
+// by deleting their account, and not when an admin removes them. Neither waits
+// for the mail server.
+func TestTheAccountsPersonIsEmailedThatSomebodyLeft(t *testing.T) {
+	mailed, answered := make(chan string, 9), make(chan struct{})
+	s := serve(t, map[string]string{"authn": "{enabled: true, invitePeople: true}"}, func(h *addon.Host) {
+		h.Mail = func(_ context.Context, to, subject, _ string) error {
+			<-answered
+			mailed <- to + ": " + subject
+			return nil
+		}
+	})
+	const founder, bob, cy, dee = 7, 8, 9, 10
+	for id, name := range map[int64]string{founder: "Fay", bob: "Bob", cy: "Cy", dee: "Dee"} {
+		s.AddUser(id, name)
+		s.organization(id)
+	}
+	s.name(founder)
+	s.join(3, bob, founder, 2)
+	s.join(4, cy, founder, 2)
+	s.join(5, dee, founder, 2)
+	s.want(founder, founder, http.MethodDelete, membersPath(dee), "", http.StatusNoContent, "")
+	s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+	if status, body := s.Call(cy, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+		t.Fatalf("cy's account: %d %s", status, body)
+	}
+	close(answered)
+	var got []string
+	for range 2 {
+		select {
+		case m := <-mailed:
+			got = append(got, m)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("mailed only %q", got)
+		}
+	}
+	// Bob's, and Cy's by the address, as there is no name any more.
+	slices.SortFunc(got, func(a, b string) int { return cmp.Compare(strings.Count(a, "@"), strings.Count(b, "@")) })
+	if len(mailed) != 0 || !strings.Contains(got[0], ": Bob has left ") || strings.Count(got[1], "@") != 2 || !strings.Contains(got[1], " has left ") {
+		t.Errorf("mailed %q", got)
+	}
+}
