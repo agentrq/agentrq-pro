@@ -219,9 +219,11 @@
   accepting one looks at no seats, so more would be in than are paid for. More
   seats can still be bought while there are fewer than people and invitations.
   Not while `authn.invitePeople` is off: nobody can take one back then.
-- **The trial's notice names only the amount Stripe gave** (`trialSays`), and no
+- **The first payment of a trial names only the amount Stripe gave**, and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
+- **The end of a trial is said once, in the headline, and not as a warning**:
+  whoever just bought has done nothing wrong.
 - **`limit.Plan` has `Seats` beside `People`**: the agents count by what is paid
   for, and who may still join by the smaller number while seats are being given
   back. One number for both takes agents away early, or lets in one too many.
@@ -318,7 +320,9 @@
   whoever has a price for a person can buy agents at the one that it names, also
   if making them broke off and the plan is off sale by then.
 - **A deleted organization is cancelled as a deleted account is**
-  (`organizationDeleted`), in the deletion's transaction.
+  (`organizationDeleted`), in the deletion's transaction. Its row here is found
+  by the organization not being there, never by its mark: whoever makes a new
+  one before Stripe confirmed removes the marked row (`anew_test.go`).
 - **Who is closed is read from the database alone** (`ClosedAccounts`), never
   from Stripe: a Stripe that does not answer would close everybody.
 - **A closed account keeps the answers to its person's invitations and the ways

@@ -165,6 +165,12 @@ jobs:
             exit 1
           fi
 
+      # Every route, and every registration beside the REST router, is to
+      # have a case in the walk of who is answered what (people.yml). This
+      # much of it is quick, so it runs for every pull request.
+      - name: Every route has a case
+        run: go test -tags agentrq_qa -count=1 -run 'TestEveryRouteHasACase|TestEveryRegistration|TestEveryNamedTest' ./internal/peopleproof
+
       # The repository tests run each case on SQLite, and on a database of
       # their own on this Postgres when AGENTRQ_TEST_POSTGRES_DSN is set.
       - name: Go tests on Postgres

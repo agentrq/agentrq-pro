@@ -137,6 +137,7 @@ type (
 
 		customers []Customer
 		checkouts []Checkout
+		canceled  []string
 		portals   []url.Values
 		// previews are what was asked for the price of, declined is whether
 		// the next payment does not go through, and tax what every invoice has
@@ -222,6 +223,14 @@ func (s *Stripe) Held(customer string) []Subscription {
 	return slices.Clone(s.held[customer])
 }
 
+// Canceled are the ids of the subscriptions that were cancelled when asked, one
+// for each time, the first first.
+func (s *Stripe) Canceled() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.canceled)
+}
+
 // SameSecond has every checkout that is made from now on be made in one
 // second, or not. Of two such, the list has the older one first.
 func (s *Stripe) SameSecond(is bool) {
@@ -305,6 +314,13 @@ func (s *Stripe) BreakRead(path string, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.breaks = append(s.breaks, breaking{path: path, status: status, read: true})
+}
+
+// Breaks is whether a request to exactly path is still to go wrong.
+func (s *Stripe) Breaks(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.breaks, func(b breaking) bool { return b.path == path })
 }
 
 // Products are those made, by id, and Prices those made, the first first.
@@ -731,6 +747,7 @@ func (s *Stripe) cancel(id string) (int, []byte) {
 			if subs[i].ID == id && subs[i].Status != "canceled" {
 				if !s.stubborn {
 					subs[i].Status, subs[i].Ended = "canceled", time.Now().Unix()
+					s.canceled = append(s.canceled, id)
 				}
 				return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription","id":%q}`, id)
 			}
