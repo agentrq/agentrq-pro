@@ -229,7 +229,7 @@ async function saved(p) {
   load()
 }
 
-const staysSays = computed(() => answer.value?.deletes ? 'They can export their data. Where a subscription ended, it is deleted 14 days after an email told their admins, or later.' : 'Their data stays, and they can export it.')
+const staysSays = computed(() => answer.value?.deletes ? 'Whoever created an organization can export its data. Where a subscription ended, it is deleted 14 days after an email told their admins, or later.' : 'Their data stays, and whoever created an organization can export it.')
 
 /** Asks whether those without a decision get Free. What it deletes is said by the limits of now: another admin may have changed them. */
 async function askFree() {

@@ -93,6 +93,9 @@
   together; two that are far apart are two breaks, not one.
 - **The answer that ends an outage warns too, before it clears `away_since`**: a
   date may have come after the last request that failed.
+- **An export takes the signed-in person's own account**, so of an organization's
+  data only whoever created it gets one: never tell every admin "you can export
+  it".
 - **`canceled_deleted_at` outlives whatever else is forgotten** (`goneColumns`):
   only a server that saw data again (`hasData`), or a new end, drops it. Without
   it an email says that data is there which was deleted.

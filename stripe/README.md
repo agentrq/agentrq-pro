@@ -53,7 +53,7 @@ The admins' **Plans** page says how many organizations nothing is decided on, an
 
 ## Without a plan
 
-**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, unless you turned on [deleting it](#deleting-their-data) where a subscription ended, and in their settings they can export it or delete their account. It works again as soon as it has a plan.
+**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, unless you turned on [deleting it](#deleting-their-data) where a subscription ended, and whoever created it can export it, or delete their account, in their settings. It works again as soon as it has a plan.
 
 - **So it is once Stripe has stopped trying to collect a payment**, until the open invoice is paid. While Stripe still tries, everything works.
 - **Without a clear answer from Stripe nobody is stopped.** What was last read counts.
@@ -72,7 +72,7 @@ When it was off for a day or longer, organizations that had no plan before are n
 
 An admin can have Free end later, for all organizations or for one, which they find by the email address of one of its admins: **Plans → Free → End Free**. The date is at least 7 days ahead. Until it has come it can be moved and taken back.
 
-- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as it has none: nothing deletes it but its people, who can export it first. With a plan again, that plan's limits count, also for how long finished tasks are kept.
+- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as it has none: nothing deletes it but whoever created the organization, who can export it first. With a plan again, that plan's limits count, also for how long finished tasks are kept.
 - **Every admin of the organization gets an email** when the date is set, 7 days before and 1 day before, and one when it is taken back. As long as the first cannot be sent to any of them, as when none has an email address, the plan goes on: it ends 7 days after one was sent. It is tried again every hour, and the page says how many are not told yet.
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.

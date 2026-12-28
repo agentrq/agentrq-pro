@@ -39,7 +39,7 @@ describe('where an organization stands', () => {
 
   it('says when the data is deleted, only where it is', () => {
     expect(deletion({ status: 'ended', endedAt: at })).toBe('')
-    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*export it/)
+    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*The person who created the organization can also export it/)
     const gone = { status: 'ended', endedAt: at, deletedAt: later }
     expect(deletion(gone)).toMatch(/^Your data was deleted on February 10, 2027 at \d.*you start anew\.$/)
     expect(headline(gone).says).not.toContain('still here')
