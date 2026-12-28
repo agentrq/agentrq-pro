@@ -103,6 +103,21 @@ func OrganizationToView(o entity.Organization) view.OrganizationResponse {
 	return view.OrganizationResponse{Organization: out}
 }
 
+// JoinedToEntity is an account that a membership has a person work on.
+func JoinedToEntity(j model.Joined) entity.Workplace {
+	return entity.Workplace{AccountID: j.AccountID, Name: j.Name, Role: RoleToEntity(j.Role)}
+}
+
+// WorkplacesToView are the accounts a person can work on as the API answers
+// them.
+func WorkplacesToView(ws []entity.Workplace) view.WorkplacesResponse {
+	out := view.WorkplacesResponse{Accounts: make([]view.Workplace, len(ws))}
+	for i, w := range ws {
+		out.Accounts[i] = view.Workplace{AccountID: monoflake.ID(w.AccountID).String(), Name: w.Name, Role: w.Role.String()}
+	}
+	return out
+}
+
 // PersonalsToModel maps Personal organizations to the rows of each, in turn.
 func PersonalsToModel(personals []entity.Organization) ([]model.Organization, []model.Member) {
 	organizations, members := make([]model.Organization, len(personals)), make([]model.Member, len(personals))
