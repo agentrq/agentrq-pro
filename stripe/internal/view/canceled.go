@@ -29,4 +29,13 @@ type (
 		Count         int64                  `json:"count"`
 		Deletes       bool                   `json:"deletes"`
 	}
+
+	// ContentsResponse is how much of an organization would be deleted. Others
+	// are all the other records.
+	ContentsResponse struct {
+		Workspaces int64 `json:"workspaces"`
+		Tasks      int64 `json:"tasks"`
+		Files      int64 `json:"files"`
+		Others     int64 `json:"others"`
+	}
 )
