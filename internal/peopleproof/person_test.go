@@ -14,11 +14,31 @@ import (
 	"testing"
 )
 
-// jwt is a token in an answer, new each time.
 // sends is what an invitation changes of the organization that sends it.
 var sends = regexp.MustCompile(`(sends:\d+|(updated_at|sends_since):\d{4}-\d\d-\d\d [\d:.]+ [+-]\d{4} [^ \]]+) ?`)
 
+// jwt is a token in an answer, new each time.
 var jwt = regexp.MustCompile(`eyJ[\w-]+\.[\w-]+\.[\w-]+`)
+
+// untimed is an answer's text without what the clock alone puts in it: two
+// cookies set a second apart end a second apart.
+func untimed(text string) string {
+	return cookieEnd.ReplaceAllString(text, "expires=‹time›")
+}
+
+var cookieEnd = regexp.MustCompile(`(?i)expires=[^;\n]*`)
+
+func TestACookiesTimeIsNotCompared(t *testing.T) {
+	one := "Set-Cookie: at=; expires=Mon, 28 Dec 2026 20:01:00 GMT; path=/"
+	other := "Set-Cookie: at=; expires=Mon, 28 Dec 2026 20:01:01 GMT; path=/"
+	if a, b := untimed(one), untimed(other); a != b {
+		t.Errorf("a second apart:\n  one:   %s\n  other: %s", a, b)
+	}
+	// Where the cookie is for is compared.
+	if untimed(one) == untimed("Set-Cookie: at=; expires=Mon, 28 Dec 2026 20:01:00 GMT; path=/api") {
+		t.Error("two paths are taken for one")
+	}
+}
 
 // onThePage says, of a person's own route, why it does not answer a member on
 // the organization's page as on their own: refused there, or answered with
@@ -90,7 +110,7 @@ func TestAMembersOwnRoutesAreTheirs(t *testing.T) {
 			must(t, err)
 			a.body = string(body)
 		}
-		return jwt.ReplaceAllString(told(a, p), "‹token›")
+		return untimed(jwt.ReplaceAllString(told(a, p), "‹token›"))
 	}
 	mine := func() map[string]string {
 		out := map[string]string{}
