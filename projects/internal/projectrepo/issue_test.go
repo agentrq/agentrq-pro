@@ -5,6 +5,7 @@
 package projectrepo
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1139,17 +1140,16 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 func holdIssueLock(t *testing.T, db *gorm.DB, table string, id int64, during func(tx *gorm.DB) error, call func() error) error {
 	t.Helper()
 	tx := db.Begin()
-	if err := tx.Exec("UPDATE "+table+" SET id = id WHERE id = ?", id).Error; err != nil {
+	var holder int64
+	if err := errors.Join(tx.Exec("UPDATE "+table+" SET id = id WHERE id = ?", id).Error, tx.Raw("SELECT pg_backend_pid()").Scan(&holder).Error); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- call() }()
-	select {
-	case err := <-done:
+	if err := waitsFor(db, holder, done); err != nil {
 		tx.Rollback()
 		t.Fatalf("the change did not wait for the %s row: %v", table, err)
-	case <-time.After(300 * time.Millisecond):
 	}
 	if err := during(tx); err != nil {
 		tx.Rollback()
@@ -1161,10 +1161,32 @@ func holdIssueLock(t *testing.T, db *gorm.DB, table string, id int64, during fun
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(10 * time.Second):
+	case <-time.After(lockPatience):
 		t.Fatal("the change never finished")
 		return nil
 	}
+}
+
+// lockPatience is how long a change is given to come to a lock, or to an end:
+// only a broken one takes it, however busy the machine is.
+const lockPatience = time.Minute
+
+// waitsFor returns once some session stands at a lock of holder's, the
+// Postgres process that has it, as Postgres itself tells. It is an error when
+// the change that should is done first, or never gets there.
+func waitsFor(db *gorm.DB, holder int64, done <-chan error) error {
+	for until := time.Now().Add(lockPatience); time.Now().Before(until); {
+		var waits bool
+		if err := db.Raw("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))", holder).Scan(&waits).Error; err != nil || waits {
+			return err
+		}
+		select {
+		case err := <-done:
+			return fmt.Errorf("it is done: %w", cmp.Or(err, errors.New("no error")))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	return errors.New("it never came to a lock")
 }
 
 // Each change takes its rows in the one order, task rows, then the

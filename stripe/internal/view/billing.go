@@ -25,6 +25,14 @@ type Order struct {
 	Refunds       string `json:"refunds"`
 	AgreesToRenew bool   `json:"agreesToRenew"`
 	Renewal       string `json:"renewal"`
+	Promises
+}
+
+// Promises are what whoever subscribes is told of what they are told later: that
+// the price changes, and that a payment comes, "" while the server sends no email.
+type Promises struct {
+	NewPrice  string `json:"newPrice"`
+	Reminders string `json:"reminders"`
 }
 
 // Terms are those to accept before anything is bought.
@@ -42,18 +50,21 @@ type Page struct {
 // "none", "free", "freeEnded", "trial", "active", "pastDue", "unpaid" or
 // "ended". Amounts are in cents of a US dollar.
 type Billing struct {
-	Status       string     `json:"status"`
-	AccountID    string     `json:"accountId"`
-	Plan         *Offer     `json:"plan"`
-	Period       string     `json:"period,omitempty"`
-	Seats        int64      `json:"seats"`
-	ExtraAgents  int64      `json:"extraAgents"`
-	People       int64      `json:"people"`
-	Invited      int64      `json:"invited"`
-	SeatsMost    int64      `json:"seatsMost"`
-	TrialUsed    bool       `json:"trialUsed"`
-	CanSubscribe bool       `json:"canSubscribe"`
-	HasCustomer  bool       `json:"hasCustomer"`
+	Status       string `json:"status"`
+	AccountID    string `json:"accountId"`
+	Plan         *Offer `json:"plan"`
+	Period       string `json:"period,omitempty"`
+	Seats        int64  `json:"seats"`
+	ExtraAgents  int64  `json:"extraAgents"`
+	People       int64  `json:"people"`
+	Invited      int64  `json:"invited"`
+	SeatsMost    int64  `json:"seatsMost"`
+	TrialUsed    bool   `json:"trialUsed"`
+	CanSubscribe bool   `json:"canSubscribe"`
+	HasCustomer  bool   `json:"hasCustomer"`
+	// Billed is whether a subscription ever ran, whatever they are on now: there
+	// are invoices of it.
+	Billed       bool       `json:"billed"`
 	PaidUntil    *time.Time `json:"paidUntil,omitempty"`
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`
@@ -79,10 +90,8 @@ type Billing struct {
 	Rights string `json:"rights"`
 	// Renewals is what is to be agreed to beside them, by the period.
 	Renewals map[string]string `json:"renewals"`
-	// Reminds is whether they are told of payments to come by email.
-	Reminds bool    `json:"reminds"`
-	Next    *Next   `json:"next,omitempty"`
-	Offers  []Offer `json:"offers"`
+	Next     *Next             `json:"next,omitempty"`
+	Offers   []Offer           `json:"offers"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }
@@ -102,6 +111,8 @@ type Offer struct {
 	// Limits are what it allows of each kind, a number or "unlimited", while
 	// anything is limited.
 	Limits map[string]string `json:"limits,omitempty"`
+	// Promises are by the period, of an offer that can be subscribed to.
+	Promises map[string]Promises `json:"promises,omitempty"`
 }
 
 // Next is what a subscription becomes at From. Plan is null for a change that
@@ -162,8 +173,10 @@ type Changed struct {
 }
 
 // Payment is what is paid next, in cents of a US dollar, without the tax, and
-// whether tax comes on top.
+// whether tax comes on top. Currency is what Stripe turns it into, missing for
+// dollars.
 type Payment struct {
-	Amount int64 `json:"amount"`
-	Taxed  bool  `json:"taxed"`
+	Amount   int64  `json:"amount"`
+	Taxed    bool   `json:"taxed"`
+	Currency string `json:"currency,omitempty"`
 }

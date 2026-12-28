@@ -482,7 +482,7 @@ var routes = map[string]route{
 	"POST /auth/admin/logout":                      nobody,
 }
 
-// not is the route, refused to a member.
+// fails is the route with why the founder does not succeed either.
 func (r route) fails(why string) route { r.founderFails = why; return r }
 
 // not is the route, refused to a member.

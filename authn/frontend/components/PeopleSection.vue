@@ -99,7 +99,7 @@
             <p class="text-[11px] text-gray-500 dark:text-zinc-400">{{ named(i.role) }} · {{ expiresIn(i.expiresAt) }}</p>
           </div>
           <div class="flex gap-4 shrink-0">
-            <button type="button" data-test="invitation-send" :disabled="busy" :aria-label="`Send the invitation to ${i.email} again`" :class="ROW_ACTION" @click="sendAgain(i)">Send again</button>
+            <button v-if="!closedAccount" type="button" data-test="invitation-send" :disabled="busy" :aria-label="`Send the invitation to ${i.email} again`" :class="ROW_ACTION" @click="sendAgain(i)">Send again</button>
             <button type="button" data-test="invitation-take-back" :disabled="busy" :aria-label="`Take back the invitation to ${i.email}`" :class="[ROW_ACTION, DANGER_TEXT]" @click="takeBack(i)">Take back</button>
           </div>
         </li>

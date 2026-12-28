@@ -22,7 +22,7 @@ import (
 
 var (
 	ada      = entity.Buyer{UserID: 7, AccountID: 7, Email: "ada@example.com"}
-	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, PlanName: "Pro", AddsTax: true, Terms: accepted, Refunds: entity.Refunds, AgreesToRenew: true, Renewal: entity.Renewal(entity.PeriodMonth)}
+	monthly  = entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, PlanName: "Pro", AddsTax: true, Terms: accepted, Refunds: entity.Refunds, AgreesToRenew: true, Renewal: entity.Renewal(entity.PeriodMonth), Promises: entity.PromisesOf(entity.PeriodMonth, 14, true)}
 	accepted = entity.Terms{URL: "https://agentrq.example/terms", Version: "January 2027"}
 )
 
@@ -80,6 +80,7 @@ func (w *world) shown(t *testing.T, o entity.Order) entity.Order {
 			o.PlanName, o.SeatAmount, o.AgentAmount, o.TrialDays = p.Name, p.Price(entity.ItemSeat, o.Period), p.Price(entity.ItemAgent, o.Period), b.Trial(p)
 		}
 	}
+	o.Promises = entity.PromisesOf(o.Period, o.TrialDays, b.Reminds)
 	o.Seats, o.AddsTax, o.Terms, o.Refunds, o.AgreesToRenew, o.Renewal = max(o.Seats, b.People), b.AddsTax, b.Terms, entity.ToldWith(b.Terms), true, entity.Renewal(o.Period)
 	return o
 }
@@ -720,7 +721,7 @@ func TestRecordOfAnOldCustomer(t *testing.T) {
 		paid := w.pay(t, w.buy(t, monthly))
 		must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, ended_at = ?, stripe_account = 'acct_old sandbox', checkout_plan_id = 0", status, ended).Error)
 		order := monthly
-		order.TrialDays = 0
+		order.TrialDays, order.Promises = 0, entity.PromisesOf(order.Period, 0, true)
 		for _, fails := range []string{"ListPlans", "CreateRecord"} {
 			w.repo.fails = fails
 			if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, down) {
@@ -768,7 +769,7 @@ func TestRecordsOfADeletedCustomer(t *testing.T) {
 			}
 			w.stripe.Fail(0)
 			order := monthly
-			order.TrialDays = 0
+			order.TrialDays, order.Promises = 0, entity.PromisesOf(order.Period, 0, true)
 			if _, err := w.Checkout(ctx, ada, order); err != nil {
 				t.Fatal(err)
 			}
@@ -821,7 +822,13 @@ func TestConsent(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for name, o := range map[string]func(*entity.Order){"no tax": func(o *entity.Order) { o.AddsTax = false }, "another name": func(o *entity.Order) { o.PlanName = "Plus" }} {
+	order := monthly
+	order.Promises = entity.Promises{}
+	if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrOldPage) || len(w.stripe.Checkouts()) != 0 {
+		t.Errorf("from an earlier page: %v", err)
+	}
+	for name, o := range map[string]func(*entity.Order){"no tax": func(o *entity.Order) { o.AddsTax = false }, "another name": func(o *entity.Order) { o.PlanName = "Plus" },
+		"other reminders": func(o *entity.Order) { o.Promises = entity.PromisesOf(entity.PeriodMonth, 3, true) }, "other words on another price": func(o *entity.Order) { o.NewPrice = "You are told 7 days before it changes." }} {
 		order := monthly
 		o(&order)
 		if _, err := w.Checkout(ctx, ada, order); !errors.Is(err, entity.ErrAmount) || len(w.stripe.Checkouts()) != 0 {
@@ -836,8 +843,9 @@ func TestConsent(t *testing.T) {
 	page := w.buy(t, monthly)
 	want := model.Consent{
 		CheckoutID: page.ID, CreatedAt: now, OrganizationID: 1, UserID: ada.UserID, TermsURL: accepted.URL, TermsVersion: accepted.Version, Refunds: "Payments are not refunded, except where the law gives you that right.", AgreedToRenew: true,
-		Renewal: "I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.",
-		PlanID:  entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, AddsTax: true,
+		Renewal:  "I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.",
+		NewPrice: "You are told 30 days before it changes.", Reminders: "By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.",
+		PlanID: entity.PlanPro, PlanName: "Pro", Period: model.PeriodMonth, Seats: 1, SeatAmount: 2000, AgentAmount: 100, TrialDays: 14, AddsTax: true,
 	}
 	if got := consents(); len(got) != 1 || !got[0].CreatedAt.Equal(now) {
 		t.Fatalf("kept %+v", got)
@@ -908,7 +916,7 @@ func TestOneTrialForAPerson(t *testing.T) {
 		if _, err := w.Checkout(ctx, who, order); !errors.Is(err, entity.ErrAmount) {
 			t.Errorf("a second trial: %v", err)
 		}
-		order.TrialDays = 0
+		order.TrialDays, order.Promises = 0, entity.PromisesOf(order.Period, 0, true)
 		if url, err := w.Checkout(ctx, who, order); err != nil || url == "" {
 			t.Errorf("without one: %q, %v", url, err)
 		}
@@ -1105,8 +1113,8 @@ func TestEndGone(t *testing.T) {
 	}
 }
 
-// Who is no admin of the account they work on is told who is, and what waits
-// for them.
+// Who is no admin of the account they work on is told what waits for them, and
+// to ask one: who that is may be an address, which is not theirs to see.
 func TestWhoCanPay(t *testing.T) {
 	w := selling(t)
 	w.member(t, 1, 8, 2)
@@ -1117,20 +1125,164 @@ func TestWhoCanPay(t *testing.T) {
 			t.Errorf("told %v, want %s", err, want)
 		}
 	}
-	says("Only an admin of the organization can see and change its plan. Ask Person 7.")
-	for _, admin := range []int64{9, 10, 11} {
-		w.member(t, 1, admin, 1)
-	}
 	// Somebody else who asks is not the server, which is not told by it.
 	if ids, err := w.ListClosed(ctx); err != nil || !slices.Contains(ids, ada.AccountID) {
 		t.Errorf("closed: %v, %v", ids, err)
 	}
-	says("Only an admin of the organization can see and change its plan. Ask Person 7, Person 9 or Person 10.")
+	says("Only an admin of the organization can see and change its plan. Ask an admin of your organization.")
 	_, err := w.ClosedAccounts(ctx)
 	must(t, err)
-	says("Nothing runs until this organization has a plan, which only an admin can choose. Ask Person 7, Person 9 or Person 10.")
-	w.nameless = true
-	says("Nothing runs until this organization has a plan, which only an admin can choose.")
+	says("Nothing runs until this organization has a plan, which only an admin can choose. Ask an admin of your organization.")
+}
+
+// The customer has the address of whoever the page is for that can be paid, and
+// of nobody whose page was never made.
+func TestTheAddressFollowsThePage(t *testing.T) {
+	w := selling(t)
+	w.member(t, 1, 8, 1)
+	two := monthly
+	two.Seats = 2
+	bob := entity.Buyer{UserID: 8, AccountID: ada.AccountID, Email: "bob@example.com"}
+	has := func(what, email string, states ...string) {
+		t.Helper()
+		var got []string
+		for _, c := range w.stripe.Checkouts() {
+			got = append(got, c.Status)
+		}
+		if is := w.stripe.Customers()[0].Email; is != email || !slices.Equal(got, states) {
+			t.Errorf("%s: %s, pages %v", what, is, got)
+		}
+	}
+	_, err := w.Checkout(ctx, ada, two)
+	must(t, err)
+	has("hers", ada.Email, "open")
+	w.stripe.Break("/v1/checkout/sessions", http.StatusInternalServerError, false)
+	if _, err := w.Checkout(ctx, bob, two); err == nil {
+		t.Error("a page that was not made")
+	}
+	has("his was not made", ada.Email, "open")
+	w.stripe.Break("/v1/checkout/sessions/", http.StatusInternalServerError, false)
+	w.stripe.Break("/v1/checkout/sessions/", http.StatusInternalServerError, false)
+	if _, err := w.Checkout(ctx, bob, two); err == nil {
+		t.Error("a page beside hers")
+	}
+	has("hers could not be closed", ada.Email, "open", "open")
+	w.stripe.Break("/v1/customers/", http.StatusInternalServerError, false)
+	if url, err := w.Checkout(ctx, bob, two); err == nil || url != "" {
+		t.Error("a page with her address")
+	}
+	has("his address was not taken", ada.Email, "expired", "expired", "open")
+	_, err = w.Checkout(ctx, bob, two)
+	must(t, err)
+	has("his", bob.Email, "expired", "expired", "expired", "open")
+}
+
+// Of two admins who buy at once, nobody can pay on a page with the address of
+// the other, whenever the second comes.
+func TestTwoAdminsBuyAtOnce(t *testing.T) {
+	two, bob := monthly, entity.Buyer{UserID: 8, AccountID: ada.AccountID, Email: "bob@example.com"}
+	two.Seats = 2
+	var pages map[string]string
+	buy := func(w *world, who entity.Buyer) error {
+		url, err := w.Checkout(ctx, who, two)
+		if url != "" {
+			pages[url] = who.Email
+		}
+		return err
+	}
+	open := 0
+	during(t, func() (*world, func() error) {
+		w := selling(t)
+		w.member(t, 1, 8, 1)
+		pages = map[string]string{}
+		return w, func() error { return buy(w, ada) }
+	}, func(w *world) { _ = buy(w, bob) }, func(w *world, at int, err error) {
+		for _, c := range w.stripe.Checkouts() {
+			if c.Status != "open" {
+				continue
+			}
+			open++
+			whose := pages["https://checkout.example/"+c.ID]
+			for _, is := range w.stripe.Customers() {
+				if is.ID == c.Customer && whose != "" && is.Email != whose {
+					t.Errorf("at request %d: %s's page has %s on it", at, whose, is.Email)
+				}
+			}
+		}
+	})
+	if open == 0 {
+		t.Error("nobody can ever pay")
+	}
+}
+
+// Nobody is sent to a page while Stripe does not say which pages are open.
+func TestNoPageWithoutAnAnswerOnTheOthers(t *testing.T) {
+	failed := 0
+	during(t, func() (*world, func() error) {
+		w := selling(t)
+		return w, func() error {
+			url, err := w.Checkout(ctx, ada, monthly)
+			if (url == "") != (err != nil) {
+				t.Errorf("%q, %v", url, err)
+			}
+			return err
+		}
+	}, func(w *world) { w.stripe.BreakRead("/v1/checkout/sessions", http.StatusInternalServerError) }, func(w *world, at int, err error) {
+		if errors.Is(err, entity.ErrNoAnswer) {
+			failed++
+		} else if err != nil {
+			t.Errorf("at request %d: %v", at, err)
+		}
+	})
+	if failed < 2 {
+		t.Errorf("%d failed", failed)
+	}
+}
+
+// Nobody pays on a page of somebody who is no admin any more; another admin's
+// stays, and so does one that was paid.
+func TestAFormerAdminsPage(t *testing.T) {
+	w := selling(t)
+	w.member(t, 1, 8, 1)
+	two := monthly
+	two.Seats = 2
+	w.organizations(t, 9)
+	w.personal(t, 9)
+	must(t, OrganizationMade(ctx, w.repo, 9, now))
+	cy := entity.Buyer{UserID: 9, AccountID: 9, Email: "cy@example.com"}
+	_, err := w.Checkout(ctx, ada, two)
+	must(t, err)
+	_, err = w.Checkout(ctx, cy, monthly)
+	must(t, err)
+	states := func(what string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, c := range w.stripe.Checkouts() {
+			got = append(got, c.Status)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+	}
+	must(t, w.endFormerAdmins(ctx))
+	states("both are admins", "open", "open")
+	must(t, w.db.Exec("UPDATE addon_authn_members SET role = 2 WHERE user_id = ?", ada.UserID).Error)
+	w.stripe.Break("/v1/checkout/sessions/", http.StatusInternalServerError, false)
+	if err := w.endFormerAdmins(ctx); err == nil {
+		t.Error("nobody is told that it stays open")
+	}
+	states("Stripe does not answer", "open", "open")
+	must(t, w.endFormerAdmins(ctx), w.endFormerAdmins(ctx))
+	states("she is none any more", "expired", "open")
+	w.at = now.Add(open)
+	before := w.stripe.Asked()
+	if err := w.endFormerAdmins(ctx); err != nil || w.stripe.Asked() != before {
+		t.Errorf("after an hour Stripe is asked still: %v", err)
+	}
+	w.repo.fails = "ListConsentsOfNoAdmin"
+	if err := w.endFormerAdmins(ctx); !errors.Is(err, down) {
+		t.Errorf("unread: %v", err)
+	}
 }
 
 // An admin of another's account pays for that one, and sees what runs there.

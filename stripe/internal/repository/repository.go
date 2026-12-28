@@ -86,6 +86,11 @@ type (
 		// GetConsent is what was agreed to before the page checkoutID, and false
 		// for none of an organization's.
 		GetConsent(ctx context.Context, organizationID int64, checkoutID string) (model.Consent, bool, error)
+		// HasConsent is whether anybody agreed to anything for the
+		// organization, and ListConsentsOfNoAdmin are what people agreed to
+		// after since who are no admin of it now.
+		HasConsent(ctx context.Context, organizationID int64) (bool, error)
+		ListConsentsOfNoAdmin(ctx context.Context, since time.Time) ([]model.Consent, error)
 		// CreateConsent stores what somebody agreed to. DeleteConsents deletes
 		// those of organizations of which nothing else is left.
 		CreateConsent(ctx context.Context, c model.Consent) error
@@ -95,10 +100,11 @@ type (
 		// whose notice was sent or is claimed.
 		ListNoticesDue(ctx context.Context, d model.NoticesDue) ([]model.Subscription, error)
 		// ClaimNotice has one server see to n until its ClaimedUntil, and is
-		// whether it is this one. SaveNoticeSent stores that it was sent, and
+		// whether it is this one. SaveNotice stores what became of it,
+		// unless a server that had it later did, and
 		// DeleteNotices deletes those of organizations without a row.
 		ClaimNotice(ctx context.Context, n model.Notice, now time.Time) (bool, error)
-		SaveNoticeSent(ctx context.Context, n model.Notice) error
+		SaveNotice(ctx context.Context, n model.Notice) error
 		// DeleteNoticesOf forgets those of a kind to one organization.
 		DeleteNoticesOf(ctx context.Context, organizationID int64, kind model.NoticeKind) error
 		DeleteNotices(ctx context.Context) error
@@ -394,6 +400,18 @@ func (r *repository) GetConsent(ctx context.Context, organizationID int64, check
 		return model.Consent{}, false, err
 	}
 	return out[0], true, nil
+}
+
+func (r *repository) HasConsent(ctx context.Context, organizationID int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Consent{}).Where("organization_id = ?", organizationID).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) ListConsentsOfNoAdmin(ctx context.Context, since time.Time) (out []model.Consent, err error) {
+	admin := authn.Admins(r.conn(ctx)).Where("organization_id = addon_stripe_consents.organization_id AND user_id = addon_stripe_consents.user_id").Select("1")
+	err = r.conn(ctx).Where("created_at > ? AND NOT EXISTS (?)", since.UTC(), admin).Order("checkout_id").Find(&out).Error
+	return out, err
 }
 
 func (r *repository) CreateConsent(ctx context.Context, c model.Consent) error {
