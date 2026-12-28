@@ -7,6 +7,8 @@ package mapper
 import (
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/view"
@@ -52,6 +54,32 @@ func CanceledOrganizationsToEntity(rows []model.CanceledOrganization) []entity.C
 	}
 	return out
 }
+
+// ContentsToEntity is what the server counted, by the names of its tables.
+func ContentsToEntity(counts map[string]int64) entity.Contents {
+	var out entity.Contents
+	for name, n := range counts {
+		switch name {
+		case "workspaces":
+			out.Workspaces = n
+		case "tasks":
+			out.Tasks = n
+		case "files":
+			out.Files = n
+		default:
+			out.Others += n
+		}
+	}
+	return out
+}
+
+// ContentsToView is c as an admin sees it.
+func ContentsToView(c entity.Contents) view.ContentsResponse {
+	return view.ContentsResponse{Workspaces: c.Workspaces, Tasks: c.Tasks, Files: c.Files, Others: c.Others}
+}
+
+// OrganizationIDToEntity is an id as a path has it; 0 for none.
+func OrganizationIDToEntity(id string) int64 { return monoflake.IDFromBase62(id).Int64() }
 
 // CanceledToView is the canceled organizations as an admin sees them.
 func CanceledToView(p entity.CanceledPlan) view.CanceledResponse {

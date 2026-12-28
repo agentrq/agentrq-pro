@@ -7,6 +7,8 @@ package teamrepo
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,13 +118,33 @@ type TeamWorkspacePeer struct {
 const PendingInvitation = "accepted_at IS NULL AND revoked_at IS NULL"
 
 // InvitedEmails are the addresses, lowercase as invitations keep them, with
-// an open team invitation at now: the seats team invitations hold.
+// an open team invitation at now that holds an account of the server's license.
 func (r *Repo) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
 	var emails []string
 	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
-		Where("expires_at > ? AND "+PendingInvitation, now).
+		Where("expires_at > ? AND unreserved = ? AND "+PendingInvitation, now, false).
 		Distinct("email").Order("email").Pluck("email", &emails).Error
 	return emails, err
+}
+
+// hashEmail is how the emails to an address are counted: by its SHA-256, in hex.
+func hashEmail(email string) string {
+	sum := sha256.Sum256([]byte(email))
+	return hex.EncodeToString(sum[:])
+}
+
+// CountInvitationEmail counts an invitation emailed at now to the address,
+// lowercase, whichever team it is to, and answers how many went there within a
+// day.
+func (r *Repo) CountInvitationEmail(ctx context.Context, email string, now time.Time) (sends int64, err error) {
+	db := r.conn(ctx)
+	// The counts that are over go, everybody's.
+	if err := db.Where("since <= ?", now.Add(-24*time.Hour)).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
+		return 0, err
+	}
+	err = db.Raw("INSERT INTO addon_teams_invitation_emails (email_hash, since, sends) VALUES (?, ?, 1)"+
+		" ON CONFLICT (email_hash) DO UPDATE SET sends = addon_teams_invitation_emails.sends + 1 RETURNING sends", hashEmail(email), now).Scan(&sends).Error
+	return sends, err
 }
 
 // changeTeam moves the team from version to the next, as the first
@@ -500,12 +522,11 @@ func (r *Repo) CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvit
 		if next, err = ChangeTeam(tx, inv.TeamID, inv.InvitedBy, version, inv.CreatedAt); err != nil {
 			return err
 		}
-		if invitee != 0 {
-			if _, err := Member(tx, inv.TeamID, invitee); err == nil {
-				return ErrAlreadyTeamMember
-			} else if !errors.Is(err, addon.ErrNotFound) {
-				return err
-			}
+		// Asked for nobody too, or the time it takes would tell.
+		if _, err := Member(tx, inv.TeamID, invitee); err == nil {
+			return ErrAlreadyTeamMember
+		} else if !errors.Is(err, addon.ErrNotFound) {
+			return err
 		}
 		var n int64
 		if err := tx.Model(&teammodel.TeamInvitation{}).Where("team_id = ? AND created_at > ?", inv.TeamID, since).Count(&n).Error; err != nil {

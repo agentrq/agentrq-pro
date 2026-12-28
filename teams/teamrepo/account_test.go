@@ -218,8 +218,17 @@ func TestDeleteAccountOfEveryMemberEndsTheTeam(t *testing.T) {
 func TestAccountDeletingErasesTheAddress(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
+		for _, email := range []string{"alice@x.io", "bob@x.io"} {
+			if _, err := r.CountInvitationEmail(context.Background(), email, teamT0); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := db.Transaction(func(tx *gorm.DB) error { return Hooks().AccountDeleting(tx, tsAlice, "Alice@X.io", teamT0) }); err != nil {
 			t.Fatal(err)
+		}
+		var counted []string
+		if err := db.Model(&teammodel.InvitationEmails{}).Pluck("email_hash", &counted).Error; err != nil || !slices.Equal(counted, []string{hashEmail("bob@x.io")}) {
+			t.Errorf("the emails are counted for %v, %v, want Bob's alone", counted, err)
 		}
 		if n := countTeamRows(db, &teammodel.TeamInvitation{}, "email = ?", "alice@x.io") + countTeamRows(db, &teammodel.TeamManagementActivity{}, "target_email = ?", "alice@x.io"); n != 0 {
 			t.Errorf("%d rows still hold the address", n)

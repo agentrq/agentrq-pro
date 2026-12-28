@@ -132,7 +132,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
-		Email: mailer(h), MailOn: h.MailOn,
+		Email: mailer(h), MailOn: h.MailOn, Contents: h.AccountContents,
 		UserByEmail: func(ctx context.Context, email string) (int64, error) {
 			u, err := h.UserByEmail(ctx, email)
 			if errors.Is(err, addon.ErrNotFound) {
