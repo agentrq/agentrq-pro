@@ -124,12 +124,12 @@ async function rename() {
 }
 
 // The invitations are an admin's to read. While nobody can be invited their
-// links are of no use, and nothing of them shows. Without a plan the server
-// refuses them.
+// links are of no use, and nothing of them shows. Without a plan they are still
+// there to take back.
 async function readInvitations(org) {
   const mine = org.members.find((m) => m.userId === user.value?.id)
   unread.value = false
-  if (mine?.role !== 'admin' || !org.invitePeople || closedAccount.value) return []
+  if (mine?.role !== 'admin' || !org.invitePeople) return []
   try {
     return (await fetchInvitations()).invitations
   } catch {

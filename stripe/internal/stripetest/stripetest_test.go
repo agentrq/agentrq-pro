@@ -7,6 +7,7 @@ package stripetest
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,7 +52,7 @@ func TestStripe(t *testing.T) {
 			t.Errorf("%v: %d", wrong, status)
 		}
 	}
-	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Country: "GB", Card: "FR", Trial: true, TrialEnd: 6, Lives: "ES", Managed: true, Paid: []Invoice{{Total: 5}, {Total: 7, Credit: 3, At: 11, PaidAt: 12, Country: "IT"}, {Total: 9, Void: true, Change: true}}})
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active", Country: "GB", Card: "FR", Trial: true, TrialEnd: 6, Lives: "ES", Managed: true, Pays: "gbp", Paid: []Invoice{{Total: 5}, {Total: 7, Credit: 3, At: 11, PaidAt: 12, Country: "IT"}, {Total: 9, Void: true, Change: true}}})
 	s.Hold("cus_2", Subscription{ID: "sub_2", Status: "active", Card: "PT", ByCustomer: true})
 	s.BreakRead("/v1/invoices", http.StatusServiceUnavailable)
 	for _, tc := range []struct {
@@ -62,7 +63,7 @@ func TestStripe(t *testing.T) {
 		{"/v1/invoices?subscription=sub_1", 503, []string{"pretend_failure"}},
 		{"/v1/invoices?subscription=sub_1", 200, []string{`"total":5`, `"total":7`, `"amount_due":4`, `"created":11`, `"country":"GB"`, `"country":"IT"`, `"paid_at":12`, `"status":"open"`, `"status":"paid"`, `"status":"void"`, `"billing_reason":"subscription_cycle"`, `"billing_reason":"subscription_update"`}},
 		{"/v1/invoices?subscription=sub_9", 404, []string{"resource_missing"}},
-		{"/v1/subscriptions/sub_1", 200, []string{`"country":"GB"`, `"country":"FR"`, `"country":"ES"`, `"trial_end":6`, `"managed_payments":{"enabled":true}`}},
+		{"/v1/subscriptions/sub_1", 200, []string{`"country":"GB"`, `"country":"FR"`, `"country":"ES"`, `"trial_end":6`, `"managed_payments":{"enabled":true}`, `"presentment_details":{"presentment_currency":"gbp"}`}},
 		{"/v1/subscriptions/sub_2", 200, []string{`"invoice_settings":{"default_payment_method":{`, `"country":"PT"`, `"default_payment_method":null`, `"managed_payments":{"enabled":false}`}},
 		{"/v1/subscriptions/sub_9", 404, []string{"resource_missing"}},
 	} {
@@ -187,6 +188,9 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1", "", 200, `"payment_status":"paid","status":"open"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_9", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_9", "", 400, "resource_missing"},
 		{"POST", "/v1/checkout/sessions/cs_3/expire", "", 200, "cs_3"},
@@ -203,6 +207,12 @@ func TestCheckouts(t *testing.T) {
 	}
 	if !s.Pay("cs_1") || !s.Pay("cs_2") || s.Pay("cs_3") || s.Pay("cs_9") {
 		t.Errorf("paid: %+v", s.Checkouts())
+	}
+	for _, says := range []string{"unpaid", "paid"} {
+		s.PaymentIs(says)
+		if _, body := send("GET", "/v1/checkout/sessions?subscription=sub_of_cs_2", ""); !strings.Contains(body, `"payment_status":"`+says+`","status":"complete"`) {
+			t.Errorf("not %s: %s", says, body)
+		}
 	}
 	held := s.Held("cus_new_1")
 	if len(held) != 2 || held[0].Status != "trialing" || !held[0].Trial || held[1].Status != "active" || held[1].Seats != 2 || held[1].Price != "price_1" {
@@ -411,6 +421,33 @@ func TestDelete(t *testing.T) {
 		_ = res.Body.Close()
 		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `"param":"customer"`) {
 			t.Errorf("%s: %d %s", path, res.StatusCode, body)
+		}
+	}
+}
+
+// Canceled has a subscription once for each time it was cancelled, and Breaks
+// is so until the request that goes wrong has come.
+func TestWhatWasCanceled(t *testing.T) {
+	s := New(t)
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "active"})
+	const path = "/v1/subscriptions/sub_1"
+	s.Break(path, http.StatusServiceUnavailable, false)
+	for i, want := range []struct {
+		status   int
+		canceled []string
+	}{{http.StatusServiceUnavailable, nil}, {http.StatusOK, []string{"sub_1"}}, {http.StatusNotFound, []string{"sub_1"}}} {
+		if breaks := s.Breaks(path); breaks != (i == 0) || s.Breaks("/v1/subscriptions") {
+			t.Errorf("before request %d it breaks: %v", i, breaks)
+		}
+		r, _ := http.NewRequest(http.MethodDelete, s.URL+path, nil)
+		r.Header.Set("Authorization", "Bearer "+Key)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got := s.Canceled(); res.StatusCode != want.status || !slices.Equal(got, want.canceled) {
+			t.Errorf("request %d: %d, cancelled %v, want %+v", i, res.StatusCode, got, want)
 		}
 	}
 }

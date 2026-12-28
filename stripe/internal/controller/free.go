@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -119,6 +120,9 @@ func (c *controller) runNotices(ctx context.Context) {
 		}
 		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
+		}
+		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
 		}
 		select {
 		case <-ctx.Done():
@@ -340,11 +344,16 @@ func (c *controller) send(ctx context.Context, userID int64, subject, body strin
 
 // tell sends says of l to every admin of an organization. It is told once
 // anybody was: the others are not told twice for one whose address fails.
-// ErrNoAddress when there is nobody to send it to.
+// ErrNoAddress when there is nobody to send it to. What one of them agreed to is
+// for that one: the others get it only if they are no admin any more, or have no
+// address.
 func (c *controller) tell(ctx context.Context, organizationID int64, l letter, says email, r *round) error {
 	admins, err := c.Repository.ListAdmins(ctx, organizationID)
 	if err != nil {
 		return err
+	}
+	if i := slices.Index(admins, l.UserID); i > 0 {
+		admins[0], admins[i] = admins[i], admins[0]
 	}
 	if l.Organization, err = c.Repository.OrganizationName(ctx, organizationID); err != nil {
 		return err
@@ -362,7 +371,8 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 			failed = errors.Join(failed, errSilent)
 			break
 		}
-		switch err := c.send(ctx, id, subject, body); {
+		err := c.send(ctx, id, subject, body)
+		switch {
 		case err == nil:
 			told++
 		case errors.Is(err, entity.ErrNoAddress):
@@ -371,6 +381,9 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 				r.hung++
 			}
 			failed = errors.Join(failed, err)
+		}
+		if id == l.UserID && !errors.Is(err, entity.ErrNoAddress) {
+			break
 		}
 		if told > 0 && ctx.Err() != nil {
 			break // the server stops: what went is to be kept first

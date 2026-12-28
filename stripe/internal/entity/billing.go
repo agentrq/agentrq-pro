@@ -6,9 +6,9 @@ package entity
 
 import (
 	"errors"
+	"fmt"
 	"net/mail"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -25,26 +25,17 @@ type Buyer struct {
 	Email string
 }
 
-// NotAdminError is ErrNotAdmin for a member of an organization: Admins are the
-// names of who can pay, and Closed is whether nothing runs until somebody does.
-type NotAdminError struct {
-	Admins []string
-	Closed bool
-}
+// NotAdminError is ErrNotAdmin for a member of an organization. It names nobody:
+// a name can be an address, which is not for every member to see. Closed is
+// whether the organization cannot work until it has a plan.
+type NotAdminError struct{ Closed bool }
 
 func (e NotAdminError) Error() string {
 	says := string(ErrNotAdmin)
 	if e.Closed {
 		says = "Nothing runs until this organization has a plan, which only an admin can choose."
 	}
-	switch n := len(e.Admins); n {
-	case 0:
-		return says
-	case 1:
-		return says + " Ask " + e.Admins[0] + "."
-	default:
-		return says + " Ask " + strings.Join(e.Admins[:n-1], ", ") + " or " + e.Admins[n-1] + "."
-	}
+	return says + " Ask an admin of your organization."
 }
 
 func (NotAdminError) Is(target error) bool { return target == ErrNotAdmin }
@@ -67,10 +58,77 @@ type Order struct {
 	AddsTax  bool
 	// Terms are those they accepted, none if none were shown, Refunds what they
 	// were told with them of getting money back, and AgreesToRenew whether they
-	// agreed that it renews by itself.
+	// agreed that it renews by itself, in the words of Renewal.
 	Terms         Terms
 	Refunds       string
 	AgreesToRenew bool
+	Renewal       string
+	// Promises are what they were told that they are told before they pay.
+	Promises
+}
+
+// Promises are what whoever subscribes is told of what the server tells them
+// later: of another price, and of payments, "" for a server without email. They
+// are kept as they were shown, and the email after the order has those.
+type Promises struct{ NewPrice, Reminders string }
+
+// newPrice is kept by whoever runs the server: a new price here is for new
+// customers only, so another one for somebody who pays already is made in Stripe.
+const newPrice = "You are told 30 days before it changes."
+
+// How many days before a payment the emails about it go: the one after a trial,
+// the one of a renewal by the year, and the one more that the law of the United
+// Kingdom asks for. Two about the same payment are RemindsApart at least.
+const (
+	RemindsFirst   = 3
+	RemindsRenewal = 35
+	RemindsByLaw   = 7
+	RemindsApart   = 1
+)
+
+// RemindsBeforeFirst are how many days before the first payment, after a trial of
+// days, the emails about it go: to everybody, and by the law, 0 for none. That
+// one goes a day after they subscribed at the earliest.
+func RemindsBeforeFirst(p Period, days int) (all, byLaw int) {
+	all = min(RemindsFirst, days)
+	if early := min(RemindsByLaw, days-RemindsApart); p == PeriodYear && early > RemindsFirst+RemindsApart {
+		byLaw = early
+	}
+	return all, byLaw
+}
+
+// PromisesOf are those to whoever subscribes for p with a trial of days, from a
+// server that sends email or not.
+func PromisesOf(p Period, days int, mail bool) Promises {
+	out := Promises{NewPrice: newPrice}
+	if !mail || p != PeriodMonth && p != PeriodYear {
+		return out
+	}
+	all, byLaw := RemindsBeforeFirst(p, days)
+	first := fmt.Sprintf("%d days before the first payment", all)
+	if days <= RemindsFirst {
+		first = "as soon as the trial begins"
+	}
+	if p == PeriodMonth {
+		often := fmt.Sprintf("about every six months, %d days before a payment.", RemindsByLaw)
+		if out.Reminders = "In the United Kingdom by email " + often; days > 0 {
+			out.Reminders = "By email " + first + ". In the United Kingdom also " + often
+		}
+		return out
+	}
+	if out.Reminders = "By email "; days > 0 {
+		out.Reminders += first + ", and "
+	}
+	out.Reminders += fmt.Sprintf("%d days before each later payment. In the United Kingdom also ", RemindsRenewal)
+	switch byLaw {
+	case RemindsByLaw:
+		out.Reminders += fmt.Sprintf("%d days before each.", RemindsByLaw)
+	case 0:
+		out.Reminders += fmt.Sprintf("%d days before each later one.", RemindsByLaw)
+	default:
+		out.Reminders += fmt.Sprintf("%d days before the first, and %d days before each later one.", byLaw, RemindsByLaw)
+	}
+	return out
 }
 
 // Refunds is what whoever accepts terms is told of getting money back. It is
@@ -85,9 +143,30 @@ func ToldWith(t Terms) string {
 	return Refunds
 }
 
+// Renewal is what whoever subscribes for p agrees to beside the terms: "" for no
+// period. That it starts at once is part of it, as the law of the United Kingdom
+// has whoever takes a subscription back pay for the days used only then.
+func Renewal(p Period) string {
+	name := map[Period]string{PeriodMonth: "month", PeriodYear: "year"}[p]
+	if name == "" {
+		return ""
+	}
+	return "I agree that the subscription starts at once and renews by itself every " + name + ", and that I pay for it each time, until I cancel."
+}
+
 // Terms are what whoever subscribes has to accept: where they are, and which
 // version. Both are empty for none.
 type Terms struct{ URL, Version string }
+
+// Rights is where they say who gets money back; "" for no terms. Our own have a
+// section for it, those of another operator are opened from the top.
+func (t Terms) Rights() string {
+	if u, err := url.Parse(t.URL); err == nil && u.Hostname() == "agentrq.com" {
+		u.Fragment = "consumer-withdrawal-rights"
+		return u.String()
+	}
+	return t.URL
+}
 
 // Check is why these are no terms that can be shown and proved.
 func (t Terms) Check() error {
@@ -139,6 +218,9 @@ type Billing struct {
 	AddsTax bool
 	// Terms are those to accept before anything is bought.
 	Terms Terms
+	// Reminds is whether the server sends email, and so tells them of payments
+	// to come.
+	Reminds bool
 	// NextPlan and NextPeriod are what Next is of.
 	NextPlan   Plan
 	NextPeriod Period
@@ -224,6 +306,13 @@ type Amount struct {
 	// Until is when the time ends that a next payment is for; zero for any
 	// other amount.
 	Until time.Time
+}
+
+// Payment is what is paid next, and Currency what Stripe turns it into, "" for
+// dollars.
+type Payment struct {
+	Amount
+	Currency string
 }
 
 // Quote is what a change costs, as Stripe reckons it.

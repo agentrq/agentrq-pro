@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { changeSays, changeTo, changeable, deletion, features, firstPayment, headline, lines, mostExtra, mostNow, nextSays, notice, plusTax, subscribed, trialSays, waitingOf, whole } from '../billing'
+import { changeSays, changeTo, changeable, deletion, features, headline, lines, mostExtra, mostNow, nextSays, notice, orderFacts, plusTax, subscribed, waitingOf, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -18,7 +18,7 @@ describe('where an organization stands', () => {
     ['Free that ends', { status: 'free', plan: { name: 'Free' }, freeEndsAt: at }, 'Free plan', 'It ends on January 27, 2027.'],
     ['Free that ended', { status: 'freeEnded', closed: true }, 'No plan', 'Your free plan has ended. Choose a plan to go on working. Your data stays'],
     ['Free that ended, and open', { status: 'freeEnded' }, 'No plan', 'Your free plan has ended. Everything works without one for now. Your data stays'],
-    ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d/],
+    ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d.*\. To pay nothing, cancel before then under Manage subscription\.$/],
     ['active', active, 'Pro plan', 'Active, paid by the month.'],
     ['past due', { ...active, status: 'pastDue', period: 'year' }, 'Pro plan', 'Paid by the year.'],
     ['cancelled', { ...active, endsAt: at }, 'Pro plan', 'Cancelled. It works until January 27, 2027'],
@@ -102,6 +102,7 @@ describe('what is paid', () => {
       { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month + tax' },
       { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month + tax' },
     ])
+    expect(lines(active, { amount: 2500, taxed: true, currency: 'GBP' })[0].under).toBe('Paid in GBP, at the exchange rate of that day.')
     // None is added: no word about it.
     expect(lines(active, { amount: 2500, taxed: false })).toEqual([
       { label: 'Next payment', value: '$25.00 on January 27, 2027', under: '' },
@@ -119,10 +120,21 @@ describe('what is paid', () => {
   })
   it('counts for every seat, and names the day alone while the amount is not known', () => {
     expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, null)).toEqual([
-      { label: 'First payment', value: 'On January 27, 2027', under: '' },
+      { label: 'First payment', value: 'When the trial ends', under: '' },
       { label: 'Seats', value: '1 of 2 seats taken', under: '2 seats for $40 a month' },
       { label: 'Active agents', value: 'Up to 20', under: '' },
     ])
+  })
+  // The day the trial ends stands in the heading's sentence, and only there.
+  it('gives the first payment its amount once Stripe said it', () => {
+    const [first] = lines({ ...active, status: 'trial' }, { amount: 2500, taxed: true })
+    expect(first).toEqual({ label: 'First payment', value: '$25.00 + tax, when the trial ends', under: '' })
+  })
+  // Cancelled for a later day, as only Stripe's dashboard can: the headline
+  // then says that, so the day of the first payment has to stand here.
+  it('names the day of the first payment where the headline does not', () => {
+    const [first] = lines({ ...active, status: 'trial', endsAt: later }, { amount: 2500, taxed: false })
+    expect(first).toEqual({ label: 'First payment', value: '$25.00 on January 27, 2027', under: '' })
   })
   it.each([
     [{ seats: 3, people: 1, invited: 2 }, '3 of 3 seats taken: 1 person, 2 invited'],
@@ -134,17 +146,26 @@ describe('what is paid', () => {
   })
   it('says before the card what is paid first, when, and how not to', () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 12) })
-    expect(firstPayment(pro, 'month', 3, 7, ' + tax')).toBe('7 days free. If you start today, you pay $60.00 + tax on January 4, 2027, and again every month. Cancel before then under Manage subscription and you pay nothing.')
-    expect(firstPayment(pro, 'year', 1, 0, '')).toBe('You pay $200.00 today, and again every year. You can cancel at any time before the next payment.')
+    const sold = { ...pro, promises: { month: { newPrice: 'Told of it.', reminders: 'Before each.' }, year: { newPrice: 'Told of it.', reminders: '' } } }
+    const now = Date.now(), tax = ' + tax'
+    expect(orderFacts(sold, 'month', 3, { days: 14, tax, now, back: true })).toEqual([
+      ['Due today', 'Nothing.', true],
+      ['First payment', 'On January 11, 2027, if you start today: $60.00 + tax.', true],
+      ['After that', 'The same every month, until you cancel.', true],
+      ['At least', 'Nothing, if you cancel before the first payment.'],
+      ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
+      ['New price', 'Told of it.'],
+      ['Reminders', 'Before each.'],
+    ])
+    // A year also says what it is by the month, and a server without email promises none.
+    const facts = (o) => Object.fromEntries(orderFacts(sold, 'year', 1, { days: 0, tax: '', now, ...o }))
+    expect(facts({})).toEqual({
+      'Due today': '$200.00.', 'After that': 'The same every year, until you cancel. That is about $16.67 a month.', 'At least': '$200.00, if you cancel before the next payment.',
+      'To cancel': expect.any(String), 'New price': 'Told of it.',
+    })
+    expect(facts({ tax, back: true })).toMatchObject({ 'Due today': '$200.00 + tax, less a credit if you have one.', 'After that': expect.stringMatching(/ That is about \$16\.67 a month, before tax\.$/) })
+    expect(orderFacts(pro, 'month', 1, { days: 0, tax, now })).toHaveLength(4)
     vi.useRealTimers()
-  })
-  it('says the same during the trial, unless nothing will be paid', () => {
-    const b = { ...active, status: 'trial', seats: 3 }
-    expect(trialSays(b, { amount: 500, taxed: true })).toMatch(/^Your trial ends on January 27, 2027 at \d+:\d\d.*\. You then pay \$5\.00 \+ tax for the first month, and by the month from then on\. To pay nothing, cancel before then under Manage subscription\.$/)
-    // Not known, or nothing: no amount of ours.
-    expect(trialSays(b, null)).toMatch(/M\. Your subscription then begins\. To pay nothing, cancel before then/)
-    expect(trialSays(b, null)).not.toContain('$')
-    for (const no of [{ endsAt: at }, { status: 'active' }, { unknownPrice: true }]) expect(trialSays({ ...b, ...no }, null)).toBe('')
   })
   it.each([['3', 3], [' 5 ', 5], ['2', null], ['6', null], ['', null], ['3.5', null], ['-4', null], ['four', null]])('reads %j as a number from 3 to 5', (text, n) => expect(whole(text, 3, 5)).toBe(n))
   it('counts the agents of all seats', () => {

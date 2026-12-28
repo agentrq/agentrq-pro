@@ -9,6 +9,8 @@
      on Stripe's own pages, which lead back here with ?checkout=. -->
 <template>
   <div data-test="settings-billing" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <WaitingInvitations />
+
     <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : undefined" />
 
     <div v-else-if="!billing" data-test="billing-failed" role="alert">
@@ -26,14 +28,13 @@
           <button v-else type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
         <p v-if="deletes && !confirming" role="alert" data-test="billing-deletes" class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ deletes }}</p>
-        <div v-if="tells" data-test="billing-first" class="p-3 rounded-sm bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-col sm:flex-row sm:items-center gap-3">
-          <p class="flex-1 text-sm/6 text-amber-800 dark:text-amber-200 text-pretty">{{ tells }}</p>
-          <button type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
-        </div>
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
-          <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
-          <router-link v-if="news.begun" to="/" data-test="billing-begin" class="shrink-0 text-xs/5 font-semibold underline text-ink">Open your workspaces</router-link>
+          <!-- Beside each other where there is room, else the link under the words. -->
+          <div class="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-start sm:gap-x-3">
+            <p class="flex-1 text-xs/5 text-ink text-pretty">{{ news.says }}</p>
+            <router-link v-if="news.begun" to="/" data-test="billing-begin" class="self-start sm:shrink-0 -mb-3 sm:mb-0 py-3 sm:py-0 text-xs/5 font-semibold underline text-ink">Open your workspaces</router-link>
+          </div>
         </div>
 
         <div v-if="stale || billing.changing" role="alert" data-test="billing-stale" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex flex-col sm:flex-row sm:items-center gap-3">
@@ -47,7 +48,7 @@
             <p class="text-sm/6 text-quiet text-pretty">{{ confirming ? 'Nothing else is needed from you.' : head.says }}</p>
             <p v-if="subscribed(billing)" data-test="billing-details" class="mt-1 text-xs/5 text-quiet text-pretty">Payment details and invoices are on Stripe's page.</p>
           </div>
-          <button v-if="billing.hasCustomer && !confirming && !tells && !(needs && !billing.pendingUntil)" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
+          <button v-if="billing.hasCustomer && portal && !confirming && !(needs && !billing.pendingUntil)" type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">{{ portal }}</button>
         </div>
 
         <p v-if="error" role="alert" data-test="billing-error" :class="ERROR">{{ error }}</p>
@@ -77,9 +78,9 @@
       </section>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => firstPayment(o, period, seats, trial(billing, o), tax)" :terms="billing.terms" :refunds="billing.refunds" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
-        <template v-else>You pay on Stripe's page, which may show the price in your own currency.</template>
+        <template v-else>The prices are in US dollars. If you pay in another currency on Stripe's page, each payment follows the exchange rate of its day.</template>
       </PlanOffers>
       <p v-else-if="billing.canSubscribe && !confirming" data-test="billing-nothing" class="text-sm/6 text-quiet">There is no plan on sale right now.</p>
     </template>
@@ -95,8 +96,10 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, firstPayment, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderOf, paysNext, plusTax, seatsNow, subscribed, trial, trialSays, waitingOf } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, waitingOf } from '../billing'
 import { money, plural } from '../money'
+import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'
+import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
@@ -123,6 +126,8 @@ const error = ref('')
 // { says, unsure }: Stripe could not be asked, so what is shown may be old. While
 // it is unsure whether a change was made, none is offered.
 const stale = ref(null)
+// They came back from paying, and Stripe did not confirm it in time.
+const unconfirmed = ref(false)
 // While something of theirs is on its way to the server, or they are on theirs
 // to Stripe.
 const busy = ref(false)
@@ -132,13 +137,14 @@ const change = ref(null)
 
 const head = computed(() => headline(billing.value))
 const needs = computed(() => notice(billing.value))
-// What is paid at the end of the trial, unless something else needs doing.
-const tells = computed(() => (confirming.value || needs.value ? '' : trialSays(billing.value, payment.value)))
+// While what they paid may not show here, the way to Stripe stays.
+const portal = computed(() => portalSays(billing.value) || (stale.value || unconfirmed.value ? 'Manage subscription' : ''))
 const deletes = computed(() => deletion(billing.value))
 const facts = computed(() => (confirming.value ? [] : lines(billing.value, payment.value)))
 const tax = computed(() => plusTax(billing.value, payment.value))
 const canChange = computed(() => changeable(billing.value) && !!billing.value.plan && !stale.value?.unsure)
 const most = computed(() => mostNow(billing.value))
+const now = useNow()
 const offers = computed(() => billing.value.offers.filter((o) => o.seatMonth || o.seatYear))
 
 function label(o, period) {
@@ -217,6 +223,7 @@ async function confirmed() {
     await new Promise((resolve) => { setTimeout(resolve, EVERY) })
   }
   confirming.value = false
+  unconfirmed.value = true
   news.value = { says: 'Stripe has not confirmed your subscription yet. If you have paid, look here again in a few minutes. You need not pay again.' }
 }
 

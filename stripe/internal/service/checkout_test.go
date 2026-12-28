@@ -79,6 +79,31 @@ func TestCheckout(t *testing.T) {
 	if err := s.EndCheckouts(ctx, id, ""); err != nil || !slices.Equal(states(pretend), []string{"expired", "expired", "complete", "expired"}) {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
+	for sub, want := range map[string]Ordered{"sub_of_" + third: {third, true}, "sub_by_hand": {}} {
+		if page, err := s.CheckoutOf(ctx, sub); err != nil || page != want {
+			t.Errorf("%s was bought on %+v, %v", sub, page, err)
+		}
+	}
+	pretend.BreakRead("/v1/checkout/sessions", http.StatusInternalServerError)
+	if page, err := s.CheckoutOf(ctx, "sub_of_"+third); !errors.Is(err, ErrNoAnswer) || page != (Ordered{}) {
+		t.Errorf("without an answer: %+v, %v", page, err)
+	}
+	for status, done := range map[string]bool{"unpaid": false, "paid": true, "no_payment_required": true} {
+		pretend.PaymentIs(status)
+		if page, err := s.CheckoutOf(ctx, "sub_of_"+third); err != nil || page != (Ordered{third, done}) {
+			t.Errorf("%s: %+v, %v", status, page, err)
+		}
+	}
+	one := open(t, s, id, 0)
+	for range 2 { // the second time it is over
+		if err := s.EndCheckout(ctx, one); err != nil || states(pretend)[4] != "expired" {
+			t.Errorf("%v, %v", states(pretend), err)
+		}
+	}
+	pretend.Break("/v1/checkout/sessions/", http.StatusInternalServerError, false)
+	if err := s.EndCheckout(ctx, one); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("without an answer: %v", err)
+	}
 	subs, err := s.Subscriptions(ctx, id)
 	if err != nil || len(subs) != 1 || !subs[0].PaidUntil.Equal(expires) {
 		t.Fatalf("%+v, %v", subs, err)

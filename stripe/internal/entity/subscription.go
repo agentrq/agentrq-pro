@@ -119,6 +119,7 @@ type Unfinished struct{ SubscriptionID, InvoiceID string }
 type Payer struct {
 	Countries []string
 	Paid      int64
+	Taxed     bool
 	PaidAt    time.Time
 }
 
@@ -139,6 +140,9 @@ type Bought struct {
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, whatever the setting is now.
 	Managed bool
+	// Currency is another one than US dollars, such as "GBP", that Stripe turns
+	// each payment into at the rate of that day; "" for none.
+	Currency string
 	// TrialEnded is when its trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// Over is whether it can never run again.
@@ -244,6 +248,8 @@ const (
 	ErrSame err = "This is what you have."
 	// ErrAmount is an order or a change that costs something else than what was shown.
 	ErrAmount err = "The plan or its price changed meanwhile. Nothing was charged; look at it again."
+	// ErrOldPage is an order from a page of an earlier release.
+	ErrOldPage err = "This page is from before an update. Load it again. Nothing was charged."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

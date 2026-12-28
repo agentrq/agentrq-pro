@@ -74,8 +74,6 @@ type (
 		// Pause how long it waits after each, so Stripe's limit of requests
 		// is left to people.
 		Every, Pause time.Duration
-		// Names are what people are called, by their ids.
-		Names func(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Inviting is whether people can be invited. While they cannot, open
 		// invitations hold no seats: nobody can take them back either.
 		Inviting bool
@@ -117,7 +115,7 @@ type (
 		Change(ctx context.Context, who entity.Buyer, ch entity.Change, q entity.Quote) (payURL string, _ error)
 		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
 		// NextPayment is what is paid at PaidUntil; 0 for nothing.
-		NextPayment(ctx context.Context, who entity.Buyer) (entity.Amount, error)
+		NextPayment(ctx context.Context, who entity.Buyer) (entity.Payment, error)
 		// ClosedAccounts are the accounts that cannot work until their
 		// organization has a plan, by what was last read from Stripe: Stripe
 		// itself is not asked, so that its silence closes nobody.
@@ -289,7 +287,8 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			if stops(was) && !stops(is) {
 				c.ReadClosed(ctx)
 			}
-			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) {
+			if is.IsCanceled() && !is.EndedAt.Equal(was.EndedAt) || !is.BeganAt.Equal(was.BeganAt) || !is.RenewedAt.Equal(was.RenewedAt) {
+				// Somebody is to be told today.
 				c.look()
 			}
 			is.Readings++

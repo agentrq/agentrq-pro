@@ -41,6 +41,9 @@ type Subscription struct {
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, which stays so for all time.
 	Managed bool
+	// Currency is another one than the prices are in, such as "GBP", that Stripe
+	// turns each payment into; "" for none.
+	Currency string
 	// TrialEnded is when the trial ends, or ended; zero without one.
 	TrialEnded time.Time
 	// ScheduleID is the plan that Stripe has for its changes to come; "" for
@@ -95,14 +98,22 @@ type Amount struct {
 	Until time.Time
 }
 
+// Ordered is the page that a subscription was bought on: its id, and whether all
+// is done there. It is not while the first payment is still on its way.
+type Ordered struct {
+	CheckoutID string
+	Done       bool
+}
+
 // Payer is who pays a subscription: the countries, two letters each, that they
 // gave an address in, that of their newest invoice, of what they pay with and
 // their own, or else that of their card; none for unknown. Paid is what they paid
-// at PaidAt for the period that runs, with the tax; PaidAt is zero if they have
-// not.
+// at PaidAt for the period that runs, with the tax, and Taxed whether there was
+// any; PaidAt is zero if they have not paid.
 type Payer struct {
 	Countries []string
 	Paid      int64
+	Taxed     bool
 	PaidAt    time.Time
 }
 

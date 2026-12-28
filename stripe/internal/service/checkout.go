@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -113,6 +114,28 @@ func (s *service) openCheckouts(ctx context.Context, customerID string) ([]strin
 		ids[i] = c.ID
 	}
 	return ids, nil
+}
+
+func (s *service) CheckoutOf(ctx context.Context, subscriptionID string) (Ordered, error) {
+	params := &stripe.CheckoutSessionListParams{Subscription: stripe.String(subscriptionID)}
+	params.Limit = stripe.Int64(1)
+	for c, err := range s.client.V1CheckoutSessions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return Ordered{}, refused(err)
+		}
+		// Of a trial Stripe says that it is paid, or that no payment is needed.
+		return Ordered{CheckoutID: c.ID, Done: c.Status == stripe.CheckoutSessionStatusComplete && c.PaymentStatus != stripe.CheckoutSessionPaymentStatusUnpaid}, nil
+	}
+	return Ordered{}, nil
+}
+
+func (s *service) EndCheckout(ctx context.Context, id string) error {
+	_, err := s.client.V1CheckoutSessions.Expire(ctx, id, nil)
+	var said *stripe.Error
+	if errors.As(err, &said) && (said.HTTPStatusCode == http.StatusBadRequest || said.HTTPStatusCode == http.StatusNotFound) {
+		return nil // it is not open
+	}
+	return refused(err)
 }
 
 func (s *service) EndCheckouts(ctx context.Context, customerID, before string) error {

@@ -93,6 +93,13 @@ type (
 		ChangeLater(ctx context.Context, c Change, yearly bool) error
 		TakeBack(ctx context.Context, scheduleID string) error
 		Drop(ctx context.Context, invoiceID string) error
+		// CheckoutOf is the page that a subscription was bought on, without an
+		// id for one that Stripe has none of: it was made in Stripe itself, or
+		// Stripe does not have the two together yet.
+		CheckoutOf(ctx context.Context, subscriptionID string) (Ordered, error)
+		// EndCheckout has nobody pay on this page any more. It does nothing to
+		// one that was paid, or is over.
+		EndCheckout(ctx context.Context, id string) error
 		// NextPayment is what is paid next.
 		NextPayment(ctx context.Context, subscriptionID string) (Amount, error)
 		// Payer is who pays a subscription whose period began at from; zero for
@@ -241,6 +248,9 @@ func subscription(sub *stripe.Subscription) Subscription {
 		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
+	}
+	if theirs := sub.PresentmentDetails; theirs != nil && theirs.PresentmentCurrency != sub.Currency {
+		out.Currency = strings.ToUpper(string(theirs.PresentmentCurrency))
 	}
 	if sub.Status == stripe.SubscriptionStatusIncomplete && sub.LatestInvoice != nil {
 		out.InvoiceID = sub.LatestInvoice.ID

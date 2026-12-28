@@ -40,7 +40,7 @@ You need not make anything else in Stripe. The server makes the products and pri
 
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
-**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words on refunds that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
+**Terms to accept.** Set **termsUrl** to the https address of your terms and **termsVersion** to what tells one version from another, such as their date. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription starts at once and renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.
 
 ## Who has which plan
 
@@ -87,17 +87,18 @@ If the server sends email, every admin of the organization gets one, once each:
 
 ### For buyers in the United Kingdom
 
-The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it who subscribed from that day on and whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does.
+The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does. Whoever subscribed before that day gets the reminders, but not the two emails that name the money back.
 
+- **At once after they subscribed: all that they agreed to**, for the person who did to keep: the plan, the seats, the price and the terms as they were then, what they paid and pay next, what the page promised to tell them later, how to cancel, and until when they get money back. It goes once the payment is through, and is tried again until it can go.
 - **The two reminders above say more**: the amount with the tax, what was paid for the period that runs, when the payment after it is due and what is paid at least.
 - **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
 - **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
 
-**Set supportEmail** in the add-on's block to the address where they can write to. Without it that email names the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
+**Set supportEmail** in the add-on's block to the address where they can write to. Without it those emails name the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
 
 ### What Stripe sends
 
-Stripe, as the seller, sends the others itself: that a trial has begun, that one of more than 7 days ends, receipts, and one 15 days before a yearly renewal. So before the end of a longer trial there are two, one from Stripe and one from this server. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
+Stripe, as the seller, sends the others itself: that a trial has begun, that one of more than 7 days ends, receipts, and one 15 days before a yearly renewal. So before the end of a longer trial there are two, one from Stripe and one from this server. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself. If a server stops right after it sent an email, that one can come twice.
 
 ## After a subscription has ended
 
@@ -119,6 +120,7 @@ An admin makes the plans on the **Plans** page, and the add-on makes them in Str
 | On sale | Whoever subscribes. Saving it makes its product and its prices in Stripe. |
 | Not on sale | Nobody new. Who has it keeps it. It cannot be a draft again. |
 
+- **Whoever pays already is told 30 days before their price changes**, as the page and the email after buying say in your name. The server changes nobody's price and sends no such notice: if you change one in Stripe, write to them in time.
 - **A new price is for new customers.** Stripe cannot change a price, so a new one is made. Who subscribed before goes on paying theirs, for more people and for extra agents too, also for the first of those, and also where the new price is lower. Who subscribed while the plan sold no extra agents buys the first ones at the price of today. Leave old prices active in Stripe: whoever has one buys their first extra agents at it. Another plan, or the other period, is bought at its price of today.
 - **Lowering a limit asks first** when organizations are on the plan: how many they are, and how many of them have more. **Copy plan instead** makes a new draft with the new numbers, so that the old plan can go off sale and its customers keep what they have.
 - **When Stripe does not answer, or refuses the key, nothing is saved here.** Saving again goes on where it broke off: no product or price is made twice.
@@ -133,7 +135,7 @@ With the [Limits add-on](../limits/README.md#with-plans) on, each plan can have 
 
 ## Subscribing
 
-An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told whom to ask.
+An admin of the organization picks a plan, by the month or by the year, and pays on Stripe's own page. The server never sees a card. Somebody who works on another person's account sees and pays for that organization, if they are an admin of it. A member who is none is told to ask an admin. When somebody is no admin any more, a payment page that they left open is closed within five minutes.
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
@@ -145,7 +147,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 - **In a trial every change counts at once** and costs nothing.
 - **Who stays on a plan keeps their price**, also when they buy more agents, or their first ones.
 - **Amounts are shown without the tax**, as "$20.00 + tax" where Stripe adds one and as "$20.00" where it does not. How much the tax is, Stripe's page and the invoice say.
-- **How it is paid, the invoices and cancelling** are on Stripe's page, which **Manage subscription** opens. AgentRQ neither keeps nor shows anything of a card. With Stripe as the seller, another one is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
+- **How it is paid, the invoices and cancelling** are on Stripe's page, which **Manage subscription** opens, or **Invoices** once the subscription is over. AgentRQ neither keeps nor shows anything of a card. With Stripe as the seller, another one is charged only once it is chosen for the plan there, under **Change payment method**: one that is only added to the wallet is not. Whoever cancels keeps the plan until the paid time ends. A change that waits has to be taken back before cancelling: Stripe allows no cancelling with one.
 - **When an account is deleted**, or an organization is [on its own](../authn/README.md#deleting-an-organization), its subscription is cancelled within seconds and nothing is charged any more. If Stripe does not answer, the account is deleted all the same, and cancelling is tried again every five minutes until Stripe confirms it. The customer in Stripe stays, and so do the few facts about each subscription that tax law asks for: the organization's id, the plan and its dates, Stripe's ids, and whether it began with a trial. No name, email address or other data of a person is kept with them here. What somebody agreed to when they subscribed stays as long, under the number of their account. All of it is deleted seven years after the subscription ended. This needs the add-on to be on. The dialogs that delete an account or an organization say that it is kept. Where plans are sold a new organization is closed until it has one: the page that creates it says so, and somebody working in a closed one can still create theirs.
 
 What an organization bought is read from Stripe after each of its webhooks, and once a day. When Stripe does not answer, or not clearly, or names a price that was not made here, the last known state stays.

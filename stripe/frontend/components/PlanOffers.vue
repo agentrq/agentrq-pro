@@ -42,13 +42,21 @@
           <button v-if="!pays" type="button" data-test="billing-take" :class="PRIMARY_BUTTON" class="w-full sm:w-auto" :disabled="busy" @click="emit('take', o, period, count)">{{ label(o, period) }}</button>
         </div>
         <div v-if="pays" class="sm:col-span-2 space-y-3">
-          <p :id="`billing-pays-${o.id}`" data-test="billing-pays" class="text-sm/6 font-semibold text-ink text-pretty">{{ pays(o, period, count) }}</p>
+          <!-- All that has to be known before the order, in one place. -->
+          <dl :id="`billing-pays-${o.id}`" data-test="billing-pays" class="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-3 sm:gap-x-4 gap-y-1.5 text-xs/5 text-ink">
+            <template v-for="[name, says, cost] in pays(o, period, count)" :key="name">
+              <dt class="text-quiet">{{ name }}</dt>
+              <dd class="text-pretty" :class="cost && 'font-semibold'">{{ says }}</dd>
+            </template>
+            <dt class="text-quiet">Money back</dt>
+            <dd class="text-pretty">Only where the law gives you that right. <a v-if="terms" :href="rights" target="_blank" rel="noopener" class="underline">Full information</a></dd>
+          </dl>
           <div class="flex flex-col sm:flex-row sm:items-end gap-x-8 gap-y-3">
             <div class="flex-1 min-w-0">
-              <label v-for="a in agreements" :key="a.id" class="flex items-start gap-3 py-2.5 sm:py-1 text-sm/6 text-ink cursor-pointer">
-                <input v-model="ticked" type="checkbox" :value="tick(a, o)" :data-test="a.id === 'renewal' ? 'billing-agree-renewal' : 'billing-agree-terms'" class="mt-1 w-4 h-4 shrink-0 accent-black dark:accent-white" />
+              <label v-for="a in agreements" :key="a" class="flex items-start gap-3 py-2.5 sm:py-1 text-sm/6 text-ink cursor-pointer">
+                <input v-model="ticked" type="checkbox" :value="`${a} ${o.id}`" :data-test="a === 'renewal' ? 'billing-agree-renewal' : 'billing-agree-terms'" class="mt-1 w-4 h-4 shrink-0 accent-black dark:accent-white" />
                 <span class="min-w-0 text-pretty break-words">
-                  <template v-if="a.id === 'renewal'">I agree that this renews by itself every {{ period }}, and that I pay for it each time, until I cancel.</template>
+                  <template v-if="a === 'renewal'">{{ renewals[period] }}</template>
                   <template v-else>I agree to the <a :href="terms.url" target="_blank" rel="noopener" class="font-semibold underline">Terms of Service</a> ({{ terms.version }}). {{ refunds }}</template>
                 </span>
               </label>
@@ -83,8 +91,12 @@ const props = defineProps({
   pays: { type: Function, default: null },
   // Those to accept, { url, version }; null for none.
   terms: { type: Object, default: null },
+  // rights is where they say who gets money back.
+  rights: { type: String, default: '' },
   // What is said with them of getting money back: the server keeps it as shown.
   refunds: { type: String, default: '' },
+  // What the second box says, by the period; kept as shown too.
+  renewals: { type: Object, default: () => ({}) },
   busy: Boolean,
   // The period that is shown first, of an address: anything, or none.
   start: { type: String, default: '' },
@@ -101,13 +113,12 @@ const periods = computed(() => {
   const same = off.size === 1 ? [...off][0] : ''
   return Object.keys(NAMES).filter((p) => sold(p).length).map((p) => ({ value: p, label: p === 'year' && same ? `${NAMES[p]}, ${same}` : NAMES[p] }))
 })
-// What the person picked, while it is still sold; else the first with something
-// to take, or the only one there is.
+// What the person picked, while it is still sold; else the one they pay by.
 const picked = ref(props.start)
 const period = computed({
   get: () => {
     const all = periods.value.map((p) => p.value)
-    return all.includes(picked.value) ? picked.value : (all.find((p) => takes(p).length) ?? all[0])
+    return [picked.value, props.current?.period].find((p) => all.includes(p)) ?? all[0]
   },
   set: (p) => { picked.value = p },
 })
@@ -126,12 +137,16 @@ watch(() => props.seats, (n) => {
 })
 const count = computed(() => (props.pays ? Math.max(kept.value, props.seats) : props.seats))
 
-// What has to be ticked. A tick is for what stood there: with another amount,
-// trial, tax or other terms it is not ticked any more.
-const agreements = computed(() => [...(props.terms ? [{ id: 'terms', of: [props.terms.version, props.terms.url, props.refunds] }] : []), { id: 'renewal' }])
+// What has to be ticked. The ticks are for the exact order that stood there:
+// whatever of it changes, also to the same amount or back, clears them all.
+const agreements = computed(() => (props.terms ? ['terms', 'renewal'] : ['renewal']))
 const ticked = ref([])
-const tick = (a, o) => JSON.stringify([a, o.id, o.name, period.value, agentPrice(o, period.value), props.pays(o, period.value, count.value)])
-const agreed = (o) => agreements.value.every((a) => ticked.value.includes(tick(a, o)))
+const order = computed(() => JSON.stringify([
+  period.value, count.value, props.terms, props.rights, props.refunds, props.renewals[period.value],
+  shown.value.map((o) => [o.id, o.name, seatPrice(o, period.value), agentPrice(o, period.value), props.pays?.(o, period.value, count.value)]),
+]))
+watch(order, () => { ticked.value = [] }, { flush: 'sync' })
+const agreed = (o) => agreements.value.every((a) => ticked.value.includes(`${a} ${o.id}`))
 
 // The price of the other period, or what the year saves.
 const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)
