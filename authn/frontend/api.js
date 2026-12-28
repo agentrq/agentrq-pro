@@ -4,7 +4,7 @@
 
 // The add-on's calls, through the app's apiCall, so it renews the session and
 // backs off as the app's own calls do, and a refusal has its status and reason.
-import { apiCall } from '../../agentrq/frontend/src/api'
+import { API_BASE_URL, apiCall, apiFetch, callError } from '../../agentrq/frontend/src/api'
 
 const enc = encodeURIComponent
 const invitation = (id) => `/organization/invitations/${enc(id)}`
@@ -68,18 +68,27 @@ export async function fetchMyInvitations() {
   return (await apiCall('/organization-invitations', 'Failed to load your invitations')).invitations
 }
 
+// An answer to an invitation says with X-Requested-With, which CORS lets no
+// other site send, that this page made it: over plain HTTP behind a proxy that
+// changes the Host, the server cannot tell otherwise and refuses it.
+async function answer(path, fallback) {
+  const res = await apiFetch(`${API_BASE_URL}/organization-invitations${path}`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+  if (!res.ok) throw await callError(res, fallback)
+  return res.status === 204 ? null : res.json()
+}
+
 /** `{ accountId }`, the account now joined. */
 export function acceptInvitation(id) {
-  return apiCall(`/organization-invitations/${enc(id)}/accept`, 'Failed to join', { method: 'POST' })
+  return answer(`/${enc(id)}/accept`, 'Failed to join')
 }
 
 export function declineInvitation(id) {
-  return apiCall(`/organization-invitations/${enc(id)}/decline`, 'Failed to decline', { method: 'POST' })
+  return answer(`/${enc(id)}/decline`, 'Failed to decline')
 }
 
 /** Leaves them open, and a sign-in asks about them no more. */
 export function askLater() {
-  return apiCall('/organization-invitations/later', 'Failed to put it off', { method: 'POST' })
+  return answer('/later', 'Failed to put it off')
 }
 
 /** The ways to sign in here. */

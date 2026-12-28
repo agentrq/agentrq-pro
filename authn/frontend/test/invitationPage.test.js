@@ -10,6 +10,7 @@ import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
 import InvitationPage from '../components/InvitationPage.vue'
 import { goToAccount } from '../account.js'
+import { acceptInvitation, askLater, declineInvitation } from '../api.js'
 
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
 
@@ -497,3 +498,23 @@ describe('a browser that keeps nothing', () => {
     expect(assign).toHaveBeenCalled()
   })
 })
+
+describe('an answer to an invitation', () => {
+  it('says the server’s own page made it, as a proxy that changes the Host needs', async () => {
+    const state = server({ user: BOB })
+    vi.stubGlobal('fetch', state.fetch)
+    await acceptInvitation('30')
+    await declineInvitation('30')
+    await askLater()
+    const answers = state.fetch.mock.calls.filter(([url]) => url.includes('/organization-invitations/'))
+    expect(answers.map(([, init]) => init.headers['X-Requested-With'])).toEqual(['fetch', 'fetch', 'fetch'])
+  })
+
+  it('is refused in the server’s words', async () => {
+    const state = server({ user: BOB })
+    state.refuse['POST /organization-invitations/later'] = [403, { message: 'answer the invitation in AgentRQ itself', reason: 'anotherSite' }]
+    vi.stubGlobal('fetch', state.fetch)
+    await expect(askLater()).rejects.toMatchObject({ message: 'answer the invitation in AgentRQ itself', status: 403, reason: 'anotherSite' })
+  })
+})
+
