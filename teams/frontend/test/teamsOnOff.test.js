@@ -97,14 +97,14 @@ describe('a team page', () => {
     user.value = OFF
     for (const r of teamRoutes()) {
       const component = await r.component()
-      if (r.meta.public) expect(component.default?.name ?? component.name, r.path).not.toBe('AddOnOff')
-      else expect(component.name, r.path).toBe('AddOnOff')
+      if (r.meta.public) expect(component.default?.name ?? component.name, r.path).not.toBe('NotFoundView')
+      else expect(component.name, r.path).toBe('NotFoundView')
     }
   })
 
   it('is the page itself while Teams is on', async () => {
     for (const r of teamRoutes().filter((x) => !x.meta.public)) {
-      expect((await r.component()).name, r.path).not.toBe('AddOnOff')
+      expect((await r.component()).name, r.path).not.toBe('NotFoundView')
     }
   })
 })
