@@ -21,7 +21,7 @@ func (w *world) keeps(t *testing.T) bool { t.Helper(); return w.keepsAt(t, now) 
 
 func (w *world) keepsAt(t *testing.T, at time.Time) bool {
 	t.Helper()
-	got, err := PlanOf(ctx, w.repo, ada.AccountID, at)
+	got, err := PlanOf(ctx, w.repo, w.Terms, ada.AccountID, at)
 	must(t, err)
 	return got.KeepsData
 }
@@ -179,7 +179,7 @@ func (w *world) unread(spares int) { w.repo.fails, w.repo.spares = "SaveReading"
 // who joins, which Billing says too.
 func (w *world) seatsKnown(t *testing.T, at time.Time) bool {
 	t.Helper()
-	plan, err := PlanOf(ctx, w.repo, ada.AccountID, at)
+	plan, err := PlanOf(ctx, w.repo, w.Terms, ada.AccountID, at)
 	must(t, err)
 	before := w.Now
 	defer func() { w.Now = before }()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/mustafaturan/monoflake"
@@ -73,4 +74,32 @@ func TestAPlanThatChangesWhileSomebodyJoins(t *testing.T) {
 			t.Errorf("a free seat: %d %s, and %d are in", status, body, people())
 		}
 	})
+}
+
+// While nobody can subscribe, for the terms lack their version, nobody has to:
+// who has no plan is not closed, for the limits and who joins as for the server.
+func TestWhereNobodyCanSubscribeNobodyIsClosed(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	for name, c := range map[string]struct {
+		app    string
+		closed bool
+	}{
+		"terms of no version": {`{termsUrl: "https://agentrq.example/terms"}`, false},
+		"no terms":            {"{}", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+				config["app"] = c.app
+				s := start(t, config, true, stripetest.Key, pretend)
+				must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+				comes(t, s, ada, "Ada")
+				must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusNone).Error)
+				if p, err := limit.PlanOf(s.DB(), ada); err != nil || p.Closed != c.closed || !p.KeepsData {
+					t.Errorf("%+v, %v", p, err)
+				}
+			})
+		})
+	}
 }
