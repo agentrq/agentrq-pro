@@ -73,6 +73,9 @@ func TestChangeAndQuote(t *testing.T) {
 	if got, err := json.Marshal(QuoteToView(q)); err != nil || string(got) != shown {
 		t.Errorf("%s, %v", got, err)
 	}
+	if got := PayerToEntity(service.Payer{Countries: []string{"GB"}, Paid: 5, PaidAt: at}); len(got.Countries) != 1 || got.Paid != 5 || !got.PaidAt.Equal(at) {
+		t.Errorf("who pays %+v", got)
+	}
 	if got := PaymentToView(AmountToEntity(service.Amount{Cents: 8, Taxed: true})); got.Amount != 8 || !got.Taxed {
 		t.Errorf("a payment as %+v", got)
 	}

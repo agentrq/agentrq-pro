@@ -95,13 +95,15 @@ type Amount struct {
 	Until time.Time
 }
 
-// Payer is who pays a subscription: the two letters of their country, "" for
-// unknown, and what they paid at PaidAt for the period that runs, with the tax.
-// PaidAt is zero if they have not.
+// Payer is who pays a subscription: the countries, two letters each, that they
+// gave an address in, that of their newest invoice, of what they pay with and
+// their own, or else that of their card; none for unknown. Paid is what they paid
+// at PaidAt for the period that runs, with the tax; PaidAt is zero if they have
+// not.
 type Payer struct {
-	Country string
-	Paid    int64
-	PaidAt  time.Time
+	Countries []string
+	Paid      int64
+	PaidAt    time.Time
 }
 
 // Price is what one of a product costs, for a month or a year.

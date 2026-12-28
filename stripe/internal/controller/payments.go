@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
@@ -32,23 +33,28 @@ type notice struct {
 
 func paidUntil(s entity.Subscription) time.Time { return s.PaidUntil }
 
-// notices are all of them. Stripe, as the seller, sends one when a trial begins
-// 15 days before a yearly renewal and before the end of a trial of more than 7
-// days: https://docs.stripe.com/payments/managed-payments/how-it-works
+// notices are all of them. Stripe, as the seller, sends one when a trial begins,
+// one 15 days before a yearly renewal, and one before the end of a trial of more
+// than 7 days: https://docs.stripe.com/payments/managed-payments/how-it-works
 // Ours before the end of a trial stays: Stripe does not send that one for whoever
 // is not its seller, and it does not say all that the law below asks for.
 var notices = []notice{
 	{entity.NoticeTrialEnds, 3 * day, trialEnds, func(s entity.Subscription) bool { return s.Status == entity.StatusTrial && s.PaysAgain() }, paidUntil},
 	{entity.NoticeRenews, 35 * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
 	{entity.NoticeCanceled, 0, cancelled, func(s entity.Subscription) bool { return runs(s.Status) && !s.EndsAt.IsZero() }, func(s entity.Subscription) time.Time { return s.EndsAt }},
-	{entity.NoticeReminds, 7 * day, renews, func(s entity.Subscription) bool { return s.Status == entity.StatusActive && s.PaysAgain() }, paidUntil},
+	{entity.NoticeReminds, 7 * day, reminds, func(s entity.Subscription) bool {
+		return (s.Status == entity.StatusActive || s.Status == entity.StatusTrial) && s.PaysAgain()
+	}, paidUntil},
 	{entity.NoticeCoolingOff, 0, canTakeBack, func(s entity.Subscription) bool { return runs(s.Status) && !s.RenewedAt.IsZero() }, func(s entity.Subscription) time.Time { return s.RenewedAt }},
 }
 
 // What the law of the United Kingdom has a seller tell a consumer there: Digital
 // Markets, Competition and Consumers Act 2024, sections 258, 259 and 266, and
 // Schedule 23, Part 3. Nobody knows who is a consumer and who a company, so
-// everybody there is told.
+// everybody there is told. Section 275(3) leaves out every contract from before
+// contractsFrom.
+var contractsFrom = time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 const (
 	// unitedKingdom is Stripe's name for it.
 	unitedKingdom = "GB"
@@ -58,8 +64,9 @@ const (
 	// done. If not, they have 14 days from when they are told, and 12 months
 	// longer if they never are: S.I. 2026/1275, regulation 6.
 	coolingOff = 14
-	// reminded is for how long nobody is reminded again: of what is paid by the
-	// month, the last payment within six months of the one before.
+	// reminded is for how long nobody is reminded again, nor for the first time
+	// after they subscribed: of what is paid by the month, the last payment within
+	// six months.
 	reminded = 170 * day
 )
 
@@ -113,20 +120,22 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 	if s.UnknownPrice || !n.counts(s) || !n.about(s).Equal(claim.About) {
 		return nil // another notice is due, or none
 	}
-	l := letter{EndsAt: claim.About, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
+	l := letter{EndsAt: claim.About, Trial: s.Status == entity.StatusTrial, Waits: !s.Next.From.IsZero(), Foreign: b.ScheduleID != "" && !b.Ours}
 	if n.kind != entity.NoticeCanceled {
 		var from time.Time
 		if s.Status != entity.StatusTrial {
 			from = b.PaidFrom
 		}
-		payer, err := c.Service.Payer(ctx, s.SubscriptionID, from)
+		who, err := c.Service.Payer(ctx, s.SubscriptionID, from)
 		if errors.Is(err, service.ErrRefused) {
-			zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] the key may not read payment methods, so where this buyer lives is not known: they are told what the law of the United Kingdom asks for")
+			zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] the key may not read payment methods, so where this buyer lives now is not known; their last invoice counts, and without one they are told what the law of the United Kingdom asks for")
 		} else if err != nil {
 			return noAnswer(err)
 		}
-		// Whoever lives nobody knows where may live there.
-		if l.British = payer.Country == unitedKingdom || payer.Country == ""; !l.British && (n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeReminds) {
+		payer := mapper.PayerToEntity(who)
+		// Whoever lives nobody knows where may live there, and so may whoever moved.
+		l.British = !s.BeganAt.Before(contractsFrom) && (len(payer.Countries) == 0 || slices.Contains(payer.Countries, unitedKingdom))
+		if !l.British && (n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeReminds) {
 			// Nothing asks for it there, and nobody asks again.
 			return c.noticeSent(ctx, claim)
 		}
@@ -146,11 +155,18 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, claim model.No
 		if l.Changes = l.Waits && !s.Next.From.After(claim.About); l.Changes {
 			price = s.Next.PriceID
 		}
-		prices, err := c.Repository.ListPrices(ctx, []string{price})
+		rows, err := c.Repository.ListPrices(ctx, []string{s.PriceID, price})
 		if err != nil {
 			return err
 		}
-		l.Amount, l.Period = mapper.AmountToEntity(amount), mapper.PricesToEntity(prices)[price].Period
+		prices := mapper.PricesToEntity(rows)
+		l.Amount, l.Period = mapper.AmountToEntity(amount), prices[price].Period
+		if n.kind == entity.NoticeRenews && l.Period != entity.PeriodYear && prices[s.PriceID].Period != entity.PeriodYear {
+			return nil // a change to the year was planned, and is not any more
+		}
+		if !s.EndsAt.IsZero() && !s.EndsAt.After(l.Amount.Until) {
+			l.Last = s.EndsAt
+		}
 	}
 	// Whoever has no address cannot be told, now or later.
 	if err := c.tell(ctx, s.OrganizationID, l, n.says, r); err != nil && !errors.Is(err, entity.ErrNoAddress) {

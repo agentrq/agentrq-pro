@@ -97,7 +97,7 @@ type (
 		NextPayment(ctx context.Context, subscriptionID string) (Amount, error)
 		// Payer is who pays a subscription whose period began at from; zero for
 		// one that nothing is paid for yet. With ErrRefused the key may not read
-		// what the country stands in, and the rest is right.
+		// where they live now, and the rest is right.
 		Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error

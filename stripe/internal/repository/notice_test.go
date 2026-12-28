@@ -77,8 +77,16 @@ func TestNotices(t *testing.T) {
 				t.Errorf("reminded: %v, want %v", got, want)
 			}
 		}
+		long := now.Add(-time.Hour * 24 * 60)
+		reminds() // not of a year whose first email did not go, nor soon after they subscribed
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id IN (1, 8)", long).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id = 9", now.Add(-time.Hour*24*49)).Error)
+		since(8, model.NoticeRenews, soon, &now) // today
+		reminds()
+		yesterday := now.Add(-24 * time.Hour)
+		must(t, db.Exec("UPDATE addon_stripe_notices SET sent_at = ? WHERE organization_id = 8", yesterday).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET began_at = ? WHERE organization_id = 9", long).Error)
 		reminds(8, 9)
-		since(8, model.NoticeRenews, soon, &now)     // of this one, weeks ago
 		since(8, model.NoticeReminds, late, &now)    // of a later one
 		since(9, model.NoticeTrialEnds, past, nil)   // never went
 		since(9, model.NoticeCanceled, past, &now)   // of something else
@@ -86,7 +94,35 @@ func TestNotices(t *testing.T) {
 		reminds(8, 9)
 		since(8, model.NoticeTrialEnds, past, &now)
 		since(9, model.NoticeReminds, past, &now)
-		reminds()
+		reminds(8) // each year has its two
+		// A change to the year counts from the payment on that it comes with.
+		planned := func(at time.Time, price string) {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET next_from = ?, next_price_id = ? WHERE organization_id = 9", at, price).Error)
+		}
+		renews := func(want ...int64) {
+			t.Helper()
+			if got := due(model.NoticeRenews, now, 9); !slices.Equal(got, want) {
+				t.Errorf("renewed: %v, want %v", got, want)
+			}
+		}
+		planned(late, "year")
+		renews()
+		planned(soon, "month")
+		renews()
+		planned(past, "year")
+		renews()
+		planned(soon, "year")
+		renews(9)
+		since(9, model.NoticeRenews, soon, &yesterday)
+		renews()
+		reminds(8, 9)
+		must(t, db.Where("organization_id = 9 AND kind = ?", model.NoticeReminds).Delete(&model.Notice{}).Error)
+		planned(soon, "month")
+		reminds(8, 9)
+		planned(late, "year")
+		reminds(8, 9)
+		planned(past, "year")
+		reminds(8, 9)
 		must(t, db.Where("1 = 1").Delete(&model.Notice{}).Error)
 
 		// Of two servers one has it, until its time is over.

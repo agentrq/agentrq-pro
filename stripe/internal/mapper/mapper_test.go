@@ -30,12 +30,12 @@ func TestSubscription(t *testing.T) {
 	ended, at, free, customer := time.Unix(5, 0), time.Unix(9, 0), time.Unix(7, 0), "cus_1"
 	row := model.Subscription{
 		OrganizationID: 1, UpdatedAt: at, StripeAccount: "acct_1", CustomerID: &customer, SubscriptionID: "sub_1", Status: model.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: &ended, PaidUntil: &free, RenewedAt: &ended, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, ChangingUntil: 9, Readings: 4,
+		TrialUsed: true, BeganAt: &at, EndedAt: &ended, PaidUntil: &free, RenewedAt: &ended, EndsAt: &at, NextFrom: &free, NextPlanID: 3, NextPriceID: "price_2", NextSeats: 4, NextExtraAgents: 5, FreeEndsAt: &free, SyncedAt: &at, PayableUntil: &ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: &at, AgentPriceID: "price_a", NextSyncAt: 20, ChangingUntil: 9, Readings: 4,
 	}
 	s := SubscriptionToEntity(row)
 	want := entity.Subscription{
 		OrganizationID: 1, StripeAccount: "acct_1", CustomerID: customer, SubscriptionID: "sub_1", Status: entity.StatusEnded, Seats: 2, ExtraAgents: 3, PlanID: 2, PriceID: "price_1", UnknownPrice: true,
-		TrialUsed: true, EndedAt: ended, PaidUntil: free, RenewedAt: ended, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: at, AgentPriceID: "price_a", ChangingUntil: at, Readings: 4,
+		TrialUsed: true, BeganAt: at, EndedAt: ended, PaidUntil: free, RenewedAt: ended, EndsAt: at, Next: entity.Next{From: free, PlanID: 3, PriceID: "price_2", Seats: 4, ExtraAgents: 5}, FreeEndsAt: free, SyncedAt: at, PayableUntil: ended, CheckoutPlanID: 3, CheckoutUserID: 7, PendingUntil: at, AgentPriceID: "price_a", ChangingUntil: at, Readings: 4,
 	}
 	if s != want {
 		t.Errorf("read %+v", s)

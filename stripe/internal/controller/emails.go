@@ -27,6 +27,10 @@ type (
 		// from EndsAt on. Foreign is that somebody set up in Stripe what comes:
 		// nobody can cancel, or take that back, on the page.
 		Waits, Changes, Foreign bool
+		// Trial is that it has not been paid for yet, and Last when it ends if
+		// nothing is paid after EndsAt; zero otherwise.
+		Trial bool
+		Last  time.Time
 		// British is that the buyer may live in the United Kingdom, and Before
 		// what they paid at PaidAt for the period that runs, with the tax; PaidAt
 		// is zero for nothing yet.
@@ -111,6 +115,15 @@ func renews(l letter) (string, string) {
 		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + howToCancel(l)
 }
 
+// reminds is the reminder that only the law has: the one more for a year, and the
+// one of a payment by the month.
+func reminds(l letter) (string, string) {
+	if l.Trial {
+		return trialEnds(l)
+	}
+	return renews(l)
+}
+
 func cancelled(l letter) (string, string) {
 	return "Your subscription is cancelled",
 		fmt.Sprintf("The subscription of your organization \"%s\" on %s is cancelled. Everything works until %s, and it does not renew after that.\n\nIf you want to keep it after all, ", l.Organization, l.Origin, date(l.EndsAt)) +
@@ -169,7 +182,10 @@ func asTheLawHasIt(l letter) string {
 	default:
 		out += fmt.Sprintf("- your payment on %s was %s\n", whole(l.PaidAt), usd(l.Before))
 	}
-	if !l.Amount.Until.IsZero() {
+	switch {
+	case !l.Last.IsZero():
+		out += fmt.Sprintf("- nothing is due after that, as the subscription ends on %s\n", date(l.Last))
+	case !l.Amount.Until.IsZero():
 		out += fmt.Sprintf("- the payment after it is due on %s, and you can cancel before that one too\n", date(l.Amount.Until))
 	}
 	return out + "- so the least that you pay in total from now on is " + total + ", and nothing if you cancel in time"

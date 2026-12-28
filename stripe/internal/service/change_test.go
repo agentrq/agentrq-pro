@@ -34,47 +34,72 @@ func plain(cents int64) Amount { return Amount{Cents: cents, Total: cents} }
 func TestPayer(t *testing.T) {
 	ctx := context.Background()
 	pretend, s := selling(t)
-	from := time.Unix(1790000000, 0).UTC()
+	const at = 1790000000
+	from := time.Unix(at, 0).UTC()
 	for name, tc := range map[string]struct {
 		has  stripetest.Subscription
 		want Payer
 	}{
 		"nothing known":         {stripetest.Subscription{}, Payer{}},
-		"an address":            {stripetest.Subscription{Country: "GB", Card: "US"}, Payer{Country: "GB"}},
-		"a card alone":          {stripetest.Subscription{Card: "GB"}, Payer{Country: "GB"}},
-		"the customer's own":    {stripetest.Subscription{Lives: "GB", Card: "US"}, Payer{Country: "GB"}},
-		"the customer's method": {stripetest.Subscription{Country: "GB", Lives: "US", ByCustomer: true}, Payer{Country: "GB"}},
-		"the customer's card":   {stripetest.Subscription{Card: "GB", ByCustomer: true}, Payer{Country: "GB"}},
-		"this one not paid":     {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 5, At: from.Unix() - 3600}}}, Payer{Country: "GB"}},
-		"only a change paid":    {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 5, At: from.Unix() + 7*3600}}}, Payer{Country: "GB"}},
-		"the first of it": {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{
-			{Total: 5, At: from.Unix() + 3600}, {Total: 7, Credit: 3, At: from.Unix() + 60}, {Total: 9, At: from.Unix() - 3600},
-		}}, Payer{Country: "GB", Paid: 4, PaidAt: from.Add(time.Minute)}},
-		"nothing charged for it": {stripetest.Subscription{Country: "GB", Paid: []stripetest.Invoice{{Total: 7, Credit: 7, At: from.Unix()}}}, Payer{Country: "GB", PaidAt: from}},
-		"paid, by a card alone":  {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: from.Unix()}}}, Payer{Country: "GB", Paid: 7, PaidAt: from}},
+		"an address":            {stripetest.Subscription{Country: "GB", Card: "US"}, Payer{Countries: []string{"GB"}}},
+		"a card alone":          {stripetest.Subscription{Card: "GB"}, Payer{Countries: []string{"GB"}}},
+		"the customer's own":    {stripetest.Subscription{Lives: "GB", Card: "US"}, Payer{Countries: []string{"GB"}}},
+		"the customer's method": {stripetest.Subscription{Country: "GB", Lives: "US", ByCustomer: true}, Payer{Countries: []string{"US", "GB"}}},
+		"the customer's card":   {stripetest.Subscription{Card: "GB", ByCustomer: true}, Payer{Countries: []string{"GB"}}},
+		"moved since": {stripetest.Subscription{Country: "GB", Lives: "GB", Paid: []stripetest.Invoice{{At: at - 86400, PaidAt: at - 86400, Country: "US"}}},
+			Payer{Countries: []string{"US", "GB", "GB"}}},
+		"this one not paid": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at}, {Total: 5, At: at - 3600, PaidAt: at - 3600}}}, Payer{Countries: []string{"GB"}}},
+		"a change paid, and it not": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at + 60, PaidAt: at + 60, Change: true}, {Total: 9, At: at}}},
+			Payer{Countries: []string{"GB"}}},
+		"paid the day after": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at + 7*3600, PaidAt: at + 7*3600}}},
+			Payer{Countries: []string{"GB"}}},
+		"the first of it": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 5, At: at + 3600, PaidAt: at + 3600, Change: true}, {Total: 7, Credit: 3, At: at + 60, PaidAt: at + 90}, {Total: 9, At: at - 3600, PaidAt: at - 3600}}},
+			Payer{Countries: []string{"GB"}, Paid: 4, PaidAt: from.Add(90 * time.Second)}},
+		"a change right before it": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at, PaidAt: at}, {Total: 2, At: at - 30, PaidAt: at - 30, Change: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"a change right before it, and it late": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at + 120, PaidAt: at + 120}, {Total: 2, At: at - 30, PaidAt: at - 30, Change: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from.Add(2 * time.Minute)}},
+		"a change right after it": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 2, At: at + 7200, PaidAt: at + 7200, Change: true}, {Total: 7, At: at - 1, PaidAt: at}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"begun with a change": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 2, At: at + 7200, PaidAt: at + 7200, Change: true}, {Total: 7, At: at - 1, PaidAt: at, Change: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"begun with a change made anew": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at + 60, PaidAt: at + 60, Change: true}, {Total: 9, At: at, Change: true, Void: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from.Add(time.Minute)}},
+		"changed to the year right after": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at, PaidAt: at, Change: true}, {Total: 2, At: at - 30, PaidAt: at - 30}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"changed twice": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at, PaidAt: at, Change: true}, {Total: 2, At: at - 30, PaidAt: at - 30, Change: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"made anew": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at + 3600, PaidAt: at + 3600}, {Total: 9, At: at, Void: true}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from.Add(time.Hour)}},
+		"made anew, the other way round": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 9, At: at + 5, Void: true}, {Total: 7, At: at, PaidAt: at}}},
+			Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from}},
+		"waived, and a change paid": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 2, At: at + 7200, PaidAt: at + 7200, Change: true}, {Total: 9, At: at, Void: true}}},
+			Payer{Countries: []string{"GB"}}},
+		"paid days later":        {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, At: at, PaidAt: at + 3*86400}}}, Payer{Countries: []string{"GB"}, Paid: 7, PaidAt: from.Add(72 * time.Hour)}},
+		"nothing charged for it": {stripetest.Subscription{Card: "GB", Paid: []stripetest.Invoice{{Total: 7, Credit: 7, At: at, PaidAt: at}}}, Payer{Countries: []string{"GB"}, PaidAt: from}},
 	} {
 		tc.has.ID, tc.has.Status = "sub_1", "active"
 		pretend.Hold("cus_1", tc.has)
-		if got, err := s.Payer(ctx, "sub_1", from); err != nil || got != tc.want {
+		if got, err := s.Payer(ctx, "sub_1", from); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, %v, want %+v", name, got, err, tc.want)
 		}
 	}
 	for _, path := range []string{"/v1/invoices", "/v1/subscriptions/"} {
 		pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active"})
 		pretend.BreakRead(path, http.StatusInternalServerError)
-		if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrNoAnswer) || got != (Payer{}) {
+		if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrNoAnswer) || len(got.Countries) > 0 {
 			t.Errorf("without %s: %+v, %v", path, got, err)
 		}
 	}
-	paid := []stripetest.Invoice{{Total: 7, At: from.Unix()}}
+	paid := []stripetest.Invoice{{Total: 7, At: at, PaidAt: at}}
 	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "trialing", Country: "GB", Paid: paid})
-	if got, err := s.Payer(ctx, "sub_1", time.Time{}); err != nil || got != (Payer{Country: "GB"}) {
+	if got, err := s.Payer(ctx, "sub_1", time.Time{}); err != nil || !reflect.DeepEqual(got, Payer{Countries: []string{"GB", "GB"}}) {
 		t.Errorf("in a trial: %+v, %v", got, err)
 	}
 	// A restricted key that may not read what they pay with.
 	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Card: "GB", Paid: paid})
 	pretend.BreakRead("/v1/subscriptions/", http.StatusForbidden)
-	if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrRefused) || got != (Payer{Paid: 7, PaidAt: from}) {
+	if got, err := s.Payer(ctx, "sub_1", from); !errors.Is(err, ErrRefused) || !reflect.DeepEqual(got, Payer{Paid: 7, PaidAt: from}) {
 		t.Errorf("with a restricted key: %+v, %v", got, err)
 	}
 	// What is paid next says until when it is for.

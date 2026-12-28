@@ -5,7 +5,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -97,31 +96,46 @@ func (s *service) NextPayment(ctx context.Context, subscriptionID string) (Amoun
 }
 
 func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error) {
-	params := &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID), Status: stripe.String(stripe.InvoiceStatusPaid)}
+	params := &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID)}
 	params.Limit = stripe.Int64(page)
 	var out Payer
+	// own is the newest that was made for the period that runs, void only if there
+	// is no other, and change the first of those made for a change in it. A trial
+	// that is ended by hand and a change to the year begin a period with a change.
+	var own, change *stripe.Invoice
 	for invoice, err := range s.client.V1Invoices.List(ctx, params).All(ctx) { // the newest comes first
 		if err != nil {
 			return Payer{}, noAnswer(err)
 		}
-		if out.Country == "" && invoice.CustomerAddress != nil {
-			out.Country = invoice.CustomerAddress.Country
+		if len(out.Countries) == 0 && invoice.CustomerAddress != nil {
+			out.Countries = known(invoice.CustomerAddress.Country)
 		}
-		// The first of a period is for it, any later one for a change in it.
-		at := unix(invoice.Created)
-		this := !from.IsZero() && at.After(from.Add(-time.Minute))
+		at, void := unix(invoice.Created), invoice.Status == stripe.InvoiceStatusVoid
+		this := !from.IsZero() && at.After(from.Add(-2*time.Second)) // Stripe's times are a second apart
 		if this && at.Before(from.Add(near)) {
-			// What was charged, after a credit, as NextPayment has it.
-			out.Paid, out.PaidAt = invoice.AmountDue, at
+			switch invoice.BillingReason {
+			case stripe.InvoiceBillingReasonSubscriptionCycle, stripe.InvoiceBillingReasonSubscriptionCreate:
+				if own == nil || own.Status == stripe.InvoiceStatusVoid {
+					own = invoice
+				}
+			default:
+				if !void {
+					change = invoice
+				}
+			}
 		}
-		if !this && out.Country != "" {
+		if !this && len(out.Countries) > 0 {
 			break
 		}
 	}
-	if out.Country != "" {
-		return out, nil
+	if own == nil {
+		own = change
 	}
-	// Of who has paid nothing yet, or gave no address.
+	if own != nil && own.Status == stripe.InvoiceStatusPaid && own.StatusTransitions != nil {
+		// What was charged, after a credit, as NextPayment has it.
+		out.Paid, out.PaidAt = own.AmountDue, unix(own.StatusTransitions.PaidAt)
+	}
+	// Where they live now: an invoice may be a year old.
 	one := &stripe.SubscriptionRetrieveParams{}
 	one.AddExpand("default_payment_method")
 	one.AddExpand("customer.invoice_settings.default_payment_method")
@@ -129,33 +143,36 @@ func (s *service) Payer(ctx context.Context, subscriptionID string, from time.Ti
 	if err != nil {
 		return out, refused(err)
 	}
-	out.Country = country(sub)
-	return out, nil
-}
-
-// country is where the buyer of sub lives, as far as Stripe knows: by the address
-// of what it is paid with, by their own, and then by the card.
-func country(sub *stripe.Subscription) string {
 	by := []*stripe.PaymentMethod{sub.DefaultPaymentMethod}
-	var lives *stripe.Address
 	if sub.Customer != nil {
-		if lives = sub.Customer.Address; sub.Customer.InvoiceSettings != nil {
+		if sub.Customer.Address != nil {
+			out.Countries = append(out.Countries, known(sub.Customer.Address.Country)...)
+		}
+		if sub.Customer.InvoiceSettings != nil {
 			by = append(by, sub.Customer.InvoiceSettings.DefaultPaymentMethod)
 		}
 	}
-	var at, cards []string
+	var cards []string
 	for _, one := range by {
 		if one != nil && one.BillingDetails != nil && one.BillingDetails.Address != nil {
-			at = append(at, one.BillingDetails.Address.Country)
+			out.Countries = append(out.Countries, known(one.BillingDetails.Address.Country)...)
 		}
 		if one != nil && one.Card != nil {
-			cards = append(cards, one.Card.Country)
+			cards = append(cards, known(one.Card.Country)...)
 		}
 	}
-	if lives != nil {
-		at = append(at, lives.Country)
+	if len(out.Countries) == 0 {
+		out.Countries = cards
 	}
-	return cmp.Or(append(at, cards...)...)
+	return out, nil
+}
+
+// known is country alone, or nothing for "".
+func known(country string) []string {
+	if country == "" {
+		return nil
+	}
+	return []string{country}
 }
 
 // near is how long after the start of a period the invoice for it is made at most.

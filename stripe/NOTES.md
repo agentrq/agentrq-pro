@@ -102,17 +102,23 @@
   claim of one server and the proof that it was sent. The amount is Stripe's,
   not reckoned here. What Stripe sends by itself is not sent again (`notices`).
 - **The emails for the United Kingdom are the law's, not ours to shorten**
-  (`asTheLawHasIt`, `canTakeBack`; the sections stand at `unitedKingdom`). The
+  (`asTheLawHasIt`, `canTakeBack`; the sections stand at `contractsFrom`). The
   notice that a payment can be taken back goes alone: with anything else in it,
   it does not count, and they have a year longer. The payment it is about
   (`renewed_at`) stays known while others follow, so one that could not go still
   goes, late.
-- **The buyer's country is asked at Stripe, never stored.** Whoever lives
+- **The buyer's country is asked at Stripe, never stored.** Each address counts,
+  not the newest one alone: at a renewal the last invoice is a year old, and one
+  email too many costs less than one that never came. Whoever lives
   elsewhere has their notice marked as sent, and is so asked about every six
   months only. Whoever no country is known of is told: they may live there, and
   a notice that never came gives them a year.
 - **A change to the year in the middle of a month renews nothing**
-  (`renewedAt`): a renewal begins when the period known before ended.
+  (`renewedAt`): a renewal begins when the period known before ended. The end of
+  a trial counts whenever it is first read, or a server that was off then would
+  never tell.
+- **Two emails about one payment never go on one day** (`toldBefore`): they say
+  the same, and the law wants two that are apart.
 - **The words on refunds are the server's** (`entity.Refunds`): the page shows
   what it was sent and sends it back, and a page with older words sells nothing.
   So the proof holds what stood there.

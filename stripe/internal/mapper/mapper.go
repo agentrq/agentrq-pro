@@ -68,7 +68,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
-		EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), RenewedAt: timeToEntity(m.RenewedAt), EndsAt: timeToEntity(m.EndsAt),
+		BeganAt: timeToEntity(m.BeganAt), EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), RenewedAt: timeToEntity(m.RenewedAt), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
 		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, CheckoutUserID: m.CheckoutUserID,
 		Canceled:     entity.Canceled{EndedAt: timeToEntity(m.CanceledEndedAt), Told: canceledToEntity[m.CanceledTold], DeletesAt: timeToEntity(m.CanceledDeletesAt), WouldDeleteAt: timeToEntity(m.CanceledWouldDeleteAt), ConfirmedAt: timeToEntity(m.CanceledConfirmedAt), WouldWarn: m.CanceledWouldWarn},
@@ -87,7 +87,7 @@ func ReadingToModel(s entity.Subscription, next time.Time) model.Subscription {
 		OrganizationID: s.OrganizationID, UpdatedAt: s.SyncedAt, SubscriptionID: s.SubscriptionID, Status: StatusToModel(s.Status),
 		Seats: s.Seats, ExtraAgents: s.ExtraAgents, TrialUsed: s.TrialUsed,
 		PlanID: s.PlanID, PlanSince: timeToModel(s.PlanSince), PriceID: s.PriceID, AgentPriceID: s.AgentPriceID, UnknownPrice: s.UnknownPrice,
-		EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), RenewedAt: timeToModel(s.RenewedAt), EndsAt: timeToModel(s.EndsAt),
+		BeganAt: timeToModel(s.BeganAt), EndedAt: timeToModel(s.EndedAt), PaidUntil: timeToModel(s.PaidUntil), RenewedAt: timeToModel(s.RenewedAt), EndsAt: timeToModel(s.EndsAt),
 		NextFrom: timeToModel(s.Next.From), NextPlanID: s.Next.PlanID, NextPriceID: s.Next.PriceID, NextSeats: s.Next.Seats, NextExtraAgents: s.Next.ExtraAgents,
 		PayableUntil: timeToModel(s.PayableUntil), CheckoutPlanID: s.CheckoutPlanID, CheckoutUserID: s.CheckoutUserID, PendingUntil: timeToModel(s.PendingUntil), SyncedAt: timeToModel(s.SyncedAt), NextSyncAt: next.Unix(), Readings: s.Readings, Reopened: s.Reopened,
 	}

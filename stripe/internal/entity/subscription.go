@@ -59,8 +59,9 @@ type Subscription struct {
 	ExtraAgents int64
 	// TrialUsed is whether the organization had its one trial.
 	TrialUsed bool
-	// EndedAt is when Stripe ended the subscription; zero while it runs.
-	EndedAt time.Time
+	// BeganAt is when the subscription began, with its trial if it had one, and
+	// EndedAt when Stripe ended it; zero while it runs.
+	BeganAt, EndedAt time.Time
 	// PaidUntil is when the next payment is due, or the trial ends, and EndsAt
 	// when it ends as somebody cancelled it; zero for never.
 	PaidUntil, EndsAt time.Time
@@ -110,6 +111,16 @@ type Subscription struct {
 // Unfinished is a subscription that begins once the invoice InvoiceID is paid;
 // empty for none.
 type Unfinished struct{ SubscriptionID, InvoiceID string }
+
+// Payer is who pays a subscription: the countries that they gave an address in,
+// two letters each, or that of their card; none for unknown. Paid is what they
+// paid at PaidAt for the period that runs, with the tax; PaidAt is zero if they
+// have not.
+type Payer struct {
+	Countries []string
+	Paid      int64
+	PaidAt    time.Time
+}
 
 // Bought is one of a customer's subscriptions, as Stripe has it.
 type Bought struct {

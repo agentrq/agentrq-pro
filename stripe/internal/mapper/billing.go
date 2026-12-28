@@ -140,6 +140,9 @@ func QuoteToView(q entity.Quote) view.Quote {
 // AmountToEntity is an amount of Stripe's as it is worked on.
 func AmountToEntity(a service.Amount) entity.Amount { return entity.Amount(a) }
 
+// PayerToEntity is who pays, as Stripe says it, as it is worked on.
+func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
+
 // PaymentToView is what is paid next, as shown.
 func PaymentToView(a entity.Amount) view.Payment {
 	return view.Payment{Amount: a.Cents, Taxed: a.Taxed}

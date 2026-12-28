@@ -115,7 +115,10 @@ type Subscription struct {
 	Seats        int64 `gorm:"not null"`
 	ExtraAgents  int64 `gorm:"not null"`
 	TrialUsed    bool  `gorm:"not null"`
-	EndedAt      *time.Time
+	// BeganAt is when the subscription began; null for none, or while nobody
+	// read it since this column is there.
+	BeganAt *time.Time
+	EndedAt *time.Time
 	// PaidUntil is when the next payment is due, or the trial ends, and
 	// EndsAt when a cancelled one ends.
 	PaidUntil *time.Time

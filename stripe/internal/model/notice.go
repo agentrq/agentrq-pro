@@ -45,7 +45,7 @@ type NoticesDue struct {
 	StripeAccount string
 	Now, Until    time.Time
 	Most          int
-	// Since is after when whoever was reminded is not again, for the kind
+	// Since is after when whoever subscribed or was reminded is not again, for the kind
 	// NoticeReminds, and after when a payment came, for NoticeCoolingOff.
 	Since time.Time
 }

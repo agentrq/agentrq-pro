@@ -87,10 +87,10 @@ If the server sends email, every admin of the organization gets one, once each:
 
 ### For buyers in the United Kingdom
 
-The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it whose billing address is there, or whose card if there is no address, and whoever Stripe knows no country of. Nobody else does.
+The law there asks for more, for contracts with private buyers from January 1, 2027 on. Who is a private person is not known, so everybody gets it who subscribed from that day on and whose address is there: on their last invoice, of what they pay with, or their own. Without any address the country of their card counts, and whoever Stripe knows no country of gets it too. Nobody else does.
 
 - **The two reminders above say more**: the amount with the tax, what was paid for the period that runs, when the payment after it is due and what is paid at least.
-- **One more reminder, 7 days before**: a yearly renewal, and about every six months a monthly payment.
+- **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
 - **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
 
 **Set supportEmail** in the add-on's block to the address where they can write to. Without it that email names the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.

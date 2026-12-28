@@ -353,6 +353,9 @@ func (c *controller) Start(ctx context.Context) error {
 	} else if n > 0 {
 		zlog.Warn().Int64("organizations", n).Msg("[stripe] no admin has decided on these organizations yet: they stay open until one does, on the Plans page")
 	}
+	if c.Support == "" && !c.Managed {
+		zlog.Warn().Msg("[stripe] supportEmail is not set, so buyers in the United Kingdom are not told an address to write to when they want their money back")
+	}
 	if err := c.warnOfMissing(ctx); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] whether the plans on sale can be bought is not known")
 	}

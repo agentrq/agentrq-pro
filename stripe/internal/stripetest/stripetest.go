@@ -75,7 +75,7 @@ type (
 		PaysUntil int64
 		// TrialEnd is when its trial ended, Country of whoever pays, Lives that
 		// of the customer alone and Card that of their card, which is the
-		// customer's with ByCustomer. Paid are their paid invoices, the newest
+		// customer's with ByCustomer. Paid are their invoices, the newest
 		// first, and Managed is whether Stripe is the seller.
 		TrialEnd             int64
 		Country, Lives, Card string
@@ -86,8 +86,13 @@ type (
 
 	// Invoice is one of a subscription, and whether it was for a renewal.
 	Invoice struct {
-		// Total is before Credit, and At when it was made.
-		Total, Credit, At int64
+		// Total is before Credit, At when it was made and PaidAt when it was paid,
+		// 0 for not yet. Void is that nobody has to pay it, and Change that it
+		// is for a change and not for the period. Country is the address then; ""
+		// for the one now.
+		Total, Credit, At, PaidAt int64
+		Country                   string
+		Void, Change              bool
 	}
 
 	// Customer is one that was made, and Checkout a page to subscribe on.
@@ -425,14 +430,25 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 		body, _ := json.Marshal(out)
 		return http.StatusOK, body
 	}
-	if r.URL.Path == "/v1/invoices" && r.URL.Query().Get("status") == "paid" {
+	if r.URL.Path == "/v1/invoices" && r.URL.Query().Has("subscription") {
 		sub := s.find(func(sub *Subscription) bool { return sub.ID == r.URL.Query().Get("subscription") })
 		if sub == nil {
 			return wrong(http.StatusNotFound, "resource_missing")
 		}
 		paid := []map[string]any{}
 		for i, one := range sub.Paid {
-			paid = append(paid, map[string]any{"object": "invoice", "id": fmt.Sprintf("in_%d", i), "total": one.Total, "amount_due": one.Total - one.Credit, "created": one.At, "customer_address": map[string]any{"country": sub.Country}})
+			status := "paid"
+			if one.PaidAt == 0 {
+				status = "open"
+			}
+			why := "subscription_cycle"
+			if one.Change {
+				why = "subscription_update"
+			}
+			if one.Void {
+				status = "void"
+			}
+			paid = append(paid, map[string]any{"object": "invoice", "id": fmt.Sprintf("in_%d", i), "total": one.Total, "amount_due": one.Total - one.Credit, "created": one.At, "status": status, "billing_reason": why, "status_transitions": map[string]any{"paid_at": one.PaidAt}, "customer_address": map[string]any{"country": cmp.Or(one.Country, sub.Country)}})
 		}
 		body, _ := json.Marshal(map[string]any{"object": "list", "data": paid, "has_more": false})
 		return http.StatusOK, body
