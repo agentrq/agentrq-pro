@@ -71,3 +71,13 @@ func TestOrganizationNamedFor(t *testing.T) {
 		}
 	}
 }
+
+// A member is no admin, and neither is somebody who is not in it.
+func TestIsAdmin(t *testing.T) {
+	o := Organization{Members: []Member{{Account: Account{ID: 7}, Role: RoleAdmin}, {Account: Account{ID: 8}, Role: RoleMember}}}
+	for id, want := range map[int64]bool{7: true, 8: false, 9: false} {
+		if got := o.IsAdmin(id); got != want {
+			t.Errorf("%d is an admin: %v, want %v", id, got, want)
+		}
+	}
+}
