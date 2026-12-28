@@ -785,7 +785,7 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 	var next int64
 	asked, by := s, act
 	err := r.changeAgain(ctx, s.WorkspaceID, s.UserID, func(tx *gorm.DB) error {
-		s, act := asked, by
+		s, tw, act := asked, tw, by
 		var err error
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
 			return err

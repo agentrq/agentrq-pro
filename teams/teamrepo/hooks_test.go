@@ -393,7 +393,7 @@ func TestShareWaitsOutsideTheChange(t *testing.T) {
 		}{
 			{other, other, 1},
 			{busyShareTask{busy}, errTeamDB, 1},
-			{busy, busy, changeTries},
+			{busy, ErrWorkspaceBusy, busyTries},
 		} {
 			runs := 0
 			err := r.changeAgain(context.Background(), 100, 10, func(*gorm.DB) error {
@@ -403,6 +403,78 @@ func TestShareWaitsOutsideTheChange(t *testing.T) {
 			if !errors.Is(err, c.want) || runs != c.runs {
 				t.Errorf("%v gave %v after %d attempts, want %v after %d", c.cause, err, runs, c.want, c.runs)
 			}
+		}
+	})
+}
+
+// Deadlocks and busy rows are counted apart: a change that met a busy row
+// still has all its deadlock attempts.
+func TestShareDeadlocksAreCountedApartFromBusyRows(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, _ *gorm.DB, r *Repo) {
+		busy, lock := &pgconn.PgError{Code: "55P03"}, &pgconn.PgError{Code: "40P01"}
+		fails := []error{busy, lock, busy, lock}
+		runs := 0
+		err := r.changeAgain(context.Background(), 100, 10, func(*gorm.DB) error {
+			runs++
+			if runs <= len(fails) {
+				return fails[runs-1]
+			}
+			return nil
+		})
+		if err != nil || runs != len(fails)+1 {
+			t.Errorf("%v after %d attempts", err, runs)
+		}
+	})
+}
+
+// A first share made again seeds its team workspace from what was asked, not
+// from what the attempt before left of it.
+func TestShareMadeAgainSeedsTheTeamWorkspaceAfresh(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		for _, row := range []any{
+			&Workspace{ID: 100, UserID: 10, Name: "api"}, &teammodel.Team{ID: 2, Name: "web", Version: 1},
+			&teammodel.WorkspaceShare{ID: 1, TeamID: 2, WorkspaceID: 100, UserID: 10},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first attempt keeps its own texts, as team 2 has them in use,
+		// and deadlocks. Team 2's share is gone for the second.
+		failed := false
+		if err := db.Callback().Create().Before("gorm:create").Register("test:deadlock", func(tx *gorm.DB) {
+			if tx.Statement.Table != "addon_teams_workspace_shares" || failed {
+				return
+			}
+			failed = true
+			_ = tx.AddError(&pgconn.PgError{Code: "40P01"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ended := false
+		if err := db.Callback().Query().Before("gorm:query").Register("test:ended", func(tx *gorm.DB) {
+			if !failed || ended {
+				return
+			}
+			ended = true
+			if err := tx.Session(&gorm.Session{NewDB: true}).Where("team_id = ?", 2).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+				_ = tx.AddError(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tw := sharedIn()
+		tw.Mission, tw.SelfLearningLoopNote = "ship it", "write it down"
+		share, _, err := r.SetWorkspaceShare(context.Background(), teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: 100, UserID: 10}, tw, testIDs, 1, act())
+		if err != nil || !ended {
+			t.Fatalf("%v, ended %v", err, ended)
+		}
+		var made teammodel.TeamWorkspace
+		if err := db.Where("id = ?", share.TeamWorkspaceID).Take(&made).Error; err != nil {
+			t.Fatal(err)
+		}
+		if share.OwnMission || made.Mission != tw.Mission || made.SelfLearningLoopNote != tw.SelfLearningLoopNote {
+			t.Errorf("own mission %v, team workspace seeded with %q and %q", share.OwnMission, made.Mission, made.SelfLearningLoopNote)
 		}
 	})
 }

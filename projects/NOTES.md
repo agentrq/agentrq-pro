@@ -36,7 +36,9 @@ them, which a member's task works on.
   on every path, AgentRQ's hooks included. A task's row lock guards its
   `addon_projects_issue_tasks` row. Anything else deadlocks against the task
   follower or an issue move.
-- **WorkspaceUnshared already holds the team and workspace.** Take linked tasks with NOWAIT so Teams can release both before waiting on account emptying.
+- **A share change is the one exception** (`WorkspaceUnshared`): it holds the
+  team and workspace, so it takes the linked tasks with NOWAIT and Teams
+  releases both before waiting. Blocking there deadlocks.
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.

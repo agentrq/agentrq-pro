@@ -42,7 +42,8 @@ func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 // lockDeleted holds the rows of a deleted account's tasks, then of its
 // teams, before the server deletes its first workspace, whose add-ons' hooks
 // lock what the tasks work on: every other change locks a task, then its
-// team, then the rest, and one the other way round would deadlock with it. A
+// team, then the rest (a share change never waits for a task: changeAgain),
+// and one the other way round would deadlock with it. A
 // workspace deleted by an account that stays locks nothing here.
 func lockDeleted(tx *gorm.DB, userID int64) error {
 	if deleted, err := addon.AccountsDeletedAt(tx, []int64{userID}); err != nil || len(deleted) == 0 {
