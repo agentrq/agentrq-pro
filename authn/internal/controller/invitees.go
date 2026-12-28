@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -337,9 +336,6 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	return entity.Sent{Invitation: inv, Link: link}
 }
 
-// address is what an email program makes a link of.
-var address = regexp.MustCompile(`(?i)://|www\.|[\pL\pN-][.。．｡]\pL{2,}|\d+\.\d+\.\d+\.\d+`)
-
 // named is a name people chose, fit for one line of an email, or none: one that
 // has an address would have the server send a link of their choice.
 func named(name, none string) string {
@@ -353,7 +349,7 @@ func named(name, none string) string {
 		}
 		return r
 	}, name))
-	if name == "" || address.MatchString(name) {
+	if name == "" || entity.HasAddress(name) {
 		return none
 	}
 	if r := []rune(name); len(r) > longest {

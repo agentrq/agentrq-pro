@@ -105,6 +105,10 @@ func (r *repository) CountSeats(ctx context.Context, accountID int64) (int64, er
 	return r.Seats(r.conn(ctx), accountID)
 }
 
+func (r *repository) SaveName(ctx context.Context, id int64, name string) error {
+	return r.conn(ctx).Model(&model.Organization{}).Where("id = ?", id).Update("name", name).Error
+}
+
 func (r *repository) SaveRole(ctx context.Context, organizationID, userID int64, role model.Role) error {
 	return r.conn(ctx).Model(&model.Member{}).Where("organization_id = ? AND user_id = ?", organizationID, userID).UpdateColumn("role", role).Error
 }

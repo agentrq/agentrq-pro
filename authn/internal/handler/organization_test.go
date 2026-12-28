@@ -92,6 +92,11 @@ func (f fakeMembers) TakeBack(_ context.Context, by entity.Acting, id int64) err
 	return f.err
 }
 
+func (f fakeMembers) Rename(_ context.Context, by entity.Acting, name string) error {
+	f.ask("rename", by, name)
+	return f.err
+}
+
 func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, role entity.Role) error {
 	f.ask("role", by, userID, role)
 	return f.err
@@ -162,6 +167,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPost, invitation + "/send", "", http.StatusOK, `{"invitation":{"id":"00000000005","email":"","role":"unknown","invitedBy":"00000000000","createdAt":"0001-01-01T00:00:00Z","expiresAt":"0001-01-01T00:00:00Z"}}`, "send {8 7} 5"},
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
+		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
 	}
 	for _, r := range routes {
@@ -189,6 +195,8 @@ func TestMembersRoutes(t *testing.T) {
 		controller.ErrLicenseFull:    `403 {"error":{"message":"every account this server's license allows is taken or invited","code":403,"reason":"licenseUserLimit"}}`,
 		controller.ErrEmail:          `422 {"error":{"message":"that is not an email address","code":422,"reason":"email"}}`,
 		controller.ErrRole:           `422 {"error":{"message":"a role is admin or member","code":422,"reason":"role"}}`,
+		controller.ErrName:           `422 {"error":{"message":"a name is 1 to 60 characters of your own, without a web address or hidden characters","code":422,"reason":"name"}}`,
+		controller.ErrUnnamed:        `409 {"error":{"message":"name your organization before you invite anybody","code":409,"reason":"unnamed"}}`,
 		controller.ErrAlreadyIn:      `409 {"error":{"message":"this person is in the organization already","code":409,"reason":"alreadyIn"}}`,
 		controller.ErrAlreadyInvited: `409 {"error":{"message":"this address is invited already","code":409,"reason":"alreadyInvited"}}`,
 		controller.ErrFounder:        `409 {"error":{"message":"the account belongs to this person, who stays its admin","code":409,"reason":"founder"}}`,

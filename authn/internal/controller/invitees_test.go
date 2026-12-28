@@ -318,6 +318,7 @@ func TestSendAgain(t *testing.T) {
 	if err := send(); err != ErrTooManySends || len(w.mailed) != 2 {
 		t.Errorf("one more than a day's: %v", err)
 	}
+	w.called("Engine")
 	if _, err := w.Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != ErrTooManySends || len(w.mailed) != 2 {
 		t.Errorf("a new one: %v", err)
 	}
@@ -337,6 +338,7 @@ func TestNotSent(t *testing.T) {
 		}
 		return context.DeadlineExceeded
 	}
+	w.called("Engine")
 	if sent, err := NewMembers(w.params).Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != nil || sent.Link == "" {
 		t.Errorf("%+v, %v", sent, err)
 	}
@@ -373,11 +375,12 @@ func TestSend(t *testing.T) {
 	}
 }
 
-// An organization nobody named goes by its founder's name, so the email of an
-// invitation by the founder names them once.
+// An organization that goes by the name of who invites is not named twice in
+// the email.
 func TestTheEmailNamesTheFounderOnce(t *testing.T) {
 	ctx := context.Background()
 	w := offered()
+	w.called("Ada")
 	if _, err := w.Invite(ctx, on(ada), "new@example.com", entity.RoleMember); err != nil {
 		t.Fatal(err)
 	}
