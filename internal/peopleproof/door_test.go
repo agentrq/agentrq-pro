@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -320,16 +323,22 @@ func TestAnOutsidersAppIsAnsweredAsAboutNothing(t *testing.T) {
 	s := serve(t)
 	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
 	theirs := s.make(founder, founderTag)
-	s.askedAtTheDoor(s.connect(outsider), outsider, outsiderTag, theirs, secrets(theirs, founderTag))
+	s.askedAtTheDoor(s.connect(outsider), founder, outsider, outsiderTag, theirs, secrets(theirs, founderTag))
 }
 
-// Own things are p's, whose app a is, tagged tag.
-func (s *site) askedAtTheDoor(a *connected, p *person, tag string, theirs things, hidden []string) {
+// Own things are p's, whose app a is, tagged tag. Nothing of founder's may
+// change, and nothing may be added to it.
+func (s *site) askedAtTheDoor(a *connected, founder, p *person, tag string, theirs things, hidden []string) {
 	t := s.t
 	t.Helper()
 	own := s.make(p, tag)
 	none := missing(theirs)
+	var organization []int64
+	require.NoError(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
 	before := s.settled(theirs, founderTag)
+	// What is counted from here on was not done before it.
+	start := time.Now().Unix()
+	time.Sleep(1100 * time.Millisecond)
 	for _, key := range s.offered(a) {
 		c := door[key]
 		kinds := c.kinds()
@@ -377,6 +386,20 @@ func (s *site) askedAtTheDoor(a *connected, p *person, tag string, theirs things
 			t.Errorf("a row of the founder's is gone or changed, of %s", table(row))
 		}
 	}
+	for row, n := range after {
+		if before[row] < n && !theirOwn(row, p.id, founder.id, organization[0], start) && !noted(row, p.id) {
+			t.Errorf("a row is new among the founder's, of %s", table(row))
+		}
+	}
+}
+
+// noted is the server's note of a call, or of one refused, under the caller's
+// own account with the workspace they named. No number anybody is shown counts
+// either kind.
+func noted(row string, caller int64) bool {
+	const called, refused = "action:10 ", "action:118 "
+	return strings.HasPrefix(row, "telemetries ") && strings.Contains(row, fmt.Sprintf("user_id:%d ", caller)) &&
+		(strings.Contains(row, called) || strings.Contains(row, refused))
 }
 
 // reading is whether an action only reads.
@@ -410,7 +433,18 @@ func TestAMembersAppIsAnsweredAsTheFounders(t *testing.T) {
 		if failed != (c.fails != "") || !strings.Contains(want.body, c.fails) && failed {
 			t.Errorf("%s: the founder is refused: %v, and the case says %q: %s", key, failed, c.fails, clip(want.body))
 		}
+		var owned map[string]bool
+		if !reading(key) {
+			owned = s.ownedBy(member.id)
+		}
 		got, refused := s.call(hers, key, two)
+		if owned != nil {
+			for row := range s.ownedBy(member.id) {
+				if !owned[row] {
+					t.Errorf("%s: a row of the member's own account is there, of %s", key, row)
+				}
+			}
+		}
 		if refused != failed {
 			t.Errorf("%s: the member is refused: %v: %s", key, refused, clip(got.body))
 		}
@@ -436,14 +470,71 @@ func TestARemovedMembersAppIsRefused(t *testing.T) {
 	if got, refused := s.call(lent, "workspace get", `{"id":"`+theirs["workspace"]+`"}`); refused {
 		t.Fatalf("the member's app before the removal: %s", clip(got.body))
 	}
+	require.NotEmpty(t, lent.refresh)
+	renew := func() answer {
+		return s.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {lent.refresh}, "client_id": {lent.client}})
+	}
+	renewed := renew()
+	require.Equal(t, http.StatusOK, renewed.status, "the app's token is not renewed before the removal: %s", renewed.body)
+	var tokens struct {
+		Refresh string `json:"refresh_token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(renewed.body), &tokens))
+	if tokens.Refresh != "" {
+		lent.refresh = tokens.Refresh
+	}
 	removed := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(own.id)})
 	require.Less(t, removed.status, 300, removed.body)
 	if got := s.say(lent, `"method":"tools/list"`); got.status != http.StatusUnauthorized {
 		t.Errorf("the removed member's app: %d %s", got.status, clip(got.body))
 	}
-	again := s.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {lent.refresh}, "client_id": {lent.client}})
-	if lent.refresh != "" && again.status == http.StatusOK {
+	if renew().status == http.StatusOK {
 		t.Error("the removed member's app gets a new token")
 	}
-	s.askedAtTheDoor(s.connect(own), own, memberTag, theirs, secrets(theirs, founderTag))
+	s.askedAtTheDoor(s.connect(own), founder, own, memberTag, theirs, secrets(theirs, founderTag))
+}
+
+// Where several people work in an account its webhooks are refused to an app
+// before anything is looked up, so they are asked for by somebody who is alone
+// in their organization.
+func TestAnAppOfSomebodyAloneNamesAWebhook(t *testing.T) {
+	s := serve(t)
+	founder, alone := s.signIn(founderTag+"@example.com"), s.signIn("zqalone@example.org")
+	theirs := s.make(founder, founderTag)
+	own := s.make(alone, outsiderTag)
+	s.leftAlone(alone)
+	a, none := s.connect(alone), missing(theirs)
+	hidden := secrets(theirs, founderTag)
+	before := s.settled(theirs, founderTag)
+	for _, key := range s.offered(a) {
+		c := door[key]
+		if !strings.HasPrefix(key, "webhook ") || !slices.Contains(c.kinds(), "webhook") {
+			continue
+		}
+		// The founder's webhook, on their workspace and on one's own.
+		for _, workspace := range []things{theirs, own} {
+			from := func(webhook things) func(string) things {
+				return func(kind string) things {
+					if kind == "webhook" {
+						return webhook
+					}
+					return workspace
+				}
+			}
+			real, sent := c.filled(t, from(theirs))
+			fake, unsent := c.filled(t, from(none))
+			got, _ := s.call(a, key, real)
+			want, _ := s.call(a, key, fake)
+			assert.NotContains(t, got.body, several, key)
+			assert.Empty(t, held(got.body, sent, hidden), "%s: %s", key, clip(got.body))
+			if x, y := shape(got, sent), shape(want, unsent); x != y {
+				one, other := parted(x, y)
+				t.Errorf("%s:\n  one:   %s\n  other: %s", key, one, other)
+			}
+		}
+	}
+	after := s.settled(theirs, founderTag)
+	for row := range before {
+		assert.True(t, after[row] != 0 || strings.HasPrefix(row, "telemetries "), "a row of the founder's is gone or changed, of %s", table(row))
+	}
 }
