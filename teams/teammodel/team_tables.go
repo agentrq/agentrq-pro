@@ -12,6 +12,7 @@ package teammodel
 func (Team) TableName() string                   { return "addon_teams_teams" }
 func (TeamMember) TableName() string             { return "addon_teams_members" }
 func (TeamInvitation) TableName() string         { return "addon_teams_invitations" }
+func (InvitationEmails) TableName() string       { return "addon_teams_invitation_emails" }
 func (WorkspaceShare) TableName() string         { return "addon_teams_workspace_shares" }
 func (TeamSkillChoice) TableName() string        { return "addon_teams_skill_choices" }
 func (TeamWorkspace) TableName() string          { return "addon_teams_workspaces" }
@@ -28,6 +29,7 @@ func Models() []any {
 		&Team{},
 		&TeamMember{},
 		&TeamInvitation{},
+		&InvitationEmails{},
 		&WorkspaceShare{},
 		&TeamWorkspace{},
 		&TeamSkillChoice{},

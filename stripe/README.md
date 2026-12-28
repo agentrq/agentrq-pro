@@ -93,7 +93,7 @@ Stripe, as the seller, sends the others itself: that a trial has begun, receipts
 
 - **Every admin of the organization gets an email** as soon as it ended. While no plan is on sale everything works without one, so the email waits until there is one. One that cannot be sent is tried again every hour.
 - **Plans → Cancelled** lists them for the server's admins.
-- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. Nobody but the server's admins sees that date, and the emails say that the data is still there.
+- **Nothing is deleted**: this version only says what would be. The list has the date for each, 14 days after its admins were told; it moves as it would if it counted, such as while no plan is on sale. On that date Stripe is asked again, and only when it says that the subscription is over, the list says that the data would have been deleted. **Count what is in it** says how many workspaces, tasks, files and other records that would be now. Nobody but the server's admins sees that date, and the emails say that the data is still there.
 
 ## Plans
 
