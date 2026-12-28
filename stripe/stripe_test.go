@@ -523,6 +523,9 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 type blocks map[string]string
 
 func (b blocks) Populate(block string, v any) error {
+	if block == "app" && b[block] == "" {
+		return nil // the server's own is always there
+	}
 	if b[block] == "" {
 		return errors.New("no such block")
 	}
@@ -565,8 +568,16 @@ func TestBuildRefuses(t *testing.T) {
 	if err := check(blocks{block: `{"AllowLiveKey":"sandbox only"}`}); err == nil {
 		t.Error("a block that cannot be read is accepted")
 	}
-	if err := check(blocks{block: `{"TermsURL":"https://a.example/terms"}`}); err == nil {
-		t.Error("terms of no version are accepted")
+	if err := check(blocks{block: `{"TermsVersion":"` + strings.Repeat("v", 65) + `"}`}); err == nil {
+		t.Error("a version that cannot be stored is accepted")
+	}
+	// Terms that lack something stop no start.
+	of := blocks{block: `{}`, "app": `{"TermsURL":"https://a.example/terms"}`}
+	if err := check(of); err != nil {
+		t.Errorf("terms of no version: %v", err)
+	}
+	if _, terms, err := load(of); err != nil || terms != (entity.Terms{URL: "https://a.example/terms"}) {
+		t.Errorf("%+v, %v", terms, err)
 	}
 	if err := check(blocks{block: `{"SupportEmail":"ask us"}`}); err == nil {
 		t.Error("an address that nobody can write to is accepted")
@@ -578,7 +589,7 @@ func TestBuildRefuses(t *testing.T) {
 		t.Errorf("a block that cannot be read: %v", err)
 	}
 	t.Setenv(keyEnv, live)
-	h := addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`}}
+	h := addon.Host{Config: blocks{block: `{"AllowLiveKey":true}`, "app": `{"TermsURL":"https://a.example/terms"}`}}
 	down := errors.New("down")
 	h.AccountIDResets = func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, down }
 	if _, err := build(h); !errors.Is(err, down) {

@@ -39,9 +39,9 @@ func stops(s entity.Subscription) bool {
 // to its plan. Nobody is closed for having none while none is sold: there would
 // be no way back. One that no admin has decided on, or whose last payment
 // failed while Stripe still tries, works on.
-func closing(plans []entity.Plan) []entity.Status {
+func closing(selling bool) []entity.Status {
 	out := []entity.Status{entity.StatusUnpaid}
-	if slices.ContainsFunc(plans, sells) {
+	if selling {
 		out = append(out, planless...)
 	}
 	return out
@@ -54,7 +54,12 @@ func (c *controller) stuck(s entity.Subscription) bool {
 	return s.Status == entity.StatusUnpaid && s.StripeAccount != c.Service.Account()
 }
 
-// sells is whether an organization can get p by itself.
+// selling is whether an organization can get one of plans by itself.
+func (c *controller) selling(plans []model.Plan) bool {
+	return c.Terms.Lacks() == "" && slices.ContainsFunc(plansOf(plans), sells)
+}
+
+// sells is whether p is for an organization to get by itself.
 func sells(p entity.Plan) bool {
 	return p.State == entity.PlanOnSale && (p.SeatMonth > 0 || p.SeatYear > 0)
 }
@@ -119,7 +124,7 @@ func (c *controller) ListClosed(ctx context.Context) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(plansOf(rows))...), c.Service.Account())
+	return c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(c.selling(rows))...), c.Service.Account())
 }
 
 func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {

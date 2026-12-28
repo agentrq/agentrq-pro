@@ -355,7 +355,8 @@
   signed up before saying yes can join nothing, and an organization with no
   plan cannot be emptied.
 - **Nobody is closed while no plan is on sale** (`closing`): there would be no
-  way back in.
+  way back in. So it is while the terms lack a version (`Terms.Lacks`): nobody
+  could tell what was accepted, so nothing is sold.
 - **That the add-on was off is told by `seen_at` alone**, which each round
   writes: nothing of the add-on runs while it is off. So a server that is down
   for longer than `away` reads as one that ran without it, which leaves people

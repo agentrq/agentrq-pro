@@ -6,7 +6,6 @@ package controller
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -87,7 +86,7 @@ func (c *controller) Decide(ctx context.Context, d entity.Decision) (int, error)
 			if err != nil {
 				return err
 			}
-			if slices.ContainsFunc(plansOf(rows), sells) != d.Selling {
+			if c.selling(rows) != d.Selling {
 				return entity.ErrOtherwise
 			}
 		}

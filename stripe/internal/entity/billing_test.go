@@ -114,18 +114,16 @@ func TestTerms(t *testing.T) {
 			t.Errorf("rights of %q: %q, want %q", at, got, want)
 		}
 	}
-	good := Terms{URL: "https://a.example/terms", Version: "v2"}
-	for _, terms := range []Terms{{}, good} {
-		if err := terms.Check(); err != nil {
-			t.Errorf("%+v: %v", terms, err)
+	const at = "https://a.example/terms"
+	for terms, want := range map[Terms]string{
+		{}: "", {URL: at, Version: "v2"}: "", {URL: at}: "stripe.termsVersion does not say", {Version: "v2"}: "app.termsUrl does not say",
+		{URL: at + strings.Repeat("v", 255), Version: "v2"}: "longer than 255",
+	} {
+		if got := terms.Lacks(); (got == "") != (want == "") || !strings.Contains(got, want) {
+			t.Errorf("%+v lacks %q", terms, got)
 		}
 	}
-	for _, terms := range []Terms{
-		{URL: good.URL}, {Version: "v2"}, {URL: "http://a.example", Version: "v2"}, {URL: "https://", Version: "v2"}, {URL: "://", Version: "v2"},
-		{URL: good.URL, Version: strings.Repeat("v", 65)}, {URL: "https://a.example/" + strings.Repeat("v", 255), Version: "v2"},
-	} {
-		if terms.Check() == nil {
-			t.Errorf("%+v can be accepted", terms)
-		}
+	if CheckVersion("") != nil || CheckVersion(strings.Repeat("v", 64)) != nil || CheckVersion(strings.Repeat("v", 65)) == nil {
+		t.Error("which versions there can be")
 	}
 }

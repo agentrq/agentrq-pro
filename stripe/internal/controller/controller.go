@@ -262,7 +262,7 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 			return was, entity.Bought{}, fmt.Errorf("%w: %w", entity.ErrNoAnswer, err)
 		}
 		bought := mapper.BoughtToEntity(subs)
-		prices, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), was.PriceID))
+		prices, err := c.Repository.ListPrices(ctx, append(priceIDs(bought), was.PriceID, was.AgentPriceID))
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -298,6 +298,9 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 				c.look()
 			}
 			c.warnOfUntold(ctx, was, is, before)
+			if anotherPrice(was, is, known) {
+				zlog.Warn().Int64("organization_id", organizationID).Str("from", was.PriceID).Str("to", is.PriceID).Msg("[stripe] the price of a subscription was changed in Stripe: who pays is told 30 days before a new price, as the page to subscribe promises, and nobody but you can tell them")
+			}
 			is.Readings++
 			return is, b, nil
 		}
