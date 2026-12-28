@@ -96,7 +96,7 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 	}
 	// both runs first until it comes to op on table, then second until it
 	// waits, or is done, then the rest of first.
-	both := func(op, table string, first, second func() error) (error, error) {
+	both := func(t *testing.T, op, table string, checkTeam int64, first, second func() error) (error, error) {
 		var came atomic.Bool
 		done := make(chan error, 1)
 		s.FailDB(func(did string, tx *gorm.DB) error {
@@ -104,8 +104,31 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 				return nil
 			}
 			go func() { done <- second() }()
-			time.Sleep(300 * time.Millisecond)
-			return nil
+			// Ask the connection holding the rows. A fixed pause can miss
+			// the overlap entirely on a busy machine.
+			conn := tx.Statement.ConnPool
+			for until := time.Now().Add(time.Minute); time.Now().Before(until); {
+				var waits bool
+				if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+					return err
+				}
+				if waits {
+					// Emptying must still be able to end the team. Retrying
+					// a deadlock can otherwise hide a reversed lock order.
+					if checkTeam != 0 {
+						_, err := conn.ExecContext(ctx, "SELECT id FROM addon_teams_teams WHERE id = $1 FOR UPDATE NOWAIT", checkTeam)
+						return err
+					}
+					return nil
+				}
+				select {
+				case err := <-done:
+					done <- err
+					return nil
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			return errors.New("second operation neither waited nor finished")
 		})
 		defer s.FailDB(nil)
 		err := first()
@@ -153,14 +176,18 @@ func TestServer_UnsharingWhileTheWorkspaceGoes(t *testing.T) {
 						var unshared, left error
 						switch op := "update"; stops {
 						case "it goes first":
-							left, unshared = both("delete", "addon_projects_issue_tasks", leave, unshare)
+							var checkTeam int64
+							if how == "emptied" && alone {
+								checkTeam = id
+							}
+							left, unshared = both(t, "delete", "addon_projects_issue_tasks", checkTeam, leave, unshare)
 						case "the tasks held":
-							unshared, left = both("delete", "addon_projects_issue_tasks", unshare, leave)
+							unshared, left = both(t, "delete", "addon_projects_issue_tasks", 0, unshare, leave)
 						case "the share next":
 							if what == "unsharing" {
 								op = "delete"
 							}
-							unshared, left = both(op, "addon_teams_workspace_shares", unshare, leave)
+							unshared, left = both(t, op, "addon_teams_workspace_shares", 0, unshare, leave)
 						}
 						// Nothing is left to unshare once the workspace is gone.
 						if errors.Is(unshared, addon.ErrNotFound) && how != "archived" {
