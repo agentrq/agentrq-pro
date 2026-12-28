@@ -182,7 +182,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. When a member leaves or is removed, the agents of the account are started again with new tokens.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
 The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
