@@ -15,14 +15,40 @@ type Plan uint8
 const (
 	PlanUnknown Plan = iota
 	PlanFree
+	// PlanLicensed is the server's own license, which is what everybody works
+	// on where no add-on has plans. It is told, never stored.
+	PlanLicensed
 )
 
 // String is the plan as the API names it.
 func (p Plan) String() string {
-	if p == PlanFree {
+	switch p {
+	case PlanFree:
 		return "free"
+	case PlanLicensed:
+		return "licensed"
 	}
 	return "unknown"
+}
+
+// LicenseType is the type of the license key the add-on runs on.
+type LicenseType uint8
+
+const (
+	LicenseUnknown LicenseType = iota
+	LicenseCommercial
+	LicenseNoncommercial
+)
+
+// String is the type as the API names it, which leaves an unknown one out.
+func (t LicenseType) String() string {
+	switch t {
+	case LicenseCommercial:
+		return "commercial"
+	case LicenseNoncommercial:
+		return "noncommercial"
+	}
+	return ""
 }
 
 // Role is what a member may do in an organization.
@@ -47,10 +73,12 @@ func (r Role) String() string {
 
 // Organization is an organization with its people.
 type Organization struct {
-	ID        int64
-	Name      string
-	Plan      Plan
-	CreatedAt time.Time
+	ID   int64
+	Name string
+	Plan Plan
+	// LicenseType goes with PlanLicensed.
+	LicenseType LicenseType
+	CreatedAt   time.Time
 	// Members are its people, the first to join first.
 	Members []Member
 }
