@@ -46,7 +46,7 @@ func ownLink(number int64) projectmodel.IssueLink {
 // shown are the titles of the issue's links, as listed at teamT0.
 func (g issueRig) shown(t *testing.T, id int64) []string {
 	t.Helper()
-	rows, err := g.r.ListIssueLinks(context.Background(), id, teamT0)
+	rows, err := g.r.ListIssueLinks(context.Background(), id, 0, teamT0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestIssueLinksCopyRules(t *testing.T) {
 			t.Errorf("the same link added %d", n)
 		}
 		// Removed, it stays removed when mentioned again.
-		rows, _ := g.r.ListIssueLinks(context.Background(), iss.ID, teamT0)
+		rows, _ := g.r.ListIssueLinks(context.Background(), iss.ID, 0, teamT0)
 		if err := g.r.RemoveIssueLink(context.Background(), issueChange(iss.ID, 0), rows[0].ID); err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +131,7 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 		l := urlLink("https://github.com/o/r/pull/9")
 		l.ByWorkspaceID, l.AgentID, l.FromTaskID = pjFork, 77, task.ID
 		g.copyLinks(t, iss.ID, 0, l)
-		rows, err := g.r.ListIssueLinks(ctx, iss.ID, teamT0)
+		rows, err := g.r.ListIssueLinks(ctx, iss.ID, 0, teamT0)
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("%v %v", rows, err)
 		}
@@ -142,11 +142,11 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 		}
 		// Off the issue, the task's title is no longer shown.
 		g.db.Where("task_id = ?", task.ID).Delete(&projectmodel.IssueTask{})
-		rows, _ = g.r.ListIssueLinks(ctx, iss.ID, teamT0)
+		rows, _ = g.r.ListIssueLinks(ctx, iss.ID, 0, teamT0)
 		if rows[0].FromTaskTitle != "" {
 			t.Errorf("the title of a task off the issue: %q", rows[0].FromTaskTitle)
 		}
-		acts, err := g.r.ListIssueActivities(ctx, iss.ID, 20, 0)
+		acts, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 20, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +161,7 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 		}
 		// A doc expired by now is not listed.
 		g.copyLinks(t, iss.ID, 0, docLink(pjSpec))
-		if rows, _ := g.r.ListIssueLinks(ctx, iss.ID, teamT0.Add(2*time.Hour)); len(rows) != 1 {
+		if rows, _ := g.r.ListIssueLinks(ctx, iss.ID, 0, teamT0.Add(2*time.Hour)); len(rows) != 1 {
 			t.Errorf("listed after the doc expired: %d", len(rows))
 		}
 	})
@@ -350,7 +350,7 @@ func TestIssueLinkQueriesUseIndexes(t *testing.T) {
 		}{
 			{"an issue's links", func(tx *gorm.DB) *gorm.DB {
 				var rows []IssueLinkRow
-				return issueLinkRows(tx, teamT0).Where("addon_projects_issue_links.issue_id = ?", iss.ID).Order("addon_projects_issue_links.created_at ASC, addon_projects_issue_links.id ASC").Find(&rows)
+				return issueLinkRows(tx, 0, teamT0).Where("addon_projects_issue_links.issue_id = ?", iss.ID).Order("addon_projects_issue_links.created_at ASC, addon_projects_issue_links.id ASC").Find(&rows)
 			}},
 			{"the links to a doc or a task", func(tx *gorm.DB) *gorm.DB {
 				return tx.Where("target_id <> 0 AND target_id = ? AND kind = ?", pjSpec, projectmodel.LinkKindPano).Delete(&projectmodel.IssueLink{})
@@ -449,6 +449,13 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 				Links: []projectmodel.IssueLink{urlLink("https://github.com/o/r/pull/1"), docLink(pjSpec)}})
 			return err
 		},
+		"the history of a task's link": func(t *testing.T, g issueRig, arm func()) error {
+			iss := g.issue(t, g.p.ID, "Told", nil)
+			g.copyLinks(t, iss.ID, 0, taskLinks(t, g.db)["shared"])
+			arm()
+			_, err := g.r.ListIssueActivities(ctx, iss.ID, pjAlice, 20, 0)
+			return err
+		},
 		"an add": func(t *testing.T, g issueRig, arm func()) error {
 			iss := g.issue(t, g.p.ID, "Add", nil)
 			l := urlLink("https://github.com/o/r/pull/1")
@@ -490,7 +497,7 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			arm()
-			if _, err := g.r.ListIssueLinks(ctx, iss.ID, teamT0); err != nil {
+			if _, err := g.r.ListIssueLinks(ctx, iss.ID, 0, teamT0); err != nil {
 				return err
 			}
 			return g.r.RemoveIssueLink(ctx, issueChange(iss.ID, 0), row.ID)
@@ -584,6 +591,61 @@ func TestIssueLinksShowTheirTasksTitles(t *testing.T) {
 	})
 }
 
+// The reader's own tasks show their titles to them alone, in a workspace the
+// team may not read too; the issue's history names the links as the list does.
+func TestIssueLinksShowTheReaderTheirOwnTasksTitles(t *testing.T) {
+	ctx := context.Background()
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		iss := g.issue(t, g.p.ID, "Own", nil)
+		links := taskLinks(t, g.db)
+		names := []string{"shared", "private", "hidden", "archived"}
+		for _, name := range names {
+			g.copyLinks(t, iss.ID, 0, links[name])
+		}
+		id := func(name string) string { return links[name].Title }
+		teams := []string{"shared", id("private"), id("hidden"), id("archived")}
+		for reader, want := range map[int64][]string{pjAlice: names, pjBob: teams, 0: teams} {
+			rows, err := g.r.ListIssueLinks(ctx, iss.ID, reader, teamT0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, l := range rows {
+				got = append(got, l.Title)
+				one, err := g.r.GetIssueLinkRow(ctx, l.ID, reader, teamT0)
+				if err != nil || one.Title != l.Title {
+					t.Errorf("reader %d: one link %q, %v; listed %q", reader, one.Title, err, l.Title)
+				}
+			}
+			if sorted(got) != sorted(want) {
+				t.Errorf("reader %d: listed %v, want %v", reader, got, want)
+			}
+		}
+		// The history: a removed link keeps its name, and one that is no
+		// task's is as it was stored.
+		if err := g.r.RemoveIssueLink(ctx, issueChange(iss.ID, 0), links["private"].ID); err != nil {
+			t.Fatal(err)
+		}
+		pr := urlLink("https://github.com/o/r/pull/1")
+		g.copyLinks(t, iss.ID, 0, pr)
+		for reader, want := range map[int64][]string{pjAlice: append(names, "private", pr.Title), pjBob: append(teams, id("private"), pr.Title)} {
+			acts, err := g.r.ListIssueActivities(ctx, iss.ID, reader, 20, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, a := range acts {
+				if a.Action == projectmodel.IssueActionLinkAdded || a.Action == projectmodel.IssueActionLinkRemoved {
+					got = append(got, a.LinkTitle)
+				}
+			}
+			if sorted(got) != sorted(want) {
+				t.Errorf("reader %d: history %v, want %v", reader, got, want)
+			}
+		}
+	})
+}
+
 // addIssueLink adds a link as the issue controller does: a member's, a Pano
 // doc readied first, under the issue's lock, shown again when it was removed,
 // else counted against max (0 is no cap). shared reports a doc the change
@@ -638,7 +700,7 @@ func addIssueLink(ctx context.Context, r Repository, l projectmodel.IssueLink, m
 		if err := tx.LogIssueLinkAdded(ctx, iss, l, now); err != nil {
 			return err
 		}
-		out, err = tx.GetIssueLinkRow(ctx, l.ID, now)
+		out, err = tx.GetIssueLinkRow(ctx, l.ID, 0, now)
 		return err
 	})
 	if err != nil {

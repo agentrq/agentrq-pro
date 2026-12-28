@@ -281,18 +281,18 @@ func (mr *MockRepositoryMockRecorder) GetTeamProject(arg0, arg1, arg2 interface{
 }
 
 // ListProjectLinks mocks base method.
-func (m *MockRepository) ListProjectLinks(arg0 context.Context, arg1 int64, arg2 time.Time) ([]projectrepo.ProjectLinkRow, error) {
+func (m *MockRepository) ListProjectLinks(arg0 context.Context, arg1, arg2 int64, arg3 time.Time) ([]projectrepo.ProjectLinkRow, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListProjectLinks", arg0, arg1, arg2)
+	ret := m.ctrl.Call(m, "ListProjectLinks", arg0, arg1, arg2, arg3)
 	ret0, _ := ret[0].([]projectrepo.ProjectLinkRow)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListProjectLinks indicates an expected call of ListProjectLinks.
-func (mr *MockRepositoryMockRecorder) ListProjectLinks(arg0, arg1, arg2 interface{}) *gomock.Call {
+func (mr *MockRepositoryMockRecorder) ListProjectLinks(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProjectLinks", reflect.TypeOf((*MockRepository)(nil).ListProjectLinks), arg0, arg1, arg2)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProjectLinks", reflect.TypeOf((*MockRepository)(nil).ListProjectLinks), arg0, arg1, arg2, arg3)
 }
 
 // ListProjectMilestones mocks base method.
