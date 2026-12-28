@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -93,8 +94,9 @@ func yesTo(c fiber.Ctx) (tokens []string) {
 
 // after is where a person who signed in goes: to the invitation's page when
 // they said yes to one, or are to be asked, and else where they were going.
-func (h *handler) after(in entity.SignedIn, saidYes bool, to string) string {
+func (h *handler) after(c fiber.Ctx, in entity.SignedIn, saidYes bool, to string) string {
 	page := h.webApp() + controller.InvitationPage
+	path, here := h.pathHere(c, to)
 	switch {
 	case in.Joined != 0:
 		return page + "?joined=" + monoflake.ID(in.Joined).String()
@@ -102,10 +104,24 @@ func (h *handler) after(in entity.SignedIn, saidYes bool, to string) string {
 		return page // which says why they did not join
 	// One on the way to another host, such as a program that waits for the
 	// sign-in, is asked the next time.
-	case in.Asks && strings.HasPrefix(to, "/"):
-		return page + "?ask=1&redirect_url=" + url.QueryEscape(to)
+	case in.Asks && here:
+		return page + "?ask=1&redirect_url=" + url.QueryEscape(path)
 	}
 	return to
+}
+
+// pathHere is the path of to, and whether it is one at the address this
+// sign-in is at: the login page gives the whole address of the web app's pages.
+func (h *handler) pathHere(c fiber.Ctx, to string) (string, bool) {
+	at, err := url.Parse(h.SignIn.CallbackURL(c, "/"))
+	u, err2 := url.Parse(to)
+	if err != nil || err2 != nil || u.IsAbs() && (u.Scheme != at.Scheme || u.Host != at.Host) {
+		return "", false
+	}
+	u.Scheme, u.Host, u.User = "", "", nil
+	u.Path = cmp.Or(u.Path, "/")
+	path := u.String()
+	return path, strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//")
 }
 
 // person is the signed-in person's id.

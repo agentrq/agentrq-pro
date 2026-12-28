@@ -167,7 +167,14 @@ func TestOffers(t *testing.T) {
 		by("two", 2)
 		by("three", 0)
 		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-		s.must(s.SaveToken(ctx, 1, "three", end))
+		save := func(id int64, end time.Time, want bool) {
+			t.Helper()
+			if there, err := s.SaveToken(ctx, id, "three", end); there != want || err != nil {
+				t.Errorf("another link for %d: %v, %v", id, there, err)
+			}
+		}
+		save(1, end, true)
+		save(9, end, false)
 		by("one", 0)
 		by("three", 1)
 		by("two", 2)
@@ -177,7 +184,7 @@ func TestOffers(t *testing.T) {
 				t.Errorf("%s: %+v, %v", email, o, err)
 			}
 		}
-		s.must(s.SaveToken(ctx, 1, "three", time.Now().UTC().Add(-time.Second)))
+		save(1, time.Now().UTC().Add(-time.Second), true)
 		by("three", 0)
 
 		// A day's sends begin with the first, and each organization has its own.

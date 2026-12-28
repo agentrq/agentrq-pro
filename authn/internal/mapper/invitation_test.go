@@ -57,6 +57,12 @@ func TestOffers(t *testing.T) {
 	if name := OfferToEntity(o, people).OrganizationName; name != "a•••@example.com" {
 		t.Errorf("a founder with no name: %s", name)
 	}
+	// A provider that tells no name leaves the address for one.
+	people[7] = entity.Account{ID: 7, Name: "Ada@example.com"}
+	people[8] = people[7]
+	if got := OfferToEntity(o, people); got.OrganizationName != "a•••@example.com" || got.InvitedByName != "a•••@example.com" {
+		t.Errorf("a name that is an address: %+v", got)
+	}
 	o.Name = "Acme"
 	if name := OfferToEntity(o, people).OrganizationName; name != "Acme" {
 		t.Errorf("one with a name of its own: %s", name)

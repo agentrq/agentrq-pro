@@ -167,6 +167,12 @@ func (s swept) Transaction(ctx context.Context, steps func(tx repository.Reposit
 	return s.memory.Transaction(ctx, steps)
 }
 
+// SaveToken finds the invitation declined since it was listed.
+func (s swept) SaveToken(ctx context.Context, id int64, hash string, expiresAt time.Time) (bool, error) {
+	delete(s.invitations, 1)
+	return s.memory.SaveToken(ctx, id, hash, expiresAt)
+}
+
 func (s swept) DeleteInvitation(ctx context.Context, organizationID, id int64) (bool, error) {
 	delete(s.invitations, 1)
 	return s.memory.DeleteInvitation(ctx, organizationID, id)
@@ -191,7 +197,7 @@ func TestDecline(t *testing.T) {
 	if err := w.Decline(ctx, cy, 1); err != ErrNoInvitation || len(w.invitations) != 2 {
 		t.Errorf("another's: %v", err)
 	}
-	w.failing(t, func() error { return w.Decline(ctx, di, 1) }, "ListOffersTo", "DeleteInvitation")
+	w.failing(t, func() error { return w.Decline(ctx, di, 1) }, "ListOffersTo", "HoldOrganization", "DeleteInvitation")
 	if err := w.Decline(ctx, di, 1); err != nil || w.role(di) != "" || len(w.invitations) != 1 || w.invitations[2].ID != 2 {
 		t.Errorf("%v, %v", err, w.invitations)
 	}
@@ -317,6 +323,32 @@ func TestSendAgain(t *testing.T) {
 	}
 }
 
+// One declined meanwhile is not sent, and an email that takes too long leaves
+// the link to the admin.
+func TestNotSent(t *testing.T) {
+	w := offered()
+	w.params.Repository = late{swept{w.memory}}
+	if _, err := NewMembers(w.params).SendAgain(ctx, on(ada), 1); err != ErrNoInvitation || len(w.mailed) != 0 {
+		t.Errorf("%v, mailed %q", err, w.mailed)
+	}
+	w.params.Mail = func(ctx context.Context, _, _, _ string) error {
+		if end, limited := ctx.Deadline(); !limited || time.Until(end) > 15*time.Second {
+			t.Errorf("an email may take until %v, %v", end, limited)
+		}
+		return context.DeadlineExceeded
+	}
+	if sent, err := NewMembers(w.params).Invite(ctx, on(ada), "f@example.com", entity.RoleMember); err != nil || sent.Link == "" {
+		t.Errorf("%+v, %v", sent, err)
+	}
+}
+
+// late is swept, but for what is listed first.
+type late struct{ swept }
+
+func (l late) Transaction(_ context.Context, steps func(tx repository.Repository) error) error {
+	return steps(l)
+}
+
 // With no email the admin has the link, and a name fits one line.
 func TestSend(t *testing.T) {
 	log := logged(t)
@@ -333,7 +365,8 @@ func TestSend(t *testing.T) {
 	if sent := m.send(ctx, inv, "e"); sent.Link != "" || !strings.Contains(w.mailed[0], "\nSomebody invites you to join an organization on AgentRQ\n") || !strings.Contains(w.mailed[0], " as an admin.") {
 		t.Errorf("no names: %+v, %q", sent, w.mailed)
 	}
-	for name, want := range map[string]string{"Ada": "Ada", " A\r\nBcc: x ": "A  Bcc: x", "": "none", "\n": "none", strings.Repeat("é", 61): strings.Repeat("é", 60) + "...", strings.Repeat("é", 60): strings.Repeat("é", 60)} {
+	for name, want := range map[string]string{"Ada": "Ada", " A\r\nBcc: x ": "A  Bcc: x", "": "none", "\n": "none", strings.Repeat("é", 61): strings.Repeat("é", 60) + "...", strings.Repeat("é", 60): strings.Repeat("é", 60),
+		"Verify at https://evil.example": "none", "www.evil": "none", "evil.example/x": "none", "Ada\u202e": "Ada", "Acme Inc.": "Acme Inc.", "J. Doe": "J. Doe", "a•••@example.com": "none"} {
 		if got := named(name, "none"); got != want {
 			t.Errorf("%q is %q", name, got)
 		}

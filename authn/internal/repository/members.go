@@ -44,8 +44,9 @@ type Members interface {
 	// and GetOffer the one whose link has the token; ErrNotFound for none.
 	ListOffersTo(ctx context.Context, email string) ([]model.Offer, error)
 	GetOffer(ctx context.Context, tokenHash string) (model.Offer, error)
-	// SaveToken gives an invitation another link and end.
-	SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) error
+	// SaveToken gives an invitation another link and end, and is whether there
+	// was one.
+	SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) (bool, error)
 	// SaveAsked keeps that the address answers its invitations later.
 	SaveAsked(ctx context.Context, email string, at time.Time) error
 	// CountSend counts an invitation the organization sends at now, and
@@ -147,8 +148,9 @@ func (r *repository) GetOffer(ctx context.Context, tokenHash string) (model.Offe
 	return found[0], nil
 }
 
-func (r *repository) SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) error {
-	return r.conn(ctx).Model(&model.Invitation{}).Where("id = ?", id).UpdateColumns(map[string]any{"token_hash": tokenHash, "expires_at": expiresAt}).Error
+func (r *repository) SaveToken(ctx context.Context, id int64, tokenHash string, expiresAt time.Time) (bool, error) {
+	res := r.conn(ctx).Model(&model.Invitation{}).Where("id = ?", id).UpdateColumns(map[string]any{"token_hash": tokenHash, "expires_at": expiresAt})
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *repository) SaveAsked(ctx context.Context, email string, at time.Time) error {

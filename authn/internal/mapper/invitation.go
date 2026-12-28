@@ -49,16 +49,25 @@ func SentToView(s entity.Sent) view.InvitationResponse {
 	return view.InvitationResponse{Invitation: InvitationToView(s.Invitation), Link: s.Link}
 }
 
+// shown is a person's name, masked when it is their address: that of somebody
+// whose provider tells no name.
+func shown(name string) string {
+	if email, is := entity.CleanEmail(name); is {
+		return entity.MaskEmail(email)
+	}
+	return name
+}
+
 // OfferToEntity is an invitation as the person it is to sees it, with the
 // accounts of its inviter and its founder.
 func OfferToEntity(o model.Offer, people map[int64]entity.Account) entity.Invited {
 	// Personal is what only its founder calls it. Whoever has the link may read
 	// it, so one with no name is not told by their address.
 	founder := people[o.AccountID]
-	founder.Email = entity.MaskEmail(founder.Email)
+	founder.Name, founder.Email = shown(founder.Name), entity.MaskEmail(founder.Email)
 	place := JoinedToEntity(model.Joined{AccountID: o.AccountID, Name: o.Name}).NamedFor(0, founder)
 	return entity.Invited{
-		ID: o.Invitation.ID, AccountID: o.AccountID, OrganizationName: place.Name, InvitedByName: people[o.Invitation.InvitedBy].Name,
+		ID: o.Invitation.ID, AccountID: o.AccountID, OrganizationName: place.Name, InvitedByName: shown(people[o.Invitation.InvitedBy].Name),
 		Role: RoleToEntity(o.Invitation.Role), Email: entity.MaskEmail(o.Invitation.Email), ExpiresAt: o.Invitation.ExpiresAt,
 	}
 }

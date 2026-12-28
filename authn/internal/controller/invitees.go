@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -198,12 +199,19 @@ func (m *members) Decline(ctx context.Context, personID, id int64) error {
 	if err != nil {
 		return err
 	}
-	there, err := m.Repository.DeleteInvitation(ctx, o.Invitation.OrganizationID, id)
+	err = m.Repository.Transaction(ctx, func(tx repository.Repository) error {
+		// Held, so that it is not sent again meanwhile.
+		if _, err := tx.HoldOrganization(ctx, o.Invitation.OrganizationID); err != nil {
+			return err
+		}
+		there, err := tx.DeleteInvitation(ctx, o.Invitation.OrganizationID, id)
+		if err == nil && !there {
+			err = ErrNoInvitation
+		}
+		return err
+	})
 	if err != nil {
 		return err
-	}
-	if !there {
-		return ErrNoInvitation
 	}
 	line(ctx, AuditInvitationDecline, o.Invitation.OrganizationID).Str("user_id", monoflake.ID(personID).String()).
 		Str("invitation_id", monoflake.ID(id).String()).Msg("an invited person declined to join an organization")
@@ -276,7 +284,11 @@ func (m *members) SendAgain(ctx context.Context, by entity.Acting, id int64) (en
 		if err := countSend(ctx, tx, inv); err != nil {
 			return err
 		}
-		return tx.SaveToken(ctx, id, inv.TokenHash, inv.ExpiresAt)
+		there, err := tx.SaveToken(ctx, id, inv.TokenHash, inv.ExpiresAt)
+		if err == nil && !there {
+			err = ErrNoInvitation
+		}
+		return err
 	})
 	if err != nil {
 		return entity.Sent{}, err
@@ -294,6 +306,9 @@ func countSend(ctx context.Context, tx repository.Repository, inv entity.Invitat
 	return err
 }
 
+// mailTimeout is how long an invitation's email may take to be sent.
+const mailTimeout = 10 * time.Second
+
 // send mails the link of inv, stored already. When no email goes, the admin
 // gets the link. It is in the fragment, which browsers send to no server, so
 // no log has it.
@@ -306,6 +321,9 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	if i, err := m.Read(ctx, token); err == nil {
 		inviter, organization = named(i.InvitedByName, inviter), named(i.OrganizationName, organization)
 	}
+	// A proxy waits a minute at most, and the admin needs the answer.
+	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
 	err := m.Mail(ctx, inv.Email, fmt.Sprintf("%s invites you to join %s on AgentRQ", inviter, organization), fmt.Sprintf(
 		"%s invites you to join %s on AgentRQ as %s.\n\nOpen this link to answer, and sign in with this email address:\n\n%s\n\n"+
 			"The link expires in 7 days. If you do not want to join, you need not do anything.\n", inviter, organization, as, link))
@@ -318,16 +336,23 @@ func (m *members) send(ctx context.Context, inv entity.Invitation, token string)
 	return entity.Sent{Invitation: inv, Link: link}
 }
 
-// named is a name people chose, fit for one line of an email.
+// address is what an email program makes a link of.
+var address = regexp.MustCompile(`(?i)://|www\.|[\pL\pN-]\.\pL{2,}`)
+
+// named is a name people chose, fit for one line of an email, or none: one that
+// has an address would have the server send a link of their choice.
 func named(name, none string) string {
 	const longest = 60
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
+		if unicode.Is(unicode.Cf, r) {
+			return -1 // unseen, such as one that turns the text around
+		}
 		return r
 	}, name))
-	if name == "" {
+	if name == "" || address.MatchString(name) {
 		return none
 	}
 	if r := []rune(name); len(r) > longest {

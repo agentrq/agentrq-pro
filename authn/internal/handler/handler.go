@@ -116,7 +116,7 @@ func (h *handler) callback(method string) fiber.Handler {
 		if err != nil {
 			return h.refuse(c, p, started.RedirectURL, "token_sign_failed", err)
 		}
-		return c.Redirect().Status(fiber.StatusFound).To(h.after(in, len(yes) > 0, started.RedirectURL))
+		return c.Redirect().Status(fiber.StatusFound).To(h.after(c, in, len(yes) > 0, started.RedirectURL))
 	}
 }
 

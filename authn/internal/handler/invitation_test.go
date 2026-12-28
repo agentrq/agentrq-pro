@@ -92,7 +92,11 @@ func TestAYesThroughTheSignIn(t *testing.T) {
 		{cookies, entity.SignedIn{}, "", "/base/organization-invitation", []string{"a", "b", "c", "d"}},
 		{"", entity.SignedIn{}, "", "/pano", nil},
 		{"", entity.SignedIn{Asks: true}, "/pano?a=1&b=2", "/base/organization-invitation?ask=1&redirect_url=%2Fpano%3Fa%3D1%26b%3D2", nil},
+		{"", entity.SignedIn{Asks: true}, "https://app/pano?a=1#b", "/base/organization-invitation?ask=1&redirect_url=%2Fpano%3Fa%3D1%23b", nil},
+		{"", entity.SignedIn{Asks: true}, "https://app", "/base/organization-invitation?ask=1&redirect_url=%2F", nil},
+		{"", entity.SignedIn{Asks: true}, "https://app//other/x", "https://app//other/x", nil},
 		{"", entity.SignedIn{Asks: true}, "https://other/x", "https://other/x", nil},
+		{"", entity.SignedIn{Asks: true}, "http://app/x", "http://app/x", nil},
 	} {
 		f := &fake{in: c.in, to: c.to}
 		r := httptest.NewRequest(http.MethodGet, "/google/callback?code=c&state=st", nil)

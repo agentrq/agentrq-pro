@@ -131,14 +131,17 @@ func (m *memory) GetOffer(_ context.Context, hash string) (model.Offer, error) {
 	return model.Offer{}, repository.ErrNotFound
 }
 
-func (m *memory) SaveToken(_ context.Context, id int64, hash string, expiresAt time.Time) error {
+func (m *memory) SaveToken(_ context.Context, id int64, hash string, expiresAt time.Time) (bool, error) {
 	if err := m.call("SaveToken"); err != nil {
-		return err
+		return false, err
 	}
-	i := m.invitations[id]
+	i, there := m.invitations[id]
+	if !there {
+		return false, nil
+	}
 	i.TokenHash, i.ExpiresAt = hash, expiresAt
 	m.invitations[id] = i
-	return nil
+	return true, nil
 }
 
 func (m *memory) SaveAsked(_ context.Context, email string, when time.Time) error {

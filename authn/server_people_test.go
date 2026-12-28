@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -460,6 +461,13 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 				t.Errorf("asked again: %s", end)
 			}
 			s.want(me, me, http.MethodGet, invitedPath, "", http.StatusOK, `"id":"`+toAda+`"`)
+
+			// Nor from the login page, which sends the whole address, and before
+			// that it asks.
+			must(t, s.DB().Exec("UPDATE addon_authn_invitations SET asked_at = NULL").Error)
+			if end := b.signIn("google", "?redirect_url="+url.QueryEscape(s.at+"/workspaces")); !strings.HasSuffix(end, "/organization-invitation?ask=1&redirect_url=%2Fworkspaces") {
+				t.Errorf("from the login page: %s", end)
+			}
 
 			// A yes that was not followed by its sign-in counts for no other.
 			if status, _ := b.public("/invitation/yes", tokenBody(token)); status != http.StatusNoContent {
