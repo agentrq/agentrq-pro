@@ -126,7 +126,7 @@ describe('not signed in', () => {
   it('says who invites, as what and until when, with the address half hidden', async () => {
     const state = await open()
     expect(title()).toBe('Fay invites you to join Acme')
-    expect(said()).toContain('As a member, with b•••@example.com. The invitation holds until Jan 4, 2027.')
+    expect(said()).toContain('You would join as a member, by signing in as b•••@example.com. You keep your own account, and switch between the two in the profile menu. The invitation holds until Jan 4, 2027.')
     expect(all('invitation-signin').map((b) => said(b))).toEqual(['Continue with Google', 'Continue with GitHub', 'Continue with Acme SSO'])
     expect(state.calls).toContain(`POST /auth/invitation {"token":"${TOKEN}"}`)
   })
@@ -152,7 +152,7 @@ describe('not signed in', () => {
     state.refuse['POST /auth/invitation/yes'] = [429, { message: 'too many tries, wait a minute' }]
     await press('Continue with Google')
     expect(assign).not.toHaveBeenCalled()
-    expect(said(one('invitation-problem'))).toBe('too many tries, wait a minute')
+    expect(said(one('invitation-problem'))).toBe('Too many tries, wait a minute.')
   })
 
   it('says when this server has no way to sign in', async () => {
@@ -177,7 +177,7 @@ describe('not signed in', () => {
     app.mount(page)
     await settled()
     expect(title()).toBe('You are invited to join Acme')
-    expect(said()).toContain('As an admin,')
+    expect(said()).toContain('You would join as an admin,')
   })
 })
 
@@ -272,7 +272,7 @@ describe('signed in with the invited address', () => {
   it('joins at one press, and goes to that account', async () => {
     const state = await open(undefined, { user: BOB })
     expect(title()).toBe('Fay invites you to join Acme')
-    expect(said()).toContain('As a member. The invitation holds until Jan 4, 2027.')
+    expect(said()).toContain('You would join as a member. You keep your own account, and switch between the two in the profile menu. The invitation holds until Jan 4, 2027.')
     expect(all('invitation-signin')).toHaveLength(0)
     expect(state.calls).toEqual([`POST /organization-invitations/open {"token":"${TOKEN}"}`])
     await press('Join')
@@ -296,7 +296,7 @@ describe('signed in with the invited address', () => {
     const state = await open(undefined, { user: BOB })
     state.refuse['POST /organization-invitations/30/accept'] = [403, { message: 'every seat of the organization is taken', reason: 'noSeat' }]
     await press('Join')
-    expect(said(one('invitation-problem'))).toBe('every seat of the organization is taken')
+    expect(said(one('invitation-problem'))).toBe('Every seat of the organization is taken.')
     expect(goToAccount).not.toHaveBeenCalled()
   })
 
@@ -454,7 +454,7 @@ describe('asked once after signing in', () => {
     state.mine = [two[1]]
     all('invitation-row')[0].querySelector('button').click()
     await settled()
-    expect(said(one('invitation-problem'))).toBe('no such invitation')
+    expect(said(one('invitation-problem'))).toBe('No such invitation.')
     expect(all('invitation-row')).toHaveLength(1)
   })
 })

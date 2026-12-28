@@ -58,12 +58,12 @@ const plan = computed(() => {
   return licenseType ? `${named(name)} (${named(licenseType)})` : named(name)
 })
 
-// The invitations are an admin's to read, and there are none to show while
-// nobody can be invited and nobody else is in.
+// The invitations are an admin's to read. While nobody can be invited their
+// links are of no use, and nothing of them shows.
 async function readInvitations(org) {
   const mine = org.members.find((m) => m.userId === user.value?.id)
   unread.value = false
-  if (mine?.role !== 'admin' || (!org.invitePeople && org.members.length < 2)) return []
+  if (mine?.role !== 'admin' || !org.invitePeople) return []
   try {
     return (await fetchInvitations()).invitations
   } catch {

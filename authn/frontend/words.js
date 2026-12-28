@@ -20,3 +20,6 @@ export function expiresIn(at, now = Date.now()) {
 
 /** A person by their name, or their address. */
 export const personName = (p) => p.name || p.email
+
+/** A server's refusal as a sentence: they are written without the capital and the period. */
+export const sentence = (said) => `${named(said)}${/[.!?]$/.test(said) ? '' : '.'}`

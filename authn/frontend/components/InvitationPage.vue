@@ -53,7 +53,7 @@
         <h1 :class="TITLE">{{ invitation.invitedByName ? `${invitation.invitedByName} invites you` : 'You are invited' }} to join {{ unnamed(invitation) ? 'their organization' : invitation.organizationName }}</h1>
 
         <template v-if="view === 'signedOut'">
-          <p :class="TEXT">{{ capital(roleOf(invitation)) }}, with {{ invitation.email }}. The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
+          <p :class="TEXT">You would join {{ roleOf(invitation) }}, by signing in as <span class="font-semibold break-words">{{ invitation.email }}</span>. {{ KEPT }} The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
           <p v-if="!providers.length" :class="TEXT">Signing in with a provider is not available on this server. Ask whoever runs it.</p>
           <div v-else class="space-y-2">
             <h2 :class="LABEL">Join by signing in</h2>
@@ -63,7 +63,7 @@
         </template>
 
         <template v-else-if="view === 'mismatch'">
-          <p :class="TEXT">This invitation is for <span class="font-semibold break-all">{{ invitation.email }}</span>, and you are signed in as <span class="font-semibold break-all">{{ user.email }}</span>.</p>
+          <p :class="TEXT">This invitation is for <span class="font-semibold break-words">{{ invitation.email }}</span>, and you are signed in as <span class="font-semibold break-words">{{ user.email }}</span>.</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="askSignOut">Sign in with another account</button>
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="goOn">Go to AgentRQ</button>
@@ -71,7 +71,7 @@
         </template>
 
         <template v-else>
-          <p :class="TEXT">{{ capital(roleOf(invitation)) }}. The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
+          <p :class="TEXT">You would join {{ roleOf(invitation) }}. {{ KEPT }} The invitation holds until {{ dayOf(invitation.expiresAt) }}.</p>
           <div class="flex gap-2">
             <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" @click="join(invitation)">Join</button>
             <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="decline(invitation)">No, thanks</button>
@@ -101,10 +101,12 @@ import {
   acceptInvitation, agreeToInvitation, askLater, declineInvitation,
   fetchMyInvitations, fetchSignInConfig, openInvitation, previewInvitation,
 } from '../api'
-import { dayOf, named as capital } from '../words'
+import { dayOf, named as capital, sentence } from '../words'
 
 const TITLE = 'text-lg font-bold text-gray-900 dark:text-zinc-50 break-words'
 const TEXT = 'text-sm text-gray-600 dark:text-zinc-300'
+// What joining changes for them, which nothing else says beforehand.
+const KEPT = 'You keep your own account, and switch between the two in the profile menu.'
 const QUIET_BUTTON = 'text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:underline pointer-coarse:min-h-11 disabled:opacity-40'
 // Kept over the trip to the provider, and never put in an address after this.
 const KEY = 'agentrq:invitation'
@@ -210,10 +212,10 @@ async function refusedOne(err) {
   if (view.value !== 'list') {
     // By its id, one answered meanwhile is not found.
     if (isGone(err) || err.status === 404) return gone()
-    problem.value = err.message
+    problem.value = sentence(err.message)
     return
   }
-  problem.value = err.message
+  problem.value = sentence(err.message)
   mine.value = await fetchMyInvitations().catch(() => mine.value)
   if (!mine.value.length) gone()
 }
@@ -247,7 +249,7 @@ const signIn = (p) => answer(async () => {
   window.location.assign(`${API_BASE_URL}/auth/${p.path}/login?invitation=yes`)
 }, (err) => {
   if (isGone(err)) return gone()
-  problem.value = err.message
+  problem.value = sentence(err.message)
 })
 
 const { unsubscribe } = usePushNotifications()

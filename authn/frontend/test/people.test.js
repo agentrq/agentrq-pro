@@ -10,7 +10,7 @@ import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
 import { goToAccount } from '../account.js'
-import { expiresIn } from '../words.js'
+import { expiresIn, sentence } from '../words.js'
 
 vi.mock('../account.js', async (load) => {
   const real = await load()
@@ -161,6 +161,17 @@ describe('what an admin sees', () => {
     expect(one('invite-form')).toBeDefined()
   })
 
+  it('counts apart where a plan has fewer places than are in already', async () => {
+    await open({ seats: 2 })
+    expect(text('organization-places')).toEqual(['3 in or invited, 2 places'])
+    expect(text('organization-full')).toEqual(['There are more people and invitations than places.Add places'])
+  })
+
+  it('counts apart for a single place too', async () => {
+    await open({ seats: 1 })
+    expect(text('organization-places')).toEqual(['3 in or invited, 1 place'])
+  })
+
   it('says why nobody more can be invited when every place is taken, and leads to where there are more', async () => {
     await open({ seats: 3 })
     expect(one('invite-form')).toBeUndefined()
@@ -221,8 +232,13 @@ describe('inviting', () => {
     const state = await open()
     state.refuse['POST /organization/invitations'] = [409, { message: 'this address is invited already', reason: 'alreadyInvited' }]
     await invite('ada@example.com')
-    expect(text('invite-error')).toEqual(['this address is invited already'])
+    expect(text('invite-error')).toEqual(['This address is invited already.'])
     expect(one('invite-email').value).toBe('ada@example.com')
+    // Another address is not the one refused.
+    one('invite-email').value = 'al@example.com'
+    one('invite-email').dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(one('invite-error')).toBeUndefined()
     delete state.refuse['POST /organization/invitations']
     await invite('ada@example.com')
     expect(one('invite-error')).toBeUndefined()
@@ -280,11 +296,11 @@ describe('open invitations', () => {
     const state = await open({ invitations })
     state.refuse['POST /organization/invitations/30/send'] = [429, { message: 'sent a moment ago', reason: 'sentRecently' }]
     await click(one('invitation-send'))
-    expect(text('organization-problem')).toEqual(['sent a moment ago'])
+    expect(text('organization-problem')).toEqual(['Not sent to ada@example.com. Sent a moment ago.'])
     state.refuse['DELETE /organization/invitations/30'] = [404, { message: 'no such invitation' }]
     state.invitations = []
     await click(one('invitation-take-back'))
-    expect(text('organization-problem')).toEqual(['no such invitation'])
+    expect(text('organization-problem')).toEqual(['No such invitation.'])
     expect(one('invitation')).toBeUndefined()
   })
 
@@ -315,7 +331,7 @@ describe('roles', () => {
     state.refuse['PUT /organization/members/9'] = [403, { message: 'only an admin of the organization can do this', reason: 'notAdmin' }]
     await choose(within(rowOf('Cy'), 'member-role'), 'admin')
     expect(within(rowOf('Cy'), 'member-role').value).toBe('member')
-    expect(text('organization-problem')).toEqual(['only an admin of the organization can do this'])
+    expect(text('organization-problem')).toEqual(['Only an admin of the organization can do this.'])
   })
 
   it('asks before making oneself a member, who then manages nobody', async () => {
@@ -324,6 +340,7 @@ describe('roles', () => {
     own.focus()
     await choose(own, 'member')
     expect(dialog().textContent).toContain('You will no longer invite, remove or change anybody.')
+    expect(dialog().querySelector('[data-test="question-icon"]')).not.toBeNull()
     await click(dialogButton('Cancel'))
     expect(own.value).toBe('admin')
     expect(state.calls.some((c) => c.startsWith('PUT'))).toBe(false)
@@ -336,6 +353,7 @@ describe('roles', () => {
 })
 
 describe('removing and leaving', () => {
+
   it('asks first, says what happens, and gives the keyboard back', async () => {
     const state = await open()
     const remove = within(rowOf('Cy'), 'member-remove')
@@ -363,6 +381,7 @@ describe('removing and leaving', () => {
     await open({ machines: [{ id: 'm1' }] })
     await click(within(rowOf('Cy'), 'member-remove'))
     expect(dialog().textContent).toContain(KEYS)
+    expect(dialog().querySelector('[data-test="question-icon"]')).toBeNull()
     expect(document.activeElement).toBe(dialogButton('Cancel'))
   })
 
@@ -393,6 +412,7 @@ describe('removing and leaving', () => {
     const state = await open({ as: CY })
     await click(one('member-leave'))
     expect(dialog().textContent).toContain('Leave this organization?')
+    expect(dialog().querySelector('[data-test="question-icon"]')).not.toBeNull()
     expect(dialog().textContent).toContain('Your access ends at once. What you made here stays, and public links you created keep working.')
     await click(dialogButton('Leave'))
     expect(state.calls).toContain('DELETE /organization/members/9')
@@ -407,7 +427,7 @@ describe('removing and leaving', () => {
     await click(one('member-leave'))
     await click(dialogButton('Leave'))
     expect(goToAccount).not.toHaveBeenCalled()
-    expect(text('organization-problem')).toEqual(['internal server error'])
+    expect(text('organization-problem')).toEqual(['Internal server error.'])
   })
 
   it('closes on Escape without doing anything', async () => {
@@ -438,14 +458,13 @@ describe('with inviting off', () => {
     expect(page.textContent).not.toMatch(/invite|since|place/i)
   })
 
-  it('still removes who is in, invites nobody and counts nothing', async () => {
+  it('still removes who is in, lists no invitations and counts nothing', async () => {
     const state = await open({ inviting: false, seats: 3, invitations: [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }] })
     expect(one('invite-form')).toBeUndefined()
     expect(one('organization-places')).toBeUndefined()
     expect(one('organization-full')).toBeUndefined()
-    expect(one('invitation-send')).toBeUndefined()
-    await click(one('invitation-take-back'))
-    expect(state.calls).toContain('DELETE /organization/invitations/30')
+    expect(one('invitation')).toBeUndefined()
+    expect(state.calls).not.toContain('GET /organization/invitations')
     await click(within(rowOf('Cy'), 'member-remove'))
     await click(dialogButton('Remove'))
     expect(state.calls).toContain('DELETE /organization/members/9')
@@ -519,5 +538,12 @@ describe('how long an invitation counts', () => {
     const now = Date.parse('2027-01-01T00:00:00Z')
     expect(expiresIn('2027-01-08T00:00:00Z', now)).toBe('expires in 7 days')
     expect(expiresIn('2027-01-01T20:00:00Z', now)).toBe('expires within a day')
+  })
+})
+
+describe('a refusal as a sentence', () => {
+  it('gets a capital, and a period where it ends with none', () => {
+    expect(sentence('wait a minute')).toBe('Wait a minute.')
+    expect(sentence('Who are you?')).toBe('Who are you?')
   })
 })

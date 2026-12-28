@@ -11,7 +11,7 @@
   <section ref="section" data-test="organization-people" tabindex="-1" class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3 outline-none" aria-labelledby="organization-people">
     <div class="flex items-baseline justify-between gap-3">
       <h2 id="organization-people" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">People</h2>
-      <p v-if="counted" data-test="organization-places" :class="HELP">{{ organization.people }} of {{ organization.seats }} {{ organization.seats === 1 ? 'place' : 'places' }} taken</p>
+      <p v-if="counted" data-test="organization-places" :class="HELP">{{ taken }}</p>
     </div>
 
     <template v-if="admin && organization.invitePeople">
@@ -22,7 +22,7 @@
       <form v-else data-test="invite-form" class="space-y-2" @submit.prevent="invite">
         <label :class="LABEL" for="invite-email">Invite by email</label>
         <div class="flex flex-col sm:flex-row gap-2">
-          <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com"
+          <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
                  :aria-describedby="refused ? 'invite-error' : undefined" :class="['min-w-0 flex-1', fieldClass(!!refused, { size: 'compact' })]" />
           <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
             <option value="member">Member</option>
@@ -36,7 +36,7 @@
     <p v-else-if="full" data-test="organization-full" class="text-xs text-gray-700 dark:text-zinc-300">{{ allTaken }} To add more, ask an admin: {{ admins }}.</p>
 
     <div v-if="link" class="space-y-2">
-      <p data-test="invite-link-text" class="text-xs text-gray-700 dark:text-zinc-300">No email was sent. Share this link with <span class="font-semibold break-all">{{ link.email }}</span>. It works once, for that address.</p>
+      <p data-test="invite-link-text" class="text-xs text-gray-700 dark:text-zinc-300">No email was sent. Share this link with <span class="font-semibold break-words">{{ link.email }}</span>. It works once, for that address.</p>
       <div class="flex gap-2">
         <CopyField class="min-w-0 flex-1" :value="link.url" label="Invitation link" copy-label="Copy link" input-test="invite-link" button-test="invite-copy" />
         <button type="button" data-test="invite-link-done" :class="SECONDARY_BUTTON" @click="link = null">Done</button>
@@ -84,7 +84,7 @@
             <p class="text-[11px] text-gray-500 dark:text-zinc-400">{{ named(i.role) }} · {{ expiresIn(i.expiresAt) }}</p>
           </div>
           <div class="flex gap-4 shrink-0">
-            <button v-if="organization.invitePeople" type="button" data-test="invitation-send" :disabled="busy" :aria-label="`Send the invitation to ${i.email} again`" :class="ROW_ACTION" @click="sendAgain(i)">Send again</button>
+            <button type="button" data-test="invitation-send" :disabled="busy" :aria-label="`Send the invitation to ${i.email} again`" :class="ROW_ACTION" @click="sendAgain(i)">Send again</button>
             <button type="button" data-test="invitation-take-back" :disabled="busy" :aria-label="`Take back the invitation to ${i.email}`" :class="[ROW_ACTION, DANGER_TEXT]" @click="takeBack(i)">Take back</button>
           </div>
         </li>
@@ -92,7 +92,11 @@
     </div>
 
     <Teleport to="body">
-      <DeleteModal ref="modal" :show="!!asking" :title="question.title" :message="question.message" :confirm-label="question.confirm" @close="close" @confirm="confirmed" />
+      <DeleteModal ref="modal" :show="!!asking" :title="question.title" :message="question.message" :confirm-label="question.confirm" @close="close" @confirm="confirmed">
+        <template v-if="question.icon" #icon>
+          <svg data-test="question-icon" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="question.icon" /></svg>
+        </template>
+      </DeleteModal>
     </Teleport>
   </section>
 </template>
@@ -107,7 +111,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
 import { inviteMember, removeMember, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
-import { dayOf, expiresIn, named, personName } from '../words'
+import { dayOf, expiresIn, named, personName, sentence } from '../words'
 
 const props = defineProps({
   organization: { type: Object, required: true },
@@ -132,7 +136,16 @@ const admin = computed(() => manage.value && myRole.value === 'admin')
 const founder = computed(() => manage.value && props.organization.members.find((m) => m.userId === props.account))
 const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0)
 const full = computed(() => counted.value && props.organization.people >= props.organization.seats)
-const allTaken = computed(() => (props.organization.seats === 1 ? 'The only place is taken.' : `All ${props.organization.seats} places are taken or invited.`))
+// A plan may get fewer places than are in already.
+const over = computed(() => full.value && props.organization.people > props.organization.seats)
+const places = computed(() => (props.organization.seats === 1 ? 'place' : 'places'))
+const taken = computed(() => (over.value
+  ? `${props.organization.people} in or invited, ${props.organization.seats} ${places.value}`
+  : `${props.organization.people} of ${props.organization.seats} ${places.value} taken`))
+const allTaken = computed(() => {
+  if (over.value) return 'There are more people and invitations than places.'
+  return props.organization.seats === 1 ? 'The only place is taken.' : `All ${props.organization.seats} places are taken or invited.`
+})
 const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
 const founderStays = computed(() => (props.account === props.me
   ? 'This account is yours, so you stay its admin and cannot leave it or be removed.'
@@ -147,7 +160,7 @@ const { notifySuccess } = useToasts()
 // One change at a time, then the page reads what there is now, also after a
 // refusal: somebody else may have changed it. Not after having left: what was
 // left would only refuse.
-async function change(call, { failed = (err) => { problem.value = err.message }, leaves = false } = {}) {
+async function change(call, { failed = (err) => { problem.value = sentence(err.message) }, leaves = false } = {}) {
   busy.value = true
   problem.value = ''
   let done = true
@@ -174,11 +187,13 @@ function sent(to, answer, said) {
 async function invite() {
   refused.value = ''
   const to = email.value.trim()
-  const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), { failed: (err) => { refused.value = err.message } })
+  const done = await change(async () => sent(to, await inviteMember(to, role.value), `${to} is invited`), { failed: (err) => { refused.value = sentence(err.message) } })
   if (done) email.value = ''
 }
 
-const sendAgain = (i) => change(async () => sent(i.email, await sendInvitationAgain(i.id), `Sent again to ${i.email}`))
+// Said at the top of the list, so it names whom it was not sent to.
+const sendAgain = (i) => change(async () => sent(i.email, await sendInvitationAgain(i.id), `Sent again to ${i.email}`),
+  { failed: (err) => { problem.value = `Not sent to ${i.email}. ${sentence(err.message)}` } })
 const takeBack = (i) => change(async () => {
   await takeBackInvitation(i.id)
   // Its link is of no use now.
@@ -196,10 +211,13 @@ const KEYS = ' If they could open a terminal on your machines, change the passwo
 // Unread, there may be some, and the sentence still holds.
 const hasMachines = () => fetchMachines().then(({ machines }) => machines.length > 0, () => true)
 
+// The profile menu's Log out arrow, and a person with a minus.
+const LEAVE_ICON = 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9'
+const DEMOTE_ICON = 'M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 const QUESTIONS = {
   remove: (m, { machines }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends at once. What they made here stays, and public links they created keep working.${machines ? KEYS : ''}` }),
-  leave: () => ({ title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
-  demote: () => ({ title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
+  leave: () => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends at once. What you made here stays, and public links you created keep working.' }),
+  demote: () => ({ icon: DEMOTE_ICON, title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
 const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member, asking.value) : { title: '', confirm: '', message: '' }))
 
