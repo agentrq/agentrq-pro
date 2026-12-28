@@ -239,7 +239,8 @@ func (o *organizations) StartsIn(ctx context.Context, personID int64) (int64, er
 		return 0, err
 	}
 	for _, p := range places {
-		if !slices.Contains(closed, p.AccountID) {
+		// The server never closes root's, whatever the list says.
+		if p.AccountID == addon.RootAccountID || !slices.Contains(closed, p.AccountID) {
 			return p.AccountID, nil
 		}
 	}

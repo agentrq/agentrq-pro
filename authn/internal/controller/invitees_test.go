@@ -598,6 +598,7 @@ func TestStartsIn(t *testing.T) {
 		"the first has none either":     {true, []int64{di, cy}, []int64{eve, di}, cy},
 		"none has a plan":               {true, []int64{di}, []int64{eve, di}, eve},
 		"none of the others has a plan": {false, []int64{di, cy}, []int64{di, cy}, di},
+		"root's, which nothing closes":  {true, []int64{addon.RootAccountID, di}, []int64{eve, addon.RootAccountID}, addon.RootAccountID},
 	} {
 		w := eves(0)
 		w.broke = c.broke
