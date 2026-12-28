@@ -122,6 +122,8 @@ type (
 		// belongs to, 0 for none, and CountPeople how many are in one.
 		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
+		// CountTaken is how many are in one or invited to it: each has a seat.
+		CountTaken(ctx context.Context, organizationID int64) (int64, error)
 		// ListAccounts are the accounts whose Personal organization stands at
 		// one of statuses, of those that CountClosed counts.
 		// An unpaid one counts only in the account of Stripe's named.
@@ -455,6 +457,10 @@ func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id in
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
 	return n, err
+}
+
+func (r *repository) CountTaken(ctx context.Context, organizationID int64) (int64, error) {
+	return authn.CountPeople(r.conn(ctx), organizationID)
 }
 
 func (r *repository) ListAccounts(ctx context.Context, statuses []model.Status, account string) (ids []int64, err error) {

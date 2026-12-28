@@ -28,6 +28,24 @@ export const paysNext = (b) => subscribed(b) && !b.unknownPrice && b.status !== 
 /** As many seats as another change pays for: those there are, and one for everybody by now. */
 export const seatsNow = (b) => Math.max(b.seats, b.people)
 
+const count = (v) => v.toLocaleString('en-US')
+
+/** The seats that are taken: by everybody who is in, and by who is invited, as the Organization tab counts them. */
+export const taken = (b) => b.people + (b.invited ?? 0)
+
+/** The fewest seats to change to: invitations hold those there are, and more can be had all the same. */
+export const leastSeats = (b) => Math.max(b.people, Math.min(taken(b), b.seats))
+
+/** Why it cannot be fewer, '' where nobody is invited. */
+export const heldSays = (b) => (b.invited ? `${plural(b.invited, 'seat is', 'seats are')} held by open invitations: take them back under Organization to have fewer.` : '')
+
+function seatsTaken(b) {
+  const n = taken(b)
+  // Who joined before there were seats to buy may have none yet.
+  const says = n > b.seats ? `${count(n)} in or invited, ${plural(b.seats, 'seat')}` : `${count(n)} of ${plural(b.seats, 'seat')} taken`
+  return b.invited ? `${says}: ${plural(b.people, 'person', 'people')}, ${count(b.invited)} invited` : says
+}
+
 /** Whether it can be changed here now; `notice`, `next` or `changing` says why not. */
 export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil && !b.changing
 
@@ -178,10 +196,7 @@ export function lines(b, payment) {
     out.push({ label: b.status === 'trial' ? 'First payment' : 'Next payment', value: payment ? `${pays(payment.amount, payment.taxed)} on ${day(b.paidUntil)}` : `On ${day(b.paidUntil)}`, under: '' })
   }
   if (subscribed(b)) {
-    const n = (v) => v.toLocaleString('en-US')
-    // Who joined before there were seats to buy may have none yet.
-    const used = b.people > b.seats ? `${n(b.people)} used, ${n(b.seats)} paid for` : `${n(b.people)} of ${n(b.seats)} used`
-    out.push({ label: 'Seats', value: used, under: paid(b.seats, 'seat', 'seats', b.seatAmount, b.period, tax) })
+    out.push({ label: 'Seats', value: seatsTaken(b), under: paid(b.seats, 'seat', 'seats', b.seatAmount, b.period, tax) })
   }
   // While it is not paid the server's own limits count, and nothing is deleted.
   const counts = b.status !== 'unpaid'
@@ -191,10 +206,10 @@ export function lines(b, payment) {
   return out
 }
 
-/** The change that is still to come, in a sentence. */
-export function nextSays({ from, plan, period, seats, extraAgents }) {
+/** The change that is still to come, for who has `now` seats. */
+export function nextSays({ from, plan, period, seats, extraAgents }, now) {
   if (!plan) return `From ${day(from)} it changes to something that was set up in Stripe.`
-  return `From ${day(from)} you have ${plan.name} with ${plural(seats, 'seat')}${extraAgents ? ` and ${plural(extraAgents, 'extra agent')}` : ''}, paid ${by(period)}.`
+  return `From ${day(from)} you have ${plan.name} with ${plural(seats, 'seat')}${extraAgents ? ` and ${plural(extraAgents, 'extra agent')}` : ''}, paid ${by(period)}.${seats < now ? ' Nobody can be invited to the seats that go.' : ''}`
 }
 
 /** What says which change is shown, to take back that one. */

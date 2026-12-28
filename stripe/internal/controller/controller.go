@@ -76,6 +76,9 @@ type (
 		Every, Pause time.Duration
 		// Names are what people are called, by their ids.
 		Names func(ctx context.Context, ids []int64) (map[int64]string, error)
+		// Inviting is whether people can be invited. While they cannot, open
+		// invitations hold no seats: nobody can take them back either.
+		Inviting bool
 		// ClosedChanged has every server read ClosedAccounts at once.
 		ClosedChanged func(ctx context.Context) error
 		// Deleted says that an account was deleted just now, and may be nil.

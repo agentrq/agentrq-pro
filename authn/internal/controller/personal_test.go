@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -46,8 +47,10 @@ type memory struct {
 	calls []string
 	// told are the organizations another add-on heard of.
 	told []int64
-	// ended are the accounts whose agents' tokens ended.
+	// ended are the accounts whose agents' tokens ended, and asked the machines
+	// named each time.
 	ended []int64
+	asked []string
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -270,8 +273,9 @@ func (m *memory) TellNew(_ context.Context, id int64) error {
 	return m.call("TellNew")
 }
 
-func (m *memory) EndAgentTokens(_ context.Context, accountID int64) error {
+func (m *memory) EndAgentTokens(_ context.Context, accountID int64, ask ...int64) error {
 	m.ended = append(m.ended, accountID)
+	m.asked = append(m.asked, fmt.Sprint(ask))
 	return m.call("EndAgentTokens")
 }
 

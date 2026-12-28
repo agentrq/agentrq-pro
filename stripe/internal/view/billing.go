@@ -48,6 +48,7 @@ type Billing struct {
 	Seats        int64      `json:"seats"`
 	ExtraAgents  int64      `json:"extraAgents"`
 	People       int64      `json:"people"`
+	Invited      int64      `json:"invited"`
 	SeatsMost    int64      `json:"seatsMost"`
 	TrialUsed    bool       `json:"trialUsed"`
 	CanSubscribe bool       `json:"canSubscribe"`

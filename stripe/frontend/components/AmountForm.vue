@@ -35,6 +35,8 @@ const props = defineProps({
   now: { type: Number, required: true },
   least: { type: Number, default: 0 },
   most: { type: Number, required: true },
+  // Why it cannot be less than least, where that needs saying.
+  why: { type: String, default: '' },
   busy: Boolean,
 })
 const emit = defineEmits(['ask'])
@@ -50,7 +52,8 @@ watch(() => props.now, (now) => {
 
 function ask() {
   const n = whole(typed.value, props.least, props.most)
-  wrong.value = n === null ? wrongNumber(props.least, props.most) : ''
+  const less = whole(typed.value, 0, props.least - 1) !== null
+  wrong.value = n === null ? [wrongNumber(props.least, props.most), less && props.why].filter(Boolean).join(' ') : ''
   if (n !== null && n !== props.now) emit('ask', n)
 }
 </script>

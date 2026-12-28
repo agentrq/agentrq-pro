@@ -166,7 +166,7 @@ A person who is in somebody else's organization can work on that account, on the
 
 While anyone else is in an account's organization, its agents have no more than a member's rights, whoever started them, as anyone in it can give an agent a task. What only the account's own person may do, such as [a machine's enrolment code](https://github.com/agentrq/agentrq/blob/main/docs/DAEMON.md) or a [webhook](../webhook/README.md), is refused to an agent with a sentence that says so, and that person does it in the app. Once they are alone again, their agents do it as before. An enrolment code made before the second person joined still works until it runs out.
 
-- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many places there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`), how many seats there are (`seats`, 0 for no limit) with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
 - `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
 
 ### Several people in one organization
@@ -184,10 +184,10 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. A machine of the account that is off just then has to be confirmed by the account's person before it connects again.
+- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. A machine of the account that is off just then has to be confirmed by the account's person before it connects again. So does one marked **Ask first** by the admin who removes somebody; the others renew themselves.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
-The **Organization** tab is where all this is done. It says how many places are taken where the plan counts them, and why nobody more can be invited when none is free. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
+The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists the accounts a person can work on, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
 
 Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
 
@@ -199,7 +199,7 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `POST /invitations/:id/send` | Sends it again, and answers the same |
 | `DELETE /invitations/:id` | Takes an invitation back |
 | `PUT /members/:userId` | `{role}` |
-| `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
+| `DELETE /members/:userId` | Removes a member; with one's own id, leaves. `{"askMachineIds": [...]}`, which may be left out, names the account's machines to confirm, and is ignored when leaving |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans.
 

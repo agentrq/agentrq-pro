@@ -81,6 +81,14 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		ch.Seats = max(s.Seats, people)
 	} else if err := checkSeats(ch.Seats, people); err != nil {
 		return m, err
+	} else if ch.Seats < s.Seats {
+		invited, err := c.invited(ctx, who.OrganizationID, people)
+		if err != nil {
+			return m, err
+		}
+		if ch.Seats < people+invited {
+			return m, heldError(people, invited)
+		}
 	}
 
 	// Who stays on a plan goes on at the price they have, on sale or not, also
@@ -197,6 +205,16 @@ func checkSeats(seats, people int64) error {
 		return entity.WrongError{Field: "seats", Text: fmt.Sprintf("At most %d seats can be bought.", most)}
 	}
 	return nil
+}
+
+// heldError refuses to give back seats that invitations hold: whoever accepts
+// one is in, with a seat or without.
+func heldError(people, invited int64) error {
+	hold := "1 open invitation holds a seat"
+	if invited > 1 {
+		hold = fmt.Sprintf("%d open invitations hold a seat each", invited)
+	}
+	return entity.WrongError{Field: "seats", Text: fmt.Sprintf("%s, so you need %d seats. Take invitations back under Organization to have fewer.", hold, people+invited)}
 }
 
 // checkAgents is whether p can be had with as many extra agents as ch asks for.
