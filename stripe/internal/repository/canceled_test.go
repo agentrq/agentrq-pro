@@ -147,3 +147,157 @@ func TestCanceled(t *testing.T) {
 		due(now, 9, 1, 2, 3, 6, 8)
 	})
 }
+
+// Data is deleted only while nothing changed since Stripe was asked, and of two
+// servers that count at once the second sees what the first is at.
+func TestDeletions(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		_, r := In(db.WithContext(ctx))
+		organization(t, db, 1, 2, 3)
+		must(t, db.Create(&model.Plan{ID: 1, Name: "Free"}).Error)
+		ended, claimed, before := now.Add(-20*24*time.Hour), now.Add(time.Hour), now.Add(-time.Minute)
+		due := model.Subscription{OrganizationID: 1, Status: model.StatusEnded, EndedAt: &ended, CanceledEndedAt: &ended, CanceledTold: model.CanceledWarned, CanceledDeletesAt: &before, CanceledDeletingAt: &now, CanceledNoticeAt: claimed.Unix(), Readings: 5, PayableUntil: &before}
+		is := model.Subscription{UpdatedAt: now, CanceledEndedAt: &ended, CanceledTold: model.CanceledDeleted, CanceledDeletedAt: &now}
+		claim := model.Subscription{OrganizationID: 1, CanceledEndedAt: &ended, CanceledNoticeAt: claimed.Unix()}
+		for why, change := range map[string]func(*model.Subscription){
+			"it runs":             func(s *model.Subscription) { s.Status = model.StatusActive },
+			"an admin decides":    func(s *model.Subscription) { s.Reopened = true },
+			"of an unknown price": func(s *model.Subscription) { s.UnknownPrice = true },
+			"another end":         func(s *model.Subscription) { s.EndedAt = &before },
+			"read since":          func(s *model.Subscription) { s.Readings = 6 },
+			"a page can be paid":  func(s *model.Subscription) { s.PayableUntil = &claimed },
+			"another one's claim": func(s *model.Subscription) { s.CanceledNoticeAt++ },
+			"nobody was about to": func(s *model.Subscription) { s.CanceledDeletingAt = nil },
+			"its answer is of before the page was over": func(s *model.Subscription) { s.CheckoutPlanID = 2 },
+			"not warned":              func(s *model.Subscription) { s.CanceledTold = model.CanceledToldDate },
+			"told no date any more":   func(s *model.Subscription) { s.CanceledDeletesAt = nil },
+			"told a later date":       func(s *model.Subscription) { s.CanceledDeletesAt = &claimed },
+			"told of another end":     func(s *model.Subscription) { s.CanceledEndedAt = &before },
+			"of no organization here": func(s *model.Subscription) { s.OrganizationID = 9 },
+			"":                        func(s *model.Subscription) {},
+			"no page was ever made":   func(s *model.Subscription) { s.PayableUntil = nil },
+		} {
+			row := due
+			change(&row)
+			must(t, db.Where("1 = 1").Delete(&model.Subscription{}).Error, db.Create(&row).Error)
+			claim.OrganizationID = row.OrganizationID
+			deleted, err := r.SaveDeleted(ctx, is, claim, 5)
+			got, _ := r.GetByOrganization(ctx, row.OrganizationID)
+			if deleted && got.Readings != 6 {
+				t.Errorf("%q: a reading from before is still saved", why)
+			}
+			if want := why == "" || why == "no page was ever made"; err != nil || deleted != want || (got.CanceledTold == model.CanceledDeleted) != want {
+				t.Errorf("%q: deleted %v, %v; %+v", why, deleted, err, got)
+			}
+		}
+
+		// Those with a date lose it, and those warned are warned again, at once.
+		must(t, db.Where("1 = 1").Delete(&model.Subscription{}).Error)
+		for id, told := range []model.CanceledTold{model.CanceledToldEnd, model.CanceledWarned, model.CanceledDeleted} {
+			row := due
+			row.OrganizationID, row.CanceledTold, row.CanceledDueAt = int64(id+1), told, &before
+			must(t, db.Create(&row).Error)
+		}
+		stand := func(id int64, told model.CanceledTold, dated, touched bool) {
+			t.Helper()
+			if got, _ := r.GetByOrganization(ctx, id); got.CanceledTold != told || (got.CanceledDeletesAt != nil) != dated || (got.CanceledNoticeAt == now.Unix() && got.CanceledDueAt == nil) != touched {
+				t.Errorf("%d stands at %+v", id, got)
+			}
+		}
+		must(t, r.SaveCanceledUndated(ctx, now))
+		stand(1, model.CanceledToldEnd, true, false)
+		stand(2, model.CanceledWarned, false, true)
+		stand(3, model.CanceledDeleted, true, false)
+
+		// Also those that go on with a price made in Stripe, whose end may count
+		// again, and the date on which it only would have been.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ?, canceled_told = 3, canceled_deletes_at = ?, canceled_due_at = ?, canceled_notice_at = 5 WHERE organization_id = 2", true, before, before).Error)
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_deletes_at = NULL, canceled_would_delete_at = ?, canceled_confirmed_at = ?, canceled_would_warn = ? WHERE organization_id = 1", before, before, true).Error)
+		must(t, r.SaveCanceledAnew(ctx, now))
+		stand(1, model.CanceledToldEnd, false, true)
+		stand(2, model.CanceledWarned, false, true)
+		stand(3, model.CanceledDeleted, true, false)
+		if got, _ := r.GetByOrganization(ctx, 1); got.CanceledWouldDeleteAt != nil || got.CanceledConfirmedAt != nil || got.CanceledWouldWarn {
+			t.Errorf("it would have been on %+v", got)
+		}
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_notice_at = 5 WHERE organization_id = 1").Error)
+		must(t, r.SaveCanceledAnew(ctx, now)) // of whom there is no date
+		stand(1, model.CanceledToldEnd, false, false)
+		for _, c := range []struct {
+			date            time.Time
+			due             *time.Time
+			waiting, missed bool
+		}{{now, nil, false, true}, {now.Add(time.Second), nil, true, false}, {now, &before, false, false}, {now, &before, true, true}} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = 3, canceled_deletes_at = ?, canceled_due_at = ?, canceled_notice_at = 5 WHERE organization_id = 2", c.date, c.due).Error)
+			must(t, r.SaveCanceledMissed(ctx, now, c.waiting))
+			if got, _ := r.GetByOrganization(ctx, 2); (got.CanceledTold == model.CanceledToldDate) != c.missed || (got.CanceledNoticeAt == now.Unix()) != c.missed {
+				t.Errorf("missed is not %v: %+v", c.missed, got)
+			}
+		}
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = 2, canceled_deletes_at = NULL, canceled_due_at = NULL, canceled_notice_at = ? WHERE organization_id = 2", now.Unix()).Error)
+		must(t, r.SaveDeletedAgain(ctx, now))
+		stand(1, model.CanceledToldEnd, false, false)
+		if got, _ := r.GetByOrganization(ctx, 3); got.CanceledTold != model.CanceledUntold || got.CanceledNoticeAt != now.Unix() || got.CanceledEndedAt == nil {
+			t.Errorf("after the deletion it stands at %+v", got)
+		}
+		must(t, r.ForgetCanceled(ctx, 1, now))
+		stand(1, model.CanceledUntold, false, false)
+		stand(2, model.CanceledToldDate, false, true)
+
+		// The one that is deleted is counted, as is one that a server is at.
+		long := now.Add(-25 * time.Hour)
+		must(t, db.Where("1 = 1").Delete(&model.Subscription{}).Error, db.Create(&[]model.Subscription{
+			{OrganizationID: 1, CanceledDeletedAt: &now}, {OrganizationID: 2, CanceledDeletedAt: &long}, {OrganizationID: 3, CanceledDeletingAt: &now, CanceledNoticeAt: claimed.Unix()},
+		}).Error)
+		for _, tc := range []struct {
+			of   int64
+			at   time.Time
+			want model.Deletions
+		}{{2, now, model.Deletions{Done: 1, Running: 1}}, {3, now, model.Deletions{Done: 1}}, {2, claimed, model.Deletions{Done: 1}}} {
+			if n, err := r.CountDeletions(ctx, tc.of, now.Add(-24*time.Hour), tc.at); err != nil || n != tc.want {
+				t.Errorf("of %d at %v: %+v, %v", tc.of, tc.at, n, err)
+			}
+		}
+
+		// Another one looks while the first has counted and not written yet: it
+		// waits, and sees the first.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_deleting_at = NULL, canceled_deleted_at = NULL, canceled_ended_at = ?, canceled_notice_at = ?", ended, claimed.Unix()).Error)
+		begins := func(id int64, counted func()) (is bool, _ error) {
+			err := repo(db).Transaction(ctx, func(r Repository) error {
+				is = false
+				if err := r.HoldDeletions(ctx, 1); err != nil {
+					return err
+				}
+				n, err := r.CountDeletions(ctx, id, now, now)
+				counted()
+				if err != nil || n.Running > 0 {
+					return err
+				}
+				is = true
+				mine := model.Subscription{OrganizationID: id, UpdatedAt: now, CanceledEndedAt: &ended, CanceledNoticeAt: claimed.Unix()}
+				about := mine
+				about.CanceledDeletingAt = &now
+				return r.SaveCanceled(ctx, about, mine)
+			})
+			return is, err
+		}
+		counted, done := make(chan struct{}), make(chan error, 1)
+		second := false
+		first, err := begins(1, func() {
+			go func() {
+				var err error
+				second, err = begins(2, func() { close(counted) })
+				done <- err
+			}()
+			select {
+			case <-counted:
+				t.Error("the other one did not wait")
+			case <-time.After(300 * time.Millisecond):
+			}
+		})
+		must(t, err, <-done)
+		if !first || second {
+			t.Errorf("begun: %v and %v", first, second)
+		}
+	})
+}

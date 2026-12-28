@@ -6,6 +6,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -62,6 +63,41 @@ func (c *controller) selling(plans []model.Plan) bool {
 // sells is whether p is for an organization to get by itself.
 func sells(p entity.Plan) bool {
 	return p.State == entity.PlanOnSale && (p.SeatMonth > 0 || p.SeatYear > 0)
+}
+
+// seen writes down that the add-on runs. After longer than later, in which no
+// server did, whoever's data was to be deleted meanwhile is warned again: they
+// could not choose a plan. The others are not, or a server that is off each
+// night would warn them for ever. Whoever's data was deleted before could work.
+func (c *controller) seen(ctx context.Context) error {
+	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		now := c.Now()
+		again, err := r.SaveSeenAgain(ctx, entity.PlanFree, now, now.Add(-later))
+		if err != nil {
+			return err
+		}
+		if again {
+			return errors.Join(r.SaveCanceledMissed(ctx, now, false), r.SaveDeletedAgain(ctx, now))
+		}
+		return r.SaveSeen(ctx, entity.PlanFree, now)
+	})
+}
+
+// dropDates has everybody have the full time anew once they can subscribe
+// again, as nobody can now by this server's terms. Once in a server's life: one
+// that has yet to restart with these terms may write dates meanwhile, and to
+// take them back each time would be an email each time. So are they seen to a
+// little later, once all have restarted.
+func (c *controller) dropDates(ctx context.Context) error {
+	if c.Terms.Lacks() == "" || c.dropped {
+		return nil
+	}
+	err := c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		due := c.Now().Add(later)
+		return errors.Join(r.SaveCanceledAnew(ctx, due), r.SaveDeletedAgain(ctx, due))
+	})
+	c.dropped = err == nil
+	return err
 }
 
 // reopen leaves to an admin whoever has no plan, when the add-on was off for

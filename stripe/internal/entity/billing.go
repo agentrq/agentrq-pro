@@ -63,6 +63,8 @@ type Order struct {
 	Refunds       string
 	AgreesToRenew bool
 	Renewal       string
+	// KnowsDeleted is whether they were shown that their data was deleted.
+	KnowsDeleted bool
 	// Promises are what they were told that they are told before they pay.
 	Promises
 }

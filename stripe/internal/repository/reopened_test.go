@@ -100,5 +100,14 @@ func TestReopened(t *testing.T) {
 			t.Errorf("then %+v, %v", s, err)
 		}
 		counts(1, 0)
+		// Of data that is gone it is still known, before and after the decision.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = 4, ended_at = ?, canceled_ended_at = ?, canceled_deleted_at = ? WHERE organization_id = 1", now, now, now).Error)
+		must(t, r.SaveReopened(ctx, planless, now))
+		counts(0, 1)
+		_, err = r.SaveDecided(ctx, planless, nil, now)
+		must(t, err)
+		if s, err := r.GetByOrganization(ctx, 1); err != nil || s.CanceledTold != model.CanceledUntold || s.CanceledDeletedAt == nil || s.CanceledEndedAt == nil {
+			t.Errorf("the deletion is forgotten: %+v, %v", s, err)
+		}
 	})
 }

@@ -47,8 +47,9 @@ const (
 	CanceledToldEnd  CanceledTold = 1
 	CanceledToldDate CanceledTold = 2
 	CanceledWarned   CanceledTold = 3
+	CanceledDeleted  CanceledTold = 4
 	// CanceledLast is the last of them that this release knows.
-	CanceledLast = CanceledWarned
+	CanceledLast = CanceledDeleted
 )
 
 // CanceledOrganization is one of those with its name. DeletesAt is what its
@@ -61,7 +62,12 @@ type CanceledOrganization struct {
 	DeletesAt *time.Time
 
 	WouldDeleteAt, ConfirmedAt *time.Time
+	DeletedAt                  *time.Time
 }
+
+// Deletions are those of the last while: how many are done, and how many a
+// server is at now.
+type Deletions struct{ Done, Running int64 }
 
 // Admin is one who is an admin of an organization.
 type Admin struct{ OrganizationID, UserID int64 }
@@ -158,6 +164,12 @@ type Subscription struct {
 	CanceledWouldDeleteAt *time.Time
 	CanceledConfirmedAt   *time.Time
 	CanceledWouldWarn     bool
+	// CanceledDueAt is when a server last saw that the data is to be deleted,
+	// CanceledDeletingAt when one set out to, null once it is over, and
+	// CanceledDeletedAt when it was deleted.
+	CanceledDueAt      *time.Time
+	CanceledDeletingAt *time.Time
+	CanceledDeletedAt  *time.Time
 	// CanceledNoticeAt is from when on, in seconds, the next email is due; 0
 	// for never. It is also the claim of whoever sees to it.
 	CanceledNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_canceled_notice_at"`

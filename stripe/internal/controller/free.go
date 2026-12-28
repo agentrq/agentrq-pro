@@ -139,7 +139,12 @@ func (c *controller) runNotices(ctx context.Context) {
 		if err := c.seeToFree(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
 		}
-		if err := c.seeToCanceled(ctx); err != nil && ctx.Err() == nil {
+		// First, as a date that nobody could act on does not count.
+		err := errors.Join(c.seen(ctx), c.dropDates(ctx))
+		if err == nil {
+			err = c.seeToCanceled(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
 		}
 		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
@@ -210,8 +215,9 @@ func (c *controller) seeToDue(ctx context.Context, due func(ctx context.Context,
 
 // round is one time of seeing to all that are due. hung counts the addresses
 // that the mail server gave no answer for, and away the readings in a row that
-// failed as Stripe is away.
-type round struct{ hung, away int }
+// failed as Stripe is away. waiting counts those whose data is deleted later, as
+// enough was deleted for now.
+type round struct{ hung, away, waiting int }
 
 // silent is whether no other email is to wait for the mail server in this
 // round. One that hangs may be the address: the others still get theirs.
@@ -370,14 +376,12 @@ func (c *controller) send(ctx context.Context, userID int64, subject, body strin
 // anybody was: the others are not told twice for one whose address fails.
 // ErrNoAddress when there is nobody to send it to. What one of them agreed to is
 // for that one: the others get it only if they are no admin any more, or have no
-// address.
+// address. That data is deleted is told to whose account it is first, and to
+// nobody while that fails: it must not go because somebody else heard of it.
 func (c *controller) tell(ctx context.Context, organizationID int64, l letter, says email, r *round) error {
 	admins, err := c.Repository.ListAdmins(ctx, organizationID)
 	if err != nil {
 		return err
-	}
-	if i := slices.Index(admins, l.UserID); i > 0 {
-		admins[0], admins[i] = admins[i], admins[0]
 	}
 	if l.Organization, err = c.Repository.OrganizationName(ctx, organizationID); err != nil {
 		return err
@@ -388,6 +392,13 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	account, err := c.Repository.AccountOf(ctx, organizationID)
 	if err != nil {
 		return err
+	}
+	first := l.UserID
+	if !l.DeletesAt.IsZero() {
+		first = account
+	}
+	if i := slices.Index(admins, first); i > 0 {
+		admins[0], admins[i] = admins[i], admins[0]
 	}
 	l.Origin, l.Billing = c.Origin, c.billingOf(account)
 	subject, body := says(l)
@@ -408,6 +419,9 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 				r.hung++
 			}
 			failed = errors.Join(failed, err)
+		}
+		if failed != nil && id == account && !l.DeletesAt.IsZero() {
+			break
 		}
 		if id == l.UserID && !errors.Is(err, entity.ErrNoAddress) {
 			break

@@ -152,6 +152,7 @@ describe('the list', () => {
     const rows = () => all('canceled-row').map((r) => [...r.children].map((c) => c.textContent.trim()))
     expect(rows()).toEqual([['Acmeada@example.com', 'Ended on Jan 27, 2027', 'Deleted from Feb 10, 2027 on', 'Count what is in it'], ['Betabob@example.com and 1 more', 'Ended on Jan 28, 2027', 'No date yet']])
     expect([text('canceled-more'), one('canceled-off')]).toEqual(['And 3 more organizations.', undefined])
+    expect(text('canceled-on')).toContain('at most 10 a day')
     await click('plans-back')
     expect([at(), one('canceled-list')]).toEqual(['/admin/stripe', undefined])
 
@@ -164,11 +165,11 @@ describe('the list', () => {
     expect([rows()[0][0], rows()[0][2], one('canceled-more')]).toEqual(['BetaNo email address', 'Its data stays', undefined])
     expect(text('canceled-off')).toContain('Nothing is deleted')
     const would = { ...some.organizations[0], wouldDeleteAt: '2027-02-11T12:00:00Z' }
-    Object.assign(some, { count: 2, organizations: [would, { ...would, id: 'c', confirmed: true }] })
+    Object.assign(some, { count: 3, organizations: [would, { ...would, id: 'c', confirmed: true }, { ...would, id: 'd', wouldDeleteAt: null, deletedAt: '2027-02-12T12:00:00Z' }] })
     app.unmount()
     page.remove()
     await open('?canceled=1')
-    expect(rows().map((r) => r[2])).toEqual(['Would be deleted from Feb 11, 2027 on', 'Would have been deleted from Feb 11, 2027 on'])
+    expect(rows().map((r) => r[2])).toEqual(['Would be deleted from Feb 11, 2027 on', 'Would have been deleted from Feb 11, 2027 on', 'Deleted on Feb 12, 2027'])
     app.unmount()
     page.remove()
     Object.assign(some, { count: 0, organizations: [] })
@@ -214,6 +215,14 @@ describe('the list', () => {
     server.unknownPrice = 2
     await open()
     expect(text('plans-unknown')).toContain('2 organizations pay a price')
+  })
+
+  it('does not promise that data stays where it is deleted some day', async () => {
+    Object.assign(server, { undecided: 2, deletes: true })
+    await open()
+    await click('plans-none')
+    expect(text('plans-decide')).toContain('Where a subscription ended, it is deleted 14 days after an email told their admins')
+    expect(text('plans-decide')).not.toContain('stays')
   })
 
   it('asks once before those without a decision get Free, or no plan', async () => {
@@ -349,6 +358,13 @@ describe('the list', () => {
       expect(text('plans-lacks')).toContain(`${lacks} Set it under Config and restart the server. Until then nobody needs a plan${then}`)
       app.unmount()
     }
+    server.plans = [FREE]
+    await open()
+    expect(text('plans-lacks')).toContain("; once a plan is on sale too, 2 organizations without one can't work until they choose one.")
+    await click('plans-none')
+    expect(text('plans-decide')).toContain('once the terms are complete and a plan is on sale. From then on')
+    app.unmount()
+    server.plans = [FREE, PRO]
     await open('?plan=2')
     expect([one('plan-closes'), !!one('plan-form')]).toEqual([undefined, true])
     app.unmount()

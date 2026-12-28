@@ -185,9 +185,11 @@ func TestCanceledIsToldLate(t *testing.T) {
 	w.deletes(t, inFull(21*day))
 
 	// Nobody saw to it at its date, as the add-on was off: they are told anew.
-	w.tells(t, 21*day+time.Hour)
 	w.tells(t, 60*day, warned(now.Add(63*day)))
 	w.deletes(t, inFull(63*day))
+	if len(w.emptied) != 0 {
+		t.Errorf("deleted %v", w.emptied)
+	}
 }
 
 func TestCanceledSubscribesAgain(t *testing.T) {
@@ -248,21 +250,21 @@ func TestCanceledWithoutDeletion(t *testing.T) {
 	}
 	w.canceledAnew(ctx)
 	w.tells(t, 32*day, isStayed)
-	if !strings.Contains(w.bodies[0], date(inFull(44*day))) {
+	if !strings.Contains(w.bodies[0], "it stays") {
 		t.Errorf("told %s", w.bodies[0])
 	}
 	w.deletes(t, time.Time{})
 	w.tells(t, 60*day)
 
-	// Off and on again before anybody was told of it, nothing is another.
+	// Off and on again before anybody was told of it, they have the full time.
 	w = canceled(t, true)
 	w.tells(t, 0, isEnded)
 	w.Deletes = false
 	w.canceledAnew(ctx)
 	w.Deletes = true
-	w.tells(t, day)
-	w.deletes(t, inFull(14*day))
-	w.tells(t, 11*day, warned(inFull(14*day)))
+	w.tells(t, day, isEnded)
+	w.deletes(t, inFull(15*day))
+	w.tells(t, 12*day, warned(inFull(15*day)))
 }
 
 // Who worked on while the add-on was off has no date, and once an admin has
@@ -302,12 +304,13 @@ func TestCanceledWithNothingOnSale(t *testing.T) {
 			continue
 		}
 		w.deletes(t, inFull(19*day))
-		// The warning waits too, and moves the date.
+		// Then the date does not count, and they have the full time anew.
 		must(t, w.change(t, entity.PlanPro, offSale))
 		w.tells(t, 17*day)
 		w.tells(t, 30*day)
 		must(t, w.change(t, entity.PlanPro, onSale))
-		w.tells(t, 31*day, warned(inFull(34*day)))
+		w.tells(t, 31*day, isEnded)
+		w.deletes(t, inFull(45*day))
 	}
 
 	w := canceled(t, true)
@@ -403,16 +406,17 @@ func TestCanceledWouldBeDeleted(t *testing.T) {
 	is(w, inFull(14*day), true)
 
 	// While no plan is on sale nobody could have kept it, and they would have
-	// been warned later.
+	// had the full time anew.
 	w = ended()
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = entity.PlanOffSale }))
 	w.tells(t, 11*day)
 	w.tells(t, 13*day)
 	must(t, w.change(t, entity.PlanPro, onSale))
 	w.tells(t, 14*day+10*time.Hour)
-	is(w, inFull(17*day+10*time.Hour), false)
-	w.tells(t, 17*day+11*time.Hour)
-	is(w, inFull(17*day+10*time.Hour), true)
+	is(w, inFull(28*day+10*time.Hour), false)
+	w.tells(t, 25*day+10*time.Hour)
+	w.tells(t, 28*day+11*time.Hour)
+	is(w, inFull(28*day+10*time.Hour), true)
 
 	// Nobody saw to it for long, as the add-on was off.
 	w = ended()
@@ -581,6 +585,12 @@ func TestCanceledWhileOthersAreAway(t *testing.T) {
 	first := asked
 	if must(t, w.seeToCanceled(ctx)); seen(w) != 4 || asked != first {
 		t.Errorf("%d seen to, Stripe asked %d times and %d", seen(w), first, asked)
+	}
+	// What hung may have gone all the same, and does not go again each hour.
+	var next []int64
+	must(t, w.db.Model(&model.Subscription{}).Distinct("canceled_notice_at").Where("canceled_notice_at >= ?", w.at.Add(day).Unix()).Pluck("canceled_notice_at", &next).Error)
+	if len(next) != 1 {
+		t.Errorf("tried again at %v", next)
 	}
 	// A claim that ran out during the round is of the next one.
 	w = many()

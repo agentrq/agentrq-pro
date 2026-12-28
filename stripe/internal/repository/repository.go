@@ -208,10 +208,37 @@ type (
 		ListCanceledDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
 		ClaimCanceled(ctx context.Context, was, is model.Subscription) (bool, error)
 		SaveCanceled(ctx context.Context, is, claim model.Subscription) error
+		// HoldDeletions waits, in a transaction, for the other servers that
+		// count the deletions, on the row of a plan that is always there.
+		// CountDeletions is how many were done since, and how many others than
+		// the organization's a claim says are under way at now.
+		HoldDeletions(ctx context.Context, plan int16) error
+		CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (model.Deletions, error)
+		// SaveDeleted writes that the data is deleted, in the transaction that
+		// deletes it, and holds the row until its end. It is false, and nothing
+		// is written, unless it is still due: the claim stands, of this end,
+		// they were warned, nobody read the subscription after readings, and no
+		// page of Stripe's can be paid, or was not read since. Whatever was read
+		// before is overtaken.
+		SaveDeleted(ctx context.Context, is, claim model.Subscription, readings int64) (bool, error)
+		// SaveCanceledUndated takes the date from all who were told one, who are
+		// seen to at due. SaveCanceledAnew takes every date, also those on which
+		// the data only would have been deleted. SaveCanceledMissed has those be
+		// warned again whose date came and that no server has seen since, with
+		// waiting also those that wait for their turn, and SaveDeletedAgain has those whose data was
+		// deleted be looked at again, all at now. They also change those that
+		// a server has a claim on, which it loses.
+		SaveCanceledUndated(ctx context.Context, due time.Time) error
+		SaveCanceledAnew(ctx context.Context, now time.Time) error
+		SaveCanceledMissed(ctx context.Context, now time.Time, waiting bool) error
+		SaveDeletedAgain(ctx context.Context, now time.Time) error
+		// ForgetCanceled drops all that an organization was told of an end.
+		ForgetCanceled(ctx context.Context, organizationID int64, now time.Time) error
 		// SaveCanceledDue has those that were told one of told last be seen to
 		// at now, where that is due never, or only later than after. So are
 		// those told of the end alone without a date it would have been on, or
-		// with one that nobody is to look at again.
+		// with one that nobody is to look at again, and those whose date was
+		// taken from them.
 		SaveCanceledDue(ctx context.Context, told []model.CanceledTold, now, after time.Time) error
 
 		// ListAdmins are the accounts of an organization's admins, and

@@ -58,9 +58,52 @@
 - **There is a date only once an email told it**, and never less than 14 days
   after the first or 3 after the second (`stepCanceled`). A date that passed
   while the add-on was off does not count: they are warned again.
-- **Nobody is told a date while `Params.Deletes` is off.** It is not a setting
-  yet: do not make it one before something deletes at that date, nor delete
-  anything that has none.
+- **Nobody is told a date while `Params.Deletes` is off**, and nothing without a
+  date, or without the second email, is ever deleted.
+- **An answer of Stripe's with no subscription in it leaves the row at "ended"**
+  (`apply`). `deleteData` therefore wants Stripe to name that subscription, with
+  that end: do not go by the row's status there.
+- **What decides is `SaveDeleted`, inside the transaction that deletes.** It asks
+  for the same end, the same `readings` as Stripe's answer, and no page that can
+  be paid. A check before it is too early: somebody may pay in between.
+- **A page made in Stripe is not in the row yet**, so `Checkout` looks for a
+  deletion after it stored the page, and gives its address to nobody who was not
+  shown that the data is gone (`KnowsDeleted`).
+- **`HoldDeletions` is what makes it one at a time**: without it two servers count
+  the same on Postgres, and both begin.
+- **Who waits for their turn is not warned again** as long as a server sees them
+  (`CanceledDueAt`); whoever nobody saw for a day is, as they would lose their
+  data long after they were told.
+- **`SaveDeleted` counts a reading too**: a checkout that asked Stripe before
+  the deletion would otherwise save its answer after it, and give an address.
+- **Whoever sees to a row next drops its `canceled_deleting_at`**: of a server
+  that was killed it would count as a deletion under way, and hold up all others.
+- **A page is payable for `clocks` longer than its time**, and nothing is deleted
+  before Stripe was asked after that (`checkout_plan_id` is 0 then).
+- **A date counts only while they could have acted on it.** Nothing on sale
+  (`SavePlan`), or terms that lack something (`dropDates`): the date goes, and
+  all have the full time anew, as they worked on. No answer from Stripe on the
+  day, or no server for an hour (`seen`): only whoever's date came meanwhile is
+  warned again, or a server that is off each night warns them for ever. Going on
+  with a subscription made by hand: all is forgotten (`ForgetCanceled`), as the
+  end before it counts again once that one is over.
+- **`dropDates` runs once in a server's life**, not each round: another server
+  that still has complete terms writes new dates, and the two would send an email
+  every five minutes. What it drops is due `later`, for the same reason.
+- **Whoever waits for their turn is asked about at Stripe too**: an outage
+  meanwhile counts for them as for the one whose turn it is.
+- **An email with a date goes to whose account it is first**, and counts for
+  nothing if that one fails (`tell`): any other admin's would do otherwise.
+- **`OthersOpen`, not `Unfinished`, keeps the data**: `Unfinished` knows only our
+  prices, and one made by hand in Stripe can be paid for a day.
+- **The setting of the plans and the admins are asked again in the deletion's
+  transaction**: asking Stripe takes long. Do not hold the plans' row there, as
+  every checkout waits for it.
+- **Whoever could work after a deletion may have data again** (`hasData`, which
+  leaves out telemetry, as a sign-in makes some): then
+  they are told anew, else a restart would write to all whose data is gone.
+- **Dates that are taken back are told an hour later**, or a server that has yet
+  to restart with the switch off writes new ones.
 - **Root's organization never gets a date** (`deletes`): root is never closed
   out, so nothing would tell them on their screen.
 - **Whoever sees to the end of a Free plan claims its row first**

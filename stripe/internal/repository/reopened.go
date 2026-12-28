@@ -6,6 +6,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -40,7 +41,14 @@ func (r *repository) SaveReopened(ctx context.Context, statuses []model.Status, 
 	// and once an admin has decided they are told anew.
 	set := canceledColumns(model.Subscription{UpdatedAt: now})
 	set["reopened"], set["readings"] = true, gorm.Expr("readings + 1")
-	return closed(r.conn(ctx), statuses).UpdateColumns(set).Error
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		return errors.Join(
+			closed(tx, statuses).Where("canceled_told <> ?", model.CanceledDeleted).UpdateColumns(set).Error,
+			// Data that is gone stays so, and they are to know. Whether there
+			// is any again is looked at once an admin has decided.
+			closed(tx, statuses).UpdateColumns(map[string]any{"reopened": true, "readings": set["readings"], "updated_at": now, "canceled_told": model.CanceledUntold, "canceled_notice_at": 0}).Error,
+		)
+	})
 }
 
 // reopened are those at one of statuses that an admin has yet to decide on.
