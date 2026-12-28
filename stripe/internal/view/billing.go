@@ -42,18 +42,21 @@ type Page struct {
 // "none", "free", "freeEnded", "trial", "active", "pastDue", "unpaid" or
 // "ended". Amounts are in cents of a US dollar.
 type Billing struct {
-	Status       string     `json:"status"`
-	AccountID    string     `json:"accountId"`
-	Plan         *Offer     `json:"plan"`
-	Period       string     `json:"period,omitempty"`
-	Seats        int64      `json:"seats"`
-	ExtraAgents  int64      `json:"extraAgents"`
-	People       int64      `json:"people"`
-	Invited      int64      `json:"invited"`
-	SeatsMost    int64      `json:"seatsMost"`
-	TrialUsed    bool       `json:"trialUsed"`
-	CanSubscribe bool       `json:"canSubscribe"`
-	HasCustomer  bool       `json:"hasCustomer"`
+	Status       string `json:"status"`
+	AccountID    string `json:"accountId"`
+	Plan         *Offer `json:"plan"`
+	Period       string `json:"period,omitempty"`
+	Seats        int64  `json:"seats"`
+	ExtraAgents  int64  `json:"extraAgents"`
+	People       int64  `json:"people"`
+	Invited      int64  `json:"invited"`
+	SeatsMost    int64  `json:"seatsMost"`
+	TrialUsed    bool   `json:"trialUsed"`
+	CanSubscribe bool   `json:"canSubscribe"`
+	HasCustomer  bool   `json:"hasCustomer"`
+	// Billed is whether a subscription ever ran, whatever they are on now: there
+	// are invoices of it.
+	Billed       bool       `json:"billed"`
 	PaidUntil    *time.Time `json:"paidUntil,omitempty"`
 	EndsAt       *time.Time `json:"endsAt,omitempty"`
 	EndedAt      *time.Time `json:"endedAt,omitempty"`

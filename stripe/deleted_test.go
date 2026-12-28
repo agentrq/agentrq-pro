@@ -147,7 +147,7 @@ func TestAnOrganizationWithoutAPlanCanBeDeleted(t *testing.T) {
 		comes(t, s, ada, "Ada")
 		// Ada works in Bob's too.
 		worksIn(t, s, ada, bob)
-		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, "it needs a plan, or its organization was deleted") {
+		if status, body := s.Call(ada, http.MethodGet, "/workspaces", ""); status != http.StatusForbidden || !strings.Contains(body, "Nothing runs in this account: it has no plan that is paid for.") {
 			t.Fatalf("without a plan: %d %s", status, body)
 		}
 		if status, body := s.Call(ada, http.MethodDelete, "/organization", `{"name":"Personal"}`); status != http.StatusNoContent {
