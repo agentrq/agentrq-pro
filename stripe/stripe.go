@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -47,9 +48,9 @@ var AddOn = addon.AddOn{
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\n"),
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted},
+	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset},
 	Check:      check,
 	Build:      build,
 	License:    "PolyForm Noncommercial License 1.0.0",
@@ -114,6 +115,9 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	if missing := missingSecret(os.Getenv(webhookSecretEnv)); missing != "" {
 		zlog.Warn().Msg(missing)
+	}
+	if err := accountid.CatchUp(context.Background(), h, accountIDReset); err != nil {
+		return addon.Parts{}, err
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
@@ -226,10 +230,15 @@ func hadPlans(tx *gorm.DB) (bool, error) {
 	return r.HasSubscriptions(ctx)
 }
 
+func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
+	ctx, r := repository.In(tx)
+	return controller.AccountIDReset(ctx, r, oldID, newID)
+}
+
 // deleted says that an account is gone, to the add-on if it runs.
 var deleted = make(chan struct{}, 1)
 
-func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
+func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
 	addon.AfterCommit(tx, func(context.Context) {
 		select {
 		case deleted <- struct{}{}:
@@ -237,5 +246,5 @@ func accountDeleted(tx *gorm.DB, _ int64, _ time.Time) error {
 		}
 	})
 	ctx, r := repository.In(tx)
-	return controller.AccountDeleted(ctx, r)
+	return controller.AccountDeleted(ctx, r, userID)
 }
