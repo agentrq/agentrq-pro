@@ -51,20 +51,26 @@ func AddOn(members map[int64]int64) addon.AddOn {
 // /api/v1; body, when there is one, is JSON.
 func Call(t testing.TB, s *servertest.Server, person, account int64, method, path, body string) (int, string) {
 	t.Helper()
+	r := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	w := Send(s, person, account, r)
+	got, _ := io.ReadAll(w.Result().Body)
+	return w.Code, string(got)
+}
+
+// Send sends r to the server in the session of person, working on account.
+func Send(s *servertest.Server, person, account int64, r *http.Request) *httptest.ResponseRecorder {
 	p, a := monoflake.ID(person).String(), monoflake.ID(account).String()
 	// The session a server on the test config issues for one who has switched.
 	// Signing with a secret of bytes does not fail.
 	token, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": p, "acc": a, "aud": "actor:human:account", "exp": time.Now().Add(time.Hour).Unix(),
 	}).SignedString([]byte("servertest-api"))
-	r := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
-	if body != "" {
-		r.Header.Set("Content-Type", "application/json")
-	}
 	r.Header.Set("X-AgentRQ-Page-Account", a)
 	r.AddCookie(&http.Cookie{Name: "at", Value: token})
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
-	got, _ := io.ReadAll(w.Result().Body)
-	return w.Code, string(got)
+	return w
 }

@@ -79,25 +79,25 @@ const projectToolDescription = "Plan a team's work: its projects, their mileston
 
 func (s *supervisorTools) projectActions() []addon.ToolAction {
 	return []addon.ToolAction{
-		reads(action(addon.NewToolAction("search", "Find a team's projects, with their status, lead, dates and progress.", s.searchProjects),
+		reads(action(teamtools.NewAction("search", "Find a team's projects, with their status, lead, dates and progress.", s.searchProjects),
 			"Archived projects are never listed; get still reads one by its id. Rows leave the description out.",
 			`{"q": "launch", "status": "active"}`)),
-		reads(action(addon.NewToolAction("get", "Get a project with its description, milestones, links, workspaces and caps.", s.getProject),
+		reads(action(teamtools.NewAction("get", "Get a project with its description, milestones, links, workspaces and caps.", s.getProject),
 			"", `{"projectId": "0nCjb0R908y"}`)),
-		action(addon.NewToolAction("create", "Create a project in a team.", s.createProject),
+		action(teamtools.NewAction("create", "Create a project in a team.", s.createProject),
 			"Limited to 10 a minute per account, as on the page. A team needs its issue key, 3 capital letters set once, before its first project: send issueKey when the refusal asks for it.",
 			`{"name": "Launch", "summary": "Ship the public beta", "status": "notstarted", "targetDate": "2027-02-01"}`),
-		action(addon.NewToolAction("update", "Update a project: only the fields sent change.", s.updateProject),
+		action(teamtools.NewAction("update", "Update a project: only the fields sent change.", s.updateProject),
 			"Send the version you read; a change made since is refused with the version now, and you read it again.",
 			`{"projectId": "0nCjb0R908y", "version": 2, "status": "ongoing"}`),
-		action(addon.NewToolAction("addMilestone", "Add a milestone to a project.", s.addMilestone),
+		action(teamtools.NewAction("addMilestone", "Add a milestone to a project.", s.addMilestone),
 			"", `{"projectId": "0nCjb0R908y", "name": "Beta", "targetDate": "2027-01-20"}`),
-		action(addon.NewToolAction("updateMilestone", "Update a milestone: only the fields sent change.", s.updateMilestone),
+		action(teamtools.NewAction("updateMilestone", "Update a milestone: only the fields sent change.", s.updateMilestone),
 			"", `{"projectId": "0nCjb0R908y", "milestoneId": "0nCmX7TfquC", "version": 1, "name": "Beta 1"}`),
-		action(addon.NewToolAction("addLink", "Link a URL or a Pano doc to a project.", s.addProjectLink),
+		action(teamtools.NewAction("addLink", "Link a URL or a Pano doc to a project.", s.addProjectLink),
 			"Send url or docId. One of the account's own Pano docs is shared with the team at the same time; someone else's must already be. While several people work in the account, an agent cannot link a doc the team does not read yet.",
 			`{"projectId": "0nCjb0R908y", "url": "https://github.com/o/r/pull/12"}`),
-		action(addon.NewToolAction("removeLink", "Remove a link from a project. A Pano doc stays shared.", s.removeProjectLink),
+		action(teamtools.NewAction("removeLink", "Remove a link from a project. A Pano doc stays shared.", s.removeProjectLink),
 			"", `{"projectId": "0nCjb0R908y", "linkId": "0nCwjwkkEqK"}`),
 	}
 }

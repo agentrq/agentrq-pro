@@ -91,6 +91,18 @@ func TestMembers(t *testing.T) {
 		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
 			t.Errorf("%v, %v", emails, err)
 		}
+		// One made without room keeps nothing, unless another keeps it.
+		for id, email := range map[int64]string{21: "none@example.com", 22: "di@example.com"} {
+			row := invitationRow(id, 80, email)
+			row.Unreserved = true
+			if made, err := s.CreateInvitation(ctx, row); !made || err != nil {
+				t.Errorf("unreserved: %v, %v", made, err)
+			}
+		}
+		if emails, err := s.ListInvitedEmails(ctx); !slices.Equal(emails, []string{"cy@example.com", "di@example.com"}) || err != nil {
+			t.Errorf("kept for %v, %v", emails, err)
+		}
+		s.must(s.db.Where("unreserved = ?", true).Delete(&model.Invitation{}).Error)
 		// One past its end counts nowhere, and makes way for a new one.
 		past := invitationRow(5, 80, "old@example.com")
 		past.ExpiresAt = time.Now().UTC().Add(-time.Second)
@@ -169,12 +181,15 @@ func TestOffers(t *testing.T) {
 		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 		save := func(id int64, end time.Time, want bool) {
 			t.Helper()
-			if there, err := s.SaveToken(ctx, id, "three", end); there != want || err != nil {
+			if there, err := s.SaveSent(ctx, model.Invitation{ID: id, TokenHash: "three", ExpiresAt: end, Unreserved: true}); there != want || err != nil {
 				t.Errorf("another link for %d: %v, %v", id, there, err)
 			}
 		}
 		save(1, end, true)
 		save(9, end, false)
+		if is, err := s.ListInvitations(ctx, 70); err != nil || len(is) != 1 || !is[0].Unreserved || is[0].Email != "cy@example.com" {
+			t.Errorf("sent again: %+v, %v", is, err)
+		}
 		by("one", 0)
 		by("three", 1)
 		by("two", 2)
@@ -198,6 +213,43 @@ func TestOffers(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The emails to an address count for a day from the first, however many send
+// at once.
+func TestCountEmail(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		for _, c := range []struct {
+			hash  string
+			after time.Duration
+			want  int64
+		}{{"a", 0, 1}, {"a", time.Hour, 2}, {"b", time.Hour, 1}, {"a", 24*time.Hour - time.Second, 3}, {"a", 24 * time.Hour, 1}, {"b", 24 * time.Hour, 2}, {"c", 50 * time.Hour, 1}} {
+			if n, err := s.CountEmail(ctx, c.hash, at.Add(c.after)); n != c.want || err != nil {
+				t.Errorf("%+v: %d, %v", c, n, err)
+			}
+		}
+		var kept int64
+		s.must(s.db.Model(&model.InvitationEmails{}).Count(&kept).Error)
+		if kept != 1 {
+			t.Errorf("%d addresses are kept", kept)
+		}
+		var wg sync.WaitGroup
+		counted := make([]int64, 6)
+		for i := range counted {
+			on := s.again()
+			wg.Go(func() { counted[i], _ = on.CountEmail(ctx, "d", at.Add(50*time.Hour)) })
+		}
+		wg.Wait()
+		slices.Sort(counted)
+		if !slices.Equal(counted, []int64{1, 2, 3, 4, 5, 6}) {
+			t.Errorf("six at once: %v", counted)
+		}
+	})
+	s := newSQLite(t)
+	s.fail("delete", 1)
+	if n, err := s.CountEmail(ctx, "a", at); n != 0 || !errors.Is(err, errDown) {
+		t.Errorf("not counted: %d, %v", n, err)
+	}
 }
 
 func TestMembersNotRead(t *testing.T) {

@@ -31,7 +31,7 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted},
 	SignsIn:    true,

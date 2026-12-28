@@ -5,7 +5,6 @@
 package teamtools
 
 import (
-	"cmp"
 	"context"
 
 	"github.com/agentrq/agentrq-pro/internal/byperson"
@@ -16,9 +15,8 @@ import (
 // with a team, by linking it. Whoever works in the account would still read it
 // there after leaving, and who gave an agent its task is not known, whosever
 // its token: while several people work in the account, no agent shares a new
-// one. A member's own agent is held to the pages' rule too.
+// one.
 func Sharing(ctx context.Context, call addon.ToolCall) context.Context {
-	ctx = byperson.With(ctx, cmp.Or(call.MemberID, call.UserID), call.UserID)
 	if call.OwnAccount != nil {
 		if err := call.OwnAccount(ctx); err != nil {
 			return byperson.WithoutNewShares(ctx, err)

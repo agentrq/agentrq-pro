@@ -91,6 +91,14 @@ func TestAYesThroughTheSignIn(t *testing.T) {
 			t.Errorf("%+v: %d, cookie %q", c, res.StatusCode, got)
 		}
 	}
+	for site, want := range map[string]string{"same-origin": st, "same-site": "", "cross-site": "", "none": ""} {
+		r := httptest.NewRequest(http.MethodGet, "/google/login?invitation=yes", nil)
+		r.Header.Set("Cookie", cookies)
+		r.Header.Set("Sec-Fetch-Site", site)
+		if res, _ := (&fake{}).send(t, r); res.StatusCode != http.StatusFound || !strings.HasPrefix(res.Header.Get("Set-Cookie"), "agentrq_invitation_yes="+want) || want == "" && !strings.HasPrefix(res.Header.Get("Set-Cookie"), forgotten) {
+			t.Errorf("a yes from %s: %d, cookie %q", site, res.StatusCode, res.Header.Get("Set-Cookie"))
+		}
+	}
 	bound := "agentrq_invitation_yes=x; agentrq_invitation_yes=" + st + ".a.b"
 	for _, c := range []struct {
 		cookies string

@@ -5,6 +5,7 @@
 package authn
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // on makes r a request of person's, in a page of account's, as the server's
@@ -233,6 +236,10 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				t.Errorf("Bob works on %s", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
+			// What a member's page shows: whose it is, and since when each is in.
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Fay","plan":"licensed","invitePeople":true,"people":3,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Personal"`)
 			// Ada signs in for the first time.
 			b := s.browser()
 			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
@@ -334,6 +341,7 @@ func TestNoSeatIsGivenTwice(t *testing.T) {
 			}
 			s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"q@example.com","role":"member"}`, http.StatusForbidden, `"reason":"noSeat","url":"/settings?tab=addon-stripe-billing"`)
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":3`)
+			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"people":3,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing"`)
 			if n, err := CountPeople(s.DB(), monoflake.IDFromBase62(s.organization(founder).ID).Int64()); n != 3 || err != nil {
 				t.Errorf("another add-on counts %d, %v", n, err)
 			}
@@ -532,4 +540,45 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 			}
 		})
 	})
+}
+
+// With the server's license full, an admin does not learn who has an account:
+// both are invited, and nobody else is locked out by it. One address gets
+// three emails a day, whoever sends them.
+func TestInvitingTellsNobodyWhoHasAnAccount(t *testing.T) {
+	var mailed []string
+	s := serve(t, map[string]string{"authn": "{enabled: true, invitePeople: true}"}, func(h *addon.Host) {
+		h.Seats = func(context.Context) (addon.Seats, error) { return addon.Seats{Max: 2, Taken: 2}, nil }
+		h.Mail = func(_ context.Context, to, _, _ string) error { mailed = append(mailed, to); return nil }
+	})
+	const founder, bob = 7, 8
+	for id, name := range map[int64]string{founder: "Fay", bob: "Bob"} {
+		s.AddUser(id, name)
+		s.organization(id)
+	}
+	id := regexp.MustCompile(`"(id|email|createdAt|expiresAt)":"[^"]*"`)
+	var answers []string
+	for _, email := range []string{"bob@example.com", "new@example.com"} {
+		answers = append(answers, id.ReplaceAllString(s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"`+email+`","role":"member"}`, http.StatusCreated, email), ""))
+	}
+	if answers[0] != answers[1] {
+		t.Errorf("one with an account %s, one with none %s", answers[0], answers[1])
+	}
+	var kept []string
+	must(t, s.DB().Raw("SELECT email FROM addon_authn_invitations WHERE NOT unreserved").Scan(&kept).Error)
+	if !slices.Equal(kept, []string{"bob@example.com"}) {
+		t.Errorf("a place is kept for %q", kept)
+	}
+	for i := range 4 {
+		var open []struct{ ID int64 }
+		must(t, s.DB().Raw("SELECT id FROM addon_authn_invitations WHERE email = 'new@example.com'").Scan(&open).Error)
+		s.want(founder, founder, http.MethodDelete, invitationsPath+"/"+b62(open[0].ID), "", http.StatusNoContent, "")
+		answer := s.want(founder, founder, http.MethodPost, invitationsPath, `{"email":"new@example.com","role":"member"}`, http.StatusCreated, "")
+		if strings.Contains(answer, `"link"`) != (i > 1) {
+			t.Errorf("email %d: %s", i+2, answer)
+		}
+	}
+	if len(mailed) != 4 {
+		t.Errorf("mailed %q", mailed)
+	}
 }

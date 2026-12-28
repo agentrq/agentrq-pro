@@ -97,11 +97,15 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 func (p OrganizationParams) get(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	org, err := p.Organizations.Of(ctx, monoflake.IDFromBase62(p.AccountID(c)).Int64())
+	org, err := p.Members.Organization(ctx, p.acting(c))
 	if err != nil {
 		return failed(c, err, "a person's organization could not be read")
 	}
-	return c.JSON(mapper.OrganizationToView(org))
+	res := mapper.OrganizationToView(org)
+	if org.Seats > 0 {
+		res.Organization.PlansURL = plansPage
+	}
+	return c.JSON(res)
 }
 
 // acting is who asks, on whose account.
@@ -197,7 +201,6 @@ var answers = []struct {
 	{controller.ErrTooManySends, fiber.StatusTooManyRequests, "tooManyInvitations", ""},
 	{controller.ErrSentRecently, fiber.StatusTooManyRequests, "sentRecently", ""},
 	{controller.ErrGone, fiber.StatusGone, "invitationGone", ""},
-	{controller.ErrLicenseFull, fiber.StatusForbidden, "licenseUserLimit", ""},
 	{controller.ErrEmail, fiber.StatusUnprocessableEntity, "email", ""},
 	{controller.ErrRole, fiber.StatusUnprocessableEntity, "role", ""},
 	{controller.ErrAlreadyIn, fiber.StatusConflict, "alreadyIn", ""},

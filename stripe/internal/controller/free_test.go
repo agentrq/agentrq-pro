@@ -397,7 +397,7 @@ func TestFreeIsToldAtOnce(t *testing.T) {
 	running, stop = context.WithCancel(ctx)
 	done = make(chan struct{})
 	go func() { defer close(done); w.runNotices(running) }()
-	time.Sleep(50 * time.Millisecond)
+	w.repo.twice(t)
 	stop()
 	<-done
 	if n := strings.Count(lines.String(), "could not be seen to"); n < 2 {

@@ -77,6 +77,16 @@ An admin can have Free end later, for all organizations or for one, which they f
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
 
+## Emails about payments
+
+If the server sends email, every admin of the organization gets one, once each:
+
+- **3 days before the first payment after a trial**, or at once if the trial is shorter: the day, the amount and how to cancel.
+- **35 days before a yearly subscription renews**, with the same.
+- **When the subscription is cancelled**: until when everything works.
+
+Stripe, as the seller, sends the others itself: that a trial has begun, receipts, and one 15 days before a yearly renewal. The amount is asked for at Stripe right before an email goes out. While Stripe or the mail server does not answer, it is tried again every hour, up to the day itself.
+
 ## After a subscription has ended
 
 **An organization is cancelled from the moment Stripe says that its trial or its subscription ended.** While Stripe still tries to collect a payment, it is not. Its **Billing** page says so, and it goes on as before once it subscribes again.

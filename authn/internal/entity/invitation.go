@@ -30,6 +30,8 @@ type (
 		CreatedAt, ExpiresAt time.Time
 		// TokenHash is HashToken of its link's token.
 		TokenHash string
+		// Unreserved is one that keeps no account of the server's license.
+		Unreserved bool
 	}
 
 	// Sent is an invitation as it was sent. Link is its page, for the admin to
@@ -73,6 +75,9 @@ const (
 	// people who did not ask for them.
 	MaxSends       = 50
 	SendAgainAfter = time.Minute
+	// MaxEmails is how many are emailed to one address in a day at most, from
+	// all organizations. The admin gets the link of any more.
+	MaxEmails = 3
 )
 
 // maxEmail is the longest address there can be.
