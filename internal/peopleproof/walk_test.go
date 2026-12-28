@@ -177,6 +177,18 @@ func clip(s string) string {
 	return s
 }
 
+// parted is two answers that differ, each cut to where they do.
+func parted(a, b string) (string, string) {
+	at := 0
+	for at < len(a) && at < len(b) && a[at] == b[at] {
+		at++
+	}
+	if at < 500 {
+		return clip(a), clip(b)
+	}
+	return "…" + clip(a[at-200:]), "…" + clip(b[at-200:])
+}
+
 // secrets are what an answer to somebody outside must not hold: the tag of the
 // founder's things, and each of their ids.
 func secrets(of things, tag string) []string {
@@ -429,7 +441,8 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 
 	for key, was := range s.lists(outsider) {
 		if now := alone[key]; now != was {
-			t.Errorf("%s: two answers that are to be alike:\n  one:   %s\n  other: %s", key, clip(now), clip(was))
+			one, other := parted(now, was)
+			t.Errorf("%s: two answers that are to be alike:\n  one:   %s\n  other: %s", key, one, other)
 		}
 	}
 

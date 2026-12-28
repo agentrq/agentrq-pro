@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ var (
 // told is an answer to a member or to the founder, without what says which of
 // the two asked, and without the ids and names of the set it was asked about.
 func told(a answer, who ...*person) string {
+	a.body = inOrderOfSaying(a.body)
 	text := timeless(states.ReplaceAllString(shape(a, nil), "state=‹state›"))
 	// Who asked first by what is theirs alone: the founder's name is the tag.
 	for _, p := range who {
@@ -45,6 +47,34 @@ func told(a answer, who ...*person) string {
 		text = strings.ReplaceAll(strings.ReplaceAll(text, name, "‹who›"), "‹tag›", "‹who›")
 	}
 	return flow.ReplaceAllString(ticket.ReplaceAllString(digest.ReplaceAllString(issueKey.ReplaceAllString(text, "‹key›"), "‹digest›"), "‹ticket›"), "own_flow")
+}
+
+// inOrderOfSaying is body with a task's messages in the order they were made,
+// as a page shows them: the server names no order for them, so the database's
+// may differ between two tasks made alike.
+func inOrderOfSaying(body string) string {
+	var answered struct {
+		Task struct {
+			Messages json.RawMessage `json:"messages"`
+		} `json:"task"`
+	}
+	var messages []json.RawMessage
+	if json.Unmarshal([]byte(body), &answered) != nil || json.Unmarshal(answered.Task.Messages, &messages) != nil {
+		return body
+	}
+	made := func(m json.RawMessage) time.Time {
+		var at struct {
+			CreatedAt time.Time `json:"createdAt"`
+		}
+		_ = json.Unmarshal(m, &at)
+		return at.CreatedAt
+	}
+	slices.SortStableFunc(messages, func(a, b json.RawMessage) int { return made(a).Compare(made(b)) })
+	sorted := make([]string, len(messages))
+	for i, m := range messages {
+		sorted[i] = string(m)
+	}
+	return strings.Replace(body, string(answered.Task.Messages), "["+strings.Join(sorted, ",")+"]", 1)
 }
 
 // member is somebody who joined founder's organization, in a browser turned to
@@ -142,7 +172,8 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 				a, b = apart.ReplaceAllString(a, ""), apart.ReplaceAllString(b, "")
 			}
 			if a != b {
-				t.Errorf("%s:\n  one:   %s\n  other: %s", key, clip(a), clip(b))
+				one, other := parted(a, b)
+				t.Errorf("%s:\n  one:   %s\n  other: %s", key, one, other)
 			}
 		}
 	}
