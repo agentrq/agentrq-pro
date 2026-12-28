@@ -68,6 +68,11 @@ const OrganizationList = handler.OrganizationList
 // are in it.
 func RemovalRoutes() []string { return handler.RemovalRoutes() }
 
+// AnswerRoutes are the names of the routes by which a person answers the
+// invitations to them. A closed account needs them too: the person may join
+// another.
+func AnswerRoutes() []string { return handler.AnswerRoutes() }
+
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
 

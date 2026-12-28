@@ -81,6 +81,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		Organizations: orgs,
 		People:        people,
 		Inviting:      cfg.InvitePeople,
+		Origin:        h.Origin,
+		Mail:          h.Mail,
 		NextID:        h.NextID,
 		Count:         h.Count,
 		Seats:         h.Seats,
@@ -97,13 +99,13 @@ func build(h addon.Host) (addon.Parts, error) {
 	built.Store(true)
 	return addon.Parts{
 		Authn: &addon.Authn{
-			Routes:       handler.Routes(handler.Params{Controller: ctrl, SignIn: h.SignIn, Request: h.Request}),
+			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
 			LoginPage:    handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
 		// Before the server listens, so nobody is there without one.

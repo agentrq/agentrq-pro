@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -48,18 +47,26 @@ const (
 	// ErrNoMember and ErrNoInvitation are one that is not there.
 	ErrNoMember     err = "nobody with this id is in the organization"
 	ErrNoInvitation err = "no such invitation"
+	// ErrGone is a link that is of no use: one answer for every reason, as
+	// whoever has it may be anybody.
+	ErrGone err = "this invitation is no longer valid: ask for a new one"
+	// ErrSentRecently and ErrTooManySends are an invitation not sent now.
+	ErrSentRecently err = "this invitation was sent a moment ago: wait a minute"
+	ErrTooManySends err = "the organization has sent as many invitations as it may in a day"
 	// ErrOthersIn is an account that cannot be deleted yet.
 	ErrOthersIn err = "other people work in your organization: remove them first, then delete your account"
 )
 
 // The actions the trail has a line of.
 const (
-	AuditInvitationCreate audit.Action = "organization.invitation.create"
-	AuditInvitationRevoke audit.Action = "organization.invitation.revoke"
-	AuditInvitationAccept audit.Action = "organization.invitation.accept"
-	AuditMemberUpdate     audit.Action = "organization.member.update"
-	AuditMemberRemove     audit.Action = "organization.member.remove"
-	AuditLeave            audit.Action = "organization.leave"
+	AuditInvitationCreate  audit.Action = "organization.invitation.create"
+	AuditInvitationSend    audit.Action = "organization.invitation.send"
+	AuditInvitationRevoke  audit.Action = "organization.invitation.revoke"
+	AuditInvitationAccept  audit.Action = "organization.invitation.accept"
+	AuditInvitationDecline audit.Action = "organization.invitation.decline"
+	AuditMemberUpdate      audit.Action = "organization.member.update"
+	AuditMemberRemove      audit.Action = "organization.member.remove"
+	AuditLeave             audit.Action = "organization.leave"
 )
 
 // The actions of it that are counted.
@@ -74,23 +81,21 @@ type (
 	// leaving. The founder, whose account it is, always stays an admin of it,
 	// so there is always one.
 	Members interface {
+		Invitees
 		// Invitations are those of the organization by works on.
 		Invitations(ctx context.Context, by entity.Acting) (entity.Invitations, error)
-		// Invite keeps a place for whoever has the address. The refusals are
-		// the errors above.
-		Invite(ctx context.Context, by entity.Acting, email string, role entity.Role) (entity.Invitation, error)
+		// Invite keeps a place for whoever has the address, and sends them the
+		// link. The refusals are the errors above.
+		Invite(ctx context.Context, by entity.Acting, email string, role entity.Role) (entity.Sent, error)
+		// SendAgain sends an open invitation with a new link and end. The link
+		// before is of no use then.
+		SendAgain(ctx context.Context, by entity.Acting, id int64) (entity.Sent, error)
 		// TakeBack takes an invitation back.
 		TakeBack(ctx context.Context, by entity.Acting, id int64) error
 		// SetRole gives a member a role.
 		SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error
 		// Remove has a member work there no longer; by themselves, they leave.
 		Remove(ctx context.Context, by entity.Acting, userID int64) error
-		// Join has a person be in every organization their address is invited
-		// to. The address is one a provider verified.
-		Join(ctx context.Context, userID int64, email string) error
-		// Workplaces are Organizations', once the person has joined where they
-		// were invited since they signed in.
-		Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error)
 		// ReservedEmails are the invited addresses, which hold a seat of the
 		// server's license.
 		ReservedEmails(ctx context.Context, now time.Time) ([]string, error)
@@ -103,6 +108,10 @@ type (
 		People        People
 		// Inviting is whether anybody is invited, and joins, on this server.
 		Inviting bool
+		// Origin is the web app's address, which the links are at.
+		Origin string
+		// Mail is addon.Host's.
+		Mail func(ctx context.Context, to, subject, body string) error
 		// NextID, Count, Seats and UserByEmail are the server's, as addon.Host
 		// has them.
 		NextID      func() int64
@@ -174,8 +183,8 @@ func (m *members) Invitations(ctx context.Context, by entity.Acting) (entity.Inv
 	return entity.Invitations{On: m.Inviting, People: people, Seats: seats, Open: mapper.InvitationsToEntity(rows)}, nil
 }
 
-func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, role entity.Role) (entity.Invitation, error) {
-	none := entity.Invitation{}
+func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, role entity.Role) (entity.Sent, error) {
+	none := entity.Sent{}
 	if !m.Inviting {
 		return none, ErrInvitingOff
 	}
@@ -202,10 +211,10 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	if err := m.licenseRoom(ctx, email, invitee); err != nil {
 		return none, err
 	}
-	now := time.Now().UTC()
+	now, token := time.Now().UTC(), entity.NewToken()
 	inv := entity.Invitation{
 		ID: m.NextID(), OrganizationID: id, Email: email, Role: role, InvitedBy: by.PersonID,
-		CreatedAt: now, ExpiresAt: now.Add(entity.InvitationTTL),
+		CreatedAt: now, ExpiresAt: now.Add(entity.InvitationTTL), TokenHash: entity.HashToken(token),
 	}
 	_, err = m.change(ctx, by, func(tx repository.Repository, _ int64) error { return invite(ctx, tx, by, invitee, inv) })
 	if err != nil {
@@ -214,7 +223,7 @@ func (m *members) Invite(ctx context.Context, by entity.Acting, typed string, ro
 	m.Count(ctx, addon.Count{Action: ActionInvitationCreate, UserID: by.PersonID, Actor: "human"})
 	line(ctx, AuditInvitationCreate, id).Str("invitation_id", monoflake.ID(inv.ID).String()).Str("role", role.String()).
 		Msg("an address was invited to an organization")
-	return inv, nil
+	return m.send(ctx, inv, token), nil
 }
 
 // invite stores inv, for the account invitee when there is one, in the
@@ -239,6 +248,9 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	}
 	if !made {
 		return ErrAlreadyInvited
+	}
+	if err := countSend(ctx, tx, inv); err != nil {
+		return err
 	}
 	seats, err := tx.CountSeats(ctx, by.AccountID)
 	if err != nil {
@@ -393,29 +405,6 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) er
 	return nil
 }
 
-func (m *members) Join(ctx context.Context, userID int64, email string) error {
-	if !m.Inviting || userID == addon.RootAccountID {
-		return nil
-	}
-	rows, err := m.Repository.ListInvitationsTo(ctx, strings.ToLower(strings.TrimSpace(email)))
-	if err != nil {
-		return err
-	}
-	for _, inv := range rows {
-		member := model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: inv.OrganizationID, UserID: userID, Role: inv.Role}
-		joined, err := join(ctx, m.Repository, inv.ID, member)
-		if err != nil {
-			return err
-		}
-		if joined {
-			m.Count(ctx, addon.Count{Action: ActionInvitationAccept, UserID: userID, Actor: "human"})
-			line(ctx, AuditInvitationAccept, inv.OrganizationID).Str("user_id", monoflake.ID(userID).String()).
-				Str("invitation_id", monoflake.ID(inv.ID).String()).Msg("an invited person joined an organization")
-		}
-	}
-	return nil
-}
-
 // join puts member in the place of the invitation, and reports whether it did:
 // not when that was taken back meanwhile, or its organization is gone.
 func join(ctx context.Context, r repository.Repository, invitationID int64, member model.Member) (joined bool, err error) {
@@ -439,17 +428,6 @@ func join(ctx context.Context, r repository.Repository, invitationID int64, memb
 		return err
 	})
 	return joined && err == nil, err
-}
-
-func (m *members) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {
-	people, err := m.People.People(ctx, []int64{personID})
-	if err != nil {
-		return nil, err
-	}
-	if err := m.Join(ctx, personID, people[personID].Email); err != nil {
-		return nil, err
-	}
-	return m.Organizations.Workplaces(ctx, personID)
 }
 
 func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, error) {
@@ -480,7 +458,7 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 			return err
 		}
 	}
-	return r.DeleteInvitationsTo(ctx, strings.ToLower(strings.TrimSpace(email)))
+	return r.DeleteInvitationsTo(ctx, entity.FoldEmail(email))
 }
 
 // alone is ErrOthersIn while anybody else with an account is in the
