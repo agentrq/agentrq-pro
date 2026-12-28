@@ -17,6 +17,8 @@ func TestAnOrganizationsName(t *testing.T) {
 		sixty:                   sixty,
 		"Acme Inc.":             "Acme Inc.",
 		"Müller & Söhne 2":      "Müller & Söhne 2",
+		"Personal Finance":      "Personal Finance",
+		"Agent Raccoon":         "Agent Raccoon",
 		"Café ☕\ufe0f":          "Café ☕\ufe0f",
 	} {
 		if got, ok := CleanName(typed); !ok || got != want {
@@ -45,6 +47,17 @@ func TestAnOrganizationsName(t *testing.T) {
 		"private use":             "Ac\ue000me",
 		"only a mark":             "\ufe0f",
 		"a braille blank":         "\u2800\u2800",
+		"one inside":              "Ac\u2800me",
+		"that name, a mark in it": "Personal\ufe0f",
+		"that name, a dot after":  "Personal.",
+		"that name, in Cyrillic":  "Реrsonal",
+		"that name, full width":   "Ｐｅｒｓｏｎａｌ",
+		"ours":                    "AgentRQ",
+		"ours inside another":     "The AgentRQ Team",
+		"ours spelled apart":      "Agent-RQ Support",
+		"ours, in other letters":  "Аgеnt RԚ",
+		"ours, full width":        "ＡｇｅｎｔＲＱ",
+		"ours, with accents":      "Ágént RQ",
 		"a site, a mark in it":    "evil\ufe0f.com",
 		"www, marks in it":        "www\ufe0f.evil\ufe0f.com",
 	} {

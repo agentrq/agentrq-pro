@@ -171,7 +171,7 @@ A person who is in somebody else's organization can work on that account, on the
 
 With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
 
-- **It needs a name of its own first.** Every organization begins as Personal, and nobody is invited to one still called that: whoever invites the first person is asked for a name where they invite. Admins change it in the settings. A name is 1 to 60 characters, without a web address or characters that hide or turn text, as it goes into emails.
+- **It needs a name of its own first.** Every organization begins as Personal, and nobody is invited to one still called that: whoever invites the first person is asked for a name where they invite. Admins change it in the settings. A name is 1 to 60 characters, without a web address or characters that hide or turn text, and not one that reads as Personal or has AgentRQ in it, as it goes into emails.
 - **Nobody is in before they said yes.** The invitation's email has a link to a page that says who invites them, to what, as what and until when. A sign-in started there is the yes. Somebody who is signed in answers with a button. Only the invited address counts: the link alone lets nobody in.
 - **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
 - **A server that sends no email** gives the admin the link, to pass on.

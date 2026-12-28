@@ -32,7 +32,7 @@ const (
 	ErrRole  err = "a role is admin or member"
 	// ErrName is a name an organization may not have, and ErrUnnamed an
 	// invitation from one that has none of its own.
-	ErrName    err = "a name is 1 to 60 characters of your own, without a web address or hidden characters"
+	ErrName    err = "a name is 1 to 60 characters, not Personal or AgentRQ, without a web address or hidden characters"
 	ErrUnnamed err = "name your organization before you invite anybody"
 	// ErrAlreadyIn and ErrAlreadyInvited are an address that has its place.
 	ErrAlreadyIn      err = "this person is in the organization already"
