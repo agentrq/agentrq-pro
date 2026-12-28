@@ -83,9 +83,21 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 				must(t, err)
 				return s.send(p, rq)
 			}
-			got, want := ask(member, mine), ask(founder, theirs)
+			refused := r.member != "" && r.apart == "" && r.whole == ""
+			var before map[string]int
+			if refused {
+				before = s.settled(mine, founderTag)
+			}
+			got := ask(member, mine)
+			if refused {
+				s.unchanged(key, before, mine)
+			}
+			want := ask(founder, theirs)
 			asked++
-			if r.member != "" && r.apart == "" && r.whole == "" {
+			if refused {
+				if want.status == http.StatusUnauthorized || want.status == http.StatusForbidden {
+					t.Errorf("%s: the founder is refused too: %s", key, clip(told(want)))
+				}
 				if got.status != http.StatusForbidden {
 					t.Errorf("%s: 403 expected (%s), answered %s", key, r.member, clip(told(got)))
 				}
@@ -114,6 +126,23 @@ func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
 		}
 	}
 	t.Logf("%d requests of the member and of the founder", asked)
+}
+
+// unchanged fails when a row of of's things is another than it was before the
+// request of key. A count, written after an answer, is not one of them.
+func (s *site) unchanged(key string, before map[string]int, of things) {
+	s.t.Helper()
+	after := s.settled(of, founderTag)
+	for row, n := range after {
+		if before[row] != n && !strings.HasPrefix(row, "telemetries ") {
+			s.t.Errorf("%s: refused, and a row is now there: %s", key, clip(row))
+		}
+	}
+	for row := range before {
+		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") {
+			s.t.Errorf("%s: refused, and a row is now gone: %s", key, clip(row))
+		}
+	}
 }
 
 // open is a stream of p's, and is closed when the server ends it.
@@ -160,10 +189,13 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 	for _, path := range []string{"/api/v1/events/stream", "/api/v1/workspaces/" + theirs["workspace"] + "/events"} {
 		streams[path] = s.open(member, path+"?pageAccount="+member.page)
 	}
-	select {
-	case <-streams["/api/v1/events/stream"]:
-		t.Fatal("the stream ended before the removal")
-	case <-time.After(time.Second):
+	time.Sleep(time.Second)
+	for path, ended := range streams {
+		select {
+		case <-ended:
+			t.Fatalf("%s: the stream ended before the removal", path)
+		default:
+		}
 	}
 	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
 		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
@@ -258,15 +290,15 @@ func TestARemovedMembersTokenIsRefused(t *testing.T) {
 	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
 		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
 	}
+	select {
+	case <-stream:
+	case <-time.After(30 * time.Second):
+		t.Error("the removed member's stream has not ended")
+	}
 	if got := s.send(nil, agent(lent)); got.status != http.StatusUnauthorized {
 		t.Errorf("the removed member's token: %d %s", got.status, clip(got.body))
 	}
 	if got := s.send(nil, agent(own)); got.status != http.StatusOK {
 		t.Errorf("the founder's token: %d %s", got.status, clip(got.body))
-	}
-	select {
-	case <-stream:
-	case <-time.After(75 * time.Second):
-		t.Error("the removed member's stream has not ended")
 	}
 }

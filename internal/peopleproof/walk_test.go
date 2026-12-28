@@ -157,6 +157,15 @@ func shape(a answer, sent []string) string {
 	return text
 }
 
+// whole is an answer as it came, to be searched: shape takes ids out.
+func whole(a answer) string {
+	var out strings.Builder
+	for name, values := range a.header {
+		out.WriteString(name + ": " + strings.Join(values, ", ") + "\n")
+	}
+	return out.String() + a.body
+}
+
 func clip(s string) string {
 	s = strings.ReplaceAll(s, "\n", " | ")
 	if len(s) > 600 {
@@ -247,9 +256,9 @@ func (s *site) settled(of things, tag string) map[string]int {
 // theirs to lose: a document of the outsider's own, in whose text they typed
 // an id; and the note of which organization a founder's object is in, made the
 // first time anybody asks about it.
-func theirOwn(row string, outsider, organization int64) bool {
+func theirOwn(row string, outsider, founder, organization int64) bool {
 	// A count of somebody else's doing, written after it was answered.
-	return strings.HasPrefix(row, "telemetries ") && !strings.Contains(row, fmt.Sprintf("user_id:%d ", outsider)) ||
+	return strings.HasPrefix(row, "telemetries ") && !strings.Contains(row, fmt.Sprintf("user_id:%d ", outsider)) && !strings.Contains(row, fmt.Sprintf("user_id:%d ", founder)) ||
 		strings.HasPrefix(row, "pano_docs ") && strings.Contains(row, fmt.Sprintf("user_id:%d", outsider)) ||
 		strings.HasPrefix(row, "addon_authz_relations ") && strings.Contains(row, fmt.Sprintf("organization_id:%d]", organization))
 }
@@ -397,7 +406,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 				must(t, err)
 				got := s.send(outsider, rq)
 				asked++
-				if h := held(shape(got, nil), nil, hidden); h != nil {
+				if h := held(whole(got), nil, hidden); h != nil {
 					t.Errorf("%s: the answer holds %v: %s", key, h, clip(got.body))
 				}
 				if got.status >= http.StatusInternalServerError {
@@ -425,7 +434,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 						if a, b := shape(got, there), shape(want, gone); a != b {
 							t.Errorf("%s with body %q:\n  one:   %s\n  other: %s", key, broken, clip(a), clip(b))
 						}
-						if h := held(shape(got, nil), there, hidden); h != nil {
+						if h := held(whole(got), there, hidden); h != nil {
 							t.Errorf("%s with body %q: the answer holds %v: %s", key, broken, h, clip(got.body))
 						}
 					}
@@ -450,7 +459,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 				if a, b := shape(got, there), shape(want, gone); a != b {
 					t.Errorf("%s, places %b of %v:\n  one:   %s\n  other: %s", key, mask, kinds, clip(a), clip(b))
 				}
-				if h := held(shape(got, nil), there, hidden); h != nil {
+				if h := held(whole(got), there, hidden); h != nil {
 					t.Errorf("%s, places %b of %v: the answer holds %v: %s", key, mask, kinds, h, clip(got.body))
 				}
 			}
@@ -458,7 +467,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	}
 	after := s.settled(theirs, founderTag)
 	for row, n := range after {
-		if before[row] != n && !theirOwn(row, outsider.id, organization[0]) {
+		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0]) {
 			t.Errorf("a row is now there: %s", clip(row))
 		}
 	}
@@ -490,12 +499,12 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 				}
 				rq, err := r.request(key, nil, shared)
 				must(t, err)
-				if got := s.send(founder, rq); held(shape(got, nil), nil, hidden) == nil {
-					t.Logf("UNSEEN %s: the founder's answer holds nothing of theirs either: %d %s", key, got.status, clip(got.body))
+				if got := s.send(founder, rq); held(whole(got), nil, hidden) == nil {
+					t.Errorf("%s: the founder's answer holds nothing of theirs either: %d %s", key, got.status, clip(got.body))
 				}
 				continue
 			}
-			if r.same != "" {
+			if r.same != "" && r.blind == "" {
 				continue
 			}
 			of := shared

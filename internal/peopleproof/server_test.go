@@ -191,12 +191,10 @@ var direct = &http.Client{
 // send sends r as p, or as nobody when p is nil.
 func (s *site) send(p *person, r request) answer {
 	s.t.Helper()
-	wait := 30 * time.Second
-	if streams(r.path) {
-		wait = 300 * time.Millisecond
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	late := time.AfterFunc(30*time.Second, cancel)
+	defer late.Stop()
 	rq, err := http.NewRequestWithContext(ctx, r.method, s.url+r.path, strings.NewReader(r.body))
 	must(s.t, err)
 	rq.Host = "localhost:3000"
@@ -222,6 +220,9 @@ func (s *site) send(p *person, r request) answer {
 	res, err := direct.Do(rq)
 	must(s.t, err)
 	defer res.Body.Close()
+	if streams(r.path) {
+		late.Reset(500 * time.Millisecond)
+	}
 	// A stream's body is what it said before the wait ran out.
 	body, err := io.ReadAll(res.Body)
 	if !streams(r.path) || res.StatusCode != http.StatusOK {
