@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { changeable, changeSays, changeTo, deletion, features, headline, joinSays, lines, mostExtra, mostNow, nextSays, notice, orderedSays, orderFacts, plusTax, subscribed, unknownSays, waitingOf, waitingSays, whole } from '../billing'
+import { british, changeable, changeSays, changeTo, deletion, features, headline, joinSays, lines, mostExtra, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, plusTax, subscribed, unknownSays, waitingOf, waitingSays, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -210,6 +210,25 @@ describe('what is paid', () => {
     expect(facts({ tax, back: true })).toMatchObject({ 'Due today': '$200.00 + tax, less a credit if you have one.', 'After that': expect.stringMatching(/ That is about \$16\.67 a month, before tax\.$/) })
     expect(orderFacts(pro, 'month', 1, { days: 0, tax, now })).toHaveLength(4)
     vi.useRealTimers()
+  })
+  it.each([
+    ['Europe/London', true], ['Europe/Belfast', true], ['GB', true], ['GB-Eire', true],
+    ['Europe/Dublin', false], ['Europe/Isle_of_Man', false], ['America/New_York', false], ['Etc/GMT+5', false],
+    ['UTC', null], ['Etc/UTC', null], ['Etc/GMT', null], ['GMT0', null], ['Etc/Unknown', null], ['Atlantic/Reykjavik', null], ['', null], [null, null],
+  ])('takes a clock in %j to say that they live there: %j', (zone, uk) => expect(british({}, zone)).toBe(uk))
+  it('goes by where whoever paid lives before any clock, and by the browser itself', () => {
+    expect([british({ british: true }, 'Asia/Tokyo'), british({ british: false }, 'Europe/London')]).toEqual([true, false])
+    expect([true, false, null]).toContain(british({}))
+  })
+  it('sends of the reminders what the page says, and nothing of an offer without promises', () => {
+    const told = { newPrice: 'Told.', reminders: 'All.', remindersBritish: 'British.', remindersElsewhere: '' }
+    const sent = (uk, promises = { month: told }) => orderOf({ offers: [] }, { ...pro, promises }, 'month', 1, uk)
+    expect([true, false, null].map((uk) => sent(uk).remindersShown)).toEqual(['British.', '', 'All.'])
+    expect(sent(true)).toMatchObject({ newPrice: 'Told.', reminders: 'All.' })
+    expect(sent(true)).not.toHaveProperty('remindersBritish')
+    // A server of the release before says them one way.
+    expect(sent(true, { month: { newPrice: 'Told.', reminders: 'All.' } }).remindersShown).toBe('All.')
+    expect(sent(true, {})).not.toHaveProperty('reminders')
   })
   it.each([['3', 3], [' 5 ', 5], ['2', null], ['6', null], ['', null], ['3.5', null], ['-4', null], ['four', null]])('reads %j as a number from 3 to 5', (text, n) => expect(whole(text, 3, 5)).toBe(n))
   it('counts the agents of all seats', () => {

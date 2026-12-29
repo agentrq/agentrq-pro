@@ -497,3 +497,8 @@
 - **A replaced webhook stays until the script is run again**: the server knows
   one secret, the old one's, until it is restarted, and refuses the new one's
   events so long.
+- **The page's reminders go by where the buyer lives, the emails by Payer alone.**
+  The order sends the server's words and those shown, each kept in a column of
+  its own, so a server of the release before takes it and emails all of them.
+  `british` is set by `SaveBritish`, cleared by a new customer, never by a
+  reading.

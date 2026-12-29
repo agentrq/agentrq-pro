@@ -136,12 +136,20 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			from = b.PaidFrom
 		}
 		who, err := c.Service.Payer(ctx, s.SubscriptionID, from)
-		if errors.Is(err, service.ErrRefused) {
+		partly := errors.Is(err, service.ErrRefused)
+		if partly {
 			zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] the key may not read payment methods, so where this buyer lives now is not known; their last invoice counts, and without one they are told what the law of the United Kingdom asks for")
 		} else if err != nil {
 			return noAnswer(err)
 		}
 		payer := mapper.PayerToEntity(who)
+		// Kept for the page to subscribe on, which else goes by a time zone. Of a
+		// part of the answer only that they may live there is worth keeping.
+		if british := slices.Contains(payer.Countries, unitedKingdom); british || !partly && len(payer.Countries) > 0 {
+			if err := c.Repository.SaveBritish(ctx, s.OrganizationID, british); err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] where a buyer lives could not be kept")
+			}
+		}
 		// Whoever lives nobody knows where may live there, and so may whoever moved.
 		l.British = len(payer.Countries) == 0 || slices.Contains(payer.Countries, unitedKingdom)
 		right := n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeBegun

@@ -41,6 +41,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_consents.renewal":                 "words that were shown",
 			"addon_stripe_consents.new_price":               "words that were shown",
 			"addon_stripe_consents.reminders":               "words that were shown",
+			"addon_stripe_consents.reminders_shown":         "words that were shown",
 			"addon_stripe_records.organization_id":          "an organization",
 			"addon_stripe_records.stripe_account":           "Stripe's",
 			"addon_stripe_records.customer_id":              "Stripe's",

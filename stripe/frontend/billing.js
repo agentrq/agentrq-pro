@@ -81,8 +81,29 @@ export const trialElsewhereSays = (b) => (b.trialElsewhere && b.offers.some((o) 
 /** For how many days nothing is paid: one trial for all time. */
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
+// The browser's time zones in the United Kingdom, and those that say of no
+// place: UTC by its names, and Iceland's, which Firefox gives to hide where it is.
+const BRITISH_ZONES = ['Europe/London', 'Europe/Belfast', 'GB', 'GB-Eire']
+const NOWHERE = /^(Atlantic\/Reykjavik|(Etc\/)?(UTC|UCT|GMT([+-]?0)?|Universal|Zulu|Greenwich|Unknown))$/
+
+/** Whether the buyer lives in the United Kingdom: what is known of whoever paid before, or else what the time zone says; null where neither does. */
+export function british(b, zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (typeof b.british === 'boolean') return b.british
+  if (!zone || NOWHERE.test(zone)) return null
+  return BRITISH_ZONES.includes(zone)
+}
+
+/** The reminders as the page says them to who lives there, as british has it; '' for none to say. */
+export function remindersSaid(told, uk) {
+  const said = uk === true ? told?.remindersBritish : uk === false ? told?.remindersElsewhere : null
+  return said ?? told?.reminders
+}
+
+/** What the order sends of what the page promised: the server's words, and those that stood there. */
+const promised = (told, uk) => told && { newPrice: told.newPrice, reminders: told.reminders, remindersShown: remindersSaid(told, uk) }
+
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
-export const orderOf = (b, offer, period, seats) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], knowsDeleted: !!b.deletedAt, ...offer.promises?.[period] })
+export const orderOf = (b, offer, period, seats, uk = british(b)) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], knowsDeleted: !!b.deletedAt, ...promised(offer.promises?.[period], uk) })
 
 const planName = (b) => b.plan?.name ?? 'Your'
 
@@ -143,7 +164,7 @@ export const wrongNumber = (least, most) => `Give a whole number from ${least.to
  * server tells them later, in its own words. Every text holds in every country.
  * now is the time, and back whether Stripe knows them: they may have a credit.
  */
-export function orderFacts(offer, period, seats, { days, tax, now, back }) {
+export function orderFacts(offer, period, seats, { days, tax, now, back, uk = null }) {
   const cents = seats * seatPrice(offer, period), amount = `${pays(cents)}${tax}`
   const at = new Date(now)
   at.setDate(at.getDate() + days)
@@ -156,7 +177,7 @@ export function orderFacts(offer, period, seats, { days, tax, now, back }) {
     ['At least', days ? 'Nothing, if you cancel before the first payment.' : `${amount}, if you cancel before the next payment.`],
     ['To cancel', 'Choose Manage subscription on this page, at any time before a payment.'],
     ['New price', told?.newPrice],
-    ['Reminders', told?.reminders],
+    ['Reminders', remindersSaid(told, uk)],
   ].filter(([, says]) => says)
 }
 

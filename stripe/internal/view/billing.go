@@ -28,6 +28,9 @@ type Order struct {
 	// KnowsDeleted is whether they were shown that their data was deleted.
 	KnowsDeleted bool `json:"knowsDeleted"`
 	Promises
+	// RemindersShown is how the page said the reminders of Promises; missing
+	// from a page that says them as they are.
+	RemindersShown *string `json:"remindersShown"`
 }
 
 // Promises are what whoever subscribes is told of what they are told later: that
@@ -35,6 +38,15 @@ type Order struct {
 type Promises struct {
 	NewPrice  string `json:"newPrice"`
 	Reminders string `json:"reminders"`
+}
+
+// OfferPromises are Promises with the reminders said also for whoever lives in
+// the United Kingdom, and for whoever does not: Reminders is for where nobody
+// knows.
+type OfferPromises struct {
+	Promises
+	RemindersBritish   string `json:"remindersBritish"`
+	RemindersElsewhere string `json:"remindersElsewhere"`
 }
 
 // Terms are those to accept before anything is bought.
@@ -101,6 +113,9 @@ type Billing struct {
 	Renewals map[string]string `json:"renewals"`
 	Next     *Next             `json:"next,omitempty"`
 	Offers   []Offer           `json:"offers"`
+	// British is whether whoever paid before lives in the United Kingdom, missing
+	// while nobody knows.
+	British *bool `json:"british,omitempty"`
 	// ActiveAgents is how many of theirs run or start, if that is known.
 	ActiveAgents *int64 `json:"activeAgents,omitempty"`
 }
@@ -121,7 +136,7 @@ type Offer struct {
 	// anything is limited.
 	Limits map[string]string `json:"limits,omitempty"`
 	// Promises are by the period, of an offer that can be subscribed to.
-	Promises map[string]Promises `json:"promises,omitempty"`
+	Promises map[string]OfferPromises `json:"promises,omitempty"`
 }
 
 // Next is what a subscription becomes at From. Plan is null for a change that

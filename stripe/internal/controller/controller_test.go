@@ -466,6 +466,13 @@ func (b *broken) ListDue(ctx context.Context, account string, now time.Time, mos
 	return b.Repository.ListDue(ctx, account, now, most)
 }
 
+func (b *broken) SaveBritish(ctx context.Context, organizationID int64, british bool) error {
+	if err := b.fail("SaveBritish"); err != nil {
+		return err
+	}
+	return b.Repository.SaveBritish(ctx, organizationID, british)
+}
+
 func (b *broken) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {
 	if err := b.fail("SaveNextSync"); err != nil {
 		return false, err

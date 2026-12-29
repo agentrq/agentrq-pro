@@ -33,7 +33,10 @@ describe('the Billing tab', () => {
 
   // server answers "METHOD /path" with a body, { status, body }, or the next of a
   // list. Asked at Stripe it is as the server has it, unless a test says else.
+  const options = Intl.DateTimeFormat.prototype.resolvedOptions
+  const inZone = (timeZone) => vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function () { return { ...options.call(this), timeZone } })
   beforeEach(() => {
+    inZone('UTC') // not where this runs
     fetchMyInvitations.mockReset().mockResolvedValue([])
     asked = []
     went = ''
@@ -175,7 +178,7 @@ describe('the Billing tab', () => {
     await yearly()
     expect(text('billing-offer')[0]).toMatch(/\$200.*2 months off/s)
     await click('billing-take')
-    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true, knowsDeleted: false, renewal: renewals.year, ...promises.year }]])
+    expect(calls('POST /checkout')).toEqual([['POST /checkout', { planId: 2, period: 'year', seats: 1, seatAmount: 20000, agentAmount: 1000, trialDays: 7, planName: 'Pro', agreesToRenew: true, knowsDeleted: false, renewal: renewals.year, ...promises.year, remindersShown: promises.year.reminders }]])
     expect(went).toBe('https://stripe.example/pay')
   })
 
@@ -309,8 +312,37 @@ describe('the Billing tab', () => {
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
-    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true, knowsDeleted: false, renewal: renewals.month, ...promises.month })
+    expect(calls('POST /checkout')[0][1]).toEqual({ planId: 2, period: 'month', seats: 3, seatAmount: 2000, agentAmount: 100, trialDays: 0, planName: 'Pro', agreesToRenew: true, knowsDeleted: false, renewal: renewals.month, ...promises.month, remindersShown: promises.month.reminders })
     expect(text('billing-error')[0]).toMatch(/changed meanwhile/)
+  })
+
+  // The server says the reminders three ways, by where the buyer lives.
+  const ways = { newPrice: 'You are told.', reminders: 'By email. In the United Kingdom also every half year.', remindersBritish: 'By email. Also every half year.', remindersElsewhere: 'By email.' }
+  const bought = (month) => ({ ...none, offers: [{ ...pro, promises: { ...promises, month } }] })
+  it.each([
+    ['on a British clock', 'Europe/London', {}, ways.remindersBritish],
+    ['on another clock', 'America/New_York', {}, ways.remindersElsewhere],
+    ['on a clock of no place', 'UTC', {}, ways.reminders],
+    ['on no clock', undefined, {}, ways.reminders],
+    ['known to live there, on another clock', 'America/New_York', { british: true, hasCustomer: true }, ways.remindersBritish],
+    ['known to live elsewhere, on a British clock', 'Europe/London', { british: false, hasCustomer: true }, ways.remindersElsewhere],
+  ])('says the reminders that hold for somebody %s, and sends what was said', async (_, zone, known, said) => {
+    inZone(zone)
+    await open({ ...bought(ways), ...known })
+    expect(text('billing-pays')[0].endsWith(`Reminders${said}`)).toBe(true)
+    await agree()
+    await click('billing-take')
+    expect(calls('POST /checkout')[0][1]).toMatchObject({ newPrice: ways.newPrice, reminders: ways.reminders, remindersShown: said })
+  })
+
+  it('says nothing of reminders where none hold, and still takes the order', async () => {
+    inZone('Europe/Berlin')
+    const only = { newPrice: 'You are told.', reminders: 'In the United Kingdom by email.', remindersBritish: 'By email.', remindersElsewhere: '' }
+    await open(bought(only))
+    expect(text('billing-pays')[0]).not.toContain('Reminders')
+    await agree()
+    await click('billing-take')
+    expect(calls('POST /checkout')[0][1]).toMatchObject({ reminders: only.reminders, remindersShown: '' })
   })
 
   const seats = async (value) => { const f = document.getElementById('billing-start-seats'); f.value = value; f.dispatchEvent(new Event('input')); await nextTick() }
