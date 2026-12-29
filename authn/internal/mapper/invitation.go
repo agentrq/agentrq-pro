@@ -63,7 +63,7 @@ func shown(name string) string {
 func OfferToEntity(o model.Offer, people map[int64]entity.Account) entity.Invited {
 	// Personal is what only its founder calls it. Whoever has the link may read
 	// it, so one with no name is not told by their address.
-	founder := people[o.AccountID]
+	founder := people[o.OwnerID]
 	founder.Name, founder.Email = shown(founder.Name), entity.MaskEmail(founder.Email)
 	place := JoinedToEntity(model.Joined{AccountID: o.AccountID, Name: o.Name}).NamedFor(false, founder)
 	return entity.Invited{

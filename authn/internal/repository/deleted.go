@@ -65,7 +65,7 @@ func (r *repository) TellDeleted(ctx context.Context, id int64) error {
 // m, whose id is the account's.
 func ofDeleted(db *gorm.DB) *gorm.DB {
 	return db.Table("addon_authn_organizations AS o").
-		Joins("JOIN addon_authn_members AS m ON m.organization_id = o.id AND m.id = m.user_id").
+		Joins("JOIN addon_authn_members AS m ON m.organization_id = o.id AND " + founders("m")).
 		Where("o.deleted_at IS NOT NULL")
 }
 
@@ -97,13 +97,13 @@ func (r *repository) SaveEmptied(ctx context.Context, accountID int64, at, delet
 
 func (r *repository) ListToEmpty(ctx context.Context) (out []model.Deleted, err error) {
 	err = ofDeleted(r.conn(ctx)).Where("o.emptied_at IS NULL").Order("o.deleted_at, o.id").
-		Select("o.id AS organization_id, m.user_id AS account_id").Scan(&out).Error
+		Select("o.id AS organization_id, m.id AS account_id").Scan(&out).Error
 	return out, err
 }
 
 func (r *repository) GetDeleted(ctx context.Context, userID int64) (model.Deleted, error) {
 	var found []model.Deleted
-	err := ofDeleted(r.conn(ctx)).Where("m.id = ?", userID).Select("o.id AS organization_id, m.user_id AS account_id, o.deleted_at").Scan(&found).Error
+	err := ofDeleted(r.conn(ctx)).Where("m.id = ?", userID).Select("o.id AS organization_id, m.id AS account_id, o.deleted_at").Scan(&found).Error
 	if err == nil && len(found) == 0 {
 		err = ErrNotFound
 	}
@@ -119,6 +119,6 @@ func (r *repository) DeleteDeleted(ctx context.Context, organizationID int64) (b
 }
 
 func (r *repository) ListDeletedAccounts(ctx context.Context) (ids []int64, err error) {
-	err = ofDeleted(r.conn(ctx)).Order("m.user_id").Pluck("m.user_id", &ids).Error
+	err = ofDeleted(r.conn(ctx)).Order("m.id").Pluck("m.id", &ids).Error
 	return ids, err
 }

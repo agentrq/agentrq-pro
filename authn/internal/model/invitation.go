@@ -43,11 +43,12 @@ type InvitationEmails struct {
 // TableName is the table of the emails sent.
 func (InvitationEmails) TableName() string { return "addon_authn_invitation_emails" }
 
-// Offer is an invitation with the organization it is to: AccountID is the
-// account whose Personal organization that is.
+// Offer is an invitation with the organization it is to: OwnerID is the person
+// whose organization that is, and AccountID their account in it.
 type Offer struct {
 	Invitation Invitation `gorm:"embedded"`
 	AccountID  int64
+	OwnerID    int64
 	Name       string
 }
 

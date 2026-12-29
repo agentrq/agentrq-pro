@@ -60,6 +60,14 @@ type Member struct {
 // OrganizationResponse is one organization.
 type OrganizationResponse struct {
 	Organization Organization `json:"organization"`
+	// AccountID is the person's account in an organization just made.
+	AccountID string `json:"accountId,omitempty"`
+}
+
+// CreateRequest asks for an organization, with no name for one's own where
+// there is none.
+type CreateRequest struct {
+	Name string `json:"name"`
 }
 
 // Workplace is an account the person can work on: theirs in one organization.
@@ -75,6 +83,8 @@ type Workplace struct {
 // WorkplacesResponse are the accounts the person can work on, their own first.
 type WorkplacesResponse struct {
 	Accounts []Workplace `json:"accounts"`
+	// CanCreate is whether the person may make an organization.
+	CanCreate bool `json:"canCreate"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes

@@ -51,6 +51,10 @@ type memory struct {
 	told []int64
 	// frozen are the accounts of who is out, by id.
 	frozen map[int64]model.Frozen
+	// deleted are the organizations marked as deleted, and closed the accounts
+	// that others were told of.
+	deleted []int64
+	closed  []int64
 }
 
 func newMemory(accounts ...int64) *memory {
@@ -290,7 +294,7 @@ func (m *memory) FreezeMemberships(_ context.Context, userID int64) error {
 		return err
 	}
 	for id, member := range m.members {
-		if member.UserID == userID {
+		if member.UserID == userID && !member.Founded {
 			m.frozen[id] = model.Frozen{ID: id, OrganizationID: member.OrganizationID, UserID: userID}
 		}
 	}
@@ -358,7 +362,7 @@ func (m *memory) DeleteMemberships(_ context.Context, userID int64) error {
 	if err := m.call("DeleteMemberships"); err != nil {
 		return err
 	}
-	maps.DeleteFunc(m.members, func(_ int64, member model.Member) bool { return member.UserID == userID })
+	maps.DeleteFunc(m.members, func(_ int64, member model.Member) bool { return member.UserID == userID && !member.Founded })
 	return nil
 }
 

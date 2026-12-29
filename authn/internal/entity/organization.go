@@ -9,6 +9,10 @@ import "time"
 // PersonalName is the name of the organization everyone has of their own.
 const PersonalName = "Personal"
 
+// MaxOwn is the most organizations one person may have of their own, their
+// Personal one among them.
+const MaxOwn = 10
+
 // Called is what the organization of the person owner is called to anybody else,
 // and by itself where it is not theirs to look at: Personal tells nobody whose.
 func Called(name, owner string) string {

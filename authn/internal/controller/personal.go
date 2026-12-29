@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -155,13 +157,25 @@ func MoveAccount(ctx context.Context, r repository.Repository, oldID, newID int6
 	return r.SaveInviter(ctx, oldID, newID)
 }
 
-// DeleteAccount deletes a deleted person's own organization, every membership
-// of theirs and the invitations they made, in the transaction r is on. Their
-// accounts in others stay, frozen, so closed. Again, it finds nothing to
-// delete.
+// DeleteAccount deletes a deleted person's own organizations, every
+// membership of theirs and the invitations they made, in the transaction r is
+// on. Their accounts in others stay, frozen, so closed. Again, it finds
+// nothing to delete.
 func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) error {
+	own, err := r.ListOwn(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if err := deletePersonal(ctx, r, userID); err != nil {
 		return err
+	}
+	for _, o := range own {
+		if o.AccountID == userID {
+			continue
+		}
+		if err := closeFounded(ctx, r, o); err != nil {
+			return err
+		}
 	}
 	if err := r.FreezeMemberships(ctx, userID); err != nil {
 		return err
@@ -173,6 +187,36 @@ func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) e
 		return err
 	}
 	return r.DeleteInvitationsFrom(ctx, userID)
+}
+
+// closeFounded deletes another organization of a deleted person's. What their
+// account in it holds is not the server's to clear with theirs, so it stays
+// marked, with their membership, and is emptied as any deleted one is.
+func closeFounded(ctx context.Context, r repository.Repository, o model.Own) error {
+	// Those left are of accounts that are gone.
+	if err := r.DeleteOthers(ctx, o.OrganizationID, o.AccountID); err != nil {
+		return err
+	}
+	if err := r.DeleteInvitationsOf(ctx, o.OrganizationID); err != nil {
+		return err
+	}
+	if o.Deleted {
+		return nil
+	}
+	return markDeleted(ctx, r, o.OrganizationID, o.AccountID)
+}
+
+// markDeleted deletes an organization that is not a Personal one's way: its
+// account is nobody's ever again, so it leaves the teams it shares at once.
+func markDeleted(ctx context.Context, r repository.Repository, organizationID, accountID int64) error {
+	marked, err := r.SaveDeleted(ctx, organizationID, time.Now().UTC())
+	if err != nil || !marked {
+		return err
+	}
+	if err := r.TellDeleted(ctx, organizationID); err != nil {
+		return err
+	}
+	return r.TellClosed(ctx, accountID)
 }
 
 // deletePersonal deletes a person's Personal organization with everyone's
