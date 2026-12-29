@@ -33,6 +33,8 @@ var (
 type fake struct {
 	repository.Repository // what Check never asks for
 
+	admin     bool
+	adminErr  error
 	member    bool
 	memberErr error
 	owners    bool
@@ -48,6 +50,14 @@ type fake struct {
 
 	sessions    bool
 	sessionsErr error
+}
+
+func (f *fake) IsAdmin(_ context.Context, userID, organizationID int64) (bool, error) {
+	f.asked = append(f.asked, "admin")
+	if userID != 7 || organizationID != 10 {
+		return false, errors.New("asked about another")
+	}
+	return f.admin, f.adminErr
 }
 
 func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
@@ -342,6 +352,34 @@ func TestCatchUp(t *testing.T) {
 				if !strings.Contains(log.String(), want) {
 					t.Errorf("logged %s, without %s", log, want)
 				}
+			}
+		})
+	}
+}
+
+// On a route of an organization's administration only its admin goes through.
+func TestCheckOfAnAdminsRoute(t *testing.T) {
+	down := errors.New("down")
+	for name, c := range map[string]struct {
+		organization int64
+		scope        string
+		admin        bool
+		err          error
+		want         bool
+		asked        []string
+	}{
+		"an admin":              {10, "billing:read", true, nil, true, []string{"admin"}},
+		"a member":              {10, "organization_member:delete", false, nil, false, []string{"admin"}},
+		"unread":                {10, "organization:update", false, down, false, []string{"admin"}},
+		"with no organization":  {0, "billing:read", false, nil, true, nil},
+		"leaving":               {10, "organization_membership:delete", false, nil, true, nil},
+		"the people, to anyone": {10, "organization:read", false, nil, true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{admin: c.admin, adminErr: c.err}
+			got, err := New(Params{Repository: f}).Check(ctx, entity.Request{UserID: 7, OrganizationID: c.organization, Scope: c.scope})
+			if got != c.want || !errors.Is(err, c.err) || !slices.Equal(f.asked, c.asked) {
+				t.Errorf("%v, %v, having asked %q", got, err, f.asked)
 			}
 		})
 	}

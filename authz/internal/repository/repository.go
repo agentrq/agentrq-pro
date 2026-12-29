@@ -35,6 +35,9 @@ type (
 		RollbackToSavepoint(ctx context.Context) error
 		ReleaseSavepoint(ctx context.Context) error
 
+		// IsAdmin is whether userID is an admin of the organization.
+		IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error)
+
 		// GetMembership is whether the person is in the organization of the
 		// relation that counts for the object; ErrNotFound for no such
 		// relation.
@@ -144,6 +147,14 @@ func table(t model.ObjectType) (string, error) {
 		return name, nil
 	}
 	return "", fmt.Errorf("%w: %d", ErrObjectType, t)
+}
+
+// IsAdmin is whether userID is an admin of the organization.
+func (r *repository) IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error) {
+	db := r.conn(ctx)
+	var n int64
+	err := db.Table("(?) AS a", authn.Admins(db)).Where("a.organization_id = ? AND a.user_id = ?", organizationID, userID).Count(&n).Error
+	return n > 0, err
 }
 
 // GetMembership is whether the object is userID's: of an account of theirs,

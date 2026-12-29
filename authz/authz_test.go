@@ -459,6 +459,10 @@ func TestTheFirstStartWithSomebodyJoined(t *testing.T) {
 			must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 2)",
 				bobAtAdas, time.Now(), adas, bob).Error)
 			s.insert(addon.ObjectWorkspace, its, bobAtAdas)
+			// And somebody removed since, whose account is kept.
+			must(t, s.DB().Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (?, ?, ?, ?)",
+				int64(32), time.Now(), adas, int64(12345)).Error)
+			s.insert(addon.ObjectWorkspace, its+1, 32)
 		})
 		t.Run("on", func(t *testing.T) {
 			s := start(t, config, true)
@@ -654,5 +658,12 @@ func TestWithoutTheSignInAddOn(t *testing.T) {
 func TestALicenseIsAskedForAtItsOwnAddress(t *testing.T) {
 	if AddOn.LicenseEmail != "license@agentrq.com" {
 		t.Errorf("LicenseEmail = %q", AddOn.LicenseEmail)
+	}
+}
+
+// What another add-on asks to know whether its route is in the table.
+func TestAdminOnly(t *testing.T) {
+	if !AdminOnly("billing:read") || AdminOnly("organization_membership:delete") {
+		t.Error("billing is an admin's, and leaving is every member's")
 	}
 }

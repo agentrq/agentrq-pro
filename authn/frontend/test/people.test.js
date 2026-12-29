@@ -479,7 +479,7 @@ describe('removing and leaving', () => {
     expect(dialog().querySelector('[data-test="question-icon"]')).not.toBeNull()
     expect(dialog().textContent).toContain('Your access ends within seconds. What is yours in this organization is kept, closed, and yours again if you are invited and join once more. Public links you created keep working.')
     await click(dialogButton('Leave'))
-    expect(state.calls).toContain('DELETE /organization/members/9')
+    expect(state.calls).toContain('DELETE /organization/membership')
     expect(assign).toHaveBeenCalled()
     // What was left is not read again: that would only be refused.
     expect(state.calls.filter((c) => c === 'GET /organization')).toHaveLength(1)
@@ -487,7 +487,7 @@ describe('removing and leaving', () => {
 
   it('stays, and says why, when leaving is refused', async () => {
     const state = await open({ as: CY })
-    state.refuse['DELETE /organization/members/9'] = [500, { message: 'internal server error' }]
+    state.refuse['DELETE /organization/membership'] = [500, { message: 'internal server error' }]
     await click(one('member-leave'))
     await click(dialogButton('Leave'))
     expect(goToAccount).not.toHaveBeenCalled()

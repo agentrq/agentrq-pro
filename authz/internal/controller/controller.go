@@ -52,7 +52,8 @@ type (
 	// Controller decides what a signed-in person may do.
 	Controller interface {
 		// Check is whether the object, in its organization, is the person's;
-		// true when the request names none.
+		// true when the request names none. On a route of the organization's
+		// administration it is whether the person is its admin.
 		Check(ctx context.Context, r entity.Request) (bool, error)
 		// CatchUp gives every object without an organization its owner's. The
 		// first start that cannot must not go on. A later one does, as Check
@@ -95,6 +96,11 @@ var relateFor = 3 * time.Second
 func New(p Params) Controller { return &controller{Params: p} }
 
 func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) {
+	// With no organization there is nobody's to administer: the route's own
+	// add-on answers.
+	if AdminOnly(r.Scope) && r.OrganizationID != 0 {
+		return c.Repository.IsAdmin(ctx, r.UserID, r.OrganizationID)
+	}
 	if r.ObjectType == "" {
 		return true, nil
 	}

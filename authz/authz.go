@@ -41,6 +41,10 @@ var AddOn = addon.AddOn{
 
 func init() { addon.Register(AddOn) }
 
+// AdminOnly is whether, with this add-on on, only an admin of the organization
+// goes through the route scope names.
+func AdminOnly(scope string) bool { return controller.AdminOnly(scope) }
+
 // authnBuilt is whether the sign-in add-on was built in this start; tests
 // replace it.
 var authnBuilt = authn.Built

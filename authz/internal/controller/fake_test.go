@@ -107,6 +107,10 @@ func (m *memory) right(k key) bool {
 	return ok && of && m.relations[k] == org
 }
 
+func (m *memory) IsAdmin(context.Context, int64, int64) (bool, error) {
+	return false, nil
+}
+
 func (m *memory) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
 	return false, repository.ErrNotFound
 }
