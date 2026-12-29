@@ -323,11 +323,40 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 				is.CheckoutUserID = 0
 			}
 		}
-		var ordered int64
-		if made.planID != entity.PlanNone && !made.refused && is.CanSubscribe() {
-			ordered = made.seats
+		var ordered, claim int64
+		if made.planID != entity.PlanNone && !made.refused {
+			claim = made.userID
+			if is.CanSubscribe() {
+				ordered = made.seats
+			}
 		}
-		saved, err := c.saveReading(ctx, is, began(stored, is), !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), ordered, now)
+		userID := began(stored, is)
+		if userID != 0 && is.Status == entity.StatusTrial {
+			// Two got through: the first page's payment was not heard of while
+			// it could have been. Nothing is paid in a trial, so the second is
+			// cancelled, and read as never bought.
+			had, err := c.Repository.HasTrial(ctx, userID)
+			if err != nil {
+				return was, entity.Bought{}, err
+			}
+			if had {
+				// Unless it is this one, stored by another reading since this
+				// one began: it is read again.
+				latest, err := c.Repository.GetByOrganization(ctx, organizationID)
+				if err != nil {
+					return was, entity.Bought{}, err
+				}
+				if latest.Readings != row.Readings {
+					continue
+				}
+				if err := c.Service.Refuse(ctx, is.SubscriptionID); err != nil {
+					return was, entity.Bought{}, noAnswer(err)
+				}
+				zlog.Warn().Int64("organization_id", organizationID).Msg("[stripe] a second free trial of one person was cancelled; nothing was paid, and the organization can subscribe without one")
+				continue
+			}
+		}
+		saved, err := c.saveReading(ctx, is, userID, claim, !stored.EndsAt.IsZero() && is.EndsAt.IsZero(), ordered, now)
 		if err != nil {
 			return was, entity.Bought{}, err
 		}
@@ -367,11 +396,12 @@ func began(stored, is entity.Subscription) int64 {
 }
 
 // saveReading stores s, read at now, and that the trial was userID's, unless
-// that is 0. resumed is that it was cancelled and is not any more: whoever
+// that is 0. claim is who a page just made has a trial for, 0 for none: it is
+// ErrAmount, with nothing stored, when their trial was taken meanwhile. resumed is that it was cancelled and is not any more: whoever
 // cancels again is told again. It is false, and nothing is stored, if another
 // was saved since. ordered are the seats of an order made just now, 0 for none:
 // with more people than that it is ErrAmount, and nothing is stored.
-func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID int64, resumed bool, ordered int64, now time.Time) (saved bool, _ error) {
+func (c *controller) saveReading(ctx context.Context, s entity.Subscription, userID, claim int64, resumed bool, ordered int64, now time.Time) (saved bool, _ error) {
 	if s.TrialUsed {
 		// There is no other for them: nobody has to be named any more.
 		s.CheckoutUserID = 0
@@ -380,12 +410,30 @@ func (c *controller) saveReading(ctx context.Context, s entity.Subscription, use
 	// They go on with a subscription that was made in Stripe by hand. Once that
 	// is over the end before it counts again, and nothing told of it may.
 	goesOn := s.Status == entity.StatusEnded && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
-	if userID == 0 && !resumed && !goesOn && ordered == 0 {
+	if userID == 0 && claim == 0 && !resumed && !goesOn && ordered == 0 {
 		return c.Repository.SaveReading(ctx, row)
 	}
 	err := c.Repository.Transaction(ctx, func(r repository.Repository) (err error) {
+		// First, so that of two who take the person's trial one waits, and
+		// finds it taken.
+		if person := cmp.Or(claim, userID); person != 0 {
+			if err := r.HoldPerson(ctx, person); err != nil {
+				return err
+			}
+		}
+		if userID != 0 && s.Status == entity.StatusTrial {
+			// Stored since it was asked: it is read again, and refused.
+			if had, err := r.HasTrial(ctx, userID); err != nil || had {
+				return err
+			}
+		}
 		if saved, err = r.SaveReading(ctx, row); err != nil || !saved {
 			return err
+		}
+		if claim != 0 {
+			if taken, err := trialTaken(ctx, r, claim, s.OrganizationID, now); err != nil || taken {
+				return cmp.Or(err, error(entity.ErrAmount))
+			}
 		}
 		if ordered > 0 {
 			// Whoever joined is in by now, and nobody else before this is over.

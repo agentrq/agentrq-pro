@@ -45,6 +45,8 @@ type (
 		// Began is when it did.
 		Trial        bool
 		Ended, Began int64
+		// Why is what was said of its cancellation; "" for nothing.
+		Why string
 		// Live is one of the live mode, and Foreign one with prices that
 		// were not made here.
 		Live, Foreign bool
@@ -578,7 +580,7 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 		return s.endpoint(r, id)
 	}
 	if id, is := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); is && r.Method == http.MethodDelete {
-		return s.cancel(id)
+		return s.cancel(id, r.Form.Get("cancellation_details[comment]"))
 	}
 	if id, is := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/checkout/sessions/"), "/expire"); is {
 		return s.expire(id)
@@ -760,12 +762,12 @@ func (s *Stripe) void(id string) (int, []byte) {
 	return http.StatusOK, fmt.Appendf(nil, `{"object":"invoice","id":"in_of_%s"}`, id)
 }
 
-func (s *Stripe) cancel(id string) (int, []byte) {
+func (s *Stripe) cancel(id, why string) (int, []byte) {
 	for _, subs := range s.held {
 		for i := range subs {
 			if subs[i].ID == id && subs[i].Status != "canceled" {
 				if !s.stubborn {
-					subs[i].Status, subs[i].Ended = "canceled", time.Now().Unix()
+					subs[i].Status, subs[i].Ended, subs[i].Why = "canceled", time.Now().Unix(), why
 					s.canceled = append(s.canceled, id)
 				}
 				return http.StatusOK, fmt.Appendf(nil, `{"object":"subscription","id":%q}`, id)
@@ -1036,6 +1038,9 @@ func (s Subscription) json() map[string]any {
 	}
 	if s.Began != 0 {
 		out["start_date"] = s.Began
+	}
+	if s.Why != "" {
+		out["cancellation_details"] = map[string]any{"comment": s.Why}
 	}
 	return out
 }

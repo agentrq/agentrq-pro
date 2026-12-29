@@ -114,8 +114,8 @@ func relate(t testing.TB, db *gorm.DB, of model.ObjectType, id, org int64) {
 func TestAnUnknownType(t *testing.T) {
 	r := repo(nil)
 	for name, step := range map[string]func() error{
-		"GetMembership": func() error { _, err := r.GetMembership(ctx, ada, 9, 1); return err },
-		"CountOwned":    func() error { _, err := r.CountOwned(ctx, ada, 9, 1); return err },
+		"GetMembership": func() error { _, err := r.GetMembership(ctx, ada, ada, 9, 1); return err },
+		"CountOwned":    func() error { _, err := r.CountOwned(ctx, ada, ada, 9, 1); return err },
 		"GetOwner":      func() error { _, err := r.GetOwner(ctx, 9, 1); return err },
 		"CountNobodys":  func() error { _, err := r.CountNobodys(ctx, 9, 1); return err },
 		"CountObjects":  func() error { _, err := r.CountObjects(ctx, 9); return err },
@@ -198,15 +198,15 @@ func TestReads(t *testing.T) {
 		relate(t, db, ws, 101, bobs) // Ada is not in it
 
 		for user, want := range map[int64]bool{ada: true, bob: false} {
-			if got, err := r.GetMembership(ctx, user, ws, 100); got != want || err != nil {
+			if got, err := r.GetMembership(ctx, user, user, ws, 100); got != want || err != nil {
 				t.Errorf("membership of %d: %v, %v", user, got, err)
 			}
-			n, err := r.CountOwned(ctx, user, ws, 100)
+			n, err := r.CountOwned(ctx, user, user, ws, 100)
 			if (n == 1) != want || err != nil {
 				t.Errorf("owned by %d: %d, %v", user, n, err)
 			}
 		}
-		if _, err := r.GetMembership(ctx, ada, ws, 101); !errors.Is(err, ErrNotFound) {
+		if _, err := r.GetMembership(ctx, ada, ada, ws, 101); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a relation that does not count: %v", err)
 		}
 		if owner, err := r.GetOwner(ctx, ws, 102); owner != bob || err != nil {
@@ -224,7 +224,7 @@ func TestReads(t *testing.T) {
 		must(t, db.Table("sessions").Create(map[string]any{"id": 1, "user_id": ada, "machine_id": 1, "workspace_id": 998,
 			"kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
 		for user, want := range map[int64]int64{ada: 1, bob: 0} {
-			if n, err := r.CountSessions(ctx, user, 998); n != want || err != nil {
+			if n, err := r.CountSessions(ctx, user, user, 998); n != want || err != nil {
 				t.Errorf("sessions of %d: %d, %v", user, n, err)
 			}
 		}
@@ -242,7 +242,7 @@ func TestReads(t *testing.T) {
 		}
 
 		must(t, db.Exec("DROP TABLE addon_authz_relations").Error, db.Exec("DROP TABLE workspaces").Error)
-		if _, err := r.GetMembership(ctx, ada, ws, 100); err == nil || errors.Is(err, ErrNotFound) {
+		if _, err := r.GetMembership(ctx, ada, ada, ws, 100); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("membership without the table: %v", err)
 		}
 		if _, err := r.GetOwner(ctx, ws, 100); err == nil || errors.Is(err, ErrNotFound) {
@@ -378,21 +378,30 @@ func TestAnAccountInAnOrganization(t *testing.T) {
 		if n, err := r.CountObjects(ctx, model.ObjectWorkspace); err != nil || n != (model.Counts{Objects: 4, Related: 1}) {
 			t.Error("counted", n, err)
 		}
-		if member, err := r.GetMembership(ctx, ada, model.ObjectWorkspace, its); err != nil || !member {
+		if member, err := r.GetMembership(ctx, ada, atBobs, model.ObjectWorkspace, its); err != nil || !member {
 			t.Error("Ada, whose account it is:", member, err)
 		}
-		if n, err := r.CountOwned(ctx, ada, model.ObjectWorkspace, its); err != nil || n != 1 {
+		if n, err := r.CountOwned(ctx, ada, atBobs, model.ObjectWorkspace, its); err != nil || n != 1 {
 			t.Error("Ada owns", n, err)
+		}
+		// Not on another account of hers, nor anybody else on that one.
+		for _, on := range [][2]int64{{ada, ada}, {bob, atBobs}} {
+			if member, err := r.GetMembership(ctx, on[0], on[1], model.ObjectWorkspace, its); err != nil || member {
+				t.Error("on another:", on, member, err)
+			}
+			if n, err := r.CountOwned(ctx, on[0], on[1], model.ObjectWorkspace, its); err != nil || n != 0 {
+				t.Error("owned on another:", on, n, err)
+			}
 		}
 		if n, err := r.DeleteStrayRelations(ctx, model.ObjectWorkspace); err != nil || n != 0 {
 			t.Error("deleted", n, err)
 		}
 
 		must(t, db.Exec("DELETE FROM addon_authn_members WHERE id = ?", atBobs).Error)
-		if _, err := r.GetMembership(ctx, ada, model.ObjectWorkspace, its); !errors.Is(err, ErrNotFound) {
+		if _, err := r.GetMembership(ctx, ada, atBobs, model.ObjectWorkspace, its); !errors.Is(err, ErrNotFound) {
 			t.Error("out of it:", err)
 		}
-		if n, err := r.CountOwned(ctx, ada, model.ObjectWorkspace, its); err != nil || n != 0 {
+		if n, err := r.CountOwned(ctx, ada, atBobs, model.ObjectWorkspace, its); err != nil || n != 0 {
 			t.Error("out of it, Ada owns", n, err)
 		}
 		if n, err := r.DeleteStrayRelations(ctx, model.ObjectWorkspace); err != nil || n != 1 {

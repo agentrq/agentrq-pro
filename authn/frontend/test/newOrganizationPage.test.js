@@ -21,7 +21,6 @@ const settled = async () => {
 
 const PAT = { id: '8', accountId: '7', name: 'Pat Roe', email: 'pat@example.com', addons: ['paid', 'quiet'] }
 const fay = { accountId: '7', name: 'Fay', role: 'member' }
-const own = { accountId: '8', name: 'Personal', role: 'admin' }
 
 describe('creating an organization', () => {
   let app, page, assign, reload, bundle, state
@@ -29,7 +28,7 @@ describe('creating an organization', () => {
   beforeEach(() => {
     bundle = bundledAddOns()
     setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }, { name: 'quiet' }])
-    state = { user: PAT, accounts: [fay], refused: null, made: 0, broken: {} }
+    state = { user: PAT, accounts: [fay], canCreate: true, refused: null, made: 0, asked: [], broken: {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
       const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
       // Signed out, there is nothing to renew either.
@@ -37,11 +36,13 @@ describe('creating an organization', () => {
       const broken = Object.entries(state.broken).find(([path]) => url.endsWith(path))
       if (broken) return res(broken[1], {})
       if (url.endsWith('/auth/user')) return state.user ? res(200, state.user) : res(401, {})
-      if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts })
+      if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts, canCreate: state.canCreate })
       if (url.endsWith('/organization') && init?.method === 'POST') {
         if (state.refused) return res(409, { error: { message: state.refused } })
         state.made++
-        return res(200, { organization: {} })
+        const headers = new Headers(init.headers)
+        state.asked.push([headers.get('Content-Type'), headers.get('X-Requested-With'), init.body])
+        return res(200, { organization: {}, accountId: '90' })
       }
       return res(404, {})
     }))
@@ -59,6 +60,16 @@ describe('creating an organization', () => {
     vi.unstubAllGlobals()
   })
 
+  const type = async (text) => {
+    const input = page.querySelector('[data-test="new-organization-name"]')
+    input.value = text
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+  }
+  const opened = async (name = 'Acme') => {
+    await open()
+    await type(name)
+  }
   const open = async () => {
     page = document.createElement('div')
     document.body.append(page)
@@ -76,7 +87,7 @@ describe('creating an organization', () => {
   it('says what happens, with what the add-ons that are on add, and makes nothing by opening', async () => {
     await open()
     expect(said(page.querySelector('h1'))).toBe('Create an organization')
-    expect(said()).toContain('You get an organization of your own, named Personal, and move to it. It starts empty, and you stay a member of the organizations you are in.')
+    expect(said()).toContain('You are its admin and move to it. It starts empty, and you keep the organizations you are in.')
     expect(page.querySelector('[data-test="new-organization-note"]').textContent).toBe('It costs a plan.')
     expect(state.made).toBe(0)
     expect(assign).not.toHaveBeenCalled()
@@ -89,17 +100,18 @@ describe('creating an organization', () => {
   })
 
   it('creates it once, however often the button is pressed, and goes to it', async () => {
-    await open()
+    await opened()
     button('Create organization').click()
     button('Create organization').click()
     await settled()
     expect(state.made).toBe(1)
+    expect(state.asked).toEqual([['application/json', 'fetch', '{"name":"Acme"}']])
     expect(goToAccount).toHaveBeenCalledTimes(1)
-    expect(goToAccount).toHaveBeenCalledWith('')
+    expect(goToAccount).toHaveBeenCalledWith('90')
   })
 
   it('says why the server refused, and can be tried again', async () => {
-    await open()
+    await opened()
     state.refused = 'your organization is still being deleted: try again in a minute'
     await press('Create organization')
     expect(said(page.querySelector('[role="alert"]'))).toBe('Your organization is still being deleted: try again in a minute.')
@@ -110,7 +122,7 @@ describe('creating an organization', () => {
   })
 
   it('creates nothing for somebody else who signed in meanwhile', async () => {
-    await open()
+    await opened()
     state.user = { ...PAT, id: '9' }
     await press('Create organization')
     expect(state.made).toBe(0)
@@ -124,8 +136,21 @@ describe('creating an organization', () => {
     expect(state.made).toBe(0)
   })
 
-  it('sends who has one already to the app, and who is signed out to the sign-in', async () => {
-    state.accounts = [own, fay]
+  it('asks for a name, and makes nothing without one', async () => {
+    await open()
+    expect(button('Create organization').disabled).toBe(true)
+    await type('   ')
+    expect(button('Create organization').disabled).toBe(true)
+    page.querySelector('form').dispatchEvent(new Event('submit'))
+    await settled()
+    expect(state.made).toBe(0)
+    await type('  Acme  ')
+    await press('Create organization')
+    expect(state.asked[0][2]).toBe('{"name":"Acme"}')
+  })
+
+  it('sends who may not make one to the app, and who is signed out to the sign-in', async () => {
+    state.canCreate = false
     await open()
     expect(assign).toHaveBeenCalledWith('/')
     app.unmount()
@@ -154,7 +179,7 @@ describe('creating an organization', () => {
   })
 
   it('says the server did not answer when it cannot ask who is signed in', async () => {
-    await open()
+    await opened()
     state.broken = { '/auth/user': 500 }
     await press('Create organization')
     expect(said(page.querySelector('[role="alert"]'))).toBe('The server did not answer. Try again.')
@@ -177,7 +202,7 @@ describe('creating an organization', () => {
   })
 
   it('goes to their own account when removed from the organization they were on, at the press too', async () => {
-    await open()
+    await opened()
     state.broken = { '/auth/user': 403 }
     await press('Create organization')
     expect(goToAccount).toHaveBeenCalledWith('')

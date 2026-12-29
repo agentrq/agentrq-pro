@@ -8,7 +8,9 @@ package peopleproof
 
 import (
 	"cmp"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -161,7 +163,23 @@ func shape(a answer, sent []string) string {
 }
 
 // whole is an answer as it came, to be searched: shape takes ids out.
+// plain is a with its body unpacked, where it is a gzipped file, as the export
+// is.
+func plain(a answer) answer {
+	if zr, err := gzip.NewReader(strings.NewReader(a.body)); err == nil {
+		if body, err := io.ReadAll(zr); err == nil {
+			a.body = string(body)
+		}
+	}
+	return a
+}
+
+// ofTheirOrganization is where an answer names the organization asked in, which
+// whoever is in it knows.
+var ofTheirOrganization = regexp.MustCompile(`"organizationName":"[^"]*",`)
+
 func whole(a answer) string {
+	a = plain(a)
 	var out strings.Builder
 	for name, values := range a.header {
 		out.WriteString(name + ": " + strings.Join(values, ", ") + "\n")
@@ -412,10 +430,16 @@ func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
 	s.walkOutside(founder, outsider, founderTag, outsiderTag, false, func() {})
 }
 
+// thePersons are the routes of the organizations that answer about the person
+// on whichever account they work: the list of theirs, and their own one.
+var thePersons = map[string]bool{"GET /api/v1/organizations": true, "POST /api/v1/organization": true}
+
 // walkOutside has outsider, whose things are tagged tag, ask for each thing of
 // founder's, whose are tagged founders. colleagues is that the two are of one
 // organization, about which its own routes then are. meanwhile is what happens
-// between the founder having their things and the asking.
+// between the founder having their things and the asking. Where the two are one
+// person in two organizations of theirs, what is about the person is both's:
+// it is not asked, and their id is no secret.
 func (s *site) walkOutside(founder, outsider *person, founders, tag string, colleagues bool, meanwhile func()) {
 	t := s.t
 	t.Helper()
@@ -434,17 +458,25 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 	if t.Failed() {
 		t.Log("not every thing could be made: the walk goes on over those that were")
 	}
+	onePerson := s.founded[founder.id] || s.founded[outsider.id]
+	// The id of one's own account is the person's, which stands in whatever
+	// they do, on either account: it marks nothing as theirs.
+	marked := theirs
+	if onePerson && !s.founded[founder.id] {
+		marked = maps.Clone(theirs)
+		delete(marked, "account")
+	}
 	none := missing(theirs)
-	hidden := secrets(theirs, founders)
+	hidden := secrets(marked, founders)
 	var organization []int64
 	must(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
-	before := s.settled(theirs, founders)
+	before := s.settled(marked, founders)
 	// What is counted from here on was not done before it.
 	start := time.Now().Unix()
 	time.Sleep(1100 * time.Millisecond)
 
 	for key, was := range s.lists(outsider, colleagues) {
-		if now := alone[key]; now != was {
+		if now := alone[key]; now != was && !(onePerson && thePersons[key]) {
 			one, other := parted(now, was)
 			t.Errorf("%s: two answers that are to be alike:\n  one:   %s\n  other: %s", key, one, other)
 		}
@@ -454,7 +486,7 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 	asked := 0
 	for _, key := range listed {
 		r, ok := routes[key]
-		if !ok || r.of == ofOperator || key == ownRoute || colleagues && r.of == ofOrganization {
+		if !ok || r.of == ofOperator || key == ownRoute || colleagues && r.of == ofOrganization || onePerson && (r.of == ofPerson || thePersons[key]) {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -464,7 +496,11 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 				must(t, err)
 				got := s.send(outsider, rq)
 				asked++
-				if h := held(whole(got), nil, hidden); h != nil {
+				text := whole(got)
+				if colleagues {
+					text = ofTheirOrganization.ReplaceAllString(text, "")
+				}
+				if h := held(text, nil, hidden); h != nil {
 					t.Errorf("%s: the answer holds %v: %s", key, h, clip(got.body))
 				}
 				if got.status >= http.StatusInternalServerError {
@@ -523,7 +559,7 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 			}
 		}
 	}
-	after := s.settled(theirs, founders)
+	after := s.settled(marked, founders)
 	for row, n := range after {
 		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0], start) {
 			t.Errorf("a row is now there, of %s", table(row))

@@ -152,7 +152,7 @@ An admin of the organization picks a plan, by the month or by the year, and pays
 
 **To link to it from a website, use `/billing?period=year` or `/billing?period=month`** on the server's address. Who is not signed in signs in or makes an account first, and comes back to that page.
 
-- **The trial** is as long as the plan says, once for each organization, and once for each person who starts one. Stripe asks for a card at its start and charges it at its end.
+- **The trial** is as long as the plan says, once for each organization, and once for each person who starts one, however many organizations they have. While a page for it is open for one of them, the others are offered none, and a page left to expire gives it free again. Should two get through, the second is cancelled at once, with nothing charged, and that organization subscribes without a trial. Stripe asks for a card at its start and charges it at its end.
 - **An organization has one subscription.** Opening Stripe's page again ends the page that was opened before.
 - **Every person in the organization is paid for.**
 - **More counts at once**: a bigger plan, more agents, or by the year instead of by the month. Stripe charges the rest of the paid period, and the price is shown before. If it is another one by the time somebody confirms, nothing is charged and it is shown again. If the payment does not go through, nothing changes, until it is paid on Stripe's page within a day or taken back.

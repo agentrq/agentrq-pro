@@ -62,8 +62,11 @@ type Billing struct {
 	Invited        int64  `json:"invited"`
 	SeatsMost      int64  `json:"seatsMost"`
 	TrialUsed      bool   `json:"trialUsed"`
-	CanSubscribe   bool   `json:"canSubscribe"`
-	HasCustomer    bool   `json:"hasCustomer"`
+	// TrialElsewhere is why, when it is the person's and not the
+	// organization's.
+	TrialElsewhere bool `json:"trialElsewhere,omitempty"`
+	CanSubscribe   bool `json:"canSubscribe"`
+	HasCustomer    bool `json:"hasCustomer"`
 	// Billed is whether a subscription ever ran, whatever they are on now: there
 	// are invoices of it.
 	Billed       bool       `json:"billed"`

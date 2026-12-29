@@ -613,9 +613,9 @@ func TestAGuestsOrganization(t *testing.T) {
 	}
 	w.failing(t, func() error { _, err := o.IDOf(ctx, eve); return err }, "GetGuest")
 	w.failing(t, func() error { _, err := o.HasNone(ctx, eve); return err }, "HasNone")
-	w.failing(t, func() error { _, err := o.Create(ctx, eve); return err }, "CreateOrganization")
+	w.failing(t, func() error { _, _, err := o.Create(ctx, eve, ""); return err }, "CreateOrganization")
 	for range 2 {
-		org, err := o.Create(ctx, eve)
+		_, org, err := o.Create(ctx, eve, "")
 		if err != nil || org.ID == 0 || len(org.Members) != 1 || org.Members[0].Account.ID != eve || len(w.guests) != 0 {
 			t.Errorf("%+v, %v, guests %v", org, err, w.guests)
 		}

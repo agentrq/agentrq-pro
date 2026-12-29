@@ -90,6 +90,8 @@
         </div>
       </section>
 
+      <p v-if="billing.canSubscribe && trialElsewhereSays(billing)" data-test="billing-trial-elsewhere" class="text-sm/6 text-quiet text-pretty">{{ trialElsewhereSays(billing) }}</p>
+
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
         :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
@@ -109,7 +111,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { noteAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
 import { fetchBilling, fetchNextPayment, openCheckout, openPortal, refreshBilling, refused, takeBack } from '../api'
-import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, unknownSays, waitingOf, waitingSays } from '../billing'
+import { by, changeable, changeTo, deletion, each, headline, heldSays, leastSeats, lines, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, paysNext, plusTax, portalSays, seatsNow, subscribed, trial, trialElsewhereSays, unknownSays, waitingOf, waitingSays } from '../billing'
 import { money, plural } from '../money'
 import { fetchMyInvitations } from '../../../authn/frontend/api'
 import WaitingInvitations from '../../../authn/frontend/components/WaitingInvitations.vue'

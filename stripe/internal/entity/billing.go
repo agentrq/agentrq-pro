@@ -213,6 +213,10 @@ type Consent struct {
 // Billing is what an organization has and can buy.
 type Billing struct {
 	OrganizationID int64
+	// TrialElsewhere is that there is no trial for this one because of who
+	// asks: theirs went to another organization, or a page for one is open
+	// there.
+	TrialElsewhere bool
 	// Its Seats are all the people of one that is on Free.
 	Subscription
 	// Plan is the plan they have, or had, and Period how often it is paid;

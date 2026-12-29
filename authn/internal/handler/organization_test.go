@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -26,6 +27,8 @@ import (
 type fakeOrganizations struct {
 	controller.Organizations
 	err error
+	// unknown is why nobody can be told whether they can make one.
+	unknown error
 }
 
 // fakeDeletions answers err to a deletion, and yes to whether there may be
@@ -133,8 +136,12 @@ func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) e
 	return f.err
 }
 
-func (f fakeOrganizations) Create(_ context.Context, personID int64) (entity.Organization, error) {
-	return entity.Organization{ID: 60 + personID, Name: "Personal"}, f.err
+func (f fakeOrganizations) Create(_ context.Context, personID int64, name string) (int64, entity.Organization, error) {
+	return 90 + personID, entity.Organization{ID: 60 + personID, Name: cmp.Or(name, "Personal")}, f.err
+}
+
+func (f fakeOrganizations) CanCreate(context.Context, int64) (bool, error) {
+	return true, cmp.Or(f.err, f.unknown)
 }
 
 func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
@@ -150,7 +157,7 @@ func TestOrganizations(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
+		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}],"canCreate":true}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","founder":true,"joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
@@ -160,6 +167,20 @@ func TestOrganizations(t *testing.T) {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
 		}
+	}
+}
+
+func TestOrganizationsWithoutWhetherOneCanBeMade(t *testing.T) {
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{unknown: io.ErrUnexpectedEOF},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
+	if err != nil || res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("answered %v, %v", res, err)
 	}
 }
 
@@ -181,6 +202,42 @@ func TestCreateAfterADeletion(t *testing.T) {
 	}
 	if res.StatusCode != http.StatusInternalServerError || !slices.Equal(asked, []string{"forget 8"}) {
 		t.Errorf("%d, asked %v", res.StatusCode, asked)
+	}
+}
+
+// The name asked for reaches the controller, and the answer says which account
+// the new one is.
+func TestCreateANamedOrganization(t *testing.T) {
+	for body, want := range map[string]struct {
+		status int
+		answer string
+	}{
+		`{"name":"Acme"}`: {http.StatusOK, `{"organization":{"id":"00000000016","name":"Acme"`},
+		`{`:               {http.StatusUnprocessableEntity, "invalid payload"},
+	} {
+		app := fiber.New()
+		var asked []string
+		OrganizationRoutes(OrganizationParams{
+			Organizations: fakeOrganizations{},
+			Deletions:     fakeDeletions{asked: &asked},
+			PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+			AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+			Origins:       []string{"https://app.example.com"},
+			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+		})(app)
+		req := httptest.NewRequest(http.MethodPost, "/organization", strings.NewReader(body))
+		req.Header.Set("X-Requested-With", "fetch")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want.status || !strings.Contains(string(got), want.answer) {
+			t.Errorf("%s: %d %s", body, res.StatusCode, got)
+		}
+		if want.status == http.StatusOK && !strings.Contains(string(got), `"accountId":"`+monoflake.ID(98).String()+`"`) {
+			t.Errorf("no account: %s", got)
+		}
 	}
 }
 

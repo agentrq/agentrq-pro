@@ -393,9 +393,13 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	if err != nil {
 		return err
 	}
+	_, founder, err := c.Repository.OrganizationOf(ctx, account)
+	if err != nil {
+		return err
+	}
 	first := l.UserID
 	if !l.DeletesAt.IsZero() {
-		first = account
+		first = founder
 	}
 	if i := slices.Index(admins, first); i > 0 {
 		admins[0], admins[i] = admins[i], admins[0]
@@ -420,7 +424,7 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 			}
 			failed = errors.Join(failed, err)
 		}
-		if failed != nil && id == account && !l.DeletesAt.IsZero() {
+		if failed != nil && id == founder && !l.DeletesAt.IsZero() {
 			break
 		}
 		if id == l.UserID && !errors.Is(err, entity.ErrNoAddress) {

@@ -168,7 +168,19 @@ func (s *service) Drop(ctx context.Context, invoiceID string) error {
 }
 
 func (s *service) Cancel(ctx context.Context, subscriptionID string) error {
-	_, err := s.client.V1Subscriptions.Cancel(ctx, subscriptionID, &stripe.SubscriptionCancelParams{InvoiceNow: stripe.Bool(false), Prorate: stripe.Bool(false)})
+	return s.cancel(ctx, subscriptionID, nil)
+}
+
+// refusedTrial is what Stripe keeps about a subscription that was refused. It
+// is read back, so it does not change.
+const refusedTrial = "agentrq: a second free trial"
+
+func (s *service) Refuse(ctx context.Context, subscriptionID string) error {
+	return s.cancel(ctx, subscriptionID, &stripe.SubscriptionCancelCancellationDetailsParams{Comment: stripe.String(refusedTrial)})
+}
+
+func (s *service) cancel(ctx context.Context, subscriptionID string, why *stripe.SubscriptionCancelCancellationDetailsParams) error {
+	_, err := s.client.V1Subscriptions.Cancel(ctx, subscriptionID, &stripe.SubscriptionCancelParams{InvoiceNow: stripe.Bool(false), Prorate: stripe.Bool(false), CancellationDetails: why})
 	if is(err, stripe.ErrorCodeResourceMissing) {
 		return nil // it is over
 	}

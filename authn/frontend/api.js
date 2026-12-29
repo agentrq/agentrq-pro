@@ -15,9 +15,9 @@ export async function fetchOrganization() {
   return (await apiCall('/organization', 'Failed to load your organization')).organization
 }
 
-/** Their own, for a person in none. */
-export function createOrganization() {
-  return post('/organization', 'Failed to create your organization')
+/** A new organization called `name`, or with none their own, for a person in none. `{ organization, accountId }`. */
+export function createOrganization(name) {
+  return post('/organization', 'Failed to create your organization', name && { name })
 }
 
 /** For its admins. */
@@ -57,9 +57,14 @@ export function removeMember(userId) {
   return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE' })
 }
 
-/** The accounts the person can work on: `[{ accountId, name, role }]`. */
+/** `{ accounts, canCreate }`: the accounts the person can work on, and whether they may make an organization. */
+export function fetchWorkplaces() {
+  return apiCall('/organizations', 'Failed to load your organizations')
+}
+
+/** The accounts alone: `[{ accountId, name, role }]`. */
 export async function fetchAccounts() {
-  return (await apiCall('/organizations', 'Failed to load your organizations')).accounts
+  return (await fetchWorkplaces()).accounts
 }
 
 /** The person's own organization with all it holds, for good. `name` is what they typed, which the server checks too. */
@@ -90,8 +95,9 @@ export async function fetchMyInvitations() {
 // A POST the server takes only from the app's own pages says so with
 // X-Requested-With, which CORS lets no other site send: over plain HTTP behind
 // a proxy that changes the Host, the server cannot tell otherwise and refuses it.
-async function post(path, fallback) {
-  const res = await apiFetch(`${API_BASE_URL}${path}`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+async function post(path, fallback, body) {
+  const headers = { 'X-Requested-With': 'fetch', ...(body && { 'Content-Type': 'application/json' }) }
+  const res = await apiFetch(`${API_BASE_URL}${path}`, { method: 'POST', headers, ...(body && { body: JSON.stringify(body) }) })
   if (!res.ok) throw await callError(res, fallback)
   return res.status === 204 ? null : res.json()
 }

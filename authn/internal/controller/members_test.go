@@ -135,7 +135,7 @@ func (m *memory) ListInvitations(_ context.Context, organizationID int64) ([]mod
 func (m *memory) offers(is func(model.Invitation) bool) (found []model.Offer) {
 	for _, i := range m.invited(is) {
 		if o, there := m.organizations[i.OrganizationID]; there && i.ExpiresAt.After(time.Now()) {
-			found = append(found, model.Offer{Invitation: i, AccountID: i.OrganizationID - 1000, Name: o.Name})
+			found = append(found, model.Offer{Invitation: i, AccountID: i.OrganizationID - 1000, OwnerID: i.OrganizationID - 1000, Name: o.Name})
 		}
 	}
 	return found

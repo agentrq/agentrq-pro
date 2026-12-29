@@ -5,9 +5,7 @@
 package peopleproof
 
 import (
-	"compress/gzip"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -51,7 +49,8 @@ var onThePage = map[string]struct {
 	why, apart string
 	refused    bool
 }{
-	"GET /api/v1/auth/user":            {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
+	"GET /api/v1/auth/user":            {why: "it names the account worked on", apart: `"(accountId|organizationName)":"[^"]*",`},
+	"GET /api/v1/account/export":       {why: "it is of the account worked on", apart: `"organizationName":"[^"]*",|"workspaces":\[.*\],"memories"`},
 	"POST /api/v1/auth/refresh":        {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
 	"GET /api/v1/push/subscription":    {why: "a workspace is of the account worked on", refused: true},
 	"DELETE /api/v1/push/subscription": {why: "a workspace is of the account worked on", refused: true},
@@ -107,13 +106,7 @@ func TestAMembersOwnRoutesAreTheirs(t *testing.T) {
 	s.answeredOK(founder, request{method: http.MethodPut, path: "/api/v1/account/settings", body: `{"display":{"timeFormat":"24h"}}`})
 
 	said := func(p *person, a answer) string {
-		// The export is a file, gzipped.
-		if zr, err := gzip.NewReader(strings.NewReader(a.body)); err == nil {
-			body, err := io.ReadAll(zr)
-			must(t, err)
-			a.body = string(body)
-		}
-		return untimed(jwt.ReplaceAllString(told(a, p), "‹token›"))
+		return untimed(jwt.ReplaceAllString(told(plain(a), p), "‹token›"))
 	}
 	mine := func() map[string]string {
 		out := map[string]string{}

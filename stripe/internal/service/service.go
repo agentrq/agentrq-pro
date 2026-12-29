@@ -108,6 +108,9 @@ type (
 		Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
+		// Refuse cancels one in its trial that is not to have been: it is read
+		// as never bought (Subscription.Refused).
+		Refuse(ctx context.Context, subscriptionID string) error
 		// Portal is the address of Stripe's page to manage the customer's
 		// subscription: how it is paid, its invoices and cancelling.
 		Portal(ctx context.Context, customerID, returnURL string) (string, error)
@@ -249,6 +252,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
 		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
+		Refused: sub.CancellationDetails != nil && sub.CancellationDetails.Comment == refusedTrial,
 	}
 	if theirs := sub.PresentmentDetails; theirs != nil && theirs.PresentmentCurrency != sub.Currency {
 		out.Currency = strings.ToUpper(string(theirs.PresentmentCurrency))

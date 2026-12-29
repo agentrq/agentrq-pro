@@ -167,9 +167,9 @@ func (r *repository) ListInvitations(ctx context.Context, organizationID int64) 
 func (r *repository) offers(ctx context.Context) *gorm.DB {
 	return r.conn(ctx).Table("addon_authn_invitations AS i").
 		Joins("JOIN addon_authn_organizations AS o ON o.id = i.organization_id").
-		Joins("JOIN addon_authn_members AS own ON own.organization_id = i.organization_id AND own.id = own.user_id").
+		Joins("JOIN addon_authn_members AS own ON own.organization_id = i.organization_id AND "+founders("own")).
 		Where("i.expires_at > ?", time.Now().UTC()).Order("i.created_at, i.id").
-		Select("i.id, i.created_at, i.expires_at, i.invited_by, i.organization_id, i.email, i.role, i.asked_at, own.user_id AS account_id, o.name")
+		Select("i.id, i.created_at, i.expires_at, i.invited_by, i.organization_id, i.email, i.role, i.asked_at, own.id AS account_id, own.user_id AS owner_id, o.name")
 }
 
 func (r *repository) ListOffersTo(ctx context.Context, email string) (found []model.Offer, err error) {

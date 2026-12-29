@@ -6,6 +6,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,7 +109,10 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	if stored == 0 {
 		return false, fmt.Errorf("%w: %q", repository.ErrObjectType, r.ObjectType)
 	}
-	member, err := c.Repository.GetMembership(ctx, r.UserID, stored, r.ObjectID)
+	// A person has an account in each organization they are in: only what is
+	// of the one worked on is to be had there.
+	account := cmp.Or(r.AccountID, r.UserID)
+	member, err := c.Repository.GetMembership(ctx, r.UserID, account, stored, r.ObjectID)
 	if !errors.Is(err, repository.ErrNotFound) {
 		return member, err
 	}
@@ -126,12 +130,12 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 			}
 			// A session outlives its workspace, and is asked about by it: its
 			// owner goes on to see and stop it.
-			n, err = c.Repository.CountSessions(ctx, r.UserID, r.ObjectID)
+			n, err = c.Repository.CountSessions(ctx, r.UserID, account, r.ObjectID)
 			return n > 0, err
 		}
 	}
 	// Not by the relation, which may not have been written.
-	owned, err := c.Repository.CountOwned(ctx, r.UserID, stored, r.ObjectID)
+	owned, err := c.Repository.CountOwned(ctx, r.UserID, account, stored, r.ObjectID)
 	return owned > 0, err
 }
 

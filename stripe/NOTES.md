@@ -153,9 +153,17 @@
   another. It is of who made the page that was paid, so that name stands in the
   row until then, and `ForgetPerson` takes both with the account. It adds to
   `readings`, and `forget` deletes the row before it stores the trial, or what
-  is under way would bring the person back. Two pages for two organizations,
-  open at once, still give two. One of the sandbox counts for good, for the
-  person as for the organization.
+  is under way would bring the person back. One of the sandbox counts for good,
+  for the person as for the organization.
+- **One trial for a person at a time**: an open page with a trial
+  (`checkout_user_id`, `payable_until`) takes it from their other
+  organizations, or two pages give two. Writing a page down holds the person
+  first (`HoldPerson`), then looks again, so of two at once one gets no page.
+  A first page paid and not heard of for as long as it was open can still let a
+  second through: the one heard of second is cancelled in its trial, where
+  nothing is paid (`Refuse`), and Stripe's cancellation comment has it read as
+  never bought. Without that comment it reads as their own ended trial, with
+  its data deleted in time.
   Where two admins of one organization open a page in the same second, the
   trial can be counted for the wrong one of them: which page Stripe kept is
   only known there, and our own clock does not tell.

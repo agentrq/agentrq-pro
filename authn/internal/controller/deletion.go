@@ -117,14 +117,21 @@ func Emptied(ctx context.Context, r repository.Repository, account int64, at tim
 	return r.SaveEmptied(ctx, account, at, at.Add(-settle))
 }
 
-func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) error {
-	if by.PersonID != by.AccountID {
-		return ErrNotFounder
+// founding is by's membership of the organization, when it is the founder's
+// and the account they work on; ErrNotFounder when not.
+func founding(ctx context.Context, r repository.Repository, organizationID int64, by entity.Acting) (model.Member, error) {
+	member, err := r.GetMember(ctx, organizationID, by.PersonID)
+	if errors.Is(err, repository.ErrNotFound) || err == nil && (member.ID != by.AccountID || !founder(member)) {
+		return model.Member{}, ErrNotFounder
 	}
+	return member, err
+}
+
+func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) error {
 	if by.PersonID == addon.RootAccountID {
 		return ErrRoot
 	}
-	id, err := d.Organizations.IDOf(ctx, by.PersonID)
+	id, err := d.Organizations.IDOf(ctx, by.AccountID)
 	if err != nil {
 		return err
 	}
@@ -142,6 +149,10 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 		if errors.Is(err, repository.ErrNotFound) {
 			return ErrNoAccount // deleted already
 		}
+		if err != nil {
+			return err
+		}
+		member, err := founding(ctx, tx, id, by)
 		if err != nil {
 			return err
 		}
@@ -165,6 +176,10 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 		}
 		if people > 1 {
 			return ErrNotAlone
+		}
+		// A Personal account is the person's, who may work in it again.
+		if member.Founded {
+			return markDeleted(ctx, tx, id, member.ID)
 		}
 		if _, err := tx.SaveDeleted(ctx, id, time.Now().UTC()); err != nil {
 			return err
@@ -231,11 +246,16 @@ func (d *deletions) Forget(ctx context.Context, personID int64) error {
 }
 
 func (d *deletions) Deletable(ctx context.Context, by entity.Acting) (bool, error) {
-	if by.PersonID != by.AccountID || by.PersonID == addon.RootAccountID {
+	if by.PersonID == addon.RootAccountID {
 		return false, nil
 	}
-	id, err := d.Organizations.IDOf(ctx, by.PersonID)
+	id, err := d.Organizations.IDOf(ctx, by.AccountID)
 	if err != nil {
+		return false, err
+	}
+	if _, err := founding(ctx, d.Repository, id, by); errors.Is(err, ErrNotFounder) {
+		return false, nil
+	} else if err != nil {
 		return false, err
 	}
 	members, err := d.Repository.ListMembers(ctx, id)

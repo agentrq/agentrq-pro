@@ -156,18 +156,30 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only, but for [deleting it](#deleting-an-organization). The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
+Everyone has an organization of their own, named **Personal**, and is its admin. Where people can be invited, [they can make more](#more-than-one-organization). The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only, but for [deleting it](#deleting-an-organization). The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
-- **Deleting an account** deletes its Personal organization, with the add-on on or off. While others are in it, that is refused: remove them first. What the person has in other organizations is closed, as when they are removed.
+- **Deleting an account** deletes the organizations the person founded, with the add-on on or off. While others are in one of them, that is refused: remove them first. With the add-on off, what their accounts in their other organizations hold is deleted once it is on again. What the person has in other people's organizations is closed, as when they are removed.
 
 **Each person in an organization has an account there of their own.** Joining makes it, empty: what is in it is that person's, and nobody else sees or uses it, an admin neither. To share work, use [teams](../teams/README.md). The profile menu switches between a person's accounts.
 
 **Who is removed or leaves finds it closed.** Their next request is refused, what they have open closes within a minute, and nothing runs in it. Nothing in it is deleted: invited again and joined, they have it all back. Public links they created keep working. A person's own account is never closed by this. With [Teams](../teams/README.md), the closed account leaves every team that others are in and its open invitations are withdrawn, so nobody reads anything of it there; joining again does not put it back in those teams.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`) and how many of them are invited (`invited`), how many seats there are (`seats`, 0 for no limit), for how many an order is open that is not paid yet (`ordered`), with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
-- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
+- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}], canCreate}`, their Personal one first. Another person's organization goes by that person's name while it is still called Personal.
+- `POST /api/v1/organization` with `{name}` makes an organization, and answers it with the person's `accountId` in it. With no name it makes their own where they have none, and answers that.
+
+### More than one organization
+
+With `authn.invitePeople` on, the profile menu has **Create organization** for everybody, below their organizations. It asks for a name, by the rules for a name below, and the person is the new one's admin and moves to it.
+
+- **It starts empty**, with an account of its own for the founder, as every member has: nothing of one organization is seen from another. Inviting, roles, seats, limits, the plan and the bill are its own. The free trial stays once for each person.
+- **The Personal one stays what it is.** Only its account holds what the person made before.
+- **A person has at most 10** of their own, the Personal one among them. Deleted ones do not count.
+- **Somebody with none**, having deleted theirs or only ever joined others', makes theirs the same way, whether people can be invited or not.
+- **Root has one**, as root works on its own account alone.
+- **The export** on the Profile tab is of the organization the person is working on.
 
 ### Several people in one organization
 
@@ -188,7 +200,7 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Admins** invite, change roles, take invitations back and remove people. A member reads the list and can leave. Whoever founded the organization always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
-The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists a person’s accounts, and the invitations they have not answered. Whoever has no organization of their own, having deleted it or only ever joined others', also finds **Create organization** there: it says what happens at `/new-organization`, and the new one is then where they work. A person has at most one of their own. The invitation's page is at `/organization-invitation`, and opens signed out.
+The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists a person’s accounts, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
 
 Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
 
@@ -219,7 +231,7 @@ While the database cannot be read, requests are refused with a 503 and nobody is
 
 ### Deleting an organization
 
-Whoever founded an organization can delete it, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
+Whoever founded an organization can delete it, on the **Organization** tab while working on it, once they belong to another one and nobody else is in it. Open invitations are taken back. They type its name to confirm.
 
 - **Nobody works in it from that moment**, and its agents stop. The server then deletes everything their account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
 - **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.

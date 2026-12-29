@@ -53,8 +53,8 @@ type (
 		// HasMember is whether accountID is the account of a membership of
 		// userID's.
 		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
-		// ListJoined are a person's memberships, their own organization first
-		// and then the first they joined.
+		// ListJoined are a person's memberships, their Personal organization
+		// first and then the first they joined or made.
 		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
 		// CountMembers is how many memberships have the id.
 		CountMembers(ctx context.Context, id int64) (int64, error)
@@ -92,6 +92,9 @@ type (
 		// TellNew runs what another add-on does about the new organization id,
 		// in the transaction r is on.
 		TellNew(ctx context.Context, id int64) error
+		// TellClosed has those that others see into an account by hear that it
+		// is nobody's to work in any more.
+		TellClosed(ctx context.Context, accountID int64) error
 		// GetFrozen is the account userID left behind in the organization;
 		// ErrNotFound when they have none.
 		GetFrozen(ctx context.Context, organizationID, userID int64) (int64, error)
@@ -109,11 +112,18 @@ type (
 		SaveMemberID(ctx context.Context, oldID, newID int64) error
 		SaveMemberUser(ctx context.Context, oldID, newID int64) error
 
-		// DeleteMembersOf deletes every membership of an organization.
+		// DeleteMembersOf deletes every membership of an organization, and
+		// DeleteOthers all but the account accountID's.
 		DeleteMembersOf(ctx context.Context, organizationID int64) error
+		DeleteOthers(ctx context.Context, organizationID, accountID int64) error
 		DeleteOrganization(ctx context.Context, id int64) error
-		// DeleteMemberships deletes every membership of a person's.
+		// DeleteMemberships deletes every membership of a person's but those of
+		// the organizations they founded beside their Personal one, which
+		// FreezeMemberships leaves out too.
 		DeleteMemberships(ctx context.Context, userID int64) error
+		// ListOwn are the organizations a person is the founder of, the deleted
+		// ones too, by id.
+		ListOwn(ctx context.Context, userID int64) ([]model.Own, error)
 
 		Members
 		Deletions
@@ -153,6 +163,18 @@ func ContextOf(tx *gorm.DB) context.Context { return tx.Statement.Context }
 // user_id.
 func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
+}
+
+// founders is the condition by which the membership as is its organization's
+// founder's: of a Personal one by its id, of any other by the mark.
+func founders(as string) string {
+	return "(" + as + ".id = " + as + ".user_id OR " + as + ".founded)"
+}
+
+// Founders selects the founder's membership of every organization, as
+// Memberships does all of them.
+func Founders(db *gorm.DB) *gorm.DB {
+	return Memberships(db).Where(founders("addon_authn_members"))
 }
 
 // Admins selects the admins among them: organization_id and user_id. A deleted
@@ -309,7 +331,7 @@ func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bo
 
 func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []model.Joined, err error) {
 	err = r.conn(ctx).Table("addon_authn_members AS m").
-		Joins("JOIN addon_authn_members AS own ON own.organization_id = m.organization_id AND own.id = own.user_id").
+		Joins("JOIN addon_authn_members AS own ON own.organization_id = m.organization_id AND "+founders("own")).
 		Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
 		Where("m.user_id = ? AND o.deleted_at IS NULL", userID).Order("CASE WHEN m.id = m.user_id THEN 0 ELSE 1 END, m.created_at, m.id").
 		Select("m.id AS account_id, own.user_id AS owner_id, o.name, m.role").Scan(&joined).Error
@@ -334,7 +356,7 @@ func (r *repository) ListFrozen(ctx context.Context) (ids []int64, err error) {
 
 func (r *repository) FreezeMemberships(ctx context.Context, userID int64) error {
 	var members []model.Member
-	if err := r.conn(ctx).Where("user_id = ?", userID).Order("id").Find(&members).Error; err != nil {
+	if err := r.conn(ctx).Where("user_id = ? AND founded = ?", userID, false).Order("id").Find(&members).Error; err != nil {
 		return err
 	}
 	for _, m := range members {
@@ -464,6 +486,10 @@ func (r *repository) TellNew(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (r *repository) TellClosed(ctx context.Context, accountID int64) error {
+	return frozen.Tell(r.DB(ctx), accountID)
+}
+
 func (r *repository) SaveMemberID(ctx context.Context, oldID, newID int64) error {
 	return r.conn(ctx).Model(&model.Member{}).Where("id = ?", oldID).UpdateColumn("id", newID).Error
 }
@@ -484,5 +510,17 @@ func (r *repository) DeleteOrganization(ctx context.Context, id int64) error {
 }
 
 func (r *repository) DeleteMemberships(ctx context.Context, userID int64) error {
-	return r.conn(ctx).Where("user_id = ?", userID).Delete(&model.Member{}).Error
+	return r.conn(ctx).Where("user_id = ? AND founded = ?", userID, false).Delete(&model.Member{}).Error
+}
+
+func (r *repository) DeleteOthers(ctx context.Context, organizationID, accountID int64) error {
+	return r.conn(ctx).Where("organization_id = ? AND id <> ?", organizationID, accountID).Delete(&model.Member{}).Error
+}
+
+func (r *repository) ListOwn(ctx context.Context, userID int64) (out []model.Own, err error) {
+	err = r.conn(ctx).Table("addon_authn_members AS m").
+		Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
+		Where("m.user_id = ? AND "+founders("m"), userID).Order("o.id").
+		Select("o.id AS organization_id, m.id AS account_id, o.deleted_at IS NOT NULL AS deleted").Scan(&out).Error
+	return out, err
 }

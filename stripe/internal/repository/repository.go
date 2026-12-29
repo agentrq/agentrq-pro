@@ -117,6 +117,12 @@ type (
 		// saved then.
 		CreateTrial(ctx context.Context, t model.Trial) error
 		HasTrial(ctx context.Context, userID int64) (bool, error)
+		// HasTrialPage is whether a page that comes with a trial for them can
+		// be paid at now, for an organization other than except.
+		HasTrialPage(ctx context.Context, userID, except int64, now time.Time) (bool, error)
+		// HoldPerson keeps everyone else who holds the person waiting until
+		// the transaction ends.
+		HoldPerson(ctx context.Context, userID int64) error
 		ForgetPerson(ctx context.Context, userID int64) error
 		// SaveAccountID writes newID wherever the account oldID is named.
 		SaveAccountID(ctx context.Context, oldID, newID int64) error
@@ -265,9 +271,9 @@ type (
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
 		OrganizationName(ctx context.Context, organizationID int64) (string, error)
-		// AccountOf is the account that people work on in an organization; 0 for
-		// none.
-		// ListAccountsOf are those of all of these organizations.
+		// AccountOf is the founder's account in an organization; 0 for none.
+		// ListAccountsOf are the founders of all of these organizations, by
+		// their own ids.
 		AccountOf(ctx context.Context, organizationID int64) (int64, error)
 		ListAccountsOf(ctx context.Context, organizations []int64) ([]model.Account, error)
 	}
@@ -484,6 +490,16 @@ func (r *repository) HasTrial(ctx context.Context, userID int64) (bool, error) {
 	return n > 0, err
 }
 
+func (r *repository) HasTrialPage(ctx context.Context, userID, except int64, now time.Time) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Subscription{}).Where("checkout_user_id = ? AND organization_id <> ? AND payable_until > ?", userID, except, now).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) HoldPerson(ctx context.Context, userID int64) error {
+	return authn.HoldPerson(r.conn(ctx), userID)
+}
+
 func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
 	// The checkouts first: that waits for a reading that is storing the trial.
 	if err := r.conn(ctx).Model(&model.Subscription{}).Where("checkout_user_id = ?", userID).
@@ -548,18 +564,18 @@ func (r *repository) OrganizationOf(ctx context.Context, account int64) (organiz
 
 func (r *repository) ListAccountsIn(ctx context.Context, organizationID int64) (ids []int64, err error) {
 	db := r.conn(ctx)
-	founder := authn.Memberships(db).Select("id").Where("id = user_id AND organization_id = ?", organizationID)
+	founder := authn.Founders(db).Select("id").Where("organization_id = ?", organizationID)
 	err = db.Raw("SELECT id FROM (?) AS a ORDER BY CASE WHEN id IN (?) THEN 1 ELSE 0 END, id", authn.OrganizationAccounts(db, organizationID), founder).Scan(&ids).Error
 	return ids, err
 }
 
 func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id int64, err error) {
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id = ?", organizationID).Select("m.user_id").Scan(&id).Error
+	err = r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Select("m.id").Scan(&id).Error
 	return id, err
 }
 
 func (r *repository) ListAccountsOf(ctx context.Context, organizations []int64) (out []model.Account, err error) {
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id IN ?", organizations).Select("m.organization_id, m.user_id AS id").Order("m.organization_id").Scan(&out).Error
+	err = r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id IN ?", organizations).Select("m.organization_id, m.user_id AS id").Order("m.organization_id").Scan(&out).Error
 	return out, err
 }
 

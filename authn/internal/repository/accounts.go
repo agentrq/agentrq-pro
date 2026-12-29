@@ -87,7 +87,29 @@ func (Accounts) Get(db *gorm.DB, id int64) (addon.Account, error) {
 		return addon.Account{}, addon.ErrNotFound
 	}
 	a, err = first(active(db).Where("id = ?", person))
+	if errors.Is(err, addon.ErrNotFound) {
+		a, err = left(db, id, person)
+	}
 	a.ID = id
+	return a, err
+}
+
+// left answers a deleted person's row for their account in another
+// organization of theirs, deleted with them. What it holds is still to be
+// emptied, which the server does only for an account there is. Nobody works on
+// it: it is among the closed ones.
+func left(db *gorm.DB, id, person int64) (addon.Account, error) {
+	var n int64
+	err := db.Table("addon_authn_members AS m").Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
+		Where("m.id = ? AND m.founded AND o.deleted_at IS NOT NULL", id).Count(&n).Error
+	if err != nil {
+		return addon.Account{}, err
+	}
+	if n == 0 {
+		return addon.Account{}, addon.ErrNotFound
+	}
+	a, err := first(deleted(db).Where("id = ?", person))
+	a.DeletedAt = nil
 	return a, err
 }
 
@@ -241,4 +263,13 @@ func found(res *gorm.DB) error {
 		return addon.ErrNotFound
 	}
 	return res.Error
+}
+
+// HoldPerson is Lock, and no failure for one who is not there.
+func HoldPerson(tx *gorm.DB, personID int64) error {
+	err := Accounts{}.Lock(tx, personID)
+	if errors.Is(err, addon.ErrNotFound) {
+		return nil
+	}
+	return err
 }

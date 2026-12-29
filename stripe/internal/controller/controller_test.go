@@ -69,6 +69,8 @@ type broken struct {
 	between func()
 	// telling is what happens right before an organization is told of anything.
 	telling func()
+	// asking is what happens once, right before a person's trial is looked for.
+	asking func()
 }
 
 func (b *broken) fail(call string) error {
@@ -195,9 +197,20 @@ func (b *broken) CreateTrial(ctx context.Context, row model.Trial) error {
 	return b.Repository.CreateTrial(ctx, row)
 }
 
+func (b *broken) HoldPerson(ctx context.Context, userID int64) error {
+	if err := b.fail("HoldPerson"); err != nil {
+		return err
+	}
+	return b.Repository.HoldPerson(ctx, userID)
+}
+
 func (b *broken) HasTrial(ctx context.Context, userID int64) (bool, error) {
 	if err := b.fail("HasTrial"); err != nil {
 		return false, err
+	}
+	if asking := b.asking; asking != nil {
+		b.asking = nil
+		asking()
 	}
 	return b.Repository.HasTrial(ctx, userID)
 }
@@ -499,7 +512,13 @@ type world struct {
 
 func start(t *testing.T) *world {
 	t.Helper()
-	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"), &gorm.Config{Logger: logger.Discard, TranslateError: true})
+	return startOn(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"))
+}
+
+// startOn is start on the database that d opens.
+func startOn(t *testing.T, d gorm.Dialector) *world {
+	t.Helper()
+	db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard, TranslateError: true})
 	must(t, err)
 	conns, err := db.DB()
 	must(t, err)

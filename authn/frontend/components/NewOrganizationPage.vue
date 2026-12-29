@@ -4,9 +4,8 @@
   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
-<!-- Asks before making an organization of their own for somebody who has none
-     and is in another's: the profile menu leads here. Outside the app's shell,
-     so it opens on a closed account too. -->
+<!-- Asks a name and makes an organization: the profile menu leads here.
+     Outside the app's shell, so it opens on a closed account too. -->
 <template>
   <main class="min-h-screen flex items-center justify-center p-4 bg-gray-50 dark:bg-zinc-950">
     <div :class="['w-full max-w-md p-8 space-y-5', FORM_CARD]" data-test="new-organization">
@@ -20,20 +19,25 @@
         </div>
       </template>
 
-      <template v-else>
+      <form v-else class="space-y-5" @submit.prevent="create">
         <div class="space-y-2">
           <h1 :class="TITLE">Create an organization</h1>
-          <p :class="TEXT">You get an organization of your own, named Personal, and move to it. It starts empty, and you stay a member of the organizations you are in.</p>
+          <p :class="TEXT">You are its admin and move to it. It starts empty, and you keep the organizations you are in.</p>
           <p v-if="note" data-test="new-organization-note" :class="TEXT">{{ note }}</p>
         </div>
 
-        <p v-if="problem" role="alert" :class="ERROR">{{ problem }}</p>
+        <div class="space-y-1">
+          <label for="new-organization-name" :class="LABEL">Name</label>
+          <input id="new-organization-name" v-model="name" data-test="new-organization-name" type="text" required maxlength="60" autocomplete="off" :readonly="busy"
+                 :aria-describedby="problem ? 'new-organization-problem' : undefined" :class="['w-full', fieldClass(!!problem)]" @input="problem = ''" />
+          <p v-if="problem" id="new-organization-problem" role="alert" :class="ERROR">{{ problem }}</p>
+        </div>
 
         <div class="grid gap-2 sm:flex">
-          <button type="button" :disabled="busy" :class="PRIMARY_BUTTON" @click="create">Create organization</button>
+          <button type="submit" :disabled="busy || !name.trim()" :class="PRIMARY_BUTTON">Create organization</button>
           <button type="button" :disabled="busy" :class="SECONDARY_BUTTON" @click="toApp">Cancel</button>
         </div>
-      </template>
+      </form>
     </div>
   </main>
 </template>
@@ -43,9 +47,9 @@ import { onMounted, ref } from 'vue'
 import { fetchUser, forgetUser } from '../../../agentrq/frontend/src/api'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait'
-import { ERROR, FORM_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles'
+import { ERROR, FORM_CARD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
-import { createOrganization, fetchAccounts } from '../api'
+import { createOrganization, fetchWorkplaces } from '../api'
 import { useAddOnSentences } from '../said'
 import { sentence } from '../words'
 
@@ -60,6 +64,7 @@ const view = ref('loading')
 const user = ref(null)
 const note = useAddOnSentences('newOrganizationNote', user)
 const busy = ref(false)
+const name = ref('')
 const problem = ref('')
 const { read, waiting } = useServerWait()
 
@@ -74,9 +79,8 @@ async function load() {
   try {
     const who = await read(ask)
     if (!who) return toSignIn()
-    // In no organization at all, the app has a page of its own for them; with
-    // one of their own, there is nothing to create.
-    if (who.noAccount || (await read(() => fetchAccounts())).some((a) => a.accountId === who.id)) return toApp()
+    // In no organization at all, the app has a page of its own for them.
+    if (who.noAccount || !(await read(() => fetchWorkplaces())).canCreate) return toApp()
     user.value = who
     view.value = 'confirm'
   } catch (err) {
@@ -86,10 +90,9 @@ async function load() {
   }
 }
 
-// The server keeps a person to one, however often this is asked.
 async function create() {
   // A second press before the button is drawn disabled.
-  if (busy.value) return
+  if (busy.value || !name.value.trim()) return
   busy.value = true
   problem.value = ''
   try {
@@ -101,9 +104,9 @@ async function create() {
       throw new Error('The server did not answer. Try again.')
     })
     if (now?.id !== user.value.id) return window.location.reload()
-    await createOrganization()
-    // Theirs is where they work now; still busy until the page goes.
-    return await goToAccount('')
+    const { accountId } = await createOrganization(name.value.trim())
+    // It is where they work now; still busy until the page goes.
+    return await goToAccount(accountId)
   } catch (err) {
     if (err.status === 403) return goToAccount('')
     problem.value = sentence(err.message)

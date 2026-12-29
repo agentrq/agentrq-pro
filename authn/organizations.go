@@ -40,6 +40,13 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// Founders selects the memberships of whose organizations they are, one each,
+// with the columns of Memberships: user_id is the founder, and id the
+// founder's account in it.
+func Founders(db *gorm.DB) *gorm.DB {
+	return repository.Founders(db)
+}
+
 // OrganizationAccounts selects the id of every account of the organization:
 // one for each of its members, and the frozen one of each who is out of it.
 // organizationID is its id, or a query that selects ids, for the accounts of
@@ -73,6 +80,10 @@ func HoldPeople(tx *gorm.DB, organizationID int64) (bool, error) {
 
 // LockedOut is whether err is of such a wait that took too long.
 func LockedOut(err error) bool { return repository.LockedOut(err) }
+
+// HoldPerson keeps everyone else who holds the person waiting until tx ends,
+// on every server on the database; nobody is held for one who is not there.
+func HoldPerson(tx *gorm.DB, personID int64) error { return repository.HoldPerson(tx, personID) }
 
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.

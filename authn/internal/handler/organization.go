@@ -119,22 +119,32 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 	if err != nil {
 		return failed(c, err, "a person's organizations could not be read")
 	}
-	return c.JSON(mapper.WorkplacesToView(places))
+	res := mapper.WorkplacesToView(places)
+	if res.CanCreate, err = p.Organizations.CanCreate(ctx, p.person(c)); err != nil {
+		return failed(c, err, "whether a person can make an organization could not be read")
+	}
+	return c.JSON(res)
 }
 
-// create makes the person's own organization, whichever account they work on.
+// create makes the person an organization, whichever account they work on.
 func (p OrganizationParams) create(c fiber.Ctx) error {
+	var rq view.CreateRequest
+	if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
 	// What is left of one they deleted goes first.
 	if err := p.Deletions.Forget(ctx, p.person(c)); err != nil {
 		return failed(c, err, "a deleted organization could not be let go of")
 	}
-	org, err := p.Organizations.Create(ctx, p.person(c))
+	accountID, org, err := p.Organizations.Create(ctx, p.person(c), rq.Name)
 	if err != nil {
 		return failed(c, err, "a person's organization could not be made")
 	}
-	return c.JSON(mapper.OrganizationToView(org))
+	res := mapper.OrganizationToView(org)
+	res.AccountID = monoflake.ID(accountID).String()
+	return c.JSON(res)
 }
 
 func (p OrganizationParams) get(c fiber.Ctx) error {
@@ -296,6 +306,8 @@ var answers = []struct {
 	{controller.ErrNoMember, fiber.StatusNotFound, "", ""},
 	{controller.ErrNoInvitation, fiber.StatusNotFound, "", ""},
 	{controller.ErrRoot, fiber.StatusConflict, "root", ""},
+	{controller.ErrRootOne, fiber.StatusConflict, "root", ""},
+	{controller.ErrTooManyOwn, fiber.StatusConflict, "tooManyOrganizations", ""},
 	{controller.ErrNotFounder, fiber.StatusForbidden, "notFounder", ""},
 	{controller.ErrOnlyOne, fiber.StatusConflict, "onlyOrganization", ""},
 	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},

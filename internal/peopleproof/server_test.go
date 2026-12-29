@@ -69,6 +69,9 @@ type site struct {
 	routes []fiber.Route
 	idp    *provider
 	mates  map[int64]*person
+	// founded are the accounts people have in an organization they made beside
+	// their own.
+	founded map[int64]bool
 }
 
 // lister is an add-on of one route, which keeps the list of every route the
@@ -139,7 +142,7 @@ oauth2Providers:
 // database of its own on the Postgres of AGENTRQ_TEST_POSTGRES_DSN.
 func serve(t *testing.T, blocks ...map[string]string) *site {
 	t.Helper()
-	s := &site{t: t, idp: &provider{}, mates: map[int64]*person{}}
+	s := &site{t: t, idp: &provider{}, mates: map[int64]*person{}, founded: map[int64]bool{}}
 	nothing := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)

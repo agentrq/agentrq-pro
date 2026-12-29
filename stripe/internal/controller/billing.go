@@ -76,6 +76,8 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
 	}
+	// One with no subscription that counted had its trial refused, if any.
+	out.TrialElsewhere = out.TrialUsed && (!out.Subscription.TrialUsed || out.SubscriptionID == "")
 	if out.People, out.Invited, err = c.places(ctx, who.OrganizationID); err != nil {
 		return entity.Billing{}, err
 	}
@@ -156,15 +158,22 @@ func (c *controller) RefreshBilling(ctx context.Context, who entity.Buyer) (enti
 }
 
 // hadTrial is whether there is no trial for s any more: it had its own, or who
-// asks had theirs in another organization, which may be gone.
-// Known and accepted: who opens the pages of two organizations before paying on
-// either gets two, and so does who pays on the second before Stripe told of the
-// first.
+// asks had theirs in another organization, which may be gone, or has a page
+// open for one there.
 func (c *controller) hadTrial(ctx context.Context, who entity.Buyer, s entity.Subscription) (bool, error) {
 	if s.TrialUsed {
 		return true, nil
 	}
-	return c.Repository.HasTrial(ctx, who.UserID)
+	return trialTaken(ctx, c.Repository, who.UserID, who.OrganizationID, c.Now())
+}
+
+// trialTaken is whether the person's one trial is not for organizationID.
+func trialTaken(ctx context.Context, r repository.Repository, userID, organizationID int64, now time.Time) (bool, error) {
+	had, err := r.HasTrial(ctx, userID)
+	if err != nil || had {
+		return had, err
+	}
+	return r.HasTrialPage(ctx, userID, organizationID, now)
 }
 
 // places are how many people an organization pays for at least, and how many
