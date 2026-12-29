@@ -272,6 +272,19 @@ describe('the Billing tab', () => {
     expect(text('billing-take')).toEqual(['Subscribe to Pro'])
   })
 
+  it('says why there is no trial where the person had theirs in another organization', async () => {
+    const says = () => page.querySelector('[data-test="billing-trial-elsewhere"]')?.textContent
+    await open({ ...none, trialUsed: true, trialElsewhere: true })
+    expect(says()).toContain('one for each person')
+    // Nothing to explain where the organization had its own, or no plan has one.
+    for (const b of [{ ...none, trialUsed: true }, { ...none, trialUsed: true, trialElsewhere: true, offers: [studio] }]) {
+      app.unmount()
+      document.body.innerHTML = ''
+      await open(b)
+      expect(says()).toBeUndefined()
+    }
+  })
+
   it('offers no second trial, and says what went wrong', async () => {
     await open({ ...none, status: 'ended', trialUsed: true, endedAt: at })
     expect([text('billing-take'), one('billing-deletes')]).toEqual([['Subscribe to Pro'], undefined])

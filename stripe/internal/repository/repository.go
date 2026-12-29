@@ -117,6 +117,12 @@ type (
 		// saved then.
 		CreateTrial(ctx context.Context, t model.Trial) error
 		HasTrial(ctx context.Context, userID int64) (bool, error)
+		// HasTrialPage is whether a page that comes with a trial for them can
+		// be paid at now, for an organization other than except.
+		HasTrialPage(ctx context.Context, userID, except int64, now time.Time) (bool, error)
+		// HoldPerson keeps everyone else who holds the person waiting until
+		// the transaction ends.
+		HoldPerson(ctx context.Context, userID int64) error
 		ForgetPerson(ctx context.Context, userID int64) error
 		// SaveAccountID writes newID wherever the account oldID is named.
 		SaveAccountID(ctx context.Context, oldID, newID int64) error
@@ -482,6 +488,16 @@ func (r *repository) HasTrial(ctx context.Context, userID int64) (bool, error) {
 	var n int64
 	err := r.conn(ctx).Model(&model.Trial{}).Where("user_id = ?", userID).Count(&n).Error
 	return n > 0, err
+}
+
+func (r *repository) HasTrialPage(ctx context.Context, userID, except int64, now time.Time) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.Subscription{}).Where("checkout_user_id = ? AND organization_id <> ? AND payable_until > ?", userID, except, now).Count(&n).Error
+	return n > 0, err
+}
+
+func (r *repository) HoldPerson(ctx context.Context, userID int64) error {
+	return authn.HoldPerson(r.conn(ctx), userID)
 }
 
 func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {

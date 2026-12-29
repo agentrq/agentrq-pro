@@ -54,7 +54,8 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 func BillingToView(b entity.Billing) view.Billing {
 	out := view.Billing{
 		Status: statusNames[b.Status], OrganizationID: monoflake.ID(b.OrganizationID).String(), Period: periodNames[b.Period], Seats: b.Seats, ExtraAgents: b.ExtraAgents, People: b.People, Invited: b.Invited, SeatsMost: max(entity.SeatsMost, b.People),
-		TrialUsed: b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Billed: !b.BeganAt.IsZero(), Changing: b.Changing, SeatsUnknown: b.SeatsUnknown, Ordered: b.Ordered, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
+		TrialElsewhere: b.TrialElsewhere,
+		TrialUsed:      b.TrialUsed, CanSubscribe: b.CanSubscribe(), HasCustomer: b.CustomerID != "", Billed: !b.BeganAt.IsZero(), Changing: b.Changing, SeatsUnknown: b.SeatsUnknown, Ordered: b.Ordered, Closed: b.Closed, UnknownPrice: b.UnknownPrice,
 		PaidUntil: timeToModel(b.PaidUntil), EndsAt: timeToModel(b.EndsAt), EndedAt: timeToModel(b.EndedAt), DeletesAt: timeToModel(b.DeletesAt()), DeletedAt: timeToModel(b.DataDeletedAt()), FreeEndsAt: timeToModel(b.FreeEndsAt), PendingUntil: timeToModel(b.PendingUntil),
 		Offers: make([]view.Offer, len(b.Offers)), Renewals: map[string]string{}, Rights: b.Terms.Rights(),
 	}

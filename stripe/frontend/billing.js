@@ -73,6 +73,11 @@ function seatsTaken(b) {
 /** Whether it can be changed here now; `notice`, `next` or `changing` says why not. */
 export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.unknownPrice && !b.endsAt && !b.next && !b.pendingUntil && !b.changing
 
+/** Why there is no trial here, where an offer has one and the person's is elsewhere; '' otherwise. */
+export const trialElsewhereSays = (b) => (b.trialElsewhere && b.offers.some((o) => o.trialDays)
+  ? 'The free trial is one for each person, and yours went to another organization, or a page for it is open there. This one subscribes without it.'
+  : '')
+
 /** For how many days nothing is paid: one trial for all time. */
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 

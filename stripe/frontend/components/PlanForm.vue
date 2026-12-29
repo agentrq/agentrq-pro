@@ -19,7 +19,7 @@
             <p v-if="closes" data-test="plan-closes" role="status" class="mt-1.5 text-xs/5 text-quiet">{{ plural(waiting, 'organization') }} without a plan can't work from then on until {{ waiting === 1 ? 'it chooses' : 'they choose' }} one.</p>
           </template>
         </SettingRow>
-        <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each organization, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
+        <SettingRow v-if="sold" id="plan-trialDays" label="Trial" help="Once for each person, before the first payment." :error="errors.trialDays"><template #default="f"><NumberField :id="f.id" v-model="form.trialDays" unit="days" placeholder="None" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('trialDays')" /></template></SettingRow>
         <SettingRow v-if="was.id" id="plan-position" label="Place" help="Plans with a lower number come first." :error="errors.position"><template #default="f"><NumberField :id="f.id" v-model="form.position" placeholder="First" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('position')" /></template></SettingRow>
       </SettingsCategory>
       <SettingsCategory v-if="sold" title="Price per person" :help="`Without tax. ${priced('seat')}`.trim()">

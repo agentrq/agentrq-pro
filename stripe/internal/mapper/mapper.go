@@ -165,6 +165,10 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}
+		if s.Refused {
+			// As one that was never paid for: only that it was a trial counts.
+			out[i].Status, out[i].Over = entity.StatusNone, true
+		}
 	}
 	return out
 }

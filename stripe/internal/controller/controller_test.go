@@ -499,7 +499,13 @@ type world struct {
 
 func start(t *testing.T) *world {
 	t.Helper()
-	db, err := columnstest.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"), &gorm.Config{Logger: logger.Discard, TranslateError: true})
+	return startOn(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "test.db")+"?_pragma=busy_timeout(10000)&_pragma=synchronous(OFF)"))
+}
+
+// startOn is start on the database that d opens.
+func startOn(t *testing.T, d gorm.Dialector) *world {
+	t.Helper()
+	db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard, TranslateError: true})
 	must(t, err)
 	conns, err := db.DB()
 	must(t, err)
