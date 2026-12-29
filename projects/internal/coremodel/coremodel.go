@@ -116,9 +116,13 @@ func All() []any {
 // TaskState is a task's state as its history stores it.
 type TaskState int16
 
-// TaskStatePaused is a paused task's, by AgentRQ's number for it: stored, so
-// it never changes.
-const TaskStatePaused TaskState = 8
+// The states of a task not begun, by AgentRQ's numbers for them: stored, so
+// they never change.
+const (
+	TaskStateNotStarted TaskState = 1
+	TaskStateCron       TaskState = 6
+	TaskStatePaused     TaskState = 8
+)
 
 // TriggerKind is the add-on's trigger target kind, a trigger's target_kind.
 const TriggerKind = "project"

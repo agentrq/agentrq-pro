@@ -4,12 +4,7 @@
 
 package projectmodel
 
-import (
-	"slices"
-	"strconv"
-	"strings"
-	"time"
-)
+import "time"
 
 // IssueStatus is an issue's status, stored as its number: the task statuses
 // plus backlog. Appended, never renumbered.
@@ -43,12 +38,12 @@ func (s IssueStatus) String() string {
 	return "unknown"
 }
 
-// IssueStatusOfTask is what one task's status says of its issue; unknown
-// for one an issue never follows (cron). One paused as somebody left is
-// still to be begun.
+// IssueStatusOfTask is what one task's status says of its issue. One paused as
+// somebody left is still to be begun, and so is a schedule (cron), whichever
+// kind: AgentRQ tells nobody that one was edited into the other.
 func IssueStatusOfTask(status string) IssueStatus {
 	switch status {
-	case "notstarted", "paused":
+	case "notstarted", "paused", "cron":
 		return IssueStatusNotStarted
 	case "ongoing":
 		return IssueStatusOngoing
@@ -61,37 +56,6 @@ func IssueStatusOfTask(status string) IssueStatus {
 	}
 	return IssueStatusUnknown
 }
-
-// IssueTaskStatus is a task's status as its issue takes it. A schedule, one
-// paused too, makes a task of each run and works on no issue itself: cron. One
-// that runs once is that run, still to be begun: notstarted.
-func IssueTaskStatus(status, schedule string) string {
-	switch {
-	case status != "cron" && (status != "paused" || schedule == ""):
-		return status
-	case runsOnce(schedule):
-		return "notstarted"
-	}
-	return "cron"
-}
-
-// runsOnce is AgentRQ's own rule (its schedule package, which is internal): a
-// single minute, hour, day and month, and any day of the week.
-func runsOnce(schedule string) bool {
-	f := strings.Fields(schedule)
-	if len(f) != 5 || (f[4] != "*" && f[4] != "?") {
-		return false
-	}
-	for _, v := range f[:3] {
-		if _, err := strconv.Atoi(v); err != nil {
-			return false
-		}
-	}
-	_, err := strconv.Atoi(f[3])
-	return err == nil || slices.Contains(monthNames, strings.ToLower(f[3]))
-}
-
-var monthNames = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
 
 // IssueStatusOfTasks is the status an issue takes from all its tasks',
 // whatever their order: blocked while one is, and completed once all are;

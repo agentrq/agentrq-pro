@@ -494,26 +494,24 @@ func (r *repository) CountSubIssues(ctx context.Context, parentIDs []int64) ([]S
 	return rows, err
 }
 
-// CountIssueTasks counts the tasks of each issue that has any, repeating
-// schedules left out and the completed ones that expired among them.
+// CountIssueTasks counts the tasks of each issue that has any, the completed
+// ones that expired among them.
 func (r *repository) CountIssueTasks(ctx context.Context, issueIDs []int64) ([]IssueTaskCount, error) {
 	counts := []IssueTaskCount{}
 	if len(issueIDs) == 0 {
 		return counts, nil
 	}
-	// Grouped by what the rule reads, which SQL cannot tell: a schedule that
-	// runs once counts.
 	var rows []struct {
-		IssueID              int64
-		Status, CronSchedule string
-		N                    int64
+		IssueID int64
+		Status  string
+		N       int64
 	}
 	db := r.conn(ctx)
 	if err := db.Model(&projectmodel.IssueTask{}).
-		Select("addon_projects_issue_tasks.issue_id, tasks.status, COALESCE(tasks.cron_schedule, '') AS cron_schedule, COUNT(*) AS n").
+		Select("addon_projects_issue_tasks.issue_id, tasks.status, COUNT(*) AS n").
 		Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
 		Where("addon_projects_issue_tasks.issue_id IN ?", issueIDs).
-		Group("addon_projects_issue_tasks.issue_id, tasks.status, tasks.cron_schedule").Scan(&rows).Error; err != nil {
+		Group("addon_projects_issue_tasks.issue_id, tasks.status").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	var expired []projectmodel.Issue
@@ -530,8 +528,7 @@ func (r *repository) CountIssueTasks(ctx context.Context, issueIDs []int64) ([]I
 		return &counts[i]
 	}
 	for _, row := range rows {
-		switch projectmodel.IssueStatusOfTask(projectmodel.IssueTaskStatus(row.Status, row.CronSchedule)) {
-		case projectmodel.IssueStatusUnknown:
+		switch projectmodel.IssueStatusOfTask(row.Status) {
 		case projectmodel.IssueStatusRejected:
 			of(row.IssueID).Rejected += row.N
 		case projectmodel.IssueStatusCompleted:

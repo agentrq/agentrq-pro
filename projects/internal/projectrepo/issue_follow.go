@@ -78,14 +78,12 @@ type issueActor struct {
 	At          time.Time
 }
 
-// issueTask is a task working on an issue, its Status as the issue follows
-// it (projectmodel.IssueTaskStatus).
+// issueTask is a task working on an issue, its Status as taskStatus reads it.
 type issueTask struct {
-	ID           int64
-	UserID       int64
-	Status       string
-	CronSchedule string
-	UpdatedAt    time.Time
+	ID        int64
+	UserID    int64
+	Status    string
+	UpdatedAt time.Time
 }
 
 // lockIssue holds the issue's row until the transaction ends.
@@ -148,12 +146,9 @@ const taskStatus = "CASE WHEN tasks.status = 'paused' AND COALESCE(tasks.cron_sc
 // issueTasks are the tasks working on the issue.
 func issueTasks(tx *gorm.DB, issueID int64) ([]issueTask, error) {
 	rows := []issueTask{}
-	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, tasks.status, tasks.cron_schedule, tasks.updated_at").
+	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, "+taskStatus+" AS status, tasks.updated_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Where("addon_projects_issue_tasks.issue_id = ?", issueID).Scan(&rows).Error
-	for i, t := range rows {
-		rows[i].Status = projectmodel.IssueTaskStatus(t.Status, t.CronSchedule)
-	}
 	return rows, err
 }
 
@@ -237,7 +232,7 @@ func statusOfTasks(iss projectmodel.Issue, ts []issueTask) projectmodel.IssueSta
 // followTasks works the locked issue out from its tasks: status from them
 // all, current task, worker and agent from the current one; its agent is the
 // one that moved it last (changed is the task that did now). A status set by
-// hand holds until the tasks' own is another, a schedule's being none. With no task left, the issue keeps
+// hand holds until the tasks' own is another. With no task left, the issue keeps
 // its status, worker and agent, and only loses its current task. A status
 // that moves is written to its history.
 func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed int64) error {
@@ -302,12 +297,20 @@ func lastAgent(tx *gorm.DB, taskID int64) (int64, error) {
 	return ids[0], nil
 }
 
-// wasPaused is whether the task's move AgentRQ just recorded is out of a
-// pause.
-func wasPaused(tx *gorm.DB, taskID int64) (bool, error) {
+// pausedOrBack is whether the task's move, which AgentRQ just recorded, is of
+// one not begun into a pause, or of one out of it.
+func pausedOrBack(tx *gorm.DB, t addon.Task) (bool, error) {
+	was := []coremodel.TaskState{coremodel.TaskStatePaused}
+	switch t.Status {
+	case "notstarted", "cron":
+	case "paused":
+		was = append(was, coremodel.TaskStateNotStarted, coremodel.TaskStateCron)
+	default:
+		return false, nil
+	}
 	var from []coremodel.TaskState
-	err := tx.Model(&coremodel.TaskStateTransition{}).Where("task_id = ?", taskID).Order("id DESC").Limit(1).Pluck("from_state", &from).Error
-	return len(from) == 1 && from[0] == coremodel.TaskStatePaused, err
+	err := tx.Model(&coremodel.TaskStateTransition{}).Where("task_id = ?", t.ID).Order("id DESC").Limit(1).Pluck("from_state", &from).Error
+	return len(from) == 1 && slices.Contains(was, from[0]), err
 }
 
 // followTaskChange works the task's issue out again after the task, whose
@@ -322,16 +325,12 @@ func (h hooks) followTaskChange(tx *gorm.DB, t addon.Task) error {
 	if err != nil {
 		return err
 	}
-	// Paused, or started again, a task says the same of its issue: only one
-	// not begun, or a schedule, is paused. Many are at once, in their own
-	// order: no issue is locked for them, as issues are locked in id order.
-	if t.Status == "paused" {
-		return nil
-	}
-	if t.Status == "notstarted" || t.Status == "cron" {
-		if again, err := wasPaused(tx, t.ID); err != nil || again {
-			return err
-		}
+	// Paused before it began, or started again, a task says the same of its
+	// issue. Many are at once, in their own order: no issue is locked for
+	// them, as issues are locked in id order. One of somebody who left is also
+	// paused as it is reopened, and that its issue follows.
+	if same, err := pausedOrBack(tx, t); err != nil || same {
+		return err
 	}
 	iss, err := lockIssue(tx, on.IssueID)
 	if errors.Is(err, coredb.ErrNotFound) {

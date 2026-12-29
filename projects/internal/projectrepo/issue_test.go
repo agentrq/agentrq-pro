@@ -272,8 +272,9 @@ func TestIssueFollowsItsTask(t *testing.T) {
 }
 
 // A paused task is still to be begun, so its issue stays, and is not locked:
-// many are paused at once, in no order of their issues. A paused schedule is a
-// schedule, which no issue follows.
+// many are paused at once, in no order of their issues. One already done is
+// paused as it is reopened, once whoever made it has left: its issue follows.
+// Nobody works on a paused schedule.
 func TestIssueWhoseTaskIsPaused(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		ctx := context.Background()
@@ -288,12 +289,12 @@ func TestIssueWhoseTaskIsPaused(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = g.db.Callback().Query().Remove("test:lock") }()
-		open := func(want bool) {
+		open := func() {
 			t.Helper()
 			workers, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID})
 			counts, countErr := g.r.CountIssueTasks(ctx, []int64{iss.ID})
-			if err != nil || countErr != nil || want != (len(workers) == 1) || want != (len(counts) == 1) {
-				t.Errorf("worked on by %+v, %v, its tasks %+v, %v, want %v", workers, err, counts, countErr, want)
+			if err != nil || countErr != nil || len(workers) != 1 || len(counts) != 1 {
+				t.Errorf("worked on by %+v, %v, its tasks %+v, %v", workers, err, counts, countErr)
 			}
 		}
 		for i, status := range []string{"paused", "notstarted", "paused"} {
@@ -301,7 +302,7 @@ func TestIssueWhoseTaskIsPaused(t *testing.T) {
 			if now := g.now(t, iss.ID); now.Version != before.Version || now.TaskID != task.ID || locked {
 				t.Errorf("%s: %+v, locked %v", status, now, locked)
 			}
-			open(true)
+			open()
 		}
 		// Neither does one on an issue others move, or set by hand.
 		if err := g.db.Model(&projectmodel.Issue{ID: iss.ID}).UpdateColumns(map[string]any{"status": projectmodel.IssueStatusOngoing, "held_over_status": projectmodel.IssueStatusNotStarted}).Error; err != nil {
@@ -316,10 +317,12 @@ func TestIssueWhoseTaskIsPaused(t *testing.T) {
 			t.Fatal(err)
 		}
 		g.status(t, ctx, task.ID, "paused", 6)
-		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusCompleted {
-			t.Errorf("a paused schedule moved its issue to %v", now.Status)
+		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusNotStarted {
+			t.Errorf("a completed task reopened as paused left its issue %v", now.Status)
 		}
-		open(false)
+		if workers, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID}); err != nil || len(workers) != 0 {
+			t.Errorf("a paused schedule is worked on by %+v, %v", workers, err)
+		}
 	})
 }
 
@@ -490,38 +493,40 @@ func TestExpiredTasksStillCount(t *testing.T) {
 	})
 }
 
-// A task scheduled to run once later is still to be begun: the issue is not
-// completed without it. A repeating schedule says nothing, and what a person
-// set stays.
+// A scheduled task is still to be begun, whichever kind its schedule is: the
+// issue is not completed without it, and no edit of the schedule, which
+// AgentRQ tells nobody of, leaves the status and the progress apart.
 func TestIssueWhoseTaskIsScheduled(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		ctx := context.Background()
 		iss := g.issue(t, g.p.ID, "Later", nil)
 		first, second := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
-		schedule := func(id int64, when string, n int) {
+		edit := func(when string) {
 			t.Helper()
-			if err := g.db.Model(&coremodel.Task{ID: id}).Update("cron_schedule", when).Error; err != nil {
+			if err := g.db.Model(&coremodel.Task{ID: second.ID}).Update("cron_schedule", when).Error; err != nil {
 				t.Fatal(err)
 			}
-			g.status(t, ctx, id, "cron", n)
 		}
-		g.status(t, ctx, first.ID, "completed", 1)
-		schedule(second.ID, "0 9 24 12 *", 2)
-		counts, err := g.r.CountIssueTasks(ctx, []int64{iss.ID})
-		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusOngoing || err != nil || len(counts) != 1 || counts[0].Total != 2 || counts[0].Completed != 1 {
-			t.Errorf("one of two is to run later: %+v, counted %+v, %v", now, counts, err)
+		is := func(what string, want projectmodel.IssueStatus, total, completed int64) {
+			t.Helper()
+			counts, err := g.r.CountIssueTasks(ctx, []int64{iss.ID})
+			if now := g.now(t, iss.ID); now.Status != want || err != nil || len(counts) != 1 || counts[0].Total != total || counts[0].Completed != completed {
+				t.Errorf("%s: %+v, counted %+v, %v, want %v at %d of %d", what, now, counts, err, want, completed, total)
+			}
 		}
-		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), first.ID); err != nil {
-			t.Fatal(err)
-		}
-		to := projectmodel.IssueStatusBacklog
+		edit("0 9 24 12 *")
+		g.status(t, ctx, second.ID, "cron", 1)
+		g.status(t, ctx, first.ID, "completed", 2)
+		is("one is to run later", projectmodel.IssueStatusOngoing, 2, 1)
+		edit("0 9 * * *")
+		is("again and again", projectmodel.IssueStatusOngoing, 2, 1)
+		to := projectmodel.IssueStatusCompleted
 		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version), IssueUpdate{Status: &to}, 0); err != nil {
 			t.Fatal(err)
 		}
-		schedule(second.ID, "0 9 * * *", 3)
-		if now := g.now(t, iss.ID); now.Status != to || now.HeldOverStatus != projectmodel.IssueStatusNotStarted {
-			t.Errorf("a repeating schedule: %+v, want what was set by hand", now)
-		}
+		edit("")
+		g.status(t, ctx, second.ID, "notstarted", 3)
+		is("completed by hand, the schedule taken off", projectmodel.IssueStatusCompleted, 2, 1)
 	})
 }
 

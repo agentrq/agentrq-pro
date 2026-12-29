@@ -166,8 +166,8 @@ func (c fakeCore) UpdateTask(ctx context.Context, t coremodel.Task) (coremodel.T
 		if err := tx.Model(&coremodel.Task{}).Where("id = ?", t.ID).Pluck("status", &before).Error; err != nil {
 			return err
 		}
-		if len(before) == 1 && before[0] == "paused" {
-			from = coremodel.TaskStatePaused
+		if len(before) == 1 {
+			from = map[string]coremodel.TaskState{"notstarted": coremodel.TaskStateNotStarted, "cron": coremodel.TaskStateCron, "paused": coremodel.TaskStatePaused}[before[0]]
 		}
 		res := tx.Model(&coremodel.Task{}).Where("id = ?", t.ID).Updates(map[string]any{"status": t.Status, "updated_at": t.UpdatedAt})
 		if res.Error != nil {

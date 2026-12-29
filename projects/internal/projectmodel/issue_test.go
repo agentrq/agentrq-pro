@@ -11,7 +11,7 @@ import (
 )
 
 // Every stored status and history action has a name of its own; an issue
-// follows each status of a task but a cron's, and a task is open while it
+// follows each status of a task, and a task is open while it
 // is not started, ongoing or blocked.
 func TestIssueEnums(t *testing.T) {
 	seen := map[string]bool{}
@@ -38,11 +38,11 @@ func TestIssueEnums(t *testing.T) {
 		}
 	}
 	for task, want := range map[string]IssueStatus{"notstarted": IssueStatusNotStarted, "paused": IssueStatusNotStarted, "ongoing": IssueStatusOngoing, "blocked": IssueStatusBlocked,
-		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusUnknown} {
+		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusNotStarted, "other": IssueStatusUnknown} {
 		if got := IssueStatusOfTask(task); got != want {
 			t.Errorf("a %s task gives its issue %v, want %v", task, got, want)
 		}
-		if open := OpenTaskStatus(task); open != (want == IssueStatusNotStarted || want == IssueStatusOngoing || want == IssueStatusBlocked) {
+		if open := OpenTaskStatus(task); open != (task != "cron" && (want == IssueStatusNotStarted || want == IssueStatusOngoing || want == IssueStatusBlocked)) {
 			t.Errorf("a %s task is open: %v", task, open)
 		}
 		if one := IssueStatusOfTasks([]string{task}); one != want {
@@ -51,34 +51,14 @@ func TestIssueEnums(t *testing.T) {
 	}
 }
 
-// A schedule that runs once is the run itself, still to be begun; one that
-// comes round again makes tasks, and is none of the issue's.
-func TestIssueTaskStatus(t *testing.T) {
-	for _, c := range []struct{ status, schedule, want string }{
-		{"ongoing", "", "ongoing"},
-		{"completed", "0 9 1 1 *", "completed"},
-		{"paused", "", "paused"},
-		{"cron", "0 9 1 1 *", "notstarted"},
-		{"paused", "30 14 24 DEC ?", "notstarted"},
-		{"cron", "0 9 * * *", "cron"},
-		{"paused", "0 9 * * *", "cron"},
-		{"cron", "0 9 1 * *", "cron"},
-		{"cron", "0 9 1 1 1", "cron"},
-		{"cron", "@daily", "cron"},
-	} {
-		if got := IssueTaskStatus(c.status, c.schedule); got != c.want {
-			t.Errorf("a %s task scheduled %q is %q to its issue, want %q", c.status, c.schedule, got, c.want)
-		}
-	}
-}
-
 // An issue is blocked while a task is, completed once all are, and ongoing in
 // between as soon as one has started; a rejected one counts only among its
-// kind, and a schedule never.
+// kind, and a schedule is still to be begun.
 func TestIssueStatusOfTasks(t *testing.T) {
 	for tasks, want := range map[string]IssueStatus{
 		"":                          IssueStatusUnknown,
-		"cron":                      IssueStatusUnknown,
+		"cron":                      IssueStatusNotStarted,
+		"other":                     IssueStatusUnknown,
 		"notstarted paused":         IssueStatusNotStarted,
 		"notstarted rejected":       IssueStatusNotStarted,
 		"notstarted ongoing":        IssueStatusOngoing,
@@ -88,7 +68,8 @@ func TestIssueStatusOfTasks(t *testing.T) {
 		"completed ongoing blocked": IssueStatusBlocked,
 		"blocked notstarted":        IssueStatusBlocked,
 		"completed done":            IssueStatusCompleted,
-		"completed rejected cron":   IssueStatusCompleted,
+		"completed rejected":        IssueStatusCompleted,
+		"completed cron":            IssueStatusOngoing,
 		"rejected rejected":         IssueStatusRejected,
 	} {
 		statuses := strings.Fields(tasks)

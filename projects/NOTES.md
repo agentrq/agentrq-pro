@@ -39,11 +39,13 @@ them, which a member's task works on.
 - **A share change is the one exception** (`WorkspaceUnshared`): it holds the
   team and workspace, so it takes the linked tasks with NOWAIT and Teams
   releases both before waiting. Blocking there deadlocks.
-- **A task paused as somebody left is still to be begun**: its issue stays
-  "Not started" and keeps it. `followTaskChange` locks no issue for one, as a
-  removal pauses many in task order, not issue order, nor for one started
-  again (`wasPaused`). A paused schedule reads as `cron`, which no issue
-  follows; one that runs once is that run, not started (`IssueTaskStatus`).
+- **A task paused as somebody left is still to be begun**: its issue keeps
+  it. `followTaskChange` locks no issue for one paused before it began, or
+  started again (`pausedOrBack`), as many go in task order, not issue order.
+  One already begun is paused as it is reopened: that one its issue follows.
+- **A scheduled task counts as not started, whichever kind of schedule**: an
+  edit from one kind to the other runs no hook, so a rule that told them apart
+  would leave the status and the progress saying two things.
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.
