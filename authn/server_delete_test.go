@@ -254,7 +254,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			// Closed at once: they are in no organization of their own, and may
 			// answer invitations, make one, take their data or leave.
 			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
-			list := `{"accounts":[{"accountId":"` + b62(900) + `","name":"Fay","role":"member"}]}`
+			list := `{"accounts":[{"accountId":"` + b62(900) + `","name":"Fay","role":"member"}],"canCreate":true}`
 			if status, body := s.Call(pat, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
 				t.Errorf("Pat's list: %d %s, want %s", status, body, list)
 			}

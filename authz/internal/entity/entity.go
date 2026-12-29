@@ -39,7 +39,9 @@ type Counts struct {
 // OrganizationID is the one they work in.
 type Request struct {
 	UserID, OrganizationID int64
-	Scope                  string
-	ObjectType             ObjectType
-	ObjectID               int64
+	// AccountID is the account the request works on, UserID's own when 0.
+	AccountID  int64
+	Scope      string
+	ObjectType ObjectType
+	ObjectID   int64
 }

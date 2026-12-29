@@ -1,6 +1,6 @@
 # Authorization
 
-Every request of a signed-in person at the address of an object is checked against the organization the object belongs to: the person whose account it is in goes on, and anyone else, a colleague or an admin among them, is told there is no such object.
+Every request of a signed-in person at the address of an object is checked against the organization the object belongs to: the person goes on from the account it is in, and anyone else, a colleague or an admin among them, is told there is no such object. So is the person from another account of theirs.
 
 Each person in an [organization](../authn/README.md#organizations) has an account there of their own, and what they make in it belongs to the organization.
 

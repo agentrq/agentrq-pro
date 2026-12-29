@@ -117,14 +117,14 @@ func TestAMemberWorksOnTheirOwnAccount(t *testing.T) {
 			if _, body := s.callOn(member, there, http.MethodGet, "/organization", ""); !strings.Contains(body, s.organization(founder).ID) {
 				t.Errorf("the member's tab shows %s", body)
 			}
-			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin"},{"accountId":"` + b62(there) + `","name":"Ada","role":"member"}]}`
+			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin"},{"accountId":"` + b62(there) + `","name":"Ada","role":"member"}],"canCreate":false}`
 			if status, body := s.callOn(member, there, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
 				t.Errorf("the member's list, there: %d %s, want %s", status, body, list)
 			}
 			if _, body := s.Call(member, http.MethodGet, "/organizations", ""); body != list {
 				t.Errorf("the member's list, on their own: %s, want %s", body, list)
 			}
-			if _, body := s.Call(founder, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Personal","role":"admin"}]}` {
+			if _, body := s.Call(founder, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Personal","role":"admin"}],"canCreate":false}` {
 				t.Errorf("the founder's list: %s", body)
 			}
 
@@ -279,7 +279,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			if bobs == bob || bobs == founder || accepted != `{"accountId":"`+b62(bobs)+`"}` {
 				t.Errorf("Bob is answered %s, and is %d there", accepted, bobs)
 			}
-			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(bobs)+`","name":"Engine Works","role":"admin"}]}` {
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(bobs)+`","name":"Engine Works","role":"admin"}],"canCreate":true}` {
 				t.Errorf("Bob works on %s", body)
 			}
 			// The founder's account is the founder's still.
@@ -323,7 +323,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			s.want(bob, bobs, http.MethodGet, invitationsPath, "", http.StatusForbidden, "notAdmin")
 
 			// The founder's account stays while others are in their organization.
-			if status, body := s.Call(founder, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusConflict || !strings.Contains(body, "other people work in your organization") {
+			if status, body := s.Call(founder, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusConflict || !strings.Contains(body, "other people work in an organization of yours") {
 				t.Errorf("the founder's account, with others in: %d %s", status, body)
 			}
 
@@ -981,7 +981,7 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 					t.Errorf("%s ends at %s", name, end)
 				}
 				person := id(b)
-				s.want(person, person, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[]}`)
+				s.want(person, person, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[],"canCreate":true}`)
 				if answer == "/decline" {
 					answer = invitation + answer
 				}
@@ -1062,7 +1062,7 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 		// A start makes none either.
 		st.inviting(func(t *testing.T, s *site) {
 			gils := s.accountIn(member, founder)
-			s.want(member, gils, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[{"accountId":"`+b62(gils)+`","name":"Fays","role":"member"}]}`)
+			s.want(member, gils, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[{"accountId":"`+b62(gils)+`","name":"Fays","role":"member"}],"canCreate":true}`)
 			// Bob has his own, and is in Fay's too: his own while it can work.
 			_, token := s.invite(founder, founder, "bob@example.com", "member")
 			as(s, "Bob").sayYes(token, "google")
@@ -1089,7 +1089,7 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 			// Removed, Gil has none, and none is made but by themselves.
 			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
 			as(s, "Gil").signIn("google", "")
-			s.want(member, member, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[]}`)
+			s.want(member, member, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[],"canCreate":true}`)
 			for range 2 {
 				s.want(member, member, http.MethodPost, "/organization", "", http.StatusOK, `"name":"Personal"`)
 			}

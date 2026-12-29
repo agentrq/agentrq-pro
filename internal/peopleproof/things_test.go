@@ -293,13 +293,13 @@ func (s *site) make(p *person, tag string) things {
 
 	// The organization, of whoever is on their own page: somebody in it and
 	// somebody asked into it. An account somebody has in another's is no
-	// founder's.
+	// founder's, unless it is in one they made.
 	name, at, _ := strings.Cut(p.email, "@")
 	// Only so many invitations are open at once, and sent in a day: all but
 	// the latest go, and the count of the day starts again.
 	must(s.t, s.DB().Exec("UPDATE addon_authn_organizations SET sends = 0").Error)
 	must(s.t, s.DB().Exec(`DELETE FROM addon_authn_invitations WHERE id NOT IN (SELECT id FROM addon_authn_invitations ORDER BY id DESC LIMIT 4)`).Error)
-	if p.page == "" {
+	if p.page == "" || s.founded[p.id] {
 		colleague := s.signIn(n + "_colleague@" + at)
 		s.enter(p, colleague)
 		of["member"] = b62(colleague.id)
