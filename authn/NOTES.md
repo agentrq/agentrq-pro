@@ -96,6 +96,9 @@
   Never take a founder's account for the person's id: asked that way, another
   organization of theirs has no founder, and its admin can be removed, its
   subscription is never cancelled and nobody is told its data is deleted.
+- **One organization without a subscription** (`mayOwn`) is asked under the
+  person's lock, of the plans add-on (`limit.Unsubscribed`) in the same
+  transaction. Asked before it, two requests at once make two.
 - **That id moves with the account.** When root becomes id 1, the membership's
   `id` moves as well as its `user_id`; with `user_id` alone, root would get a
   second organization. An organization's own id is not an account's, and stays.

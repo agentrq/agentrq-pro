@@ -35,6 +35,9 @@ type Members interface {
 	// PlanOf is the plan of the account whose organization it is, which says
 	// how many may be.
 	PlanOf(ctx context.Context, accountID int64) (limit.Plan, error)
+	// IsUnsubscribed is whether account's organization has no plan while one
+	// can be bought.
+	IsUnsubscribed(ctx context.Context, accountID int64) (bool, error)
 	// SaveRole gives a member another role, and DeleteMember has them be in
 	// the organization no longer.
 	SaveRole(ctx context.Context, organizationID, userID int64, role model.Role) error
@@ -139,6 +142,13 @@ func (r *repository) CountPlaces(ctx context.Context, organizationID int64) (in,
 
 func (r *repository) PlanOf(ctx context.Context, accountID int64) (limit.Plan, error) {
 	return r.Plan(r.conn(ctx), accountID)
+}
+
+func (r *repository) IsUnsubscribed(ctx context.Context, accountID int64) (bool, error) {
+	if r.Unsubscribed == nil {
+		return false, nil
+	}
+	return r.Unsubscribed(r.conn(ctx), accountID)
 }
 
 func (r *repository) SaveName(ctx context.Context, id int64, name string) error {

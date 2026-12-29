@@ -195,7 +195,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed})
+	limit.HavePlans(&limit.Plans{Of: planOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
@@ -266,6 +266,15 @@ func planOf(terms entity.Terms) func(tx *gorm.DB, account int64) (limit.Plan, er
 	return func(tx *gorm.DB, account int64) (limit.Plan, error) {
 		ctx, r := repository.In(tx)
 		return controller.PlanOf(ctx, r, terms, account, time.Now())
+	}
+}
+
+// unsubscribed is whether account's organization has no plan while one can be
+// bought, as tx sees it.
+func unsubscribed(terms entity.Terms, stripeAccount string) func(tx *gorm.DB, account int64) (bool, error) {
+	return func(tx *gorm.DB, account int64) (bool, error) {
+		ctx, r := repository.In(tx)
+		return controller.Unsubscribed(ctx, r, terms, stripeAccount, account)
 	}
 }
 

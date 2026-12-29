@@ -29,6 +29,10 @@ func (m *memory) ListOwn(_ context.Context, userID int64) (out []model.Own, err 
 	return out, m.call("ListOwn")
 }
 
+func (m *memory) IsUnsubscribed(_ context.Context, accountID int64) (bool, error) {
+	return m.unsubscribed[accountID], m.call("IsUnsubscribed")
+}
+
 func (m *memory) DeleteOthers(_ context.Context, organizationID, accountID int64) error {
 	if err := m.call("DeleteOthers"); err != nil {
 		return err
@@ -181,6 +185,14 @@ func (l lateOwn) GetPersonalID(ctx context.Context, userID int64) (int64, error)
 	return l.Repository.GetPersonalID(ctx, userID)
 }
 
+// Making their Personal one anew counts theirs too, after holding writes.
+func TestEveryStepOfAPersonalOneAnewCanFail(t *testing.T) {
+	ctx := context.Background()
+	w, o := ownTown(t)
+	delete(w.members, ada)
+	w.failing(t, func() error { _, _, err := o.Create(ctx, ada, ""); return err }, "HoldWrites", "ListOwn")
+}
+
 // Whoever asked for a name gets an organization of that name, though their own
 // was made meanwhile.
 func TestAnotherRequestMadeTheirOwn(t *testing.T) {
@@ -200,18 +212,19 @@ func TestWhoMayCreate(t *testing.T) {
 			// A guest, who has none of their own: theirs they can make.
 			w.guests[eve], want = model.Guest{ID: eve}, true
 		}
-		if can, err := o.CanCreate(ctx, who); err != nil || can != want {
+		if can, _, err := o.CanCreate(ctx, who); err != nil || can != want {
 			t.Errorf("%d: %v, %v", who, can, err)
 		}
 	}
 	o.(*organizations).Inviting = false
-	if can, err := o.CanCreate(ctx, ada); err != nil || can {
+	if can, _, err := o.CanCreate(ctx, ada); err != nil || can {
 		t.Errorf("with inviting off: %v, %v", can, err)
 	}
-	if can, err := o.CanCreate(ctx, eve); err != nil || !can {
+	if can, _, err := o.CanCreate(ctx, eve); err != nil || !can {
 		t.Errorf("a guest with inviting off: %v, %v", can, err)
 	}
-	w.failing(t, func() error { _, err := o.CanCreate(ctx, ada); return err }, "HasNone")
+	o.(*organizations).Inviting = true
+	w.failing(t, func() error { _, _, err := o.CanCreate(ctx, ada); return err }, "HasNone", "ListOwn", "IsUnsubscribed")
 }
 
 func (m *memory) CountElsewhere(_ context.Context, userID, organizationID int64) (n int64, err error) {
@@ -335,5 +348,72 @@ func TestEveryStepOfAnAccountsDeletionCanFail(t *testing.T) {
 	w.fail, w.skip = map[string]error{"DeleteInvitationsOf": errDown}, map[string]int{"DeleteInvitationsOf": 1}
 	if err := DeleteAccount(ctx, w.memory, ada); !errors.Is(err, errDown) {
 		t.Errorf("the other organization's invitations: %v", err)
+	}
+}
+
+// Who has an organization of their own without a subscription makes no other,
+// and is told which: not one that was deleted, and not above the limit.
+func TestOneWithoutASubscription(t *testing.T) {
+	ctx := context.Background()
+	w, o := ownTown(t)
+	w.unsubscribed = map[int64]bool{ada: true}
+	own := w.members[ada].OrganizationID
+	row := w.organizations[own]
+	row.Name = "Personal"
+	w.organizations[own] = row
+	refused := func(what string, name string) {
+		t.Helper()
+		before := len(w.members)
+		var without Unsubscribed
+		if _, _, err := o.Create(ctx, ada, name); !errors.As(err, &without) || without.AccountID != ada || without.Name != "Personal" || len(w.members) != before {
+			t.Errorf("%s: %v", what, err)
+		}
+		if want := `your organization "Personal" has no subscription: subscribe for it, or delete it, before you create another`; without.Error() != want {
+			t.Errorf("%s: %q", what, without.Error())
+		}
+	}
+	refused("another", "Acme")
+	if can, one, err := o.CanCreate(ctx, ada); err != nil || can || one != (entity.Workplace{AccountID: ada, Name: "Personal"}) {
+		t.Errorf("may: %v, %+v, %v", can, one, err)
+	}
+	w.failing(t, func() error { _, _, err := o.CanCreate(ctx, ada); return err }, "GetOrganization")
+
+	w.unsubscribed = nil
+	account, _, err := o.Create(ctx, ada, "Acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A deleted one has no say.
+	w.unsubscribed = map[int64]bool{account: true}
+	w.deleted = append(w.deleted, w.members[account].OrganizationID)
+	if can, one, err := o.CanCreate(ctx, ada); err != nil || !can || one != (entity.Workplace{}) {
+		t.Errorf("deleted: %v, %+v, %v", can, one, err)
+	}
+	w.deleted = nil
+	// Without their Personal one, they have others all the same.
+	w.unsubscribed = map[int64]bool{account: true}
+	delete(w.members, ada)
+	var without Unsubscribed
+	if _, _, err := o.Create(ctx, ada, ""); !errors.As(err, &without) || without.AccountID != account {
+		t.Errorf("their Personal one anew: %v", err)
+	}
+	if _, there := w.members[ada]; there {
+		t.Error("it was made")
+	}
+}
+
+// Who has as many as one may is told no, and none of theirs is named: a
+// subscription would not help.
+func TestWhoHasTenMayNotCreate(t *testing.T) {
+	ctx := context.Background()
+	w, o := ownTown(t)
+	for i := 1; i < entity.MaxOwn; i++ {
+		if _, _, err := o.Create(ctx, ada, "Acme"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.unsubscribed = map[int64]bool{ada: true}
+	if can, one, err := o.CanCreate(ctx, ada); err != nil || can || one != (entity.Workplace{}) {
+		t.Errorf("may: %v, %+v, %v", can, one, err)
 	}
 }

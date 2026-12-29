@@ -8,16 +8,19 @@
 // account to switch to.
 const core = import.meta.glob('../../agentrq/frontend/src/composables/useAccountSwitch.js')
 
-export async function goToAccount(accountId, { switchers = core, location = globalThis.location } = {}) {
+export async function goToAccount(accountId, { switchers = core, location = globalThis.location, page = '/' } = {}) {
+  const at = (path) => `${(window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '')}${path}`
   const load = Object.values(switchers)[0]
   if (load) {
     try {
       const { switchAccount } = await load()
-      return await switchAccount(accountId)
+      // The app's switch loads its start page: another page is asked of it.
+      return await (page === '/' ? switchAccount(accountId) : switchAccount(accountId, { env: { location: { assign: () => location.assign(at(page)) } } }))
     } catch (err) {
       // Loaded again, the app says the account is not theirs, and offers theirs.
       console.error('Failed to switch account:', err)
     }
   }
-  location.assign(`${(window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '')}/`)
+  // Not switched: another page would be the last account's.
+  location.assign(at('/'))
 }

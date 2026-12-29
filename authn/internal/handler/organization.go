@@ -120,9 +120,11 @@ func (p OrganizationParams) list(c fiber.Ctx) error {
 		return failed(c, err, "a person's organizations could not be read")
 	}
 	res := mapper.WorkplacesToView(places)
-	if res.CanCreate, err = p.Organizations.CanCreate(ctx, p.person(c)); err != nil {
+	can, without, err := p.Organizations.CanCreate(ctx, p.person(c))
+	if err != nil {
 		return failed(c, err, "whether a person can make an organization could not be read")
 	}
+	res.CanCreate, res.Unsubscribed = can, mapper.UnsubscribedToView(without, plansPage)
 	return c.JSON(res)
 }
 
@@ -320,6 +322,10 @@ var answers = []struct {
 func failed(c fiber.Ctx, err error, what string) error {
 	if errors.Is(err, controller.ErrNoAccount) {
 		return refused(c, view.Error{Message: "not found", Code: fiber.StatusNotFound})
+	}
+	var without controller.Unsubscribed
+	if errors.As(err, &without) {
+		return refused(c, view.Error{Message: without.Error(), Code: fiber.StatusConflict, Reason: "unsubscribed", URL: plansPage})
 	}
 	for _, a := range answers {
 		if errors.Is(err, a.is) {

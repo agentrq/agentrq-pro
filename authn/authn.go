@@ -74,7 +74,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	people := controller.ServerAccounts{Find: h.SignIn.Account, Users: h.Users}
-	repo := repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs, Plan: limit.PlanOf})
+	repo := repository.New(repository.Params{DB: h.DB, Accounts: repository.AccountIDs, Plan: limit.PlanOf, Unsubscribed: limit.Unsubscribed})
 	orgs := controller.NewOrganizations(controller.OrganizationsParams{
 		Repository:      repo,
 		People:          people,

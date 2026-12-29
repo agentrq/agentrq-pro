@@ -131,6 +131,15 @@ func WorkplacesToView(ws []entity.Workplace) view.WorkplacesResponse {
 	return out
 }
 
+// UnsubscribedToView is the organization w, which gets a subscription at url;
+// nil for none.
+func UnsubscribedToView(w entity.Workplace, url string) *view.Unsubscribed {
+	if w.AccountID == 0 {
+		return nil
+	}
+	return &view.Unsubscribed{AccountID: monoflake.ID(w.AccountID).String(), Name: w.Name, URL: url}
+}
+
 // PersonalsToModel maps Personal organizations to the rows of each, in turn.
 func PersonalsToModel(personals []entity.Organization) ([]model.Organization, []model.Member) {
 	organizations, members := make([]model.Organization, len(personals)), make([]model.Member, len(personals))

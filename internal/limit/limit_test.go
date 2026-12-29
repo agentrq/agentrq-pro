@@ -160,6 +160,24 @@ func TestPlans(t *testing.T) {
 	}
 }
 
+// Without plans, or ones that do not say, nobody is without a subscription.
+func TestUnsubscribed(t *testing.T) {
+	t.Cleanup(func() { HavePlans(nil) })
+	for what, c := range map[string]struct {
+		plans *Plans
+		want  bool
+	}{
+		"no plans":     {nil, false},
+		"never asked":  {&Plans{}, false},
+		"what is said": {&Plans{Unsubscribed: func(_ *gorm.DB, account int64) (bool, error) { return account == 7, nil }}, true},
+	} {
+		HavePlans(c.plans)
+		if got, err := Unsubscribed(nil, 7); err != nil || got != c.want {
+			t.Errorf("%s: %v, %v", what, got, err)
+		}
+	}
+}
+
 // Who has a plan is told where to get another, and a plan that is not known is
 // no refusal.
 func TestTakeWithAPlan(t *testing.T) {

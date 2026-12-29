@@ -37,6 +37,8 @@ type memory struct {
 	made bool
 	// plan is every organization's.
 	plan limit.Plan
+	// unsubscribed are the accounts whose organization has no subscription.
+	unsubscribed map[int64]bool
 	// held runs once an organization is held, as what others did before that.
 	held func()
 	// sends are how many invitations were sent within the day.

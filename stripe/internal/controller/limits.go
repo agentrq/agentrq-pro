@@ -146,6 +146,33 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 	return out, nil
 }
 
+// Unsubscribed is whether account's organization has no plan while one can be
+// bought for it, as r sees it: none that runs, a payment that Stripe still tries
+// included, and none an admin gave it. terms are as PlanOf's, and stripeAccount
+// is the account of Stripe's there is now. It is never so of one that Billing
+// sells nothing to, as there would be no way out: one no admin has decided on,
+// one paid at a price unknown here, or one unpaid in another account (stuck).
+func Unsubscribed(ctx context.Context, r repository.Repository, terms entity.Terms, stripeAccount string, account int64) (bool, error) {
+	organization, _, err := r.OrganizationOf(ctx, account)
+	if err != nil || organization == 0 {
+		return false, err
+	}
+	rows, err := r.ListPlans(ctx)
+	if err != nil || !sellingWith(terms, rows) {
+		return false, err
+	}
+	row, err := r.GetByOrganization(ctx, organization)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	s := mapper.SubscriptionToEntity(row)
+	stuck := s.Status == entity.StatusUnpaid && s.StripeAccount != stripeAccount
+	return s.Status != entity.StatusFree && !runs(s.Status) && !s.UnknownPrice && !stuck, nil
+}
+
 // IsMember is whether whoever's account this is is in an organization and no
 // admin of it, as r sees it.
 func IsMember(ctx context.Context, r repository.Repository, account int64) (bool, error) {

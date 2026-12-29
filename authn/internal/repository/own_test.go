@@ -5,6 +5,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -163,4 +164,28 @@ func TestATransactionThatWaitedTooLong(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+}
+
+// Who has no subscription is asked of another add-on, in the transaction that
+// runs; with none to ask, nobody is without one.
+func TestIsUnsubscribed(t *testing.T) {
+	s := newSQLite(t)
+	if none, err := s.IsUnsubscribed(ctx, 7); none || err != nil {
+		t.Errorf("nobody to ask: %v, %v", none, err)
+	}
+	asking := New(Params{
+		DB: func(context.Context) *gorm.DB { return s.db },
+		Unsubscribed: func(tx *gorm.DB, account int64) (bool, error) {
+			var n int64
+			return account == 7, tx.Model(&model.Member{}).Count(&n).Error
+		},
+	})
+	s.must(asking.Transaction(ctx, func(tx Repository) error {
+		for account, want := range map[int64]bool{7: true, 8: false} {
+			if none, err := tx.IsUnsubscribed(ctx, account); none != want || err != nil {
+				t.Errorf("%d: %v, %v", account, none, err)
+			}
+		}
+		return nil
+	}))
 }
