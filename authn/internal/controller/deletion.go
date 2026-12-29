@@ -136,8 +136,13 @@ func (d *deletions) Delete(ctx context.Context, by entity.Acting, name string) e
 		return err
 	}
 	// One transaction, holding the organization: who joins it holds it too, and
-	// is either counted here or finds no invitation.
+	// is either counted here or finds no invitation. The person is held first, as
+	// by the deletion of their account: of two of their organizations deleted at
+	// once, the second finds the first gone.
 	err = d.Repository.Transaction(ctx, func(tx repository.Repository) error {
+		if err := tx.HoldPerson(ctx, by.PersonID); err != nil {
+			return err
+		}
 		there, err := tx.HoldOrganization(ctx, id)
 		if err != nil {
 			return err

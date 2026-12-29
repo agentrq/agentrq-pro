@@ -74,6 +74,8 @@ func (f *deletingRepository) Transaction(_ context.Context, steps func(repositor
 	return steps(f)
 }
 
+func (f *deletingRepository) HoldPerson(context.Context, int64) error { return f.step("person") }
+
 func (f *deletingRepository) HoldOrganization(context.Context, int64) (bool, error) {
 	return !f.gone, f.step("hold")
 }
@@ -182,7 +184,7 @@ func TestDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"hold", "get", "member", "elsewhere", "invitations", "people", "delete", "tell"}; !slices.Equal(f.did[:8], want) {
+	if want := []string{"person", "hold", "get", "member", "elsewhere", "invitations", "people", "delete", "tell"}; !slices.Equal(f.did[:9], want) {
 		t.Errorf("did %q", f.did)
 	}
 	if want := (addon.Count{Action: "organization_delete", UserID: 7, Actor: "human"}); len(counted) != 2 || !reflect.DeepEqual(counted[0], want) || closed != 2 {
@@ -207,6 +209,7 @@ func TestDeleteRefuses(t *testing.T) {
 		"not named":            {typed: "personal", want: ErrNameNotTyped},
 		"the only one":         {change: func(f *deletingRepository) { f.others = 0 }, want: ErrOnlyOne},
 		"others in it":         {change: func(f *deletingRepository) { f.people = 2 }, want: ErrNotAlone},
+		"the person unheld":    {change: func(f *deletingRepository) { f.fail["person"] = errDown }, want: errDown},
 		"unheld":               {change: func(f *deletingRepository) { f.fail["hold"] = errDown }, want: errDown},
 		"unread":               {change: func(f *deletingRepository) { f.fail["get"] = errDown }, want: errDown},
 		"the others unread":    {change: func(f *deletingRepository) { f.fail["elsewhere"] = errDown }, want: errDown},

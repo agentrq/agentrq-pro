@@ -31,7 +31,7 @@ func TestCanceledInAFoundedOrganization(t *testing.T) {
 		t.Errorf("the founder's account is %d, %v", account, err)
 	}
 	w.repo.fails = "OrganizationOf"
-	if err := w.tell(ctx, 1, letter{DeletesAt: now.Add(day)}, func(letter) (string, string) { return "", "" }, &round{}); !errors.Is(err, down) {
+	if err := w.tell(ctx, 1, letter{DeletesAt: now.Add(day)}, func(letter) (string, string) { return "", "" }, now.Add(later), &round{}); !errors.Is(err, down) {
 		t.Errorf("told without knowing whose it is: %v", err)
 	}
 }

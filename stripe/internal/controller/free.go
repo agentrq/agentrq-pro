@@ -35,8 +35,24 @@ const (
 	saveTime = 2 * time.Second
 )
 
-// errSilent is a mail server that does not answer.
-var errSilent = errors.New("the mail server does not answer")
+var (
+	// errSilent is a mail server that does not answer.
+	errSilent = errors.New("the mail server does not answer")
+	// errWaits is an email that was not tried, as it did not for others.
+	errWaits = errors.New("the mail server did not answer for others, so this waits")
+	// errLate is a claim that is over, or as good as: another server may have it.
+	errLate = errors.New("this server was held up, and another one may be telling them")
+	// errPanicked is a step that panicked, which is in the log.
+	errPanicked = errors.New("it panicked")
+)
+
+// guard is what step answers, and errPanicked when it panics: what, in the
+// background, ends neither the server nor what comes after it.
+func guard(what string, step func() error) (err error) {
+	err = errPanicked
+	defer recovered.Log("[stripe] " + what)
+	return step()
+}
 
 func (c *controller) FreePlan(ctx context.Context) (entity.FreePlan, error) {
 	rows, err := c.Repository.ListFreeEndings(ctx)
@@ -121,9 +137,10 @@ func (c *controller) look() {
 // to those that are paid soon or were cancelled, until ctx ends.
 func (c *controller) runNotices(ctx context.Context) {
 	if now := c.Now(); c.MailOn() {
-		// Email may have been off when a date was set. A claim is never further
-		// ahead than later.
-		if err := c.Repository.SaveFreeUntoldDue(ctx, now, now.Add(later)); err != nil {
+		// Email may have been off when a date was set. What may have gone waits
+		// for up to a day (afterSilence), and is left to that: a restart would
+		// send it again.
+		if err := c.Repository.SaveFreeUntoldDue(ctx, now, now.Add(day+clocks)); err != nil {
 			zlog.Warn().Err(err).Msg("[stripe] whom nobody told of the end of the Free plan could not be looked up; they are at the date")
 		}
 	}
@@ -190,11 +207,14 @@ func (c *controller) seeToDue(ctx context.Context, due func(ctx context.Context,
 		}
 		broke := false
 		for _, row := range rows {
-			claimed := c.Now().Add(later)
+			wait := later
 			if r.silent() {
 				// Before those that hang, in the next round.
-				claimed = c.Now().Add(soon)
+				wait = soon
 			}
+			// By the clock on the wall, without Go's other one: that stands
+			// still while the machine is suspended.
+			claimed := c.Now().Add(wait).Round(0)
 			finished := false
 			func() {
 				defer recovered.Log("[stripe] seeing to an organization")
@@ -244,10 +264,17 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 		s, says, next = stepFree(read, now, mail)
 	}
 	if says != nil && mail {
-		if err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.FreeEndsAt}, says, r); err != nil && (untold(was) || !errors.Is(err, entity.ErrNoAddress)) {
-			if was.FreeTold == entity.ToldNothing || was.FreeTold == entity.ToldNobody {
+		if err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.FreeEndsAt}, says, claimed, r); err != nil && (untold(was) || !errors.Is(err, entity.ErrNoAddress)) {
+			again := claimed
+			if errors.Is(err, errSilent) {
+				again = afterSilence(now, s.FreeEndsAt, claimed)
+			}
+			unheard := was.FreeTold == entity.ToldNothing || was.FreeTold == entity.ToldNobody
+			if unheard {
 				was.FreeTold = entity.ToldNobody
-				err = errors.Join(err, c.keepTold(ctx, was, claimed, now, claimed))
+			}
+			if unheard || !again.Equal(claimed) {
+				err = errors.Join(err, c.keepTold(ctx, was, again, now, claimed))
 			}
 			return err
 		}
@@ -263,6 +290,21 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 		audit.SuccessFromContext(ctx, AuditFreeEnded).Str("organization_id", mapper.IDToView(s.OrganizationID)).Msg("the Free plan of an organization ended")
 	}
 	return nil
+}
+
+// afterSilence is when to send an email again that the mail server took without
+// an answer. It may have gone all the same, so that is not each hour but a day
+// later, or halfway to before, the time that it tells of, if that is sooner:
+// they are to hear of it before. Never sooner than claimed.
+func afterSilence(now, before, claimed time.Time) time.Time {
+	wait := day
+	if half := before.Sub(now) / 2; half > 0 {
+		wait = min(wait, half)
+	}
+	if at := now.Add(wait); at.After(claimed) {
+		return at
+	}
+	return claimed
 }
 
 // readCheckout reads whether an organization paid for the checkout it opened,
@@ -354,7 +396,7 @@ func (c *controller) send(ctx context.Context, userID int64, subject, body strin
 	mail, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.mailTime)
 	go func() {
 		defer cancel()
-		sent <- email(mail, userID, subject, body)
+		sent <- guard("sending an email", func() error { return email(mail, userID, subject, body) })
 	}()
 	limit := time.NewTimer(c.mailTime)
 	defer limit.Stop()
@@ -378,7 +420,9 @@ func (c *controller) send(ctx context.Context, userID int64, subject, body strin
 // for that one: the others get it only if they are no admin any more, or have no
 // address. That data is deleted is told to whose account it is first, and to
 // nobody while that fails: it must not go because somebody else heard of it.
-func (c *controller) tell(ctx context.Context, organizationID int64, l letter, says email, r *round) error {
+// claimed is until when the email is this server's to send: one that was frozen
+// meanwhile sends nothing, as another has sent it.
+func (c *controller) tell(ctx context.Context, organizationID int64, l letter, says email, claimed time.Time, r *round) error {
 	admins, err := c.Repository.ListAdmins(ctx, organizationID)
 	if err != nil {
 		return err
@@ -410,7 +454,11 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	told := 0
 	for _, id := range admins {
 		if r.silent() {
-			failed = errors.Join(failed, errSilent)
+			failed = errors.Join(failed, errWaits)
+			break
+		}
+		if !c.Now().Add(time.Minute).Before(claimed) {
+			failed = errors.Join(failed, errLate)
 			break
 		}
 		err := c.send(ctx, id, subject, body)

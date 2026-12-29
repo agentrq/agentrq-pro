@@ -96,12 +96,22 @@ func TestOwnOrganizations(t *testing.T) {
 		if err := (Accounts{}).Lock(s.db, 710); err != nil {
 			t.Errorf("not held: %v", err)
 		}
-		// Not one they were removed from, nor their own.
-		for _, id := range []int64{730, 7} {
-			if _, err := (Accounts{}).Get(s.db, id); !errors.Is(err, addon.ErrNotFound) {
-				t.Errorf("account %d: %v", id, err)
-			}
+		// So is that in another's organization, which goes with its data. Not
+		// their own.
+		if a, err := (Accounts{}).Get(s.db, 730); err != nil || a.ID != 730 || a.DeletedAt != nil {
+			t.Errorf("of who was in another's: %+v, %v", a, err)
 		}
+		if err := (Accounts{}).Lock(s.db, 730); err != nil {
+			t.Errorf("not held: %v", err)
+		}
+		if _, err := (Accounts{}).Get(s.db, 7); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("their own: %v", err)
+		}
+		unread := s.fail("query", 4)
+		if _, err := (Accounts{}).Get(s.db, 730); !errors.Is(err, errDown) {
+			t.Errorf("not read whether they were in another's: %v", err)
+		}
+		unread()
 		// Nor one of an organization that was not deleted.
 		s.must(s.db.Model(&model.Organization{}).Where("id = ?", 71).Update("deleted_at", nil).Error)
 		if _, err := (Accounts{}).Get(s.db, 710); !errors.Is(err, addon.ErrNotFound) {
@@ -122,7 +132,7 @@ func TestHoldPerson(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		s.addAccount(7, "ada@example.com", nil)
 		hold := func(id int64) error {
-			return s.db.Transaction(func(tx *gorm.DB) error { return HoldPerson(tx, id) })
+			return s.Transaction(ctx, func(r Repository) error { return r.HoldPerson(ctx, id) })
 		}
 		s.must(hold(7))
 		s.must(hold(404))

@@ -625,8 +625,11 @@ func (c *controller) readDue(ctx context.Context) error {
 			if !mine {
 				continue
 			}
-			_, err = c.Refresh(ctx, row.OrganizationID)
-			if err == nil || unclear(err) {
+			err = guard("reading a subscription", func() error {
+				_, err := c.Refresh(ctx, row.OrganizationID)
+				return err
+			})
+			if err == nil || unclear(err) || errors.Is(err, errPanicked) {
 				failed = 0
 			} else if failed++; failed > 1 {
 				return err

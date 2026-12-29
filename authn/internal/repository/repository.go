@@ -39,6 +39,9 @@ type (
 		// HoldWrites writes nothing, and holds the right to write until the
 		// transaction ends.
 		HoldWrites(ctx context.Context) error
+		// HoldPerson keeps everyone else who holds the person waiting until the
+		// transaction ends.
+		HoldPerson(ctx context.Context, personID int64) error
 
 		// GetPersonalID is the id of a person's Personal organization;
 		// ErrNotFound when they have none.
@@ -294,6 +297,10 @@ func snapshot(db *gorm.DB) []*sql.TxOptions {
 // as an operator's DSN need not have _txlock=immediate.
 func (r *repository) HoldWrites(ctx context.Context) error {
 	return r.conn(ctx).Model(&model.Member{}).Where("id = 0").UpdateColumn("role", gorm.Expr("role")).Error
+}
+
+func (r *repository) HoldPerson(ctx context.Context, personID int64) error {
+	return HoldPerson(r.conn(ctx), personID)
 }
 
 func (r *repository) GetPersonalID(ctx context.Context, userID int64) (int64, error) {
