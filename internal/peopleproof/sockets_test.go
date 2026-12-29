@@ -73,8 +73,9 @@ func (s *site) answered(p *person, r request) map[string]string {
 	return text
 }
 
-// A removed member's machine, their terminal and the ACP connection their
-// token opened are ended. The founder's go on.
+// A removed member's terminal and the ACP connection their token opened are
+// ended. The founder's go on. Their machine's own connection stays, as that of
+// any closed account does: nothing is sent to it, and nothing of it is shown.
 func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
@@ -86,7 +87,7 @@ func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 		session           string
 		again             string
 		lent              map[string]string
-		daemon, term, acp <-chan struct{}
+		term, acp <-chan struct{}
 	}
 	holding := func(p *person, tag string) held {
 		h := held{theirs: s.make(p, tag)}
@@ -96,7 +97,6 @@ func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 		status, daemon := s.dial("/api/v1/daemon/connect", map[string]string{"Authorization": "Bearer " + machine["machineToken"],
 			"X-AgentRQ-Machine-Id": machine["machineId"], "X-AgentRQ-User-Id": machine["userId"]})
 		isOpen(t, "the machine's socket", status, daemon)
-		h.daemon = daemon
 		m := &maker{s: s, p: p, of: things{}, next: time.Now().UnixNano() / 1000}
 		session := m.id()
 		now := time.Now()
@@ -121,7 +121,7 @@ func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 	// Shorter than the server gives a silent connection, 60 seconds, after
 	// which an ACP connection ends whoever's it is.
 	deadline := time.Now().Add(30 * time.Second)
-	for name, ended := range map[string]<-chan struct{}{"machine": lost.daemon, "terminal": lost.term, "ACP connection": lost.acp} {
+	for name, ended := range map[string]<-chan struct{}{"terminal": lost.term, "ACP connection": lost.acp} {
 		select {
 		case <-ended:
 		case <-time.After(time.Until(deadline)):
