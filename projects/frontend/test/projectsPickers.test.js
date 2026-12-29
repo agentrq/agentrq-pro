@@ -4,7 +4,7 @@
 
 // The Team Projects UI kit: the inline property pickers and the day button.
 
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createApp, h, nextTick, reactive } from 'vue';
 import { createPinia } from 'pinia';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
@@ -605,83 +605,114 @@ describe('DayButton', () => {
     picker(r).value = value;
     picker(r).dispatchEvent(new Event('change'));
   };
-  const opened = (props = {}) => {
-    const r = mount(DayButton, { modelValue: '2027-01-15', label: 'Target date', ...props });
+  const opened = () => {
+    const r = mount(DayButton, { modelValue: '2027-01-15', label: 'Target date' });
     picker(r).showPicker = vi.fn();
     return r;
   };
   const click = (el, detail) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
 
-  it('holds the field focused while the picker is open, so leaving it closes the picker', async () => {
-    const r = opened();
-    click(button(r), 1);
-    await nextTick();
-    expect(document.activeElement).toBe(picker(r));
-    expect(picker(r).hasAttribute('aria-hidden')).toBe(false);
-    expect(picker(r).getAttribute('aria-label')).toBe('Target date');
-    // Opened with the mouse: no focus ring on the day.
-    expect(button(r).classList.contains('ring-2')).toBe(false);
-    picker(r).blur();
-    await nextTick();
-    expect(picker(r).getAttribute('aria-hidden')).toBe('true');
-  });
+  describe('in Safari, whose picker stays open', () => {
+    beforeEach(() => vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Apple Computer, Inc.'));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
 
-  it('closes the picker once a day is picked with the mouse', async () => {
-    const r = opened();
-    click(button(r), 1);
-    pickDay(r, '2027-02-01');
-    expect(r.state.changes).toEqual(['2027-02-01']);
-    expect(document.activeElement).toBe(document.body);
-  });
+    it('holds the field focused while the picker is open, so leaving it closes the picker', async () => {
+      const r = opened();
+      click(button(r), 1);
+      await nextTick();
+      expect(document.activeElement).toBe(picker(r));
+      expect(picker(r).hasAttribute('aria-hidden')).toBe(false);
+      expect(picker(r).getAttribute('aria-label')).toBe('Target date');
+      // Opened with the mouse: no focus ring on the day.
+      expect(button(r).classList.contains('ring-2')).toBe(false);
+      picker(r).blur();
+      await nextTick();
+      expect(picker(r).getAttribute('aria-hidden')).toBe('true');
+    });
 
-  it('gives the button the focus back when it was opened from the keyboard', async () => {
-    const r = opened();
-    click(button(r), 0);
-    await nextTick();
-    expect(button(r).classList.contains('ring-2')).toBe(true);
-    pickDay(r, '2027-02-01');
-    expect(document.activeElement).toBe(button(r));
-  });
-
-  it('goes back to the button on Enter, Escape or Tab in the unseen field, and keeps other keys', () => {
-    const r = opened();
-    const outside = vi.fn();
-    r.el.addEventListener('keydown', outside);
-    for (const [k, kept] of [['Enter', true], ['Escape', true], ['Tab', false]]) {
-      click(button(r), 0);
-      const e = key(picker(r), k);
+    it('leaves the field for the button once a day is picked, with a ring only from the keyboard', async () => {
+      const r = opened();
+      const focus = vi.spyOn(button(r), 'focus');
+      click(button(r), 1);
+      pickDay(r, '2027-02-01');
+      expect(r.state.changes).toEqual(['2027-02-01']);
       expect(document.activeElement).toBe(button(r));
-      expect(e.defaultPrevented).toBe(kept);
-    }
-    // Only Tab goes on past the field: Escape would else leave the page.
-    expect(outside.mock.calls.map(([e]) => e.key)).toEqual(['Tab']);
-    click(button(r), 0);
-    expect(key(picker(r), 'ArrowUp').defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(picker(r));
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: false });
+      click(button(r), 0);
+      await nextTick();
+      expect(button(r).classList.contains('ring-2')).toBe(true);
+      pickDay(r, '2027-02-02');
+      expect(document.activeElement).toBe(button(r));
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: true });
+    });
+
+    it('gives every key pressed on the unseen field to the button, so none edits the day', async () => {
+      const r = opened();
+      const outside = vi.fn();
+      r.el.addEventListener('keydown', outside);
+      for (const [k, kept] of [['Enter', true], ['Escape', true], ['ArrowUp', true], ['2', true], ['Tab', false]]) {
+        click(button(r), 0);
+        const e = key(picker(r), k);
+        expect(document.activeElement).toBe(button(r));
+        expect(e.defaultPrevented).toBe(kept);
+      }
+      // Escape goes no further: it would leave the page.
+      expect(outside.mock.calls.map(([e]) => e.key)).not.toContain('Escape');
+      click(button(r), 0);
+      for (const held of ['ctrlKey', 'metaKey', 'altKey']) expect(key(picker(r), 'r', { [held]: true }).defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(picker(r));
+      expect(r.state.changes).toBeUndefined();
+      key(picker(r), 'Delete');
+      expect(r.state.changes).toEqual(['']);
+    });
+
+    it('still closes on a pick after the field was left with a key', () => {
+      const r = opened();
+      click(button(r), 1);
+      key(picker(r), 'Escape');
+      click(button(r), 1);
+      pickDay(r, '2027-02-01');
+      expect(document.activeElement).toBe(button(r));
+    });
+
+    it('does not take a day for picked while it is keyed, on a phone, or as the field is left', () => {
+      const r = opened();
+      click(button(r), 1);
+      // Typed, with a modifier so that the key stays with the field.
+      key(picker(r), 'ArrowDown', { altKey: true });
+      pickDay(r, '2027-02-02');
+      expect(document.activeElement).toBe(picker(r));
+      // The mouse is back in the calendar.
+      picker(r).dispatchEvent(new Event('pointerdown'));
+      vi.stubGlobal('matchMedia', (q) => ({ matches: q === '(pointer: coarse)' }));
+      pickDay(r, '2027-02-03');
+      expect(document.activeElement).toBe(picker(r));
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      picker(r).blur();
+      pickDay(r, '2027-02-04');
+      expect(document.activeElement).toBe(document.body);
+      click(button(r), 1);
+      pickDay(r, '2027-02-05');
+      expect(document.activeElement).toBe(button(r));
+      expect(r.state.changes).toEqual(['2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05']);
+    });
   });
 
-  it('keeps the field while a day is being typed into it, or a phone\'s wheels turn', () => {
+  it('leaves other browsers\' pickers alone', () => {
+    // jsdom names Safari's maker.
+    const vendor = vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Google Inc.');
     const r = opened();
+    button(r).focus();
     click(button(r), 1);
-    key(picker(r), '2');
-    pickDay(r, '2027-02-02');
+    expect(document.activeElement).toBe(button(r));
+    picker(r).focus();
+    pickDay(r, '2027-02-01');
     expect(document.activeElement).toBe(picker(r));
-    picker(r).dispatchEvent(new KeyboardEvent('keyup', { key: '2' }));
-    vi.stubGlobal('matchMedia', (q) => ({ matches: q === '(pointer: coarse)' }));
-    pickDay(r, '2027-02-03');
-    expect(document.activeElement).toBe(picker(r));
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    pickDay(r, '2027-02-04');
-    expect(document.activeElement).toBe(document.body);
-    vi.unstubAllGlobals();
-    // A key whose release went elsewhere does not outlast the field's focus.
-    click(button(r), 1);
-    key(picker(r), '2');
-    picker(r).blur();
-    click(button(r), 1);
-    pickDay(r, '2027-02-05');
-    expect(document.activeElement).toBe(document.body);
-    expect(r.state.changes).toEqual(['2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05']);
+    expect(r.state.changes).toEqual(['2027-02-01']);
+    vendor.mockRestore();
   });
 
   it('without showPicker, or refused, focuses the field instead', () => {
@@ -690,6 +721,10 @@ describe('DayButton', () => {
     button(r).click();
     expect(document.activeElement).toBe(picker(r));
     expect(picker(r).hasAttribute('min')).toBe(false);
+    expect(key(picker(r), '2').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(picker(r));
+    key(picker(r), 'Enter');
+    expect(document.activeElement).toBe(button(r));
   });
 
   it('clears the day with Delete or Backspace, and leaves other keys alone', async () => {

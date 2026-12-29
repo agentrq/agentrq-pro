@@ -131,6 +131,7 @@ const pickKind = async (test) => {
 // A day picked in the browser's calendar: the field leaves, which closes
 // Safari's, and comes back with the day.
 const picksAndCloses = async (test, value) => {
+  const vendor = vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Apple Computer, Inc.');
   const field = $(`[data-test=${test}]`);
   const left = vi.fn();
   field.addEventListener('blur', left);
@@ -142,6 +143,7 @@ const picksAndCloses = async (test, value) => {
   expect(left).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe(value);
+  vendor.mockRestore();
 };
 // Opens a PropertyMenu and picks the option labeled `label`.
 const pickOption = async (test, label) => {

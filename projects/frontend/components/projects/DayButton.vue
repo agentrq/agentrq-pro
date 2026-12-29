@@ -9,8 +9,8 @@
      none, and it is picked with the browser's date picker, as DateTimeInput
      picks its date, which draws no clock. Enter or a click opens the picker;
      Delete or Backspace clears the day. `pastWarning` turns a day before
-     today red, for a target or a due date. The hidden field holds the focus
-     while the picker is open: Safari's closes only when the field loses it. -->
+     today red, for a target or a due date. In Safari the hidden field holds
+     the focus while the picker is open, which closes only when it leaves. -->
 <template>
   <span class="relative inline-flex" data-test="day-button">
     <button ref="button" type="button" :aria-label="ariaLabel" :title="title" :aria-disabled="disabled ? 'true' : null"
@@ -28,7 +28,7 @@
 
 <script setup>
 import { computed, ref } from 'vue';
-import { vClosesOnPick } from '../../utils/datePicker';
+import { calendarStaysOpen, vClosesOnPick } from '../../utils/datePicker';
 import { formatDay, isDay, isPast, longDay, today } from '../../utils/projects';
 
 const props = defineProps({
@@ -65,29 +65,39 @@ const ariaLabel = computed(() => (day.value ? title.value : `${props.label}: non
 function set(value) {
   if (value !== day.value) emit('update:modelValue', value);
 }
+// Whether the picker is open over the field, rather than the field typed into.
+let picking = false;
 function pick(e) {
   if (props.disabled) return;
   // A click made with the keyboard counts no presses.
   byKeyboard.value = e.detail === 0;
-  input.value.focus({ preventScroll: true });
+  if (calendarStaysOpen()) input.value.focus({ preventScroll: true });
   try {
     input.value.showPicker();
+    picking = true;
   } catch {
     // No showPicker (an older browser), or it refused: the field itself takes the keys.
+    picking = false;
+    input.value.focus();
   }
+}
+function focusButton(focusVisible) {
+  button.value.focus({ preventScroll: true, focusVisible });
 }
 function leave() {
-  input.value.blur();
-  if (byKeyboard.value) button.value.focus({ preventScroll: true });
+  focusButton(byKeyboard.value);
 }
-// Enter, Escape and Tab in the unseen field go back to the button; Tab then moves on from it.
+// A key pressed on the unseen field is the button's, so that none edits the day
+// unseen; Tab then moves on from there. A field being typed into keeps all but
+// the keys that end it.
 function onFieldKeydown(e) {
-  if (!['Enter', 'Escape', 'Tab'].includes(e.key)) return;
-  if (e.key !== 'Tab') {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-  button.value.focus({ preventScroll: true });
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!picking && !['Enter', 'Escape', 'Tab'].includes(e.key)) return;
+  if (e.key !== 'Tab') e.preventDefault();
+  // Escape closes the picker, and would else leave the page too.
+  if (e.key === 'Escape') e.stopPropagation();
+  focusButton(true);
+  onKeydown(e);
 }
 function onKeydown(e) {
   if (props.disabled || (e.key !== 'Delete' && e.key !== 'Backspace') || !day.value) return;

@@ -132,23 +132,32 @@ test('a project made by one member shows to the other as it is made, and the cap
   await shots(ada, 'project')
   await shots(bea, 'project-bea')
 
-  // A day is picked in the browser's calendar, opened from a field nobody sees.
-  // The field holds the focus while it is open, and leaves it once a day is
-  // picked: Safari's calendar closes only then.
+  // Safari's calendar, opened from a field nobody sees, closes only when that
+  // field loses the focus: it holds it, and leaves once a day is picked. This
+  // browser is told it is Safari for the walk; the others keep the focus put.
   const start = ada.locator('[data-test=day-button]:visible').first()
   const startButton = start.getByRole('button')
   const startField = start.getByTestId('day-input')
   await startButton.click()
+  await expect(startField).not.toBeFocused()
+  await ada.keyboard.press('Escape')
+  await ada.evaluate(() => Object.defineProperty(navigator, 'vendor', { configurable: true, get: () => 'Apple Computer, Inc.' }))
+  await startButton.click()
   await expect(startField).toBeFocused()
   await startField.fill(day(1))
-  await expect(startField).not.toBeFocused()
-  await expect(startButton).not.toBeFocused()
+  await expect(startButton).toBeFocused()
+  expect(await startButton.evaluate((b) => b.matches(':focus-visible'))).toBe(false)
   await expect(bea.locator('[data-test=day-button]:visible').first()).not.toHaveText('Start')
-  // Opened from the keyboard, the day gets the focus back.
+  // Opened from the keyboard, the day shows where the focus is. This
+  // browser's own calendar is still open and would take the key: a click
+  // elsewhere closes it.
+  await ada.locator('body').click({ position: { x: 700, y: 20 } })
   await startButton.press('Enter')
   await expect(startField).toBeFocused()
   await startField.fill(day(2))
   await expect(startButton).toBeFocused()
+  expect(await startButton.evaluate((b) => b.matches(':focus-visible'))).toBe(true)
+  await ada.evaluate(() => delete navigator.vendor)
 
   // A change from a version someone has changed since is refused, never applied.
   const stale = await ada.request.patch(`${API}/teams/${team.id}/projects/${projectId}`, { data: { priority: 'low', version: created.project.version } })
