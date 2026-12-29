@@ -64,7 +64,7 @@ func (c *checker) team(t projectentity.AccountTeam, seen map[int64]bool) {
 		c.project(p)
 		for _, i := range p.Issues {
 			if i.Number <= 0 || i.Number > maxNumber || numbers[i.Number] {
-				c.problems.Add("issue %q has no number of its own", i.Title)
+				c.problems.Add("issue %.60q has no number of its own", i.Title)
 			}
 			numbers[i.Number] = true
 		}
@@ -72,12 +72,12 @@ func (c *checker) team(t projectentity.AccountTeam, seen map[int64]bool) {
 }
 
 func (c *checker) project(p projectentity.AccountProject) {
-	label := fmt.Sprintf("project %q", p.Name)
+	label := fmt.Sprintf("project %.60q", p.Name)
 	c.id(c.ids, p.ID, label)
 	c.err(label, project.Check(projectentity.ProjectFields{Name: &p.Name, Summary: &p.Summary, Description: &p.Description, Icon: &p.Icon,
 		Color: &p.Color, Status: &p.Status, Priority: &p.Priority, StartDate: &p.StartDate, TargetDate: &p.TargetDate}))
 	for _, m := range p.Milestones {
-		label := fmt.Sprintf("milestone %q", m.Name)
+		label := fmt.Sprintf("milestone %.60q", m.Name)
 		c.id(c.ids, m.ID, label)
 		c.err(label, project.CheckMilestone(projectentity.MilestoneFields{Name: &m.Name, Description: &m.Description, TargetDate: &m.TargetDate}))
 	}
@@ -85,7 +85,7 @@ func (c *checker) project(p projectentity.AccountProject) {
 		c.link(label, l)
 	}
 	for _, i := range p.Issues {
-		label := fmt.Sprintf("issue %q", i.Title)
+		label := fmt.Sprintf("issue %.60q", i.Title)
 		c.id(c.ids, i.ID, label)
 		c.err(label, issue.Check(projectentity.IssueFields{Title: &i.Title, Description: &i.Description, Status: &i.Status, Priority: &i.Priority, DueDate: &i.DueDate}))
 		if accountdata.HasNUL(i.Description) {
