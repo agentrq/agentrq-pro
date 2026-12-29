@@ -213,7 +213,7 @@ type Consent struct {
 
 // Billing is what an organization has and can buy.
 type Billing struct {
-	AccountID int64
+	OrganizationID int64
 	// Its Seats are all the people of one that is on Free.
 	Subscription
 	// Plan is the plan they have, or had, and Period how often it is paid;

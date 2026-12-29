@@ -1,8 +1,8 @@
 # Authorization
 
-Every request of a signed-in person at the address of an object is checked against the organization the object belongs to: a member of it goes on, and anyone else is told there is no such object.
+Every request of a signed-in person at the address of an object is checked against the organization the object belongs to: the person whose account it is in goes on, and anyone else, a colleague or an admin among them, is told there is no such object.
 
-Everyone is in the [organization](../authn/README.md#organizations) of their own, and what they make belongs to it, so **nothing changes for anyone today**. It is the base for organizations that more than one person is in.
+Each person in an [organization](../authn/README.md#organizations) has an account there of their own, and what they make in it belongs to the organization.
 
 Authorization is an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md): free for noncommercial use. For a commercial license, email license@agentrq.com with the subject "Commercial License for Authorization Add-on".
 
@@ -43,4 +43,4 @@ A request that meets one of the first two does the same for all its owner's obje
 
 What it cannot repair, it leaves, and the server starts. The log then has one error line with how many objects there are and how many have their organization, and what to look for: a trigger, a rule or a constraint of your own on the table `addon_authz_relations`. Remove it and restart the server. Meanwhile everyone can go on making and deleting what is theirs, and each time the database refuses is one more error line. A check of yours that is deferred to the commit is the exception: what it refuses is not made or deleted at all.
 
-**Until then nobody gets an object that is not theirs.** Such an object goes by its owner: the owner, and who is in the owner's own organization, can open it, and to anyone else it does not exist.
+**Until then nobody gets an object that is not theirs.** Such an object goes by its owner: the owner can open it, and to anyone else it does not exist.

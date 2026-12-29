@@ -49,9 +49,6 @@ const (
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
 	memberDelete     = "organization_member:delete"
-	memberWaiting    = "organization_member:waiting"
-	// The server's: the question before a removal lists the machines.
-	machineList = "machine:list"
 
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
@@ -68,10 +65,9 @@ func AnswerRoutes() []string {
 }
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
-// be removed, to see and take back who is invited, to see what of somebody's
-// will wait, and to choose which machines ask first.
+// be removed, and to see and take back who is invited.
 func RemovalRoutes() []string {
-	return []string{memberDelete, memberWaiting, invitationList, invitationDelete, machineList}
+	return []string{memberDelete, invitationList, invitationDelete}
 }
 
 // noOrganizationPage is the web app's page for somebody in no organization.
@@ -103,7 +99,6 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		r.Post("/organization/invitations/:id/send", p.sendAgain).Name("organization_invitation:send")
 		r.Put("/organization/members/:userId", p.setRole).Name("organization_member:update")
 		r.Delete("/organization/members/:userId", p.remove).Name(memberDelete)
-		r.Get("/organization/members/:userId/waiting", p.waiting).Name(memberWaiting)
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
@@ -151,9 +146,6 @@ func (p OrganizationParams) get(c fiber.Ctx) error {
 	res := mapper.OrganizationToView(org)
 	if org.Seats > 0 || org.SeatsUnknown || org.Ordered > 0 {
 		res.Organization.PlansURL = plansPage
-	}
-	if org.PausedWork > 0 {
-		res.Organization.PausedWorkURL = addon.PausedWorkPath
 	}
 	return c.JSON(res)
 }
@@ -248,28 +240,10 @@ func (p OrganizationParams) setRole(c fiber.Ctx) error {
 func (p OrganizationParams) remove(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	var rq view.RemoveRequest
-	if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &rq) != nil {
-		return invalid(c)
-	}
-	renew, ok := mapper.RemoveRequestToConnections(rq)
-	if !ok {
-		return invalid(c)
-	}
-	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64(), renew); err != nil {
+	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64()); err != nil {
 		return failed(c, err, "a member could not be removed")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
-}
-
-func (p OrganizationParams) waiting(c fiber.Ctx) error {
-	ctx, cancel := p.Request(c)
-	defer cancel()
-	n, err := p.Members.Waiting(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64())
-	if err != nil {
-		return failed(c, err, "what waits for a member could not be counted")
-	}
-	return c.JSON(view.WaitingResponse{Waiting: n})
 }
 
 func invalid(c fiber.Ctx) error {

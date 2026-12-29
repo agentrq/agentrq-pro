@@ -19,19 +19,6 @@ type (
 		Role string `json:"role"`
 	}
 
-	// RemoveRequest is what may come with a removal: the machines that may
-	// renew themselves. Every other one waits to be confirmed.
-	RemoveRequest struct {
-		RenewMachines []ShownMachine `json:"renewMachines"`
-	}
-
-	// ShownMachine is a machine as the one who removes saw it: its id and the
-	// connectedSince GET /api/v1/machines gave.
-	ShownMachine struct {
-		ID             string    `json:"id"`
-		ConnectedSince time.Time `json:"connectedSince"`
-	}
-
 	// RenameRequest names an organization.
 	RenameRequest struct {
 		Name string `json:"name"`
@@ -84,7 +71,7 @@ type (
 		Invitations []Invited `json:"invitations"`
 	}
 
-	// AcceptedResponse is the account whose organization a person joined.
+	// AcceptedResponse is the person's account in the organization they joined.
 	AcceptedResponse struct {
 		AccountID string `json:"accountId"`
 	}

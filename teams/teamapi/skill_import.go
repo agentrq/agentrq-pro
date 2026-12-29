@@ -33,7 +33,7 @@ func (h *handler) importTeamWorkspaceSkills() fiber.Handler {
 		if rq == nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		rq.UserID = h.account(c)
+		rq.UserID = h.userID(c)
 		return h.answerImport(c, func(ctx context.Context, progress teamentity.ImportProgress) ([]byte, int) {
 			rq.Progress = progress
 			rs, err := h.p.Skills.ImportTeamSkills(ctx, *rq)
@@ -51,7 +51,7 @@ func (h *handler) importTeamWorkspaceSkills() fiber.Handler {
 // The stream is the request's own answer, so it reaches the browser from
 // whichever instance runs the import.
 func (h *handler) answerImport(c fiber.Ctx, run importRun) error {
-	ctx, cancel := h.request(c)
+	ctx, cancel := h.p.Request(c)
 	if !strings.Contains(c.Get(fiber.HeaderAccept), _mimeEventStream) {
 		defer cancel()
 		body, status := run(ctx, nil)

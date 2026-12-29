@@ -5,20 +5,17 @@
 package teamrepo
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -246,36 +243,10 @@ func TeamActivityDetails(v map[string]string) string {
 	return string(b)
 }
 
-// notInTeam refuses, in the share's transaction, a workspace or a doc shared,
-// or a skill given, from another account with a team its maker is in themself: they would read it still
-// after they stopped working there. A status of 422, not 403, which a page
-// takes for having lost the team.
-// A change that may share nothing new, an agent's in an account several people
-// work in, is refused with any team.
-func notInTeam(tx *gorm.DB, teamID int64) error {
-	if person := byperson.Of(tx.Statement.Context); person != 0 {
-		var n int64
-		if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ? AND user_id = ?", teamID, person).Count(&n).Error; err != nil {
-			return err
-		} else if n != 0 {
-			return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "you are in this team yourself, so only somebody working in their own account can share with it"}
-		}
-	}
-	if why := byperson.NoNewShares(tx.Statement.Context); why != nil {
-		return &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: "linking a doc shares it: " + why.Error()}
-	}
-	return nil
-}
-
 // record writes the activity of a change, in the change's transaction.
 func Record(tx *gorm.DB, act teammodel.TeamManagementActivity) error {
 	if act.Details == "" {
 		act.Details = "{}"
-	}
-	// A person who did it for themself, declining their invitation, is the
-	// actor already.
-	if p := byperson.Of(tx.Statement.Context); p != act.ActorUserID {
-		act.ByUserID = cmp.Or(act.ByUserID, p)
 	}
 	return tx.Create(&act).Error
 }
@@ -438,6 +409,39 @@ func (r *Repo) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberW
 	return rows, err
 }
 
+// unmember is callerID ending m, in tx: the membership goes, with what its
+// account shared with the team, and the team's log says who ended it.
+func (r *Repo) unmember(tx *gorm.DB, m teammodel.TeamMember, callerID int64, act *teammodel.TeamManagementActivity) error {
+	teamID, userID := m.TeamID, m.UserID
+	if err := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{}).Error; err != nil {
+		return err
+	}
+	if err := r.deps.MemberLeaving(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
+		return err
+	}
+	var shared []int64
+	if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND user_id = ?", teamID, userID).Pluck("workspace_id", &shared).Error; err != nil {
+		return err
+	}
+	if err := dropTeamSkillChoices(tx, teamID, shared); err != nil {
+		return err
+	}
+	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
+		return err
+	}
+	if err := dropStaleExclusions(tx, []int64{userID}); err != nil {
+		return err
+	}
+	act.TeamID, act.ActorUserID, act.Action = teamID, callerID, teammodel.TeamActivityMemberLeft
+	if userID != callerID {
+		act.Action, act.TargetUserID = teammodel.TeamActivityMemberRemoved, &userID
+	}
+	return Record(tx, *act)
+}
+
 // member is the user's membership of the team; addon.ErrNotFound when they are
 // not in it.
 func Member(tx *gorm.DB, teamID, userID int64) (teammodel.TeamMember, error) {
@@ -463,33 +467,7 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 		if err := keep(tx, act.CreatedAt); err != nil {
 			return err
 		}
-		if err := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{}).Error; err != nil {
-			return err
-		}
-		if err := r.deps.MemberLeaving(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
-			return err
-		}
-		var shared []int64
-		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND user_id = ?", teamID, userID).Pluck("workspace_id", &shared).Error; err != nil {
-			return err
-		}
-		if err := dropTeamSkillChoices(tx, teamID, shared); err != nil {
-			return err
-		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
-			return err
-		}
-		if err := dropStaleExclusions(tx, []int64{userID}); err != nil {
-			return err
-		}
-		act.TeamID, act.ActorUserID, act.Action = teamID, callerID, teammodel.TeamActivityMemberLeft
-		if userID != callerID {
-			act.Action, act.TargetUserID = teammodel.TeamActivityMemberRemoved, &userID
-		}
-		if err := Record(tx, act); err != nil {
+		if err := r.unmember(tx, m, callerID, &act); err != nil {
 			return err
 		}
 		var left int64
@@ -788,9 +766,6 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 		s, tw, act := asked, tw, by
 		var err error
 		if next, err = ChangeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
-			return err
-		}
-		if err := notInTeam(tx, s.TeamID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID

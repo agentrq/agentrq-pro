@@ -36,6 +36,7 @@ type deletingRepository struct {
 	emptiedAccount  int64
 	settled         time.Duration
 	deletedAccounts []int64
+	frozen          []int64
 	// deletedID is the deleted organization of the account, 0 for none.
 	deletedID int64
 	guest     model.Guest
@@ -107,6 +108,10 @@ func (f *deletingRepository) ListDeletedAccounts(context.Context) ([]int64, erro
 	return f.deletedAccounts, f.step("closed")
 }
 
+func (f *deletingRepository) ListFrozen(context.Context) ([]int64, error) {
+	return f.frozen, f.step("frozen")
+}
+
 func (f *deletingRepository) ListToEmpty(context.Context) ([]model.Deleted, error) {
 	err := f.step("list")
 	f.mu.Lock()
@@ -152,7 +157,7 @@ func deletionsOn(f *deletingRepository, change func(p *DeletionsParams)) Deletio
 	return NewDeletions(p)
 }
 
-var founder = entity.Acting{PersonID: 7, AccountID: 7}
+var owner = entity.Acting{PersonID: 7, AccountID: 7}
 
 // A deletion is by the person whose organization it is, names it, and leaves
 // nobody without one: then it is marked, counted and written to the trail, and
@@ -167,7 +172,7 @@ func TestDelete(t *testing.T) {
 		p.ClosedChanged = func(context.Context) error { closed++; return errDown }
 	})
 	for range 2 { // the second finds the job about to look
-		if err := d.Delete(context.Background(), founder, " Personal "); err != nil {
+		if err := d.Delete(context.Background(), owner, " Personal "); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -209,7 +214,7 @@ func TestDeleteRefuses(t *testing.T) {
 			c.change(f)
 		}
 		if c.by == (entity.Acting{}) {
-			c.by = founder
+			c.by = owner
 		}
 		if c.typed == "" {
 			c.typed = "Personal"
@@ -222,7 +227,7 @@ func TestDeleteRefuses(t *testing.T) {
 		}
 	}
 	unknown := deletionsOn(oneLeft(), func(p *DeletionsParams) { p.Organizations = deletingOrganizations{err: errDown} })
-	if err := unknown.Delete(context.Background(), founder, "Personal"); !errors.Is(err, errDown) {
+	if err := unknown.Delete(context.Background(), owner, "Personal"); !errors.Is(err, errDown) {
 		t.Error(err)
 	}
 }
@@ -234,13 +239,13 @@ func TestDeletable(t *testing.T) {
 		want   bool
 		err    error
 	}{
-		"alone, in another": {by: founder, want: true},
+		"alone, in another": {by: owner, want: true},
 		"another's":         {by: entity.Acting{PersonID: 8, AccountID: 7}},
 		"root's":            {by: entity.Acting{PersonID: 1, AccountID: 1}},
-		"others in it":      {by: founder, change: func(f *deletingRepository) { f.people = 2 }},
-		"the only one":      {by: founder, change: func(f *deletingRepository) { f.others = 0 }},
-		"members unread":    {by: founder, change: func(f *deletingRepository) { f.fail["members"] = errDown }, err: errDown},
-		"others unread":     {by: founder, change: func(f *deletingRepository) { f.fail["elsewhere"] = errDown }, err: errDown},
+		"others in it":      {by: owner, change: func(f *deletingRepository) { f.people = 2 }},
+		"the only one":      {by: owner, change: func(f *deletingRepository) { f.others = 0 }},
+		"members unread":    {by: owner, change: func(f *deletingRepository) { f.fail["members"] = errDown }, err: errDown},
+		"others unread":     {by: owner, change: func(f *deletingRepository) { f.fail["elsewhere"] = errDown }, err: errDown},
 	} {
 		f := oneLeft()
 		if c.change != nil {
@@ -251,25 +256,29 @@ func TestDeletable(t *testing.T) {
 		}
 	}
 	unknown := deletionsOn(oneLeft(), func(p *DeletionsParams) { p.Organizations = deletingOrganizations{err: errDown} })
-	if _, err := unknown.Deletable(context.Background(), founder); !errors.Is(err, errDown) {
+	if _, err := unknown.Deletable(context.Background(), owner); !errors.Is(err, errDown) {
 		t.Error(err)
 	}
 }
 
+// The accounts of deleted organizations are closed, those of who is out of
+// one, and what another add-on names.
 func TestClosedAccounts(t *testing.T) {
 	f := oneLeft()
-	f.deletedAccounts = []int64{7}
+	f.deletedAccounts, f.frozen = []int64{7}, []int64{90, 91}
 	d := deletionsOn(f, nil)
-	if ids, err := d.ClosedAccounts(context.Background()); err != nil || !slices.Equal(ids, []int64{7}) {
+	if ids, err := d.ClosedAccounts(context.Background()); err != nil || !slices.Equal(ids, []int64{7, 90, 91}) {
 		t.Errorf("%v, %v", ids, err)
 	}
 	d.AlsoClosed(func(context.Context) ([]int64, error) { return []int64{8}, errDown })
-	if ids, err := d.ClosedAccounts(context.Background()); !errors.Is(err, errDown) || !slices.Equal(ids, []int64{7, 8}) {
+	if ids, err := d.ClosedAccounts(context.Background()); !errors.Is(err, errDown) || !slices.Equal(ids, []int64{7, 90, 91, 8}) {
 		t.Errorf("%v, %v", ids, err)
 	}
-	f.fail["closed"] = errDown
-	if ids, err := d.ClosedAccounts(context.Background()); !errors.Is(err, errDown) || ids != nil {
-		t.Errorf("%v, %v", ids, err)
+	for _, step := range []string{"frozen", "closed"} {
+		f.fail = map[string]error{step: errDown}
+		if ids, err := d.ClosedAccounts(context.Background()); !errors.Is(err, errDown) || ids != nil {
+			t.Errorf("%s not read: %v, %v", step, ids, err)
+		}
 	}
 }
 
@@ -442,7 +451,7 @@ func TestTheJob(t *testing.T) {
 	}
 	look()
 	for range 2 {
-		if err := d.Delete(context.Background(), founder, "Personal"); err != nil {
+		if err := d.Delete(context.Background(), owner, "Personal"); err != nil {
 			t.Fatal(err)
 		}
 		look()

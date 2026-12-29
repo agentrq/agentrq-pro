@@ -358,3 +358,45 @@ func TestErrors(t *testing.T) {
 		t.Errorf("%v; %v", ErrNotFound, ErrObjectType)
 	}
 }
+
+// What is made on a person's account in an organization they joined is that
+// organization's, and a first start counts it so. Out of it, the account is
+// frozen: its relations are stray.
+func TestAnAccountInAnOrganization(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		const atBobs, its = int64(31), int64(104)
+		must(t, join(db, atBobs, bobs, ada),
+			db.Table("workspaces").Create(map[string]any{"id": its, "user_id": atBobs, "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		r := repo(db)
+		if owner, err := r.GetOwner(ctx, model.ObjectWorkspace, its); err != nil || owner != atBobs {
+			t.Fatal("its owner is", owner, err)
+		}
+		if n, err := r.CreateRelationsOfOwner(ctx, model.ObjectWorkspace, atBobs, 10); err != nil || n != 1 {
+			t.Fatal(n, "relations,", err)
+		}
+		wantRelations(t, db, fmt.Sprintf("%d:%d:%d", model.ObjectWorkspace, its, bobs))
+		if n, err := r.CountObjects(ctx, model.ObjectWorkspace); err != nil || n != (model.Counts{Objects: 4, Related: 1}) {
+			t.Error("counted", n, err)
+		}
+		if member, err := r.GetMembership(ctx, ada, model.ObjectWorkspace, its); err != nil || !member {
+			t.Error("Ada, whose account it is:", member, err)
+		}
+		if n, err := r.CountOwned(ctx, ada, model.ObjectWorkspace, its); err != nil || n != 1 {
+			t.Error("Ada owns", n, err)
+		}
+		if n, err := r.DeleteStrayRelations(ctx, model.ObjectWorkspace); err != nil || n != 0 {
+			t.Error("deleted", n, err)
+		}
+
+		must(t, db.Exec("DELETE FROM addon_authn_members WHERE id = ?", atBobs).Error)
+		if _, err := r.GetMembership(ctx, ada, model.ObjectWorkspace, its); !errors.Is(err, ErrNotFound) {
+			t.Error("out of it:", err)
+		}
+		if n, err := r.CountOwned(ctx, ada, model.ObjectWorkspace, its); err != nil || n != 0 {
+			t.Error("out of it, Ada owns", n, err)
+		}
+		if n, err := r.DeleteStrayRelations(ctx, model.ObjectWorkspace); err != nil || n != 1 {
+			t.Error("deleted", n, err)
+		}
+	})
+}

@@ -29,8 +29,9 @@ func TestMembers(t *testing.T) {
 		s.must(s.CreateMembers(ctx, []model.Member{memberRow(7, 70, 7, model.RoleAdmin), memberRow(8, 80, 8, model.RoleAdmin), memberRow(3, 70, 8, model.RoleMember)}))
 		role := func(organization, user int64, want model.Role) {
 			t.Helper()
-			if got, err := s.GetRole(ctx, organization, user); got != want || (want == 0) != errors.Is(err, ErrNotFound) || want != 0 && err != nil {
-				t.Errorf("%d in %d is %d, %v", user, organization, got, err)
+			got, err := s.GetMember(ctx, organization, user)
+			if got.Role != want || (want == 0) != errors.Is(err, ErrNotFound) || want != 0 && (err != nil || got.OrganizationID != organization || got.UserID != user) {
+				t.Errorf("%d in %d is %+v, %v", user, organization, got, err)
 			}
 		}
 		role(70, 8, model.RoleMember)
@@ -297,7 +298,7 @@ func TestMembersNotRead(t *testing.T) {
 	s.fail("row", 1)
 	s.fail("update", 1)
 	for name, read := range map[string]func() error{
-		"the role":    func() error { _, err := s.GetRole(ctx, 70, 7); return err },
+		"a member":    func() error { _, err := s.GetMember(ctx, 70, 7); return err },
 		"how many":    func() error { _, err := s.CountPeople(ctx, 70); return err },
 		"held or not": func() error { _, err := s.HoldOrganization(ctx, 70); return err },
 		"by a link":   func() error { _, err := s.GetOffer(ctx, "one"); return err },

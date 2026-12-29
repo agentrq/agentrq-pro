@@ -5,30 +5,16 @@
 package teamtools
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/mustafaturan/monoflake"
 )
 
 func ptr[T any](v T) *T { return &v }
-
-// An action knows the person whose agent calls, where they are not the account.
-func TestAnActionKnowsWhoseAgentCalls(t *testing.T) {
-	a := NewAction("who", "Who calls.", func(ctx context.Context, call addon.ToolCall, p OneProject) (string, error) {
-		return fmt.Sprintf("%d %d %s", call.UserID, byperson.Of(ctx), p.ProjectID), nil
-	})
-	for member, want := range map[int64]string{0: "1 0 x", 2: "1 2 x"} {
-		if got, err := a.Run(context.Background(), addon.ToolCall{UserID: 1, MemberID: member}, OneProject{ProjectID: "x"}); got != want || err != nil {
-			t.Errorf("member %d: %q, %v", member, got, err)
-		}
-	}
-}
 
 // Each group reads its payload as the team's pages read their requests.
 func TestFieldGroupsReadAsThePagesDo(t *testing.T) {

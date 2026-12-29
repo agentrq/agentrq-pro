@@ -13,7 +13,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -33,7 +32,7 @@ var AddOn = addon.AddOn{
 	Defaults:   defaults(),
 	EnabledEnv: turnedOnBy(os.Getenv(restoreEnv)),
 	Adopts:     adopts,
-	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}},
+	Models:     []any{&model.Account{}, &model.Organization{}, &model.Member{}, &model.Frozen{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
 	Hooks:      addon.Hooks{AccountIDReset: accountIDReset, AccountCreated: accountCreated, AccountDeleting: accountDeleting, AccountDeleted: accountDeleted, AccountEmptied: accountEmptied},
 	SignsIn:    true,
@@ -54,17 +53,11 @@ func init() { addon.Register(AddOn) }
 // long every server takes to hear that it is closed. Tests shorten them.
 var every, settle, heard = time.Minute, 10 * time.Minute, time.Minute
 
-// leavers tells an organization's admins that somebody left, nil while the
-// add-on is off.
-var leavers atomic.Pointer[controller.Leavers]
-
 func build(h addon.Host) (addon.Parts, error) {
 	built.Store(false)
 	OnNewOrganization(nil)
-	repository.OnMembership(nil, nil)
 	OnOrganizationDeleted(nil)
 	forgetClosed()
-	leavers.Store(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -101,7 +94,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		ClosedChanged: h.ClosedAccountsChanged,
 		Every:         every, Grace: 5 * time.Second, Heard: heard,
 	})
-	told := controller.NewLeavers(&controller.Leavers{Repository: repo, People: people, Mail: h.Mail, Origin: h.Origin, Grace: 5 * time.Second})
 	members := controller.NewMembers(controller.MembersParams{
 		Repository:    repo,
 		Organizations: orgs,
@@ -109,13 +101,11 @@ func build(h addon.Host) (addon.Parts, error) {
 		Inviting:      cfg.InvitePeople,
 		Origin:        h.Origin,
 		Mail:          h.Mail,
-		Leavers:       told,
+		ClosedChanged: h.ClosedAccountsChanged,
 		NextID:        h.NextID,
 		Count:         h.Count,
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
-		ToPause:       h.CountWorkToPause,
-		Paused:        h.CountPausedWork,
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -125,8 +115,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		GitHub:        cfg.GitHub.client(),
 		OAuth2:        cfg.oauth2(),
 	})
-	repository.OnMembership(h.MemberRemovedIn, h.MemberAdded)
-	leavers.Store(told)
 	inviting.Store(cfg.InvitePeople)
 	built.Store(true)
 	return addon.Parts{
@@ -134,11 +122,14 @@ func build(h addon.Host) (addon.Parts, error) {
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),
 			Authenticate: handler.Authenticate(h.SignIn.Authenticate, orgs),
 			WorksOn:      orgs.WorksOn,
-			Admin:        orgs.Admin,
-			Shared:       orgs.Shared,
-			StartsIn:     orgs.StartsIn,
-			NoAccount:    handler.NoAccount(orgs),
-			LoginPage:    handler.LoginPage(ctrl),
+			// The account's person is its only admin: they start again what
+			// is paused there.
+			Admin: orgs.WorksOn,
+			// Nobody else works there. The server asks for this with WorksOn.
+			Shared:    func(context.Context, int64) (bool, error) { return false, nil },
+			StartsIn:  orgs.StartsIn,
+			NoAccount: handler.NoAccount(orgs),
+			LoginPage: handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
 		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
@@ -154,7 +145,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			}
 			return deletions.Start(ctx)
 		},
-		Stop: func(ctx context.Context) error { return errors.Join(deletions.Stop(ctx), told.Stop(ctx)) },
+		Stop: deletions.Stop,
 	}, nil
 }
 
@@ -184,15 +175,10 @@ func accountCreated(tx *gorm.DB, a addon.Account) error {
 	return controller.CheckNew(repository.ContextOf(tx), repository.Within(tx), a.ID)
 }
 
-// accountDeleting refuses to delete an account others work on, and has no
-// invitation keep the address, whether the add-on is on or not.
+// accountDeleting refuses to delete an account whose organization others are
+// in, and has no invitation keep the address, whether the add-on is on or not.
 func accountDeleting(tx *gorm.DB, userID int64, email string, _ time.Time) error {
-	err := controller.BeforeDelete(repository.ContextOf(tx), repository.Within(tx), userID, email, func(accountID int64) {
-		// After the commit: an account that stays has not left.
-		if l := leavers.Load(); l != nil {
-			addon.AfterCommit(tx, func(ctx context.Context) { l.Tell(ctx, accountID, userID, email) })
-		}
-	})
+	err := controller.BeforeDelete(repository.ContextOf(tx), repository.Within(tx), userID, email)
 	if errors.Is(err, controller.ErrOthersIn) {
 		return &addon.Refusal{Status: http.StatusConflict, Message: err.Error()}
 	}

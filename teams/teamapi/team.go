@@ -44,10 +44,10 @@ func FromTeamEntitiesToHTTPResponse(es []teamentity.Team) []byte {
 }
 
 // FromTeamMembersEntityToHTTPResponse renders a team's members.
-func FromTeamMembersEntityToHTTPResponse(e teamentity.TeamMembers, account int64, elsewhere bool) []byte {
-	out := ListTeamMembersResponse{Members: make([]TeamMember, len(e.Members)), Version: e.Version, Elsewhere: elsewhere}
+func FromTeamMembersEntityToHTTPResponse(e teamentity.TeamMembers, userID int64) []byte {
+	out := ListTeamMembersResponse{Members: make([]TeamMember, len(e.Members)), Version: e.Version}
 	for i, m := range e.Members {
-		out.Members[i] = TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: storedlink.Read(m.Picture), JoinedAt: m.JoinedAt, You: m.UserID == account}
+		out.Members[i] = TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: storedlink.Read(m.Picture), JoinedAt: m.JoinedAt, You: m.UserID == userID}
 	}
 	b, _ := json.Marshal(out)
 	return b

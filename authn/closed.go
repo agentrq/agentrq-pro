@@ -23,7 +23,7 @@ func closeDeleted(d controller.Deletions) *addon.ClosedAccounts {
 	closing.deletions = d
 	closing.accounts = &addon.ClosedAccounts{
 		List:    d.ClosedAccounts,
-		Message: "This organization was deleted. Nothing runs in it.",
+		Message: "This organization was deleted, or this account was removed from it. Nothing runs in it.",
 		Pages:   []string{"/settings"},
 	}
 	return closing.accounts

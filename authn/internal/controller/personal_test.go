@@ -7,7 +7,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -50,13 +49,13 @@ type memory struct {
 	calls []string
 	// told are the organizations another add-on heard of.
 	told []int64
-	// left and added are who the server heard left and came, and where.
-	left, added []string
+	// frozen are the accounts of who is out, by id.
+	frozen map[int64]model.Frozen
 }
 
 func newMemory(accounts ...int64) *memory {
 	return &memory{
-		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{}, guests: map[int64]model.Guest{}, emails: map[string]int64{},
+		accounts: accounts, organizations: map[int64]model.Organization{}, members: map[int64]model.Member{}, invitations: map[int64]model.Invitation{}, frozen: map[int64]model.Frozen{}, guests: map[int64]model.Guest{}, emails: map[string]int64{},
 		fail: map[string]error{}, skip: map[string]int{},
 	}
 }
@@ -88,10 +87,10 @@ func (m *memory) transaction(step string, steps func(repository.Repository) erro
 	if err := m.call(step); err != nil {
 		return err
 	}
-	organizations, members, invitations, guests := maps.Clone(m.organizations), maps.Clone(m.members), maps.Clone(m.invitations), maps.Clone(m.guests)
+	organizations, members, invitations, guests, frozen := maps.Clone(m.organizations), maps.Clone(m.members), maps.Clone(m.invitations), maps.Clone(m.guests), maps.Clone(m.frozen)
 	err := steps(m)
 	if err != nil {
-		m.organizations, m.members, m.invitations, m.guests = organizations, members, invitations, guests
+		m.organizations, m.members, m.invitations, m.guests, m.frozen = organizations, members, invitations, guests, frozen
 		if m.made {
 			delete(m.guests, eve)
 			m.members[eve] = model.Member{ID: eve, OrganizationID: 77, UserID: eve, Role: model.RoleAdmin}
@@ -274,22 +273,44 @@ func (m *memory) TellNew(_ context.Context, id int64) error {
 	return m.call("TellNew")
 }
 
-func (m *memory) MemberLeft(_ context.Context, left addon.MemberLeft) error {
-	shown := "no list"
-	if left.Renew != nil {
-		ids := []int64{}
-		for _, c := range *left.Renew {
-			ids = append(ids, c.MachineID)
-		}
-		shown = fmt.Sprint(ids)
+func (m *memory) GetFrozen(_ context.Context, organizationID, userID int64) (int64, error) {
+	if err := m.call("GetFrozen"); err != nil {
+		return 0, err
 	}
-	m.left = append(m.left, fmt.Sprint(left.PersonID, " left ", left.AccountID, " ", shown))
-	return m.call("MemberLeft")
+	for id, f := range m.frozen {
+		if f.OrganizationID == organizationID && f.UserID == userID {
+			return id, nil
+		}
+	}
+	return 0, repository.ErrNotFound
 }
 
-func (m *memory) MemberAdded(_ context.Context, accountID, personID int64) error {
-	m.added = append(m.added, fmt.Sprint(personID, " on ", accountID))
-	return m.call("MemberAdded")
+func (m *memory) FreezeMemberships(_ context.Context, userID int64) error {
+	if err := m.call("FreezeMemberships"); err != nil {
+		return err
+	}
+	for id, member := range m.members {
+		if member.UserID == userID {
+			m.frozen[id] = model.Frozen{ID: id, OrganizationID: member.OrganizationID, UserID: userID}
+		}
+	}
+	return nil
+}
+
+func (m *memory) SaveFrozen(_ context.Context, f model.Frozen) error {
+	if err := m.call("SaveFrozen"); err != nil {
+		return err
+	}
+	m.frozen[f.ID] = f
+	return nil
+}
+
+func (m *memory) DeleteFrozen(_ context.Context, accountID int64) error {
+	if err := m.call("DeleteFrozen"); err != nil {
+		return err
+	}
+	delete(m.frozen, accountID)
+	return nil
 }
 
 func (m *memory) SaveMemberID(_ context.Context, oldID, newID int64) error {
@@ -487,11 +508,15 @@ func TestDeleteAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.want(t, 1, 8)
+		// Their account in another's organization is kept, their own is not.
+		if len(m.frozen) != 1 || m.frozen[900].UserID != 7 || m.frozen[900].OrganizationID != 1008 {
+			t.Errorf("frozen %v", m.frozen)
+		}
 		if len(m.invitations) != 1 || m.invitations[6].InvitedBy != 8 || len(m.guests) != 1 || m.guests[8].ID != 8 {
 			t.Errorf("invitations %v", m.invitations)
 		}
 	}
-	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "DeleteMemberships", "DeleteGuest", "DeleteInvitationsFrom"} {
+	for _, step := range []string{"GetPersonalID", "DeleteMembersOf", "DeleteInvitationsOf", "DeleteOrganization", "FreezeMemberships", "DeleteMemberships", "DeleteGuest", "DeleteInvitationsFrom"} {
 		m := newMemory()
 		m.personal(7)
 		m.fail[step] = errDown
@@ -562,24 +587,6 @@ func TestOfMembersNotRead(t *testing.T) {
 	}
 }
 
-func (m *memory) HasOthers(_ context.Context, accountID int64) (bool, error) {
-	for _, member := range m.members {
-		if member.UserID != accountID && member.OrganizationID == 1000+accountID {
-			return true, m.call("HasOthers")
-		}
-	}
-	return false, m.call("HasOthers")
-}
-
-func (m *memory) HasAdmin(_ context.Context, userID, accountID int64) (bool, error) {
-	return m.members[accountID].UserID == userID, m.call("HasAdmin")
-}
-
 func (m *memory) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
-	for _, member := range m.members {
-		if member.UserID == userID && member.OrganizationID == 1000+accountID {
-			return true, m.call("HasMember")
-		}
-	}
-	return false, m.call("HasMember")
+	return m.members[accountID].UserID == userID, m.call("HasMember")
 }

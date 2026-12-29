@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -24,7 +23,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
-	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
@@ -508,13 +506,7 @@ func (c *controller) send(ctx context.Context, w entity.StoredWebhook, m message
 	req.Header.Set(headerSignature, sig)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		// It names the host, such as when that is not found, and an agent is
-		// told it: as typed, or as it was looked up.
-		name, said := req.URL.Hostname(), describe(err, timeout)
-		for _, n := range []string{name, mapper.ASCIIHost(name)} {
-			said = strings.ReplaceAll(said, n, mapper.ShortHost(name))
-		}
-		return result{err: truncate(said, maxErrorKept)}
+		return result{err: truncate(describe(err, timeout), maxErrorKept)}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyKept))

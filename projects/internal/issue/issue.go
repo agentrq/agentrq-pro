@@ -18,7 +18,6 @@
 package issue
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"regexp"
@@ -795,10 +794,6 @@ func (c *controller) ListHistory(ctx context.Context, ref projectentity.IssueRef
 	if len(rows) > limit {
 		rows = rows[:limit]
 		out.NextCursor = rows[limit-1].ID
-	}
-	// The history names the person who made a change.
-	for i := range rows {
-		rows[i].ActorUserID = cmp.Or(rows[i].ByUserID, rows[i].ActorUserID)
 	}
 	if err := c.users.Name(ctx, activityPeople(rows)); err != nil {
 		return projectentity.IssueActivityPage{}, err

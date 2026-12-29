@@ -86,7 +86,7 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 	for i, m := range members {
 		a := accounts[m.UserID]
 		a.ID = m.UserID
-		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role), JoinedAt: m.CreatedAt}
+		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role), JoinedAt: m.CreatedAt, Founder: m.ID == m.UserID}
 	}
 	return out
 }
@@ -96,18 +96,18 @@ func OrganizationToView(o entity.Organization) view.OrganizationResponse {
 	out := view.Organization{
 		ID: monoflake.ID(o.ID).String(), Name: o.Name, Unnamed: o.Unnamed, Plan: o.Plan.String(), LicenseType: o.LicenseType.String(),
 		InvitePeople: o.Inviting, People: o.In + o.Invited, Invited: o.Invited, Seats: o.Seats, SeatsUnknown: o.SeatsUnknown, Ordered: o.Ordered, Members: make([]view.Member, len(o.Members)),
-		Deletable: o.Deletable, PausedWork: o.PausedWork,
+		Deletable: o.Deletable,
 	}
 	for i, m := range o.Members {
 		out.Members[i] = view.Member{
 			UserID: monoflake.ID(m.Account.ID).String(), Name: m.Account.Name, Email: m.Account.Email,
-			Picture: m.Account.Picture, Role: m.Role.String(), JoinedAt: m.JoinedAt.UTC(),
+			Picture: m.Account.Picture, Role: m.Role.String(), Founder: m.Founder, JoinedAt: m.JoinedAt.UTC(),
 		}
 	}
 	return view.OrganizationResponse{Organization: out}
 }
 
-// JoinedToEntity is an account that a membership has a person work on.
+// JoinedToEntity is the account that a membership has a person work on.
 func JoinedToEntity(j model.Joined) entity.Workplace {
 	return entity.Workplace{AccountID: j.AccountID, Name: j.Name, Role: RoleToEntity(j.Role)}
 }

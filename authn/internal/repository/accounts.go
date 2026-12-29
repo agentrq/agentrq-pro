@@ -6,6 +6,8 @@ package repository
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,11 @@ import (
 
 // Accounts keeps the server's accounts in the add-on's table. The rules of
 // addon.Accounts are its own, and addontest.CheckAccounts holds it to them.
+//
+// A person has one account, and one more in each organization they join: a
+// membership's id, which keeps it once they are out (model.Frozen). Get, List
+// and Lock answer such an account with the person's, under its own id, so the
+// server knows whose it is. What counts or finds people leaves them out.
 type Accounts struct{}
 
 var _ addon.Accounts = Accounts{}
@@ -43,16 +50,86 @@ func deleted(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Account{}).Where("deleted_at IS NOT NULL")
 }
 
+// inOrganizations is how many ids one read of personsOf asks for: each twice,
+// and SQLite takes at most 32766 values in a statement.
+const inOrganizations = 15000
+
+// personsOf maps those of ids that are an account in an organization, other
+// than the person's own, to the person.
+func personsOf(db *gorm.DB, ids []int64) (map[int64]int64, error) {
+	persons := map[int64]int64{}
+	for some := range slices.Chunk(ids, inOrganizations) {
+		var rows []struct{ ID, UserID int64 }
+		err := db.Raw("SELECT id, user_id FROM addon_authn_members WHERE id IN (?) AND id <> user_id UNION ALL SELECT id, user_id FROM addon_authn_frozen WHERE id IN (?)", some, some).Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			persons[r.ID] = r.UserID
+		}
+	}
+	return persons, nil
+}
+
 // Get is addon.Accounts.Get, and so on for the others.
 func (Accounts) Get(db *gorm.DB, id int64) (addon.Account, error) {
-	return first(active(db).Where("id = ?", id))
+	db = db.Session(&gorm.Session{})
+	a, err := first(active(db).Where("id = ?", id))
+	if !errors.Is(err, addon.ErrNotFound) {
+		return a, err
+	}
+	persons, err := personsOf(db, []int64{id})
+	if err != nil {
+		return addon.Account{}, err
+	}
+	person, in := persons[id]
+	if !in {
+		return addon.Account{}, addon.ErrNotFound
+	}
+	a, err = first(active(db).Where("id = ?", person))
+	a.ID = id
+	return a, err
 }
 
 func (Accounts) List(db *gorm.DB, ids []int64) ([]addon.Account, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return list(active(db).Where("id IN ?", ids))
+	db = db.Session(&gorm.Session{})
+	as, err := list(active(db).Where("id IN ?", ids))
+	if err != nil {
+		return nil, err
+	}
+	found := map[int64]bool{}
+	for _, a := range as {
+		found[a.ID] = true
+	}
+	var rest []int64
+	for _, id := range ids {
+		if !found[id] {
+			found[id] = true // once, however often it is named
+			rest = append(rest, id)
+		}
+	}
+	persons, err := personsOf(db, rest)
+	if err != nil || len(persons) == 0 {
+		return as, err
+	}
+	people, err := list(active(db).Where("id IN ?", slices.Collect(maps.Values(persons))))
+	if err != nil {
+		return nil, err
+	}
+	of := map[int64]addon.Account{}
+	for _, a := range people {
+		of[a.ID] = a
+	}
+	for _, id := range rest {
+		if a, there := of[persons[id]]; there {
+			a.ID = id
+			as = append(as, a)
+		}
+	}
+	return as, nil
 }
 
 func (Accounts) ByEmail(db *gorm.DB, email string) (addon.Account, error) {
@@ -97,8 +174,26 @@ func (Accounts) UpdateProfile(tx *gorm.DB, a addon.Account) error {
 		UpdateColumns(map[string]any{"email": a.Email, "name": a.Name, "picture": a.Picture, "updated_at": a.UpdatedAt}))
 }
 
+// Lock holds the person's row, also for an account of theirs in an
+// organization: whatever deletes the person waits then.
 func (Accounts) Lock(tx *gorm.DB, id int64) error {
-	return found(tx.Model(&model.Account{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")))
+	tx = tx.Session(&gorm.Session{})
+	lock := func(id int64) error {
+		return found(tx.Model(&model.Account{}).Where("id = ?", id).UpdateColumn("id", gorm.Expr("id")))
+	}
+	err := lock(id)
+	if !errors.Is(err, addon.ErrNotFound) {
+		return err
+	}
+	persons, err := personsOf(tx, []int64{id})
+	if err != nil {
+		return err
+	}
+	person, in := persons[id]
+	if !in {
+		return addon.ErrNotFound
+	}
+	return lock(person)
 }
 
 func (Accounts) MarkDeleted(tx *gorm.DB, a addon.Account) error {

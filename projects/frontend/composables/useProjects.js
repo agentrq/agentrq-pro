@@ -148,8 +148,8 @@ export function workspaceGroups(workspaces = []) {
   return groups.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// The member row the server marks as the account worked on, which is not the
-// person signed in when they work in another account.
+// The member row the server marks as your own: a member is an account, whose
+// id is not always the signed-in person's.
 export const youIn = (members = []) => members.find((m) => m.you)?.userId || '';
 
 /**

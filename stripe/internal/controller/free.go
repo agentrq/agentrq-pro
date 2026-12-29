@@ -400,7 +400,7 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	if i := slices.Index(admins, first); i > 0 {
 		admins[0], admins[i] = admins[i], admins[0]
 	}
-	l.Origin, l.Billing = c.Origin, c.billingOf(account)
+	l.Origin, l.Billing = c.Origin, c.billingOf(organizationID)
 	subject, body := says(l)
 	var failed error
 	told := 0

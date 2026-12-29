@@ -11,28 +11,15 @@
 package teamtools
 
 import (
-	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"strconv"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	projectmapper "github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectview"
 	"github.com/agentrq/agentrq/backend/addon"
 )
-
-// NewAction is addon.NewToolAction's, whose run has a context that names the
-// person whose agent calls where they are not the account, as a page's route
-// has: they are refused by it to share with a team they are in themself, and a
-// history names them.
-func NewAction[T any](name, summary string, run func(ctx context.Context, call addon.ToolCall, p T) (string, error)) addon.ToolAction {
-	return addon.NewToolAction(name, summary, func(ctx context.Context, call addon.ToolCall, p T) (string, error) {
-		return run(byperson.With(ctx, cmp.Or(call.MemberID, call.UserID), call.UserID), call, p)
-	})
-}
 
 // Payload fields, embedded by each server's payloads in the order they list
 // them. A server's own fields (teamId, a status it words otherwise) sit

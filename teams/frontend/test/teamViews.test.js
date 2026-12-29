@@ -278,18 +278,6 @@ describe('the team settings page', () => {
     expect(store.getTeam('tm1').version).toBe(3);
   });
 
-  it('marks the account worked on as you, and offers no invitation from another account', async () => {
-    const setup = asTeam();
-    teamApi.listTeamMembers.mockResolvedValue({ members: members(), version: 3, elsewhere: true });
-    await mount('/teams/tm1/settings', setup);
-    expect(d$$('[data-test=member-row]').map(text)[0]).toBe('M Me (you) me@acme.com');
-    await click(d$('[data-test=settings-tab-invitations]'));
-    expect(d$('[data-test=invite-form]')).toBe(null);
-    expect(text(d$('[data-test=invite-elsewhere]'))).toBe('You are working in someone else’s account, so you can’t invite people to its teams.');
-    expect(d$$('[data-test=invitation-resend]')).toHaveLength(0);
-    expect(d$$('[data-test=invitation-revoke]')).toHaveLength(2);
-  });
-
   it('reads nothing with no team on the route', async () => {
     await mount('/settings', asTeam());
     expect(teamApi.listTeamMembers).not.toHaveBeenCalled();
@@ -988,18 +976,6 @@ describe('the invitation link', () => {
     await click($('[data-test=accept-button]'));
     expect(card().dataset.state).toBe('wrongEmail');
     expect(text($('[data-test=accept-wrong-email]'))).toBe('This invitation is for c***@acme.com: sign in with that account');
-  });
-
-  it('asks for your own account to accept, keeping the link for then', async () => {
-    api.fetchUser.mockResolvedValue(ME);
-    teamApi.previewInvitation.mockResolvedValue(preview());
-    teamApi.acceptInvitation.mockRejectedValue(Object.assign(fail(403, 'switch to your own account to accept this invitation'), { reason: 'ownAccountOnly' }));
-    await mount('/invite#t1');
-    await click($('[data-test=accept-button]'));
-    expect(card().dataset.state).toBe('elsewhere');
-    expect(text($('[data-test=accept-elsewhere]'))).toBe('You are working in someone else’s account. Switch to your own, then open the invitation link again.');
-    expect($('[data-test=accept-wrong-email]')).toBe(null);
-    expect(kept()).toBe('t1');
   });
 
   it('says the account is in the most teams the server allows, offering Pro rather than another account', async () => {

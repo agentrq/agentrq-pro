@@ -11,9 +11,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/teams/team"
-	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamgit"
 	"github.com/agentrq/agentrq-pro/teams/teamskill"
 	"github.com/agentrq/agentrq-pro/teams/teamview"
@@ -29,10 +27,7 @@ type Params struct {
 	Skills teamskill.Controller
 	Git    teamgit.Controller
 
-	// PersonID is who is signed in, and AccountID the account whose teams
-	// they work with: addon.Host's.
-	PersonID     func(c fiber.Ctx) string
-	AccountID    func(c fiber.Ctx) string
+	UserID       func(c fiber.Ctx) string
 	Request      func(c fiber.Ctx) (context.Context, context.CancelFunc)
 	Audit        func(c fiber.Ctx, a audit.Action) *zerolog.Event
 	AuditRefused func(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event
@@ -65,32 +60,7 @@ func Routes(p Params) func(r fiber.Router) {
 	}
 }
 
-// account is the id of the account the caller works on.
-func (h *handler) account(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(h.p.AccountID(c)).Int64()
-}
-
-// person is the signed-in caller's own id: invitations are theirs, by their
-// address.
-func (h *handler) person(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(h.p.PersonID(c)).Int64()
-}
-
-// elsewhere is whether the caller works in another account than their own.
-func (h *handler) elsewhere(c fiber.Ctx) bool { return h.person(c) != h.account(c) }
-
-// request is the context a route works in, which names the caller where they
-// are not the account, for the team's log.
-func (h *handler) request(c fiber.Ctx) (context.Context, context.CancelFunc) {
-	ctx, cancel := h.p.Request(c)
-	return byperson.With(ctx, h.person(c), h.account(c)), cancel
-}
-
-// ownAccount refuses somebody working in another account than their own what
-// would go on after they stopped working there.
-func (h *handler) ownAccount(c fiber.Ctx, message string) error {
-	if !h.elsewhere(c) {
-		return nil
-	}
-	return &teamentity.TeamError{Kind: teamentity.TeamForbidden, Reason: teamentity.OwnAccountOnlyReason, Message: message}
+// userID is the signed-in caller's id.
+func (h *handler) userID(c fiber.Ctx) int64 {
+	return monoflake.IDFromBase62(h.p.UserID(c)).Int64()
 }

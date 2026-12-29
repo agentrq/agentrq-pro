@@ -16,9 +16,9 @@ package peopleproof
 type class int
 
 const (
-	// ofAccount is a route about the things of the account worked on: a
-	// member is answered as the founder, and anybody else as about a thing
-	// that is not there.
+	// ofAccount is a route about the things of the account worked on: whose
+	// account it is finds them, and anybody else, of the same organization or
+	// not, is answered as about a thing that is not there.
 	ofAccount class = iota
 	// ofPerson is about the person who is signed in, whoever's things they
 	// work on: their settings, their browser, their own deletion.
@@ -27,6 +27,9 @@ const (
 	ofOperator
 	// ofNobody needs no session, or has a credential of its own.
 	ofNobody
+	// ofOrganization is about the organization of the account worked on: its
+	// members are told of each other there, and some of it is its admins'.
+	ofOrganization
 )
 
 type route struct {
@@ -42,24 +45,9 @@ type route struct {
 	blind string
 	// also are more requests of the route, naming what this one does not.
 	also []route
-	// member is why a member of the organization, working on its account, is
-	// refused what its founder is answered. "" for a route that answers both.
+	// member is why a member is refused a route of the organization's, "" for
+	// one they are answered.
 	member string
-	// apart, for a member who is answered but not as much, is all that the two
-	// answers differ by.
-	apart string
-	// whole is what the founder is answered in one place, and short what a
-	// member is answered there instead. Nothing else differs.
-	whole, short string
-	// founderFails is why the founder's request, where a member is refused,
-	// does not succeed either. It succeeds everywhere else.
-	founderFails string
-}
-
-// shortened is a route that answers a member less of one value.
-func (r route) shortened(why, whole, short string) route {
-	r.member, r.whole, r.short = why, whole, short
-	return r
 }
 
 var (
@@ -85,19 +73,16 @@ const (
 	tmpj  = "team project"
 	tmis  = "team issue"
 	blank = "{}"
-	// A webhook's address as each is answered it, of who made it.
-	webhookWhole = `"url":"https://‹who›.hooks.example/in/‹who›"`
-	webhookShort = `"url":"https://….hooks.example/…"`
 )
 
 var routes = map[string]route{
 	// The organization's end, which the founder alone brings about; the name
 	// asked for here is not its own, so that nothing is deleted.
-	"DELETE /api/v1/organization": {body: `{"name":"not its name"}`, member: "only the founder's", founderFails: "the name is not its name"},
+	"DELETE /api/v1/organization": {of: ofOrganization, body: `{"name":"not its name"}`, member: "only the founder's"},
 	// Who a task's history names.
 	"GET /api/v1/workspaces/:id/tasks/:taskID/people": ids(wt),
 	// The machine of an account somebody left is let back in by its holder.
-	"POST /api/v1/machines/:id/confirm": with("heldMachine", `{"connectedFrom":"192.0.2.1"}`).not("only the account holder's"),
+	"POST /api/v1/machines/:id/confirm": with("heldMachine", `{"connectedFrom":"192.0.2.1"}`),
 	// The link in a mailing is its own credential.
 	"GET /api/v1/email/unsubscribe":          nobody,
 	"POST /api/v1/email/unsubscribe":         nobody,
@@ -111,18 +96,17 @@ var routes = map[string]route{
 	"POST /api/v1/auth/refresh/account":                 {of: ofPerson, body: `{"accountId":"{account}"}`},
 	"POST /api/v1/auth/invitation":                      {of: ofNobody, body: `{"token":"not-a-token"}`},
 	"POST /api/v1/auth/invitation/yes":                  {of: ofNobody, body: `{"token":"not-a-token"}`},
-	"GET /api/v1/organizations":                         own,
-	"GET /api/v1/organization/invitations":              list.not("an admin's"),
-	"POST /api/v1/organization/invitations":             {body: `{"email":"someone@example.net","role":"member"}`, member: "an admin's"},
-	"DELETE /api/v1/organization/invitations/:id":       ids("orgInvitation").not("an admin's"),
-	"POST /api/v1/organization/invitations/:id/send":    ids("orgInvitation").not("an admin's").fails("it was sent a moment ago"),
-	"PUT /api/v1/organization/members/:userId":          with("member", `{"role":"admin"}`).not("an admin's"),
-	"DELETE /api/v1/organization/members/:userId":       ids("member").not("an admin's"),
-	"GET /api/v1/organization/members/:userId/waiting":  ids("member").not("an admin's"),
-	"GET /api/v1/account/paused-tasks":                  list.not("an admin's"),
-	"POST /api/v1/account/paused-tasks/start":           {body: `{"taskIds":["{pausedTask}"]}`, member: "an admin's"},
-	"GET /api/v1/account/paused-work":                   list.not("an admin's"),
-	"POST /api/v1/account/paused-work/start":            {body: `{"triggerIds":["{pausedTrigger}"]}`, member: "an admin's"},
+	"GET /api/v1/organizations":                         {of: ofOrganization},
+	"GET /api/v1/organization/invitations":              {of: ofOrganization, member: "an admin's"},
+	"POST /api/v1/organization/invitations":             {of: ofOrganization, body: `{"email":"someone@example.net","role":"member"}`, member: "an admin's"},
+	"DELETE /api/v1/organization/invitations/:id":       {of: ofOrganization, ids: "orgInvitation", member: "an admin's"},
+	"POST /api/v1/organization/invitations/:id/send":    {of: ofOrganization, ids: "orgInvitation", member: "an admin's"},
+	"PUT /api/v1/organization/members/:userId":          {of: ofOrganization, ids: "member", body: `{"role":"admin"}`, member: "an admin's"},
+	"DELETE /api/v1/organization/members/:userId":       {of: ofOrganization, ids: "member", member: "an admin's"},
+	"GET /api/v1/account/paused-tasks":                  list,
+	"POST /api/v1/account/paused-tasks/start":           {body: `{"taskIds":["{pausedTask}"]}`},
+	"GET /api/v1/account/paused-work":                   list,
+	"POST /api/v1/account/paused-work/start":            {body: `{"triggerIds":["{pausedTrigger}"]}`},
 	"GET /api/v1/organization-invitations":              own,
 	"POST /api/v1/organization-invitations/open":        {of: ofPerson, body: `{"token":"not-a-token-of-anybody"}`},
 	"POST /api/v1/organization-invitations/later":       own,
@@ -172,14 +156,14 @@ var routes = map[string]route{
 	"GET /api/v1/hooks":               list,
 	"GET /api/v1/hooks/registrations": list,
 	"GET /api/v1/workflows":           list,
-	"GET /api/v1/github":              {same: "nothing is connected", member: "only the account holder connects", apart: `,"installUrl":"[^"]*"`},
-	"GET /api/v1/gitlab":              {same: "nothing is connected", member: "only the account holder connects", apart: `,"(writeA|a)uthorizeUrl":"[^"]*"`},
+	"GET /api/v1/github":              {same: "nothing is connected"},
+	"GET /api/v1/gitlab":              {same: "nothing is connected"},
 	"GET /api/v1/acp-registry/agents": {same: "no account's"},
 	"GET /api/v1/teams":               list,
 	"GET /api/v1/invitations":         own,
-	"GET /api/v1/organization":        list.but("the paused work is an admin's", `,"pausedWork":\d+,"pausedWorkUrl":"/tasks/paused"`),
-	"POST /api/v1/organization":       own,
-	"PUT /api/v1/organization":        {body: `{"name":"renamed"}`, member: "an admin's"},
+	"GET /api/v1/organization":        {of: ofOrganization},
+	"POST /api/v1/organization":       {of: ofOrganization},
+	"PUT /api/v1/organization":        {of: ofOrganization, body: `{"name":"renamed"}`, member: "an admin's"},
 	"GET /api/v1/webhooks/eventTypes": {same: "a catalog"},
 
 	// Workspaces.
@@ -188,7 +172,7 @@ var routes = map[string]route{
 	"GET /api/v1/workspaces/:id":                      ids(ws),
 	"PATCH /api/v1/workspaces/:id":                    with(ws, `{"workspace":{"name":"renamed","description":"d"}}`),
 	"DELETE /api/v1/workspaces/:id":                   ids(ws),
-	"GET /api/v1/workspaces/:id/token":                ids(ws).but("a member's token names them, and ends with the membership", `"token":"[^"]*"`),
+	"GET /api/v1/workspaces/:id/token":                ids(ws),
 	"GET /api/v1/workspaces/:id/stats":                ids(ws),
 	"GET /api/v1/workspaces/:id/stats/latency":        ids(ws),
 	"GET /api/v1/workspaces/:id/terminal-text":        ids(ws),
@@ -211,16 +195,16 @@ var routes = map[string]route{
 	"GET /api/v1/workspaces/:id/skills/:name/files/*": ids("workspace skill =SKILL.md"),
 	"POST /api/v1/workspaces/:id/skills/:name/give":   with("workspace skill", `{"teamWorkspaceId":"{teamWorkspace}"}`),
 	"GET /api/v1/workspaces/:id/git-sync":             ids(ws),
-	"PUT /api/v1/workspaces/:id/git-sync":             with(ws, `{"provider":"github","repo":"a/b","branch":"main"}`).not("git sync is set up in one's own account"),
+	"PUT /api/v1/workspaces/:id/git-sync":             with(ws, `{"provider":"github","repo":"a/b","branch":"main"}`),
 	"DELETE /api/v1/workspaces/:id/git-sync":          ids(ws),
-	"PUT /api/v1/workspaces/:id/slack":                with(ws, `{"channelId":"C1","channelName":"c"}`).not("a connection would outlive the membership").fails("Slack was never allowed"),
-	"POST /api/v1/workspaces/:id/slack":               with(ws, `{"code":"c","state":"s"}`).not("a connection would outlive the membership").fails("the link is not a real one"),
+	"PUT /api/v1/workspaces/:id/slack":                with(ws, `{"channelId":"C1","channelName":"c"}`),
+	"POST /api/v1/workspaces/:id/slack":               with(ws, `{"code":"c","state":"s"}`),
 	"DELETE /api/v1/workspaces/:id/slack":             ids(ws),
 	"POST /api/v1/workspaces/:id/agent":               with(ws, `{"machineId":"{machine}","agent":"claude-code"}`),
 	"POST /api/v1/workspaces/:id/agent/model":         with(ws, `{"modelId":"m"}`),
 	"POST /api/v1/workspaces/:id/agent/effort":        with(ws, `{"effort":"low"}`),
 	"POST /api/v1/workspaces/:id/agent/mode":          with(ws, `{"mode":"default"}`),
-	"POST /api/v1/workspaces/:id/agent/sign-in":       with(ws, `{"machineId":"{machine}","agent":"claude-code","way":"w"}`).not("only the account holder's").fails("the machine is not connected"),
+	"POST /api/v1/workspaces/:id/agent/sign-in":       with(ws, `{"machineId":"{machine}","agent":"claude-code","way":"w"}`),
 	"GET /api/v1/workspaces/:id/acp-models":           {ids: ws, query: "agent=claude-code&machineId={machine}", same: "no machine is connected"},
 
 	// Tasks.
@@ -251,23 +235,23 @@ var routes = map[string]route{
 	"POST /api/v1/workspaces/:id/tasks/:taskID/a2ui/actions":             with(wt, `{"messageId":"{message}","surfaceId":"s","name":"n","sourceComponentId":"c"}`),
 
 	// Machines and sessions.
-	"POST /api/v1/machines/codes":                        list.not("a credential would outlive the membership"),
+	"POST /api/v1/machines/codes":                        list,
 	"POST /api/v1/machines/enroll":                       nobody,
 	"GET /api/v1/machines/:id":                           ids("machine"),
 	"PATCH /api/v1/machines/:id":                         with("machine", `{"name":"renamed"}`),
 	"DELETE /api/v1/machines/:id":                        ids("machine"),
 	"GET /api/v1/machines/:id/sessions":                  ids("machine"),
 	"GET /api/v1/machines/:id/custom-agents":             ids("machine"),
-	"PUT /api/v1/machines/:id/custom-agents/:agentId":    with("machine =a", `{"name":"a","command":["c"]}`).not("only the account holder's").fails("the machine is not connected"),
+	"PUT /api/v1/machines/:id/custom-agents/:agentId":    with("machine =a", `{"name":"a","command":["c"]}`),
 	"DELETE /api/v1/machines/:id/custom-agents/:agentId": ids("machine =a"),
 	"GET /api/v1/machines/:id/acp-gateway":               ids("machine"),
 	"PUT /api/v1/machines/:id/acp-gateway": {ids: "machine", body: `{}`, also: []route{
 		// The machine keeps the program, and runs it after a member leaves.
-		{ids: "machine", body: `{"program":"own-gateway"}`, member: "only the account holder's", founderFails: "the machine is not connected"},
+		{ids: "machine", body: `{"program":"own-gateway"}`, member: "only the account holder's"},
 	}},
 	"GET /api/v1/machines/:id/acp-agents":        ids("machine"),
 	"GET /api/v1/machines/:id/agent-sign-in":     {ids: "machine", query: "agent=claude-code"},
-	"PUT /api/v1/machines/:id/agent-sign-in/key": with("machine", `{"agent":"claude-code","way":"w","key":"k"}`).not("only the account holder's").fails("the machine is not connected"),
+	"PUT /api/v1/machines/:id/agent-sign-in/key": with("machine", `{"agent":"claude-code","way":"w","key":"k"}`),
 	"POST /api/v1/machines/:id/update":           ids("machine"),
 	"POST /api/v1/machines/:id/restart":          ids("machine"),
 	"POST /api/v1/sessions/:id/restart":          ids("session"),
@@ -289,9 +273,9 @@ var routes = map[string]route{
 	"PATCH /api/v1/skills/:name":              with("skill", `{"enabled":false}`),
 	"DELETE /api/v1/skills/:name":             ids("skill"),
 	"GET /api/v1/skills/:name/files/*":        ids("skill =SKILL.md"),
-	"POST /api/v1/github/installations":       {body: `{"code":"c","state":"s"}`, member: "a credential would outlive the membership", founderFails: "the link is not a real one"},
+	"POST /api/v1/github/installations":       {body: `{"code":"c","state":"s"}`},
 	"DELETE /api/v1/github/installations/:id": {ids: "=1"},
-	"POST /api/v1/gitlab/connection":          {body: `{"code":"c","state":"s"}`, member: "a credential would outlive the membership", founderFails: "the link is not a real one"},
+	"POST /api/v1/gitlab/connection":          {body: `{"code":"c","state":"s"}`},
 	"DELETE /api/v1/gitlab/connection":        list,
 
 	// Events, workflows and hooks.
@@ -315,14 +299,14 @@ var routes = map[string]route{
 	"POST /api/v1/workflows/:id/steps":                                   with("workflow", `{"eventId":"{event}","workspaceId":"{workspace}","emitEventId":"{event2}","title":"t","body":"b","assignee":"agent"}`),
 	"PATCH /api/v1/workflows/:id/steps/:stepID":                          with("workflow step", `{"workspaceId":"{workspace}","emitEventId":"{event2}","title":"t","body":"b","assignee":"agent"}`),
 	"DELETE /api/v1/workflows/:id/steps/:stepID":                         ids("workflow step"),
-	"POST /api/v1/hooks":                                                 {body: "not a module", member: "only the account holder's", founderFails: "the body is no module"},
-	"PUT /api/v1/hooks/:id":                                              with("hook", "not a module").not("only the account holder's").fails("the body is no module"),
+	"POST /api/v1/hooks":                                                 {body: "not a module"},
+	"PUT /api/v1/hooks/:id":                                              with("hook", "not a module"),
 	"DELETE /api/v1/hooks/:id":                                           ids("hook"),
-	"POST /api/v1/hooks/registrations":                                   {body: `{"hookId":"{hook}","name":"own-reg","enabled":true,"inputs":{},"routes":{}}`, member: "a credential would outlive the membership"},
+	"POST /api/v1/hooks/registrations":                                   {body: `{"hookId":"{hook}","name":"own-reg","enabled":true,"inputs":{},"routes":{}}`},
 	"GET /api/v1/hooks/registrations/:id":                                ids("registration"),
 	"PATCH /api/v1/hooks/registrations/:id":                              with("registration", `{"name":"renamed"}`),
 	"DELETE /api/v1/hooks/registrations/:id":                             ids("registration"),
-	"POST /api/v1/hooks/registrations/:id/rotateToken":                   ids("registration").not("a credential would outlive the membership"),
+	"POST /api/v1/hooks/registrations/:id/rotateToken":                   ids("registration"),
 	"GET /api/v1/hooks/registrations/:id/deliveries":                     ids("registration"),
 	"POST /api/v1/hooks/registrations/:id/deliveries/:deliveryId/replay": {ids: "registration delivery", same: "the delivery kept no request to send again"},
 	"POST /api/v1/hooks/in/:id":                                          {of: ofNobody, ids: "registration", body: blank, same: "it takes the registration's own token"},
@@ -333,14 +317,14 @@ var routes = map[string]route{
 	"PATCH /api/v1/teams/:teamId":                                                           with(tm, `{"name":"renamed","version":$team}`),
 	"DELETE /api/v1/teams/:teamId":                                                          {ids: tm, query: "version=$team"},
 	"POST /api/v1/teams/:teamId/leave":                                                      with(tm, `{"version":$team}`),
-	"GET /api/v1/teams/:teamId/members":                                                     ids(tm).but("it says their own account is elsewhere", `,"elsewhere":true`),
+	"GET /api/v1/teams/:teamId/members":                                                     ids(tm),
 	"DELETE /api/v1/teams/:teamId/members/:userId":                                          {ids: "team teammate", query: "version=$team"},
 	"GET /api/v1/teams/:teamId/invitations":                                                 ids(tm),
-	"POST /api/v1/teams/:teamId/invitations":                                                with(tm, `{"email":"someone@example.com","version":$team}`).not("people are invited from one's own account"),
+	"POST /api/v1/teams/:teamId/invitations":                                                with(tm, `{"email":"someone@example.com","version":$team}`),
 	"DELETE /api/v1/teams/:teamId/invitations/:invitationId":                                {ids: "team invitation", query: "version=$team"},
 	"GET /api/v1/teams/:teamId/activities":                                                  ids(tm),
 	"POST /api/v1/invitations/preview":                                                      {body: `{"token":"not-a-token"}`},
-	"POST /api/v1/invitations/accept":                                                       {body: `{"token":"not-a-token"}`, member: "an invitation is accepted in one's own account", founderFails: "the token is nobody's"},
+	"POST /api/v1/invitations/accept":                                                       {body: `{"token":"not-a-token"}`},
 	"POST /api/v1/invitations/:invitationId/accept":                                         {of: ofPerson, ids: "myTeamInvitation"},
 	"POST /api/v1/invitations/:invitationId/decline":                                        {of: ofPerson, ids: "myTeamInvitation"},
 	"GET /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId":                            ids(tmws),
@@ -354,7 +338,7 @@ var routes = map[string]route{
 	"PUT /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/skills/:skillId/files/*":    with("team teamWorkspace teamSkill =notes.md", `{"content":"x","version":1}`),
 	"DELETE /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/skills/:skillId/files/*": ids("team teamWorkspace teamSkill =notes.md"),
 	"GET /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/git-sync":                   ids(tmws),
-	"PUT /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/git-sync":                   with(tmws, `{"version":$team,"provider":"github","repo":"a/b"}`).not("git sync is set up in one's own account"),
+	"PUT /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/git-sync":                   with(tmws, `{"version":$team,"provider":"github","repo":"a/b"}`),
 	"DELETE /api/v1/teams/:teamId/team-workspaces/:teamWorkspaceId/git-sync":                {ids: tmws, query: "version=$team"},
 	"GET /api/v1/teams/:teamId/workspaces":                                                  ids(tm),
 	"GET /api/v1/teams/:teamId/tasks":                                                       {ids: tm, query: "workspace={teamWorkspaceName}", also: []route{{ids: tm, query: "member={teammate}"}}},
@@ -411,25 +395,25 @@ var routes = map[string]route{
 	"DELETE /api/v1/teams/:teamId/issues/:issueId/blockers/:blockerId": ids("team issue issue2"),
 
 	// Webhooks.
-	"GET /api/v1/workspaces/:id/webhooks":                           ids(ws).but("it is read only", `,"readOnly":true`).shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
-	"POST /api/v1/workspaces/:id/webhooks":                          with(ws, `{"url":"https://hooks.example/new","events":["task.created"]}`).not("a webhook would outlive the membership").fails("the address does not answer here"),
-	"GET /api/v1/workspaces/:id/webhooks/:webhookId":                ids("workspace webhook").shortened("a webhook's address can hold its secret", webhookWhole, webhookShort),
-	"PATCH /api/v1/workspaces/:id/webhooks/:webhookId":              with("workspace webhook", `{"description":"changed"}`).not("a webhook would outlive the membership"),
-	"DELETE /api/v1/workspaces/:id/webhooks/:webhookId":             ids("workspace webhook").not("a webhook would outlive the membership"),
-	"POST /api/v1/workspaces/:id/webhooks/:webhookId/secret/reveal": ids("workspace webhook").not("a webhook would outlive the membership"),
-	"POST /api/v1/workspaces/:id/webhooks/:webhookId/secret/rotate": ids("workspace webhook").not("a webhook would outlive the membership"),
-	"POST /api/v1/workspaces/:id/webhooks/:webhookId/test":          ids("workspace webhook").not("a webhook would outlive the membership").fails("the webhook is off"),
+	"GET /api/v1/workspaces/:id/webhooks":                           ids(ws),
+	"POST /api/v1/workspaces/:id/webhooks":                          with(ws, `{"url":"https://hooks.example/new","events":["task.created"]}`),
+	"GET /api/v1/workspaces/:id/webhooks/:webhookId":                ids("workspace webhook"),
+	"PATCH /api/v1/workspaces/:id/webhooks/:webhookId":              with("workspace webhook", `{"description":"changed"}`),
+	"DELETE /api/v1/workspaces/:id/webhooks/:webhookId":             ids("workspace webhook"),
+	"POST /api/v1/workspaces/:id/webhooks/:webhookId/secret/reveal": ids("workspace webhook"),
+	"POST /api/v1/workspaces/:id/webhooks/:webhookId/secret/rotate": ids("workspace webhook"),
+	"POST /api/v1/workspaces/:id/webhooks/:webhookId/test":          ids("workspace webhook"),
 	"GET /api/v1/workspaces/:id/webhooks/:webhookId/deliveries":     ids("workspace webhook"),
 
 	// The organization's billing.
-	"GET /api/v1/billing":              {same: "nothing is bought", member: "an admin's"},
-	"POST /api/v1/billing/refresh":     list.not("an admin's"),
-	"POST /api/v1/billing/checkout":    {body: `{"plan":"1","interval":"month","seats":1}`, member: "an admin's", founderFails: "nobody agreed to the terms"},
-	"POST /api/v1/billing/portal":      list.not("an admin's").fails("there is no subscription"),
-	"GET /api/v1/billing/payment":      {same: "nothing is bought", member: "an admin's"},
-	"POST /api/v1/billing/quote":       {body: `{}`, member: "an admin's", founderFails: "there is no subscription"},
-	"POST /api/v1/billing/change":      {body: `{}`},
-	"POST /api/v1/billing/change/undo": list,
+	"GET /api/v1/billing":              {of: ofOrganization, same: "nothing is bought", member: "an admin's"},
+	"POST /api/v1/billing/refresh":     {of: ofOrganization, member: "an admin's"},
+	"POST /api/v1/billing/checkout":    {of: ofOrganization, body: `{"plan":"1","interval":"month","seats":1}`, member: "an admin's"},
+	"POST /api/v1/billing/portal":      {of: ofOrganization, member: "an admin's"},
+	"GET /api/v1/billing/payment":      {of: ofOrganization, same: "nothing is bought", member: "an admin's"},
+	"POST /api/v1/billing/quote":       {of: ofOrganization, body: `{}`, member: "an admin's"},
+	"POST /api/v1/billing/change":      {of: ofOrganization, body: `{}`},
+	"POST /api/v1/billing/change/undo": {of: ofOrganization},
 
 	// The operator's.
 	"DELETE /admin/v1/addons/limits/defaults/:kind":            {of: ofOperator, ids: "=1"},
@@ -483,12 +467,3 @@ var routes = map[string]route{
 	"POST /auth/admin/login":                       nobody,
 	"POST /auth/admin/logout":                      nobody,
 }
-
-// fails is the route with why the founder does not succeed either.
-func (r route) fails(why string) route { r.founderFails = why; return r }
-
-// not is the route, refused to a member.
-func (r route) not(why string) route { r.member = why; return r }
-
-// but is the route, answered to a member with apart left out.
-func (r route) but(why, apart string) route { r.member, r.apart = why, apart; return r }

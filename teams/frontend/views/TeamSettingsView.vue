@@ -48,8 +48,7 @@
 
             <!-- Invitations: the form, then those not yet answered. -->
             <section v-else-if="tab === 'invitations'" class="space-y-5">
-              <p v-if="elsewhere" data-test="invite-elsewhere" class="text-[11px] text-gray-600 dark:text-zinc-300 font-medium leading-relaxed">You are working in someone else’s account, so you can’t invite people to its teams.</p>
-              <form v-else @submit.prevent="invite" data-test="invite-form" class="space-y-2">
+              <form @submit.prevent="invite" data-test="invite-form" class="space-y-2">
                 <label :class="LABEL" for="invite-email">Invite by email</label>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
@@ -69,7 +68,7 @@
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400"><template v-if="inviterName(i, members)">Sent by {{ inviterName(i, members) }} · </template>expires {{ expiresIn(i.expiresAt) }}</p>
                   </div>
                   <div class="flex gap-3 shrink-0">
-                    <button v-if="!elsewhere" type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
+                    <button type="button" data-test="invitation-resend" @click="resend(i)" :disabled="inviting || busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Resend</button>
                     <button type="button" data-test="invitation-revoke" @click="revoke(i)" :disabled="busy || stale" class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Revoke</button>
                   </div>
                 </li>
@@ -201,8 +200,6 @@ const navTabs = computed(() => [
 const version = () => store.getTeam(teamId.value)?.version;
 
 const members = ref([]);
-// Somebody working in another account than their own invites nobody.
-const elsewhere = ref(false);
 const invitations = ref([]);
 const activities = ref(null);
 const moreActivity = ref(false);
@@ -246,7 +243,6 @@ async function load() {
   try {
     const [m, i] = await read(() => Promise.all([listTeamMembers(id), listTeamInvitations(id)]));
     members.value = m?.members || [];
-    elsewhere.value = !!m?.elsewhere;
     invitations.value = i?.invitations || [];
     store.setVersion(id, i?.version ?? m?.version);
     stale.value = false;

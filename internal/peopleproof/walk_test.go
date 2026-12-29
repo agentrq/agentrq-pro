@@ -304,13 +304,14 @@ func countedBy(row string, then int64) bool {
 
 var occurred = regexp.MustCompile(`occurred_at:(\d+)`)
 
-// lists are the answers to p's requests that name nothing, by route.
-func (s *site) lists(p *person) map[string]string {
+// lists are the answers to p's requests that name nothing, by route; those of
+// their organization too, unless it is the one of whom they are compared with.
+func (s *site) lists(p *person, colleagues bool) map[string]string {
 	s.t.Helper()
 	out := map[string]string{}
 	for _, key := range s.listed() {
 		r, ok := routes[key]
-		if !ok || r.of != ofAccount || !strings.HasPrefix(key, "GET ") || len(r.kinds()) != 0 {
+		if !ok || !strings.HasPrefix(key, "GET ") || len(r.kinds()) != 0 || r.of != ofAccount && (r.of != ofOrganization || colleagues) {
 			continue
 		}
 		rq, err := r.request(key, nil, nil)
@@ -385,7 +386,9 @@ func TestEveryRouteHasACase(t *testing.T) {
 // The operator's routes are closed to everyone of an organization.
 func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
 	s := serve(t)
-	people := map[string]*person{"the founder": s.signIn(founderTag + "@example.com"), "the outsider": s.signIn(outsiderTag + "@example.org")}
+	founder := s.signIn(founderTag + "@example.com")
+	member, _ := s.member(founder)
+	people := map[string]*person{"the founder": founder, "a member": member, "the outsider": s.signIn(outsiderTag + "@example.org")}
 	for _, key := range s.listed() {
 		r, ok := routes[key]
 		if !ok || r.of != ofOperator {
@@ -406,13 +409,14 @@ func TestNobodyOfAnOrganizationIsTheOperator(t *testing.T) {
 func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
 	s := serve(t)
 	founder, outsider := s.signIn(founderTag+"@example.com"), s.signIn(outsiderTag+"@example.org")
-	s.walkOutside(founder, outsider, outsiderTag, func() {})
+	s.walkOutside(founder, outsider, founderTag, outsiderTag, false, func() {})
 }
 
 // walkOutside has outsider, whose things are tagged tag, ask for each thing of
-// founder's. meanwhile is what happens between the founder having their things
-// and the asking.
-func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func()) {
+// founder's, whose are tagged founders. colleagues is that the two are of one
+// organization, about which its own routes then are. meanwhile is what happens
+// between the founder having their things and the asking.
+func (s *site) walkOutside(founder, outsider *person, founders, tag string, colleagues bool, meanwhile func()) {
 	t := s.t
 	t.Helper()
 	own := s.make(outsider, tag)
@@ -424,22 +428,22 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	require.Less(t, last.status, 300, last.body)
 	s.counted(outsider, 2)
 	s.settled(own, tag)
-	alone := s.lists(outsider)
-	theirs := s.make(founder, founderTag)
+	alone := s.lists(outsider, colleagues)
+	theirs := s.make(founder, founders)
 	meanwhile()
 	if t.Failed() {
 		t.Log("not every thing could be made: the walk goes on over those that were")
 	}
 	none := missing(theirs)
-	hidden := secrets(theirs, founderTag)
+	hidden := secrets(theirs, founders)
 	var organization []int64
 	must(t, s.DB().Table("addon_authn_members").Where("id = ?", founder.id).Pluck("organization_id", &organization).Error)
-	before := s.settled(theirs, founderTag)
+	before := s.settled(theirs, founders)
 	// What is counted from here on was not done before it.
 	start := time.Now().Unix()
 	time.Sleep(1100 * time.Millisecond)
 
-	for key, was := range s.lists(outsider) {
+	for key, was := range s.lists(outsider, colleagues) {
 		if now := alone[key]; now != was {
 			one, other := parted(now, was)
 			t.Errorf("%s: two answers that are to be alike:\n  one:   %s\n  other: %s", key, one, other)
@@ -450,7 +454,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 	asked := 0
 	for _, key := range listed {
 		r, ok := routes[key]
-		if !ok || r.of == ofOperator || key == ownRoute {
+		if !ok || r.of == ofOperator || key == ownRoute || colleagues && r.of == ofOrganization {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -519,7 +523,7 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 			}
 		}
 	}
-	after := s.settled(theirs, founderTag)
+	after := s.settled(theirs, founders)
 	for row, n := range after {
 		if before[row] != n && !theirOwn(row, outsider.id, founder.id, organization[0], start) {
 			t.Errorf("a row is now there, of %s", table(row))
@@ -537,12 +541,29 @@ func (s *site) walkOutside(founder, outsider *person, tag string, meanwhile func
 // of each case is one the server looks at.
 func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 	s := serve(t)
-	founder := s.signIn(founderTag + "@example.com")
-	shared := s.make(founder, founderTag)
-	hidden := secrets(shared, founderTag)
+	s.walkOwn(s.signIn(founderTag+"@example.com"), founderTag)
+}
+
+// And a member's find theirs: their account in the organization is to them
+// what anybody's only account is.
+func TestAMemberFindsWhatTheCasesName(t *testing.T) {
+	s := serve(t)
+	member, _ := s.member(s.signIn(founderTag + "@example.com"))
+	s.walkOwn(member, lentTag)
+}
+
+// walkOwn has p, whose things are tagged tag, ask for each of them.
+func (s *site) walkOwn(p *person, tag string) {
+	t := s.t
+	t.Helper()
+	// An account somebody has in another's organization is not its admin, nor
+	// answered about it as its founder.
+	member := p.page != ""
+	shared := s.make(p, tag)
+	hidden := secrets(shared, tag)
 	for _, key := range part(t, inOrder(s.listed())) {
 		r, ok := routes[key]
-		if !ok || r.of == ofOperator || key == ownRoute {
+		if !ok || r.of == ofOperator || key == ownRoute || member && r.of == ofOrganization {
 			continue
 		}
 		for _, r := range r.variants() {
@@ -553,8 +574,8 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 				}
 				rq, err := r.request(key, nil, shared)
 				must(t, err)
-				if got := s.send(founder, rq); held(whole(got), nil, hidden) == nil {
-					t.Errorf("%s: the founder's answer holds nothing of theirs either: %d %s", key, got.status, clip(got.body))
+				if got := s.send(p, rq); held(whole(got), nil, hidden) == nil {
+					t.Errorf("%s: the answer holds nothing of theirs either: %d %s", key, got.status, clip(got.body))
 				}
 				continue
 			}
@@ -563,7 +584,7 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 			}
 			of := shared
 			if !read {
-				of = s.make(founder, founderTag)
+				of = s.make(p, tag)
 			}
 			none := missing(of)
 			mine := make([]things, len(kinds))
@@ -579,17 +600,17 @@ func TestTheFounderFindsWhatTheCasesName(t *testing.T) {
 				ids := drawn(kinds, but)
 				rq, err := r.request(key, ids, of)
 				must(t, err)
-				fakes, sent = append(fakes, s.send(founder, rq)), append(sent, ids)
+				fakes, sent = append(fakes, s.send(p, rq)), append(sent, ids)
 			}
 			ids := drawn(kinds, mine)
 			rq, err := r.request(key, ids, of)
 			must(t, err)
-			got := s.send(founder, rq)
+			got := s.send(p, rq)
 			// Behind a server error, a row made here is not as the server makes it.
 			// But one the server chose: a machine of an account somebody has left
 			// waits for its holder.
 			if got.status >= 500 && !strings.Contains(got.body, "confirm that machine") {
-				t.Errorf("%s: the founder is answered %d %s", key, got.status, clip(got.body))
+				t.Errorf("%s: the person is answered %d %s", key, got.status, clip(got.body))
 			}
 			for i, kind := range kinds {
 				if slices.Contains(strings.Fields(r.blind), kind) {

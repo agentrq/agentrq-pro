@@ -40,20 +40,20 @@ var (
 
 func (h *handler) listTeamWorkspaces() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		ws, err := h.p.Teams.ListTeamWorkspaces(ctx, h.account(c), ids[0])
+		ws, err := h.p.Teams.ListTeamWorkspaces(ctx, h.userID(c), ids[0])
 		return FromTeamWorkspaceEntitiesToHTTPResponse(ws), err
 	})
 }
 
 func (h *handler) listTeamTasks() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		rq, ok := teammapper.FromQueryToTeamTasksRequestEntity(c, h.account(c), ids[0])
+		rq, ok := teammapper.FromQueryToTeamTasksRequestEntity(c, h.userID(c), ids[0])
 		if !ok {
 			return nil, errBadRequest
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		tasks, err := h.p.View.ListTasks(ctx, rq)
 		return FromTeamTaskEntitiesToHTTPResponse(tasks, ids[0]), err
@@ -64,9 +64,9 @@ func (h *handler) listTeamTasks() fiber.Handler {
 // team's workspaces or over the team workspace ?workspace= names.
 func (h *handler) getTeamStats() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.p.View.GetStats(ctx, teammapper.FromQueryToTeamStatsRequestEntity(c, h.account(c), ids[0]))
+		rs, err := h.p.View.GetStats(ctx, teammapper.FromQueryToTeamStatsRequestEntity(c, h.userID(c), ids[0]))
 		// The body is a workspace's analytics, so the same panels draw both.
 		return rs, err
 	})
@@ -74,9 +74,9 @@ func (h *handler) getTeamStats() fiber.Handler {
 
 func (h *handler) getTeamTask() fiber.Handler {
 	return teamRoute(teamPathTask, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		d, err := h.p.View.GetTask(ctx, h.account(c), ids[0], ids[1])
+		d, err := h.p.View.GetTask(ctx, h.userID(c), ids[0], ids[1])
 		return FromTeamTaskDetailEntityToHTTPResponse(d, ids[0]), err
 	})
 }
@@ -89,9 +89,9 @@ func (h *handler) getTeamAttachment() fiber.Handler {
 		if !ok || c.Params("attachmentId") == "" {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		res, err := h.p.View.GetAttachment(ctx, h.account(c), ids[0], ids[1], c.Params("attachmentId"))
+		res, err := h.p.View.GetAttachment(ctx, h.userID(c), ids[0], ids[1], c.Params("attachmentId"))
 		if err != nil {
 			return teamError(c, err)
 		}
@@ -106,11 +106,11 @@ func (h *handler) cloneTeamTask() fiber.Handler {
 		if !ok || body(c, &rq) != nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		req, ok := teammapper.FromViewToCloneTeamTaskRequestEntity(h.account(c), ids[0], ids[1], rq.WorkspaceID, rq.Assignee)
+		req, ok := teammapper.FromViewToCloneTeamTaskRequestEntity(h.userID(c), ids[0], ids[1], rq.WorkspaceID, rq.Assignee)
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.View.CloneTask(ctx, req)
 		if err != nil {
@@ -128,9 +128,9 @@ var (
 
 func (h *handler) listTeammateMemories() fiber.Handler {
 	return teamRoute(teamPathWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		ms, err := h.p.View.ListTeammateMemories(ctx, h.account(c), ids[0])
+		ms, err := h.p.View.ListTeammateMemories(ctx, h.userID(c), ids[0])
 		return FromTeammateMemoryEntitiesToHTTPResponse(ms), err
 	})
 }
@@ -141,19 +141,19 @@ func (h *handler) setTeammateMemory() fiber.Handler {
 		if err := body(c, &rq); err != nil || rq.Included == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		m, err := h.p.View.SetTeammateMemory(ctx, h.account(c), ids[0], ids[1], *rq.Included)
+		m, err := h.p.View.SetTeammateMemory(ctx, h.userID(c), ids[0], ids[1], *rq.Included)
 		return FromTeammateMemoryEntityToHTTPResponse(m), err
 	})
 }
 
 func (h *handler) listTeammateMemoryNames() fiber.Handler {
 	return teamRoute(teamPathTeammateWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		// The body is the owner's memory list, as their own route answers it.
-		return h.p.View.ListTeammateMemoryNames(ctx, h.account(c), ids[0], ids[1])
+		return h.p.View.ListTeammateMemoryNames(ctx, h.userID(c), ids[0], ids[1])
 	})
 }
 
@@ -163,26 +163,26 @@ func (h *handler) getTeammateMemory() fiber.Handler {
 		if err != nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		return h.p.View.GetTeammateMemory(ctx, h.account(c), ids[0], ids[1], name)
+		return h.p.View.GetTeammateMemory(ctx, h.userID(c), ids[0], ids[1], name)
 	})
 }
 
 func (h *handler) listTeamPanoDocs() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		docs, err := h.p.View.ListPanoDocs(ctx, h.account(c), ids[0])
+		docs, err := h.p.View.ListPanoDocs(ctx, h.userID(c), ids[0])
 		return FromTeamPanoDocEntitiesToHTTPResponse(docs), err
 	})
 }
 
 func (h *handler) getTeamPanoDoc() fiber.Handler {
 	return teamRoute(teamPathPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		doc, err := h.p.View.GetPanoDoc(ctx, h.account(c), ids[0], ids[1])
+		doc, err := h.p.View.GetPanoDoc(ctx, h.userID(c), ids[0], ids[1])
 		return FromTeamPanoDocBodyToHTTPResponse(doc), err
 	})
 }
@@ -195,9 +195,9 @@ func (h *handler) getTeamPanoFile() fiber.Handler {
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := h.request(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		res, err := h.p.View.GetPanoFile(ctx, h.account(c), ids[0], ids[1], ids[2])
+		res, err := h.p.View.GetPanoFile(ctx, h.userID(c), ids[0], ids[1], ids[2])
 		if err != nil {
 			return teamError(c, err)
 		}

@@ -55,7 +55,7 @@ func TestDeletions(t *testing.T) {
 			t.Error("read:", err)
 		}
 		joined, err := s.ListJoined(ctx, 8)
-		if err != nil || len(joined) != 1 || joined[0].AccountID != 7 {
+		if err != nil || len(joined) != 1 || joined[0].AccountID != 900 || joined[0].OwnerID != 7 {
 			t.Errorf("8 works on %+v, %v", joined, err)
 		}
 		var ids, admins []int64

@@ -132,7 +132,6 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/TeamMember' }
                   version: { type: integer, format: int64, description: The team's version. }
-                  elsewhere: { type: boolean, description: 'Set when the person signed in works in another account than their own.' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /teams/{teamId}/members/{userId}:
@@ -894,8 +893,7 @@ paths:
         is shared into: it stops being the account's, and every workspace
         opted into the team's skills gets it. Its files lose their public
         links. 409 when the team workspace has a skill of that name; 422 when
-        it is full, the skill is a link to a teammate's, or somebody working
-        in another account than their own is in the team themself.
+        it is full, or the skill is a link to a teammate's.
       requestBody:
         required: true
         content:
@@ -983,8 +981,7 @@ paths:
         Every change to them, by any member, is pushed within seconds. It
         pushes with the connection of the member who set it last, and stops
         pushing once they leave the team. The change is recorded in the
-        team's activity. Refused (403, reason `ownAccountOnly`) to somebody
-        working in another account than their own.
+        team's activity.
       requestBody:
         required: true
         content:
@@ -1009,7 +1006,6 @@ paths:
                     properties:
                       version: { type: integer, format: int64 }
         '400': { $ref: '#/components/responses/InvalidPayload' }
-        '403': { $ref: '#/components/responses/TeamRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
         '422':
@@ -1456,7 +1452,7 @@ components:
         email: { type: string }
         picture: { type: string }
         joinedAt: { type: string, format: date-time }
-        you: { type: boolean, description: 'Set on the row of the account the request works on.' }
+        you: { type: boolean, description: "Set on the caller's own row." }
     TeamInvitation:
       type: object
       properties:

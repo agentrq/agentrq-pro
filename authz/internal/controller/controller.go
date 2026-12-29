@@ -51,8 +51,8 @@ var Telemetry = []addon.TelemetryAction{{Name: ActionRelate}}
 type (
 	// Controller decides what a signed-in person may do.
 	Controller interface {
-		// Check is whether the person is in the organization the object
-		// belongs to; true when the request names none.
+		// Check is whether the object, in its organization, is the person's;
+		// true when the request names none.
 		Check(ctx context.Context, r entity.Request) (bool, error)
 		// CatchUp gives every object without an organization its owner's. The
 		// first start that cannot must not go on. A later one does, as Check
@@ -143,7 +143,7 @@ func (c *controller) relate(ctx context.Context, r entity.Request) bool {
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).
-			Msg("[authz] an object of this one's owner has no organization and could not be given its owner's: only its owner's organization can open it")
+			Msg("[authz] an object of this one's owner has no organization and could not be given its owner's: only its owner can open it")
 	}
 	if created > 0 {
 		zlog.Info().Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).Int64("created", created).
@@ -166,7 +166,7 @@ func (c *controller) CatchUp(ctx context.Context) error {
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).
-			Msg("[authz] not every object could be given its organization: the server goes on, and only its owner's organization can open such an object; " + advice)
+			Msg("[authz] not every object could be given its organization: the server goes on, and only its owner can open such an object; " + advice)
 		return nil
 	}
 	zlog.Info().Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).

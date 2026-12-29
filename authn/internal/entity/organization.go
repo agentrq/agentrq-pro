@@ -4,10 +4,7 @@
 
 package entity
 
-import (
-	"slices"
-	"time"
-)
+import "time"
 
 // PersonalName is the name of the organization everyone has of their own.
 const PersonalName = "Personal"
@@ -101,14 +98,6 @@ type Organization struct {
 	// Inviting is whether anybody can be invited on this server now.
 	Inviting bool
 	Places
-	// PausedWork is how much of people who left waits for an admin, read for
-	// admins alone.
-	PausedWork int64
-}
-
-// IsAdmin is whether the person is one of its admins.
-func (o Organization) IsAdmin(personID int64) bool {
-	return slices.ContainsFunc(o.Members, func(m Member) bool { return m.Account.ID == personID && m.Role == RoleAdmin })
 }
 
 // Places are how many are in an organization, and how many are invited to it.
@@ -123,13 +112,12 @@ type Places struct {
 	Ordered int64
 }
 
-// NamedFor is o as the person personID, who works on the account accountID,
-// is shown it: another's Personal organization goes by the name of the person
-// whose account it is.
-func (o Organization) NamedFor(personID, accountID int64) Organization {
+// NamedFor is o as the person personID is shown it: another's Personal
+// organization goes by the name of its owner.
+func (o Organization) NamedFor(personID int64) Organization {
 	for _, m := range o.Members {
-		if m.Account.ID == accountID {
-			o.Name = Workplace{AccountID: accountID, Name: o.Name}.NamedFor(personID, m.Account).Name
+		if m.Founder {
+			o.Name = Workplace{Name: o.Name}.NamedFor(m.Account.ID == personID, m.Account).Name
 		}
 	}
 	return o
@@ -141,10 +129,12 @@ type Member struct {
 	Account  Account
 	Role     Role
 	JoinedAt time.Time
+	// Founder is whose organization it is.
+	Founder bool
 }
 
-// Workplace is an account a person can work on: their own, or that of an
-// organization they are in.
+// Workplace is an account a person can work on: their own, or theirs in an
+// organization they joined.
 type Workplace struct {
 	AccountID int64
 	// Name is the organization's.
@@ -152,11 +142,11 @@ type Workplace struct {
 	Role Role
 }
 
-// NamedFor is w as the person userID is shown it. Everyone's organization
-// begins as Personal, which tells nobody whose it is, so another's goes by
-// owner, whose account it is.
-func (w Workplace) NamedFor(userID int64, owner Account) Workplace {
-	if w.AccountID == userID || w.Name != PersonalName {
+// NamedFor is w as a person is shown it, theirs whether its organization is
+// their own. Everyone's organization begins as Personal, which tells nobody
+// whose it is, so another's goes by its owner.
+func (w Workplace) NamedFor(theirs bool, owner Account) Workplace {
+	if theirs || w.Name != PersonalName {
 		return w
 	}
 	w.Name = owner.Name
@@ -171,6 +161,6 @@ func (w Workplace) NamedFor(userID int64, owner Account) Workplace {
 func NewPersonal(id, userID int64, at time.Time) Organization {
 	return Organization{
 		ID: id, Name: PersonalName, Plan: PlanFree, CreatedAt: at,
-		Members: []Member{{Account: Account{ID: userID}, Role: RoleAdmin}},
+		Members: []Member{{Account: Account{ID: userID}, Role: RoleAdmin, Founder: true}},
 	}
 }

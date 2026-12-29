@@ -21,10 +21,6 @@ func (e err) Error() string { return string(e) }
 // turned off by the server for failing, or its secret rotated.
 const ErrConflict err = "the webhook was changed meanwhile; reload it and try again"
 
-// ErrOwnAccountOnly refuses a change by somebody who works in another account
-// than their own.
-const ErrOwnAccountOnly err = "only somebody working in their own account can change its webhooks"
-
 // A page of a webhook's log: how many deliveries one has unless asked for
 // another number, and at most.
 const (

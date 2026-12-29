@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
@@ -57,6 +58,7 @@ var AddOn = addon.AddOn{
 func init() {
 	addon.Register(AddOn)
 	limit.Register(teamrepo.Teams)
+	frozen.On(accountFrozen)
 }
 
 // build makes the team code on the host, once the license covers it: the team rows' store, the
@@ -120,8 +122,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Teams: teams, View: view, Skills: skills, Git: git,
 		// A member is an account here, as is the owner of what is shared with a
 		// team: the two are joined, and the server asks by a workspace's owner.
-		PersonID:     h.PersonID,
-		AccountID:    h.AccountID,
+		UserID:       h.AccountID,
 		Request:      h.Request,
 		Audit:        h.Audit,
 		AuditRefused: h.AuditRefused,

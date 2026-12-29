@@ -67,12 +67,12 @@ func (c *controller) Billing(ctx context.Context, who entity.Buyer) (entity.Bill
 func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Billing, error) {
 	row, err := c.Repository.GetByOrganization(ctx, who.OrganizationID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return entity.Billing{AccountID: who.AccountID}, nil // no admin has decided yet
+		return entity.Billing{OrganizationID: who.OrganizationID}, nil // no admin has decided yet
 	}
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{AccountID: who.AccountID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms, Reminds: c.MailOn()}
+	out := entity.Billing{OrganizationID: who.OrganizationID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms, Reminds: c.MailOn()}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -338,15 +338,15 @@ func (c *controller) endFormerAdmins(ctx context.Context) error {
 	return err
 }
 
-// back is where who comes back to from Stripe. It names the account they were
-// on: by then their session may be on another one.
+// back is where who comes back to from Stripe. It names the organization they
+// were in: by then their session may be in another one.
 func (c *controller) back(from string, who entity.Buyer) string {
-	return c.billingOf(who.AccountID) + "&checkout=" + from
+	return c.billingOf(who.OrganizationID) + "&checkout=" + from
 }
 
-// billingOf is the Billing page, naming the account that it is meant for.
-func (c *controller) billingOf(account int64) string {
-	return c.Origin + billingPath + "&account=" + monoflake.ID(account).String()
+// billingOf is the Billing page, naming the organization that it is meant for.
+func (c *controller) billingOf(organization int64) string {
+	return c.Origin + billingPath + "&organization=" + monoflake.ID(organization).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who

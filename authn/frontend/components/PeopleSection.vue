@@ -14,15 +14,6 @@
       <p v-if="counted" data-test="organization-places" :class="HELP">{{ taken }}</p>
     </div>
 
-    <p v-if="organization.pausedWork" data-test="organization-paused" class="text-xs text-gray-700 dark:text-zinc-300">
-      {{ pausedSaid }}
-      <router-link data-test="organization-paused-link" :class="PAGE_LINK" :to="organization.pausedWorkUrl">See and start {{ organization.pausedWork === 1 ? 'it' : 'them' }}</router-link>
-    </p>
-    <!-- With nothing paused, the page still lists what somebody who left can reach. -->
-    <p v-else-if="leftBehind" data-test="organization-left" class="text-xs text-gray-700 dark:text-zinc-300">
-      <router-link data-test="organization-left-link" :class="PAGE_LINK" to="/tasks/paused">See what people who left can still reach</router-link>
-    </p>
-
     <template v-if="admin && organization.invitePeople">
       <div v-if="waitsForOrder && !closedAccount && !organization.seatsUnknown" data-test="organization-ordered" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <p class="text-xs text-gray-700 dark:text-zinc-300">{{ waitsForOrder }}</p>
@@ -44,9 +35,8 @@
            a row, and what else there is comes under it. -->
       <form v-else data-test="invite-form" class="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto]" @submit.prevent="invite">
         <label :class="[LABEL, 'sm:col-span-3']" for="invite-email">Invite by email</label>
-        <p id="invite-reach" data-test="invite-reach" :class="[HELP, 'sm:col-span-3']">People you invite can give work to {{ whose }} agents and open their terminals. They can reach what {{ owner ? 'those' : 'your' }} agents can reach on {{ whose }} machines.</p>
         <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
-               :aria-describedby="refused && !misnamed ? 'invite-reach invite-error' : 'invite-reach'" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
+               :aria-describedby="refused && !misnamed ? 'invite-error' : undefined" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
         <select v-model="role" data-test="invite-role" aria-label="Role of who you invite" :class="[fieldClass(false, { size: 'compact' }), 'sm:!w-28']">
           <option value="member">Member</option>
           <option value="admin">Admin</option>
@@ -87,15 +77,15 @@
         </div>
         <div :class="manage ? 'flex flex-col sm:flex-row items-end sm:items-center gap-1 sm:gap-3 shrink-0' : 'contents'">
           <span v-if="manage" data-test="member-since" class="hidden sm:block sm:w-32 text-[11px] text-gray-500 dark:text-zinc-400">{{ m.joinedAt ? `Since ${dayOf(m.joinedAt)}` : '' }}</span>
-          <select v-if="admin && m.userId !== account" data-test="member-role" :value="m.role" :disabled="busy" :aria-label="`Role of ${personName(m)}`"
+          <select v-if="admin && !m.founder" data-test="member-role" :value="m.role" :disabled="busy" :aria-label="`Role of ${personName(m)}`"
                   :class="[fieldClass(false, { size: 'compact' }), '!w-28 shrink-0']" @change="pick(m, $event.target)">
             <option value="member">Member</option>
             <option value="admin">Admin</option>
           </select>
           <span v-else data-test="organization-role" :class="['shrink-0 text-[11px] font-medium text-gray-500 dark:text-zinc-400', manage ? 'sm:w-28 sm:px-3' : 'w-16 text-right']">{{ named(m.role) }}</span>
           <div v-if="manage" class="empty:hidden sm:empty:flex sm:w-14 shrink-0 flex justify-end">
-            <button v-if="m.userId === me && m.userId !== account" type="button" data-test="member-leave" :disabled="busy" :class="ROW_ACTION" @click="ask('leave', m)">Leave</button>
-            <button v-else-if="admin && m.userId !== account" type="button" data-test="member-remove" :disabled="busy" :aria-label="`Remove ${personName(m)}`"
+            <button v-if="m.userId === me && !m.founder" type="button" data-test="member-leave" :disabled="busy" :class="ROW_ACTION" @click="ask('leave', m)">Leave</button>
+            <button v-else-if="admin && !m.founder" type="button" data-test="member-remove" :disabled="busy" :aria-label="`Remove ${personName(m)}`"
                     :class="[ROW_ACTION, DANGER_TEXT, QUIET]" @click="ask('remove', m)">Remove</button>
           </div>
         </div>
@@ -121,11 +111,6 @@
 
     <Teleport to="body">
       <DeleteModal ref="modal" :show="!!asking" :title="question.title" :message="question.message" :confirm-label="question.confirm" @close="close" @confirm="confirmed">
-        <template v-if="asking?.machines?.length" #default>
-          <p>{{ question.message }}</p>
-          <RemovalMachines v-model:ask="askFirst" :machines="asking.machines" :owner="owner" />
-          <p v-if="question.after" data-test="removal-paused" class="mt-3">{{ question.after }}</p>
-        </template>
         <template v-if="question.icon" #icon>
           <svg data-test="question-icon" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="question.icon" /></svg>
         </template>
@@ -135,8 +120,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { fetchMachines, fetchPausedWork } from '../../../agentrq/frontend/src/api'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import CopyField from '../../../agentrq/frontend/src/components/CopyField.vue'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue'
@@ -144,24 +128,21 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
-import { fetchOrganization, fetchWaiting, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, orderSays, personName, sentence, waitSays } from '../words'
-import RemovalMachines from './RemovalMachines.vue'
 
 const props = defineProps({
   organization: { type: Object, required: true },
   invitations: { type: Array, default: () => [] },
   // Whether there may be invitations that could not be read.
   unread: { type: Boolean, default: false },
-  // The person, and the account the organization is worked on as.
+  // The person.
   me: { type: String, default: '' },
-  account: { type: String, default: '' },
   // Reads the organization and its invitations again, without a spinner.
   refresh: { type: Function, required: true },
 })
 
 const ROW_ACTION = 'text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40 pointer-coarse:min-h-11 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25'
-const PAGE_LINK = 'font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100'
 const DANGER_TEXT = '!text-red-600 dark:!text-red-400'
 // Out of the way until the row is pointed at or has the focus; a finger can't point.
 const QUIET = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100'
@@ -169,7 +150,7 @@ const QUIET = 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 
 const manage = computed(() => props.organization.invitePeople || props.organization.members.length > 1)
 const myRole = computed(() => props.organization.members.find((m) => m.userId === props.me)?.role)
 const admin = computed(() => manage.value && myRole.value === 'admin')
-const founder = computed(() => manage.value && props.organization.members.find((m) => m.userId === props.account))
+const founder = computed(() => manage.value && props.organization.members.find((m) => m.founder))
 const counted = computed(() => props.organization.invitePeople && props.organization.seats > 0 && !props.organization.seatsUnknown)
 const full = computed(() => counted.value && props.organization.people >= props.organization.seats)
 // A plan may get fewer seats than are in already.
@@ -192,25 +173,9 @@ const waitsForOrder = computed(() => {
   return orderSays({ people: people - invited, invited, ordered })
 })
 const admins = computed(() => props.organization.members.filter((m) => m.role === 'admin').map(personName).join(', '))
-const founderStays = computed(() => (props.account === props.me
-  ? 'This account is yours, so you stay its admin and cannot leave it or be removed.'
-  : `The account is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
-
-const pausedSaid = computed(() => (props.organization.pausedWork === 1
-  ? 'One schedule, task or trigger of somebody who left is paused.'
-  : `${props.organization.pausedWork} schedules, tasks and triggers of people who left are paused.`))
-
-// Whether somebody has left the account, which its admins alone are told. Read
-// again with the organization, as after a removal.
-const leftBehind = ref(false)
-watch(() => props.organization, async () => {
-  if (myRole.value !== 'admin') return
-  try {
-    leftBehind.value = (await fetchPausedWork()).leftUserIds.length > 0
-  } catch {
-    // The page says the rest; the link is back at the next read.
-  }
-}, { immediate: true })
+const founderStays = computed(() => (founder.value.userId === props.me
+  ? 'This organization is yours, so you stay its admin and cannot leave it or be removed.'
+  : `The organization is ${personName(founder.value)}’s, who stays its admin and cannot leave it or be removed.`))
 
 const busy = ref(false)
 const problem = ref('')
@@ -284,55 +249,25 @@ const takeBack = (i) => change(async () => {
   if (link.value?.id === i.id) link.value = null
 })
 
-// What is asked before it is done: `{ kind, member, machines, waiting }`.
+// What is asked before it is done: `{ kind, member }`.
 const asking = ref(null)
 const modal = useTemplateRef('modal')
 const section = useTemplateRef('section')
 let opener = null
-let asks = 0
-
-// What they saw on a machine they keep: only its owner can change that.
-const keys = () => ` They could reach ${whose.value} machines through the agents: change the passwords and keys stored there.`
-// Unread is null: there may be some, and the sentence still holds.
-const readMachines = () => fetchMachines().then(({ machines }) => machines, () => null)
-const unlisted = () => ` The machines could not be listed here, so each one waits until ${owner.value ? `${owner.value} confirms` : 'you confirm'} it on its page under Machines. To let them renew by themselves, press Cancel and try again.`
-// How many of their schedules and waiting tasks it pauses. Unread is null: there
-// may be some.
-const readWaiting = (userId) => fetchWaiting(userId).catch(() => null)
-const pauses = (n, whose) => {
-  if (n === 0) return ''
-  if (n === null) return ` Any schedules and waiting tasks of ${whose} are paused until an admin starts them again.`
-  return n === 1
-    ? ` One schedule or waiting task of ${whose} is paused until an admin starts it again.`
-    : ` ${n} schedules and waiting tasks of ${whose} are paused until an admin starts them again.`
-}
-// The machines to be asked about, by id, and who confirms one, if not the reader.
-const askFirst = ref([])
-const owner = computed(() => (props.account === props.me || !founder.value ? '' : personName(founder.value)))
-const whose = computed(() => (owner.value ? `${owner.value}’s` : 'your'))
 
 // The profile menu's Log out arrow, and a person with a minus.
 const LEAVE_ICON = 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9'
 const DEMOTE_ICON = 'M22 10.5h-6m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z'
 const QUESTIONS = {
-  remove: (m, { machines, waiting }) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: `Their access ends within seconds. What they made here stays, and public links they created keep working.${machines?.length === 0 ? '' : keys()}${machines ? '' : unlisted()}${machines?.length ? '' : pauses(waiting, 'theirs')}`, after: machines?.length ? pauses(waiting, 'theirs').trim() : '' }),
-  leave: (m, { waiting }) => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: `Your access ends within seconds. What you made here stays, and public links you created keep working.${pauses(waiting, 'yours')}` }),
+  remove: (m) => ({ title: `Remove ${personName(m)}?`, confirm: 'Remove', message: 'Their access ends within seconds. What is theirs in this organization is kept, closed, and theirs again if they are invited and join once more. Public links they created keep working.' }),
+  leave: () => ({ icon: LEAVE_ICON, title: 'Leave this organization?', confirm: 'Leave', message: 'Your access ends within seconds. What is yours in this organization is kept, closed, and yours again if you are invited and join once more. Public links you created keep working.' }),
   demote: () => ({ icon: DEMOTE_ICON, title: 'Stop being an admin?', confirm: 'Become a member', message: 'You will no longer invite, remove or change anybody.' }),
 }
-const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member, asking.value) : { title: '', confirm: '', message: '' }))
+const question = computed(() => (asking.value ? QUESTIONS[asking.value.kind](asking.value.member) : { title: '', confirm: '', message: '' }))
 
 async function ask(kind, member, from = document.activeElement) {
   opener = from
-  const nth = ++asks
-  // Read before the question is put, so its words do not change under it.
-  const [machines, waiting] = await Promise.all([
-    kind === 'remove' ? readMachines() : [],
-    kind === 'demote' ? 0 : readWaiting(member.userId),
-  ])
-  // Something else was pressed meanwhile: its question is the one to put.
-  if (nth !== asks) return
-  asking.value = { kind, member, machines, waiting }
-  askFirst.value = []
+  asking.value = { kind, member }
   await nextTick()
   modal.value.focus()
 }
@@ -346,13 +281,10 @@ async function close() {
 }
 
 async function confirmed() {
-  const { kind, member, machines } = asking.value
-  // Only a connection shown here renews by itself: a machine that comes later,
-  // or connects again, waits.
-  const renew = (machines ?? []).filter((m) => !m.willNeedConfirmation && !askFirst.value.includes(m.id)).map(({ id, connectedSince }) => ({ id, connectedSince }))
+  const { kind, member } = asking.value
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId, renew), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
+  else if (await change(() => removeMember(member.userId), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 

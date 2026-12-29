@@ -16,7 +16,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -28,17 +27,16 @@ type handler struct {
 	router   fiber.Router
 	projects project.Controller
 	issues   issue.Controller
-	person   func(c fiber.Ctx) string
-	account  func(c fiber.Ctx) string
+	userID   func(c fiber.Ctx) string
 	request  func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
 
 // Routes registers the projects and issues routes on the signed-in router;
-// person is who is signed in, in a request, account the account they work on,
-// and request the server's Host.Request.
-func Routes(projects project.Controller, issues issue.Controller, person, account func(c fiber.Ctx) string, request func(c fiber.Ctx) (context.Context, context.CancelFunc)) func(r fiber.Router) {
+// userID is the signed-in user's id, in a request, and request the server's
+// Host.Request.
+func Routes(projects project.Controller, issues issue.Controller, userID func(c fiber.Ctx) string, request func(c fiber.Ctx) (context.Context, context.CancelFunc)) func(r fiber.Router) {
 	return func(r fiber.Router) {
-		h := &handler{router: r, projects: projects, issues: issues, person: person, account: account, request: request}
+		h := &handler{router: r, projects: projects, issues: issues, userID: userID, request: request}
 		h.registerTeamRoutes()
 		h.registerProjectRoutes()
 		h.registerIssueRoutes()
@@ -59,17 +57,16 @@ var (
 )
 
 // newContext is the server's context of a request, by which a task it makes
-// says who made it, naming the person when they work in another account than
-// their own.
+// says who made it.
 func (h *handler) newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 	ctx, done := h.request(c)
-	ctx, cancel := context.WithTimeout(byperson.With(ctx, monoflake.IDFromBase62(h.person(c)).Int64(), h.sessionUser(c)), requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	return ctx, func() { cancel(); done() }
 }
 
-// sessionUser is the account the request works on.
+// sessionUser is the signed-in user.
 func (h *handler) sessionUser(c fiber.Ctx) int64 {
-	return monoflake.IDFromBase62(h.account(c)).Int64()
+	return monoflake.IDFromBase62(h.userID(c)).Int64()
 }
 
 // teamError answers a refused request: an issue's blocker that would close

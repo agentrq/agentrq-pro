@@ -28,7 +28,6 @@
 package team
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -530,14 +529,6 @@ func (c *controller) ListActivities(ctx context.Context, req teamentity.ListTeam
 	everyone := make([]people.Person, 0, 2*len(rows))
 	for i := range rows {
 		r := &rows[i]
-		// "Left" is what a member does for themself: an account left by
-		// somebody working in it was removed, by them.
-		if r.ByUserID != 0 && r.Action == teammodel.TeamActivityMemberLeft {
-			account := r.ActorUserID
-			r.Action, r.TargetUserID = teammodel.TeamActivityMemberRemoved, &account
-		}
-		// Whoever did it, not the account it was done in.
-		r.ActorUserID = cmp.Or(r.ByUserID, r.ActorUserID)
 		everyone = append(everyone, people.Person{ID: r.ActorUserID, Name: &r.ActorName, Picture: &r.ActorPicture})
 		if r.TargetUserID != nil {
 			everyone = append(everyone, people.Person{ID: *r.TargetUserID, Name: &r.TargetName, Picture: &r.TargetPicture})

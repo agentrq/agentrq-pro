@@ -52,7 +52,7 @@
           <p :class="TEXT">You can make an organization of your own, and invite others to it.</p>
           <p v-if="note" data-test="new-organization-note" :class="TEXT">{{ note }}</p>
           <button type="button" :disabled="busy" :class="invitations.length || unread ? SECONDARY_BUTTON : PRIMARY_BUTTON" @click="create">Create an organization</button>
-          <p :class="HELP">If you were removed from one, what you made there stays with it, and its admins can invite you again.</p>
+          <p :class="HELP">If you were removed from one, what is yours there is kept, closed, and yours again if you are invited and join once more.</p>
         </div>
 
         <div class="pt-5 border-t border-gray-100 dark:border-zinc-800 grid gap-2 sm:flex">
@@ -65,7 +65,7 @@
                  confirm-label="Sign out" @close="unsent = 0" @confirm="signOut" />
     <DeleteModal :show="deleting" title="Delete your account?" :confirm-text="DELETE_PHRASE" confirm-label="Delete my account"
                  @close="deleting = false" @confirm="remove">
-      <p>Everything your account holds is deleted for good, with your name, email address and picture, and you are signed out everywhere. What you made in an organization stays with it.</p>
+      <p>Everything your account holds is deleted for good, with your name, email address and picture, and you are signed out everywhere. What is yours in an organization is not deleted: it is kept there, closed, and nobody sees it.</p>
       <p v-if="kept" data-test="delete-account-kept">{{ kept }}</p>
     </DeleteModal>
   </main>

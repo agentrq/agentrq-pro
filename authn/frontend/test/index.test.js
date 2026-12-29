@@ -8,10 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loginErrorMessage } from '../../../agentrq/frontend/src/utils/loginRedirect.js'
 import addOn from '../index.js'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
+import { supervisorPart } from '../supervisor'
 
 describe('the sign-in add-on', () => {
   it('registers under the name the server knows it by', () => {
     expect(addOn.name).toBe('authn')
+  })
+
+  it('adds the supervisor workspace of an account in an organization to the shell', () => {
+    expect(addOn.shell).toBe(supervisorPart)
   })
 
   it('says what the block, its switch and each provider setting do', () => {

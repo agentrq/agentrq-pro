@@ -52,8 +52,8 @@ func (h *handler) listWorkspaceTeamSkills() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.p.AccountID(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.ListWorkspaceTeamSkills(ctx, *rq)
 		if err != nil {
@@ -69,8 +69,8 @@ func (h *handler) setWorkspaceTeamSkill() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.p.AccountID(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.SetWorkspaceTeamSkill(ctx, *rq)
 		if err != nil {
@@ -86,8 +86,8 @@ func (h *handler) giveSkillToTeam() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.p.AccountID(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.GiveSkillToTeam(ctx, *rq)
 		if err != nil {
@@ -103,8 +103,8 @@ func (h *handler) listTeamWorkspaceSkills() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.ListTeamSkills(ctx, *rq)
 		if err != nil {
@@ -120,8 +120,8 @@ func (h *handler) getTeamWorkspaceSkill() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.GetTeamSkill(ctx, *rq)
 		if err != nil {
@@ -137,8 +137,8 @@ func (h *handler) getTeamWorkspaceSkillFile() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.GetTeamSkillFile(ctx, *rq)
 		if err != nil {
@@ -160,8 +160,8 @@ func (h *handler) saveTeamWorkspaceSkillFile() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.SaveTeamSkillFile(ctx, *rq)
 		if err != nil {
@@ -177,8 +177,8 @@ func (h *handler) deleteTeamWorkspaceSkillFile() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.Skills.DeleteTeamSkillFile(ctx, *rq)
 		if err != nil {
@@ -194,8 +194,8 @@ func (h *handler) deleteTeamWorkspaceSkill() fiber.Handler {
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = h.account(c)
-		ctx, cancel := h.request(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		return nil, true, h.p.Skills.DeleteTeamSkill(ctx, *rq)
 	})

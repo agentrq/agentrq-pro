@@ -91,31 +91,31 @@ const issueToolDescription = "File, find and dispatch a team's issues. An issue 
 
 func (s *supervisorTools) issueActions() []addon.ToolAction {
 	return []addon.ToolAction{
-		reads(action(teamtools.NewAction("search", "Find a team's issues by title words or identifier, and filters.", s.searchIssues),
+		reads(action(addon.NewToolAction("search", "Find a team's issues by title words or identifier, and filters.", s.searchIssues),
 			"Issues of archived projects are never listed; get still reads one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by, and openBlockers gives the identifiers of the first three by number; blocked: true keeps only those with one, false those with none.",
 			`{"q": "login", "status": "backlog,notstarted", "assignee": "unassigned"}`)),
-		reads(action(teamtools.NewAction("get", "Get an issue with its parent, sub-issues and the tasks that worked on it.", s.getIssue),
+		reads(action(addon.NewToolAction("get", "Get an issue with its parent, sub-issues and the tasks that worked on it.", s.getIssue),
 			"", `{"issueId": "ENG-42"}`)),
-		action(teamtools.NewAction("create", "File an issue in a project; with parentId, a sub-issue.", s.createIssue),
+		action(addon.NewToolAction("create", "File an issue in a project; with parentId, a sub-issue.", s.createIssue),
 			"Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.",
 			`{"projectId": "0nCjb0R908y", "title": "Fix the login redirect", "priority": "high", "parentId": "0nDT2iTEWWq"}`),
-		action(teamtools.NewAction("update", "Update an issue: only the fields sent change.", s.updateIssue),
+		action(addon.NewToolAction("update", "Update an issue: only the fields sent change.", s.updateIssue),
 			"Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.",
 			`{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`),
-		action(teamtools.NewAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.workOnIssue),
+		action(addon.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.workOnIssue),
 			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
 			`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
-		action(teamtools.NewAction("addLink", "Link a URL or a Pano doc to an issue.", s.addIssueLink),
-			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time. While several people work in the account, an agent cannot link a doc the team does not read yet.",
+		action(addon.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.addIssueLink),
+			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.",
 			`{"issueId": "ENG-42", "url": "https://github.com/o/r/pull/12"}`),
-		action(teamtools.NewAction("removeLink", "Remove a link from an issue; a later mention of it does not bring it back.", s.removeIssueLink),
+		action(addon.NewToolAction("removeLink", "Remove a link from an issue; a later mention of it does not bring it back.", s.removeIssueLink),
 			"", `{"issueId": "ENG-42", "linkId": "0nCwjwkkEqK"}`),
-		action(teamtools.NewAction("addBlocker", "Mark an issue blocked by another issue of the same team.", s.addIssueBlocker),
+		action(addon.NewToolAction("addBlocker", "Mark an issue blocked by another issue of the same team.", s.addIssueBlocker),
 			"The issue waits on blockerId until that one is completed or rejected; its own status does not change. Refused when it is already blocked by it, for the issue itself, for another team's issue, at the cap of blockers, and when blockerId already waits on the issue, directly or through others: the refusal names that chain.",
 			`{"issueId": "ENG-42", "blockerId": "ENG-3"}`),
-		action(teamtools.NewAction("removeBlocker", "Stop an issue being blocked by another.", s.removeIssueBlocker),
+		action(addon.NewToolAction("removeBlocker", "Stop an issue being blocked by another.", s.removeIssueBlocker),
 			"", `{"issueId": "ENG-42", "blockerId": "ENG-3"}`),
-		reads(action(teamtools.NewAction("history", "Read an issue's history, oldest first: who changed what, with which agent.", s.issueHistory),
+		reads(action(addon.NewToolAction("history", "Read an issue's history, oldest first: who changed what, with which agent.", s.issueHistory),
 			"", `{"issueId": "ENG-42"}`)),
 	}
 }
@@ -221,7 +221,7 @@ func (s *supervisorTools) addIssueLink(ctx context.Context, call addon.ToolCall,
 	if rq == nil {
 		return "", fmt.Errorf("docId %q is not an id", args.DocID)
 	}
-	l, err := s.issues.AddLink(teamtools.Sharing(ctx, call), *rq)
+	l, err := s.issues.AddLink(ctx, *rq)
 	return answer(projectmapper.FromIssueLinkEntityToHTTPResponse(l), err)
 }
 

@@ -141,6 +141,27 @@ func teamDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// An account the sign-in add-on closes and keeps leaves the teams others are
+// in.
+func TestAFrozenAccountLeavesItsTeams(t *testing.T) {
+	db := teamDB(t)
+	for _, row := range []any{
+		&teammodel.Team{ID: 1, Name: "core", Version: 1},
+		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 10}, &teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 20},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := accountFrozen(db, 10); err != nil {
+		t.Fatal(err)
+	}
+	var left []int64
+	if err := db.Model(&teammodel.TeamMember{}).Pluck("user_id", &left).Error; err != nil || !slices.Equal(left, []int64{20}) {
+		t.Errorf("the team's members are %v, %v", left, err)
+	}
+}
+
 // Teams registers itself from its init, off by default, with its tables,
 // its hooks and its store kept like the server's skills.
 func TestTeamsRegisters(t *testing.T) {

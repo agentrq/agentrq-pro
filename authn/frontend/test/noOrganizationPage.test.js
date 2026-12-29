@@ -136,7 +136,7 @@ describe('somebody in no organization', () => {
     const state = await open()
     expect(title()).toBe('You are not in an organization')
     expect(said()).toContain('Signed in as Pat Roe · pat@example.com')
-    expect(said()).toContain('If you were removed from one, what you made there stays with it, and its admins can invite you again.')
+    expect(said()).toContain('If you were removed from one, what is yours there is kept, closed, and yours again if you are invited and join once more.')
     expect([all('invitation-row'), !!button('Create an organization'), !!button('Export my data'), !!button('Delete my account'), !!button('Sign out')])
       .toEqual([[], true, true, true, true])
     expect(state.calls).toEqual(['GET /organization-invitations'])
@@ -356,7 +356,7 @@ describe('their data', () => {
   it('is deleted only for who typed the words, and they are signed out', async () => {
     const state = await open()
     await press('Delete my account')
-    expect(said(dialog())).toContain('What you made in an organization stays with it.')
+    expect(said(dialog())).toContain('What is yours in an organization is not deleted: it is kept there, closed, and nobody sees it.')
     await press('Delete my account', dialog())
     expect(state.calls.some((c) => c.startsWith('DELETE'))).toBe(false)
     await typed('DELETE ALL MY DATA')

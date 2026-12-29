@@ -20,7 +20,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // fakeOrganizations lists everyone's own.
@@ -60,8 +59,6 @@ type fakeMembers struct {
 	controller.Members
 	err   error
 	asked *[]string
-	// paused is how much waits for an admin.
-	paused int64
 }
 
 func (f fakeMembers) ask(what ...any) {
@@ -71,8 +68,8 @@ func (f fakeMembers) ask(what ...any) {
 func (f fakeMembers) Organization(_ context.Context, by entity.Acting) (entity.Organization, error) {
 	f.ask("organization", by)
 	return entity.Organization{
-		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 3}, PausedWork: f.paused,
-		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
+		ID: by.AccountID * 10, Name: "Ada", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 3},
+		Members: []entity.Member{{Account: entity.Account{ID: by.AccountID, Name: "Ada"}, Role: entity.RoleAdmin, Founder: true, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 	}, f.err
 }
 
@@ -131,18 +128,9 @@ func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, 
 	return f.err
 }
 
-func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64, renew []addon.Connection) error {
-	shown := []string{}
-	for _, c := range renew {
-		shown = append(shown, fmt.Sprint(c.MachineID, "@", c.Since.Format(time.RFC3339Nano)))
-	}
-	f.ask("remove", by, userID, shown)
+func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) error {
+	f.ask("remove", by, userID)
 	return f.err
-}
-
-func (f fakeMembers) Waiting(_ context.Context, by entity.Acting, userID int64) (int64, error) {
-	f.ask("waiting", by, userID)
-	return 3, f.err
 }
 
 func (f fakeOrganizations) Create(_ context.Context, personID int64) (entity.Organization, error) {
@@ -165,7 +153,7 @@ func TestOrganizations(t *testing.T) {
 		{"/organizations", nil, http.StatusOK, `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}]}`},
 		{"/organizations", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organizations", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
-		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
+		{"/organization", nil, http.StatusOK, `{"organization":{"id":"00000000018","name":"Ada","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":3,"plansUrl":"/settings?tab=addon-stripe-billing","members":[{"userId":"00000000007","name":"Ada","email":"","picture":"","role":"admin","founder":true,"joinedAt":"2027-01-02T03:04:05Z"}],"deletable":true}}`},
 		{"/organization", controller.ErrNoAccount, http.StatusNotFound, `{"error":{"message":"not found","code":404}}`},
 		{"/organization", io.ErrUnexpectedEOF, http.StatusInternalServerError, `{"error":{"message":"internal server error","code":500}}`},
 	} {
@@ -249,9 +237,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodDelete, invitation, "", http.StatusNoContent, "", "take back {8 7} 5"},
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
 		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
-		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9 []"},
-		{http.MethodGet, member + "/waiting", "", http.StatusOK, `{"waiting":3}`, "waiting {8 7} 9"},
-		{http.MethodDelete, member, `{"renewMachines":[{"id":"00000000005","connectedSince":"2026-01-02T03:04:05.123456789Z"},{"id":"00000000006","connectedSince":"2026-01-02T03:04:06Z"}]}`, http.StatusNoContent, "", "remove {8 7} 9 [5@2026-01-02T03:04:05.123456789Z 6@2026-01-02T03:04:06Z]"},
+		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
 	}
 	for _, r := range routes {
 		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
@@ -292,13 +278,6 @@ func TestMembersRoutes(t *testing.T) {
 			t.Errorf("%v: %d %s", err, status, body)
 		}
 	}
-	const removal = "/organization/members/00000000009"
-	// Half a body, or what is no id or no time: nobody is removed.
-	for _, body := range []string{`{"renewMachines":`, `{"renewMachines":[{"id":""}]}`, `{"renewMachines":[{"id":"old-mac"}]}`, `{"renewMachines":[{"id":"00000000005!"}]}`, `{"renewMachines":[{"id":"00000000005","connectedSince":"yesterday"}]}`} {
-		if status, _, asked := answered(t, nil, http.MethodDelete, removal, body); status != http.StatusUnprocessableEntity || len(asked) != 0 {
-			t.Errorf("%s: %d, asked %q", body, status, asked)
-		}
-	}
 }
 
 // Each name is one of a route by which somebody goes, or is seen to.
@@ -312,7 +291,7 @@ func TestRemovalRoutes(t *testing.T) {
 		}
 	}
 	slices.Sort(found)
-	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations", "GET /organization/members/:userId/waiting"}
+	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations"}
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
 	}
@@ -363,32 +342,5 @@ func TestAnOrganizationNotKnownToBeDeletable(t *testing.T) {
 	body, _ := io.ReadAll(res.Body)
 	if got := fmt.Sprint(res.StatusCode, " ", string(body)); got != want {
 		t.Errorf("%s, want %s", got, want)
-	}
-}
-
-// What waits for an admin is said with where they start it, and only then.
-func TestTheOrganizationLeadsToPausedWork(t *testing.T) {
-	for paused, want := range map[int64]bool{0: false, 4: true} {
-		var asked []string
-		app := fiber.New()
-		OrganizationRoutes(OrganizationParams{
-			Organizations: fakeOrganizations{},
-			Members:       fakeMembers{asked: &asked, paused: paused},
-			Deletions:     fakeDeletions{asked: &asked},
-			PersonID:      func(fiber.Ctx) string { return monoflake.ID(7).String() },
-			AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
-			Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		})(app)
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organization", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Contains(string(body), `"pausedWork":4,"pausedWorkUrl":"/tasks/paused"`); got != want || strings.Contains(string(body), "pausedWork") != want {
-			t.Errorf("%d paused: answered %s", paused, body)
-		}
 	}
 }

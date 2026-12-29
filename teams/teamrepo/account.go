@@ -110,6 +110,41 @@ func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTea
 	return out, deleteOwnThings(tx, userID)
 }
 
+// Freeze takes an account that is closed and kept, out of every team somebody
+// else is in, in tx, and takes back what would still let anybody see into it:
+// the invitations it sent, and those to a team it stays in, being alone there.
+func (r *Repo) Freeze(tx *gorm.DB, userID int64, at time.Time) error {
+	alone, err := teamsAlone(tx, userID)
+	if err != nil {
+		return err
+	}
+	var in []teammodel.TeamMember
+	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
+		return err
+	}
+	var kept []int64
+	for _, m := range in {
+		if slices.ContainsFunc(alone, func(a teammodel.TeamMember) bool { return a.TeamID == m.TeamID }) {
+			kept = append(kept, m.TeamID)
+			continue
+		}
+		// Its lock orders this with every other change to the team's members.
+		if err := bumpTeam(tx, m.TeamID, at); errors.Is(err, addon.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		// No id can be made while Teams is off: the activity takes that of
+		// the membership it ends.
+		if err := r.unmember(tx, m, userID, &teammodel.TeamManagementActivity{ID: m.ID, CreatedAt: at}); err != nil {
+			return err
+		}
+	}
+	return tx.Model(&teammodel.TeamInvitation{}).
+		Where("(invited_by = ? OR team_id IN ?) AND accepted_at IS NULL AND revoked_at IS NULL", userID, kept).
+		Update("revoked_at", at).Error
+}
+
 // teamsAlone are an account's memberships of the teams nobody else is in, by
 // team. A deleted account is nobody, though its membership goes later: the
 // team then ends with that. It holds no team, as one that stays may be busy:

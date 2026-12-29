@@ -155,11 +155,15 @@ func MoveAccount(ctx context.Context, r repository.Repository, oldID, newID int6
 	return r.SaveInviter(ctx, oldID, newID)
 }
 
-// DeleteAccount deletes a deleted account's Personal organization, every
-// membership of theirs and the invitations they made, in the transaction r is on. Again, it finds nothing to
+// DeleteAccount deletes a deleted person's own organization, every membership
+// of theirs and the invitations they made, in the transaction r is on. Their
+// accounts in others stay, frozen, so closed. Again, it finds nothing to
 // delete.
 func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) error {
 	if err := deletePersonal(ctx, r, userID); err != nil {
+		return err
+	}
+	if err := r.FreezeMemberships(ctx, userID); err != nil {
 		return err
 	}
 	if err := r.DeleteMemberships(ctx, userID); err != nil {

@@ -18,7 +18,7 @@ vi.mock('../../../agentrq/frontend/src/composables/useToasts', () => ({ useToast
 
 const personal = {
   id: '00000000018', name: 'Personal', plan: 'licensed',
-  members: [{ userId: '00000000007', name: 'Ada', email: 'ada@example.com', picture: '', role: 'admin' }],
+  members: [{ userId: '00000000007', name: 'Ada', email: 'ada@example.com', picture: '', role: 'admin', founder: true }],
 }
 const answer = (organization) => ({ ok: true, status: 200, json: async () => ({ organization }) })
 const [tab] = addOn.accountSettingsTabs
@@ -67,7 +67,7 @@ describe('the Organization tab', () => {
 
   it('shows the name, the plan and the people with their role', async () => {
     await open()
-    expect(asked()).toEqual(['/api/v1/organization', '/api/v1/account/paused-work'])
+    expect(asked()).toEqual(['/api/v1/organization'])
     expect(text('organization-name')).toEqual(['Personal'])
     expect(text('organization-plan')).toEqual(['Licensed'])
     expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])
@@ -95,7 +95,7 @@ describe('the Organization tab', () => {
     const bea = { userId: '00000000008', name: 'Bea', email: 'bea@example.com', picture: '', role: 'member' }
     reply = answer({ ...personal, members: [bea, ...personal.members] })
     await open()
-    // Ada's own is the account: a role she cannot change. Bea's she can.
+    // Ada founded it: a role she cannot change. Bea's she can.
     expect(text('organization-role')).toEqual(['Admin'])
     expect(page.querySelector('[data-test="member-role"]').getAttribute('aria-label')).toBe('Role of Bea')
     expect(page.textContent).toContain('(you)')

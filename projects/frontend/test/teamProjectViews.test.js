@@ -109,7 +109,7 @@ import TeamProjectView from '../views/TeamProjectView.vue';
 import TeamIssueKey from '../components/projects/TeamIssueKey.vue';
 import { forgetIssueKeys, issueKeyOf } from '../composables/useIssueKey';
 
-// The server marks the account worked on: `me` is that row, whoever is signed in.
+// The server marks your own row: `me` is that row, not the signed-in id.
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png', you: true };
 const bob = { userId: 'u2', name: 'Bob' };
 const BANNER = 'Changed by someone else: reload to see it';

@@ -18,6 +18,9 @@ func TestTableNames(t *testing.T) {
 	if n := (Member{}).TableName(); n != "addon_authn_members" {
 		t.Error(n)
 	}
+	if n := (Frozen{}).TableName(); n != "addon_authn_frozen" {
+		t.Error(n)
+	}
 	if n := (Invitation{}).TableName(); n != "addon_authn_invitations" {
 		t.Error(n)
 	}

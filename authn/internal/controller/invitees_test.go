@@ -179,12 +179,12 @@ func TestAcceptNeedsASeat(t *testing.T) {
 	// Bob is in already, and takes no seat more, also without a plan.
 	w.plan = limit.Plan{Closed: true}
 	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", ExpiresAt: time.Now().UTC().Add(time.Hour)}
-	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada {
+	if account, err := w.Accept(ctx, bob, 4); err != nil || account != bobThere {
 		t.Errorf("Bob, who is in: %d, %v", account, err)
 	}
 	// One seat for two invitations: the first yes has it.
 	w.plan = limit.Plan{Ordered: 4}
-	if account, err := w.Accept(ctx, di, 1); err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
+	if account, err := w.Accept(ctx, di, 1); err != nil || account == 0 || account != w.there(di) || w.role(di) != "member" || len(w.invitations) != 1 {
 		t.Errorf("a free seat: %d, %v, %q", account, err, w.role(di))
 	}
 }
@@ -200,16 +200,16 @@ func TestAccept(t *testing.T) {
 	if _, err := w.off().Accept(ctx, di, 1); err != ErrNoInvitation {
 		t.Errorf("off: %v", err)
 	}
-	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "People", "ListOffersTo", "HoldOrganization", "DeleteInvitation", "CreateMember", "MemberAdded", "CountAccounts")
+	w.failing(t, func() error { _, err := w.Accept(ctx, di, 1); return err }, "People", "ListOffersTo", "HoldOrganization", "DeleteInvitation", "GetFrozen", "CreateMember", "CountAccounts")
 	if w.role(di) != "" {
 		t.Errorf("Di is %s before the yes", w.role(di))
 	}
 	account, err := w.Accept(ctx, di, 1)
-	if last := len(w.added) - 1; last < 0 || w.added[last] != "10 on 7" {
-		t.Errorf("the server heard %q", w.added)
-	}
-	if err != nil || account != ada || w.role(di) != "member" || len(w.invitations) != 1 {
+	if err != nil || account == 0 || account == di || account != w.there(di) || w.role(di) != "member" || len(w.invitations) != 1 {
 		t.Errorf("%d, %v, %q, %v", account, err, w.role(di), w.invitations)
+	}
+	if w.closings != 0 {
+		t.Errorf("the closed accounts changed %d times", w.closings)
 	}
 	if own := w.memory.members[di]; own.OrganizationID != 1000+di || own.Role != model.RoleAdmin {
 		t.Errorf("their own is now %+v", own)
@@ -223,7 +223,7 @@ func TestAccept(t *testing.T) {
 	}
 	// Somebody who is in already keeps their role, and is where they said.
 	w.invitations[4] = model.Invitation{ID: 4, OrganizationID: 1000 + ada, Email: "bob@example.com", Role: model.RoleMember, ExpiresAt: time.Now().Add(time.Hour)}
-	if account, err := w.Accept(ctx, bob, 4); err != nil || account != ada || w.role(bob) != "admin" || len(w.counted) != 1 {
+	if account, err := w.Accept(ctx, bob, 4); err != nil || account != bobThere || w.role(bob) != "admin" || len(w.counted) != 1 {
 		t.Errorf("in already: %d, %v, %s", account, err, w.role(bob))
 	}
 }
@@ -329,7 +329,7 @@ func TestAcceptSigningIn(t *testing.T) {
 	if _, err := w.AcceptSigningIn(ctx, 99, "e@example.com", []string{"e"}); err != ErrNoAccount || w.role(99) != "" || len(w.invitations) != 2 {
 		t.Errorf("no account: %v", err)
 	}
-	if account, err := w.AcceptSigningIn(ctx, di, "Di@example.com", []string{"other", "e", "di"}); account != ada || err != nil || w.role(di) != "member" || len(w.invitations) != 1 {
+	if account, err := w.AcceptSigningIn(ctx, di, "Di@example.com", []string{"other", "e", "di"}); account == 0 || account != w.there(di) || err != nil || w.role(di) != "member" || len(w.invitations) != 1 {
 		t.Errorf("%d, %v, %q", account, err, w.role(di))
 	}
 	late := offered()
@@ -356,7 +356,7 @@ func TestSendAgain(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	w.failing(t, send, "GetPersonalID", "GetRole", "ListInvitations", "CountSend", "SaveSent")
+	w.failing(t, send, "GetPersonalID", "GetMember", "ListInvitations", "CountSend", "SaveSent")
 	if len(w.mailed) != 0 {
 		t.Errorf("mailed %q", w.mailed)
 	}
@@ -531,7 +531,7 @@ func TestAGuestAnswers(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		_, own := w.memory.members[eve]
-		in, _ := w.HasMember(ctx, eve, ada)
+		in := w.there(eve) != 0
 		if g, guest := w.guests[eve]; own != c.own || in != c.in || guest == c.own || g.InvitationID != 0 {
 			t.Errorf("%s: own %v, in %v, guest %+v", name, own, in, g)
 		}
@@ -662,6 +662,7 @@ func TestStartsIn(t *testing.T) {
 	member := func(w *town, id, account int64) {
 		w.memory.members[id] = model.Member{ID: id, OrganizationID: 1000 + account, UserID: eve, Role: model.RoleMember}
 	}
+	// Eve's account in the nth organization they joined is 200+n.
 	for name, c := range map[string]struct {
 		own    bool
 		in     []int64
@@ -670,13 +671,12 @@ func TestStartsIn(t *testing.T) {
 	}{
 		"nowhere":                       {false, nil, nil, eve},
 		"their own":                     {true, nil, []int64{eve}, eve},
-		"one other":                     {false, []int64{di}, []int64{di}, di},
+		"one other":                     {false, []int64{di}, []int64{200}, 200},
 		"their own and another":         {true, []int64{di}, nil, eve},
-		"their own has no plan":         {true, []int64{di, cy}, []int64{eve}, di},
-		"the first has none either":     {true, []int64{di, cy}, []int64{eve, di}, cy},
-		"none has a plan":               {true, []int64{di}, []int64{eve, di}, eve},
-		"none of the others has a plan": {false, []int64{di, cy}, []int64{di, cy}, di},
-		"root's, which nothing closes":  {true, []int64{addon.RootAccountID, di}, []int64{eve, addon.RootAccountID}, addon.RootAccountID},
+		"their own has no plan":         {true, []int64{di, cy}, []int64{eve}, 200},
+		"the first has none either":     {true, []int64{di, cy}, []int64{eve, 200}, 201},
+		"none has a plan":               {true, []int64{di}, []int64{eve, 200}, eve},
+		"none of the others has a plan": {false, []int64{di, cy}, []int64{200, 201}, 200},
 	} {
 		w := eves(0)
 		w.broke = c.broke
@@ -689,6 +689,14 @@ func TestStartsIn(t *testing.T) {
 		if id, err := w.params.Organizations.StartsIn(ctx, eve); id != c.starts || err != nil {
 			t.Errorf("%s: %d, %v", name, id, err)
 		}
+	}
+	// Root's own account is never closed, whatever the list says.
+	root := eves(0)
+	root.personal(addon.RootAccountID)
+	root.memory.members[200] = model.Member{ID: 200, OrganizationID: 1000 + di, UserID: addon.RootAccountID, Role: model.RoleMember}
+	root.broke = []int64{addon.RootAccountID, 200}
+	if id, err := root.params.Organizations.StartsIn(ctx, addon.RootAccountID); id != addon.RootAccountID || err != nil {
+		t.Errorf("root: %d, %v", id, err)
 	}
 	w := eves(0)
 	member(w, 200, di)

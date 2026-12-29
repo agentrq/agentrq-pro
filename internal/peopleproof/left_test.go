@@ -20,9 +20,10 @@ import (
 // organization; it is not in their address, which stays theirs.
 const goneTag = "zqgone"
 
-// Somebody who deleted their own organization works in another as a member,
-// and sees nothing of what they deleted. Removed from that one too, they are in
-// none: they are answered about another's things as about nothing.
+// Somebody who deleted their own organization is in another as a member, and
+// sees nothing of what they deleted, nor of the founder's. Removed from that
+// one too, they are in none: they are answered about another's things as about
+// nothing.
 func TestWhoeverDeletedTheirOrganization(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
@@ -50,32 +51,9 @@ func TestWhoeverDeletedTheirOrganization(t *testing.T) {
 		return err == nil && n == 0
 	}, 90*time.Second, 200*time.Millisecond, "the account was not emptied")
 
-	// A member of the other, on its account.
-	member := s.workingOn(left, founder.id)
-	for _, key := range s.listed() {
-		whole1, ok := routes[key]
-		if !ok || whole1.of != ofAccount || key == ownRoute || !strings.HasPrefix(key, "GET ") {
-			continue
-		}
-		for _, r := range whole1.variants() {
-			if r.member != "" || r.apart != "" || r.whole != "" {
-				continue
-			}
-			kinds := r.kinds()
-			all := make([]things, len(kinds))
-			for i := range all {
-				all[i] = theirs
-			}
-			rq, err := r.request(key, drawn(kinds, all), theirs)
-			require.NoError(t, err)
-			got, want := s.send(member, rq), s.send(founder, rq)
-			if a, b := told(got, founder, member), told(want, founder, member); a != b {
-				one, other := parted(a, b)
-				t.Errorf("%s:\n  one:   %s\n  other: %s", key, one, other)
-			}
-			assert.Empty(t, held(whole(got), nil, deleted), "%s holds what was deleted", key)
-		}
-	}
+	// Their account in the other is apart from it, and from the founder's.
+	member := s.inOrganizationOf(left, founder)
+	s.askedAboutNothing(member, theirs, hidden, true)
 	// And nowhere, on either account, is anything of what they deleted.
 	s.askedAboutNothing(left, old, deleted, true)
 	s.askedAboutNothing(member, old, deleted, true)

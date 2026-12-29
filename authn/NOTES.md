@@ -86,10 +86,10 @@
 
 ## Organizations
 
-- **A person's default organization is the one whose membership has their
-  account's id.** There is no flag for it: `addon_authn_members.id` is the
-  account id for that membership, and an id from the server's generator for
-  any other. The primary key then keeps it to one each, so two sign-ins or two
+- **A membership's id is that person's account in that organization**: all
+  they make there is under it. Their own organization's is their user id; any
+  other is from the server's generator. The primary key then keeps it to one
+  own each, so two sign-ins or two
   starts at once can't make two, and a later membership is never taken for it.
   Never ask for the default by `user_id`.
 - **That id moves with the account.** When root becomes id 1, the membership's
@@ -114,13 +114,19 @@
   person is a member. `/organization` goes by the account worked on, which the
   server has asked `WorksOn` about, and `/organizations` by the person.
 - **`WorksOn` reads the row each time, and keeps nothing.** It is asked at
-  every request on another's account, agents' too: a cache would let somebody
-  removed go on, on the other instances most of all. A read that fails is an
-  error, never a no, which would close what everybody has open.
-- **`Shared` is rows too, not the invite setting**: people joined before it was
-  turned off still give the account's agents their tasks.
-- **An organization's account is its founder's**: the one membership whose id
-  is its `user_id`. Never take the first to join, or an admin, for it.
+  every request on an account that is not the person's id, agents' too: a cache
+  would let somebody removed go on, on the other instances most of all. A read
+  that fails is an error, never a no, which would close what everybody has open.
+- **Nobody works on an account but its person**, so `Shared` is always false.
+- **Who is out is frozen, never deleted**: the membership moves to
+  `addon_authn_frozen`, and joining again takes it back under the same id. A new
+  id would lose them everything. A frozen account is in `ClosedAccounts`, and a
+  session of it is `addon.ErrNotSignedIn`: it must never be taken for a new
+  person and given an organization.
+- **Whatever ends a membership calls `ClosedChanged`**, or what runs in the
+  account goes on until the list is next read.
+- **The founder is the one membership whose id is its `user_id`.** Never take
+  the first to join, or an admin, for them.
 - **An invitation is a row of its own, never a member's with a mark.**
   Authorization and an older server give rights by the member rows.
 - **Whatever changes how many are in, or goes by a role, begins with
@@ -169,25 +175,19 @@
   account from before and a write that failed get theirs. Whatever ends
   somebody's own on purpose must store the row, or the next request makes it
   again.
-- **Whoever is out may have copied an agent's token**, so whatever ends a
-  membership of another's account calls `MemberLeft` in its transaction, by
-  `Host.MemberRemovedIn`: nobody is out without it. It pauses their schedules
-  and waiting tasks too. Whatever starts a membership calls `MemberAdded` in
-  its own, or the work of somebody who came back is paused as it is made. A deleted person's do so in
-  `AccountDeleting`, as `AccountDeleted` comes later and more than once.
-  `MoveAccount` does not yet, where it drops a second Personal with others in.
 - **The founder stays an admin**, or the next start stops (`CountPersonal`).
 - **A name that reads as AgentRQ or a disguised Personal is refused**, our own
   team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
-  later**: the rows go with the organization, others' work with them.
+  later**: the rows go with the organization, and others are still in it.
 - **A deleted organization keeps its row and its founder's membership**, or
   the next start makes the person a new one. It is marked, not removed, and
   whatever lists or joins organizations leaves marked ones out.
 - **The deletion holds the organization before it counts the people**, as a
   join does: so none lands in a deleted one.
 - **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
-  adds its own to it (`AlsoClose`).
+  adds its own to it (`AlsoClose`), and its `Message` then stands for every
+  account on the list, the frozen ones too.
 - **Whoever deleted theirs is in no organization** (`HasNone`), which the
   server asks before anything a closed account is told: the routes left open to
   them are `NoAccount`'s, not `ClosedAccounts`'.
