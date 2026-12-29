@@ -1,0 +1,186 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package teamrepo
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// An export reads the teams the account is in, and of what is shared with
+// them its own alone.
+func TestAccountTeams(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		got, err := r.AccountTeams(t.Context(), tsAlice, teamT0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Teams) != 1 || got.Teams[0].ID != 1 || !maps.Equal(got.Members, map[int64]int{1: 2}) || !maps.Equal(got.Invitations, map[int64]int{1: 3}) {
+			t.Errorf("the teams are %+v of %v members and %v invitations", got.Teams, got.Members, got.Invitations)
+		}
+		var places, shares, docs []int64
+		for _, w := range got.Workspaces {
+			places = append(places, w.ID)
+		}
+		for _, s := range got.Shares {
+			shares = append(shares, s.WorkspaceID)
+		}
+		for _, d := range got.Docs {
+			docs = append(docs, d.DocID)
+		}
+		if !slices.Equal(places, []int64{tsBackend, tsDocs}) || !slices.Equal(shares, []int64{100, 104}) || !slices.Equal(docs, []int64{7}) || !slices.Equal(got.GitSyncs, []int64{tsBackend, tsDocs}) {
+			t.Errorf("team workspaces %v, shares %v, docs %v, Git Sync %v", places, shares, docs, got.GitSyncs)
+		}
+		if len(got.Skills) != 3 || got.Skills[0].Name != "deploy" {
+			t.Errorf("skills %+v", got.Skills)
+		}
+		// Those long expired are no longer open.
+		if got, err := r.AccountTeams(t.Context(), tsAlice, teamT0.AddDate(1, 0, 0)); err != nil || len(got.Invitations) != 0 {
+			t.Errorf("a year on, %v are invited, %v", got.Invitations, err)
+		}
+		failTeamStatement(t, db, "row", "addon_teams_members", 0)
+		if _, err := r.AccountTeams(t.Context(), tsAlice, teamT0); err == nil {
+			t.Error("a count that fails is no error")
+		}
+	})
+}
+
+// What an import brings in is there after it, under the account's lock, and
+// the next one finds it.
+func TestAnImportedTeam(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		rows := []any{&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}, &PanoDoc{ID: 70, UserID: tsErin, ExpiresAt: teamT0.Add(time.Hour)}, &PanoDoc{ID: 71, UserID: tsErin, ExpiresAt: teamT0.Add(-time.Hour)},
+			&Workspace{ID: 500, UserID: tsErin, Name: "site"}, &Workspace{ID: 501, UserID: tsErin, Name: "site-2", ForkOfID: 500}}
+		for _, row := range rows {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		act := func(id int64) teammodel.TeamManagementActivity {
+			return teammodel.TeamManagementActivity{ID: id, TeamID: 50, ActorUserID: tsErin, CreatedAt: teamT0, Action: teammodel.TeamActivityWorkspaceShared}
+		}
+		add := func(id int64) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				if err := r.LockAccount(ctx, tsErin); err != nil {
+					return err
+				}
+				return r.AddImportedTeam(ctx, teammodel.Team{ID: id, Name: "moved", CreatedAt: teamT0}, teammodel.TeamMember{ID: id + 1000, TeamID: id, UserID: tsErin},
+					teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 9, TeamID: id}, teammodel.TeamManagementActivity{ID: id + 2000, CreatedAt: teamT0})
+			})
+		}
+		if err := errors.Join(add(49), add(50)); err != nil {
+			t.Fatal(err)
+		}
+		into := func(user int64) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				return errors.Join(r.AddToTeam(ctx, 50, user, teamT0),
+					r.AddTeamWorkspace(ctx, teammodel.TeamWorkspace{ID: 860, TeamID: 50, Name: "Site", NameKey: "site", Version: 1}, act(861)),
+					r.AddShare(ctx, teammodel.WorkspaceShare{ID: 862, TeamID: 50, TeamWorkspaceID: 860, WorkspaceID: 500, UserID: user}, act(863)),
+					r.AddDocShare(ctx, teammodel.PanoDocShare{ID: 864, TeamID: 50, DocID: 70, UserID: user}, act(865)))
+			})
+		}
+		if err := into(tsBob); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("somebody else adds to the team: %v", err)
+		}
+		if err := into(tsErin); err != nil {
+			t.Fatal(err)
+		}
+		state, err := r.AccountState(t.Context(), tsErin, teamT0)
+		if err != nil || state.Teams != 3 || !maps.Equal(state.Imported, map[int64]int64{9: 50}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" ||
+			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
+			len(state.Workspaces) != 2 || state.Workspaces[501] != (teammodel.OwnWorkspace{ID: 501, Name: "site-2", ForkOfID: 500}) || !maps.Equal(state.Docs, map[int64]bool{70: true}) {
+			t.Errorf("the account has %+v, %v", state, err)
+		}
+		// Of a team it left, there is nothing to add to.
+		if err := db.Where("team_id = ? AND user_id = ?", 50, tsErin).Delete(&teammodel.TeamMember{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || len(state.Imported)+len(state.TeamWorkspaces)+len(state.Shares)+len(state.DocShares) != 0 {
+			t.Errorf("after it left, %+v, %v", state, err)
+		}
+	})
+}
+
+// Nothing of somebody else's is shared, whatever the caller asks.
+func TestAnImportSharesTheAccountsOwnAlone(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		for name, add := range map[string]func(tx *gorm.DB) error{
+			"a workspace": func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				return r.AddShare(ctx, teammodel.WorkspaceShare{ID: 90, TeamID: 3, TeamWorkspaceID: 1, WorkspaceID: 200, UserID: tsErin}, teammodel.TeamManagementActivity{ID: 91})
+			},
+			"a doc": func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				return r.AddDocShare(ctx, teammodel.PanoDocShare{ID: 90, TeamID: 3, DocID: 8, UserID: tsErin}, teammodel.TeamManagementActivity{ID: 91})
+			},
+			"a team that is gone": func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				return r.AddToTeam(ctx, 404, tsErin, teamT0)
+			},
+		} {
+			if err := db.Transaction(add); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+}
+
+func TestAnImportsWritesFail(t *testing.T) {
+	share := teammodel.WorkspaceShare{ID: 90, TeamID: 3, TeamWorkspaceID: 1, WorkspaceID: 200, UserID: tsBob}
+	for name, c := range map[string]struct {
+		kind, table string
+		do          func(tx *gorm.DB, r *Repo) error
+	}{
+		"a team workspace": {"create", "addon_teams_workspaces", func(tx *gorm.DB, r *Repo) error {
+			ctx, r := r.In(tx)
+			return r.AddTeamWorkspace(ctx, teammodel.TeamWorkspace{ID: 90, TeamID: 3, Name: "x", NameKey: "x"}, teammodel.TeamManagementActivity{ID: 91})
+		}},
+		"whose texts it takes": {"row", "addon_teams_workspace_shares", func(tx *gorm.DB, r *Repo) error {
+			ctx, r := r.In(tx)
+			return r.AddShare(ctx, share, teammodel.TeamManagementActivity{ID: 91})
+		}},
+		"a share": {"create", "addon_teams_workspace_shares", func(tx *gorm.DB, r *Repo) error {
+			ctx, r := r.In(tx)
+			return r.AddShare(ctx, share, teammodel.TeamManagementActivity{ID: 91})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+				seedAccounts(t, db)
+				failTeamStatement(t, db, c.kind, c.table, 0)
+				if err := db.Transaction(func(tx *gorm.DB) error { return c.do(tx, r) }); err == nil {
+					t.Error("went through")
+				}
+			})
+		})
+	}
+}
+
+func TestTeamsWithoutPlace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		t.Cleanup(func() { limit.Keep(nil) })
+		if short, why, err := r.TeamsWithoutPlace(t.Context(), tsAlice, 3); short != 0 || why != "" || err != nil {
+			t.Errorf("with no limit, %d %q %v", short, why, err)
+		}
+		limit.Keep(func(*gorm.DB, int64, []int64, limit.Kind) (int64, int64, error) { return 5, 1, nil })
+		if short, why, err := r.TeamsWithoutPlace(t.Context(), tsAlice, 3); short != 1 || why == "" || err != nil {
+			t.Errorf("past it, %d %q %v", short, why, err)
+		}
+	})
+}

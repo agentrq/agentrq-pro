@@ -144,6 +144,7 @@ linters:
             - "**/limits/internal/controller/**"
             - "**/stripe/internal/controller/**"
             - "**/teams/internal/upkeep/**"
+            - "**/teams/teamdata/**"
             - "**/teams/teamgit/**"
             - "**/projects/internal/reach/**"
             - "**/webhook/internal/controller/**"

@@ -107,6 +107,33 @@ func TestTake(t *testing.T) {
 	}
 }
 
+// What would not fit is said beforehand, by how many there would be.
+func TestShort(t *testing.T) {
+	only(t)
+	have := int64(2)
+	down := errors.New("down")
+	var failing error
+	things := Kind{Key: "things", Label: "Things", Free: "Drop", Count: func(*gorm.DB, int64) (int64, error) { return have, failing }}
+	if n, no, err := Short(nil, 7, things, 9); n != 0 || no != nil || err != nil {
+		t.Errorf("with nothing that keeps the limits: %d, %v, %v", n, no, err)
+	}
+	Keep(func(tx *gorm.DB, account int64, _ []int64, k Kind) (int64, int64, error) {
+		n, err := k.Count(tx, account)
+		return 3, max(n-3, 0), err
+	})
+	if n, no, err := Short(nil, 7, things, 1); n != 0 || no != nil || err != nil {
+		t.Errorf("one that fits: %d, %v, %v", n, no, err)
+	}
+	n, no, err := Short(nil, 7, things, 4)
+	if n != 3 || err != nil || no == nil || no.Message != "You have reached your limit of things (3). Drop 3 first, or ask the admin of this server for more." {
+		t.Errorf("three that do not: %d, %v, %v", n, no, err)
+	}
+	failing = down
+	if _, _, err := Short(nil, 7, things, 4); !errors.Is(err, down) {
+		t.Errorf("not known: %v", err)
+	}
+}
+
 // What the add-on with plans says is passed on, and without one nobody has any.
 func TestPlans(t *testing.T) {
 	t.Cleanup(func() { HavePlans(nil); HaveValues(nil); HadPlans(nil) })

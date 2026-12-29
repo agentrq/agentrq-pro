@@ -96,6 +96,30 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **A new table of Teams, Projects or Webhooks says there what becomes of
   it**: `internal/accountid/emptied_test.go` fails until it does.
 
+## An account's export and import (`teamdata`)
+
+- **A section holds what any member reads, and of what is shared the
+  account's own alone.** `AccountTeams` starts every read from the account's
+  memberships and reads shares by its `user_id`. Of the others there is how
+  many they are: no name, address or id of theirs, nor of a workspace of
+  theirs. A team workspace's name, mission and note are the team's, and come
+  along though a teammate wrote them.
+- **Nobody comes in with a file.** The importer is the only member. Two members
+  who both import get two teams, which the check says.
+- **Check and Write make one plan** (`Controller.plan`), so what is approved is
+  what comes in. Check writes nothing, not even to count a limit
+  (`limit.Short`); Write takes each team's place with `limit.Take`.
+- **A team past a limit is left out with a sentence, not refused**: the tasks
+  and workspaces of the same file still come in. The oldest teams go first.
+- **`addon_teams_imported_teams` says which team a file's team became**, for a
+  later file, and for Projects through `AccountDataImport.NewID`. It is only
+  followed while the account is in that team: it gives no access.
+- **A later file adds what was made since the cutoff** to a team that came in,
+  and changes nothing there.
+- **The section's JSON (`teammapper/account_data.go`) is read for years**: add
+  fields, never rename one, and raise `AccountDataVersion` when one changes its
+  meaning.
+
 ## People (`internal/people`)
 
 - **No SQL names the server's accounts table**: `TestNoSQLNamesTheAccountsTable`
