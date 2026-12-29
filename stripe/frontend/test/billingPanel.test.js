@@ -182,7 +182,7 @@ describe('the Billing tab', () => {
   it('lets nobody pay who has not agreed, to each plan and period and to these terms', async () => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
     const refunds = 'Payments are not refunded, except where the law gives you that right.'
-    await open({ ...none, terms, refunds, rights: 'https://a.example/terms#rights' })
+    await open({ ...none, terms, refunds })
     const boxes = () => [one('billing-agree-terms'), one('billing-agree-renewal')]
     const stands = () => [...boxes().map((b) => b.checked), one('billing-take').disabled]
     const tick = async (box) => { box.click(); await nextTick() }

@@ -46,6 +46,21 @@ func TestProduct(t *testing.T) {
 	if err := s.ArchiveProduct(ctx, "agentrq_none"); err != nil {
 		t.Errorf("one that is not there: %v", err)
 	}
+	// A new name leaves the rest as it is, also that nobody can buy it.
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.ArchiveProduct(ctx, p.ID))
+	must(s.RenameProduct(ctx, p.ID, "Team, more", "connection"))
+	if got := pretend.Products()[p.ID]; got != (stripetest.Product{Name: "Team, more", Description: "For work.", Unit: "connection", TaxCode: taxCode, Archived: true}) {
+		t.Errorf("renamed %+v", got)
+	}
+	if err := s.RenameProduct(ctx, "agentrq_none", "Pro", "user"); err != nil || len(pretend.Products()) != 1 {
+		t.Errorf("one that is not there: %v, %v", err, pretend.Products())
+	}
 	// Another server makes it between the two questions.
 	pretend.BeforeAnswer(func() {
 		o, err := New(Params{Account: stripetest.Account, Key: stripetest.Key, URL: pretend.URL})
@@ -60,7 +75,7 @@ func TestProduct(t *testing.T) {
 		t.Errorf("made at once: %v, %+v", err, pretend.Products()["agentrq_2"])
 	}
 	pretend.Fail(http.StatusForbidden)
-	for _, err := range []error{s.SaveProduct(ctx, p), s.ArchiveProduct(ctx, p.ID)} {
+	for _, err := range []error{s.SaveProduct(ctx, p), s.RenameProduct(ctx, p.ID, "Pro", "user"), s.ArchiveProduct(ctx, p.ID)} {
 		if !errors.Is(err, ErrRefused) {
 			t.Errorf("without the right: %v", err)
 		}

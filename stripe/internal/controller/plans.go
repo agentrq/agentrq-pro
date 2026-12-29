@@ -317,6 +317,9 @@ func (c *controller) SavePlan(ctx context.Context, p entity.Plan) error {
 		c.putBack(ctx, p.ID)
 		return err
 	}
+	// A server that is starting may have written the names as they were stored
+	// until now.
+	c.rewrite(ctx, p)
 	audit.SuccessFromContext(ctx, AuditPlanSave).Int16("plan", p.ID).Str("name", p.Name).Strs("changes", changes(was, p)).Msg("a plan was saved")
 	if sells(p) != sells(was) {
 		c.ReadClosed(ctx)
@@ -381,50 +384,60 @@ func (c *controller) settle(ctx context.Context, id int16, write func(context.Co
 }
 
 // rename writes the names of the plans' products in Stripe anew, as this
-// release may word them another way than the one that made them. Only products
-// are written: no price is made, and nobody's subscription changes.
+// release may word them another way than the one that made them. Only names are
+// written: no price is made, and nobody's subscription changes.
 func (c *controller) rename(ctx context.Context) {
 	rows, err := c.Repository.ListPlans(ctx)
-	for _, row := range rows {
-		if err != nil {
-			break
-		}
-		err = c.renamePlan(ctx, mapper.PlanToEntity(row))
-	}
 	if err != nil && ctx.Err() == nil {
 		zlog.Warn().Err(err).Msg("[stripe] the plans may have other names in Stripe than here; the next start, or saving one, puts them right")
 	}
+	for _, row := range rows {
+		c.rewrite(ctx, mapper.PlanToEntity(row))
+	}
 }
 
-func (c *controller) renamePlan(ctx context.Context, p entity.Plan) error {
+// rewrite writes the names of p's products as it is stored, if it has any. One
+// that cannot be written keeps no other from it.
+func (c *controller) rewrite(ctx context.Context, p entity.Plan) {
 	defer recovered.Log("[stripe] naming a plan in Stripe")
 	// A draft is not in Stripe, and a deleted one is archived there.
 	if p.State != entity.PlanOnSale && p.State != entity.PlanOffSale {
-		return nil
+		return
 	}
-	return c.settle(ctx, p.ID, c.renameInStripe)
+	if err := c.settle(ctx, p.ID, c.renameInStripe); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Int16("plan", p.ID).Msg("[stripe] a plan may have another name in Stripe than here; the next start, or saving it, puts it right")
+	}
 }
 
-// renameInStripe writes the products that p has in Stripe.
+// renameInStripe writes the names of the products that p has in Stripe, and
+// nothing else of them.
 func (c *controller) renameInStripe(ctx context.Context, p entity.Plan) error {
 	rows, err := c.Repository.ListProducts(ctx, c.Service.Account(), p.ID)
 	if err != nil {
 		return err
 	}
-	products := map[entity.Item]string{}
 	for _, product := range mapper.ProductsToEntity(rows) {
-		products[product.Item] = product.ID
+		name, unit := productName(p, product.Item)
+		if err := c.Service.RenameProduct(ctx, product.ID, name, unit); err != nil {
+			return notSaved(err)
+		}
 	}
-	return c.nameProducts(ctx, p, products)
+	return nil
+}
+
+// productName is what Stripe calls the product that p sells item by, and what
+// it counts.
+func productName(p entity.Plan, item entity.Item) (name, unit string) {
+	if item == entity.ItemAgent {
+		return p.Name + ", additional agent connection", "connection"
+	}
+	return p.Name, "user"
 }
 
 // nameProducts has Stripe call p's products by the plan's name as it is now.
 func (c *controller) nameProducts(ctx context.Context, p entity.Plan, products map[entity.Item]string) error {
 	for item, id := range products {
-		name, unit := p.Name, "user"
-		if item == entity.ItemAgent {
-			name, unit = p.Name+", additional agent connection", "connection"
-		}
+		name, unit := productName(p, item)
 		if err := c.Service.SaveProduct(ctx, mapper.ProductToService(entity.Product{ID: id}, name, p.Description, unit)); err != nil {
 			return notSaved(err)
 		}

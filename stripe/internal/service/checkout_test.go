@@ -290,6 +290,7 @@ func TestAKeyOfAnotherAccount(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func() error{
 		"a product":     func() error { return s.SaveProduct(ctx, Product{ID: "p", Name: "Pro"}) },
+		"its name":      func() error { return s.RenameProduct(ctx, "p", "Pro", "user") },
 		"a customer":    func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err },
 		"its address":   func() error { return s.SaveCustomerEmail(ctx, "cus_9", "") },
 		"subscriptions": func() error { _, err := s.Subscriptions(ctx, "cus_9"); return err },

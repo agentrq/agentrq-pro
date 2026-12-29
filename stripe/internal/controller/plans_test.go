@@ -473,24 +473,39 @@ func TestRename(t *testing.T) {
 		t.Errorf("prices %+v, were %+v", got, prices)
 	}
 
-	for _, fails := range []string{"ListPlans", "GetPlan", "ListProducts"} {
+	for fails, says := range map[string]string{"ListPlans": "other names in Stripe", "GetPlan": "another name in Stripe", "ListProducts": "another name in Stripe"} {
 		log.Reset()
 		old()
 		w.repo.fails = fails
 		w.rename(ctx)
-		if got := names(); !slices.Equal(got, []string{"Old/person", "Old/person"}) || !strings.Contains(log.String(), "other names in Stripe") {
+		if got := names(); !slices.Equal(got, []string{"Old/person", "Old/person"}) || !strings.Contains(log.String(), says) {
 			t.Errorf("without %s: %v, and the log %s", fails, got, log)
 		}
 	}
 	w.repo.fails = ""
-	w.stripe.Break("/v1/products", http.StatusInternalServerError, false)
-	for id := range w.stripe.Products() {
+	// Nothing is read for a server that is going.
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	log.Reset()
+	old()
+	w.rename(gone)
+	if got := names(); !slices.Equal(got, []string{"Old/person", "Old/person"}) || log.String() != "" {
+		t.Errorf("going: %v, and the log %s", got, log)
+	}
+
+	// One that cannot be named keeps no other from it.
+	must(t, w.change(t, entity.PlanPro, onSale))
+	of := slices.Collect(maps.Keys(w.stripe.Products()))
+	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Team", SeatMonth: 3000, SeatYear: 30000, Position: 9}))
+	must(t, w.change(t, 3, onSale))
+	old()
+	for _, id := range of {
 		w.stripe.Break("/v1/products/"+id, http.StatusInternalServerError, false)
 	}
 	log.Reset()
 	w.rename(ctx)
-	if !strings.Contains(log.String(), "other names in Stripe") {
-		t.Errorf("without Stripe: %s", log)
+	if got := names(); !slices.Equal(got, []string{"Old/person", "Old/person", "Team/user"}) || !strings.Contains(log.String(), `"plan":2`) {
+		t.Errorf("with one that fails: %v, and the log %s", got, log)
 	}
 
 	// A draft is not there, and a deleted one is left archived.
@@ -516,6 +531,20 @@ func TestStartRenames(t *testing.T) {
 			t.Fatal("the names never followed")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A server that starts while a plan is being saved writes the name that is still
+// stored; the new one is there after the save all the same.
+func TestSaveWhileAServerStarts(t *testing.T) {
+	w := planned(t)
+	must(t, w.change(t, 2, onSale))
+	w.stripe.BeforeAnswer(func() { w.rename(ctx) })
+	must(t, w.change(t, 2, func(p *entity.Plan) { p.Name = "Business" }))
+	for id, p := range w.stripe.Products() {
+		if !strings.HasPrefix(p.Name, "Business") {
+			t.Errorf("%s is %q in Stripe", id, p.Name)
+		}
 	}
 }
 
