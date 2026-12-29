@@ -174,9 +174,9 @@ Everyone has an organization of their own, named **Personal**, and is its admin.
 
 With `authn.invitePeople` on, the profile menu has **Create organization** for everybody, below their organizations. It asks for a name, by the rules for a name below, and the person is the new one's admin and moves to it.
 
-- **It starts empty**, with an account of its own for the founder, as every member has: nothing of one organization is seen from another. Inviting, roles, seats, limits, the plan and the bill are its own. The free trial stays once for each person.
+- **It starts empty**, with an account of its own for the founder, as every member has: nothing of one organization is seen from another. Inviting, roles, seats, limits, the plan and the bill are its own. The free trial stays once for each user.
 - **The Personal one stays what it is.** Only its account holds what the person made before.
-- **A person has at most 10** of their own, the Personal one among them. Deleted ones do not count.
+- **A user has at most 10** of their own, the Personal one among them. Deleted ones do not count.
 - **Somebody with none**, having deleted theirs or only ever joined others', makes theirs the same way, whether people can be invited or not.
 - **Root has one**, as root works on its own account alone.
 - **The export** on the Profile tab is of the organization the person is working on.

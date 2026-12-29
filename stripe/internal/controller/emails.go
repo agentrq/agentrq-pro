@@ -192,7 +192,7 @@ func begun(l letter) (string, string) {
 	cents := o.Seats * o.SeatAmount
 	facts := []string{fmt.Sprintf("%s with %s, for %s a %s each", o.PlanName, many(o.Seats, "seat"), usd(o.SeatAmount), every)}
 	if o.AgentAmount > 0 {
-		facts = append(facts, fmt.Sprintf("no extra agents; one that you add costs %s a %s", usd(o.AgentAmount), every))
+		facts = append(facts, fmt.Sprintf("no additional agent connections; one that you add costs %s a %s", usd(o.AgentAmount), every))
 	}
 	pay, again := fmt.Sprintf("%s%s every %s, until you cancel", usd(cents), tax, every), ""
 	if o.Period == entity.PeriodYear {
@@ -218,13 +218,10 @@ func begun(l letter) (string, string) {
 	}
 
 	ticked := ""
-	for _, words := range []string{o.Renewal, o.Refunds} {
-		if words != "" {
-			ticked += "- \"" + words + "\"\n"
-		}
-	}
-	if ticked != "" {
-		ticked = "The sentences beside the boxes that you ticked:\n" + ticked + "\n"
+	// Not what stood beside the terms of getting money back: the consent keeps
+	// that, and the law's own words on it are below.
+	if o.Renewal != "" {
+		ticked = "The sentence about renewing that you ticked:\n- \"" + o.Renewal + "\"\n\n"
 	}
 
 	paid, theirs := "You have paid nothing yet. ", ""

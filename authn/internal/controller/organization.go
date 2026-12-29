@@ -41,7 +41,7 @@ const (
 
 // ErrTooManyOwn is one more organization for somebody who has as many as a
 // person may.
-var ErrTooManyOwn = err(fmt.Sprintf("you have %d organizations of your own, the most one person may have: delete one to create another", entity.MaxOwn))
+var ErrTooManyOwn = err(fmt.Sprintf("you have %d organizations of your own, the most one user may have: delete one to create another", entity.MaxOwn))
 
 const (
 	// ActionOrganizationCreate counts a person's organization made as they

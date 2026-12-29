@@ -181,6 +181,13 @@
   it does not count, and they have a year longer. The payment it is about
   (`renewed_at`) stays known while others follow, so one that could not go still
   goes, late.
+- **No "Money back" line on the page, and no `entity.Refunds` in an email** (the
+  human). It stands beside the terms box and in the consent; the United
+  Kingdom's text in the emails is the law's and stays.
+- **To people it is "active agent connections" and "additional agent
+  connections", "per user"** (the human): "agents" alone reads as if AgentRQ
+  provided them. Code, API and database say agent and extra. A start writes the
+  products' names in Stripe anew (`rename`), so new words reach them.
 - **An amount in an email is in US dollars, and may not be what is charged.**
   Stripe turns it into the buyer's currency at each payment's own rate, which
   nobody knows before; `Currency` says for whom (`inTheirs`).

@@ -187,14 +187,14 @@ func TestAgents(t *testing.T) {
 		before := count(t, db, "sessions")
 		// The sentence names both ways out: an agent on a machine that does not
 		// answer cannot be stopped, and removing the machine frees its place.
-		const why = "You have reached your limit of active agents (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
+		const why = "You have reached your limit of active agent connections (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
 		if err := startAgent(db, 22, ada); !refused(err) || err.Error() != why || count(t, db, "sessions") != before {
 			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
 		}
 		// With no place at all, removing a machine would help nobody, and its
 		// running agent would be out of reach.
 		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 0).Error)
-		if err := startAgent(db, 22, ada); !refused(err) || strings.Contains(err.Error(), "machine") || !strings.Contains(err.Error(), "limit of active agents (0).") {
+		if err := startAgent(db, 22, ada); !refused(err) || strings.Contains(err.Error(), "machine") || !strings.Contains(err.Error(), "limit of active agent connections (0).") {
 			t.Errorf("a limit of zero: %v", err)
 		}
 		must(t, db.Model(&model.Limit{}).Where("id = 1").Update("value", 2).Error)
@@ -521,7 +521,7 @@ func TestTheExtraAgentsOfAnOrganization(t *testing.T) {
 		for _, err := range errs {
 			if err == nil {
 				given++
-			} else if !refused(err) || !strings.Contains(err.Error(), "No extra agent is free.") {
+			} else if !refused(err) || !strings.Contains(err.Error(), "No additional agent connection is free.") {
 				t.Errorf("neither given nor refused for the extra ones: %v", err)
 			}
 		}

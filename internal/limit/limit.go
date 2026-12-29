@@ -41,7 +41,7 @@ type (
 	Kind struct {
 		// Key is the name the limit is stored under: never renamed.
 		Key string
-		// Label is its name for people, as in "Active agents".
+		// Label is its name for people, as in "Active agent connections".
 		Label string
 		// Help says in a sentence what is counted, for the admin's page.
 		Help string
@@ -78,7 +78,7 @@ type (
 )
 
 // TeamsAndProjects has a kind from each of two add-ons.
-var TeamsAndProjects = Category{"Teams and projects", "The teams each person may be in, and the projects of those. Lowering a limit removes nothing."}
+var TeamsAndProjects = Category{"Teams and projects", "The teams each user may be in, and the projects of those. Lowering a limit removes nothing."}
 
 var (
 	mu     sync.RWMutex
@@ -162,7 +162,7 @@ func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 func refusal(k Kind, places, over int64, extras bool, way string) string {
 	msg := fmt.Sprintf("You have reached your limit of %s (%d). ", strings.ToLower(k.Label), places)
 	if extras {
-		msg += "No extra agent is free. "
+		msg += "No additional agent connection is free. "
 	}
 	if k.Note != "" {
 		msg += k.Note + " "

@@ -187,8 +187,8 @@ func TestTakeWithAPlan(t *testing.T) {
 	}
 	// Agents that were bought are the organization's, and it is not said who
 	// has them. Another kind has none.
-	agents := Kind{Key: Agents, Label: "Active agents", Free: "Stop"}
-	if err := Take(nil, 8, agents); err == nil || err.Error() != "You have reached your limit of active agents (3). No extra agent is free. Stop one first, or get more under Settings, Billing." {
+	agents := Kind{Key: Agents, Label: "Active agent connections", Free: "Stop"}
+	if err := Take(nil, 8, agents); err == nil || err.Error() != "You have reached your limit of active agent connections (3). No additional agent connection is free. Stop one first, or get more under Settings, Billing." {
 		t.Errorf("with agents bought: %v", err)
 	}
 	lost = down

@@ -15,7 +15,7 @@ import (
 // Projects are those of the teams the organization of the account is in,
 // whoever made them; an archived one takes no place. Who counts is decided
 // here and in takePlace alone.
-var Projects = limit.Kind{Key: "projects", Label: "Projects", Help: "Projects of the teams a person is in, whoever made them, without the archived ones.",
+var Projects = limit.Kind{Key: "projects", Label: "Projects", Help: "Projects of the teams a user is in, whoever made them, without the archived ones.",
 	Free: "Archive or delete", Else: "leave a team", Note: "Every project of your teams counts, whoever made it.",
 	Category: limit.TeamsAndProjects, Order: 40, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 		return n, tx.Model(&projectmodel.Project{}).Where("status <> ? AND team_id IN (?)", projectmodel.ProjectStatusArchived, teamsOf(tx, account)).Count(&n).Error

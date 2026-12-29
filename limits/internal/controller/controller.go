@@ -37,7 +37,7 @@ const (
 	// ErrNoPlan is a plan there is not.
 	ErrNoPlan err = "There is no such plan."
 	// ErrPlansAgents is a plan's number of agents, which is its own.
-	ErrPlansAgents err = "How many agents a plan has is set with the plan."
+	ErrPlansAgents err = "How many agent connections a plan has is set with the plan."
 	// ErrTwice is one kind set twice at once.
 	ErrTwice err = "A limit is there twice in the request."
 )

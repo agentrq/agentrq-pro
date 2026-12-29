@@ -148,7 +148,7 @@ func TestOwnOrganizationsAreCounted(t *testing.T) {
 		}
 		made = append(made, w.members[account].OrganizationID)
 	}
-	if _, _, err := o.Create(ctx, ada, "Acme"); !errors.Is(err, ErrTooManyOwn) || err.Error() != "you have 10 organizations of your own, the most one person may have: delete one to create another" {
+	if _, _, err := o.Create(ctx, ada, "Acme"); !errors.Is(err, ErrTooManyOwn) || err.Error() != "you have 10 organizations of your own, the most one user may have: delete one to create another" {
 		t.Errorf("the eleventh: %v", err)
 	}
 	w.deleted = made[:1]

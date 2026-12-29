@@ -109,7 +109,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 	}
 	if ch.ExtraAgents > 0 && agent == "" {
 		if is.Price(entity.ItemAgent, ch.Period) == 0 {
-			return m, entity.WrongError{Field: "extraAgents", Text: is.Name + " has no extra agents to buy."}
+			return m, entity.WrongError{Field: "extraAgents", Text: is.Name + " has no additional agent connections to buy."}
 		}
 		if agent, err = c.price(ctx, is, entity.ItemAgent, ch.Period); err != nil {
 			return m, err
@@ -225,9 +225,9 @@ func checkAgents(p entity.Plan, ch entity.Change, keeps int64, noLimit bool) err
 	case ch.ExtraAgents < 0:
 		return entity.WrongError{Field: "extraAgents", Text: "Enter 0 or more."}
 	case ch.ExtraAgents > most && noLimit:
-		return entity.WrongError{Field: "extraAgents", Text: p.Name + " has no limit of agents, so there are no extra ones to buy."}
+		return entity.WrongError{Field: "extraAgents", Text: p.Name + " has no limit of agent connections, so there are no additional ones to buy."}
 	case ch.ExtraAgents > most:
-		return entity.WrongError{Field: "extraAgents", Text: fmt.Sprintf("At most %d extra agents can be bought.", most)}
+		return entity.WrongError{Field: "extraAgents", Text: fmt.Sprintf("At most %d additional agent connections can be bought.", most)}
 	}
 	return nil
 }

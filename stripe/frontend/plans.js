@@ -61,7 +61,7 @@ export function fromForm(form, kinds) {
   // Without extra ones to pay for nobody has more than are included.
   const extra = plan.agentMonth || plan.agentYear
   if (!extra) plan.agentsMost = form.state === 'given' ? plan.agentsIncluded : Math.max(plan.agentsMost, plan.agentsIncluded)
-  else if (!errors.agentsMost && plan.agentsMost <= plan.agentsIncluded) errors.agentsMost = 'Extra agents have a price, so say how many a person can have with them.'
+  else if (!errors.agentsMost && plan.agentsMost <= plan.agentsIncluded) errors.agentsMost = 'Additional agent connections have a price, so say how many a user can have with them.'
   for (const { key, least } of kinds) {
     const { how, number } = form.limits[key], n = number.trim()
     if (how === 'number' && (!/^\d+$/.test(n) || Number(n) < least || Number(n) > MOST)) errors[`limit-${key}`] = `Type a whole number from ${least} to ${MOST} in digits only.`
@@ -98,8 +98,8 @@ export function lowered(form, was, plan, before, limits) {
   const old = before.agentsIncluded, now = plan.agentsIncluded, system = systems(limits, 'agents')
   // Without a number of its own it is the system default, for each person too.
   if (old && now ? now < old : old ? system < old : now && now < system) {
-    const each = (n) => number(n || system) + ((n || system) < Infinity ? ' per person' : '')
-    out.unshift({ key: 'agents', value: String(now), label: 'Active agents', from: each(old), to: each(now) })
+    const each = (n) => number(n || system) + ((n || system) < Infinity ? ' per user' : '')
+    out.unshift({ key: 'agents', value: String(now), label: 'Active agent connections', from: each(old), to: each(now) })
   }
   return out
 }

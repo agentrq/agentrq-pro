@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
@@ -121,7 +123,7 @@ func TestSavePlan(t *testing.T) {
 	for _, p := range products {
 		names = append(names, p.Name+"/"+p.Unit)
 	}
-	if slices.Sort(names); !slices.Equal(names, []string{"Pro, extra agent/agent", "Pro/person"}) {
+	if slices.Sort(names); !slices.Equal(names, []string{"Pro, additional agent connection/connection", "Pro/user"}) {
 		t.Errorf("products %v", products)
 	}
 	for _, p := range w.stripe.Prices() {
@@ -440,6 +442,83 @@ func TestPlanOvertaken(t *testing.T) {
 	}
 }
 
+// A start writes the products' names anew, as an earlier release may have
+// worded them another way. No price is made for that.
+func TestRename(t *testing.T) {
+	log := logged(t)
+	w := planned(t)
+	must(t, w.change(t, entity.PlanPro, onSale))
+	old := func() {
+		for id := range w.stripe.Products() {
+			must(t, w.Service.SaveProduct(ctx, service.Product{ID: id, Name: "Old", Unit: "person"}))
+		}
+	}
+	names := func() (out []string) {
+		for _, p := range w.stripe.Products() {
+			out = append(out, p.Name+"/"+p.Unit)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want, prices := []string{"Pro, additional agent connection/connection", "Pro/user"}, w.stripe.Prices()
+	for _, state := range []entity.PlanState{entity.PlanOnSale, entity.PlanOffSale} {
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.State = state }))
+		old()
+		w.rename(ctx)
+		if got := names(); !slices.Equal(got, want) {
+			t.Errorf("%s: in Stripe it is %v", state, got)
+		}
+	}
+	if got := w.stripe.Prices(); !slices.Equal(got, prices) {
+		t.Errorf("prices %+v, were %+v", got, prices)
+	}
+
+	for _, fails := range []string{"ListPlans", "GetPlan", "ListProducts"} {
+		log.Reset()
+		old()
+		w.repo.fails = fails
+		w.rename(ctx)
+		if got := names(); !slices.Equal(got, []string{"Old/person", "Old/person"}) || !strings.Contains(log.String(), "other names in Stripe") {
+			t.Errorf("without %s: %v, and the log %s", fails, got, log)
+		}
+	}
+	w.repo.fails = ""
+	w.stripe.Break("/v1/products", http.StatusInternalServerError, false)
+	for id := range w.stripe.Products() {
+		w.stripe.Break("/v1/products/"+id, http.StatusInternalServerError, false)
+	}
+	log.Reset()
+	w.rename(ctx)
+	if !strings.Contains(log.String(), "other names in Stripe") {
+		t.Errorf("without Stripe: %s", log)
+	}
+
+	// A draft is not there, and a deleted one is left archived.
+	w = planned(t)
+	w.rename(ctx)
+	if n := w.stripe.Asked(); n != 0 {
+		t.Errorf("Stripe was asked %d times for a draft", n)
+	}
+}
+
+// The start itself does it.
+func TestStartRenames(t *testing.T) {
+	w := planned(t)
+	must(t, w.change(t, entity.PlanPro, onSale))
+	for id := range w.stripe.Products() {
+		must(t, w.Service.SaveProduct(ctx, service.Product{ID: id, Name: "Old", Unit: "person"}))
+	}
+	running, stop := context.WithCancel(ctx)
+	defer func() { stop(); must(t, w.Stop(ctx)) }()
+	must(t, w.Start(running))
+	for i := 0; slices.ContainsFunc(slices.Collect(maps.Values(w.stripe.Products())), func(p stripetest.Product) bool { return p.Name == "Old" }); i++ {
+		if i > 500 {
+			t.Fatal("the names never followed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Of two admins who save at once one is told that nothing was saved, and Stripe
 // has what the other saved, also a deletion.
 func TestSavePlanPutsBack(t *testing.T) {
@@ -448,7 +527,7 @@ func TestSavePlanPutsBack(t *testing.T) {
 	must(t, w.change(t, 2, onSale))
 	names := func() (out []string) {
 		for _, p := range w.stripe.Products() {
-			out = append(out, strings.TrimSuffix(p.Name, ", extra agent"))
+			out = append(out, strings.TrimSuffix(p.Name, ", additional agent connection"))
 		}
 		return slices.Compact(out)
 	}

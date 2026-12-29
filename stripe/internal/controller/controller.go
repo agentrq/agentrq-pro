@@ -489,6 +489,7 @@ func (c *controller) Start(ctx context.Context) error {
 		defer close(c.done)
 		var both sync.WaitGroup
 		both.Go(func() { c.runNotices(ctx) })
+		both.Go(func() { c.rename(ctx) })
 		c.run(ctx)
 		both.Wait()
 	}()

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { contentsSay, copyOf, defaultSays, freeEnds, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
 
 const KINDS = [
-  { key: 'agents', label: 'Active agents', least: 0, deletes: false },
+  { key: 'agents', label: 'Active agent connections', least: 0, deletes: false },
   { key: 'machines', label: 'Machines', least: 0, deletes: false },
   { key: 'data', label: 'Data kept', unit: 'days', least: 1, deletes: true },
 ]
@@ -40,7 +40,7 @@ describe('a plan as a form', () => {
 
   it('names what is wrong at its field', () => {
     expect(Object.keys(errorsOf({ trialDays: '-1', position: '1000001', seatMonth: '1,5', seatYear: '1.234', agentsIncluded: '0' }))).toEqual(['position', 'trialDays', 'agentsIncluded', 'seatMonth', 'seatYear'])
-    expect(errorsOf({ agentsMost: '10' }).agentsMost).toContain('Extra agents have a price')
+    expect(errorsOf({ agentsMost: '10' }).agentsMost).toContain('Additional agent connections have a price')
     expect(errorsOf({ agentsMost: 'x' }).agentsMost).toContain('digits only')
     for (const [typed, wrong] of [['', true], ['x', true], ['0', true], ['1000001', true], ['1', false]]) {
       expect(!!errorsOf({ limits: { machines: number('0'), data: number(typed) } })['limit-data']).toBe(wrong)
@@ -75,17 +75,17 @@ describe('a change', () => {
     const less = (over, included = 10, before = PRO, own = limits) => lowered(formOf(over), was, { agentsIncluded: included }, before, own).map((l) => `${l.key} ${l.label}: ${l.from} to ${l.to} (${l.value})`)
     expect(less({})).toEqual([])
     expect(less({}, 11)).toEqual([])
-    expect(less({ limits: { machines: number('2'), data: number('1') } }, 4)).toEqual(['agents Active agents: 10 per person to 4 per person (4)', 'machines Machines: 3 to 2 (2)'])
+    expect(less({ limits: { machines: number('2'), data: number('1') } }, 4)).toEqual(['agents Active agent connections: 10 per user to 4 per user (4)', 'machines Machines: 3 to 2 (2)'])
     expect(less({ limits: { machines: number('4'), data: was.limits.data } })).toEqual([])
   })
 
   it('takes the system default for each person, where a plan says no number of agents', () => {
     const less = (from, to, system) => lowered(was, was, { agentsIncluded: to }, { ...PRO, agentsIncluded: from }, { ...limits, defaults: system ? [{ kind: 'agents', value: system }] : [] }).map((l) => `${l.from} to ${l.to} (${l.value})`)
-    expect(less(10, 0, '5')).toEqual(['10 per person to 5 per person (0)'])
+    expect(less(10, 0, '5')).toEqual(['10 per user to 5 per user (0)'])
     expect(less(10, 0, '50')).toEqual([])
     expect(less(10, 0)).toEqual([])
-    expect(less(0, 10, '50')).toEqual(['50 per person to 10 per person (10)'])
-    expect(less(0, 10)).toEqual(['unlimited to 10 per person (10)'])
+    expect(less(0, 10, '50')).toEqual(['50 per user to 10 per user (10)'])
+    expect(less(0, 10)).toEqual(['unlimited to 10 per user (10)'])
     expect(less(0, 50, '50')).toEqual([])
     expect(less(0, 0, '50')).toEqual([])
   })

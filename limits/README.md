@@ -1,6 +1,6 @@
 # Limits
 
-An admin sets how many agents, machines and other things an organization may have. When there is no place left, the next one is refused, with a text that says which limit was reached.
+An admin sets how many agent connections, machines and other things an organization may have. When there is no place left, the next one is refused, with a text that says which limit was reached.
 
 Everyone is in the [organization](../authn/README.md#organizations) of their own, and a limit is the organization's, never a person's.
 
@@ -20,7 +20,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 | Limit | What is counted |
 |---|---|
-| Active agents | Agents that AgentRQ started on a machine, and that are starting or running. |
+| Active agent connections | Agents that AgentRQ started on a machine, and that are starting or running. |
 | Machines | Machines connected to the organization, online or not. |
 | Teams | Teams the organization is in, made or joined. For the [Teams add-on](../teams/README.md). |
 | Projects | Projects of the teams the organization is in, whoever made them, without the archived ones. For the [Projects add-on](../projects/README.md). |
@@ -35,7 +35,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 - **A team's projects count for everybody in it.** So a project somebody else makes can bring an organization to its limit of projects, or over it. Nothing is taken away then, but its people can add none, in any of their teams, until enough are archived or deleted, or they leave a team. The refusal says how many.
 - **Lowering one of these limits stops and removes nothing.** It counts from the next one on.
 - **A change to one of them counts at once**, on every server on the same database, without a restart. How long finished work is kept is different: see below.
-- **The server's own license** may limit the running agents of a person too. Both hold, side by side.
+- **The server's own license** may limit the running agents of a user too. Both hold, side by side.
 
 ## How long finished work is kept
 
@@ -71,7 +71,7 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 The [Stripe add-on](../stripe/README.md) gives organizations plans, and each plan can have limits of its own. Without it everybody has the system defaults, and a plan's limits are kept and not looked at.
 
 - **A plan's limit counts for the organizations on that plan.** Where the plan has none, the system default counts, and so it does for an organization no admin has decided on yet.
-- **The active agents come from the plan itself**: how many it includes for each person, and the extra ones that are paid for. A plan that includes none has the system default, and the extra ones on top.
+- **The active agent connections come from the plan itself**: how many it includes for each user, and the additional ones that are paid for. A plan that includes none has the system default, and the additional ones on top.
 - **Changing a plan's limit counts at once** for everybody on it. Lowering it stops and removes nothing.
 - **Data kept waits a day** when the plan's number changes, and when an organization comes to another plan.
 - **An organization that has no plan any more keeps its data**, and so does one whose subscription is at a price that is not known here.

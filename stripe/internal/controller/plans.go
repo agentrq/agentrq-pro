@@ -15,6 +15,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
@@ -140,7 +141,7 @@ func checkPlan(p, before entity.Plan) error {
 		return wrong("agentsIncluded", fmt.Sprintf("It is a number from 0 to %d.", mostAgents))
 	}
 	if p.AgentsMost < p.AgentsIncluded || p.AgentsMost > mostAgents {
-		return wrong("agentsMost", fmt.Sprintf("It is at least the agents included, and at most %d.", mostAgents))
+		return wrong("agentsMost", fmt.Sprintf("It is at least the agent connections included, and at most %d.", mostAgents))
 	}
 	if p.Kind == entity.PlanGiven {
 		if p.State != before.State || p.TrialDays != 0 || p.SeatMonth != 0 || p.SeatYear != 0 || p.AgentMonth != 0 || p.AgentYear != 0 {
@@ -168,11 +169,11 @@ func checkPlan(p, before entity.Plan) error {
 			return wrong(price.field, "A price is from $0 to $999,999.99.")
 		}
 		if price.amount > 0 && price.seat == 0 {
-			return wrong(price.field, "An extra agent has a price only where a person has one.")
+			return wrong(price.field, "An additional agent connection has a price only where a user has one.")
 		}
 	}
 	if p.State == entity.PlanOnSale && p.SeatMonth == 0 && p.SeatYear == 0 {
-		return wrong("seatMonth", "A plan on sale has a price for each person, by the month or by the year.")
+		return wrong("seatMonth", "A plan on sale has a price for each user, by the month or by the year.")
 	}
 	return nil
 }
@@ -349,12 +350,20 @@ func (c *controller) putBack(ctx context.Context, id int16) {
 	// The save may have failed as its time was up.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), patience)
 	defer cancel()
+	if err := c.settle(ctx, id, c.saveInStripe); err != nil {
+		zlog.Warn().Err(err).Int16("plan", id).Msg("[stripe] a plan may have another name in Stripe than here; saving it again puts it right")
+	}
+}
+
+// settle has write give Stripe the plan id as it is stored, until no save came
+// meanwhile. The products of a deleted one are archived.
+func (c *controller) settle(ctx context.Context, id int16, write func(context.Context, entity.Plan) error) error {
 	row, err := c.Repository.GetPlan(ctx, id)
 	for tries := 0; err == nil; tries++ {
 		if p := mapper.PlanToEntity(row); p.State == entity.PlanDeleted {
 			err = c.archive(ctx, id)
 		} else {
-			err = c.saveInStripe(ctx, p)
+			err = write(ctx, p)
 		}
 		if err != nil {
 			break
@@ -362,15 +371,65 @@ func (c *controller) putBack(ctx context.Context, id int16) {
 		// One that was saved meanwhile must not have its name undone by this.
 		wrote := row.Revision
 		if row, err = c.Repository.GetPlan(ctx, id); err == nil && row.Revision == wrote {
-			return
+			return nil
 		}
 		if tries == 2 {
 			err = entity.ErrChanged
 		}
 	}
-	if err != nil {
-		zlog.Warn().Err(err).Int16("plan", id).Msg("[stripe] a plan may have another name in Stripe than here; saving it again puts it right")
+	return err
+}
+
+// rename writes the names of the plans' products in Stripe anew, as this
+// release may word them another way than the one that made them. Only products
+// are written: no price is made, and nobody's subscription changes.
+func (c *controller) rename(ctx context.Context) {
+	rows, err := c.Repository.ListPlans(ctx)
+	for _, row := range rows {
+		if err != nil {
+			break
+		}
+		err = c.renamePlan(ctx, mapper.PlanToEntity(row))
 	}
+	if err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] the plans may have other names in Stripe than here; the next start, or saving one, puts them right")
+	}
+}
+
+func (c *controller) renamePlan(ctx context.Context, p entity.Plan) error {
+	defer recovered.Log("[stripe] naming a plan in Stripe")
+	// A draft is not in Stripe, and a deleted one is archived there.
+	if p.State != entity.PlanOnSale && p.State != entity.PlanOffSale {
+		return nil
+	}
+	return c.settle(ctx, p.ID, c.renameInStripe)
+}
+
+// renameInStripe writes the products that p has in Stripe.
+func (c *controller) renameInStripe(ctx context.Context, p entity.Plan) error {
+	rows, err := c.Repository.ListProducts(ctx, c.Service.Account(), p.ID)
+	if err != nil {
+		return err
+	}
+	products := map[entity.Item]string{}
+	for _, product := range mapper.ProductsToEntity(rows) {
+		products[product.Item] = product.ID
+	}
+	return c.nameProducts(ctx, p, products)
+}
+
+// nameProducts has Stripe call p's products by the plan's name as it is now.
+func (c *controller) nameProducts(ctx context.Context, p entity.Plan, products map[entity.Item]string) error {
+	for item, id := range products {
+		name, unit := p.Name, "user"
+		if item == entity.ItemAgent {
+			name, unit = p.Name+", additional agent connection", "connection"
+		}
+		if err := c.Service.SaveProduct(ctx, mapper.ProductToService(entity.Product{ID: id}, name, p.Description, unit)); err != nil {
+			return notSaved(err)
+		}
+	}
+	return nil
 }
 
 // saveInStripe has Stripe hold what p needs to be bought, and the plan's name
@@ -384,14 +443,8 @@ func (c *controller) saveInStripe(ctx context.Context, p entity.Plan) error {
 	if err != nil {
 		return err
 	}
-	for item, id := range products {
-		name, unit := p.Name, "person"
-		if item == entity.ItemAgent {
-			name, unit = p.Name+", extra agent", "agent"
-		}
-		if err := c.Service.SaveProduct(ctx, mapper.ProductToService(entity.Product{ID: id}, name, p.Description, unit)); err != nil {
-			return notSaved(err)
-		}
+	if err := c.nameProducts(ctx, p, products); err != nil {
+		return err
 	}
 	if p.State != entity.PlanOnSale {
 		return nil

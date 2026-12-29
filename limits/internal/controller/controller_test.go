@@ -39,7 +39,7 @@ var (
 func params(f *fake) Params {
 	return Params{Repository: f, NextID: func() int64 { return 5 }, Now: func() time.Time { return at }, Patience: 50 * time.Millisecond,
 		Kinds: func() []limit.Kind {
-			return []limit.Kind{{Key: "agents", Label: "Active agents"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
+			return []limit.Kind{{Key: "agents", Label: "Active agent connections"}, {Key: "machines", Label: "Machines"}, {Key: "data", Least: 1, Deletes: true}}
 		},
 		Plans:     func(context.Context) ([]limit.NamedPlan, error) { return plans, f.fail["plans"] },
 		PlansAway: func(context.Context) (bool, error) { return f.away, f.fail["away"] },
@@ -70,7 +70,7 @@ func logged(t *testing.T, do func()) string {
 // whose add-on is gone.
 func TestLimits(t *testing.T) {
 	f := &fake{rows: []model.Limit{{Kind: "gone", Value: 1}, {Kind: "machines", Value: model.Unlimited}, {Kind: "agents", Value: 3}}}
-	agents, machines := entity.Kind{Key: "agents", Label: "Active agents"}, entity.Kind{Key: "machines", Label: "Machines"}
+	agents, machines := entity.Kind{Key: "agents", Label: "Active agent connections"}, entity.Kind{Key: "machines", Label: "Machines"}
 	want := entity.Limits{Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines, {Key: "data", Least: 1, Deletes: true}},
 		Plans: []entity.Plan{{ID: 1, Name: "Free"}, {ID: 2, Name: "Pro", Agents: 10}}}
 	if got, err := newOn(f).Limits(ctx); err != nil || !reflect.DeepEqual(got, want) {
