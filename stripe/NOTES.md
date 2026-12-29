@@ -6,6 +6,9 @@
 - **No row means that no admin has decided, and is never closed.** Do not write
   rows for organizations that are there already, at a start or anywhere else
   but in an admin's answer: turning the add-on on would lock people out.
+- **So one with no row is not "without a subscription"** (`Unsubscribed`):
+  it cannot subscribe, and counting it locks its owner out of a new one. An
+  organization made with the add-on on that got no row would never count.
 - **An organization made while the add-on is on gets its row in the
   transaction that makes it** (`authn.OnNewOrganization`). Those that Sign-in
   makes at a start, for accounts already there, do not.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,5 +175,56 @@ func TestOneOrganizationWithoutASubscription(t *testing.T) {
 
 		onSale(1)
 		may("nothing is for sale any more")
+	})
+}
+
+// One made while plans are on sale is without a subscription from the first
+// moment, also beside a Personal one no admin has decided on: it never needs
+// "no plan yet", so only one can be made.
+func TestANewOrganizationBesideAnUndecidedOne(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	t.Cleanup(func() { stripeURL = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		config["authn"] = "{enabled: true, invitePeople: true}"
+		s := start(t, config, true, stripetest.Key, pretend)
+		comes(t, s, ada, "Ada")
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		// As one that was there before plans were.
+		must(t, s.DB().Exec("DELETE FROM addon_stripe_subscriptions").Error)
+		billing := func(account int64, status string, canSubscribe bool) {
+			t.Helper()
+			code, body := callOn(t, s, ada, account, http.MethodGet, "/billing", "")
+			var out struct {
+				Status       string `json:"status"`
+				CanSubscribe bool   `json:"canSubscribe"`
+			}
+			must(t, json.Unmarshal([]byte(body), &out))
+			if code != http.StatusOK || out.Status != status || out.CanSubscribe != canSubscribe {
+				t.Errorf("billing of %d: %d %s", account, code, body)
+			}
+		}
+		billing(ada, "undecided", false)
+		if o := offered(t, s, ada); !o.CanCreate || o.Unsubscribed != nil {
+			t.Fatalf("with an undecided one: %+v", o)
+		}
+
+		status, body := s.Call(ada, http.MethodPost, "/organization", `{"name":"Acme"}`)
+		var made struct {
+			AccountID string `json:"accountId"`
+		}
+		if status != http.StatusOK {
+			t.Fatalf("%d %s", status, body)
+		}
+		must(t, json.Unmarshal([]byte(body), &made))
+		acme := monoflake.IDFromBase62(made.AccountID).Int64()
+		billing(acme, "none", true)
+
+		if o := offered(t, s, ada); o.CanCreate || o.Unsubscribed == nil || o.Unsubscribed.AccountID != made.AccountID {
+			t.Errorf("after one: %+v, %+v", o, o.Unsubscribed)
+		}
+		if status, body := s.Call(ada, http.MethodPost, "/organization", `{"name":"More"}`); status != http.StatusConflict || !strings.Contains(body, `\"Acme\" has no subscription`) {
+			t.Errorf("the next: %d %s", status, body)
+		}
 	})
 }
