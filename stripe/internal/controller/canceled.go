@@ -186,8 +186,9 @@ func (c *controller) canceledAnew(ctx context.Context) {
 		// a new date to whoever has none.
 		err = c.Repository.SaveCanceledUndated(ctx, now.Add(later))
 	}
-	// A claim is never further ahead than later.
-	if err = errors.Join(err, c.Repository.SaveCanceledDue(ctx, mapper.CanceledToldToModel(told...), now, now.Add(later))); err != nil {
+	// A claim is never further ahead than later, by the clock of the server that
+	// made it.
+	if err = errors.Join(err, c.Repository.SaveCanceledDue(ctx, mapper.CanceledToldToModel(told...), now, now.Add(later+clocks))); err != nil {
 		zlog.Warn().Err(err).Msg("[stripe] whom to tell of a subscription that ended could not be looked up; it is tried again in a day")
 	}
 }
@@ -281,7 +282,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		return c.deleteData(ctx, is, claim, r)
 	}
 	if says != nil {
-		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt}, says, r)
+		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt}, says, time.Unix(claim.CanceledNoticeAt, 0), r)
 		if errors.Is(err, entity.ErrNoAddress) {
 			// Nobody was told, so there is no date.
 			return c.keepCanceled(ctx, s, now.Add(day), claim)
@@ -519,10 +520,11 @@ func stepCanceled(s entity.Subscription, now time.Time, t terms) (_ entity.Subsc
 		return s, says, is.DeletesAt.Add(-warningDue)
 	case is.Told == entity.CanceledToldDate && now.Before(warns):
 		return s, nil, warns
-	case is.Told == entity.CanceledToldDate, !now.Before(is.DeletesAt.Add(day)) && !now.Before(is.DueAt.Add(day)):
+	case is.Told == entity.CanceledToldDate, is.EmptiedAt.IsZero() && !now.Before(is.DeletesAt.Add(day)) && !now.Before(is.DueAt.Add(day)):
 		// Also when nobody saw to it for a day since its date: the add-on may
 		// have been off for long, and they do not think of it any more. One
-		// that waits for its turn is seen each hour.
+		// that waits for its turn is seen each hour. Not once an account is
+		// emptied: it would say that all is still there.
 		says, is.Told, is.DueAt = deletesSoon, entity.CanceledWarned, time.Time{}
 		if least := now.Add(warnsAhead); is.DeletesAt.Before(least) {
 			is.DeletesAt = fullHour(least)

@@ -217,11 +217,15 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			l.EndsOn = s.EndsAt
 		}
 	}
-	switch err := c.tell(ctx, s.OrganizationID, l, n.says, r); {
+	switch err := c.tell(ctx, s.OrganizationID, l, n.says, time.Unix(claim.ClaimedUntil, 0), r); {
 	case errors.Is(err, entity.ErrNoAddress) && n.kind == entity.NoticeBegun:
 		return c.stillOpen(ctx, claim) // They may have one later, and this is for them to keep.
 	case errors.Is(err, entity.ErrNoAddress):
 		return c.skipped(ctx, claim)
+	case errors.Is(err, errSilent):
+		// It may have gone all the same: not again each hour.
+		claim.ClaimedUntil = c.Now().Add(day).Unix()
+		return errors.Join(err, c.saveNotice(ctx, claim))
 	case err != nil:
 		return err
 	}

@@ -95,15 +95,21 @@ func (Accounts) Get(db *gorm.DB, id int64) (addon.Account, error) {
 }
 
 // left answers a deleted person's row for their account in another
-// organization of theirs, deleted with them. What it holds is still to be
-// emptied, which the server does only for an account there is. Nobody works on
-// it: it is among the closed ones.
+// organization of theirs, deleted with them, or in one they were out of or left
+// with their deletion, whose data it is until that goes. What it holds is still
+// to be emptied, which the server does only for an account there is. Nobody
+// works on it: it is among the closed ones.
 func left(db *gorm.DB, id, person int64) (addon.Account, error) {
 	var n int64
 	err := db.Table("addon_authn_members AS m").Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
 		Where("m.id = ? AND m.founded AND o.deleted_at IS NOT NULL", id).Count(&n).Error
 	if err != nil {
 		return addon.Account{}, err
+	}
+	if n == 0 {
+		if err := db.Table("addon_authn_frozen").Where("id = ? AND id <> user_id", id).Count(&n).Error; err != nil {
+			return addon.Account{}, err
+		}
 	}
 	if n == 0 {
 		return addon.Account{}, addon.ErrNotFound

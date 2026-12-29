@@ -114,12 +114,19 @@ func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTea
 // else is in, in tx, and takes back what would still let anybody see into it:
 // the invitations it sent, and those to a team it stays in, being alone there.
 func (r *Repo) Freeze(tx *gorm.DB, userID int64, at time.Time) error {
-	alone, err := teamsAlone(tx, userID)
-	if err != nil {
-		return err
-	}
 	var in []teammodel.TeamMember
 	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
+		return err
+	}
+	// Held before who else is in them is read: of the last two members closed at
+	// once, the second stays, or nobody could open or delete the team.
+	for _, m := range in {
+		if err := LockTeam(tx, m.TeamID); err != nil && !errors.Is(err, addon.ErrNotFound) {
+			return err
+		}
+	}
+	alone, err := teamsAlone(tx, userID)
+	if err != nil {
 		return err
 	}
 	var kept []int64
@@ -128,7 +135,6 @@ func (r *Repo) Freeze(tx *gorm.DB, userID int64, at time.Time) error {
 			kept = append(kept, m.TeamID)
 			continue
 		}
-		// Its lock orders this with every other change to the team's members.
 		if err := bumpTeam(tx, m.TeamID, at); errors.Is(err, addon.ErrNotFound) {
 			continue
 		} else if err != nil {

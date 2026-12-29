@@ -59,6 +59,8 @@ func canceledColumns(s model.Subscription) map[string]any {
 	return map[string]any{
 		"updated_at": s.UpdatedAt, "canceled_ended_at": s.CanceledEndedAt, "canceled_told": s.CanceledTold, "canceled_deletes_at": s.CanceledDeletesAt, "canceled_would_delete_at": s.CanceledWouldDeleteAt, "canceled_confirmed_at": s.CanceledConfirmedAt, "canceled_would_warn": s.CanceledWouldWarn, "canceled_notice_at": s.CanceledNoticeAt,
 		"canceled_due_at": s.CanceledDueAt, "canceled_deleting_at": s.CanceledDeletingAt, "canceled_deleted_at": s.CanceledDeletedAt,
+		// That an account was emptied is of the end it was emptied for.
+		"canceled_emptied_at": gorm.Expr("CASE WHEN canceled_ended_at = ? THEN canceled_emptied_at END", s.CanceledEndedAt),
 	}
 }
 
@@ -140,7 +142,8 @@ func (r *repository) SaveCanceledAnew(ctx context.Context, now time.Time) error 
 }
 
 func (r *repository) SaveCanceledMissed(ctx context.Context, now time.Time, waiting bool) error {
-	return r.conn(ctx).Model(&model.Subscription{}).Where("canceled_told = ? AND canceled_deletes_at <= ? AND (canceled_due_at IS NULL OR ?)", model.CanceledWarned, now, waiting).
+	// Where an account is emptied already, no email may say that all is there.
+	return r.conn(ctx).Model(&model.Subscription{}).Where("canceled_emptied_at IS NULL AND canceled_told = ? AND canceled_deletes_at <= ? AND (canceled_due_at IS NULL OR ?)", model.CanceledWarned, now, waiting).
 		UpdateColumns(map[string]any{"canceled_told": model.CanceledToldDate, "canceled_due_at": nil, "canceled_notice_at": now.Unix()}).Error
 }
 
@@ -153,10 +156,8 @@ func (r *repository) ForgetCanceled(ctx context.Context, organizationID int64, n
 	row := func() *gorm.DB {
 		return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ?", organizationID)
 	}
-	forgotten := canceledColumns(model.Subscription{UpdatedAt: now})
-	forgotten["canceled_emptied_at"] = nil
 	return errors.Join(
-		row().Where("canceled_deleted_at IS NULL").UpdateColumns(forgotten).Error,
+		row().Where("canceled_deleted_at IS NULL").UpdateColumns(canceledColumns(model.Subscription{UpdatedAt: now})).Error,
 		row().Where("canceled_deleted_at IS NOT NULL").UpdateColumns(goneColumns(now)).Error,
 	)
 }
