@@ -563,6 +563,28 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 	})
 }
 
+// What another add-on finds an organization's accounts by.
+func TestAccountsOfAnOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			s.AddUser(7, "Ada")
+			s.Call(7, "GET", "/organization", "")
+			org := monoflake.IDFromBase62(s.organization(7).ID).Int64()
+			var ids []int64
+			must(t, OrganizationAccounts(s.DB(), org).Scan(&ids).Error)
+			if !slices.Equal(ids, []int64{7}) {
+				t.Errorf("the accounts are %v", ids)
+			}
+			if person, in, err := AccountOf(s.DB(), 7); err != nil || person != 7 || in != org {
+				t.Errorf("account 7 is of %d in %d, %v", person, in, err)
+			}
+			if _, _, err := AccountOf(s.DB(), 8); !errors.Is(err, ErrNoMembership) {
+				t.Errorf("an account of none: %v", err)
+			}
+		})
+	})
+}
+
 // A start forgets who was to be told of new organizations, so an add-on that
 // was turned off is told of none; who asks after it is told.
 func TestOnNewOrganization(t *testing.T) {

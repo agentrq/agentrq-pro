@@ -56,6 +56,20 @@ type Member struct {
 	Role           Role      `gorm:"not null"`
 }
 
+// Frozen is the account of somebody who is out of an organization, removed or
+// left: kept, and theirs again when they join once more. It is no membership,
+// and gives nobody anything: what reads the members must not find it there.
+type Frozen struct {
+	// ID is the account, which the membership had.
+	ID             int64     `gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt      time.Time `gorm:"not null"`
+	OrganizationID int64     `gorm:"not null;uniqueIndex:uk_addon_authn_frozen_organization_id_user_id,priority:1"`
+	UserID         int64     `gorm:"not null;uniqueIndex:uk_addon_authn_frozen_organization_id_user_id,priority:2;index:idx_addon_authn_frozen_user_id"`
+}
+
+// TableName is the frozen accounts' table.
+func (Frozen) TableName() string { return "addon_authn_frozen" }
+
 // Guest is a person without an organization of their own, on purpose: who has
 // neither one nor a row here is given one. A row beside one's own organization
 // says nothing.

@@ -82,7 +82,7 @@ func TestMain(m *testing.M) {
 			db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(peopletest.Migrate(db))
-			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}))
+			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Frozen{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())
@@ -388,6 +388,56 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		s.must(Admins(s.db).Scan(&admins).Error)
 		if len(admins) != 1 || admins[0] != (model.Member{OrganizationID: p.Organization.ID, UserID: 7}) {
 			t.Errorf("the admins are %+v", admins)
+		}
+	})
+}
+
+// An organization has the accounts of its members and the frozen ones, and
+// each account is one person's in one organization.
+func TestOrganizationAccounts(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.db.Create(&[]model.Member{
+			{ID: 7, OrganizationID: 70, UserID: 7, Role: model.RoleAdmin},
+			{ID: 90, OrganizationID: 70, UserID: 8, Role: model.RoleMember},
+			{ID: 8, OrganizationID: 80, UserID: 8, Role: model.RoleAdmin},
+		}).Error)
+		s.must(s.db.Create(&[]model.Frozen{{ID: 91, OrganizationID: 70, UserID: 9}, {ID: 92, OrganizationID: 80, UserID: 7}}).Error)
+		for of, want := range map[int64][]int64{70: {7, 90, 91}, 80: {8, 92}, 1: nil} {
+			var ids []int64
+			s.must(OrganizationAccounts(s.db, of).Scan(&ids).Error)
+			slices.Sort(ids)
+			if !slices.Equal(ids, want) {
+				t.Errorf("organization %d has the accounts %v", of, ids)
+			}
+		}
+		// Of several, and as a part of another statement.
+		var ids []int64
+		s.must(s.db.Model(&model.Member{}).Where("id IN (?)", OrganizationAccounts(s.db, s.db.Model(&model.Member{}).Select("organization_id").Where("id = ?", 8))).Pluck("id", &ids).Error)
+		if !slices.Equal(ids, []int64{8}) {
+			t.Errorf("of the organization of account 8 the members are %v", ids)
+		}
+		for account, want := range map[int64][2]int64{7: {7, 70}, 90: {8, 70}, 91: {9, 70}, 92: {7, 80}} {
+			if person, org, err := AccountOf(s.db, account); err != nil || person != want[0] || org != want[1] {
+				t.Errorf("account %d is of %d in %d, %v", account, person, org, err)
+			}
+		}
+		if _, _, err := AccountOf(s.db, 9); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a person with no account of that id: %v", err)
+		}
+		// A person's new id reaches both.
+		s.must(s.SaveMemberUser(ctx, 7, 70))
+		for _, account := range []int64{7, 92} {
+			if person, _, err := AccountOf(s.db, account); err != nil || person != 70 {
+				t.Errorf("after the move, account %d is of %d, %v", account, person, err)
+			}
+		}
+		s.fail("update", 2)
+		if err := s.SaveMemberUser(ctx, 8, 9); !errors.Is(err, errDown) {
+			t.Errorf("frozen accounts not moved: %v", err)
+		}
+		s.fail("row", 1)
+		if _, _, err := AccountOf(s.db, 7); !errors.Is(err, errDown) {
+			t.Errorf("not read: %v", err)
 		}
 	})
 }

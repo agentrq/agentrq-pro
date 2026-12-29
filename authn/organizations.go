@@ -33,10 +33,28 @@ var inviting atomic.Bool
 func Inviting() bool { return inviting.Load() }
 
 // Memberships selects who is in which organization: id, organization_id and
-// user_id. id is the account's own for its Personal organization, the one
-// that what they make belongs to, and any other id for the others.
+// user_id. id is the account that what the person makes there belongs to: for
+// their Personal organization their own, user_id, and for any other an account
+// of that membership alone.
 func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
+}
+
+// OrganizationAccounts selects the id of every account of the organization:
+// one for each of its members, and the frozen one of each who is out of it.
+// organizationID is its id, or a query that selects ids, for the accounts of
+// several. Those of the members alone are the ids of Memberships.
+func OrganizationAccounts(db *gorm.DB, organizationID any) *gorm.DB {
+	return repository.OrganizationAccounts(db, organizationID)
+}
+
+// ErrNoMembership is an account that is in no organization.
+const ErrNoMembership = repository.ErrNotFound
+
+// AccountOf is the person whose account accountID is, and the organization it
+// is in, frozen or not; ErrNoMembership when it is in none.
+func AccountOf(db *gorm.DB, accountID int64) (personID, organizationID int64, err error) {
+	return repository.AccountOf(db, accountID)
 }
 
 // CountPlaces is how many are in the organization, and how many are invited to

@@ -160,7 +160,37 @@ func Admins(db *gorm.DB) *gorm.DB {
 		Where("NOT EXISTS (SELECT 1 FROM addon_authn_organizations AS d WHERE d.id = addon_authn_members.organization_id AND d.deleted_at IS NOT NULL)")
 }
 
-// HoldPersonal holds the account's Personal organization until tx ends, and is
+// Accounts of an organization.
+//
+// Each membership is an account of its own, with the membership's id: the
+// founder's is the account that was theirs before there were organizations,
+// every other member's is theirs in this organization alone. Whoever is out of
+// it leaves their account behind, frozen. What an organization has is what all
+// of these have together.
+
+// OrganizationAccounts selects the id of every account of the organization,
+// the frozen ones too. organizationID is an id, or a query that selects ids.
+func OrganizationAccounts(db *gorm.DB, organizationID any) *gorm.DB {
+	return db.Raw("SELECT id FROM addon_authn_members WHERE organization_id IN (?) UNION ALL SELECT id FROM addon_authn_frozen WHERE organization_id IN (?)",
+		organizationID, organizationID)
+}
+
+// AccountOf is the person whose account accountID is, and the organization it
+// is in, frozen or not; ErrNotFound when it is in none.
+func AccountOf(db *gorm.DB, accountID int64) (personID, organizationID int64, err error) {
+	var found []struct{ UserID, OrganizationID int64 }
+	err = db.Raw("SELECT user_id, organization_id FROM addon_authn_members WHERE id = ? UNION ALL SELECT user_id, organization_id FROM addon_authn_frozen WHERE id = ?",
+		accountID, accountID).Scan(&found).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(found) == 0 {
+		return 0, 0, ErrNotFound
+	}
+	return found[0].UserID, found[0].OrganizationID, nil
+}
+
+// HoldPersonal holds the organization of the account until tx ends, and is
 // whether it has one. The write changes nothing: on Postgres it locks the row,
 // and on SQLite it takes the one writer's lock.
 func HoldPersonal(tx *gorm.DB, userID int64) (bool, error) {
@@ -443,7 +473,10 @@ func (r *repository) SaveMemberID(ctx context.Context, oldID, newID int64) error
 }
 
 func (r *repository) SaveMemberUser(ctx context.Context, oldID, newID int64) error {
-	return r.conn(ctx).Model(&model.Member{}).Where("user_id = ?", oldID).UpdateColumn("user_id", newID).Error
+	if err := r.conn(ctx).Model(&model.Member{}).Where("user_id = ?", oldID).UpdateColumn("user_id", newID).Error; err != nil {
+		return err
+	}
+	return r.conn(ctx).Model(&model.Frozen{}).Where("user_id = ?", oldID).UpdateColumn("user_id", newID).Error
 }
 
 func (r *repository) DeleteMembersOf(ctx context.Context, organizationID int64) error {
