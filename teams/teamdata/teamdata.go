@@ -19,6 +19,7 @@ package teamdata
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -39,6 +40,15 @@ import (
 // workspace's.
 const maxWorkspaceName = 128
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
+// ErrMeanwhile is an import that found something gone which its plan had
+// just read. It is not addon.ErrNotFound, which tells the server that the
+// account itself is gone: the import runs again.
+const ErrMeanwhile err = "what the import adds to changed meanwhile"
+
 type (
 	// Reader is what an export reads.
 	Reader interface {
@@ -49,6 +59,7 @@ type (
 	// transaction.
 	Repository interface {
 		LockAccount(ctx context.Context, accountID int64) error
+		LockImportedTeams(ctx context.Context, accountID int64) error
 		AccountState(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountState, error)
 		TeamsWithoutPlace(ctx context.Context, accountID int64, more int) (short int, why string, err error)
 		AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.ImportedTeam, act teammodel.TeamManagementActivity) error
@@ -103,7 +114,11 @@ func (c *Controller) Import(ctx context.Context, r Repository, in teamentity.Acc
 		return addon.AccountDataResult{}, err
 	}
 	for _, t := range p.teams {
-		if err := c.write(ctx, r, p, t); err != nil {
+		err := c.write(ctx, r, p, t)
+		if errors.Is(err, addon.ErrNotFound) {
+			err = fmt.Errorf("%w: team %d", ErrMeanwhile, t.id)
+		}
+		if err != nil {
 			return addon.AccountDataResult{}, err
 		}
 	}
@@ -172,8 +187,6 @@ func (p *plan) skip(format string, args ...any) {
 	p.result.Skipped = append(p.result.Skipped, fmt.Sprintf(format, args...))
 }
 
-func (p *plan) old(t time.Time) bool { return accountdata.Old(t, p.in.Cutoff) }
-
 // plan works out what comes in: an *addon.Refusal of the file when it is not
 // one an export wrote.
 func (c *Controller) plan(ctx context.Context, r Repository, in teamentity.AccountDataImport) (*plan, error) {
@@ -182,7 +195,13 @@ func (c *Controller) plan(ctx context.Context, r Repository, in teamentity.Accou
 	if err := p.problems.Err(); err != nil {
 		return nil, err
 	}
-	var err error
+	// Before the organization's row, which counting its places holds, and so
+	// that nobody leaves or deletes one the plan adds to. Check goes first in
+	// the import's transaction, so it holds them too.
+	err := r.LockImportedTeams(ctx, in.AccountID)
+	if err != nil {
+		return nil, err
+	}
 	if p.state, err = r.AccountState(ctx, in.AccountID, p.now); err != nil {
 		return nil, err
 	}
@@ -197,10 +216,12 @@ func (c *Controller) plan(ctx context.Context, r Repository, in teamentity.Accou
 		switch {
 		case imported:
 			p.addTo(here, t)
-		case p.old(t.CreatedAt):
+		case p.state.Left[t.ID]:
 			p.result.Unchanged++
-			p.skip("team %q is left as it is: it is from before the file you imported last, and you are in no team here that came from it", t.Name)
+			p.skip("team %q is left out: an earlier file brought it in, and you left or deleted it here", t.Name)
 		default:
+			// However old: it may have had no place before, or the account
+			// joined it since.
 			coming = append(coming, t)
 		}
 	}
@@ -362,12 +383,14 @@ func (p *plan) link(fileID, id int64) {
 // workspaces the team has, by their name's key, and shared and docs what is
 // shared with it.
 func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int64, shared, docs map[int64]bool) {
+	// All of a new team comes in.
+	old := func(at time.Time) bool { return !tp.isNew && accountdata.Old(at, p.in.Cutoff) }
 	places := map[int64]int64{}
 	for _, w := range t.Workspaces {
 		key := teamview.WorkspaceKey(w.Name)
 		id, has := there[key]
 		if !has {
-			if p.old(w.CreatedAt) {
+			if old(w.CreatedAt) {
 				continue
 			}
 			id = p.c.p.NextID()
@@ -379,8 +402,9 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 		places[w.ID] = id
 	}
 	away, awayDocs := 0, 0
+	here := map[int64]int{}
 	for _, s := range t.Shares {
-		if p.old(s.CreatedAt) {
+		if old(s.CreatedAt) {
 			continue
 		}
 		// The account's own, and no fork: one is never shared by itself.
@@ -391,12 +415,20 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 			away++
 		case !shared[own.ID]:
 			shared[own.ID] = true
+			here[own.ID] = len(tp.shares)
 			tp.shares = append(tp.shares, teammapper.ToWorkspaceShareModel(p.c.p.NextID(), p.in.AccountID, tp.id, place, own.ID, s.Parts, accountdata.At(s.CreatedAt, p.now), p.now))
+		default:
+			// Two workspaces of the file that are one here, a fork of the
+			// supervisor and it: what either kept back stays back.
+			if at, coming := here[own.ID]; coming {
+				tp.shares[at].HideTasks = tp.shares[at].HideTasks || !s.Parts.Tasks
+				tp.shares[at].HideMemory = tp.shares[at].HideMemory || !s.Parts.Memory
+			}
 		}
 	}
 	for _, s := range t.Docs {
 		switch {
-		case p.old(s.CreatedAt) || docs[s.DocID]:
+		case old(s.CreatedAt) || docs[s.DocID]:
 		case !p.state.Docs[s.DocID]:
 			awayDocs++
 		default:
@@ -414,15 +446,16 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 
 // count is what the person approves.
 func (p *plan) count() {
-	var teams, shares, docs int
+	var teams, workspaces, shares, docs int
 	for _, t := range p.teams {
 		if t.isNew {
 			teams++
 		}
+		workspaces += len(t.workspaces)
 		shares += len(t.shares)
 		docs += len(t.docs)
 	}
-	for _, n := range []addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}} {
+	for _, n := range []addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Team workspaces", N: workspaces}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}} {
 		if n.N > 0 {
 			p.result.Counts = append(p.result.Counts, n)
 		}

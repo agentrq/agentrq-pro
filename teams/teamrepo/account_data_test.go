@@ -82,7 +82,7 @@ func TestAnImportedTeam(t *testing.T) {
 					teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 9, TeamID: id}, teammodel.TeamManagementActivity{ID: id + 2000, CreatedAt: teamT0})
 			})
 		}
-		if err := errors.Join(add(49), add(50)); err != nil {
+		if err := add(50); err != nil {
 			t.Fatal(err)
 		}
 		into := func(user int64) error {
@@ -101,7 +101,7 @@ func TestAnImportedTeam(t *testing.T) {
 			t.Fatal(err)
 		}
 		state, err := r.AccountState(t.Context(), tsErin, teamT0)
-		if err != nil || state.Teams != 3 || !maps.Equal(state.Imported, map[int64]int64{9: 50}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" ||
+		if err != nil || state.Teams != 2 || !maps.Equal(state.Imported, map[int64]int64{9: 50}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" ||
 			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
 			len(state.Workspaces) != 2 || state.Workspaces[501] != (teammodel.OwnWorkspace{ID: 501, Name: "site-2", ForkOfID: 500}) || !maps.Equal(state.Docs, map[int64]bool{70: true}) {
 			t.Errorf("the account has %+v, %v", state, err)
@@ -110,8 +110,60 @@ func TestAnImportedTeam(t *testing.T) {
 		if err := db.Where("team_id = ? AND user_id = ?", 50, tsErin).Delete(&teammodel.TeamMember{}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || len(state.Imported)+len(state.TeamWorkspaces)+len(state.Shares)+len(state.DocShares) != 0 {
+		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || !state.Left[9] || len(state.Imported)+len(state.TeamWorkspaces)+len(state.Shares)+len(state.DocShares) != 0 {
 			t.Errorf("after it left, %+v, %v", state, err)
+		}
+	})
+}
+
+// The teams of earlier imports are held, and one that is gone stays known, so
+// that no later file brings it back.
+func TestLockImportedTeams(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		for _, row := range []any{&teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 8, TeamID: 404}, &teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 9, TeamID: 3}, &teammodel.ImportedTeam{UserID: tsBob, FileTeamID: 9, TeamID: 1}} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.LockImportedTeams(t.Context(), tsErin); err != nil {
+			t.Fatal(err)
+		}
+		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || !maps.Equal(state.Imported, map[int64]int64{9: 3}) || !maps.Equal(state.Left, map[int64]bool{8: true}) {
+			t.Errorf("Erin has %v and left %v, %v", state.Imported, state.Left, err)
+		}
+		failTeamStatement(t, db, "raw", "", 0)
+		if err := r.LockImportedTeams(t.Context(), tsErin); !errors.Is(err, errTeamDB) {
+			t.Errorf("one that cannot be held: %v", err)
+		}
+		failTeamStatement(t, db, "query", "addon_teams_teams", 0)
+		if err := r.LockImportedTeams(t.Context(), tsErin); !errors.Is(err, errTeamDB) {
+			t.Errorf("teams that cannot be read: %v", err)
+		}
+	})
+}
+
+// An organization that is full refuses, and one that changed meanwhile is an
+// error, so that the import runs again.
+func TestAnImportedTeamTakesAPlace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		t.Cleanup(func() { limit.Keep(nil) })
+		var meanwhile error
+		limit.Keep(func(*gorm.DB, int64, []int64, limit.Kind) (int64, int64, error) { return 1, 1, meanwhile })
+		add := func() error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := r.In(tx)
+				return r.AddImportedTeam(ctx, teammodel.Team{ID: 70, Name: "moved"}, teammodel.TeamMember{ID: 71, TeamID: 70, UserID: tsAlice},
+					teammodel.ImportedTeam{UserID: tsAlice, FileTeamID: 9, TeamID: 70}, teammodel.TeamManagementActivity{ID: 72, CreatedAt: teamT0})
+			})
+		}
+		var refused *addon.Refusal
+		if err := add(); !errors.As(err, &refused) {
+			t.Errorf("a full organization: %v", err)
+		}
+		meanwhile = limit.ErrMeanwhile
+		if err := add(); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
+			t.Errorf("a place taken meanwhile: %v", err)
 		}
 	})
 }

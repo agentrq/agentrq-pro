@@ -114,8 +114,19 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **`addon_teams_imported_teams` says which team a file's team became**, for a
   later file, and for Projects through `AccountDataImport.NewID`. It is only
   followed while the account is in that team: it gives no access.
+- **A team the account never brought in comes in whole, however old it is**:
+  it may have had no place before, or the account joined it since. So that row
+  outlives its team: a team deleted here does not come back.
 - **A later file adds what was made since the cutoff** to a team that came in,
   and changes nothing there.
+- **Two workspaces of a file may be one here**, a fork of the supervisor and
+  it: one share comes of theirs, which lets the team read only what both did.
+- **The imported teams are held before a limit is counted**
+  (`LockImportedTeams`), in Check too, as it goes first in the import's
+  transaction: the organization's row is held after every team's.
+- **Only the account being gone is `addon.ErrNotFound`**: the server then tells
+  nobody. Anything else that went meanwhile is `ErrMeanwhile`, and the import
+  runs again.
 - **The section's JSON (`teammapper/account_data.go`) is read for years**: add
   fields, never rename one, and raise `AccountDataVersion` when one changes its
   meaning.

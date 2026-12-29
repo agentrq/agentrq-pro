@@ -102,6 +102,10 @@ func TestTake(t *testing.T) {
 	if err := Take(tx, 7, things, 8, 9); !errors.As(err, &refusal) || refusal.Status != http.StatusConflict || refusal.Message != "Something else was being added to your organization at the same moment. Please try again." {
 		t.Errorf("another took one meanwhile: %v", err)
 	}
+	// A job runs again, so it is told that, and not refused.
+	if _, no, err := Short(tx, 7, things, 0, 8, 9); !errors.Is(err, ErrMeanwhile) || no != nil {
+		t.Errorf("a job when another took one meanwhile: %v, %v", no, err)
+	}
 	if ErrMeanwhile.Error() != "somebody else took a place meanwhile" {
 		t.Errorf("the error reads %q", ErrMeanwhile)
 	}

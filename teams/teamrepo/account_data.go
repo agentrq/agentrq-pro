@@ -6,12 +6,15 @@ package teamrepo
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // In is the store in tx, a transaction of the server's, with its context: for
@@ -54,32 +57,41 @@ func all(steps ...func() error) error {
 func (r *Repo) AccountTeams(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountTeams, error) {
 	var out teammodel.AccountTeams
 	db := func() *gorm.DB { return r.conn(ctx) }
-	mine := func() *gorm.DB {
-		return db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
-	}
+	// The teams are read once: one joined or left meanwhile is in every read
+	// or in none.
+	mine := []int64{}
 	err := all(
-		func() error { return db().Where("id IN (?)", mine()).Order("id").Find(&out.Teams).Error },
+		func() error {
+			in := db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
+			return db().Where("id IN (?)", in).Order("id").Find(&out.Teams).Error
+		},
+		func() error {
+			for _, t := range out.Teams {
+				mine = append(mine, t.ID)
+			}
+			return nil
+		},
 		func() (err error) {
-			out.Members, err = countByTeam(db().Model(&teammodel.TeamMember{}).Where("team_id IN (?)", mine()))
+			out.Members, err = countByTeam(db().Model(&teammodel.TeamMember{}).Where("team_id IN ?", mine))
 			return err
 		},
 		func() (err error) {
-			out.Invitations, err = countByTeam(db().Model(&teammodel.TeamInvitation{}).Where("team_id IN (?) AND expires_at > ? AND "+PendingInvitation, mine(), now))
+			out.Invitations, err = countByTeam(db().Model(&teammodel.TeamInvitation{}).Where("team_id IN ? AND expires_at > ? AND "+PendingInvitation, mine, now))
 			return err
 		},
-		func() error { return db().Where("team_id IN (?)", mine()).Order("id").Find(&out.Workspaces).Error },
+		func() error { return db().Where("team_id IN ?", mine).Order("id").Find(&out.Workspaces).Error },
 		func() error {
-			return db().Where("team_id IN (?) AND user_id = ?", mine(), accountID).Order("id").Find(&out.Shares).Error
+			return db().Where("team_id IN ? AND user_id = ?", mine, accountID).Order("id").Find(&out.Shares).Error
 		},
 		func() error {
-			return db().Where("team_id IN (?) AND user_id = ?", mine(), accountID).Order("id").Find(&out.Docs).Error
+			return db().Where("team_id IN ? AND user_id = ?", mine, accountID).Order("id").Find(&out.Docs).Error
 		},
 		func() error {
-			in := db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id IN (?)", mine())
+			in := db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id IN ?", mine)
 			return db().Select("id, team_workspace_id, name").Where("team_workspace_id IN (?)", in).Order("name, id").Find(&out.Skills).Error
 		},
 		func() error {
-			return db().Model(&teammodel.TeamWorkspaceGitSync{}).Where("team_id IN (?)", mine()).Order("id").Pluck("team_workspace_id", &out.GitSyncs).Error
+			return db().Model(&teammodel.TeamWorkspaceGitSync{}).Where("team_id IN ?", mine).Order("id").Pluck("team_workspace_id", &out.GitSyncs).Error
 		},
 	)
 	return out, err
@@ -91,9 +103,27 @@ func (r *Repo) LockAccount(ctx context.Context, accountID int64) error {
 	return r.deps.LockUser(r.conn(ctx), accountID)
 }
 
+// LockImportedTeams holds the teams that came in with the account's earlier
+// imports until the transaction ends. An organization's row is held after
+// every team's, so it goes before TeamsWithoutPlace.
+func (r *Repo) LockImportedTeams(ctx context.Context, accountID int64) error {
+	from := r.conn(ctx).Model(&teammodel.ImportedTeam{}).Select("team_id").Where("user_id = ?", accountID)
+	var ids []int64
+	if err := r.conn(ctx).Model(&teammodel.Team{}).Where("id IN (?)", from).Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// One deleted meanwhile is there for nobody.
+		if err := LockTeam(r.conn(ctx), id); err != nil && !errors.Is(err, addon.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
 // AccountState is what the account has that an import goes by.
 func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountState, error) {
-	out := teammodel.AccountState{Imported: map[int64]int64{}, Workspaces: map[int64]teammodel.OwnWorkspace{}, Docs: map[int64]bool{}}
+	out := teammodel.AccountState{Imported: map[int64]int64{}, Left: map[int64]bool{}, Workspaces: map[int64]teammodel.OwnWorkspace{}, Docs: map[int64]bool{}}
 	db := func() *gorm.DB { return r.conn(ctx) }
 	mine := func() *gorm.DB {
 		return db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
@@ -101,13 +131,13 @@ func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time)
 	imported := func() *gorm.DB {
 		return db().Model(&teammodel.ImportedTeam{}).Select("team_id").Where("user_id = ? AND team_id IN (?)", accountID, mine())
 	}
-	var teams int64
+	var teams []int64
 	var from []teammodel.ImportedTeam
 	var workspaces []teammodel.OwnWorkspace
 	var docs []int64
 	err := all(
-		func() error { return mine().Count(&teams).Error },
-		func() error { return db().Where("user_id = ? AND team_id IN (?)", accountID, mine()).Find(&from).Error },
+		func() error { return mine().Scan(&teams).Error },
+		func() error { return db().Where("user_id = ?", accountID).Find(&from).Error },
 		func() error {
 			return db().Select("id, team_id, name_key").Where("team_id IN (?)", imported()).Find(&out.TeamWorkspaces).Error
 		},
@@ -124,9 +154,13 @@ func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time)
 			return db().Model(&PanoDoc{}).Where("user_id = ? AND expires_at > ?", accountID, now).Pluck("id", &docs).Error
 		},
 	)
-	out.Teams = int(teams)
+	out.Teams = len(teams)
 	for _, t := range from {
-		out.Imported[t.FileTeamID] = t.TeamID
+		if slices.Contains(teams, t.TeamID) {
+			out.Imported[t.FileTeamID] = t.TeamID
+		} else {
+			out.Left[t.FileTeamID] = true
+		}
 	}
 	for _, w := range workspaces {
 		out.Workspaces[w.ID] = w
@@ -149,7 +183,9 @@ func (r *Repo) TeamsWithoutPlace(ctx context.Context, accountID int64, more int)
 
 // AddImportedTeam stores a team at version 1 that an account's import makes,
 // with the account as its only member, and which team of the file it is. It is
-// an *addon.Refusal when the organization has no place for one more.
+// an *addon.Refusal when the organization has no place for one more, and
+// limit.ErrMeanwhile, which running the import again answers, when somebody
+// took one at the same moment.
 func (r *Repo) AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.ImportedTeam, act teammodel.TeamManagementActivity) error {
 	tx := r.conn(ctx)
 	team.Version = 1
@@ -157,13 +193,15 @@ func (r *Repo) AddImportedTeam(ctx context.Context, team teammodel.Team, first t
 	return all(
 		func() error { return tx.Create(&team).Error },
 		func() error { return tx.Create(&first).Error },
-		// A team of the file whose last one here is gone, or left.
-		func() error {
-			return tx.Where("user_id = ? AND file_team_id = ?", from.UserID, from.FileTeamID).Delete(&teammodel.ImportedTeam{}).Error
-		},
 		func() error { return tx.Create(&from).Error },
 		func() error { return Record(tx, act) },
-		func() error { return limit.Take(tx, first.UserID, Teams) },
+		func() error {
+			_, no, err := limit.Short(tx, first.UserID, Teams, 0)
+			if err == nil && no != nil {
+				return no
+			}
+			return err
+		},
 	)
 }
 

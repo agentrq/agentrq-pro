@@ -141,7 +141,7 @@ func FromAccountTeamsModelToEntity(rows teammodel.AccountTeams) teamentity.Accou
 	out := teamentity.AccountData{Teams: make([]teamentity.AccountTeam, len(rows.Teams))}
 	at := make(map[int64]*teamentity.AccountTeam, len(rows.Teams))
 	for i, t := range rows.Teams {
-		out.Teams[i] = teamentity.AccountTeam{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, OtherMembers: rows.Members[t.ID] - 1, Invitations: rows.Invitations[t.ID]}
+		out.Teams[i] = teamentity.AccountTeam{ID: t.ID, Name: t.Name, CreatedAt: t.CreatedAt, OtherMembers: max(rows.Members[t.ID]-1, 0), Invitations: rows.Invitations[t.ID]}
 		at[t.ID] = &out.Teams[i]
 	}
 	for _, w := range rows.Workspaces {

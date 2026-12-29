@@ -8,7 +8,9 @@ import "time"
 
 // ImportedTeam is which team here a team of a file that an account imported
 // became, so that what a later file adds to it finds its place. It gives
-// nobody access: whoever adds to the team still has to be in it.
+// nobody access: whoever adds to the team still has to be in it. It outlives
+// the team, or a later file would bring back one the account deleted; it goes
+// with the account.
 type ImportedTeam struct {
 	UserID int64 `gorm:"primaryKey;autoIncrement:false"`
 	// FileTeamID is the team's id in the file, which is another server's.
@@ -41,7 +43,9 @@ type AccountState struct {
 	Teams int
 	// Imported are those of its earlier imports it is still in, by the id
 	// their file gave them. The next three are of these teams.
-	Imported       map[int64]int64
+	Imported map[int64]int64
+	// Left are those it is in no more, gone ones too.
+	Left           map[int64]bool
 	TeamWorkspaces []TeamWorkspace
 	Shares         []WorkspaceShare
 	DocShares      []PanoDocShare

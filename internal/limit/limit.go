@@ -125,6 +125,9 @@ func Keep(k Keeper) {
 // a place, but nobody takes one there meanwhile either.
 func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 	_, no, err := Short(tx, account, k, 0, others...)
+	if errors.Is(err, ErrMeanwhile) {
+		return &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
+	}
 	if err != nil {
 		return err
 	}
@@ -137,7 +140,8 @@ func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 // Short is how many of more things of the kind k there would be no place for,
 // if account got them all, and the refusal that says so; 0 and nil when they
 // all have one. It is for saying beforehand what will not fit: it takes no
-// place, so ask Take as each is made. An error is one of Take's.
+// place, so ask Take as each is made. With more 0 it is Take for a job, which
+// runs again: ErrMeanwhile is its error, not a refusal.
 func Short(tx *gorm.DB, account int64, k Kind, more int64, others ...int64) (int64, *addon.Refusal, error) {
 	keep := keeper.Load()
 	if keep == nil {
@@ -151,9 +155,6 @@ func Short(tx *gorm.DB, account int64, k Kind, more int64, others ...int64) (int
 		}
 	}
 	places, over, err := (*keep)(tx, account, others, asked)
-	if errors.Is(err, ErrMeanwhile) {
-		return 0, nil, &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
-	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("limit: %s: %w", k.Key, err)
 	}

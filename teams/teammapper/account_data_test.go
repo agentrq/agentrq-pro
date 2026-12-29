@@ -41,6 +41,10 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 	if !reflect.DeepEqual(d, want) {
 		t.Errorf("of the rows\n%+v\nwant\n%+v", d, want)
 	}
+	// The account left as the export counted.
+	if alone := FromAccountTeamsModelToEntity(teammodel.AccountTeams{Teams: []teammodel.Team{{ID: idCore}}}); alone.Teams[0].OtherMembers != 0 {
+		t.Errorf("a team nobody is in has %d others", alone.Teams[0].OtherMembers)
+	}
 	section := FromAccountDataEntityToSection(d)
 	places := map[int64]int64{idSite: 7}
 	got, err := FromSectionToAccountDataImportEntity(addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Cutoff: at, Workspaces: places})

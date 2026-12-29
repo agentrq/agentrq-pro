@@ -242,6 +242,19 @@ func TestServer_AnImportKeepsToTheLimit(t *testing.T) {
 		!strings.Contains(strings.Join(done.Import.Counts.Skipped, "\n"), `team "second" is left out, with its projects: You have reached your limit of teams (1).`) {
 		t.Errorf("imported: %+v", done)
 	}
+	// With more places, a file made since brings the team that had none. The
+	// one deleted here does not come back.
+	limit.Keep(nil)
+	list := s.ok(erin, http.MethodGet, "/teams", "")
+	id, _ := field(list, "teams", 0, "id")
+	version, _ := at(list, "teams", 0, "version").(float64)
+	s.ok(erin, http.MethodDelete, "/teams/"+id+"?version="+quoted(int(version)), "")
+	_, later := accountdatatest.Export(old.Server, alice)
+	done = accountdatatest.Import(s.Server, erin, later)
+	if names := each(s.ok(erin, http.MethodGet, "/teams", ""), "name", "teams"); !slices.Equal(names, []string{"second"}) ||
+		!strings.Contains(strings.Join(done.Import.Counts.Skipped, "\n"), `team "core" is left out: an earlier file brought it in, and you left or deleted it here`) {
+		t.Errorf("with more places, in %v: %+v", names, done)
+	}
 }
 
 // Whatever fails in an import leaves nothing of it, and a file changed by hand

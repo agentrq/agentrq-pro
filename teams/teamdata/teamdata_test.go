@@ -35,6 +35,7 @@ type store struct {
 	state  teammodel.AccountState
 	short  int
 	fails  string
+	with   error // what fails fails with; errDown when nil
 	done   []string
 	teams  []teammodel.Team
 	first  []teammodel.TeamMember
@@ -48,6 +49,9 @@ type store struct {
 func (s *store) step(name string) error {
 	s.done = append(s.done, name)
 	if s.fails == name {
+		if s.with != nil {
+			return s.with
+		}
 		return errDown
 	}
 	return nil
@@ -56,7 +60,8 @@ func (s *store) step(name string) error {
 func (s *store) AccountTeams(context.Context, int64, time.Time) (teammodel.AccountTeams, error) {
 	return teammodel.AccountTeams{Teams: []teammodel.Team{{ID: 1, Name: "core"}}, Members: map[int64]int{1: 1}}, s.step("read")
 }
-func (s *store) LockAccount(context.Context, int64) error { return s.step("lock") }
+func (s *store) LockAccount(context.Context, int64) error       { return s.step("lock") }
+func (s *store) LockImportedTeams(context.Context, int64) error { return s.step("hold") }
 func (s *store) AccountState(context.Context, int64, time.Time) (teammodel.AccountState, error) {
 	return s.state, s.step("state")
 }
@@ -156,7 +161,7 @@ func TestATeamComesIn(t *testing.T) {
 	}
 	s := having()
 	checked, err := controller(s, 0).Check(t.Context(), s, file(core()))
-	if err != nil || !slices.Equal(s.done, []string{"state", "place"}) {
+	if err != nil || !slices.Equal(s.done, []string{"hold", "state", "place"}) {
 		t.Fatalf("checked with %v: %v", s.done, err)
 	}
 	s = having()
@@ -165,10 +170,10 @@ func TestATeamComesIn(t *testing.T) {
 		t.Fatalf("imported %+v, %v, and checked %+v", r, err, checked)
 	}
 	says(t, r, want...)
-	if got := counts(r); got != "Teams: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" {
+	if got := counts(r); got != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" {
 		t.Error(got)
 	}
-	if !slices.Equal(s.done, []string{"lock", "state", "place", "team", "workspace", "share", "doc"}) {
+	if !slices.Equal(s.done, []string{"lock", "hold", "state", "place", "team", "workspace", "share", "doc"}) {
 		t.Errorf("did %v", s.done)
 	}
 	team, member, place, share, doc := s.teams[0], s.first[0], s.spaces[0], s.shares[0], s.docs[0]
@@ -208,10 +213,38 @@ func TestOnlyTheAccountsOwnIsShared(t *testing.T) {
 	c.Docs = append(c.Docs, c.Docs[0], teamentity.AccountDocShare{DocID: 31})
 	s := having()
 	r, err := controller(s, 0).Import(t.Context(), s, file(c))
-	if err != nil || counts(r) != "Teams: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" || len(s.shares) != 1 || len(s.docs) != 1 {
+	if err != nil || counts(r) != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" || len(s.shares) != 1 || len(s.docs) != 1 {
 		t.Errorf("came in as %s, %v", counts(r), err)
 	}
 	says(t, r, "2 workspaces were shared with it before, and not here", "1 Pano doc was shared with it before, and not here")
+}
+
+// Two workspaces of a file may be one here. It is shared once, and with what
+// both let the team read.
+func TestTwoWorkspacesThatAreOneHere(t *testing.T) {
+	c := core()
+	c.Shares = []teamentity.AccountShare{
+		{WorkspaceID: 10, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Tasks: true, Memory: true}},
+		{WorkspaceID: 13, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Memory: true}},
+		{WorkspaceID: 14, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Tasks: true}},
+	}
+	for _, last := range []int{1, 2, 3} {
+		in := file(c)
+		in.Data.Teams[0].Shares = c.Shares[:last]
+		in.Workspaces[13], in.Workspaces[14] = 100, 100
+		s := having()
+		r, err := controller(s, 0).Import(t.Context(), s, in)
+		if err != nil || len(s.shares) != 1 || s.shares[0].WorkspaceID != 100 || s.shares[0].HideTasks != (last > 1) || s.shares[0].HideMemory != (last > 2) || r.Counts[2].N != 1 {
+			t.Errorf("%d of them: %+v, %v", last, s.shares, err)
+		}
+	}
+	// One that an earlier file shared is left as it is.
+	s := having()
+	s.state.Imported, s.state.Shares = map[int64]int64{1: 500}, []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100}}
+	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
+	if _, err := controller(s, 0).Import(t.Context(), s, file(c)); err != nil || len(s.shares) != 0 {
+		t.Errorf("already shared: %+v, %v", s.shares, err)
+	}
 }
 
 // The oldest teams take the places there are, and the others are named with
@@ -254,7 +287,7 @@ func TestTheLimitsCount(t *testing.T) {
 func TestALaterFile(t *testing.T) {
 	was := func() *store {
 		s := having()
-		s.state.Imported = map[int64]int64{1: 500, 4: 501}
+		s.state.Imported, s.state.Left = map[int64]int64{1: 500, 4: 501}, map[int64]bool{2: true}
 		s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}, {ID: 601, TeamID: 501, NameKey: "docs"}}
 		s.state.Shares = []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100}, {TeamID: 501, WorkspaceID: 101}}
 		s.state.DocShares = []teammodel.PanoDocShare{{TeamID: 500, DocID: 29}, {TeamID: 501, DocID: 30}}
@@ -264,10 +297,10 @@ func TestALaterFile(t *testing.T) {
 	in.Cutoff = cutoff
 	s := was()
 	r, err := controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || counts(r) != "Teams: 1" || r.Unchanged != 2 || r.IDs[1] != 500 || r.IDs[2] != 0 || !slices.Equal(s.done, []string{"lock", "state", "place", "team"}) {
+	if err != nil || counts(r) != "Teams: 1" || r.Unchanged != 2 || r.IDs[1] != 500 || r.IDs[2] != 0 || !slices.Equal(s.done, []string{"lock", "hold", "state", "place", "team"}) {
 		t.Errorf("came in as %+v by %v, %v", r, s.done, err)
 	}
-	says(t, r, `team "gone" is left as it is`)
+	says(t, r, `team "gone" is left out: an earlier file brought it in, and you left or deleted it here`)
 
 	more := core()
 	more.Workspaces = append(more.Workspaces, teamentity.AccountTeamWorkspace{ID: 21, Name: "Docs", CreatedAt: since}, teamentity.AccountTeamWorkspace{ID: 22, Name: "Old", CreatedAt: before})
@@ -278,7 +311,7 @@ func TestALaterFile(t *testing.T) {
 	in.Cutoff = cutoff
 	s = was()
 	r, err = controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || counts(r) != "Workspaces shared with a team: 1, Pano docs shared with a team: 1" || !slices.Equal(s.done, []string{"lock", "state", "into 500 of 7", "workspace", "share", "doc"}) {
+	if err != nil || counts(r) != "Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" || !slices.Equal(s.done, []string{"lock", "hold", "state", "into 500 of 7", "workspace", "share", "doc"}) {
 		t.Errorf("came in as %s by %v, %v", counts(r), s.done, err)
 	}
 	if s.spaces[0].NameKey != "docs" || s.spaces[0].TeamID != 500 || s.shares[0].TeamWorkspaceID != 600 || s.shares[0].WorkspaceID != 101 {
@@ -320,7 +353,7 @@ func TestAFileThatIsNone(t *testing.T) {
 
 // Whatever fails ends the import with its error.
 func TestAStepThatFails(t *testing.T) {
-	for _, step := range []string{"lock", "state", "place", "team", "workspace", "share", "doc"} {
+	for _, step := range []string{"lock", "hold", "state", "place", "team", "workspace", "share", "doc"} {
 		s := having()
 		s.fails = step
 		if _, err := controller(s, 0).Import(t.Context(), s, file(core())); !errors.Is(err, errDown) || s.done[len(s.done)-1] != step {
@@ -330,6 +363,48 @@ func TestAStepThatFails(t *testing.T) {
 	s := having()
 	s.state.Imported, s.fails = map[int64]int64{1: 500}, "into 500 of 7"
 	if _, err := controller(s, 0).Import(t.Context(), s, file(core())); !errors.Is(err, errDown) {
-		t.Errorf("a team left meanwhile: %v", err)
+		t.Errorf("a team that cannot be held: %v", err)
+	}
+}
+
+// The server tells nobody of an account that is gone, so nothing else that is
+// may read as one: the import runs again.
+func TestWhatWentMeanwhileIsNotTheAccount(t *testing.T) {
+	for step, account := range map[string]bool{"lock": true, "share": false, "doc": false} {
+		s := having()
+		s.fails, s.with = step, addon.ErrNotFound
+		_, err := controller(s, 0).Import(t.Context(), s, file(core()))
+		if errors.Is(err, addon.ErrNotFound) != account || errors.Is(err, ErrMeanwhile) == account {
+			t.Errorf("%s gone: %v", step, err)
+		}
+	}
+	if ErrMeanwhile.Error() != "what the import adds to changed meanwhile" {
+		t.Errorf("the error reads %q", ErrMeanwhile)
+	}
+}
+
+// A team no file brought in comes in whole, however old: it had no place
+// before, or the account joined it since.
+func TestAnOldTeamThatNeverCameIn(t *testing.T) {
+	in := file(core())
+	in.Cutoff = cutoff
+	s := having()
+	r, err := controller(s, 0).Import(t.Context(), s, in)
+	if err != nil || r.Unchanged != 0 || counts(r) != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" {
+		t.Errorf("came in as %s, %d unchanged, %v", counts(r), r.Unchanged, err)
+	}
+}
+
+// A new team workspace alone is something a later file brings.
+func TestATeamWorkspaceAloneCounts(t *testing.T) {
+	c := core()
+	c.Workspaces = append(c.Workspaces, teamentity.AccountTeamWorkspace{ID: 21, Name: "Docs", CreatedAt: since})
+	in := file(c)
+	in.Cutoff = cutoff
+	s := having()
+	s.state.Imported = map[int64]int64{1: 500}
+	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
+	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != "Team workspaces: 1" || len(s.spaces) != 1 {
+		t.Errorf("came in as %s, %v", counts(r), err)
 	}
 }
