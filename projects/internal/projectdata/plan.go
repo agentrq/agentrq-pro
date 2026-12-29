@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -622,7 +623,7 @@ func (p *plan) linkTo(t *teamPlan, l projectentity.AccountLink) (projectmodel.Is
 // when what it shows did not come along.
 func (p *plan) moved(u string) string {
 	found, ok := linkclass.Classify(u, "", originOf(u))
-	if !ok || p.c.origin == "" {
+	if !ok || found.Provider != linkclass.ProviderAgentRQ || p.c.origin == "" {
 		return u
 	}
 	place, _, _ := strings.Cut(found.Key, "/")
@@ -634,10 +635,8 @@ func (p *plan) moved(u string) string {
 			return p.c.origin + "/workspaces/" + monoflake.ID(ws).String() + "/tasks/" + found.ID
 		}
 	case linkclass.KindIssue:
-		var number int64
-		if _, err := fmt.Sscanf(found.ID[4:], "%d", &number); err != nil {
-			return u
-		}
+		_, digits, _ := strings.Cut(found.ID, "-")
+		number, _ := strconv.ParseInt(digits, 10, 64) // no issue has the 0 of an error
 		if i := p.byNumber[numbered{in, number}]; i != nil {
 			return p.c.origin + "/teams/" + monoflake.ID(i.team.id).String() + "/issues/" + projectmapper.IssueIdentifier(i.team.key, i.number)
 		}
