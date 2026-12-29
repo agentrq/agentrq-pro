@@ -47,7 +47,7 @@ func TestSentToView(t *testing.T) {
 // Whom an invitation is to sees its founder's name for Personal, and no whole
 // address of anybody.
 func TestOffers(t *testing.T) {
-	o := model.Offer{AccountID: 7, Name: "Personal", Invitation: model.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: model.RoleMember, InvitedBy: 8, ExpiresAt: at}}
+	o := model.Offer{AccountID: 7, OwnerID: 7, Name: "Personal", Invitation: model.Invitation{ID: 3, OrganizationID: 70, Email: "cy@example.com", Role: model.RoleMember, InvitedBy: 8, ExpiresAt: at}}
 	people := map[int64]entity.Account{7: {ID: 7, Name: "Ada", Email: "ada@example.com"}, 8: {ID: 8, Name: "Bob"}}
 	got := OfferToEntity(o, people)
 	if want := (entity.Invited{ID: 3, AccountID: 7, OrganizationName: "Ada", InvitedByName: "Bob", Role: entity.RoleMember, Email: "c•••@example.com", ExpiresAt: at}); got != want {

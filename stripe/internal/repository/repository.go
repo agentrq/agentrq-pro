@@ -265,9 +265,9 @@ type (
 		// OrganizationName what it is called.
 		ListAdmins(ctx context.Context, organizationID int64) ([]int64, error)
 		OrganizationName(ctx context.Context, organizationID int64) (string, error)
-		// AccountOf is the account that people work on in an organization; 0 for
-		// none.
-		// ListAccountsOf are those of all of these organizations.
+		// AccountOf is the founder's account in an organization; 0 for none.
+		// ListAccountsOf are the founders of all of these organizations, by
+		// their own ids.
 		AccountOf(ctx context.Context, organizationID int64) (int64, error)
 		ListAccountsOf(ctx context.Context, organizations []int64) ([]model.Account, error)
 	}
@@ -548,18 +548,18 @@ func (r *repository) OrganizationOf(ctx context.Context, account int64) (organiz
 
 func (r *repository) ListAccountsIn(ctx context.Context, organizationID int64) (ids []int64, err error) {
 	db := r.conn(ctx)
-	founder := authn.Memberships(db).Select("id").Where("id = user_id AND organization_id = ?", organizationID)
+	founder := authn.Founders(db).Select("id").Where("organization_id = ?", organizationID)
 	err = db.Raw("SELECT id FROM (?) AS a ORDER BY CASE WHEN id IN (?) THEN 1 ELSE 0 END, id", authn.OrganizationAccounts(db, organizationID), founder).Scan(&ids).Error
 	return ids, err
 }
 
 func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id int64, err error) {
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id = ?", organizationID).Select("m.user_id").Scan(&id).Error
+	err = r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Select("m.id").Scan(&id).Error
 	return id, err
 }
 
 func (r *repository) ListAccountsOf(ctx context.Context, organizations []int64) (out []model.Account, err error) {
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id IN ?", organizations).Select("m.organization_id, m.user_id AS id").Order("m.organization_id").Scan(&out).Error
+	err = r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id IN ?", organizations).Select("m.organization_id, m.user_id AS id").Order("m.organization_id").Scan(&out).Error
 	return out, err
 }
 

@@ -47,13 +47,17 @@ type Organization struct {
 // The membership of a person's Personal organization, their default one, has
 // the person's account id for its own ID, and every other membership an ID of
 // its own, from the server's generator that account ids come from too. So the
-// default is found by primary key, and nobody can have two.
+// default is found by primary key, and nobody can have two of those. The
+// organizations a person makes beside it are told by Founded.
 type Member struct {
 	ID             int64     `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt      time.Time `gorm:"not null"`
 	OrganizationID int64     `gorm:"not null;uniqueIndex:uk_addon_authn_members_organization_id_user_id,priority:1"`
 	UserID         int64     `gorm:"not null;uniqueIndex:uk_addon_authn_members_organization_id_user_id,priority:2;index:idx_addon_authn_members_user_id"`
 	Role           Role      `gorm:"not null"`
+	// Founded is set on the founder's membership of an organization that is not
+	// their Personal one.
+	Founded bool `gorm:"not null;default:false"`
 }
 
 // Frozen is the account of somebody who is out of an organization, removed or
@@ -108,6 +112,12 @@ type Joined struct {
 	AccountID, OwnerID int64
 	Name               string
 	Role               Role
+}
+
+// Own is an organization a person is the founder of, with their account in it.
+type Own struct {
+	OrganizationID, AccountID int64
+	Deleted                   bool
 }
 
 // Deleted is a deleted organization with the account it was of.

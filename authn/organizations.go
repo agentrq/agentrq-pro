@@ -40,6 +40,13 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return repository.Memberships(db)
 }
 
+// Founders selects the memberships of whose organizations they are, one each,
+// with the columns of Memberships: user_id is the founder, and id the
+// founder's account in it.
+func Founders(db *gorm.DB) *gorm.DB {
+	return repository.Founders(db)
+}
+
 // OrganizationAccounts selects the id of every account of the organization:
 // one for each of its members, and the frozen one of each who is out of it.
 // organizationID is its id, or a query that selects ids, for the accounts of

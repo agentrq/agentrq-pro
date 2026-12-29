@@ -64,7 +64,7 @@ const (
 	ErrSentRecently err = "this invitation was sent a moment ago: wait a minute"
 	ErrTooManySends err = "the organization has sent as many invitations as it may in a day"
 	// ErrOthersIn is an account that cannot be deleted yet.
-	ErrOthersIn err = "other people work in your organization: remove them first, then delete your account"
+	ErrOthersIn err = "other people work in an organization of yours: remove them first, then delete your account"
 )
 
 // The actions the trail has a line of.
@@ -421,7 +421,7 @@ func memberOf(ctx context.Context, tx repository.Repository, organizationID, use
 }
 
 // founder is whether the membership is that of whose organization it is.
-func founder(m model.Member) bool { return m.ID == m.UserID }
+func founder(m model.Member) bool { return m.ID == m.UserID || m.Founded }
 
 func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error {
 	if role == entity.RoleUnknown {
@@ -588,22 +588,33 @@ func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, er
 
 // BeforeDelete runs in the transaction that marks the account userID as
 // deleted, before the rest of it goes: ErrOthersIn while somebody else works
-// in its organization, whose work would go with it. It is the last to know
-// the address, which no invitation keeps.
+// in an organization of theirs, whose work would go with it. It is the last to
+// know the address, which no invitation keeps.
 func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string) error {
 	id, err := r.GetPersonalID(ctx, userID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
+	// Their Personal one first: whoever makes them another holds it, so the
+	// list below misses none.
 	if err == nil {
-		// Whoever is joining is in by then, or finds no invitation any more.
 		if _, err := r.HoldOrganization(ctx, id); err != nil {
 			return err
 		}
-		if err := alone(ctx, r, id, userID); err != nil {
+	}
+	own, err := r.ListOwn(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, o := range own {
+		// Whoever is joining is in by then, or finds no invitation any more.
+		if _, err := r.HoldOrganization(ctx, o.OrganizationID); err != nil {
 			return err
 		}
-		if err := r.DeleteInvitationsOf(ctx, id); err != nil {
+		if err := alone(ctx, r, o.OrganizationID, userID); err != nil {
+			return err
+		}
+		if err := r.DeleteInvitationsOf(ctx, o.OrganizationID); err != nil {
 			return err
 		}
 	}

@@ -79,6 +79,15 @@ func PersonalToModel(o entity.Organization) model.Personal {
 	}
 }
 
+// FoundedToModel is how an organization somebody makes beside their Personal
+// one is stored: the membership under an account of its own, marked as the
+// founder's.
+func FoundedToModel(o entity.Organization, accountID int64) model.Personal {
+	row := PersonalToModel(o)
+	row.Member.ID, row.Member.Founded = accountID, true
+	return row
+}
+
 // OrganizationToEntity is an organization and its members, each with the
 // account accounts has for them.
 func OrganizationToEntity(o model.Organization, members []model.Member, accounts map[int64]entity.Account) entity.Organization {
@@ -86,7 +95,7 @@ func OrganizationToEntity(o model.Organization, members []model.Member, accounts
 	for i, m := range members {
 		a := accounts[m.UserID]
 		a.ID = m.UserID
-		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role), JoinedAt: m.CreatedAt, Founder: m.ID == m.UserID}
+		out.Members[i] = entity.Member{Account: a, Role: RoleToEntity(m.Role), JoinedAt: m.CreatedAt, Founder: m.ID == m.UserID || m.Founded}
 	}
 	return out
 }

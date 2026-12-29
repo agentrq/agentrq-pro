@@ -60,7 +60,7 @@ type Invitees interface {
 func (m *members) described(ctx context.Context, offers []model.Offer) ([]entity.Invited, error) {
 	var ids []int64
 	for _, o := range offers {
-		ids = append(ids, o.AccountID, o.Invitation.InvitedBy)
+		ids = append(ids, o.OwnerID, o.Invitation.InvitedBy)
 	}
 	slices.Sort(ids)
 	people, err := m.People.People(ctx, slices.Compact(ids))

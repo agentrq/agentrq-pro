@@ -82,6 +82,12 @@ func (f *deletingRepository) GetOrganization(context.Context, int64) (model.Orga
 	return model.Organization{ID: 70, Name: "Personal"}, f.step("get")
 }
 
+// GetMember has everybody found the organization they ask about, under their
+// own id: as of a Personal one.
+func (f *deletingRepository) GetMember(_ context.Context, _, userID int64) (model.Member, error) {
+	return model.Member{ID: userID, UserID: userID}, f.step("member")
+}
+
 func (f *deletingRepository) CountElsewhere(context.Context, int64, int64) (int64, error) {
 	return f.others, f.step("elsewhere")
 }
@@ -176,7 +182,7 @@ func TestDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"hold", "get", "elsewhere", "invitations", "people", "delete", "tell"}; !slices.Equal(f.did[:7], want) {
+	if want := []string{"hold", "get", "member", "elsewhere", "invitations", "people", "delete", "tell"}; !slices.Equal(f.did[:8], want) {
 		t.Errorf("did %q", f.did)
 	}
 	if want := (addon.Count{Action: "organization_delete", UserID: 7, Actor: "human"}); len(counted) != 2 || !reflect.DeepEqual(counted[0], want) || closed != 2 {

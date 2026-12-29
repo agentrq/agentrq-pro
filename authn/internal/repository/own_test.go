@@ -1,0 +1,112 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package repository
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// A person's own organizations are their Personal one and those they founded
+// since, each with an account of its own that nothing of theirs in another
+// takes with it.
+func TestOwnOrganizations(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.addAccount(7, "ada@example.com", nil)
+		s.addAccount(8, "bob@example.com", nil)
+		// 7 has 70 and 71, and works in 8's 80; 8 works in 71.
+		for _, o := range []int64{70, 71, 80} {
+			s.must(s.db.Create(&model.Organization{ID: o, CreatedAt: at, UpdatedAt: at, Name: map[int64]string{70: "Personal", 71: "Acme", 80: "Bo's"}[o], Plan: model.PlanFree}).Error)
+		}
+		s.must(s.db.Create(&[]model.Member{
+			{ID: 7, CreatedAt: at, OrganizationID: 70, UserID: 7, Role: model.RoleAdmin},
+			{ID: 710, CreatedAt: at, OrganizationID: 71, UserID: 7, Role: model.RoleAdmin, Founded: true},
+			{ID: 8, CreatedAt: at, OrganizationID: 80, UserID: 8, Role: model.RoleAdmin},
+			{ID: 810, CreatedAt: at, OrganizationID: 71, UserID: 8, Role: model.RoleMember},
+			{ID: 730, CreatedAt: at, OrganizationID: 80, UserID: 7, Role: model.RoleMember},
+		}).Error)
+
+		own := func(want ...model.Own) {
+			t.Helper()
+			if got, err := s.ListOwn(ctx, 7); err != nil || !slices.Equal(got, want) {
+				t.Errorf("own %+v, %v, want %+v", got, err, want)
+			}
+		}
+		own(model.Own{OrganizationID: 70, AccountID: 7}, model.Own{OrganizationID: 71, AccountID: 710})
+		joined, err := s.ListJoined(ctx, 8)
+		if err != nil || len(joined) != 2 || joined[1].AccountID != 810 || joined[1].OwnerID != 7 || joined[1].Name != "Acme" {
+			t.Errorf("8 works on %+v, %v", joined, err)
+		}
+		var founders []int64
+		s.must(Founders(s.db).Order("organization_id").Pluck("id", &founders).Error)
+		if !slices.Equal(founders, []int64{7, 710, 8}) {
+			t.Errorf("the founders are %v", founders)
+		}
+		s.must(s.db.Create(&model.Invitation{ID: 3, CreatedAt: at, ExpiresAt: at.AddDate(10, 0, 0), OrganizationID: 71, Email: "c@example.com", TokenHash: "h", Role: model.RoleMember, InvitedBy: 7}).Error)
+		if offer, err := s.GetOffer(ctx, "h"); err != nil || offer.AccountID != 710 || offer.OwnerID != 7 {
+			t.Errorf("offered %+v, %v", offer, err)
+		}
+
+		// Theirs stay when their memberships are frozen and deleted.
+		s.must(s.FreezeMemberships(ctx, 7))
+		s.must(s.DeleteMemberships(ctx, 7))
+		own(model.Own{OrganizationID: 71, AccountID: 710})
+		var frozen []int64
+		s.must(s.db.Model(&model.Frozen{}).Pluck("id", &frozen).Error)
+		slices.Sort(frozen)
+		if !slices.Equal(frozen, []int64{7, 730}) {
+			t.Errorf("frozen %v", frozen)
+		}
+
+		for _, want := range []bool{true, false} {
+			if saved, err := s.SaveDeleted(ctx, 71, at); saved != want || err != nil {
+				t.Errorf("deleted: %v, %v", saved, err)
+			}
+		}
+		own(model.Own{OrganizationID: 71, AccountID: 710, Deleted: true})
+		if got, err := s.ListToEmpty(ctx); err != nil || !slices.Equal(got, []model.Deleted{{OrganizationID: 71, AccountID: 710}}) {
+			t.Errorf("to empty %+v, %v", got, err)
+		}
+		if got, err := s.ListDeletedAccounts(ctx); err != nil || !slices.Equal(got, []int64{710}) {
+			t.Errorf("closed %v, %v", got, err)
+		}
+		s.must(s.DeleteOthers(ctx, 71, 710))
+		var left []int64
+		s.must(s.db.Model(&model.Member{}).Where("organization_id = ?", 71).Pluck("id", &left).Error)
+		if !slices.Equal(left, []int64{710}) {
+			t.Errorf("in it %v", left)
+		}
+
+		// Once the person is deleted too, the account is still there to empty.
+		s.must(s.db.Model(&model.Account{}).Where("id = ?", 7).Update("deleted_at", at).Error)
+		if a, err := (Accounts{}).Get(s.db, 710); err != nil || a.ID != 710 || a.DeletedAt != nil {
+			t.Errorf("the account is %+v, %v", a, err)
+		}
+		if err := (Accounts{}).Lock(s.db, 710); err != nil {
+			t.Errorf("not held: %v", err)
+		}
+		// Not one they were removed from, nor their own.
+		for _, id := range []int64{730, 7} {
+			if _, err := (Accounts{}).Get(s.db, id); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("account %d: %v", id, err)
+			}
+		}
+		// Nor one of an organization that was not deleted.
+		s.must(s.db.Model(&model.Organization{}).Where("id = ?", 71).Update("deleted_at", nil).Error)
+		if _, err := (Accounts{}).Get(s.db, 710); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("of a live one: %v", err)
+		}
+		stop := s.fail("query", 3)
+		defer stop()
+		s.must(s.db.Model(&model.Organization{}).Where("id = ?", 71).Update("deleted_at", at).Error)
+		if _, err := (Accounts{}).Get(s.db, 710); !errors.Is(err, errDown) {
+			t.Errorf("not read: %v", err)
+		}
+	})
+}
